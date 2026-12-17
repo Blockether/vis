@@ -130,7 +130,8 @@ worker loss can cancel them. `asyncio.create_task(task)` returns the same Task. 
 `asyncio.as_completed`, and `asyncio.TaskGroup` accept host Tasks.
 
 For Council, put `watch = council.changed()` in the wait with `return_when=asyncio.FIRST_COMPLETED`. Reuse it if a child finishes first. Cancel it with `watch.cancel()` when done. An open request
-completes the watch at once. Pass its cursor as `after` on the next watch.
+completes the watch at once. Pass its cursor as `after` on the next watch. A ping to this session
+also completes it: the batch lists it in `pings`, and the next model call does not show it again.
 
 Awaiting a detachable Task can return the Task itself. Answer the open request and await it again.
 The Task and its live views can keep running.

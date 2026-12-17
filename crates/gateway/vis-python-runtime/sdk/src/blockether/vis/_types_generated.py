@@ -3585,6 +3585,12 @@ class TaskList(TypedDict):
     tasks: list[Task]
 
 
+class CouncilReadinessPingsItem(TypedDict):
+    entry_id: int
+    author_session_id: str
+    created_at: int
+
+
 class CouncilReadinessRequestsItem(TypedDict):
     session_id: str
     entry_id: int
@@ -3592,6 +3598,7 @@ class CouncilReadinessRequestsItem(TypedDict):
 
 class CouncilReadiness(TypedDict):
     cursor: str
+    pings: list[CouncilReadinessPingsItem]
     requests: list[CouncilReadinessRequestsItem]
 
 

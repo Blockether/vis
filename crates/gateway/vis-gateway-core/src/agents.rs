@@ -93,6 +93,10 @@ struct Attempt {
 struct Watch {
     since: i64,
     ready: Option<Value>,
+    /// The Council group whose pings to the owner also end the watch.
+    group: Option<String>,
+    /// The owner had open children, so the end of the last one ends the watch.
+    children: bool,
 }
 
 #[derive(Debug, Default)]
@@ -196,7 +200,7 @@ impl Team {
             .collect();
         let any = !requests.is_empty();
         (
-            json!({"cursor":format!("{epoch}:{parent}:{end}"),"requests":requests}),
+            json!({"cursor":format!("{epoch}:{parent}:{end}"),"requests":requests,"pings":[]}),
             any,
         )
     }
@@ -210,20 +214,35 @@ impl Team {
         let epoch = self.epoch(gw)?;
         let since = council::position(&epoch, session, after)?;
         let id = self.new_task(gw, session).await?;
-        let (batch, any) = self.batch(&epoch, session, since);
+        let children = has_open_children(gw, session).await?;
+        let group = match council::group(gw, session, None).await {
+            Ok(group) => Some(group),
+            Err(error) if error.status == 404 => None,
+            Err(error) => return Err(error),
+        };
+        let (mut batch, any) = self.batch(&epoch, session, since);
+        let pings = take_pings(gw, session, group.as_deref()).await?;
+        let any = any || !pings.is_empty();
+        batch["pings"] = pings.into();
         let mut reply = json!({"id":id,"kind":"tool","name":format!("{id} council.changed()")});
         let ready = if any {
             reply["value"] = batch.clone();
             Some(batch)
-        } else if !has_open_children(gw, session).await? {
+        } else if !children && group.is_none() {
             // HTTP omits value when the watch settles without a request.
             Some(batch)
         } else {
             None
         };
+        let watch = Watch {
+            since,
+            ready,
+            group,
+            children,
+        };
         self.watches
             .borrow_mut()
-            .insert((session.into(), id), Watch { since, ready });
+            .insert((session.into(), id), watch);
         self.settle_watches(session, false);
         Ok(reply)
     }
@@ -279,6 +298,17 @@ impl Team {
             self.requests
                 .borrow_mut()
                 .retain(|_, request| request.entry != id);
+        }
+        // The pinged owner of an open watch takes the ping when it reads the watch.
+        let pinged = entry["ping"].as_array().is_some_and(|ids| {
+            self.watches.borrow().iter().any(|((owner, _), watch)| {
+                watch.ready.is_none()
+                    && watch.group.is_some()
+                    && ids.iter().any(|id| id == owner.as_str())
+            })
+        });
+        if pinged {
+            self.wake();
         }
     }
 
@@ -2381,16 +2411,49 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
     if watch.ready.is_some() {
         return Ok(watch.ready);
     }
-    if has_open_children(gw, sid).await? {
+    let pings = take_pings(gw, sid, watch.group.as_deref()).await?;
+    if pings.is_empty()
+        && (has_open_children(gw, sid).await? || (!watch.children && watch.group.is_some()))
+    {
         return Ok(None);
     }
-    let (batch, _) = gw.team().batch(&gw.team().epoch(gw)?, sid, watch.since);
-    gw.team()
-        .watches
-        .borrow_mut()
+    let (mut batch, _) = gw.team().batch(&gw.team().epoch(gw)?, sid, watch.since);
+    let mut watches = gw.team().watches.borrow_mut();
+    let w = watches
         .get_mut(&key)
-        .map(|w| Some(w.ready.get_or_insert(batch).clone()))
-        .ok_or_else(|| invalid("No task has that id"))
+        .ok_or_else(|| invalid("No task has that id"))?;
+    match &mut w.ready {
+        // Another read settled the watch meanwhile: keep the pings this read took.
+        Some(ready) if ready.is_object() => {
+            if let Some(list) = ready["pings"].as_array_mut() {
+                list.extend(pings);
+            }
+        }
+        Some(_) => {}
+        None => {
+            batch["pings"] = pings.into();
+            w.ready = Some(batch);
+        }
+    }
+    Ok(w.ready.clone())
+}
+
+/// Take the pings that wait for `sid` in `group`, as delivered to its running turn.
+async fn take_pings(gw: &Gateway, sid: &str, group: Option<&str>) -> Result<Vec<Value>, ApiError> {
+    let Some(group) = group else {
+        return Ok(Vec::new());
+    };
+    let turn = gw
+        .services()
+        .turns
+        .parent_context(sid)
+        .map(|context| context.turn_id);
+    let at = i64::try_from(gw.ports().clock.wall_ms()).unwrap_or(i64::MAX);
+    Ok(gw
+        .services()
+        .store
+        .council_take_pings(sid.into(), group.into(), turn, at)
+        .await?)
 }
 
 /// The leader turn, as `tN`, whose cancellation ended Task `id` of `sid`.
@@ -2710,6 +2773,8 @@ mod tests {
                 Watch {
                     since: 0,
                     ready: None,
+                    group: None,
+                    children: true,
                 },
             );
         }
@@ -2719,7 +2784,7 @@ mod tests {
         assert_eq!(
             watches[&("leader".into(), "t1".into())].ready,
             Some(
-                json!({"cursor":"epoch:leader:1","requests":[{"session_id":"child","entry_id":7}]})
+                json!({"cursor":"epoch:leader:1","requests":[{"session_id":"child","entry_id":7}],"pings":[]})
             )
         );
         assert!(watches[&("other".into(), "t1".into())].ready.is_none());

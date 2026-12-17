@@ -1238,7 +1238,8 @@
       "name": "council.changed",
       "value": {
         "cursor": "42",
-        "requests": []
+        "requests": [],
+        "pings": []
       }
     },
     "GET /v1/sessions/:sid/council": {

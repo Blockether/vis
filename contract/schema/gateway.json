@@ -5864,8 +5864,8 @@
           "request_schema": "council_watch_request",
           "response_schema": "council_watch_task",
           "tag": "observation",
-          "summary": "Watch for new subagent requests",
-          "description": "Create a Task that waits for committed subagent requests after the supplied cursor. Omit the cursor to read all open requests. If requests already match, the Task includes the batch in its result.",
+          "summary": "Watch for subagent requests and pings",
+          "description": "Create a Task that waits for committed subagent requests after the supplied cursor, or for a ping to this session in its Council group. Omit the cursor to read all open requests. The Task takes waiting pings, so the next model call does not show them again. If requests or pings already match, the Task includes the batch in its result.",
           "section": "Council",
           "statuses": {
             "200": {
@@ -20839,11 +20839,36 @@
       "additionalProperties": false,
       "required": [
         "cursor",
-        "requests"
+        "requests",
+        "pings"
       ],
       "properties": {
         "cursor": {
           "type": "string"
+        },
+        "pings": {
+          "description": "Pings to this session that the watch took. The next model call does not show them again.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "entry_id",
+              "author_session_id",
+              "created_at"
+            ],
+            "properties": {
+              "entry_id": {
+                "type": "integer"
+              },
+              "author_session_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "integer"
+              }
+            }
+          }
         },
         "requests": {
           "type": "array",

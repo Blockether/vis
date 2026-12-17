@@ -1786,7 +1786,7 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
                 "id": "t1",
                 "name": "council.changed()",
                 "kind": "tool",
-                "value": {"cursor": "next", "requests": []},
+                "value": {"cursor": "next", "requests": [], "pings": []},
             }
         if route.endswith("/tasks/t1/acknowledge"):
             return 200, {"acknowledged": True}

@@ -107,12 +107,13 @@ the original entry without another notification. Changes raise `idempotency-conf
 
 The receipt omits the Task handle and child's final answer. [Subagent rules](council.md#choose-who-to-notify)
 
-## Wait for requests from child sessions
+## Wait for requests and pings
 
 | Call or field | What it does |
 |---|---|
-| `watch = council.changed()` | Returns a `CouncilWatch` Task. Open questions and requests for iterations or file access can resolve it immediately. |
+| `watch = council.changed()` | Returns a `CouncilWatch` Task. Any session in a Council group can call it. Open questions, requests for iterations or file access, and pings that wait for this session can resolve it immediately. |
 | `requests` | Batch items carry `session_id` and `entry_id`. Read the entry and reply. The child Task and views can continue while you answer. |
+| `pings` | Pings to this session that the watch took: `entry_id`, `author_session_id`, `created_at`. Read each with `council.get(entry_id)`. The next model call does not show them again. A ping that requires a reply still needs one before the final answer. |
 | `council.changed(after=cursor)` | Waits for later requests using the batch's `cursor`. |
 | Cancel the watch | Stops waiting and lets the child continue. |
 
@@ -124,7 +125,7 @@ ready child can use the slot. A child that already ended keeps its status.
 
 The receipt has `session_id`, `status`, and `cancelled`: a list with the stopped child's session ID,
 or an empty list if the child already ended. A pending `council.changed()` watch ends if no children
-are left to watch. A Task handle for the stopped child reports a cancelled state.
+are left to watch. A watch without children waits for a ping. A Task handle for the stopped child reports a cancelled state.
 
 ## Manage child sessions
 
@@ -155,7 +156,7 @@ are left to watch. A Task handle for the stopped child reports a cancelled state
 | `GET /v1/sessions/:sid/council/entries/:entry-id` | `group_id` | One entry with its replies. |
 | `POST /v1/sessions/:sid/council/entries` | `content`, `activation_id`, `title`, `thread_id`, `reply_to`, `ping`, `reply_required`, `idempotency_key`, `files`, `group_id` | Publishes as `:sid`. `activation_id` must be the running turn of `:sid`, else `409 inactive-session`. |
 | `POST /v1/sessions/:sid/council/wake` | `content`, `title`, `thread_id`, `idempotency_key`, `group_id` | Pings `:sid` itself. Works after its turn ends. |
-| `POST /v1/sessions/:sid/council/changed` | `after` | A `CouncilWatch` task for requests from children of `:sid`. |
+| `POST /v1/sessions/:sid/council/changed` | `after` | A `CouncilWatch` task for requests from children of `:sid` and pings to `:sid`. |
 
 The gateway admits one person. Every client with the gateway token may act as any session,
 as it may already start turns in it. An entry sent over HTTP has `source: "sdk"`. Only blocks that

@@ -364,6 +364,7 @@ pub trait Store {
         agent_checkpoint(id: String) -> Option<Value>;
         council_unavailable(id: i64, session: String) -> ();
         council_deliver_reply(session: String, id: i64) -> ();
+        council_take_pings(session: String, group: String, turn: Option<String>, at: i64) -> Vec<Value>;
         council_get(id: i64) -> Option<Value>;
         council_page(group: String, thread: Option<i64>, roots: bool, after: i64, limit: i64) -> Vec<Value>;
         council_replay(session: String, key: String) -> Option<crate::council::Replay>;

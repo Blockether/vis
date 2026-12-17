@@ -680,6 +680,24 @@ impl Store for NativeStore {
         self.call(move |w| w.db.council_delivered(&sid, None, &[id], at).map(|_| ()))
     }
 
+    fn council_take_pings(
+        &self,
+        sid: String,
+        group: String,
+        turn: Option<String>,
+        at: i64,
+    ) -> StoreFuture<'_, Vec<Value>> {
+        self.call(move |w| {
+            let rows = w.db.council_pending(&sid, &group, 64)?;
+            let ids: Vec<i64> = rows.iter().map(|row| row.entry_id).collect();
+            w.db.council_delivered(&sid, turn.as_deref(), &ids, at)?;
+            Ok(rows
+                .into_iter()
+                .map(|row| json!({"entry_id":row.entry_id,"author_session_id":row.author_session_id,"created_at":row.created_at}))
+                .collect())
+        })
+    }
+
     fn council_unavailable(&self, id: i64, session: String) -> StoreFuture<'_, ()> {
         self.call(move |w| w.db.council_unavailable(id, &session).map(|_| ()))
     }

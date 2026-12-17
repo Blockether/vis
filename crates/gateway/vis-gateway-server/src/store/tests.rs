@@ -10,6 +10,7 @@ use vis_gateway_core::{
 use vis_testkit::assert_schema;
 
 mod context_reopen;
+mod council_changed;
 mod council_scope;
 
 #[test]

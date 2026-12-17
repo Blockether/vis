@@ -1,0 +1,134 @@
+//! `council.changed` also wakes on a ping for its session, and takes the ping.
+
+use super::*;
+use vis_gateway_core::agents::{GuestTask, ParentContext, guest_task, host_call};
+use vis_gateway_core::council::{Host, Member};
+
+#[derive(Default)]
+struct Active(std::cell::RefCell<Vec<Member>>);
+impl Host for Active {}
+impl vis_gateway_core::turns::Turns for Active {
+    fn council_members(&self) -> Vec<Member> {
+        self.0.borrow().clone()
+    }
+    fn parent_context(&self, session: &str) -> Option<ParentContext> {
+        Some(ParentContext {
+            turn_id: format!("turn-{session}"),
+            activation_id: format!("act-{session}"),
+            route: None,
+            checkpoint: None,
+        })
+    }
+}
+
+async fn publish(g: &Gateway, author: &str, mut body: Value) -> Value {
+    body["activation_id"] = format!("act-{author}").into();
+    let path = format!("/v1/sessions/{author}/council/entries");
+    call(g, "POST", &path, body, 200, Some("council_entry")).await
+}
+
+#[tokio::test]
+async fn a_ping_ends_the_watch_of_a_session_without_children() {
+    let home = Shadow::new();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let store = Rc::new(store);
+    let host = Rc::new(Active::default());
+    let g = Gateway::with_services(
+        Config::default(),
+        Ports {
+            clock: Rc::new(ManualClock::new(1_750_000_000_000)),
+            random: Rc::new(CountedIds::default()),
+            spawner: Rc::new(InlineSpawner),
+        },
+        Readiness::Ready,
+        Services {
+            store: store.clone(),
+            council: host.clone(),
+            turns: host.clone(),
+            routing: Rc::new(TestRouting),
+            ..Default::default()
+        },
+    );
+    let mut ids = Vec::new();
+    for number in 0..2 {
+        let session = call(&g,"POST","/v1/sessions",json!({"title":format!("Peer {number}"),"root":home.0,"channel":"tui","runtime_id":"guest"}),201,None).await;
+        let id = session["id"].as_str().unwrap().to_string();
+        host.0.borrow_mut().push(Member {
+            session_id: id.clone(),
+            activation_id: format!("act-{id}"),
+            state: "running",
+        });
+        ids.push(id);
+    }
+    let (author, reader) = (&ids[0], &ids[1]);
+    let activation = format!("act-{reader}");
+    let watch = host_call(&g, reader, &activation, "council.changed", json!({}))
+        .await
+        .unwrap();
+    assert!(watch.get("value").is_none(), "{watch}");
+    let task = watch["id"].as_str().unwrap();
+    let waiting = guest_task(&g, reader, &activation, task, GuestTask::Inspect)
+        .await
+        .unwrap();
+    assert_eq!(waiting["state"], "running", "{waiting}");
+    let entry = publish(
+        &g,
+        author,
+        json!({"content":"Look","ping":[reader],"reply_required":true}),
+    )
+    .await;
+    let id = entry["entry_id"].as_i64().unwrap();
+    let done = guest_task(&g, reader, &activation, task, GuestTask::Await)
+        .await
+        .unwrap();
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(
+        done["value"]["pings"],
+        json!([{"entry_id":id,"author_session_id":author,"created_at":1_750_000_000_000_i64}]),
+        "{done}"
+    );
+    assert_eq!(done["value"]["requests"], json!([]), "{done}");
+    // Taken by the watch: the next model call does not show it again.
+    let group = entry["group_id"].as_str().unwrap().to_owned();
+    assert!(
+        store
+            .council_input(reader.clone(), group.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let stored = store.council_get(id).await.unwrap().unwrap();
+    assert_eq!(stored["replies"][0]["state"], "delivered", "{stored}");
+    assert_eq!(
+        stored["replies"][0]["delivered_turn_id"],
+        format!("turn-{reader}"),
+        "{stored}"
+    );
+    // A ping that waits already ends a new watch at once.
+    let later = publish(&g, author, json!({"content":"More","ping":[reader]})).await;
+    let path = format!("/v1/sessions/{reader}/council/changed");
+    let reply = call(
+        &g,
+        "POST",
+        &path,
+        json!({}),
+        200,
+        Some("council_watch_task"),
+    )
+    .await;
+    assert_eq!(
+        reply["value"]["pings"][0]["entry_id"], later["entry_id"],
+        "{reply}"
+    );
+    assert!(
+        store
+            .council_input(reader.clone(), group)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    drop(g);
+    drop(store);
+    worker.join().unwrap();
+}
