@@ -8,7 +8,7 @@ export const SlashCatalog = createContext<readonly SlashCommand[]>([]);
 // A saved goal can appear before the first slash lookup in a reopened session.
 const goal = { name: '/goal', doc: 'Set or manage the session goal.' };
 
-export function commandLabel(name: string) {
+function commandLabel(name: string) {
   return name.replace(/^\//, '').toUpperCase();
 }
 
@@ -32,15 +32,15 @@ function tone(name: string) {
   }
 }
 
-export function CommandChip({ command, editing = false }: { command: SlashCommand; editing?: boolean }) {
+export function CommandChip({ command, editing = false, suggestion = false }: { command: SlashCommand; editing?: boolean; suggestion?: boolean }) {
   return (
     <span
       data-command={command.name}
-      title={command.doc}
-      className={inlineChip({ editing, tone: tone(command.name) })}
+      title={suggestion ? command.name : command.doc}
+      className={inlineChip({ editing, tone: tone(command.name), className: suggestion ? 'min-w-0 justify-self-start' : undefined })}
     >
       <SlashIcon name={command.name} className="size-3" />
-      <span className="truncate">{commandLabel(command.name)}</span>
+      <span className="truncate">{suggestion ? command.name : commandLabel(command.name)}</span>
     </span>
   );
 }

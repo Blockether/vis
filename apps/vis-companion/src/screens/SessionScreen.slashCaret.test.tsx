@@ -18,7 +18,7 @@ describe('slash-command completion caret', () => {
     const composer = screen.getByLabelText('Message Vis') as HTMLTextAreaElement;
     await user.type(composer, '/relo');
     const refocus = vi.spyOn(composer, 'focus');
-    await user.click(await screen.findByText('RELOAD'));
+    await user.click(await screen.findByText('/reload'));
 
     // The caret is parked inside a frame the completion asks for.
     await act(async () => {
@@ -51,15 +51,15 @@ describe('skill slash search', () => {
     const composer = screen.getByLabelText('Message Vis');
     await user.type(composer, '/create-ext');
 
-    expect(await screen.findByText('SKILL:CREATE-EXTENSION')).toBeVisible();
+    expect(await screen.findByText('/skill:create-extension')).toBeVisible();
 
     await user.clear(composer);
     await user.type(composer, '/');
-    expect(await screen.findByText('SKILL:CREATE-EXTENSION')).toBeVisible();
+    expect(await screen.findByText('/skill:create-extension')).toBeVisible();
   });
 });
 
-it('shows RENAME without a slash and omits help even from an older gateway', async () => {
+it('shows /rename as a chip and omits help even from an older gateway', async () => {
   const user = userEvent.setup();
   renderSessionScreen({ session: sessionFixture({ id: 'rename-menu' }), client: { slashes: async () => [
     { name: '/help', doc: 'Legacy help' }, { name: '/rename', doc: 'Rename title' },
@@ -68,7 +68,11 @@ it('shows RENAME without a slash and omits help even from an older gateway', asy
   await user.type(composer, '/');
   await screen.findByText('Rename title');
   expect(screen.queryByText('Legacy help')).toBeNull();
-  await user.click(screen.getByText('RENAME'));
+  const list = screen.getByRole('listbox', { name: 'Slash commands' });
+  expect(list).not.toHaveTextContent('Slash commands');
+  const chip = list.querySelector('[data-command="/rename"]');
+  expect(chip).toHaveTextContent('/rename');
+  await user.click(screen.getByText('/rename'));
   expect(composer.value).toBe('/rename ');
   expect(composer.querySelector('[data-command]')?.textContent).toBe('RENAME');
 });
@@ -79,7 +83,7 @@ it('reads commands on slash intent, not on session open', async () => {
   const composer = screen.getByLabelText('Message Vis');
   expect(slashes).not.toHaveBeenCalled();
   await userEvent.type(composer, '/');
-  expect(await screen.findByText('FROM-GATEWAY')).toBeVisible();
+  expect(await screen.findByText('/from-gateway')).toBeVisible();
   expect(slashes).toHaveBeenCalledOnce();
 });
 
