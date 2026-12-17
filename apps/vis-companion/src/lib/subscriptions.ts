@@ -48,6 +48,7 @@ type Session = {
   listeners: Set<SessionListener>;
   teamListeners: Set<() => void>;
   idleSince?: number;
+  suggestion?: { tid: string; text: string };
   decode: ReturnType<typeof activityStreamDecoder>;
   taskChanges: Map<string, { seq: number; row: BackgroundTask | null }>;
   teamChanges: Map<string, AgentChange>;
@@ -469,6 +470,15 @@ export class SessionSubscriptionHub {
   }
 
   recovery(sid: string): SessionRecovery | undefined { return this.sessions.get(sid)?.recovery; }
+
+  promptSuggestion(sid: string) {
+    return this.sessions.get(sid)?.suggestion;
+  }
+
+  dismissPromptSuggestion(sid: string): void {
+    const entry = this.sessions.get(sid);
+    if (entry) entry.suggestion = undefined;
+  }
 
   /** A screen that mounts needs a snapshot even if this session was kept open. */
   subscribeOpenSession(sid: string, listener: SessionListener): () => void {
@@ -1077,6 +1087,7 @@ export class SessionSubscriptionHub {
       entry.teamChanges.clear();
       entry.teamClockChanges.clear();
       entry.goalChanged = entry.nameChanged = false;
+      if (snapshot.turn || snapshot.is_live) entry.suggestion = undefined;
       if (snapshot.reset) {
         this.clearDetail(sid);
         for (const listener of entry.teamListeners) listener();
@@ -1159,6 +1170,14 @@ export class SessionSubscriptionHub {
     if (event.type === 'session.goal_updated') entry.goalChanged = true;
     if (event.type === 'session.agent_name_updated') entry.nameChanged = true;
     const decoded = entry.decode(event) as SseEvent;
+    // Recent sessions still receive frames while their editors are unmounted.
+    if (decoded.type === 'turn.started' || decoded.type === 'turn.queued' || TURN_TERMINAL_EVENT_TYPES.has(decoded.type)) {
+      entry.suggestion = decoded.type === 'turn.completed' && typeof decoded.turn_id === 'string'
+        ? { tid: decoded.turn_id, text: '' } : undefined;
+    } else if (decoded.type === 'session.prompt_suggested' && entry.suggestion &&
+      entry.suggestion.tid === decoded.turn_id && typeof decoded.text === 'string') {
+      entry.suggestion.text = decoded.text;
+    }
     this.noteQueue(sid, decoded);
     this.notify(entry, decoded);
     entry.recovery.proveFrame(event, epoch);

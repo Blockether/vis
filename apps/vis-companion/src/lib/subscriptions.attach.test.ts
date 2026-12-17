@@ -10,6 +10,26 @@ afterEach(() => { hub?.dispose(); vi.useRealTimers(); });
 
 const live = (sid: string, seq: number): SseEvent => ({ type: 'turn.started', session_id: sid, seq });
 
+it('keeps a suggestion for the last completed turn while another session is open', async () => {
+  const t = attachTransport();
+  hub = new SessionSubscriptionHub(t.client);
+  const leave = hub.subscribeOpenSession('a', vi.fn());
+  await vi.waitFor(() => expect(t.control).toHaveBeenCalledOnce());
+  const stream = t.streams[0];
+  stream.emit(attached('a', { seq: 1 }));
+  leave();
+  hub.subscribeOpenSession('b', vi.fn());
+  stream.emit({ type: 'turn.completed', session_id: 'a', turn_id: 't', seq: 2 });
+  const hint = { type: 'session.prompt_suggested', session_id: 'a', turn_id: 't', text: 'Run tests' };
+  stream.emit({ ...hint, seq: 3 });
+  expect(hub.promptSuggestion('b')).toBeUndefined();
+  hub.subscribeOpenSession('a', vi.fn());
+  expect(hub.promptSuggestion('a')).toMatchObject({ text: 'Run tests' });
+  stream.emit(live('a', 4));
+  stream.emit({ ...hint, seq: 5 });
+  expect(hub.promptSuggestion('a')).toBeUndefined();
+});
+
 it('takes only the current attach and detail, then takes each newer frame once', async () => {
   const t = attachTransport();
   hub = new SessionSubscriptionHub(t.client);

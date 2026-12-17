@@ -12,6 +12,21 @@ import { editNatively, renderSessionScreen, sessionFixture, subscriptionHub } fr
 // Native edits must not also rebuild the box on every input: the screen reads the
 // text the browser typed and leaves the box's own text node alone.
 describe('native composer input', () => {
+  it('restores a background suggestion only in its session and drops it after acceptance', async () => {
+    const suggestions = new Map<string, { tid: string; text: string }>();
+    const view = renderSessionScreen({ subscriptions: {
+      promptSuggestion: (sid: string) => suggestions.get(sid),
+      dismissPromptSuggestion: (sid: string) => suggestions.delete(sid),
+    } });
+    view.rerenderSession('other');
+    suggestions.set('s1', { tid: 't', text: 'Run tests' });
+    expect(screen.queryByText('Run tests')).toBeNull();
+    view.rerenderSession('s1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Run tests' }));
+    expect(suggestions.has('s1')).toBe(false);
+    editNatively(screen.getByLabelText('Message Vis') as ComposerEditorElement, '');
+  });
+
   it.each(['Tab', 'click'])('inserts a suggestion only on %s', async (method) => {
     const suggestion = 'Dodaj testy ' + 'dla długiej podpowiedzi '.repeat(8).trim();
     const hub = subscriptionHub();

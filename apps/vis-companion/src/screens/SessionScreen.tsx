@@ -1256,6 +1256,11 @@ export function SessionScreen({
     const preview = provisional.current;
     return preview?.shown === value ? preview.draft : value;
   }, []);
+  const dismissPrediction = useCallback(() => {
+    predictionTurn.current = null;
+    subscriptions.dismissPromptSuggestion?.(sid);
+    setPrediction('');
+  }, [subscriptions, sid]);
   const setPrompt = useCallback(
     (change: SetStateAction<string>) => {
       const textarea = composerRef.current;
@@ -1275,10 +1280,10 @@ export function SessionScreen({
         setAttachmentsSnapshot(detached);
         if (!detached.some((attachment) => attachment.reference)) imageCounterRef.current = 0;
       }
-      if (next) setPrediction('');
+      if (next) dismissPrediction();
       setPromptSnapshot(next);
     },
-    [confirmedText, draftMessageId],
+    [confirmedText, draftMessageId, dismissPrediction],
   );
   const [draftMessageReady, setDraftMessageReady] = useState(false);
   // Same fact, readable SYNCHRONOUSLY: the effects below run in declaration
@@ -4248,10 +4253,11 @@ export function SessionScreen({
   // Seed only on a session change. A deferred typing snapshot must never write
   // back over newer native text, marked text or an unreported iOS correction.
   useLayoutEffect(() => {
-    predictionTurn.current = null;
-    setPrediction('');
+    const suggestion = subscriptions.promptSuggestion?.(sid);
+    predictionTurn.current = suggestion?.tid ?? null;
+    setPrediction(suggestion?.text ?? '');
     setPrompt(peekDraftMessage(draftMessageId).text);
-  }, [draftMessageId, setPrompt]);
+  }, [draftMessageId, setPrompt, subscriptions, sid]);
 
   useEffect(() => {
     const textarea = composerRef.current;
@@ -7395,7 +7401,7 @@ export function SessionScreen({
                       }
                       recordComposerDraft(text);
                       startTransition(() => {
-                        if (text) setPrediction('');
+                        if (text) dismissPrediction();
                         setPromptSnapshot(text);
                         setCaret(position);
                         setSlashIndex(0);
