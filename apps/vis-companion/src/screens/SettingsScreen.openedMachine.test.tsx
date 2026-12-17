@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GatewayClient } from '../lib/gateway';
@@ -84,10 +84,11 @@ describe('machine settings disclosures', () => {
     expect(screen.getByText('Models')).toBeVisible();
     expect(automations).not.toHaveBeenCalled();
     expect(screen.queryByText('Extensions')).toBeNull();
-    const name = screen.getByText('tower');
-    expect(name.closest('button')).toBeNull();
-    fireEvent.click(name);
-    expect(screen.getByText('MCP servers')).toBeVisible();
+    // The machine's name heads its sections and opens the paired machines.
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    const machines = within(nav).getByRole('group', { name: 'Machines' });
+    expect(within(machines).getByRole('button', { name: 'tower' })).toBeVisible();
+    expect(within(machines).getByRole('button', { name: 'MCP servers' })).toBeVisible();
   });
 
   // Reported over the settings dialog: a band scrolled the machine row out of view,
@@ -224,7 +225,6 @@ describe('machine settings disclosures', () => {
     fetcher.mockImplementation(quiet);
     await act(async () => answer(await quiet()));
     await waitFor(() => expect(screen.getByText('MCP servers')).toBeVisible());
-    expect(screen.getByText('laptop').closest('button')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Checking connection to laptop' })).toBeNull();
     view.unmount();
   });

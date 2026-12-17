@@ -692,24 +692,25 @@ export function SettingsDialog({
             </div>
             {!needle && (
               <>
-                {selected && navGroup(
-                  gateways.length > 1 ? 'Machine' : machineLabel(selected),
+                {/* One group: the machines, the chosen one, then its sections. Its name
+                    opens the paired machines, where it is renamed or forgotten. */}
+                {navGroup('Machines', (
                   <>
                     {gateways.length > 1 && (
-                      <div className="px-3 pb-2 sm:px-4">
+                      <div className="px-1 pb-1">
                         <Select
                           aria-label="Machine"
                           className="w-full"
-                          value={machineId(selected)}
+                          value={selected ? machineId(selected) : ''}
                           options={gateways.map((conn) => ({ value: machineId(conn), label: machineLabel(conn) }))}
                           onValueChange={setSelectedId}
                         />
                       </div>
                     )}
+                    {navItem('machines', gateways.length === 1 && selected ? machineLabel(selected) : 'All machines')}
                     {sections.map((section) => navItem(section.id, section.title))}
-                  </>,
-                )}
-                {navGroup('Machines', navItem('machines', 'Paired machines'), addMachineButton)}
+                  </>
+                ), addMachineButton)}
                 {navGroup('Application', (
                   <>
                     {navItem('app:general')}
