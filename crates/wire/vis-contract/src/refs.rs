@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-/// The marker that a copied session id may carry. Input only: output a bare UUID.
+/// The marker that a copied session id carries. Input accepts it or a bare UUID.
 pub const SESSION_MARKER: &str = "vis_session_id#";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -538,7 +538,7 @@ fn search_reads_one_bounded_gateway_result_and_pages_locally() {
 }
 
 #[test]
-fn copy_on_the_focused_saved_row_uses_the_bare_session_id() {
+fn copy_on_the_focused_saved_row_uses_the_marked_session_id() {
     let mut state = at_rail();
     state.expanded.insert("a".into());
     state.pages = Some(BTreeMap::from([(
@@ -551,7 +551,7 @@ fn copy_on_the_focused_saved_row_uses_the_bare_session_id() {
     send_key(&mut state, KeyCode::End);
     assert!(matches!(
         send_key(&mut state, KeyCode::Char('y')).as_slice(),
-        [Effect::Copy(text)] if text == "saved"
+        [Effect::Copy(text)] if text == "vis_session_id#saved"
     ));
 }
 
