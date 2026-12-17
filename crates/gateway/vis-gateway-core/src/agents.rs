@@ -2104,12 +2104,14 @@ fn require_activation(gw: &Gateway, sid: &str, activation: &str) -> Result<(), A
     }
 }
 
+/// A `timeout` in seconds, rounded up to a whole second.
 fn timeout(args: &Value, key: &str, default: u64) -> Result<u64, ApiError> {
     args.get(key)
         .map(|v| {
-            v.as_u64()
-                .filter(|n| (1..=1800).contains(n))
-                .ok_or_else(|| invalid(format!("{key} must be a whole number from 1 to 1800")))
+            v.as_f64()
+                .filter(|n| (1.0..=1800.0).contains(n))
+                .map(|n| n.ceil() as u64)
+                .ok_or_else(|| invalid(format!("{key} must be a number of seconds from 1 to 1800")))
         })
         .transpose()
         .map(|n| n.unwrap_or(default))
@@ -2149,10 +2151,10 @@ async fn ask(
             "The subagent already has an open request",
         ));
     }
-    let seconds = timeout(&args, "reply_timeout_s", 600)?;
+    let seconds = timeout(&args, "reply_timeout", 600)?;
     let (kind, question, details) = match name {
         "council.ask_budget" => {
-            allowed_fields(&args, &["iterations", "reason", "reply_timeout_s"])?;
+            allowed_fields(&args, &["iterations", "reason", "reply_timeout"])?;
             let n = args["iterations"]
                 .as_i64()
                 .filter(|n| *n > 0)
@@ -2165,7 +2167,7 @@ async fn ask(
             )
         }
         "council.ask_files" => {
-            allowed_fields(&args, &["files", "reason", "reply_timeout_s"])?;
+            allowed_fields(&args, &["files", "reason", "reply_timeout"])?;
             valid_files(&args["files"])?;
             let why = bounded(&args, "reason", 2000, false)?;
             (
@@ -2175,7 +2177,7 @@ async fn ask(
             )
         }
         _ => {
-            allowed_fields(&args, &["question", "reply_timeout_s"])?;
+            allowed_fields(&args, &["question", "reply_timeout"])?;
             (
                 "question",
                 bounded(&args, "question", 8192, false)?.into(),
@@ -2389,6 +2391,38 @@ async fn ready_watch(gw: &Gateway, sid: &str, id: &str) -> Result<Option<Value>,
         .get_mut(&key)
         .map(|w| Some(w.ready.get_or_insert(batch).clone()))
         .ok_or_else(|| invalid("No task has that id"))
+}
+
+/// The leader turn, as `tN`, whose cancellation ended Task `id` of `sid`.
+/// A guest loses its handles with a cancelled turn; this names why.
+pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<String>, ApiError> {
+    let child = gw
+        .team()
+        .attempts
+        .borrow()
+        .get(&format!("{sid}:{id}"))
+        .map(|a| a.child.clone());
+    let Some(child) = child else {
+        return Ok(None);
+    };
+    let store = &gw.services().store;
+    let Some(row) = store.agent_get(child).await? else {
+        return Ok(None);
+    };
+    if row["status"] != "cancelled" || row["leader_id"] != sid {
+        return Ok(None);
+    }
+    let turns = leader_turns(&row);
+    let Some(turn) = turns.as_array().and_then(|ids| ids.last()).cloned() else {
+        return Ok(None);
+    };
+    Ok(store
+        .session_turns(sid.into())
+        .await?
+        .iter()
+        .find(|row| row["id"] == turn)
+        .and_then(|row| row["position"].as_i64())
+        .map(|n| format!("t{n}")))
 }
 
 /// Select the state that the guest needs for this operation.

@@ -34,7 +34,8 @@ async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
     let changes = vis_lang::affected(cx).await?;
     let delta = vis_lang::affected_since(cx, &changes.revision).await?;
     assert!(delta.paths.is_empty());
-    let notice = vis_lang::wait_for_changes(cx, &changes.revision, 500).await?;
+    let notice =
+        vis_lang::wait_for_changes(cx, &changes.revision, Duration::from_millis(500)).await?;
     assert_eq!(notice.paths, ["new.rs"]);
     assert!(notice.sequence > changes.sequence);
     let marker = vis_lang::try_warmup(cx).await?.unwrap();

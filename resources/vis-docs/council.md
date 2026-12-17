@@ -125,7 +125,7 @@ them open and new pings wait. Do authorized work across calls as needed and repl
 |---|---|
 | Interactive | Parent asks you, pauses, and replies in its next turn after you answer. |
 | One-shot CLI run | Parent answers itself. |
-| `reply_timeout_s` | Seconds the subagent waits. |
+| `reply_timeout` | Seconds the subagent waits. |
 
 ### Check for an answer
 

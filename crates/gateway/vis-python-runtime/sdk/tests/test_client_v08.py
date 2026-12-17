@@ -169,6 +169,8 @@ def test_hitl_timeout_is_sent_in_milliseconds() -> None:
         client.bind(session="one"),
     ):
         assert hitl.ask("Question", timeout=1)
+        with pytest.raises(TypeError, match=r"timeout=<seconds>"):
+            hitl.ask("Question", timeout_ms=1000)
     assert opens == [{"title": "Question", "nodes": [], "timeout_ms": 1000}]
 
 

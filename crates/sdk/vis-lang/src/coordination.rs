@@ -1,5 +1,6 @@
 //! Call-scoped language services. Only the gateway knows the caller and its grants.
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use vis_extension::{CallContext, Result};
 
 /// The session root's changes against HEAD, including untracked files and deleted paths.
@@ -26,12 +27,18 @@ pub async fn affected_since(cx: &CallContext, revision: &str) -> Result<Affected
     cx.host_call("language-affected", revision).await
 }
 
-/// Wait up to 30 seconds for a checkout change, or return the unchanged snapshot.
-/// The gateway wakes callers on a peer scan and also checks for external edits.
-pub async fn wait_for_changes(cx: &CallContext, revision: &str, wait_ms: u32) -> Result<Affected> {
+/// Wait up to `timeout`, at most 30 seconds, for a checkout change, or return the
+/// unchanged snapshot. The gateway wakes callers on a peer scan and also checks
+/// for external edits.
+pub async fn wait_for_changes(
+    cx: &CallContext,
+    revision: &str,
+    timeout: Duration,
+) -> Result<Affected> {
+    let wait_ms = timeout.as_millis().min(30_000);
     cx.host_call(
         "language-affected",
-        serde_json::json!({"since":revision,"wait_ms":wait_ms.min(30_000)}),
+        serde_json::json!({"since":revision,"wait_ms":wait_ms}),
     )
     .await
 }

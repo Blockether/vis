@@ -343,6 +343,8 @@ class RouteDispatch:
             validate("council", op_id.split(".", 1)[1], body)
         if op_id == "hitl.ask":
             input_body = cast(dict[str, Any], body)
+            if "timeout_ms" in input_body:
+                raise TypeError("hitl.ask takes timeout=<seconds>, not timeout_ms")
             seconds = input_body.pop("timeout", None)
             if seconds is not None:
                 if (
