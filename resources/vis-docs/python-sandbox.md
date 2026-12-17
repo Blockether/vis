@@ -139,7 +139,10 @@ The Task and its live views can keep running.
 
 On macOS and Linux, `bash` waits up to 10 seconds and returns a shell task.
 On Windows use `powershell` and `powershell.wait`. A running task has `returncode=None`.
-Set `wait=0` to return at once or `wait=None` to wait for exit.
+Set `wait=0` to return at once or `wait=None` to wait without a time limit.
+**Send now** ends the wait, not the command. This also applies to `sh.wait()` and
+`bash.wait()` in either mode. If tasks are pending, leave the block to read the
+message. Wait on the same tasks later.
 
 ```python
 sh = await bash("git status --short")
@@ -168,7 +171,7 @@ A wait timeout leaves the command running. A command timeout such as
 | Check for terminal input | On Linux with `tty=True`, read `(await sh.snapshot())["waiting_for_input"]`. On macOS it is false. |
 | Read an idle-process note | `(await sh.snapshot())["note"]` needs no output and less than one second of process-tree CPU over at least 30 seconds. |
 
-`subprocess.run` returns a `CompletedProcess` if the command exits within 10 seconds.
+`subprocess.run` returns a `CompletedProcess` if the command exits before **Send now** or the 10-second limit.
 If it keeps running, you get a shell task. Call `await sh.wait()` to finish it.
 Pass `timeout=None` to block until exit. A numeric `timeout` stops the process and raises
 `TimeoutExpired` on expiry. With `shell=False`, pass a list of literal arguments.

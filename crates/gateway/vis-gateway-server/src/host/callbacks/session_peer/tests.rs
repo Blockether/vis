@@ -47,8 +47,14 @@ impl Store for StoreStub {
     }
 }
 
-struct ActiveTurn;
+#[derive(Default)]
+struct ActiveTurn(Notify);
 impl vis_gateway_core::turns::Turns for ActiveTurn {
+    fn wait_for_input<'a>(&'a self, sid: &'a str, activation: &'a str) -> LocalBoxFuture<'a, ()> {
+        assert!(self.active_activation(sid, activation));
+        Box::pin(self.0.notified())
+    }
+
     fn active_activation(&self, sid: &str, activation: &str) -> bool {
         (sid, activation) == ("session", "activation")
     }
@@ -91,6 +97,13 @@ fn gateway() -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
 }
 
 fn gateway_with_store(store: Rc<dyn Store>) -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
+    gateway_with_turn(store, Rc::new(ActiveTurn::default()))
+}
+
+fn gateway_with_turn(
+    store: Rc<dyn Store>,
+    turns: Rc<ActiveTurn>,
+) -> (Rc<Gateway>, Rc<ManualClock>, Rc<Views>) {
     let clock = Rc::new(ManualClock::new(1));
     let views = Rc::new(Views::default());
     let gateway = Gateway::with_services(
@@ -103,7 +116,7 @@ fn gateway_with_store(store: Rc<dyn Store>) -> (Rc<Gateway>, Rc<ManualClock>, Rc
         Readiness::Ready,
         Services {
             store,
-            turns: Rc::new(ActiveTurn),
+            turns,
             events: views.clone(),
             ..Services::default()
         },
@@ -218,6 +231,57 @@ fn worker(gw: &Rc<Gateway>, native: Arc<dyn HostCalls>, active: Rc<Cell<bool>>) 
         current: Rc::new(move || active.get()),
     }));
     bridge
+}
+
+#[tokio::test]
+async fn steering_returns_pending_shells_without_cancelling_or_restarting_them() {
+    struct PendingShell;
+    impl HostCalls for PendingShell {
+        fn call(&self, req: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
+            assert_eq!(req.tool, "session.shell_wait");
+            let args = req.arguments.kwargs.unwrap();
+            assert_eq!(args["timeout"], 0);
+            assert!(!args.contains_key("steerable"));
+            Ok(HostResult::Value {
+                value: json!({"done":[],"pending":[0],"finished":[]}),
+            })
+        }
+    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let turn = Rc::new(ActiveTurn::default());
+            let (gw, _, _) = gateway_with_turn(Rc::new(StoreStub), turn.clone());
+            let bridge = worker(&gw, Arc::new(PendingShell), Rc::new(Cell::new(true)));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let args =
+                json!({"handles":[{"id":"t1", "token":"own"}],"timeout":30,"steerable":true});
+            send(&bridge, &tx, 1, "session.shell_wait", args.clone());
+            loop {
+                match event(&mut rx).await {
+                    Event::Park(1, true) => break,
+                    Event::Park(1, false) => continue,
+                    other => panic!("expected a parked shell wait, got {other:?}"),
+                }
+            }
+            turn.0.notify_one();
+            let (id, reply) = finish(&mut rx).await;
+            assert_eq!(id, 1);
+            assert_eq!(
+                reply.unwrap(),
+                json!({"done":[],"pending":[0],"finished":[],"steered":true})
+            );
+            // A subprocess wait must not return a false exit or spin on queued input.
+            turn.0.notify_one();
+            let mut strict = args;
+            strict.as_object_mut().unwrap().remove("steerable");
+            strict["timeout"] = json!(0.08);
+            send(&bridge, &tx, 2, "session.shell_wait", strict);
+            assert_eq!(
+                finish(&mut rx).await.1.unwrap(),
+                json!({"done":[],"pending":[0],"finished":[]})
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -460,6 +524,27 @@ async fn full_admission_does_not_open_wait_credit() {
 }
 
 #[tokio::test]
+async fn steering_returns_the_open_app_without_consuming_events() {
+    tokio::task::LocalSet::new().run_until(async {
+        let turn = Rc::new(ActiveTurn::default());
+        let (gw, _, _) = gateway_with_turn(Rc::new(StoreStub), turn.clone());
+        let (_, held) = std::sync::mpsc::channel();
+        let (started, _) = mpsc::unbounded_channel();
+        let bridge = worker(&gw, Arc::new(Echo { release: SyncMutex::new(held), started }), Rc::new(Cell::new(true)));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send(&bridge, &tx, 1, "session.app_open", json!({"view":{"title":"Watcher","placement":"attachment","nodes":[{"id":"label","type":"heading","text":"Hello"}]}}));
+        let opened = finish(&mut rx).await.1.unwrap();
+        send(&bridge, &tx, 2, "session.app_operation", json!({"view_id":opened["view_id"],"operation":"watch","options":{"after_seq":opened["view"]["seq"]}}));
+        assert!(matches!(event(&mut rx).await, Event::Park(2,true)));
+        turn.0.notify_one();
+        assert!(matches!(event(&mut rx).await, Event::Park(2,false)));
+        let state = finish(&mut rx).await.1.unwrap();
+        assert_eq!(state["view"], opened["view"]);
+        assert_eq!(state["is_open"], true);
+    }).await;
+}
+
+#[tokio::test]
 async fn apps_are_generation_owned_and_media_uses_the_view_port() {
     tokio::task::LocalSet::new().run_until(async {
         let (gw, _, _) = gateway();
@@ -471,7 +556,7 @@ async fn apps_are_generation_owned_and_media_uses_the_view_port() {
         let opened = finish(&mut rx).await.1.unwrap();
         let id = opened["view_id"].as_str().unwrap();
         let read = json!({"view_id":id,"operation":"events"});
-        assert_eq!(gw.views().guest_app_operation(&gw, "session", "other", read.clone(), &|_| {}, &|| Ok(())).await.unwrap_err().status, 404);
+        assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "other", read.clone(), &|_| {}, &|| Ok(())).await.unwrap_err().status, 404);
         send(&bridge, &tx, 2, "session.app_operation", read);
         let events = finish(&mut rx).await.1.unwrap();
         assert_eq!(events["events"], json!([]));
@@ -537,7 +622,7 @@ async fn a_revoked_callback_cannot_close_a_view_after_loading_it() {
         assert_eq!(finish(&mut rx).await.1.unwrap_err().status, 409);
         assert!(views.1.borrow().is_empty());
         assert!(store.row.borrow().as_ref().unwrap().result.is_none());
-        assert_eq!(gw.views().guest_app_operation(&gw, "session", "gen", close, &|_| {}, &|| Ok(())).await.unwrap()["is_open"], false);
+        assert_eq!(gw.views().guest_app_operation(&gw, ("session", "activation"), "gen", close, &|_| {}, &|| Ok(())).await.unwrap()["is_open"], false);
     }).await;
 }
 

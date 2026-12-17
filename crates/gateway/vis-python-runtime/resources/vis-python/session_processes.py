@@ -718,11 +718,16 @@ class Shell:
         while pending and (mode == "all" or len(pending) == len(tasks)):
             step = WAIT_STEP if remaining is None else min(remaining, WAIT_STEP)
             reply = await _host_async(
-                WAIT, handles=[t._task.handle for t in pending], timeout=step
+                WAIT,
+                handles=[t._task.handle for t in pending],
+                timeout=step,
+                steerable=True,
             )
             for i, row in zip(reply["done"], reply["finished"], strict=True):
                 pending[i]._task.update(row["snapshot"])
             pending = [t for t in pending if t.returncode is None]
+            if reply.get("steered"):
+                break
             if deadline is not None:
                 if not reply["done"] and step == remaining:
                     break
@@ -789,7 +794,7 @@ def run(
     check=False,
     **kwargs,
 ):
-    """Yield a live task after ten seconds. An explicit timeout uses Python semantics."""
+    """Yield on steering or after ten seconds. Explicit timeouts use Python semantics."""
     if timeout is not _DEFAULT:
         return _native_run(
             *popenargs,
@@ -811,7 +816,8 @@ def run(
     try:
         p._feed(input)
         if p.returncode is None:
-            if not p._task.waited(_host(WAIT, **p._task.wait_args(DEFAULT_WAIT))):
+            reply = _host(WAIT, steerable=True, **p._task.wait_args(DEFAULT_WAIT))
+            if not p._task.waited(reply):
                 return ShellTask(p._task, p, check)
             p._collect()
         stdout, stderr = p.communicate()

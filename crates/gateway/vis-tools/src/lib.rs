@@ -344,7 +344,7 @@ impl<'a> Tools<'a> {
             .map(|(name, fields, summary)| {
                 let parameters = fields
                     .iter()
-                    .map(|name| json!({"name":name,"required":*name != "handle"}))
+                    .map(|name| json!({"name":name,"required":!matches!(*name, "handle" | "steerable")}))
                     .collect();
                 vis_guest::runtime::ToolBinding {
                     tool: (*name).into(),

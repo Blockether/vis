@@ -239,12 +239,23 @@ impl Services {
     async fn shell_wait(&self, request: &Request<'_>, mut args: Object) -> Answer {
         let timeout = args.insert("timeout".into(), json!(0)).unwrap_or_default();
         let timeout = wait_seconds(&timeout)?;
+        // Blocking subprocess APIs promise an exit status, not a pending snapshot.
+        let steerable = match args.remove("steerable") {
+            None => false,
+            Some(Value::Bool(value)) => value,
+            Some(_) => return Err(invalid()),
+        };
+        let mut input = request
+            .gw
+            .services()
+            .turns
+            .wait_for_input(&self.dispatch.sid, &self.dispatch.activation);
         let deadline = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
         loop {
             // A zero-time observation validates the handle under the shell
             // actor's authority. Never park while queued on that actor.
             request.reply.waiting(false);
-            let result = self
+            let mut result = self
                 .native_call(request, "session.shell_wait", args.clone())
                 .await?;
             if result.get("__vis_file_error__").is_some()
@@ -258,7 +269,13 @@ impl Services {
             }
             request.reply.waiting(true);
             tokio::select! {
+                biased;
                 () = request.cancel.wait() => return Err(stale()),
+                () = &mut input, if steerable => {
+                    request.reply.waiting(false);
+                    result["steered"] = true.into();
+                    return Ok(result);
+                }
                 () = tokio::time::sleep(POLL.min(deadline.saturating_duration_since(Instant::now()))) => {},
             }
         }
@@ -346,7 +363,7 @@ impl Services {
         let result = views
             .guest_app_operation(
                 request.gw,
-                sid,
+                (sid, &self.dispatch.activation),
                 &self.view_owner,
                 body,
                 &|waiting| request.reply.waiting(waiting),

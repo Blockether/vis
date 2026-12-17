@@ -32,7 +32,7 @@ impl ViewRegistry {
     pub async fn guest_app_operation(
         &self,
         gw: &Gateway,
-        sid: &str,
+        (sid, activation): (&str, &str),
         generation_owner: &str,
         args: Value,
         waiting: &dyn Fn(bool),
@@ -66,7 +66,9 @@ impl ViewRegistry {
                     .get("after_seq")
                     .and_then(Value::as_u64)
                     .unwrap_or_default();
-                wait_app(&entry, &*gw.ports().clock, after, seq, waiting).await;
+                let input = gw.services().turns.wait_for_input(sid, activation);
+                wait_app(&entry, &*gw.ports().clock, after, seq, waiting, input).await;
+                recheck()?;
                 Ok(entry.state())
             }
             Some("patch") => {
@@ -116,7 +118,14 @@ fn guest_owner(owner: &str) -> Owner {
     Owner::SessionGuest(owner.into())
 }
 
-async fn wait_app(entry: &Entry, clock: &dyn Clock, after: u64, seq: u64, waiting: &dyn Fn(bool)) {
+async fn wait_app(
+    entry: &Entry,
+    clock: &dyn Clock,
+    after: u64,
+    seq: u64,
+    waiting: &dyn Fn(bool),
+    mut input: crate::ports::LocalBoxFuture<'_, ()>,
+) {
     let start = clock.monotonic_ms();
     while readiness(entry, after, seq).is_none() {
         let remaining = 30_000u64.saturating_sub(clock.monotonic_ms().saturating_sub(start));
@@ -125,7 +134,18 @@ async fn wait_app(entry: &Entry, clock: &dyn Clock, after: u64, seq: u64, waitin
         }
         let serial = entry.signal.serial.get();
         waiting(true);
-        entry.signal.wait(serial, clock, remaining).await;
+        let mut change = std::pin::pin!(entry.signal.wait(serial, clock, remaining));
+        let steered = poll_fn(|cx| {
+            if input.as_mut().poll(cx).is_ready() {
+                Poll::Ready(true)
+            } else {
+                change.as_mut().poll(cx).map(|()| false)
+            }
+        })
+        .await;
+        if steered {
+            break;
+        }
     }
     waiting(false);
 }

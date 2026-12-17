@@ -1155,7 +1155,7 @@ pub(crate) const SESSION_SERVICES: &[(&str, &[&str], &str)] = &[
     ),
     (
         "session.shell_wait",
-        &["handles", "timeout"],
+        &["handles", "timeout", "steerable"],
         "Wait for the first shell to exit. Do not stop pending shells.",
     ),
 ];

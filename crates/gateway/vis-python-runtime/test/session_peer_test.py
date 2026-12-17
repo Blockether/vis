@@ -1182,7 +1182,11 @@ except asyncio.CancelledError:
             {
                 "id": "session.shell_wait",
                 "path": ["session", "shell_wait"],
-                "params": [param("handles"), param("timeout")],
+                "params": [
+                    param("handles"),
+                    param("timeout"),
+                    dict(param("steerable"), required=False),
+                ],
             },
             {
                 "id": "session.shell_operation",
@@ -1329,6 +1333,56 @@ print(job.returncode,job.stdout)
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "0 ok\n", result)
 
+    def test_shell_steering_returns_pending_tasks_without_cancelling(self):
+        host = self.shell_host()
+        name = "powershell" if os.name == "nt" else "bash"
+        self.evaluate(
+            host,
+            5,
+            f"""a = await {name}('long', wait=None)
+assert a.returncode is None
+b = await {name}('short', wait=0)
+assert await b.wait(1200) is b and b.returncode is None
+assert await {name}.wait([a, b]) == ([], [a, b])
+assert await {name}.wait([a, b], mode='all') == ([b], [a])
+await a.wait(1)
+print(a.stdout, b.stdout)
+""",
+            revision=2,
+        )
+
+        def start(task):
+            call = host.read()
+            self.assertEqual(call.get("tool"), "session.shell", call)
+            host.send({"id": call["id"], "value": {"id": task}})
+
+        def wait(ids, *, steered=False, finished=None):
+            call = host.read()
+            self.assertEqual(call.get("tool"), "session.shell_wait", call)
+            self.assertIs(call["args"]["steerable"], True)
+            self.assertEqual(call["args"]["handles"], [{"id": i} for i in ids])
+            pending = list(range(len(ids)))
+            value = {"done": [], "pending": pending, "finished": []}
+            if steered:
+                value["steered"] = True
+            if finished is not None:
+                value["done"] = [pending.pop(ids.index(finished))]
+                snapshot = {"status": "done", "exit": 0, "stdout": finished}
+                value["finished"] = [{"snapshot": snapshot}]
+            host.send({"id": call["id"], "value": value})
+
+        start("a")
+        wait("a")  # A normal 600-second slice expires. Keep waiting.
+        wait("a", steered=True)
+        start("b")
+        wait("b", steered=True)
+        wait("ab", steered=True)
+        wait("ab", finished="b")
+        wait("a", steered=True)
+        wait("a", finished="a")
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "a b\n", result)
+
     def test_subprocess_yields_without_cancelling(self):
         host = self.shell_host()
         self.evaluate(
@@ -1351,8 +1405,12 @@ print(job.returncode,job.stdout)
         )
         wait = host.read()
         self.assertEqual(wait["args"]["timeout"], 10)
+        self.assertIs(wait["args"]["steerable"], True)
         host.send(
-            {"id": wait["id"], "value": {"done": [], "pending": [0], "finished": []}}
+            {
+                "id": wait["id"],
+                "value": {"done": [], "pending": [0], "finished": [], "steered": True},
+            }
         )
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "None\n", result)
@@ -1442,6 +1500,7 @@ print(job.returncode,job.stdout)
         host.send({"id": send["id"], "value": {}})
         wait = host.read()
         self.assertEqual(wait["tool"], "session.shell_wait")
+        self.assertIs(wait["args"]["steerable"], True)
         self.assertEqual(wait["args"]["handles"], [handle])
         host.send(
             {"id": wait["id"], "value": {"done": [0], "finished": [{"snapshot": done}]}}
@@ -1530,6 +1589,7 @@ print(job.returncode,job.stdout)
             host.send({"id": send["id"], "value": {}})
         wait = host.read()
         self.assertEqual(wait["tool"], "session.shell_wait")
+        self.assertNotIn("steerable", wait["args"])
         done = {
             "status": "exited",
             "exit": 0,
@@ -1666,6 +1726,7 @@ print(job.returncode,job.stdout)
             )
             wait = host.read()
             self.assertEqual(wait["tool"], "session.shell_wait")
+            self.assertNotIn("steerable", wait["args"])
             if command == "kill me":
                 stop = host.read()
                 self.assertEqual(
