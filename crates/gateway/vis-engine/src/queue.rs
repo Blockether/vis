@@ -815,13 +815,16 @@ impl SessionQueue {
     }
 
     pub fn council_target(&self, entry: i64) -> CouncilTarget<'_> {
-        if let Some(active) = self.running() {
-            CouncilTarget::Bind(active)
-        } else if self.is_paused() {
-            CouncilTarget::Wait
-        } else {
-            CouncilTarget::Submit(format!("council:{entry}"))
-        }
+        self.running().map_or_else(
+            || {
+                if self.is_paused() {
+                    CouncilTarget::Wait
+                } else {
+                    CouncilTarget::Submit(format!("council:{entry}"))
+                }
+            },
+            CouncilTarget::Bind,
+        )
     }
 
     /// Admit a host-owned Council request. HTTP user submissions cannot set its source.

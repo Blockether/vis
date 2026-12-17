@@ -1,4 +1,4 @@
-use super::common::{invalid, path_id};
+use super::common::{field, invalid, path_id, with_account};
 use crate::{
     Gateway, Method, Params, Request, Response,
     services::{ApiFuture, ProviderOp},
@@ -115,8 +115,10 @@ fn dispatch<'a>(
         // A UUID needs no decoding; encoded text is never a UUID.
         let account = p.get("account-id").map(account_id).transpose()?;
         let provider = p.get("provider-id").map(|_| path_id(p, "provider-id"));
-        let mut input = match op {
-            ProviderOp::AddAccount => json!({"label": label(&req.body_json().await?["label"])?}),
+        let input = match op {
+            ProviderOp::AddAccount => {
+                json!({"label": label(field(&req.body_json().await?, "label"))?})
+            }
             ProviderOp::Add => {
                 let body = req.body_json().await?;
                 let id = nonblank(&body["id"])
@@ -127,32 +129,7 @@ fn dispatch<'a>(
                 json!({"id": id, "base_url": base})
             }
             ProviderOp::AuthComplete | ProviderOp::AuthPoll | ProviderOp::AuthCancel => {
-                let body = req.body_json().await?;
-                let flow = body["flow_id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .or_else(|| req.query_str("flow_id"));
-                if op == ProviderOp::AuthComplete {
-                    let input = ["redirect_url", "api_key", "code"]
-                        .iter()
-                        .find_map(|k| body[k].as_str())
-                        .map(str::to_owned)
-                        .or_else(|| req.query_str("redirect_url"));
-                    let confirm = match &body["confirm"] {
-                        Value::Null => None,
-                        Value::String(answer) if matches!(answer.as_str(), "same" | "new") => {
-                            Some(answer.as_str())
-                        }
-                        _ => return Err(invalid("confirm must be same or new")),
-                    };
-                    let mut out = json!({"flow_id": flow, "input": input});
-                    if let Some(answer) = confirm {
-                        out["confirm"] = json!(answer);
-                    }
-                    out
-                } else {
-                    json!({"flow_id": flow})
-                }
+                auth_input(req, op == ProviderOp::AuthComplete).await?
             }
             ProviderOp::ResetCredits => {
                 let body = req.body_json().await?;
@@ -168,12 +145,7 @@ fn dispatch<'a>(
             }
             _ => Value::Null,
         };
-        if let Some(account) = account {
-            if !input.is_object() {
-                input = json!({});
-            }
-            input["account"] = json!(account);
-        }
+        let input = with_account(input, account);
         let context = req
             .query_str("context_session_id")
             .filter(|id| !id.is_empty());
@@ -184,6 +156,40 @@ fn dispatch<'a>(
             .await?;
         Ok(Response::json(200, &value))
     })
+}
+
+/// The input of an auth flow step. Completing a flow also takes the pasted answer.
+async fn auth_input(req: &Request, complete: bool) -> Result<Value, crate::ApiError> {
+    let body = req.body_json().await?;
+    let flow = field(&body, "flow_id")
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| req.query_str("flow_id"));
+    if !complete {
+        return Ok(json!({"flow_id": flow}));
+    }
+    let input = ["redirect_url", "api_key", "code"]
+        .iter()
+        .find_map(|k| field(&body, k).as_str())
+        .map(str::to_owned)
+        .or_else(|| req.query_str("redirect_url"));
+    let confirm = body
+        .get("confirm")
+        .filter(|answer| !answer.is_null())
+        .map(|answer| {
+            answer
+                .as_str()
+                .filter(|answer| matches!(*answer, "same" | "new"))
+                .ok_or_else(|| invalid("confirm must be same or new"))
+        })
+        .transpose()?;
+    let mut out = serde_json::Map::new();
+    out.insert("flow_id".into(), json!(flow));
+    out.insert("input".into(), json!(input));
+    if let Some(answer) = confirm {
+        out.insert("confirm".into(), json!(answer));
+    }
+    Ok(Value::Object(out))
 }
 
 /// A Vis account id: a lowercase UUID. Any other text names no account.

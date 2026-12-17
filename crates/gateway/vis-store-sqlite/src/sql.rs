@@ -129,26 +129,26 @@ pub const AUTO_UPDATE: &str = "UPDATE automation_run SET status=?2, reason=?3, s
 pub const AUTO_DELIVERY_PUT: &str = "INSERT INTO automation_delivery(id,run_id,event,payload,status,attempts,next_attempt_at,last_error,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(run_id,event) DO NOTHING";
 pub const AUTO_DELIVERY_DUE: &str = "SELECT d.*,json_extract(a.definition,'$.delivery.callback.url') callback_url,a.callback_secret FROM automation_delivery d LEFT JOIN automation_run r ON r.id=d.run_id LEFT JOIN automation a ON a.id=r.automation_id WHERE d.status='pending' AND d.next_attempt_at<=?1 ORDER BY d.next_attempt_at,d.id LIMIT ?2";
 
-pub const COUNCIL_GET: &str = "SELECT * FROM council_entry WHERE id=?1";
-pub const COUNCIL_REPLAY: &str =
+pub(crate) const COUNCIL_GET: &str = "SELECT * FROM council_entry WHERE id=?1";
+pub(crate) const COUNCIL_REPLAY: &str =
     "SELECT * FROM council_entry WHERE author_sid=?1 AND idempotency_key=?2";
-pub const COUNCIL_ROOTS: &str = "SELECT id AS thread_id,title,author_sid AS author_session_id,created_at FROM council_entry WHERE group_id=?1 AND id>?2 AND thread_id IS NULL AND (?4 IS NULL OR id=?4) ORDER BY id LIMIT ?3";
-pub const COUNCIL_PAGE: &str = "SELECT * FROM council_entry WHERE group_id=?1 AND id>?2 AND (?4 IS NULL OR thread_id=?4 OR id=?4) ORDER BY id LIMIT ?3";
-pub const COUNCIL_ADD: &str = "INSERT INTO council_entry(group_id,author_sid,activation_id,source,source_ref,thread_id,reply_required,reply_to,title,content,created_at,idempotency_key,fingerprint) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) RETURNING id";
-pub const COUNCIL_INFER: &str = "SELECT e.id,e.author_sid,e.reply_to,p.reply_entry_id,p.state,e.reply_required FROM council_entry e JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=?1 WHERE e.group_id=?2 AND e.author_sid<>?1 AND (e.thread_id=?3 OR e.id=?3) ORDER BY e.id DESC LIMIT 1";
-pub const COUNCIL_REPLY: &str =
+pub(crate) const COUNCIL_ROOTS: &str = "SELECT id AS thread_id,title,author_sid AS author_session_id,created_at FROM council_entry WHERE group_id=?1 AND id>?2 AND thread_id IS NULL AND (?4 IS NULL OR id=?4) ORDER BY id LIMIT ?3";
+pub(crate) const COUNCIL_PAGE: &str = "SELECT * FROM council_entry WHERE group_id=?1 AND id>?2 AND (?4 IS NULL OR thread_id=?4 OR id=?4) ORDER BY id LIMIT ?3";
+pub(crate) const COUNCIL_ADD: &str = "INSERT INTO council_entry(group_id,author_sid,activation_id,source,source_ref,thread_id,reply_required,reply_to,title,content,created_at,idempotency_key,fingerprint) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) RETURNING id";
+pub(crate) const COUNCIL_INFER: &str = "SELECT e.id,e.author_sid,e.reply_to,p.reply_entry_id,p.state,e.reply_required FROM council_entry e JOIN council_ping p ON p.entry_id=e.id AND p.recipient_sid=?1 WHERE e.group_id=?2 AND e.author_sid<>?1 AND (e.thread_id=?3 OR e.id=?3) ORDER BY e.id DESC LIMIT 1";
+pub(crate) const COUNCIL_REPLY: &str =
     "SELECT reply_entry_id FROM council_ping WHERE entry_id=?1 AND recipient_sid=?2";
-pub const COUNCIL_PING_ADD: &str =
+pub(crate) const COUNCIL_PING_ADD: &str =
     "INSERT INTO council_ping(entry_id,group_id,recipient_sid) VALUES(?1,?2,?3)";
-pub const COUNCIL_REPLIED: &str = "UPDATE council_ping SET state='replied',reply_entry_id=?3 WHERE entry_id=?1 AND recipient_sid=?2 AND reply_entry_id IS NULL";
-pub const COUNCIL_PINGS: &str = "SELECT entry_id,recipient_sid,state,reply_entry_id,delivered_turn_id,delivered_at FROM council_ping";
-pub const COUNCIL_DELIVER_ONE: &str = "UPDATE council_ping SET state='delivered',delivered_turn_id=?3,delivered_at=?4 WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'";
-pub const COUNCIL_UNAVAILABLE: &str = "UPDATE council_ping SET state='unavailable' WHERE entry_id=?1 AND recipient_sid=?2 AND state='pending'";
+pub(crate) const COUNCIL_REPLIED: &str = "UPDATE council_ping SET state='replied',reply_entry_id=?3 WHERE entry_id=?1 AND recipient_sid=?2 AND reply_entry_id IS NULL";
+pub(crate) const COUNCIL_PINGS: &str = "SELECT entry_id,recipient_sid,state,reply_entry_id,delivered_turn_id,delivered_at FROM council_ping";
+pub(crate) const COUNCIL_DELIVER_ONE: &str = "UPDATE council_ping SET state='delivered',delivered_turn_id=?3,delivered_at=?4 WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'";
+pub(crate) const COUNCIL_UNAVAILABLE: &str = "UPDATE council_ping SET state='unavailable' WHERE entry_id=?1 AND recipient_sid=?2 AND state='pending'";
 /// A ping waits for any turn of its recipient. State, not a cursor, stops a second delivery.
-pub const COUNCIL_PENDING: &str = "SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND p.state='pending' ORDER BY p.entry_id LIMIT ?3";
+pub(crate) const COUNCIL_PENDING: &str = "SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND p.state='pending' ORDER BY p.entry_id LIMIT ?3";
 /// Requests a turn ends without an answer: those it saw, and its own task entry.
-pub const COUNCIL_INTERRUPTED: &str = "SELECT e.id,e.author_sid,e.group_id,coalesce(e.thread_id,e.id) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND ((p.state='delivered' AND p.delivered_turn_id=?2) OR (p.state='pending' AND p.entry_id=?3)) AND e.reply_required=1 ORDER BY e.id";
-pub const COUNCIL_INTERRUPT: &str = "UPDATE council_ping SET state='interrupted' WHERE entry_id=?1 AND recipient_sid=?2 AND state IN ('pending','delivered')";
+pub(crate) const COUNCIL_INTERRUPTED: &str = "SELECT e.id,e.author_sid,e.group_id,coalesce(e.thread_id,e.id) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND ((p.state='delivered' AND p.delivered_turn_id=?2) OR (p.state='pending' AND p.entry_id=?3)) AND e.reply_required=1 ORDER BY e.id";
+pub(crate) const COUNCIL_INTERRUPT: &str = "UPDATE council_ping SET state='interrupted' WHERE entry_id=?1 AND recipient_sid=?2 AND state IN ('pending','delivered')";
 
 pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.session_state_id,(SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=t.id ORDER BY s.version DESC LIMIT 1) AS session_turn_state_id FROM session_turn_soul t JOIN session_state ss ON ss.id=t.session_state_id WHERE ss.session_soul_id=?1 AND (t.id=?2 OR (?2 IS NULL AND t.session_state_id=?3 AND t.position=?4))";
 

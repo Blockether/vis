@@ -123,7 +123,7 @@ fn agent_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
         started_at,
         finished_at,
         busy_started_at,
-        elapsed_ms: vis_store::elapsed_ms(worked_ms, busy_started_at, now_ms()),
+        elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now_ms()),
         status,
     })
 }
@@ -181,7 +181,7 @@ fn team_clocks(db: &Connection, leader: &str) -> Result<BTreeMap<String, TeamClo
                 TeamClock {
                     worked_ms,
                     busy_started_at,
-                    elapsed_ms: vis_store::elapsed_ms(worked_ms, busy_started_at, now_ms()),
+                    elapsed_ms: elapsed_ms(worked_ms, busy_started_at, now_ms()),
                 },
             ))
         },

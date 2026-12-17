@@ -144,21 +144,8 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         let target =
             Target::host().ok_or_else(|| invalid("Unsupported native extension platform."))?;
         let stage = Stage::new(&ctx.layout.home)?;
-        let Some((package, insecure)) = (match candidate {
-            Candidate::Directory(root) => {
-                let package =
-                    native_extension::inspect_directory(&root, &stage.0.join("package"), target)?;
-                if options.hash.is_some_and(|hash| hash != package.tree_sha256) {
-                    return Err(invalid("The native package tree SHA-256 does not match."));
-                }
-                Some((package, false))
-            }
-            Candidate::Release => prepare_candidate(link, options, &stage.0, target, true)?,
-            Candidate::Archive => prepare_candidate(link, options, &stage.0, target, false)?,
-            Candidate::Catalog(ref approved) => {
-                prepare_approved(approved, options, &stage.0, target)?
-            }
-        }) else {
+        let Some((package, insecure)) = stage_package(candidate, link, options, &stage.0, target)?
+        else {
             return Ok(None);
         };
         review_options(&args, options, is_catalog)?;
@@ -173,6 +160,29 @@ pub(crate) fn command(ctx: &Ctx, args: &[String]) -> Option<io::Result<()>> {
         Ok(Some(()))
     };
     run().transpose()
+}
+
+/// Stage the package of a candidate. A directory is read in place and checked against `--sha256`.
+fn stage_package(
+    candidate: Candidate,
+    link: &str,
+    options: Options<'_>,
+    stage: &Path,
+    target: Target,
+) -> io::Result<Option<(Review, bool)>> {
+    match candidate {
+        Candidate::Directory(root) => {
+            let package =
+                native_extension::inspect_directory(&root, &stage.join("package"), target)?;
+            if options.hash.is_some_and(|hash| hash != package.tree_sha256) {
+                return Err(invalid("The native package tree SHA-256 does not match."));
+            }
+            Ok(Some((package, false)))
+        }
+        Candidate::Release => prepare_candidate(link, options, stage, target, true),
+        Candidate::Archive => prepare_candidate(link, options, stage, target, false),
+        Candidate::Catalog(approved) => prepare_approved(&approved, options, stage, target),
+    }
 }
 
 /// Fetch the release that Extension Center approved and check that it is that release.

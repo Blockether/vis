@@ -110,6 +110,23 @@ pub(super) fn soul(g: &Gateway, facts: &SessionFacts) -> Value {
     payload
 }
 
+/// Tell each extension of a new session which of its parameter names were renamed.
+pub(super) async fn warn_names(
+    g: &Gateway,
+    sid: &str,
+    warnings: Vec<(String, String)>,
+) -> Result<(), ApiError> {
+    for (extension, text) in warnings {
+        g.extension_notice(
+            &extension,
+            Some(sid),
+            json!({"text": text, "level": "warn", "title": "Extension parameter name"}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Start the file index of a new session root. The work runs in the
 /// background, so the reply does not wait for it.
 fn prewarm(g: &Gateway, s: &SessionFacts) {
@@ -631,8 +648,10 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
             _ => return Err(create_error("provider and model must be given together")),
         };
         let account = match &pin {
-            Some(pin) => super::models::pin_account(g, None, &pin.provider, &b["account"]).await?,
-            None if b["account"].is_null() => None,
+            Some(pin) => {
+                super::models::pin_account(g, None, &pin.provider, field(&b, "account")).await?
+            }
+            None if field(&b, "account").is_null() => None,
             None => return Err(create_error("account needs a provider and a model")),
         };
         let key = b["idempotency_key"]
@@ -723,14 +742,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 g.services()
                     .client_extensions
                     .attach_new(s.session.id.clone(), owner, manifest);
-                for (extension, text) in warnings {
-                    g.extension_notice(
-                        &extension,
-                        Some(&s.session.id),
-                        json!({"text": text, "level": "warn", "title": "Extension parameter name"}),
-                    )
-                    .await?;
-                }
+                warn_names(g, &s.session.id, warnings).await?;
             }
             g.services().events.created(&s);
             g.services().sessions.warm_prompt(&s);
@@ -742,11 +754,7 @@ fn create<'a>(g: &'a Gateway, req: &'a Request, _: Params<'a>) -> ApiFuture<'a, 
                 .store
                 .session_pin_model(s.session.id.clone(), pin.clone(), account.clone())
                 .await?;
-            let mut pref = json!(pin);
-            if let Some(account) = account {
-                pref["account"] = json!(account);
-            }
-            s.session.model_pref = Some(pref);
+            s.session.model_pref = Some(with_account(json!(pin), account));
         }
         let session = &s.session;
         let payload = if include.0.is_empty() {

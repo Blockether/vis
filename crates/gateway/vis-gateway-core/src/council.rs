@@ -351,12 +351,15 @@ async fn everyone(
     let author = store.agent_get(sid.into()).await?;
     let mut out = Vec::new();
     for (member, _) in members.iter().filter(|(m, _)| m.session_id != sid) {
-        let keep = match store.agent_get(member.session_id.clone()).await? {
-            None => true,
-            Some(row) => author.as_ref().is_some_and(|me| {
-                me["leader_id"] == row["leader_id"] && me["team_id"] == row["team_id"]
-            }),
-        };
+        let same = |me: &Value, row: &Value, key: &str| me.get(key) == row.get(key);
+        let keep = store
+            .agent_get(member.session_id.clone())
+            .await?
+            .is_none_or(|row| {
+                author
+                    .as_ref()
+                    .is_some_and(|me| same(me, &row, "leader_id") && same(me, &row, "team_id"))
+            });
         if keep {
             out.push(member.session_id.clone());
         }
@@ -892,7 +895,12 @@ async fn publish_inner(
                 "files needs exactly one recipient: an idle subagent of this session, in ping or as the author of the reply_to entry",
             ));
         };
-        if recipient.active || matches!(child["status"].as_str(), Some("queued" | "running")) {
+        if recipient.active
+            || matches!(
+                child.get("status").and_then(Value::as_str),
+                Some("queued" | "running")
+            )
+        {
             return Err(invalid(
                 "The subagent still runs. Give it more files with council.grant.",
             ));

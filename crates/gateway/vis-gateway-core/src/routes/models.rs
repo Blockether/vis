@@ -1,5 +1,5 @@
 use super::{
-    common::{invalid, not_found, path_id},
+    common::{field, invalid, not_found, path_id, with_account},
     providers, sessions,
 };
 use crate::{
@@ -33,9 +33,15 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             let model = pin_text(&body["model"])?;
             let account = match (provider, model) {
                 (Some(provider), Some(_)) => {
-                    pin_account(g, Some(&found.session.id), provider, &body["account"]).await?
+                    pin_account(
+                        g,
+                        Some(&found.session.id),
+                        provider,
+                        field(&body, "account"),
+                    )
+                    .await?
                 }
-                _ if body["account"].is_null() => None,
+                _ if field(&body, "account").is_null() => None,
                 _ => return Err(invalid("account needs a provider and a model")),
             };
             if let Some(provider) = provider {
@@ -57,11 +63,8 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
             host.session_pin(found.session.id.clone(), pin.clone(), account.clone())
                 .await?;
             pin.map(|pin| {
-                let mut value = json!({"provider": if pin.provider.is_empty() {None} else {Some(pin.provider)}, "model":pin.model});
-                if let Some(account) = account {
-                    value["account"] = json!(account);
-                }
-                value
+                let value = json!({"provider": if pin.provider.is_empty() {None} else {Some(pin.provider)}, "model":pin.model});
+                with_account(value, account)
             })
             .unwrap_or_default()
         };
@@ -82,11 +85,7 @@ async fn preview_default(
         let Some(first) = sticky.routes.into_iter().next() else {
             return Ok(Value::Null);
         };
-        let mut route = json!(first);
-        if let Some(account) = sticky.account {
-            route["account"] = json!(account);
-        }
-        return Ok(route);
+        return Ok(with_account(json!(first), sticky.account));
     }
     let configured = g.services().providers.session_default(facts).await?;
     if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
@@ -176,7 +175,7 @@ pub(super) async fn pin_account(
         }
         None => router.snapshot(crate::services::Probe::None).await?,
     };
-    let listed = fleet["providers"]
+    let listed = field(&fleet, "providers")
         .as_array()
         .into_iter()
         .flatten()

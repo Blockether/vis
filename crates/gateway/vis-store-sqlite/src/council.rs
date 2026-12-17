@@ -93,6 +93,47 @@ impl SqliteStore {
     }
 }
 
+/// End one open request of an interrupted turn and tell its author once.
+/// False when the request was already answered or ended.
+fn interrupt_one(
+    db: &Connection,
+    sid: &str,
+    turn: &str,
+    at: i64,
+    (id, author, group, thread): (i64, String, Option<String>, i64),
+) -> Result<bool> {
+    if db.execute(sql::COUNCIL_INTERRUPT, params![id, sid])? == 0 {
+        return Ok(false);
+    }
+    let key = format!("interrupted:{id}");
+    if author == sid || replay(db, sid, &key)?.is_some() {
+        return Ok(true);
+    }
+    let notice: i64 = db.query_row(
+        sql::COUNCIL_ADD,
+        params![
+            group,
+            sid,
+            turn,
+            "host",
+            Option::<String>::None,
+            thread,
+            false,
+            id,
+            Option::<String>::None,
+            format!(
+                "Request #{id} is interrupted: the recipient's turn ended without an answer. Ask again or continue without it."
+            ),
+            at,
+            key,
+            format!("interrupted:{id}"),
+        ],
+        |r| r.get(0),
+    )?;
+    db.execute(sql::COUNCIL_PING_ADD, params![notice, group, author])?;
+    Ok(true)
+}
+
 fn unique_ids(ids: &[i64]) -> Vec<i64> {
     let mut ids = ids.to_vec();
     ids.sort_unstable();
@@ -313,9 +354,10 @@ impl CouncilStore for SqliteStore {
         at: i64,
     ) -> vis_store::Result<usize> {
         self.write(|db| {
-            let mut n = 0;
+            let mut n: usize = 0;
             for id in unique_ids(ids) {
-                n += db.execute(sql::COUNCIL_DELIVER_ONE, params![sid, id, turn, at])?;
+                let done = db.execute(sql::COUNCIL_DELIVER_ONE, params![sid, id, turn, at])?;
+                n = n.saturating_add(done);
             }
             Ok(n)
         })
@@ -331,46 +373,24 @@ impl CouncilStore for SqliteStore {
         at: i64,
     ) -> vis_store::Result<usize> {
         self.write(|db| {
-            let open = rows(db, sql::COUNCIL_INTERRUPTED, params![sid, turn, entry], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            })?;
-            let mut n = 0;
-            for (id, author, group, thread) in open {
-                if db.execute(sql::COUNCIL_INTERRUPT, params![id, sid])? == 0 {
-                    continue;
+            let open = rows(
+                db,
+                sql::COUNCIL_INTERRUPTED,
+                params![sid, turn, entry],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )?;
+            let mut n: usize = 0;
+            for request in open {
+                if interrupt_one(db, sid, turn, at, request)? {
+                    n = n.saturating_add(1);
                 }
-                n += 1;
-                let key = format!("interrupted:{id}");
-                if author == sid || replay(db, sid, &key)?.is_some() {
-                    continue;
-                }
-                let notice: i64 = db.query_row(
-                    sql::COUNCIL_ADD,
-                    params![
-                        group,
-                        sid,
-                        turn,
-                        "host",
-                        Option::<String>::None,
-                        thread,
-                        false,
-                        id,
-                        Option::<String>::None,
-                        format!(
-                            "Request #{id} is interrupted: the recipient's turn ended without an answer. Ask again or continue without it."
-                        ),
-                        at,
-                        key,
-                        format!("interrupted:{id}"),
-                    ],
-                    |r| r.get(0),
-                )?;
-                db.execute(sql::COUNCIL_PING_ADD, params![notice, group, author])?;
             }
             Ok(n)
         })
