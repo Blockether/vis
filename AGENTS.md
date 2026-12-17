@@ -41,8 +41,13 @@
 
 ## Shared checkout
 - Many sessions edit one checkout on `main`. Keep other sessions' edits, even in the same file.
-- Asked to change files -> commit your hunks and push to `main` once your checks pass. Build the commit
-  on `origin/main` with a private index (`GIT_INDEX_FILE`), stage only your paths, never `git add -A`.
+- Trunk: local `main` in ~/vis is `origin/main`, and `HEAD` moves with every commit. No branches,
+  worktrees, private index or `git commit-tree`.
+- Asked to change files -> once your checks pass, `git commit -o <your paths>` on local `main`
+  (never `git add -A`), then `git push`. Rejected -> `git pull --rebase --autostash`, rerun the
+  affected tests, push again.
+- End of turn -> no unpushed commits and no finished uncommitted work.
+- Never `git reset --hard`, `git checkout -- .` or `git stash drop` on other sessions' changes.
 - Your push moves or deletes a file that another session edits -> `council.publish` with the path and
   the step it needs, `ping={"paths": [path]}`.
 
