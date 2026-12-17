@@ -435,18 +435,20 @@ impl Factories for NativeExecution {
                 ),
                 all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
-            let provider =
-                if let Some(lease) = self.runtime.provider_scope(&facts.session.id, true).await? {
-                    if route.is_none() {
-                        route = lease.session_default(facts).map(|pin| Route {
-                            provider: pin.provider,
-                            model: pin.model,
-                        });
-                    }
-                    Rc::new(providers::project::driver(&self.runtime, &provider, lease).await)
-                } else {
-                    provider
-                };
+            let provider = if let Some(lease) =
+                self.runtime.provider_scope(&facts.session.id, true).await?
+            {
+                if route.is_none() {
+                    route = lease.session_default(facts).map(|pin| Route {
+                        provider: pin.provider,
+                        model: pin.model,
+                    });
+                }
+                let project = providers::project_key(facts);
+                Rc::new(providers::project::driver(&self.runtime, &provider, &project, lease).await)
+            } else {
+                provider
+            };
             let route = match route {
                 Some(route) => Some(route),
                 None => self.routes.session_default(facts).await?.map(|pin| Route {

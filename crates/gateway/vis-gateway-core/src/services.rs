@@ -7,7 +7,7 @@ use crate::{
     store::{ModelPin, NewSession, SessionFacts, Store, UnavailableStore},
 };
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
 pub use vis_contract::shell::ShellStart;
 
 pub type ApiFuture<'a, T> = LocalBoxFuture<'a, Result<T, ApiError>>;
@@ -44,6 +44,12 @@ pub trait Routing {
     /// Report whether one account of a provider has quota now. Do not probe it.
     fn account_available(&self, _provider: &str, _account: &str) -> bool {
         true
+    }
+
+    /// Project providers of a session that cannot take a turn now (rule 6). Their health
+    /// belongs to the session's project, so `route_available` does not see it.
+    fn project_blocked<'a>(&'a self, _session: &'a str) -> ApiFuture<'a, BTreeSet<String>> {
+        Box::pin(async { Ok(BTreeSet::new()) })
     }
 
     /// Suggest a fallback only while the preferred provider cannot take a turn.

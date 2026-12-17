@@ -90,8 +90,8 @@ impl ModelDriver {
         };
         let _claim = Claim {
             health,
-            provider: key,
-            trial,
+            keys: [key, key],
+            trials: [trial, false],
         };
         let resolved = self
             .resolve(id, None, None, replay.timeouts.headers)

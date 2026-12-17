@@ -10,7 +10,8 @@ status and limits, add with a label, sign in and out per account, pin text
 pinned account (store generation 45), the account on the turn row and stickiness to it,
 rule 4 and the driver honouring a pinned account. A gateway test over HTTP covers rules 2,
 3 and 5 with two accounts. The turn row keeps its account from the first step, and the
-Alibaba console sign-ins moved to `auth/`. Not built: one health map for projects; asking the
+Alibaba console sign-ins moved to `auth/`. Rule 6 for projects: one health map per project. Step 5: per-model
+blocks, one trial request after a reset, and stale usage rows ignored. Not built: asking the
 person about a duplicate workspace sign-in.
 
 ## Goal
@@ -69,13 +70,21 @@ accounts, the turn row must also store `account`.
 - A direct refusal and a usage report keep separate deadlines, so a stale report cannot lift a
   fresh refusal.
 - Once the deadline passes, the provider returns to its place in the order. No restart.
+  One request tries it first (`Admission::Trial`); the others take the next route until that
+  request answers. A refusal blocks it again; a success opens it for all.
+- A usage report with quota left lifts the report's own block. A row whose reset already
+  passed blocks nothing, even with `is_exhausted`.
+- A quota refusal whose message names the model blocks only that model on that account
+  (`router::model_key`, `account#model`). The account's other models still run, and the
+  same model runs on the next account (rule 2). Any other quota refusal blocks the account.
 - A rounded "0%" in the status bar does not block a provider; only `is_exhausted` or a refusal
   does.
 
-Known gap: a project that defines its own provider gets private health in `scoped()`, but
-`routes_from_snapshot` checks only the shared router. A refusal from that project provider is
-not seen when routes are chosen. Rule 6 needs one health map in the gateway, keyed by project
-and account.
+Projects (rule 6): the base driver keeps one health map per project, keyed by the session's
+canonical root (else the session id). `ModelDriver::scoped(project, ...)` uses it, so the next
+turn of the project sees a refusal. Route choice (`agents::scoped_routes`) asks
+`Routing::project_blocked(session)` and skips those providers, as it skips machine providers
+that `route_available` rejects.
 
 ## Router changes
 
@@ -86,8 +95,8 @@ and account.
   only that account. So `ordered_routes` needs no expansion of its own.
 - Built: health and quota key on the account id, the primary's too (`provider@uuid`), so a
   new account order moves no state. Only credentials without accounts (project, test) key on
-  `provider`. A usage report blocks the current primary. Quota blocks a whole account;
-  per-model blocks are step 5.
+  `provider`. A usage report blocks the current primary. A quota refusal blocks a whole
+  account, or one model on it when its message names the model.
 - Built: the driver skips one account after a failure, not the whole provider, and resolves
   credentials with `resolve_account`. A project overlay (`scoped`) keeps the machine accounts.
 - Built: the reply names the account it ran on (`ContinuationFacts.account`). A routed turn
@@ -221,8 +230,8 @@ Contract shape (built in `fdd9cfc33`; fixture `contract/fixtures/provider-accoun
    `route`, thread cursors per account, subagent start on the leader's account, one health
    map for projects.
 4. Contract, then SDK, TUI and Companion together.
-5. Later: per-model blocks inside an account, one trial request after a reset, ignore usage rows
-   whose reset already passed.
+5. Built: per-model blocks inside an account, one trial request after a reset, usage rows
+   whose reset already passed are ignored.
 
 ## Prior art
 

@@ -282,7 +282,11 @@ struct Driver {
     config: RefCell<Configured>,
     live: RefCell<BTreeMap<String, Vec<Model>>>,
     health: Rc<RefCell<Health>>,
-    project_health: Option<(BTreeSet<String>, RefCell<Health>)>,
+    /// The health of this driver's project providers: one map per project, shared by
+    /// every scoped driver of that project (rule 6).
+    project_health: Option<(BTreeSet<String>, Rc<RefCell<Health>>)>,
+    /// The health maps of all projects, keyed by project. Shared with the scoped drivers.
+    projects: Rc<RefCell<BTreeMap<String, Rc<RefCell<Health>>>>>,
     probes: RefCell<ProbeCache>,
     windows: RefCell<BTreeMap<String, BTreeMap<&'static str, RateWindow>>>,
     descriptions: Rc<vision::Descriptions>,
@@ -424,6 +428,7 @@ impl ModelDriver {
             live: RefCell::default(),
             health: Rc::default(),
             project_health: None,
+            projects: Rc::default(),
             probes: RefCell::default(),
             windows: RefCell::default(),
             catalog: Catalog::default(),
@@ -445,8 +450,15 @@ impl ModelDriver {
         })
     }
 
-    /// Overlay reviewed providers without sharing their health or credential state with the machine fleet.
-    pub fn scoped(&self, definitions: Vec<Definition>, project: Rc<dyn Credentials>) -> Self {
+    /// Overlay reviewed providers without sharing their health or credential state with the
+    /// machine fleet. Their health belongs to `key`, the project: every scoped driver of that
+    /// project sees it, and so does route choice through `project_blocked`.
+    pub fn scoped(
+        &self,
+        key: &str,
+        definitions: Vec<Definition>,
+        project: Rc<dyn Credentials>,
+    ) -> Self {
         let ids = definitions
             .iter()
             .map(|def| def.id.clone())
@@ -476,7 +488,15 @@ impl ModelDriver {
             driver = driver.with_thread_cursors(store);
         }
         driver.0.health = self.0.health.clone();
-        driver.0.project_health = Some((ids, RefCell::new(Health::new(self.0.retry.breaker))));
+        let health = self
+            .0
+            .projects
+            .borrow_mut()
+            .entry(key.into())
+            .or_insert_with(|| Rc::new(RefCell::new(Health::new(self.0.retry.breaker))))
+            .clone();
+        driver.0.project_health = Some((ids, health));
+        driver.0.projects = self.0.projects.clone();
         driver.0.descriptions = self.0.descriptions.clone();
         driver.0.spend = self.0.spend.clone();
         driver.0.calibration = self.0.calibration.clone();
@@ -511,7 +531,25 @@ impl ModelDriver {
     pub(crate) fn report_quota(&self, id: &str, until: u64) {
         // A usage report reads the primary account's sign-in.
         let key = self.health_key(id, None);
-        self.health(&key).borrow_mut().report_quota(&key, until);
+        self.health(&key)
+            .borrow_mut()
+            .report_quota(&key, until, self.now());
+    }
+
+    /// The project providers of `project` that cannot take a turn now (rule 6).
+    pub fn project_blocked(&self, project: &str) -> Vec<String> {
+        let Some(health) = self.0.projects.borrow().get(project).cloned() else {
+            return Vec::new();
+        };
+        let mut blocked: Vec<String> = health
+            .borrow()
+            .blocked(self.now())
+            .iter()
+            .filter(|key| !key.contains('#'))
+            .map(|key| router::key_provider(key).to_owned())
+            .collect();
+        blocked.dedup();
+        blocked
     }
 
     /// The account id of a route: the named account, else the provider's primary.
@@ -549,6 +587,20 @@ impl ModelDriver {
                 self.health(&key).borrow().admission(&key, self.now(), true),
                 Admission::Ready | Admission::Trial
             )
+    }
+
+    /// Whether only the model of `pick` is held: its account is open, the model is not.
+    fn model_blocked(&self, pick: &Pick) -> bool {
+        let key = self.health_key(&pick.provider, pick.account.as_deref());
+        let health = self.health(&key).borrow();
+        let now = self.now();
+        let open = |key: &str, auth| {
+            matches!(
+                health.admission(key, now, auth),
+                Admission::Ready | Admission::Trial
+            )
+        };
+        open(&key, true) && !open(&router::model_key(&key, &pick.model), false)
     }
 
     /// Fallback account ids of `provider`, in order. The primary is not listed.
@@ -857,17 +909,28 @@ fn fallback_event(
     Some(event)
 }
 
+/// Trials held on health keys; each is released unless a result was learned.
 struct Claim<'a> {
     health: &'a RefCell<Health>,
-    provider: &'a str,
-    trial: bool,
+    keys: [&'a str; 2],
+    trials: [bool; 2],
 }
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        if self.trial {
-            self.health.borrow_mut().release(self.provider);
+        for (key, trial) in self.keys.into_iter().zip(self.trials) {
+            if trial {
+                self.health.borrow_mut().release(key);
+            }
         }
     }
+}
+
+/// Whether a quota refusal names the model, so it holds that model and not the account.
+fn names_model(message: &str, model: &str) -> bool {
+    !model.is_empty()
+        && message
+            .to_ascii_lowercase()
+            .contains(&model.to_ascii_lowercase())
 }
 
 /// One provider account and model to run.
@@ -1163,7 +1226,7 @@ impl ModelDriver {
         for (index, pick) in order.iter().enumerate() {
             // One failed account skips only that account (rule 2).
             let key = pick.key();
-            if tried.contains(&key) {
+            if tried.contains(&key) || tried.contains(&router::model_key(&key, &pick.model)) {
                 continue;
             }
             let (Some(def), Some(model)) = (
@@ -1234,7 +1297,12 @@ impl ModelDriver {
                         return Err(failed);
                     }
                     if class.category != Category::ModelUnavailable {
-                        tried.insert(key);
+                        // A block of one model leaves the account's other models (step 5).
+                        tried.insert(if self.model_blocked(pick) {
+                            router::model_key(&key, &pick.model)
+                        } else {
+                            key
+                        });
                     }
                     // A route that sent nothing keeps the evidence of a real failure.
                     let sent = !matches!(
@@ -1392,30 +1460,30 @@ impl ModelDriver {
         let key = &router::account_key(id, account_id.as_deref());
         // Thread state and sockets belong to one account of the session.
         let thread = &thread_key(&call.run.session_id, account_id.as_deref());
+        // A quota that names the model holds that model on this account only.
+        let model_key = &router::model_key(key, &model.name);
         let health = self.health(key);
         let start = self.now();
-        let admission = health.borrow_mut().claim(key, start, true);
-        let trial = match admission {
-            Admission::Ready => false,
-            Admission::Trial => true,
-            Admission::WaitUntil(time)
+        let admission = health.borrow_mut().claim_model(key, model_key, start, true);
+        let trials = match admission {
+            Ok(trials) => trials,
+            Err(Admission::WaitUntil(time))
                 if !has_standby
                     && time.saturating_sub(start) <= self.0.retry.breaker.max_wait_ms =>
             {
                 self.notice(call, id, id, &self.cooling(), 0, time.saturating_sub(start));
                 self.0.timer.sleep_ms(time.saturating_sub(start)).await;
-                match health.borrow_mut().claim(key, self.now(), true) {
-                    Admission::Ready => false,
-                    Admission::Trial => true,
-                    _ => return Err(self.cooling()),
-                }
+                health
+                    .borrow_mut()
+                    .claim_model(key, model_key, self.now(), true)
+                    .map_err(|_| self.cooling())?
             }
-            _ => return Err(self.cooling()),
+            Err(_) => return Err(self.cooling()),
         };
         let _claim = Claim {
             health,
-            provider: key,
-            trial,
+            keys: [key, model_key],
+            trials,
         };
         admitted();
         let timeouts = self.timeouts(def);
@@ -1594,7 +1662,13 @@ impl ModelDriver {
                         .borrow_mut()
                         .record(prediction, input);
                     reply.continuation.exact_input_count = exact_count;
-                    health.borrow_mut().accepted(key);
+                    {
+                        let mut learned = health.borrow_mut();
+                        learned.accepted(key);
+                        if learned.knows(model_key) {
+                            learned.accepted(model_key);
+                        }
+                    }
                     if can_replay {
                         self.plan_warm(
                             slot.warm_generation,
@@ -1673,9 +1747,14 @@ impl ModelDriver {
                     .retry_after_ms
                     .filter(|ms| *ms > 0)
                     .unwrap_or(60_000);
+                let scope = if names_model(&failed.failure.message, &model.name) {
+                    model_key
+                } else {
+                    key
+                };
                 health
                     .borrow_mut()
-                    .quota_exhausted(key, now.saturating_add(delay));
+                    .quota_exhausted(scope, now.saturating_add(delay));
             }
             let rate_limit = category == Category::RateLimited;
             if rate_limit {

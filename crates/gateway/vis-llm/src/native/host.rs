@@ -148,6 +148,12 @@ pub trait HostHooks {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// The project of a session, the key of its project providers' health (rule 6).
+    /// Unknown sessions and hosts without projects have none.
+    fn project_key<'a>(&'a self, _session: &'a str) -> ApiFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Lease the reviewed registry of one live session. Unknown sessions have none.
     fn project_bindings<'a>(
         &'a self,

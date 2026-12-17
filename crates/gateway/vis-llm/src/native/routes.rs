@@ -1040,6 +1040,18 @@ impl Routing for Routes {
         self.driver.account_available(provider, Some(account))
     }
 
+    fn project_blocked<'a>(
+        &'a self,
+        session: &'a str,
+    ) -> ApiFuture<'a, std::collections::BTreeSet<String>> {
+        Box::pin(async move {
+            Ok(match self.hooks.project_key(session).await? {
+                Some(project) => self.driver.project_blocked(&project).into_iter().collect(),
+                None => std::collections::BTreeSet::new(),
+            })
+        })
+    }
+
     fn preview_fallback(&self, configured: Option<&ModelPin>) -> Option<ModelPin> {
         let preferred = configured.cloned().or_else(|| self.primary())?;
         if self.route_available(&preferred.provider) {

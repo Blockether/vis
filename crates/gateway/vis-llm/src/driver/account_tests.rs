@@ -45,6 +45,8 @@ struct Accounts {
     order: RefCell<Vec<&'static str>>,
     spent: RefCell<BTreeSet<String>>,
     missing: RefCell<BTreeSet<String>>,
+    /// `credential/model` pairs refused with a quota error that names the model.
+    model_spent: RefCell<BTreeSet<String>>,
     sent: RefCell<Vec<String>>,
     sessions: RefCell<Vec<String>>,
 }
@@ -54,6 +56,7 @@ impl Default for Accounts {
             order: RefCell::new(vec!["a", "b"]),
             spent: RefCell::default(),
             missing: RefCell::default(),
+            model_spent: RefCell::default(),
             sent: RefCell::default(),
             sessions: RefCell::default(),
         }
@@ -77,6 +80,12 @@ impl HttpPort for Accounts {
             (
                 402,
                 br#"{"error":{"code":"insufficient_quota","message":"insufficient_quota"}}"#
+                    .to_vec(),
+            )
+        } else if self.model_spent.borrow().contains(&route) {
+            (
+                402,
+                br#"{"error":{"code":"insufficient_quota","message":"Quota exceeded for model astra."}}"#
                     .to_vec(),
             )
         } else if self.missing.borrow().contains(&route) {
@@ -286,7 +295,7 @@ fn a_scoped_driver_keeps_the_machine_accounts() {
         accounts.clone(),
     )
     .build()
-    .scoped(Vec::new(), Rc::new(Accounts::default()));
+    .scoped("project", Vec::new(), Rc::new(Accounts::default()));
     assert_eq!(driver.fleet()[0].accounts, ["b"]);
     assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
     assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra"]);
@@ -390,5 +399,89 @@ fn the_opencode_session_names_the_account() {
         ["session@a", "session@b"],
         "{:?}",
         accounts.sent
+    );
+}
+
+/// Step 5: a quota refusal that names the model blocks that model on the account, not the
+/// account. The other models of the account still run, and the next turn sends nothing to
+/// the blocked model.
+#[test]
+fn a_model_quota_blocks_only_that_model_of_the_account() {
+    let accounts = Rc::new(Accounts::default());
+    accounts
+        .model_spent
+        .borrow_mut()
+        .extend(["A/astra".into(), "B/astra".into()]);
+    let driver = driver_for(&accounts, "p");
+    assert!(
+        ready(driver.run(&call(), &Slot::silent())).is_ok(),
+        "{:?}",
+        accounts.sent
+    );
+    assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra", "A/opus"]);
+    assert!(driver.account_available("p", None));
+    accounts.sent.borrow_mut().clear();
+    assert!(ready(driver.run(&call(), &Slot::silent())).is_ok());
+    assert_eq!(*accounts.sent.borrow(), ["A/opus"]);
+}
+
+/// Project credentials with one primary account and no ids.
+struct Project;
+impl Credentials for Project {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+        Box::pin(async {
+            Ok(Resolved {
+                credential: Some("A".into()),
+                ..Resolved::default()
+            })
+        })
+    }
+}
+
+/// Rule 6: one health map per project. A refusal that one turn's driver sees is seen by the
+/// next turn's driver and by route choice, and not by another project.
+#[test]
+fn a_project_provider_shares_its_health_across_turns_of_the_project() {
+    let accounts = Rc::new(Accounts::default());
+    accounts.spent.borrow_mut().insert("A/astra".into());
+    let time = Rc::new(Time::default());
+    let base = ModelDriver::builder(
+        Configured::default(),
+        accounts.clone(),
+        time.clone(),
+        time,
+        accounts.clone(),
+    )
+    .build();
+    let defined = || {
+        vec![Definition {
+            id: "x".into(),
+            project: true,
+            base_url: Some("http://x.test/v1".into()),
+            models: vec![Model::from_name("astra")],
+            ..Definition::default()
+        }]
+    };
+    let on_x = CallRequest {
+        route: Some(Route {
+            provider: "x".into(),
+            model: "astra".into(),
+        }),
+        ..call()
+    };
+    let first = base.scoped("/work/one", defined(), Rc::new(Project));
+    assert!(ready(first.run(&on_x, &Slot::silent())).is_err());
+    assert_eq!(*accounts.sent.borrow(), ["A/astra"]);
+    let next = base.scoped("/work/one", defined(), Rc::new(Project));
+    assert!(!next.route_available("x"));
+    assert_eq!(base.project_blocked("/work/one"), ["x"]);
+    assert!(base.project_blocked("/work/two").is_empty());
+    assert!(
+        base.scoped("/work/two", defined(), Rc::new(Project))
+            .route_available("x")
     );
 }

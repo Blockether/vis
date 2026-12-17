@@ -739,7 +739,13 @@ fn quota_blocks_the_provider_across_turns_until_reset() {
     assert_eq!(turn(), "m2");
     time.0.set(119_999);
     assert!(!driver.route_available("p1"));
-    let scoped = |id| driver.scoped(vec![define(id, "custom")], Rc::new(Mock::default()));
+    let scoped = |id| {
+        driver.scoped(
+            "project",
+            vec![define(id, "custom")],
+            Rc::new(Mock::default()),
+        )
+    };
     assert!(!scoped("project").route_available("p1"));
     assert!(scoped("p1").route_available("p1"));
     assert_eq!(turn(), "m2");

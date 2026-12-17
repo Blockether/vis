@@ -9,7 +9,7 @@ use vis_events::Kind;
 use vis_gateway_core::{
     ApiError,
     services::{ApiFuture, Configuration, Routing},
-    store::{ModelPin, SessionFacts},
+    store::{ModelPin, SessionFacts, Store as _},
 };
 use vis_llm::native::accounts::{self, AccountEntry, AccountOrder};
 use vis_llm::native::{
@@ -244,6 +244,21 @@ fn convert(entry: vis_config::ConfiguredProvider) -> ConfiguredProvider {
     }
 }
 
+/// The project of a session: its canonical root, else the session itself. Project providers
+/// keep their health under this key, so every turn of the project sees it (rule 6).
+pub(in crate::host) fn project_key(facts: &SessionFacts) -> String {
+    facts.root.as_deref().map_or_else(
+        || facts.session.id.clone(),
+        |root| {
+            let path = std::path::Path::new(root);
+            path.canonicalize()
+                .unwrap_or_else(|_| path.into())
+                .to_string_lossy()
+                .into_owned()
+        },
+    )
+}
+
 struct Hooks {
     config: Configuration,
     owned_root: Option<String>,
@@ -370,6 +385,13 @@ impl HostHooks for Hooks {
                 provider: provider.into(),
                 model: model.into(),
             }))
+        })
+    }
+
+    fn project_key<'a>(&'a self, session: &'a str) -> ApiFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let facts = self.store.session_scope(session.into()).await?;
+            Ok(facts.as_ref().map(project_key))
         })
     }
 

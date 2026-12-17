@@ -5,7 +5,7 @@ use vis_llm_providers::{
     presets::{ApiStyle, PRESETS, effective_base, picker, preset},
     router::{
         Admission, Health, Pick, Probe, ProbeCache, Provider, RoutePolicy, Tags, candidates,
-        fleet_row, selections,
+        fleet_row, model_key, selections,
     },
 };
 use vis_testkit::assert_schema;
@@ -744,4 +744,69 @@ fn health_keys_each_account_apart() {
         vis_llm_providers::router::key_provider(&fallback.key()),
         "p"
     );
+}
+
+/// Step 5: after a quota deadline one request tries the route; the others wait for its answer.
+#[test]
+fn one_trial_request_after_a_quota_reset() {
+    let mut h = Health::default();
+    h.quota_exhausted("p", 10_000);
+    assert_eq!(h.admission("p", 9_999, true), Admission::WaitUntil(10_000));
+    assert_eq!(h.claim("p", 10_000, true), Admission::Trial);
+    assert_eq!(h.claim("p", 10_000, true), Admission::Busy);
+    // The trial is refused again: a new block, then one trial again.
+    h.quota_exhausted("p", 20_000);
+    assert_eq!(h.admission("p", 15_000, true), Admission::WaitUntil(20_000));
+    assert_eq!(h.claim("p", 20_000, true), Admission::Trial);
+    h.accepted("p");
+    assert_eq!(h.claim("p", 20_000, true), Admission::Ready);
+}
+
+/// Step 5: a usage report blocks until its window resets, then one request tries. A report
+/// with quota left lifts its own block, and a row whose reset already passed blocks nothing.
+#[test]
+fn a_report_block_ends_with_one_trial_and_a_stale_row_blocks_nothing() {
+    let mut h = Health::default();
+    h.report_quota("p", 10_000, 0);
+    assert_eq!(h.admission("p", 5_000, true), Admission::WaitUntil(10_000));
+    assert_eq!(h.claim("p", 10_000, true), Admission::Trial);
+    assert_eq!(h.claim("p", 10_000, true), Admission::Busy);
+    h.release("p");
+    h.report_quota("p", 0, 10_500);
+    assert_eq!(h.claim("p", 10_500, true), Admission::Ready);
+    h.report_quota("p", 10_400, 10_500);
+    assert_eq!(h.admission("p", 10_500, true), Admission::Ready);
+}
+
+/// Step 5: a model block holds one model of an account; the account and its other models run.
+#[test]
+fn a_model_block_holds_one_model_of_the_account() {
+    let mut h = Health::default();
+    let astra = model_key("p@a", "astra");
+    let opus = model_key("p@a", "opus");
+    h.quota_exhausted(&astra, 10_000);
+    assert_eq!(
+        h.claim_model("p@a", &astra, 1, true),
+        Err(Admission::WaitUntil(10_000))
+    );
+    assert_eq!(h.claim_model("p@a", &opus, 1, true), Ok([false, false]));
+    assert_eq!(h.admission("p@a", 1, true), Admission::Ready);
+    assert_eq!(
+        h.claim_model("p@a", &astra, 10_000, true),
+        Ok([false, true])
+    );
+    assert_eq!(
+        h.claim_model("p@a", &astra, 10_000, true),
+        Err(Admission::Busy)
+    );
+    // An account block holds every model of it.
+    h.quota_exhausted("p@a", 30_000);
+    assert_eq!(
+        h.claim_model("p@a", &opus, 20_000, true),
+        Err(Admission::WaitUntil(30_000))
+    );
+    assert_eq!(h.blocked(20_000), ["p@a", "p@a#astra"]);
+    // Forgetting an account forgets its models.
+    h.forget("p@a");
+    assert!(h.blocked(20_000).is_empty());
 }

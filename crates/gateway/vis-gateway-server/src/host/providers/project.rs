@@ -217,6 +217,7 @@ pub(in crate::host) async fn fleet(
 pub(in crate::host) async fn driver(
     host: &Rc<crate::host::runtime::Installed>,
     base: &vis_llm::ModelDriver,
+    project: &str,
     lease: Rc<Lease>,
 ) -> vis_llm::ModelDriver {
     let mut definitions = Vec::new();
@@ -229,6 +230,7 @@ pub(in crate::host) async fn driver(
         base.clone()
     } else {
         base.scoped(
+            project,
             definitions,
             Rc::new(ScopedCredentials {
                 host: Rc::downgrade(host),

@@ -1122,16 +1122,21 @@ async fn configured_routes(
     let snapshot = router
         .snapshot_scoped(crate::services::Probe::None, sid)
         .await?;
-    routes_from_snapshot(gw, &setting, &snapshot)
+    scoped_routes(gw, &setting, &snapshot, sid).await
 }
 
-pub(crate) fn routes_from_snapshot(
+/// The routes of a session in priority order. A provider that the router or the session's
+/// project has blocked counts as unavailable (rule 6).
+pub(crate) async fn scoped_routes(
     gw: &Gateway,
     setting: &Value,
     snapshot: &Value,
+    sid: &str,
 ) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    let routing = &gw.services().routing;
+    let blocked = routing.project_blocked(sid).await?;
     let routes = ordered_routes(setting, snapshot, |id| {
-        gw.services().routing.route_available(id)
+        !blocked.contains(id) && routing.route_available(id)
     });
     if routes.is_empty() && setting["mode"] == "custom" {
         return Err(ApiError::new(
@@ -2709,6 +2714,55 @@ mod tests {
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].model, "gpt-6-luna");
         assert_eq!(ordered_routes(&custom, &fleet, |_| false)[0].model, "local");
+    }
+
+    /// Rule 6: a project provider that its project's health blocks is skipped when routes
+    /// are chosen, as a blocked machine provider is.
+    #[test]
+    fn a_blocked_project_provider_is_skipped_when_routes_are_chosen() {
+        use crate::{
+            Config, Ports,
+            ports::Readiness,
+            services::{ApiFuture, Routing, Services},
+            testing::{CountedIds, InlineSpawner, ManualClock, ready},
+        };
+        use std::{collections::BTreeSet, rc::Rc};
+
+        struct Fleet;
+        impl Routing for Fleet {
+            fn project_blocked<'a>(&'a self, session: &'a str) -> ApiFuture<'a, BTreeSet<String>> {
+                let blocked = (session == "s").then(|| "project".to_owned());
+                Box::pin(async move { Ok(blocked.into_iter().collect()) })
+            }
+        }
+        let gw = Gateway::with_services(
+            Config::default(),
+            Ports {
+                clock: Rc::new(ManualClock::default()),
+                random: Rc::new(CountedIds::default()),
+                spawner: Rc::new(InlineSpawner),
+            },
+            Readiness::Ready,
+            Services {
+                routing: Rc::new(Fleet),
+                ..Services::default()
+            },
+        );
+        let fleet = json!({"providers":[
+            {"id":"project","models":["m"]},
+            {"id":"machine","models":["n"]}
+        ]});
+        let setting = json!({"mode":"custom","preset":"balanced","custom":[
+            {"provider":"project","model":"m"}, {"provider":"machine","model":"n"}]});
+        let first = |sid| {
+            ready(scoped_routes(&gw, &setting, &fleet, sid))
+                .unwrap()
+                .unwrap()[0]
+                .provider
+                .clone()
+        };
+        assert_eq!(first("s"), "machine");
+        assert_eq!(first("other"), "project");
     }
 
     #[test]

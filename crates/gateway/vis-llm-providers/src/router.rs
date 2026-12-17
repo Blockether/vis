@@ -56,7 +56,15 @@ pub fn account_key(provider: &str, account: Option<&str>) -> String {
 
 /// The provider id of a health key.
 pub fn key_provider(key: &str) -> &str {
-    key.split_once('@').map_or(key, |(provider, _)| provider)
+    let account = key.split_once('#').map_or(key, |(account, _)| account);
+    account
+        .split_once('@')
+        .map_or(account, |(provider, _)| provider)
+}
+
+/// Health key of one model on one account (`account_key`), for a quota that names the model.
+pub fn model_key(account: &str, model: &str) -> String {
+    format!("{account}#{model}")
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -310,6 +318,10 @@ struct ProviderHealth {
     limited_until: u64,
     quota_until: u64,
     report_until: u64,
+    /// A refusal or a report blocked the route. Once its deadline passes, one request tries
+    /// it before the others follow.
+    quota_probe: bool,
+    report_probe: bool,
     forced_refreshes: VecDeque<u64>,
     refreshed_at: Option<u64>,
     auth_until: u64,
@@ -428,11 +440,58 @@ impl Health {
         if limit > now {
             return Admission::WaitUntil(limit);
         }
-        match (p.opened_until, p.trial) {
-            (None, _) => Admission::Ready,
-            (Some(_), true) => Admission::Busy,
-            (Some(_), false) => Admission::Trial,
+        let probe = p.opened_until.is_some() || p.quota_probe || p.report_probe;
+        match (probe, p.trial) {
+            (false, _) => Admission::Ready,
+            (true, true) => Admission::Busy,
+            (true, false) => Admission::Trial,
         }
+    }
+
+    /// Claim an account (`key`) and one model on it (`model`). A block of either holds the
+    /// route. `Ok` names the trials claimed: `[account, model]`; release each when no result
+    /// is learned.
+    pub fn claim_model(
+        &mut self,
+        key: &str,
+        model: &str,
+        now: u64,
+        enforce_auth: bool,
+    ) -> Result<[bool; 2], Admission> {
+        let account = self.admission(key, now, enforce_auth);
+        let own = self.admission(model, now, false);
+        match (account, own) {
+            (Admission::WaitUntil(a), Admission::WaitUntil(b)) => {
+                Err(Admission::WaitUntil(a.max(b)))
+            }
+            (Admission::WaitUntil(t), _) | (_, Admission::WaitUntil(t)) => {
+                Err(Admission::WaitUntil(t))
+            }
+            (Admission::Busy, _) | (_, Admission::Busy) => Err(Admission::Busy),
+            _ => Ok([
+                self.claim(key, now, enforce_auth) == Admission::Trial,
+                self.claim(model, now, false) == Admission::Trial,
+            ]),
+        }
+    }
+
+    /// Whether `key` has any state, so a success does not add rows for every model.
+    pub fn knows(&self, key: &str) -> bool {
+        self.providers.contains_key(key)
+    }
+
+    /// The keys that cannot take a request now, sorted.
+    pub fn blocked(&self, now: u64) -> Vec<String> {
+        self.providers
+            .keys()
+            .filter(|key| {
+                matches!(
+                    self.admission(key, now, true),
+                    Admission::WaitUntil(_) | Admission::Busy
+                )
+            })
+            .cloned()
+            .collect()
     }
 
     /// Check and claim a half-open provider in one operation. Call `release` if no result is learned.
@@ -483,15 +542,23 @@ impl Health {
     pub fn quota_exhausted(&mut self, provider: &str, until: u64) {
         let p = self.entry(provider);
         p.quota_until = p.quota_until.max(until);
+        p.quota_probe = true;
         p.trial = false;
     }
 
-    pub fn report_quota(&mut self, provider: &str, until: u64) {
-        self.entry(provider).report_until = until;
+    /// A usage report blocks until `until`. A report row whose reset already passed
+    /// (`until <= now`) blocks nothing and ends the report's own block.
+    pub fn report_quota(&mut self, provider: &str, until: u64, now: u64) {
+        let p = self.entry(provider);
+        p.report_until = until;
+        p.report_probe = until > now;
     }
 
+    /// Drop the state of a key and of the models on it.
     pub fn forget(&mut self, provider: &str) {
-        self.providers.remove(provider);
+        let models = model_key(provider, "");
+        self.providers
+            .retain(|key, _| key != provider && !key.starts_with(&models));
     }
 
     pub fn accepted(&mut self, provider: &str) {
@@ -503,6 +570,8 @@ impl Health {
         p.auth_until = 0;
         p.auth_strikes = 0;
         p.refreshed_at = None;
+        p.quota_probe = false;
+        p.report_probe = false;
     }
 
     pub fn grant_forced_refresh(&mut self, provider: &str, now: u64) -> bool {

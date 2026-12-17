@@ -100,17 +100,18 @@ async fn creation_snapshot(
     let fleet = router
         .snapshot_scoped(crate::services::Probe::None, &facts.session.id)
         .await?;
-    let default =
-        if let Some(routes) = crate::agents::routes_from_snapshot(g, &settings.routing, &fleet)? {
-            routes.into_iter().next()
+    let default = if let Some(routes) =
+        crate::agents::scoped_routes(g, &settings.routing, &fleet, &facts.session.id).await?
+    {
+        routes.into_iter().next()
+    } else {
+        let configured = g.services().providers.session_default(facts).await?;
+        if settings.fallback {
+            router.preview_fallback(configured.as_ref()).or(configured)
         } else {
-            let configured = g.services().providers.session_default(facts).await?;
-            if settings.fallback {
-                router.preview_fallback(configured.as_ref()).or(configured)
-            } else {
-                configured
-            }
-        };
+            configured
+        }
+    };
     let model = json!({"model":facts.session.model_pref,"default":default});
     let active = facts
         .session
