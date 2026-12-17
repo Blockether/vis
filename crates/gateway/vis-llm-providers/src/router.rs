@@ -22,12 +22,41 @@ pub struct Provider {
     pub shared: Option<String>,
     pub reasoning_level: Option<String>,
     pub reasoning_effort: Option<String>,
+    /// Fallback account ids of this provider, in order. The primary is implicit and first.
+    pub accounts: Vec<String>,
 }
 
+/// One route. `account` None is the primary account of `provider`.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Pick {
     pub provider: String,
+    pub account: Option<String>,
     pub model: String,
+}
+
+impl Pick {
+    /// The health and quota key of this route's account.
+    pub fn key(&self) -> String {
+        account_key(&self.provider, self.account.as_deref())
+    }
+
+    fn same_model(&self, other: &Self) -> bool {
+        self.provider == other.provider && self.model == other.model
+    }
+}
+
+/// Health and quota key of one account: the provider id for the primary,
+/// `provider@account` for a fallback account.
+pub fn account_key(provider: &str, account: Option<&str>) -> String {
+    match account {
+        Some(account) => format!("{provider}@{account}"),
+        None => provider.to_owned(),
+    }
+}
+
+/// The provider id of a health key.
+pub fn key_provider(key: &str) -> &str {
+    key.split_once('@').map_or(key, |(provider, _)| provider)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -66,6 +95,7 @@ fn tagged<'a, 'f>(
         .or_else(|| p.models.first())?;
     Some(Pick {
         provider: p.id.clone(),
+        account: None,
         model: model.name.clone(),
     })
 }
@@ -103,6 +133,9 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
         if policy.excluded_providers.contains(&p.id) {
             continue;
         }
+        let accounts: Vec<Option<&String>> = core::iter::once(None)
+            .chain(p.accounts.iter().map(Some))
+            .collect();
         for (mi, m) in p.models.iter().enumerate() {
             // Custom models can omit capability metadata. Only an explicit
             // refusal excludes them from turns that offer tools.
@@ -111,14 +144,11 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
                     Some(supported) => !supported,
                     None => preset(&p.id).is_some(),
                 };
-            let pick = Pick {
+            let group = Pick {
                 provider: p.id.clone(),
+                account: None,
                 model: m.name.clone(),
             };
-            let pinned = first == Some(&pick);
-            if policy.fallback == Some(false) && !pinned {
-                continue;
-            }
             // A disabled fallback must return the pinned route's own error.
             if policy.fallback != Some(false)
                 && (!p.reachable
@@ -132,29 +162,59 @@ pub fn candidates(fleet: &[Provider], tags: Tags<'_>, policy: &RoutePolicy<'_>) 
             {
                 continue;
             }
-            if policy.excluded_models.contains(&pick) {
+            if policy.excluded_models.contains(&group) {
                 continue;
             }
-            let listed = policy.models.iter().position(|m| *m == pick);
-            if !policy.models.is_empty() && !pinned && listed.is_none() {
-                continue;
-            }
-            let root = if pinned {
-                0
-            } else if let Some(at) = listed {
-                at.saturating_add(1)
-            } else if fallback.as_ref() == Some(&pick) {
-                usize::MAX - 1
-            } else {
-                usize::MAX
-            };
+            let pinned_model = first.is_some_and(|pin| pin.same_model(&group));
+            let pin_account = first.and_then(|pin| pin.account.as_ref());
+            let score = policy.scores.get(&group).copied().unwrap_or(0);
             let preferred = policy
                 .prefer_providers
                 .iter()
                 .position(|v| *v == p.id)
                 .unwrap_or(usize::MAX);
-            let score = policy.scores.get(&pick).copied().unwrap_or(0);
-            ranked.push(((root, preferred, core::cmp::Reverse(score), pi, mi), pick));
+            for (ai, account) in accounts.iter().enumerate() {
+                let pick = Pick {
+                    account: account.cloned(),
+                    ..group.clone()
+                };
+                let pinned = pinned_model && pick.account.as_ref() == pin_account;
+                if policy.fallback == Some(false) && !pinned {
+                    continue;
+                }
+                // An entry that names an account lists only that account.
+                let listed = policy.models.iter().position(|m| *m == pick).or_else(|| {
+                    policy
+                        .models
+                        .iter()
+                        .position(|m| m.account.is_none() && m.same_model(&pick))
+                });
+                if !policy.models.is_empty() && !pinned_model && listed.is_none() {
+                    continue;
+                }
+                let root = if pinned_model {
+                    0
+                } else if let Some(at) = listed {
+                    at.saturating_add(1)
+                } else if fallback.as_ref().is_some_and(|f| f.same_model(&pick)) {
+                    usize::MAX - 1
+                } else {
+                    usize::MAX
+                };
+                // Rule 2: the same model on the next account before the next model.
+                let account_rank = if pinned { 0 } else { ai.saturating_add(1) };
+                ranked.push((
+                    (
+                        root,
+                        preferred,
+                        core::cmp::Reverse(score),
+                        pi,
+                        mi,
+                        account_rank,
+                    ),
+                    pick,
+                ));
+            }
         }
     }
     ranked.sort_by_key(|(key, _)| *key);

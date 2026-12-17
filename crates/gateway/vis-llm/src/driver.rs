@@ -7,7 +7,7 @@ mod vision;
 mod warm;
 
 use crate::{
-    Configured, CredentialError, Credentials, Definition, Resolved,
+    Account, Configured, CredentialError, Credentials, Definition, Resolved,
     transport::{Body, before},
 };
 use serde_json::Value;
@@ -489,9 +489,10 @@ impl ModelDriver {
     pub fn configure(&self, config: Configured) {
         self.0.config.replace(config.without_duplicate_ids());
     }
-    fn health(&self, provider: &str) -> &RefCell<Health> {
+    /// The health map of a health key: the project's own for its providers.
+    fn health(&self, key: &str) -> &RefCell<Health> {
         if let Some((ids, health)) = &self.0.project_health
-            && ids.contains(provider)
+            && ids.contains(router::key_provider(key))
         {
             return health;
         }
@@ -512,14 +513,32 @@ impl ModelDriver {
     }
 
     /// Return the current verdict without claiming a half-open provider.
+    /// A provider is available while any of its accounts is.
     pub fn route_available(&self, provider: &str) -> bool {
-        !self.auth_rejected(provider)
+        core::iter::once(None)
+            .chain(self.fallback_accounts(provider).into_iter().map(Some))
+            .any(|account| self.account_available(provider, account.as_deref()))
+    }
+
+    fn account_available(&self, provider: &str, account: Option<&str>) -> bool {
+        let key = router::account_key(provider, account);
+        // The sign-in probe checks the primary account only.
+        !(account.is_none() && self.auth_rejected(provider))
             && matches!(
-                self.health(provider)
-                    .borrow()
-                    .admission(provider, self.now(), true),
+                self.health(&key).borrow().admission(&key, self.now(), true),
                 Admission::Ready | Admission::Trial
             )
+    }
+
+    /// Fallback account ids of `provider`, in order. The primary is not listed.
+    fn fallback_accounts(&self, provider: &str) -> Vec<String> {
+        self.0
+            .credentials
+            .accounts(provider)
+            .into_iter()
+            .filter(|a| !a.is_primary)
+            .map(|a| a.id)
+            .collect()
     }
 
     pub fn fleet(&self) -> Vec<router::Provider> {
@@ -530,10 +549,14 @@ impl ModelDriver {
             .providers
             .iter()
             .map(|def| {
-                def.row(
+                let mut row = def.row(
                     &self.0.catalog,
                     live.get(&def.id).map(Vec::as_slice).unwrap_or_default(),
-                )
+                );
+                if !def.project {
+                    row.accounts = self.fallback_accounts(&def.id);
+                }
+                row
             })
             .collect()
     }
@@ -595,6 +618,27 @@ impl Credentials for ScopedCredentials {
             self.project.resolve(id, rejected)
         } else {
             self.machine.resolve(id, rejected)
+        }
+    }
+
+    fn accounts(&self, provider: &str) -> Vec<Account> {
+        if self.ids.contains(provider) {
+            self.project.accounts(provider)
+        } else {
+            self.machine.accounts(provider)
+        }
+    }
+
+    fn resolve_account<'a>(
+        &'a self,
+        provider: &'a str,
+        account: Option<&'a str>,
+        rejected: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+        if self.ids.contains(provider) {
+            self.project.resolve_account(provider, account, rejected)
+        } else {
+            self.machine.resolve_account(provider, account, rejected)
         }
     }
 }
@@ -800,6 +844,22 @@ impl Drop for Claim<'_> {
     }
 }
 
+/// One provider account and model to run.
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    def: &'a Definition,
+    model: &'a Model,
+    account: Option<&'a str>,
+}
+
+/// The thread and socket key of a session on one account; the primary keeps the session id.
+fn thread_key(session: &str, account: Option<&str>) -> String {
+    match account {
+        Some(account) if !session.is_empty() => format!("{session}@{account}"),
+        _ => session.to_owned(),
+    }
+}
+
 const fn deadline(now: u64, elapsed: u64) -> u64 {
     if elapsed == 0 {
         u64::MAX
@@ -995,6 +1055,7 @@ impl ModelDriver {
         }
         let pin = call.route.as_ref().map(|r| Pick {
             provider: r.provider.clone(),
+            account: None,
             model: r.model.clone(),
         });
         let features = call.turn_features.as_ref();
@@ -1018,6 +1079,7 @@ impl ModelDriver {
             .filter_map(|v| {
                 Some(Pick {
                     provider: v.get("provider")?.as_str()?.into(),
+                    account: v.get("account").and_then(Value::as_str).map(Into::into),
                     model: v.get("model")?.as_str()?.into(),
                 })
             })
@@ -1059,7 +1121,9 @@ impl ModelDriver {
         let mut trace = Vec::new();
         let mut tried = BTreeSet::new();
         for (index, pick) in order.iter().enumerate() {
-            if tried.contains(&pick.provider) {
+            // One failed account skips only that account (rule 2).
+            let key = pick.key();
+            if tried.contains(&key) {
                 continue;
             }
             let (Some(def), Some(model)) = (
@@ -1072,25 +1136,36 @@ impl ModelDriver {
                 continue;
             };
             let standby = order.get(index + 1..).unwrap_or_default().iter().find(|p| {
-                p.provider != pick.provider
-                    && !tried.contains(&p.provider)
-                    && self.route_available(&p.provider)
+                let other = p.key();
+                other != key
+                    && !tried.contains(&other)
+                    && self.account_available(&p.provider, p.account.as_deref())
             });
-            if standby.is_some() && self.auth_rejected(&pick.provider) {
-                tried.insert(pick.provider.clone());
+            if standby.is_some() && pick.account.is_none() && self.auth_rejected(&pick.provider) {
+                tried.insert(key);
                 continue;
             }
             let start = self.now();
             match self
-                .run_pick(call, slot, def, model, standby.is_some(), || {
-                    if let Some((from, elapsed)) = pending.take()
-                        && let Some(failed) = &last
-                        && let Some(event) =
-                            fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
-                    {
-                        trace.push(event);
-                    }
-                })
+                .run_pick(
+                    call,
+                    slot,
+                    Target {
+                        def,
+                        model,
+                        account: pick.account.as_deref(),
+                    },
+                    standby.is_some(),
+                    || {
+                        if let Some((from, elapsed)) = pending.take()
+                            && let Some(failed) = &last
+                            && let Some(event) =
+                                fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
+                        {
+                            trace.push(event);
+                        }
+                    },
+                )
                 .await
             {
                 Ok(mut reply) => {
@@ -1118,7 +1193,7 @@ impl ModelDriver {
                         return Err(failed);
                     }
                     if class.category != Category::ModelUnavailable {
-                        tried.insert(pick.provider.clone());
+                        tried.insert(key);
                     }
                     // A route that sent nothing keeps the evidence of a real failure.
                     let sent = !matches!(
@@ -1181,6 +1256,7 @@ impl ModelDriver {
                     }) {
                         excluded.insert(Pick {
                             provider: provider.id.clone(),
+                            account: None,
                             model: model.name.clone(),
                         });
                     }
@@ -1216,13 +1292,14 @@ impl ModelDriver {
     async fn resolve(
         &self,
         id: &str,
+        account: Option<&str>,
         rejected: Option<&str>,
         headers_ms: u64,
     ) -> Result<Resolved, Failed> {
         let valid = before(
             &*self.0.timer,
             headers_ms,
-            self.0.credentials.resolve(id, rejected),
+            self.0.credentials.resolve_account(id, account, rejected),
         )
         .await;
         match valid {
@@ -1259,15 +1336,23 @@ impl ModelDriver {
         &self,
         call: &CallRequest,
         slot: &Slot,
-        def: &Definition,
-        model: &Model,
+        target: Target<'_>,
         has_standby: bool,
         admitted: impl FnOnce(),
     ) -> Result<FinalResponse, Failed> {
+        let Target {
+            def,
+            model,
+            account,
+        } = target;
         let id = &def.id;
-        let health = self.health(id);
+        // Health and quota belong to the account, not the whole provider.
+        let key = &router::account_key(id, account);
+        // Thread state and sockets belong to one account of the session.
+        let thread = &thread_key(&call.run.session_id, account);
+        let health = self.health(key);
         let start = self.now();
-        let admission = health.borrow_mut().claim(id, start, true);
+        let admission = health.borrow_mut().claim(key, start, true);
         let trial = match admission {
             Admission::Ready => false,
             Admission::Trial => true,
@@ -1277,7 +1362,7 @@ impl ModelDriver {
             {
                 self.notice(call, id, id, &self.cooling(), 0, time.saturating_sub(start));
                 self.0.timer.sleep_ms(time.saturating_sub(start)).await;
-                match health.borrow_mut().claim(id, self.now(), true) {
+                match health.borrow_mut().claim(key, self.now(), true) {
                     Admission::Ready => false,
                     Admission::Trial => true,
                     _ => return Err(self.cooling()),
@@ -1287,12 +1372,12 @@ impl ModelDriver {
         };
         let _claim = Claim {
             health,
-            provider: id,
+            provider: key,
             trial,
         };
         admitted();
         let timeouts = self.timeouts(def);
-        let mut resolved = self.resolve(id, None, timeouts.headers).await?;
+        let mut resolved = self.resolve(id, account, None, timeouts.headers).await?;
         let style_for = |resolved: &Resolved| {
             if def.project {
                 model
@@ -1426,7 +1511,8 @@ impl ModelDriver {
             }
             #[cfg(any(test, feature = "websocket"))]
             let socket = if style == ApiStyle::Responses && !facts.stateless_items {
-                self.try_socket(call, sent, &facts, slot, timeouts).await
+                self.try_socket(call, thread, sent, &facts, slot, timeouts)
+                    .await
             } else {
                 None
             };
@@ -1438,7 +1524,7 @@ impl ModelDriver {
                     self.attempt(Attempt {
                         chat_history: history.and_then(|history| history.chat.as_ref()),
                         turn_id: &call.run.turn_id,
-                        session_id: &call.run.session_id,
+                        session_id: thread,
                         request: sent,
                         facts: &facts,
                         style,
@@ -1466,7 +1552,7 @@ impl ModelDriver {
                         .borrow_mut()
                         .record(prediction, input);
                     reply.continuation.exact_input_count = exact_count;
-                    health.borrow_mut().accepted(id);
+                    health.borrow_mut().accepted(key);
                     if can_replay {
                         self.plan_warm(
                             slot.warm_generation,
@@ -1508,10 +1594,11 @@ impl ModelDriver {
             }
             if category == Category::Auth && !failed.failure.reached_output {
                 let delay = [0, 2400, 3600, 4800].get(auth_retries).copied();
-                if auth_retries == 0 && health.borrow_mut().grant_forced_refresh(id, now) {
+                if auth_retries == 0 && health.borrow_mut().grant_forced_refresh(key, now) {
                     let previous = resolved.credential.as_deref();
                     if previous.is_some()
-                        && let Ok(next) = self.resolve(id, previous, timeouts.headers).await
+                        && let Ok(next) =
+                            self.resolve(id, account, previous, timeouts.headers).await
                         && next.credential.as_deref() != previous
                     {
                         resolved = next;
@@ -1519,14 +1606,14 @@ impl ModelDriver {
                         facts = facts_for(style, &resolved);
                         request.cache_account.clone_from(&resolved.account);
                         needs_preflight = true;
-                        health.borrow_mut().refreshed(id, now);
+                        health.borrow_mut().refreshed(key, now);
                     } else {
-                        health.borrow_mut().auth_failure(id, now);
+                        health.borrow_mut().auth_failure(key, now);
                         return Err(failed);
                     }
                 }
                 if let Some(delay) = delay
-                    && health.borrow().propagation(id, now)
+                    && health.borrow().propagation(key, now)
                 {
                     auth_retries += 1;
                     self.notice(call, id, id, &failed, auth_retries, delay);
@@ -1535,7 +1622,7 @@ impl ModelDriver {
                     }
                     continue;
                 }
-                health.borrow_mut().auth_failure(id, now);
+                health.borrow_mut().auth_failure(key, now);
                 return Err(failed);
             }
             if category == Category::QuotaExhausted {
@@ -1546,12 +1633,12 @@ impl ModelDriver {
                     .unwrap_or(60_000);
                 health
                     .borrow_mut()
-                    .quota_exhausted(id, now.saturating_add(delay));
+                    .quota_exhausted(key, now.saturating_add(delay));
             }
             let rate_limit = category == Category::RateLimited;
             if rate_limit {
                 health.borrow_mut().rate_limited(
-                    id,
+                    key,
                     now,
                     failed.class.retry_after_ms.unwrap_or(1000),
                 );
@@ -1561,7 +1648,7 @@ impl ModelDriver {
             let give_up = |failed: Failed| {
                 health
                     .borrow_mut()
-                    .routed_failure_if(counts, id, now, rate_limit);
+                    .routed_failure_if(counts, key, now, rate_limit);
                 Err(failed)
             };
             let retryable = self
@@ -2069,6 +2156,9 @@ struct Reduction<'a> {
     sse: bool,
     route: Route,
 }
+
+#[cfg(test)]
+mod account_tests;
 
 #[cfg(test)]
 mod duplicate_tests {

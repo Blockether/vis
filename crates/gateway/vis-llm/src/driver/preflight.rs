@@ -166,7 +166,7 @@ impl ModelDriver {
             .unwrap_or_else(|| self.0.catalog.lookup(def.preset_or_custom(), model));
         (def.style_for(&found) == ApiStyle::Messages).then_some(())?;
         let headers = self.timeouts(def).headers;
-        let resolved = self.resolve(provider, None, headers).await.ok()?;
+        let resolved = self.resolve(provider, None, None, headers).await.ok()?;
         let request = CanonicalRequest {
             model: model.into(),
             messages: vec![

@@ -126,13 +126,13 @@ impl ModelDriver {
     pub(super) async fn try_socket(
         &self,
         call: &CallRequest,
+        session: &str,
         request: &CanonicalRequest,
         facts: &ProviderFacts,
         slot: &Slot,
         timeout: Timeouts,
     ) -> Option<Result<FinalResponse, Failed>> {
         let port = self.0.socket.as_ref()?.as_ref();
-        let session = call.run.session_id.as_str();
         if self.0.sockets.borrow().disabled.contains(session) {
             return None;
         }

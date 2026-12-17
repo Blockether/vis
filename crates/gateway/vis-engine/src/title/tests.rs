@@ -119,6 +119,7 @@ fn settings_and_routes_follow_the_titling_block() {
         shared: None,
         reasoning_level: None,
         reasoning_effort: None,
+        accounts: Vec::new(),
     };
     use tests_support::Silent;
     let titler = Titler {
@@ -196,6 +197,7 @@ fn the_title_model_is_the_cheapest_then_the_fastest() {
             shared: None,
             reasoning_level: None,
             reasoning_effort: None,
+            accounts: Vec::new(),
         }],
     };
     let pick = |models| title_route(&titler(models), &Settings::default()).map(|r| r.model);

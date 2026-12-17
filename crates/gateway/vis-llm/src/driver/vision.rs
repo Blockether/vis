@@ -273,7 +273,17 @@ impl ModelDriver {
             let def = config.providers.iter().find(|d| d.id == pick.provider)?;
             let model = find_model(fleet, pick)?;
             let slot = Slot::silent();
-            let response = Box::pin(self.run_pick(input, &slot, def, model, true, || {}));
+            let response = Box::pin(self.run_pick(
+                input,
+                &slot,
+                super::Target {
+                    def,
+                    model,
+                    account: pick.account.as_deref(),
+                },
+                true,
+                || {},
+            ));
             let until = end.min(self.now().saturating_add(15_000));
             let Ok(Ok(reply)) = self.read_before(until, response).await else {
                 continue;

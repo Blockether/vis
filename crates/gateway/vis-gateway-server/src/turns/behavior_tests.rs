@@ -310,6 +310,7 @@ impl Factories for Scripted {
                 shared: None,
                 reasoning_level: None,
                 reasoning_effort: None,
+                accounts: Vec::new(),
             }],
         })
     }

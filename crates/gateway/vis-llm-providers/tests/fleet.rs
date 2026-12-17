@@ -142,6 +142,7 @@ fn qualified_model_and_literal_slash_keep_the_correct_route() {
     };
     let pick = Pick {
         provider: "openrouter".into(),
+        account: None,
         model: "openai/two".into(),
     };
     assert_eq!(selections(&fleet, tags).0.as_ref(), Some(&pick));
@@ -511,6 +512,7 @@ fn subagent_models_run_in_priority_order_and_nothing_else() {
     ];
     let pick = |p: &str, m: &str| Pick {
         provider: p.into(),
+        account: None,
         model: m.into(),
     };
     let models = [pick("c", "three"), pick("a", "one")];
@@ -628,7 +630,118 @@ fn codex_lists_only_its_three_chat_models() {
         routed,
         ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"].map(|model| Pick {
             provider: "openai-codex".into(),
+            account: None,
             model: model.into()
         })
+    );
+}
+
+fn route(provider: &str, account: Option<&str>, model: &str) -> Pick {
+    Pick {
+        provider: provider.into(),
+        account: account.map(Into::into),
+        model: model.into(),
+    }
+}
+
+/// Rule 2: the same model on the next account before the next model.
+#[test]
+fn candidates_try_the_same_model_on_the_next_account_first() {
+    let mut codex = provider("p", &["astra", "opus"]);
+    codex.accounts = vec!["b".into()];
+    let fleet = [codex, provider("q", &["other"])];
+    let ordered = candidates(&fleet, Tags::default(), &RoutePolicy::default());
+    assert_eq!(
+        ordered,
+        [
+            route("p", None, "astra"),
+            route("p", Some("b"), "astra"),
+            route("p", None, "opus"),
+            route("p", Some("b"), "opus"),
+            route("q", None, "other"),
+        ]
+    );
+
+    // A priority entry without an account lists every account of its model.
+    let tags = Tags {
+        default_provider: Some("q"),
+        ..Tags::default()
+    };
+    let models = [route("p", None, "opus"), route("q", None, "other")];
+    let listed = candidates(
+        &fleet,
+        tags,
+        &RoutePolicy {
+            models: &models,
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(
+        listed,
+        [
+            route("q", None, "other"),
+            route("p", None, "opus"),
+            route("p", Some("b"), "opus"),
+        ]
+    );
+
+    // A session that fell back to account b stays there; the primary is next.
+    let sticky = [
+        route("p", Some("b"), "astra"),
+        route("p", None, "astra"),
+        route("p", None, "opus"),
+    ];
+    let kept = candidates(
+        &fleet,
+        tags,
+        &RoutePolicy {
+            models: &sticky,
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(
+        kept,
+        [
+            route("q", None, "other"),
+            route("p", Some("b"), "astra"),
+            route("p", None, "astra"),
+            route("p", None, "opus"),
+            route("p", Some("b"), "opus"),
+        ]
+    );
+
+    // A pin may name an account; that account goes first.
+    let pin = route("p", Some("b"), "opus");
+    let pinned = candidates(
+        &fleet,
+        Tags::default(),
+        &RoutePolicy {
+            pin: Some(&pin),
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(pinned[..2], [pin.clone(), route("p", None, "opus")]);
+    let only = candidates(
+        &fleet,
+        Tags::default(),
+        &RoutePolicy {
+            pin: Some(&pin),
+            fallback: Some(false),
+            ..RoutePolicy::default()
+        },
+    );
+    assert_eq!(only, [pin]);
+}
+
+#[test]
+fn health_keys_each_account_apart() {
+    let mut health = Health::default();
+    let fallback = route("p", Some("b"), "astra");
+    health.quota_exhausted(&route("p", None, "astra").key(), 10_000);
+    assert_eq!(health.admission("p", 1, true), Admission::WaitUntil(10_000));
+    assert_eq!(health.admission(&fallback.key(), 1, true), Admission::Ready);
+    assert_eq!(
+        vis_llm_providers::router::key_provider(&fallback.key()),
+        "p"
     );
 }

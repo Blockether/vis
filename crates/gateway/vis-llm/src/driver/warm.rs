@@ -91,7 +91,7 @@ impl ModelDriver {
             provider: id,
             trial,
         };
-        let resolved = self.resolve(id, None, replay.timeouts.headers).await.ok()?;
+        let resolved = self.resolve(id, None, None, replay.timeouts.headers).await.ok()?;
         let style = replay.style;
         let facts = def.facts(style, &resolved);
         if scope(&facts, &resolved) != replay.scope {
