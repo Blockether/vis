@@ -1,6 +1,7 @@
 # Provider accounts
 
-Status: proposal. Nothing here is built yet, except the shared quota router (`f80ffbfcc`).
+Status: proposal, reviewed twice against the code. Only the shared quota router is built
+(`f80ffbfcc`).
 
 ## Goal
 
@@ -12,21 +13,40 @@ spreads load across accounts.
 
 1. **No round robin.** Accounts of one provider have a fixed order: primary, then fallbacks.
    Vis never rotates or balances requests across them.
-2. **Same model first.** When an account is out of quota, try the same model on the next account
-   of the same provider. Leave the model only when no account of that provider can serve it:
-   `astra@primary -> astra@fallback -> opus@primary -> ...`
-3. **A session stays on its account.** Prompt caches and Responses threads belong to one
-   account. A running session keeps its account and model while they work, so the cache and its
-   cost survive. New sessions and new subagents start at the top of the order.
-4. **A subagent starts on its leader's account** when that account has quota, so it can reuse
-   the cached prefix.
+2. **Same model first.** When an account cannot serve a turn, try the same model on the next
+   account of the same provider. Leave the model only when no account of that provider can
+   serve it: `astra@primary -> astra@fallback -> opus@primary -> ...`
+3. **A session keeps its route while it works.** Prompt caches and thread state belong to one
+   account. A session reuses its last route `{provider, account, model}` until that route
+   fails. New sessions and new subagents start at the top of the order.
+4. **A subagent starts on its leader's account** when its first route has the leader's
+   provider and model and that account has quota. Otherwise it starts at the top of its own
+   `subagent_models` order.
 5. **A manual session pin wins.** A pin names a provider and model, and may name an account.
-6. **The gateway owns the router.** One router state for all sessions and subagents. Sessions
-   read it; they do not compute availability themselves.
+6. **The gateway router is the only account picker.** One router state for all sessions,
+   subagents and projects. Sessions, clients and the SDK never pick an account.
 
-Open decision: a running session that fell back from Astra to Opus. Return to Astra after the
-Codex quota resets (fresh cache, higher cost once), or stay until Opus fails (rule 3)?
-The current code returns to Astra.
+Open decision for the owner: rule 3 stops a session from going back to the primary account,
+or from Opus back to Astra, after a quota reset. Going back costs one fresh cache; staying
+keeps it. Today the code goes back on the next turn, because `apply_priority`
+(`turns.rs`) computes routes again for every turn.
+
+## Names
+
+| Name | Meaning | Example |
+| --- | --- | --- |
+| `provider` | Provider kind, on the wire and in settings | `openai-codex` |
+| `account` | Vis account UUID, optional on the wire | `5f1c...` |
+| `label` | Name the person gives the account | `work` |
+| `provider_account` | Account id that the provider reports, display and duplicate checks only | `chatgpt_account_id` |
+
+- Settings, presets, `model_pref`, turn and agent rows keep `provider` = kind. They stay valid.
+- The router works on `Pick {provider, account, model}`. Health and limits key on `account`.
+- Every account, including the primary, gets a UUID at migration. The UUID never changes, so
+  the prompt cache namespace (kind plus account) stays stable after that one change.
+- Pin text: `provider/model` or `provider@label/model`.
+- The contract already uses `account_id` for something else. New fields use `account` and
+  `provider_account`.
 
 ## Quota and reset (built in `f80ffbfcc`)
 
@@ -37,78 +57,111 @@ The current code returns to Astra.
 - A direct refusal and a usage report keep separate deadlines, so a stale report cannot lift a
   fresh refusal.
 - Once the deadline passes, the provider returns to its place in the order. No restart.
-- Rounded "0%" in the status bar does not block a provider; only `is_exhausted` or a refusal does.
+- A rounded "0%" in the status bar does not block a provider; only `is_exhausted` or a refusal
+  does.
 
-With accounts, all of this moves from the provider to the account. The router already keys
-health and limits by entry `id`, so it follows once each account is its own entry.
+Known gap: a project that defines its own provider gets private health in `scoped()`, but
+`routes_from_snapshot` checks only the shared router. A refusal from that project provider is
+not seen when routes are chosen. Rule 6 needs one health map in the gateway, keyed by project
+and account.
+
+## Router changes
+
+- `ordered_routes` (`agents.rs`) expands each `{provider, model}` of `model_routing` and
+  `subagent_models` into one route per account, in account order.
+- `candidates` (`router.rs`) sorts by pin, then model group, then account order. Today it sorts
+  all models of one entry before the next entry (`opus@A, sonnet@A, opus@B`), which breaks
+  rule 2.
+- The driver skips an account after a failure, not the whole provider.
+- The session stores `route: {provider, account, model}` after each successful turn.
+  `apply_priority` uses it first while `route_available` holds. `model_pref` cannot hold it:
+  setting `model_pref` turns priority routing off.
+- Thread cursors (`threads.plan` and `accept`) and Codex sockets key on session and account.
+  Today they key on session only, so account B would get the thread state of account A.
+- Test: `astra@A -> astra@B -> opus@A`, and a second turn that stays on `astra@B`.
 
 ## Account identity
 
-Vis gives each account its own stable UUID at sign-in, plus a label the person chooses.
-The provider's id is not the key:
+Vis gives each account a UUID at sign-in, plus a label. The provider id is not the key:
 
-| Provider | Provider account id | Where Vis has it today |
+| Provider | `provider_account` | Shared by several people? |
 | --- | --- | --- |
-| `openai-codex` | `chatgpt_account_id` from the token | `account_id` in the auth file; `chatgpt-account-id` header |
-| `anthropic-coding-plan` | `account.uuid`, else `organization.uuid` | `account_uuid` in the auth file |
-| `antigravity` | email | `email` in the auth file |
-| `github-copilot` | cache account hash of the OAuth token | Copilot lease |
+| `openai-codex` | `chatgpt_account_id` from the token | Yes, for a team workspace |
+| `anthropic-coding-plan` | `account.uuid`, else `organization.uuid` | The organization fallback is |
+| `antigravity` | email | No |
+| `github-copilot` | cache account hash of the OAuth token | No |
 | API key providers | none | — |
 
-The provider id only detects duplicates: signing in to an account that already exists updates
-that entry. It cannot be the key: API key providers have none, and a ChatGPT team workspace id
-can be shared by several people.
+Duplicate check: sign-in to an account with the same per-person id updates that entry. A
+workspace or organization id never merges two entries; Vis asks the person instead. Without a
+per-person id, Vis never merges.
 
 ## Files
 
 ```
-~/.vis/auth/<kind>/<uuid>.json        # tokens, mode 0600
-~/.vis/auth/<kind>/<uuid>.json.lock   # one refresh lock per account
-~/.vis/state.yml                      # order and labels, no secrets
+~/.vis/auth/<provider>/<uuid>.json        # tokens or key, mode 0600
+~/.vis/auth/<provider>/<uuid>.json.lock   # one lock per account
+~/.vis/state.yml                          # order and labels, no secrets
 ```
 
-- A refresh of one account never waits for another.
-- Logout removes one account file.
-- One migration at update: `~/.vis/<kind>-auth.json` becomes `auth/<kind>/<uuid>.json`,
-  the primary account. No compatibility reader after cutover.
-- API keys stay in config or the secret store, one entry per account.
+Today one gateway-wide mutex (`serial`, `credentials.rs`) guards the Copilot lease, command
+keys and the Antigravity project lookup, and the Copilot lease and Antigravity project each
+have one slot. Accounts need a map keyed by account UUID for the lock, the lease and the
+project. Then a refresh of one account never waits for another, and two accounts never
+overwrite each other's lease.
 
-## Changes by layer
+Migration, once at update, safe to run twice:
 
-| Layer | Change |
+| Old file | New files |
 | --- | --- |
-| `vis-config`, `fleet.rs` | An entry has `id` (account UUID) and `kind` (`openai-codex`). Presets, OAuth adapters and limits look up `kind`. `without_duplicate_ids` stops dropping the second account. |
-| `vis-llm-providers` | `OAuth::file()` takes the account. `usage_request` and codecs read `kind`. About 135 provider-id literals in 23 files, and 13 `preset(&def.id)` lookups, move to `kind`. |
-| Credentials | One file and lock per account. Sign-in targets a named account. |
-| Router | Order accounts inside a provider. Fallback walks accounts of the same model first, then models. Health and limits stay keyed by entry `id`. |
-| Sessions | Store the account with the route. `cache_account` already exists for prompt caching. |
-| `contract/` | Provider row gets `accounts: [{id, label, provider_account, status, limits}]`. Route `{provider, model}` gets optional `account`. Auth start takes a label and an optional account id. |
-| SDK, TUI, Companion | Pick an account at sign-in and when pinning a model. Status bar shows the active account per provider; hover shows every account. |
+| `openai-codex-auth.json` | `auth/openai-codex/<uuid>.json` |
+| `anthropic-auth.json` | `auth/anthropic-coding-plan/<uuid>.json` |
+| `antigravity-auth.json` | `auth/antigravity/<uuid>.json` |
+| `github-copilot-auth-<tag>.json` | `auth/github-copilot/<uuid>.json` |
+| `zai-auth.json` | split: `auth/zai/<uuid>.json`, `auth/zai-coding-plan/<uuid>.json` |
+| `alibaba-auth.json` | split by plan |
+| `alibaba-cloud-intl-auth.json` | `auth/<alibaba plan>/<uuid>.json` (console sign-in) |
+| `openrouter-auth.json`, `opencode-auth.json` | `auth/openrouter/...`, `auth/opencode-go/...` |
 
-`contract/` changes land with the gateway, TUI, Companion and SDK in the same work.
+Each step holds the old file's lock, writes the new file, reads it back, then deletes the old
+one. A token refresh during migration waits for the lock, so no refresh is lost. API keys move
+with their files; they are not only in config.
 
 ## SDK
 
-The Python SDK has no account concept. Its provider methods are generated from
-`contract/schema/gateway.json` and keyed by `provider-id`
-(`get_provider_limits`, `post_provider_auth_start`, ...). Limit scopes already include
-`account`, but nothing names one.
+The Python SDK has no account concept today. Its provider methods are generated from
+`contract/schema/gateway.json` and keyed by `provider-id` (`get_provider_limits`,
+`post_provider_auth_start`, ...). Limit scopes already include `account`, but nothing names one.
 
-So the gateway owns accounts, and the SDK follows the contract:
+The gateway owns accounts. The SDK follows the contract. These rules are fixed:
 
-- Account rows, the `account` field on routes and the auth label come from `vis-gen`.
-  No hand-written wrapper.
-- Account-scoped routes take `/v1/providers/:provider-id/accounts/:account-id/...`;
-  provider routes without an account act on the primary account.
-- The SDK never picks an account. Routing stays in the gateway (rule 6).
+1. **Accounts live in `contract/`.** The provider row lists its accounts. A route
+   `{provider, model}` takes an optional `account`. Auth start takes a label and an optional
+   account id. `vis-gen` generates the SDK from it. No hand-written SDK wrapper.
+2. **Account routes have their own path:** `/v1/providers/:provider-id/accounts/:account-id/...`
+   for auth, logout, limits and status. The same path without `accounts/:account-id` acts on
+   the primary account.
+3. **The SDK never picks an account.** Only the gateway router picks. The SDK may pass an
+   account only where the person chose one: sign-in, logout, a limits read or a session pin.
+   It never retries on another account and never reads quota to choose one.
+
+Contract shape:
+
+- `GET /v1/providers` rows list `accounts: [{account, label, provider_account, is_primary,
+  status, limits}]`.
+- `POST /v1/providers/:provider-id/accounts` adds an account with a label and returns its
+  `account`. Sign-in then uses the account path.
+- Writes without an account (auth, logout, reset credits) act on the primary account, as rule 2
+  of this section says. Clients that show several accounts always send the account.
 
 ## Steps
 
-1. Split `id` from `kind` in config and fleet; read presets by `kind`. Existing entries get
-   `kind = id`.
-2. Account auth files and locks, with the one-time migration.
-3. Router: account order, same-model fallback, session account pin, subagent start on the
-   leader's account.
+1. Names: `Pick {provider, account, model}`, account UUIDs for every entry, router health keyed
+   by account. Existing entries become the primary account of their kind.
+2. Auth files, per-account locks, lease and project maps, and the migration.
+3. Router: account expansion in `ordered_routes`, account order in `candidates`, session
+   `route`, thread cursors per account, subagent start on the leader's account, one health
+   map for projects.
 4. Contract, then SDK, TUI and Companion together.
 5. Later: per-model blocks inside an account, one trial request after a reset, ignore usage rows
    whose reset already passed.
