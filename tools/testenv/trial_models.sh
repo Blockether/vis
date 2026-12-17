@@ -25,7 +25,7 @@ case "$1:$2" in
         cat > boundary.qnt <<'MODEL'
 module boundary {
   var x: int
-  action init = x = 0
+  action init = x' = 0
   action step = x' = (x + 1) % 3
   val bounded = x < 3
   val tooSmall = x < 2
