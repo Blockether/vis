@@ -117,6 +117,12 @@ pub enum Editor {
         no: String,
         effect: Box<Effect>,
     },
+    /// Ask whether a sign-in with a known workspace id is the account `account` or a new one.
+    SameAccount {
+        owner: Owner,
+        flow_id: String,
+        account: String,
+    },
     /// Ask for an API key and its fields, or for the redirect URL of a browser sign-in.
     AuthInput {
         owner: Owner,
@@ -206,6 +212,11 @@ pub enum AuthOp {
     /// Forget a sign-in that the user left.
     Cancel {
         flow_id: String,
+    },
+    /// The person's answer to `confirm-account`: the same account or a new one.
+    Confirm {
+        flow_id: String,
+        same: bool,
     },
     Logout,
     /// Forget the cloud account sign-in and keep the API key.

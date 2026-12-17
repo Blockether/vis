@@ -136,6 +136,11 @@ pub enum AuthStep<'a> {
         key: &'a str,
         fields: &'a [(String, String)],
     },
+    /// The person's answer to `confirm-account`: the same account or a new one.
+    Confirm {
+        flow_id: &'a str,
+        same: bool,
+    },
     Cancel {
         flow_id: &'a str,
     },
@@ -590,6 +595,11 @@ impl Client {
             ),
             AuthStep::Poll { flow_id } => ("auth/poll", Some(json!({"flow_id":flow_id})), None),
             AuthStep::Cancel { flow_id } => ("auth/cancel", Some(json!({"flow_id":flow_id})), None),
+            AuthStep::Confirm { flow_id, same } => (
+                "auth/complete",
+                Some(json!({"flow_id":flow_id,"confirm":if same { "same" } else { "new" }})),
+                None,
+            ),
             AuthStep::Redirect { flow_id, url } => (
                 "auth/complete",
                 Some(if scope.is_some() {

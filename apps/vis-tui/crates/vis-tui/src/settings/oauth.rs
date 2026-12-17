@@ -268,7 +268,7 @@ impl Login<'_> {
                             () = sleep_until(deadline) => Ok(Some(json!({"status":"error","message":"Authorization timed out. Start again."}))),
                             answer = self.client.settings_auth(self.owner,AuthStep::Redirect{flow_id:id,url:&url}) => answer.map(Some),
                         };
-                        let ok = answer.as_ref().is_ok_and(|v|v.as_ref().is_some_and(|v|v["status"] == "ok"));
+                        let ok = answer.as_ref().is_ok_and(|v|v.as_ref().is_some_and(settled));
                         respond(&mut stream,true,ok).await;
                         answer
                     }
@@ -276,14 +276,20 @@ impl Login<'_> {
                 }
             }
         };
+        // A sign-in that waits for the person's answer stays open.
         if !answer
             .as_ref()
-            .is_ok_and(|v| v.as_ref().is_some_and(|v| v["status"] == "ok"))
+            .is_ok_and(|v| v.as_ref().is_some_and(settled))
         {
             self.forget().await;
         }
         answer
     }
+}
+
+/// Whether the gateway has the sign-in: saved, or waiting for the person's answer.
+fn settled(answer: &Value) -> bool {
+    matches!(answer["status"].as_str(), Some("ok" | "confirm-account"))
 }
 
 /// One more input of an api-key sign-in, such as an optional AccessKey ID.
@@ -375,6 +381,16 @@ impl KeyPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_that_asks_the_person_stays_open() {
+        assert!(settled(&json!({"status":"ok"})));
+        assert!(settled(
+            &json!({"status":"confirm-account","account":"a","label":"work"})
+        ));
+        assert!(!settled(&json!({"status":"error"})));
+        assert!(!settled(&json!({"status":"pending"})));
+    }
 
     #[test]
     fn waiting_band_shows_device_code_or_gateway_instructions_and_limits_time() {

@@ -790,6 +790,46 @@ async fn alibaba_sign_ins_send_the_purpose_and_the_access_key_fields() {
     .await;
 }
 
+#[tokio::test]
+async fn a_confirm_account_answer_sends_the_persons_choice() {
+    use vis_tui_wire::settings::{AuthOwner, AuthStep};
+    let root = "/v1/providers/openai-codex/accounts/9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    let asked = json!({"status":"confirm-account","account":"5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f","label":"work"});
+    let steps = vec![
+        Exchange::json(
+            &format!("POST {root}/auth/poll"),
+            json!({"flow_id":"f1"}),
+            &asked,
+        ),
+        Exchange::json(
+            &format!("POST {root}/auth/complete"),
+            json!({"flow_id":"f1","confirm":"new"}),
+            &json!({"status":"ok"}),
+        ),
+        Exchange::json(
+            &format!("POST {root}/auth/complete"),
+            json!({"flow_id":"f2","confirm":"same"}),
+            &json!({"status":"ok"}),
+        ),
+    ];
+    mock_calls(steps, async move |client| {
+        let owner = AuthOwner::Account("openai-codex", "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d");
+        let polled = client
+            .settings_auth(owner, AuthStep::Poll { flow_id: "f1" })
+            .await
+            .unwrap();
+        assert_eq!(polled, asked);
+        for (flow_id, same) in [("f1", false), ("f2", true)] {
+            let done = client
+                .settings_auth(owner, AuthStep::Confirm { flow_id, same })
+                .await
+                .unwrap();
+            assert_eq!(done["status"], "ok");
+        }
+    })
+    .await;
+}
+
 const ACCOUNTS: &str = include_str!("../../../../../contract/fixtures/provider-accounts.json");
 
 #[test]

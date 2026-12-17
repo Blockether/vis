@@ -31,6 +31,10 @@ pub(super) enum Intent {
     },
     Thinking(Row, String),
     Confirm(Box<Effect>),
+    SameAccount {
+        owner: Owner,
+        flow_id: String,
+    },
     Auth {
         owner: Owner,
         flow_id: String,
@@ -428,6 +432,38 @@ impl Runtime {
                 picker.options.enter_label = Some("choose".into());
                 (title, Dialog::Picker(picker), Some(Intent::Confirm(effect)))
             }
+            Editor::SameAccount {
+                owner,
+                flow_id,
+                account,
+            } => {
+                let mut picker = Picker::new(
+                    vec![
+                        Item {
+                            label: format!("Same account as {account}"),
+                            description: Some(format!("Update the sign-in of {account}.")),
+                            value: json!("same"),
+                            ..Item::default()
+                        },
+                        Item {
+                            label: "A new account".into(),
+                            description: Some("Keep both accounts apart.".into()),
+                            value: json!("new"),
+                            ..Item::default()
+                        },
+                    ],
+                    PickerOptions {
+                        content_height: true,
+                        ..PickerOptions::default()
+                    },
+                );
+                picker.options.enter_label = Some("choose".into());
+                (
+                    format!("Is this the same account as {account}?"),
+                    Dialog::Picker(picker),
+                    Some(Intent::SameAccount { owner, flow_id }),
+                )
+            }
             Editor::AuthInput {
                 owner,
                 flow_id,
@@ -729,6 +765,32 @@ impl Runtime {
             }
             (Some(Intent::Confirm(effect)), DialogResult::Item(item)) if item.value == true => {
                 SettingsMsg::Run(effect)
+            }
+            (Some(Intent::SameAccount { owner, flow_id }), result) => {
+                let target = self.settings.target.clone();
+                let same = match &result {
+                    DialogResult::Item(item) => item.value.as_str(),
+                    _ => None,
+                };
+                let Some(same) = same.map(|answer| answer == "same") else {
+                    // Escape: the gateway forgets the sign-in and saves nothing.
+                    return Input {
+                        requests: vec![Feature::Settings(
+                            Effect::Auth {
+                                target,
+                                owner,
+                                op: AuthOp::Cancel { flow_id },
+                            },
+                            self.settings.session.clone(),
+                        )],
+                        ..Input::default()
+                    };
+                };
+                SettingsMsg::Run(Box::new(Effect::Auth {
+                    target,
+                    owner,
+                    op: AuthOp::Confirm { flow_id, same },
+                }))
             }
             (
                 Some(Intent::Auth {

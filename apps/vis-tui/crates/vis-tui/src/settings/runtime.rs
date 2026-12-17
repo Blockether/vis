@@ -360,6 +360,10 @@ async fn auth(
         },
         AuthOp::Redirect { flow_id, url } => AuthStep::Redirect { flow_id, url },
         AuthOp::Cancel { flow_id } => AuthStep::Cancel { flow_id },
+        AuthOp::Confirm { flow_id, same } => AuthStep::Confirm {
+            flow_id,
+            same: *same,
+        },
     };
     let answer = match client.settings_auth(who, step).await {
         Err(error) if matches!(owner, Owner::Account { .. }) && error.is_not_implemented() => {
@@ -380,7 +384,12 @@ async fn auth(
             inventory: Box::new(load_inventory(client, target, session).await),
             editor: message(label, "Disconnected the Alibaba Cloud account."),
         }),
-        AuthOp::Key { .. } | AuthOp::Redirect { .. } => {
+        AuthOp::Key { flow_id, .. }
+        | AuthOp::Redirect { flow_id, .. }
+        | AuthOp::Confirm { flow_id, .. } => {
+            if answer["status"] == "confirm-account" {
+                return Ok(same_account(owner, flow_id, &answer));
+            }
             if answer["status"] != "ok" {
                 return Ok(Reply::Editor(message(label, refusal(&answer))));
             }
@@ -459,12 +468,28 @@ pub async fn login(
     match answer {
         // Escape closed the instructions. Read the list again in case the sign-in finished.
         None => Ok(load(client, target, session).await),
+        Some(answer) if answer["status"] == "confirm-account" => {
+            Ok(same_account(owner, flow.id().to_owned(), &answer))
+        }
         Some(answer) if answer["status"] == "ok" => Ok(Reply::Done {
             inventory: Box::new(load_inventory(client, target, session).await),
             editor: message(label, "Signed in."),
         }),
         Some(answer) => Ok(Reply::Editor(message(label, refusal(&answer)))),
     }
+}
+
+/// Ask the person whether a sign-in is the account that `answer` names. The client never answers.
+fn same_account(owner: Owner, flow_id: String, answer: &Value) -> Reply {
+    let account = answer["label"]
+        .as_str()
+        .unwrap_or("another account")
+        .to_owned();
+    Reply::Editor(Box::new(Editor::SameAccount {
+        owner,
+        flow_id,
+        account,
+    }))
 }
 
 pub fn scope(target: &Target) -> Scope<'_> {
