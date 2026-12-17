@@ -505,13 +505,15 @@ fn handle_fault(body: &Value) -> Option<ApiError> {
                 .into_iter()
                 .filter(|key| fields.get(*key).and_then(Value::as_str).is_none())
                 .collect();
-            (!missing.is_empty()).then(|| {
-                refuse(
-                    "handle",
-                    format!("the handle has no {}", missing.join(" and no ")),
-                    "Pass the handle from council.run unchanged: {\"id\", \"token\"}.",
-                )
-            })
+            (!missing.is_empty())
+                .then(|| {
+                    refuse(
+                        "handle",
+                        format!("the handle has no {}", missing.join(" and no ")),
+                        "Pass the handle from council.run unchanged: {\"id\", \"token\"}.",
+                    )
+                })
+                .or_else(|| crate::host::callbacks::tasks::old_handle(handle))
         }
         Value::String(_) | Value::Number(_) => Some(refuse(
             "handle",
@@ -587,6 +589,12 @@ async fn wait_tasks(
         .get("handles")
         .and_then(Value::as_array)
         .ok_or_else(invalid)?;
+    if let Some(fault) = owned
+        .iter()
+        .find_map(crate::host::callbacks::tasks::old_handle)
+    {
+        return Err(fault);
+    }
     let timeout = match args.get("timeout") {
         None | Some(Value::Null) => WAIT_MAX,
         Some(value) => seconds(value, "Leave timeout out to wait up to 1800 seconds.")?,
@@ -598,16 +606,16 @@ async fn wait_tasks(
         .map(|handle| handles.resolve(handle))
         .collect::<Vec<_>>();
     let mut ids = Vec::with_capacity(rows.len());
-    for (index, (row, handle)) in rows.iter().zip(owned).enumerate() {
+    for (index, row) in rows.iter().enumerate() {
         match row.as_ref().and_then(|row| row.get("id").and_then(task)) {
             Some(id) => ids.push(id),
-            None => return Err(lost_handle(request.gw, sid, handle, index).await),
+            None => return Err(lost_handle(request.gw, sid, &owned[index], index).await),
         }
     }
     let request = &request;
     let ids = &ids;
     let wait = |pick: Vec<usize>| async move {
-        let ids: Vec<&str> = pick.iter().filter_map(|i| ids.get(*i).copied()).collect();
+        let ids: Vec<&str> = pick.iter().map(|i| ids[*i]).collect();
         crate::turns::task_wait::wait(
             request.gw,
             sid,
@@ -635,40 +643,27 @@ where
 {
     let mut outcomes: Vec<Option<Value>> = vec![None; count];
     loop {
-        let pending: Vec<usize> = (0..count)
-            .filter(|i| outcomes.get(*i).is_some_and(Option::is_none))
-            .collect();
+        let pending: Vec<usize> = (0..count).filter(|i| outcomes[*i].is_none()).collect();
         if pending.is_empty() {
             break;
         }
         let reply = wait(pending.clone()).await?;
-        let list = |key: &str| {
-            reply
-                .get(key)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let (done, ended) = (list("done"), list("outcomes"));
+        let done = reply["done"].as_array().cloned().unwrap_or_default();
+        let ended = reply["outcomes"].as_array().cloned().unwrap_or_default();
         let mut asking = false;
         for (at, outcome) in done.iter().zip(ended) {
-            let slot = at
-                .as_u64()
-                .and_then(|at| usize::try_from(at).ok())
-                .and_then(|at| pending.get(at))
-                .and_then(|index| outcomes.get_mut(*index));
-            let Some(slot) = slot else {
+            let Some(index) = at.as_u64().and_then(|at| pending.get(at as usize)) else {
                 return Err(failed());
             };
-            asking |= outcome.get("state").and_then(Value::as_str) == Some("detached");
-            *slot = Some(outcome);
+            asking |= outcome["state"] == "detached";
+            outcomes[*index] = Some(outcome);
         }
         if done.is_empty() || asking {
             break;
         }
     }
     let (done, pending): (Vec<usize>, Vec<usize>) =
-        (0..count).partition(|i| outcomes.get(*i).is_some_and(Option::is_some));
+        (0..count).partition(|i| outcomes[*i].is_some());
     Ok(
         json!({"done": done, "pending": pending, "outcomes": outcomes.into_iter().flatten().collect::<Vec<_>>()}),
     )
@@ -688,8 +683,10 @@ async fn task_operation(
     require_shape("task_operation_request", &body)?;
     let handle = body.get("handle").ok_or_else(invalid)?;
     let Some(saved) = handles.resolve(handle) else {
-        let turn = ended_turn(request.gw, sid, handle).await;
-        return Err(turn.map_or_else(task_not_found, |turn| task_ended_with(&turn)));
+        return Err(match ended_turn(request.gw, sid, handle).await {
+            Some(turn) => task_ended_with(&turn),
+            None => task_not_found(),
+        });
     };
     let id = saved.get("id").and_then(task).ok_or_else(task_not_found)?;
     let gw = request.gw;
@@ -712,9 +709,10 @@ async fn ended_turn(gw: &Gateway, sid: &str, handle: &Value) -> Option<String> {
 }
 
 async fn lost_handle(gw: &Gateway, sid: &str, handle: &Value, index: usize) -> ApiError {
-    ended_turn(gw, sid, handle)
-        .await
-        .map_or_else(|| task_not_owned(index), |turn| task_ended_with(&turn))
+    match ended_turn(gw, sid, handle).await {
+        Some(turn) => task_ended_with(&turn),
+        None => task_not_owned(index),
+    }
 }
 
 fn task_ended_with(turn: &str) -> ApiError {
@@ -814,14 +812,19 @@ mod tests {
             "{id}"
         );
         let partial = message(
-            handle_fault(&json!({"handle": json!({"id": "council:t1"}), "operation": "cancel"}))
-                .unwrap(),
+            handle_fault(&json!({"handle": json!({"id": "a1"}), "operation": "cancel"})).unwrap(),
         );
         assert!(partial.contains("no token"), "{partial}");
         assert!(
-            handle_fault(&json!({"handle": handle("council:t1"), "operation": "snapshot"}))
-                .is_none(),
+            handle_fault(&json!({"handle": handle("a1"), "operation": "snapshot"})).is_none(),
             "a full handle passes"
+        );
+        let saved = message(
+            handle_fault(&json!({"handle": handle("council:t1"), "operation": "cancel"})).unwrap(),
+        );
+        assert!(
+            saved.contains("council:t1") && saved.contains("a2"),
+            "{saved}"
         );
         assert!(
             handle_fault(&json!({"operation": "snapshot"})).is_none(),
@@ -829,14 +832,11 @@ mod tests {
         );
     }
 
-    /// The tasks that each wait call asked for.
-    type Picks = Rc<RefCell<Vec<Vec<usize>>>>;
-
     /// A wait that answers each call with the next scripted reply.
     fn scripted(
         replies: Vec<Value>,
     ) -> (
-        Picks,
+        Rc<RefCell<Vec<Vec<usize>>>>,
         impl Fn(Vec<usize>) -> std::future::Ready<Result<Value, ApiError>>,
     ) {
         let seen = Rc::new(RefCell::new(Vec::new()));

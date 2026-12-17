@@ -33,7 +33,8 @@ impl Task {
         {
             return label;
         }
-        if let Some(rest) = self.name.strip_prefix('t') {
+        // A task name leads with its short ref, such as `a2 council.run()`.
+        if let Some(rest) = self.name.strip_prefix(['a', 'w', 'p']) {
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
             if digits > 0 && rest[digits..].starts_with(char::is_whitespace) {
                 return rest[digits..].trim_start();
@@ -537,5 +538,22 @@ mod owner_ended_tests {
         assert_eq!(task.cancel_reason.as_deref(), Some("owner_ended"));
         assert_eq!(task.details["state"], "cancelled");
         assert_eq!(task.details["ended_at"], 200);
+        assert_eq!(task.label(), "shell");
+    }
+
+    #[test]
+    fn label_drops_the_short_ref_of_each_task_kind() {
+        for (name, label) in [
+            ("a2 council.run()", "council.run()"),
+            ("w1 council.changed()", "council.changed()"),
+            ("p19 shell", "shell"),
+            ("t5 shell", "t5 shell"),
+        ] {
+            let task = super::Task {
+                name: name.into(),
+                ..super::Task::default()
+            };
+            assert_eq!(task.label(), label);
+        }
     }
 }

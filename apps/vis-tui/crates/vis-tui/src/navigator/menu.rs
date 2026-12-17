@@ -560,7 +560,7 @@ pub(super) fn command_effects(state: &NavigatorState, command: Command) -> Vec<E
         })],
         (Verb::Settings, target) => vec![Effect::Settings(target)],
         (Verb::CopySessionId, Target::Session { id, .. }) => {
-            vec![Effect::Copy(format!("vis_session_id#{id}"))]
+            vec![Effect::Copy(id)]
         }
         (Verb::Details, Target::Session { id, .. }) => vec![Effect::Query {
             query: Query::Usage {

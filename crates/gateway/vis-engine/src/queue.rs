@@ -601,7 +601,7 @@ impl QueueError {
 pub enum CouncilTarget<'a> {
     Bind(&'a str),
     Wait,
-    Submit(String),
+    Submit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -814,25 +814,35 @@ impl SessionQueue {
         self.submit_with_source(admission, None)
     }
 
-    pub fn council_target(&self, entry: i64) -> CouncilTarget<'_> {
-        self.running().map_or_else(
-            || {
-                if self.is_paused() {
-                    CouncilTarget::Wait
-                } else {
-                    CouncilTarget::Submit(format!("council:{entry}"))
-                }
-            },
-            CouncilTarget::Bind,
-        )
+    pub fn council_target(&self) -> CouncilTarget<'_> {
+        if let Some(active) = self.running() {
+            CouncilTarget::Bind(active)
+        } else if self.is_paused() {
+            CouncilTarget::Wait
+        } else {
+            CouncilTarget::Submit
+        }
     }
 
     /// Admit a host-owned Council request. HTTP user submissions cannot set its source.
+    /// A second admission of the same entry replays the turn that took it.
     pub fn submit_council(
         &mut self,
         admission: Admission,
         entry: i64,
     ) -> Result<Accepted, AdmissionError> {
+        let taken = self
+            .turns
+            .values()
+            .chain(self.settled.turns.values())
+            .find(|turn| turn.council_entry_id == Some(entry));
+        if let Some(turn) = taken {
+            return Ok(Accepted {
+                turn: turn.clone(),
+                is_replay: true,
+                effects: QueueEffects::default(),
+            });
+        }
         self.submit_with_source(admission, Some(entry))
     }
 

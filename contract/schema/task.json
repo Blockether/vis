@@ -18,7 +18,8 @@
   "properties": {
     "id": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "A short ref: a2 for a subagent task, w1 for a Council watch, p19 for a shell process."
     },
     "session_id": {
       "type": "string",

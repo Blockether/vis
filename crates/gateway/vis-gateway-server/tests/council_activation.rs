@@ -69,11 +69,11 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
                 }
             }
             Dispatch if state == "pending" => {
-                let key = match queue.council_target(id) {
+                match queue.council_target() {
                     CouncilTarget::Bind(_) => continue,
                     CouncilTarget::Wait => panic!("unpaused queue: {trace:?}"),
-                    CouncilTarget::Submit(key) => key,
-                };
+                    CouncilTarget::Submit => {}
+                }
                 let turn_id = format!("turn-{index}");
                 let accepted = queue
                     .submit_council(
@@ -84,7 +84,6 @@ fn replay(db: &SqliteStore, sid: &str, trace: &[Step], required: bool) -> Vec<St
                             previews: Default::default(),
                             input: Submission {
                                 request: ping.content.clone(),
-                                idempotency_key: Some(key),
                                 ..Default::default()
                             },
                         },

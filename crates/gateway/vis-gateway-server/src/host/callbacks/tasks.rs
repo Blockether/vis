@@ -27,7 +27,12 @@ impl Handles {
                 "Too many active Council Task handles.",
             ));
         }
-        row["restore_key"] = token.into();
+        // A follow-up run of a child keeps its id, so the handle the guest holds stays valid.
+        let kept = handles
+            .get(&id)
+            .filter(|old| old["child_session_id"] == row["child_session_id"])
+            .map(|old| old["restore_key"].clone());
+        row["restore_key"] = kept.unwrap_or_else(|| token.into());
         handles.insert(id, row.clone());
         Ok(row)
     }
@@ -43,6 +48,9 @@ impl Handles {
             return Ok(());
         };
         for value in values {
+            if let Some(fault) = old_handle(value) {
+                return Err(fault);
+            }
             if value.is_object() {
                 let child = self.resolve(value).ok_or_else(missing)?;
                 *value = child
@@ -79,6 +87,22 @@ impl Handles {
     }
 }
 
+/// A handle saved before tasks had ids like `a2`, such as `{"id": "council:t2"}`.
+pub(super) fn old_handle(handle: &Value) -> Option<ApiError> {
+    let id = handle.get("id")?.as_str()?;
+    super::task(&Value::from(id)).is_none().then(|| {
+        ApiError::new(
+            404,
+            "task-not-found",
+            format!(
+                "Handle id {id} has an old form. Subagent tasks now have ids like a2 and \
+                 watches ids like w1. Use the handle that council.run or council.changed \
+                 returns now."
+            ),
+        )
+    })
+}
+
 fn invalid() -> ApiError {
     ApiError::new(400, "invalid-request", "Invalid Council Task operation.")
 }
@@ -100,18 +124,18 @@ mod tests {
     fn council_ping_resolves_owned_children_only() {
         let handles = Handles(RefCell::new(BTreeMap::from([
             (
-                "council:t1".into(),
+                "a1".into(),
                 json!({"restore_key":"owned", "child_session_id":"child"}),
             ),
-            ("council:w1".into(), json!({"restore_key":"watch"})),
+            ("w1".into(), json!({"restore_key":"watch"})),
         ])));
-        let mut args = json!({"ping":[{"id":"council:t1", "token":"owned"}, "peer"]});
+        let mut args = json!({"ping":[{"id":"a1", "token":"owned"}, "peer"]});
         handles.resolve_children(&mut args, "ping").unwrap();
         assert_eq!(args["ping"], json!(["child", "peer"]));
         for handle in [
             json!("owned"),
-            json!({"id":"council:t1", "token":"foreign"}),
-            json!({"id":"council:w1", "token":"watch"}),
+            json!({"id":"a1", "token":"foreign"}),
+            json!({"id":"w1", "token":"watch"}),
         ] {
             assert!(
                 handles
@@ -122,14 +146,25 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_council_prefixed_handle_names_the_new_id_form() {
+        let handles = Handles::default();
+        let mut args = json!({"ping":[{"id":"council:t2", "token":"saved"}]});
+        let error = handles.resolve_children(&mut args, "ping").unwrap_err();
+        let text = error.envelope()["error"]["message"].to_string();
+        assert!(text.contains("council:t2") && text.contains("a2"), "{text}");
+        assert!(old_handle(&json!({"id":"a2", "token":"t"})).is_none());
+        assert!(old_handle(&json!({"id":"w1", "token":"t"})).is_none());
+    }
+
+    #[test]
     fn council_task_references_require_the_bound_handle() {
         let handles = Handles(RefCell::new(BTreeMap::from([(
-            "council:t1".into(),
+            "a1".into(),
             json!({
                 "restore_key":"owned-token", "child_session_id":"owned-child"
             }),
         )])));
-        let mut foreign = json!({"tasks":[{"after":[{"id":"council:t1", "token":"other-token"}]}]});
+        let mut foreign = json!({"tasks":[{"after":[{"id":"a1", "token":"other-token"}]}]});
         assert!(handles.resolve_specs(&mut foreign).is_err());
         let mut owned = foreign;
         owned["tasks"][0]["after"][0]["token"] = "owned-token".into();

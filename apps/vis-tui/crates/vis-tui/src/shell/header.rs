@@ -41,9 +41,10 @@ pub fn placeholder(title: Option<&str>) -> String {
         .unwrap_or_else(|| "Untitled session".into())
 }
 
-pub fn marked_session_id(id: &str) -> Option<String> {
+/// The copied form of a session id: the bare UUID.
+pub fn copied_session_id(id: &str) -> Option<String> {
     let id = id.trim();
-    (!id.is_empty()).then(|| format!("vis_session_id#{id}"))
+    (!id.is_empty()).then(|| id.to_owned())
 }
 
 pub fn button(
@@ -204,10 +205,7 @@ mod tests {
             assert_eq!(copy.action, Action::CopyId(id.into()));
             assert!(copies.next().is_none());
         }
-        assert_eq!(
-            marked_session_id(&format!(" {id} ")),
-            Some(format!("vis_session_id#{id}"))
-        );
-        assert_eq!(marked_session_id(" "), None);
+        assert_eq!(copied_session_id(&format!(" {id} ")), Some(id.to_owned()));
+        assert_eq!(copied_session_id(" "), None);
     }
 }

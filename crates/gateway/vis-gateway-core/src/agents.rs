@@ -17,6 +17,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
+use vis_contract::refs::Ref;
 
 #[derive(Clone, Debug)]
 pub struct NewAgent {
@@ -213,7 +214,7 @@ impl Team {
     ) -> Result<Value, ApiError> {
         let epoch = self.epoch(gw)?;
         let since = council::position(&epoch, session, after)?;
-        let id = self.new_task(gw, session).await?;
+        let id = self.new_watch(gw, session).await?;
         let children = has_open_children(gw, session).await?;
         let group = match council::group(gw, session, None).await {
             Ok(group) => Some(group),
@@ -247,11 +248,10 @@ impl Team {
         Ok(reply)
     }
 
-    async fn new_task(&self, gw: &Gateway, owner: &str) -> Result<String, ApiError> {
-        Ok(format!(
-            "t{}",
-            gw.services().store.agent_task_number(owner.into()).await?
-        ))
+    async fn new_watch(&self, gw: &Gateway, owner: &str) -> Result<String, ApiError> {
+        let n = gw.services().store.agent_task_number(owner.into()).await?;
+        let n = u64::try_from(n).map_err(|_| invalid("No watch id is available"))?;
+        Ok(Ref::Watch(n).to_string())
     }
 
     pub fn open(&self, parent: &str, child: &str, entry: i64, kind: &'static str, details: Value) {
@@ -312,13 +312,8 @@ impl Team {
         }
     }
 
-    async fn new_attempt(
-        &self,
-        gw: &Gateway,
-        owner: &str,
-        child: &str,
-    ) -> Result<String, ApiError> {
-        let id = self.new_task(gw, owner).await?;
+    /// Track a new run of the child `id` (`a2`). A follow-up replaces its last run.
+    fn new_attempt(&self, gw: &Gateway, owner: &str, child: &str, id: &str) {
         self.attempts.borrow_mut().insert(
             format!("{owner}:{id}"),
             Attempt {
@@ -330,7 +325,6 @@ impl Team {
                 detached: false,
             },
         );
-        Ok(id)
     }
 }
 
@@ -420,15 +414,15 @@ pub fn valid_files(files: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn ordinal(value: &str) -> Option<i64> {
-    let (a, number) = value.split_at_checked(1)?;
-    let n: i64 = number.parse().ok()?;
-    (a.eq_ignore_ascii_case("a") && n > 0 && number.bytes().all(|b| b.is_ascii_digit()))
-        .then_some(n)
+fn ordinal(value: &str) -> Option<u64> {
+    match Ref::parse(value)? {
+        Ref::Agent(n) => Some(n),
+        _ => None,
+    }
 }
 
 pub async fn resolve(gw: &Gateway, actor: &str, reference: &str) -> Result<String, ApiError> {
-    let reference = council::unmark(reference);
+    let reference = vis_contract::refs::session_id(reference);
     let Some(n) = ordinal(reference) else {
         return Ok(reference.into());
     };
@@ -442,7 +436,7 @@ pub async fn resolve(gw: &Gateway, actor: &str, reference: &str) -> Result<Strin
         .as_ref()
         .and_then(|r| r["leader_id"].as_str())
         .unwrap_or(actor);
-    let id = format!("a{n}");
+    let id = Ref::Agent(n).to_string();
     Ok(store
         .agent_list(leader.into())
         .await?
@@ -665,11 +659,17 @@ async fn spawn(
                     "{reference} in after names no earlier task of this session."
                 ))
             })?;
-        after.push(row["id"].as_str().and_then(ordinal).ok_or_else(|| {
-            invalid(format!(
-                "{reference} in after names no earlier task of this session."
-            ))
-        })?);
+        after.push(
+            row["id"]
+                .as_str()
+                .and_then(ordinal)
+                .and_then(|n| i64::try_from(n).ok())
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "{reference} in after names no earlier task of this session."
+                    ))
+                })?,
+        );
         deps.push(row);
     }
     let mut status = dependency_status(&deps);
@@ -1457,9 +1457,10 @@ async fn reply_request(
 /// Track a child that a Council ping resumed, as council.run tracks a new child.
 pub(crate) async fn follow_up(gw: &Gateway, owner: &str, row: &Value) -> Result<Value, ApiError> {
     let child = needed(row, "session_id")?;
-    let task = gw.team().new_attempt(gw, owner, child).await?;
-    announce_attempt(gw, owner, &task, row).await?;
-    Ok(json!({"task_id":task,"id":row["id"],"session_id":child}))
+    let id = needed(row, "id")?;
+    gw.team().new_attempt(gw, owner, child, id);
+    announce_attempt(gw, owner, id).await?;
+    Ok(json!({"id":id,"session_id":child}))
 }
 
 async fn run(gw: &Gateway, parent: &SessionFacts, args: Value) -> Result<Value, ApiError> {
@@ -2142,7 +2143,7 @@ fn timeout(args: &Value, key: &str, default: u64) -> Result<u64, ApiError> {
         .map(|v| {
             v.as_f64()
                 .filter(|n| (1.0..=1800.0).contains(n))
-                .and_then(|n| (1u32..=1800).find(|&s| f64::from(s) >= n).map(u64::from))
+                .map(|n| n.ceil() as u64)
                 .ok_or_else(|| invalid(format!("{key} must be a number of seconds from 1 to 1800")))
         })
         .transpose()
@@ -2311,26 +2312,20 @@ async fn ask(
     }
 }
 
-fn attempt_task(id: &str, a: &Attempt, row: &Value) -> Value {
-    let label = row["id"].as_str().unwrap_or(&a.child);
+fn attempt_task(id: &str, a: &Attempt) -> Value {
     let state = match a.record.as_ref().and_then(|r| r["status"].as_str()) {
         None => "running",
         Some("cancelled") => "cancelled",
         Some(_) => "done",
     };
-    let mut task = json!({"id":id,"session_id":a.owner,"kind":"subagent","name":format!("{id} council {label}"),"state":state,"origin":{},"started_at":a.started_at,"view_ids":[],"detached":a.detached});
+    let mut task = json!({"id":id,"session_id":a.owner,"kind":"subagent","name":format!("{id} council.run()"),"state":state,"origin":{},"started_at":a.started_at,"view_ids":[],"detached":a.detached});
     if let Some(at) = a.ended_at {
         task["ended_at"] = at.into();
     }
     task
 }
 
-async fn announce_attempt(
-    gw: &Gateway,
-    owner: &str,
-    id: &str,
-    row: &Value,
-) -> Result<(), ApiError> {
+async fn announce_attempt(gw: &Gateway, owner: &str, id: &str) -> Result<(), ApiError> {
     let entry = gw
         .team()
         .attempts
@@ -2342,7 +2337,7 @@ async fn announce_attempt(
             gw,
             owner,
             vis_events::Kind::TaskStarted,
-            attempt_task(id, &a, row),
+            attempt_task(id, &a),
         )
         .await?;
         let current = gw.services().store.agent_get(a.child).await?;
@@ -2391,10 +2386,7 @@ async fn settle_attempts(gw: &Gateway, row: &Value) -> Result<(), ApiError> {
             .filter_map(|(key, a)| {
                 a.record = Some(rec.clone());
                 a.ended_at = Some(gw.ports().clock.wall_ms());
-                Some((
-                    a.owner.clone(),
-                    attempt_task(key.rsplit_once(':')?.1, a, row),
-                ))
+                Some((a.owner.clone(), attempt_task(key.rsplit_once(':')?.1, a)))
             })
             .collect::<Vec<_>>()
     };
@@ -2474,8 +2466,7 @@ pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<
     let Some(row) = store.agent_get(child).await? else {
         return Ok(None);
     };
-    let text = |key: &str| row.get(key).and_then(Value::as_str);
-    if text("status") != Some("cancelled") || text("leader_id") != Some(sid) {
+    if row["status"] != "cancelled" || row["leader_id"] != sid {
         return Ok(None);
     }
     let turns = leader_turns(&row);
@@ -2488,7 +2479,8 @@ pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<
         .iter()
         .find(|row| row["id"] == turn)
         .and_then(|row| row["position"].as_i64())
-        .map(|n| format!("t{n}")))
+        .and_then(|n| u64::try_from(n).ok())
+        .map(|n| Ref::Turn(n).to_string()))
 }
 
 /// Select the state that the guest needs for this operation.
@@ -2643,7 +2635,7 @@ pub(crate) async fn task_status(
     let Some(row) = gw.services().store.agent_get(a.child.clone()).await? else {
         return Ok(None);
     };
-    let mut reply = json!({"task":attempt_task(id,&a,&row)});
+    let mut reply = json!({"task":attempt_task(id,&a)});
     if include_record {
         reply["record"] = match a.record {
             Some(saved) => saved,
@@ -2707,20 +2699,20 @@ mod tests {
         };
         team.attempts
             .borrow_mut()
-            .insert("leader:t1".into(), attempt);
+            .insert("leader:a1".into(), attempt);
         assert!(!team.is_detached("child"));
         team.attempts
             .borrow_mut()
-            .get_mut("leader:t1")
+            .get_mut("leader:a1")
             .unwrap()
             .detached = true;
         assert!(team.is_detached("child"));
         assert!(!team.is_detached("leader"));
-        let row = attempt_task("t1", &team.attempts.borrow()["leader:t1"], &json!({}));
+        let row = attempt_task("a1", &team.attempts.borrow()["leader:a1"]);
         assert_eq!(row["detached"], true);
         team.attempts
             .borrow_mut()
-            .get_mut("leader:t1")
+            .get_mut("leader:a1")
             .unwrap()
             .record = Some(json!({"status":"done"}));
         assert!(!team.is_detached("child"));
@@ -2771,7 +2763,7 @@ mod tests {
         team.epoch.replace(Some("epoch".into()));
         for owner in ["leader", "other"] {
             team.watches.borrow_mut().insert(
-                (owner.into(), "t1".into()),
+                (owner.into(), "w1".into()),
                 Watch {
                     since: 0,
                     ready: None,
@@ -2784,12 +2776,12 @@ mod tests {
         team.published(&json!({"reply_to":7}));
         let watches = team.watches.borrow();
         assert_eq!(
-            watches[&("leader".into(), "t1".into())].ready,
+            watches[&("leader".into(), "w1".into())].ready,
             Some(
                 json!({"cursor":"epoch:leader:1","requests":[{"session_id":"child","entry_id":7}],"pings":[]})
             )
         );
-        assert!(watches[&("other".into(), "t1".into())].ready.is_none());
+        assert!(watches[&("other".into(), "w1".into())].ready.is_none());
         drop(watches);
         team.end_watches("leader");
         assert_eq!(team.watches.borrow().len(), 1);

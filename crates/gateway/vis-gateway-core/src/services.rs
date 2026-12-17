@@ -144,7 +144,7 @@ pub trait Events {
     fn session_exists<'a>(&'a self, session: &'a str) -> ApiFuture<'a, bool> {
         self.load_session(session)
     }
-    fn created(&self, _session: &SessionFacts) {}
+    fn created(&self, _session: &crate::store::SessionFacts) {}
     fn renamed<'a>(&'a self, _session: &'a str, _title: &'a str) -> LocalBoxFuture<'a, ()> {
         Box::pin(async {})
     }
@@ -913,7 +913,7 @@ pub struct SettingTarget<'a> {
 pub struct HostSettings {
     pub specs: Vec<vis_config::SettingSpec>,
     pub external: vis_config::settings::Values,
-    pub change_hooks: BTreeSet<String>,
+    pub change_hooks: std::collections::BTreeSet<String>,
     /// Standalone skill switch IDs and their installation names.
     pub skill_sources: std::collections::BTreeMap<String, String>,
     /// Extension states that own settings in this scope.

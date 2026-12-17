@@ -428,10 +428,10 @@ fn path_key(path: &str) -> Option<String> {
     (!unc || count >= 2).then_some(key)
 }
 
-const SHELL_ID: &str = "^t[1-9][0-9]*$";
+const SHELL_ID: &str = "^p[1-9][0-9]*$";
 
 fn shell_id(name: &str) -> bool {
-    matches!(name.as_bytes(), [b't', b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit))
+    matches!(name.as_bytes(), [b'p', b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit))
 }
 
 fn extra_fields(schema: &Value, rule: &Value, value: &Value) -> bool {

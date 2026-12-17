@@ -33,7 +33,7 @@ impl ShellHost for Host {
                     release.recv_timeout(Duration::from_secs(5)).unwrap();
                 }
                 let rows: Vec<_> = (0..256).map(|id| json!({
-                    "session_id": format!("s{}",id/4),"id":format!("t{id}"),"label":"test", "pid":id+10,
+                    "session_id": format!("s{}",id/4),"id":format!("p{id}"),"label":"test", "pid":id+10,
                     "is_tty":false,"cpu_percent":0.5,"rss_bytes":1024,
                 })).collect();
                 ResourceReport::new(&json!({"processes":rows,"partial":false,"host_memory_bytes":1024,"host_used_bytes":512,"host_cpu_count":8,"host_cpu_percent":120.5,"host_swap_bytes":0,"host_swap_used_bytes":0,

@@ -312,8 +312,8 @@ class SubagentRecord:
 class SubagentTask(_SessionTask[SubagentRecord]):
     """One attempt of a managed subagent, owned by the session that started it.
 
-    `id` is the child ordinal, `session_id` is the child session and `task_id`
-    identifies this attempt. A follow-up keeps the child and gets a new Task.
+    `id` is the task id, such as `a2`, and `session_id` is the child session.
+    A follow-up runs the same child under the same id.
     Wait with `await task` or either Python wait function. `result()` does not wait.
     Use `record()` for current progress or a pending question. Answer the question
     through Council before waiting for the result. Child failure is a record;
@@ -324,13 +324,13 @@ class SubagentTask(_SessionTask[SubagentRecord]):
 
     def __init__(self, session: _TaskSession, descriptor: AgentsSubagentTask) -> None:
         validate("agents", "subagent_task", descriptor)
-        super().__init__(session, descriptor["task_id"], "subagent")
+        super().__init__(session, descriptor["id"], "subagent")
         self._descriptor = descriptor.copy()
         self._terminal_record: SubagentRecord | None = None
 
     @property
     def id(self) -> str:
-        """The child ordinal, such as `a1`."""
+        """The task id of the child, such as `a1`."""
         return self._descriptor["id"]
 
     @property
@@ -834,7 +834,7 @@ def _run(
     owner: _TaskOwner, raw: Any, count: int, *, is_async: bool = False
 ) -> list[SubagentTask]:
     rows = validate("agents", "subagent_tasks", raw)
-    if len(rows) != count or len({row["task_id"] for row in rows}) != count:
+    if len(rows) != count or len({row["id"] for row in rows}) != count:
         raise ProtocolError("Council.run did not return one Task for each input")
     handles = [SubagentTask(owner, row) for row in rows]
     _observe(owner, handles, is_async=is_async)

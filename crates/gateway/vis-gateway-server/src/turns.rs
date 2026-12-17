@@ -1484,12 +1484,12 @@ impl NativeTurns {
             slot.queue.restore(turns, paused);
             slot.loaded = true;
         }
-        let key = match slot.queue.council_target(entry_id) {
+        match slot.queue.council_target() {
             // The running turn shows the pending ping at its next model call.
             queue::CouncilTarget::Bind(_) => return Ok(true),
             queue::CouncilTarget::Wait => return Ok(false),
-            queue::CouncilTarget::Submit(key) => key,
-        };
+            queue::CouncilTarget::Submit => {}
+        }
         if self
             .0
             .store
@@ -1513,7 +1513,6 @@ impl NativeTurns {
                     previews: Default::default(),
                     input: Submission {
                         request: entry["content"].as_str().unwrap_or_default().into(),
-                        idempotency_key: Some(key),
                         provider: facts.session.provider.clone(),
                         model: facts.session.model.clone(),
                         ..Default::default()
@@ -3538,13 +3537,13 @@ mod tests {
 
     #[test]
     fn a_shell_notice_with_a_child_budget_is_still_delivered() {
-        let note = "Shell · t1: finished";
+        let note = "Shell · p1: finished";
         let mut messages = [text_message(Role::User, note)];
         budget_notice(&mut messages, "4 of 8 iterations left.");
         assert!(!super::includes_context(&messages, 1, note));
         messages[0].parts.mark_context(1);
         assert!(super::includes_context(&messages, 1, note));
-        assert!(!super::includes_context(&messages, 1, "Shell · t1"));
+        assert!(!super::includes_context(&messages, 1, "Shell · p1"));
     }
 
     #[test]

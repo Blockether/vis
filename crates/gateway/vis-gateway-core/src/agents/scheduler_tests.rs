@@ -286,7 +286,7 @@ fn assert_promotion_failure(task: &str, message: &str) {
         scheduler.admitted.borrow().last().unwrap(),
         rows[9]["session_id"].as_str().unwrap()
     );
-    let task = batch[8]["task_id"].as_str().unwrap();
+    let task = batch[8]["id"].as_str().unwrap();
     let result = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Await)).unwrap();
     assert_eq!(result["state"], "done");
     assert_eq!(result["value"]["error"]["code"], "not_started");
@@ -333,7 +333,10 @@ fn a_second_run_adds_a_child_to_the_active_team() {
     let first = ready(run(&gw, &parent, json!({"tasks":["first"]}))).unwrap();
     let next = ready(run(&gw, &parent, json!({"tasks":["next"]}))).unwrap();
     assert_ne!(first[0]["session_id"], next[0]["session_id"]);
-    assert_ne!(first[0]["task_id"], next[0]["task_id"]);
+    assert_eq!(
+        (first[0]["id"].as_str(), next[0]["id"].as_str()),
+        (Some("a1"), Some("a2"))
+    );
     let rows = scheduler.rows.borrow();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row["team_id"] == "parent-turn"));
@@ -341,7 +344,7 @@ fn a_second_run_adds_a_child_to_the_active_team() {
 }
 
 #[test]
-fn a_ping_continues_a_failed_child_as_a_new_task() {
+fn a_ping_continues_a_failed_child_under_the_same_task_id() {
     let scheduler = Rc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
@@ -360,7 +363,7 @@ fn a_ping_continues_a_failed_child_as_a_new_task() {
     ))
     .unwrap();
     assert_eq!(entry["tasks"][0]["session_id"], child.as_str(), "{entry}");
-    assert_ne!(entry["tasks"][0]["task_id"], batch[0]["task_id"]);
+    assert_eq!(entry["tasks"][0], json!({"id":"a1","session_id":child}));
     assert_eq!(scheduler.rows.borrow()[0]["status"], "queued");
     assert_eq!(scheduler.admitted.borrow().len(), 2);
 }
@@ -370,7 +373,7 @@ fn ending_a_task_wakes_its_waiter() {
     let scheduler = Rc::<Scheduler>::default();
     let gw = gateway(scheduler.clone());
     let batch = ready(run(&gw, &facts(LEADER.into()), json!({"tasks":["first"]}))).unwrap();
-    let task = batch[0]["task_id"].as_str().unwrap();
+    let task = batch[0]["id"].as_str().unwrap();
     let running = ready(guest_task(&gw, LEADER, "active", task, GuestTask::Inspect)).unwrap();
     assert_eq!(running["state"], "running");
     assert_eq!(running["snapshot"]["status"], "queued", "{running}");
@@ -402,7 +405,7 @@ fn run_returns_a_failed_attempt_when_the_first_dispatch_is_refused() {
         &gw,
         LEADER,
         "active",
-        batch[0]["task_id"].as_str().unwrap(),
+        batch[0]["id"].as_str().unwrap(),
         GuestTask::Await,
     ))
     .unwrap();

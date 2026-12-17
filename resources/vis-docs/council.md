@@ -150,11 +150,11 @@ uncertainty, a refusal, or a blocker.
 
 `ctx["council"]["pending"]` lists delivered requests still open. Reading keeps
 them open and new pings wait. Do authorized work across calls as needed and reply to each request before ending the turn.
-
 While a request is open, each model call shows `Council replies due: #ids`. A final
 answer with open requests is refused once and lists them. A second final answer with
 the same open requests ends the turn.
 A refusal or a blocker counts as a reply.
+
 | When a subagent needs your decision | What happens |
 |---|---|
 | Interactive | Parent asks you, pauses, and replies in its next turn after you answer. |

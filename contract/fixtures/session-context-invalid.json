@@ -3,8 +3,8 @@
   "negative": {"budget": {"input": -1}},
   "unknown-agent": {"agent": {"session_id": "forged"}},
   "unknown-network": {"access": {"filesystem": {}, "network": {"admin": true}}},
-  "shell-zero": {"shells": {"t0": {}}},
-  "shell-padding": {"shells": {"t01": {}}},
+  "shell-zero": {"shells": {"p0": {}}},
+  "shell-padding": {"shells": {"p01": {}}},
   "shell-summary": {"shells": {"_more": {"count": 1, "items": [{"id": "bad"}]}}},
   "mode": {
     "session": {

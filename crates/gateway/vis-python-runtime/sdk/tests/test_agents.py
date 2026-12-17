@@ -54,17 +54,17 @@ def _spawn(row):
 
 
 def _record(row):
+    task_id = row.get("id", "a1")
+
     def respond(method, path, body):
         if reply := council_compatible(method, path, body):
             return reply
         if path.endswith("/run"):
-            return 200, [
-                {"id": row.get("id", "a1"), "session_id": "child", "task_id": "t1"}
-            ]
-        if path == "/v1/sessions/leader/tasks/t1?include_record=true":
-            return 200, task_status("t1", "done", row)
+            return 200, [{"id": task_id, "session_id": "child"}]
+        if path == f"/v1/sessions/leader/tasks/{task_id}?include_record=true":
+            return 200, task_status(task_id, "done", row)
         if "/events-since?" in path:
-            return _task_page([task_status("t1", "done", {})["task"]])
+            return _task_page([task_status(task_id, "done", {})["task"]])
         if path.endswith("/acknowledge"):
             return 200, {"acknowledged": True}
         raise AssertionError((method, path))
@@ -81,11 +81,7 @@ def test_council_changed_reads_an_already_open_child_request(asynchronous):
 
     from blockether.vis import AsyncClient, aio
 
-    request = {
-        "cursor": "next",
-        "requests": [{"session_id": "child", "entry_id": 7}],
-        "pings": [],
-    }
+    request = {"cursor": "next", "requests": [{"session_id": "child", "entry_id": 7}]}
 
     def respond(method, path, body):
         if result := council_compatible(method, path, body):
@@ -94,12 +90,12 @@ def test_council_changed_reads_an_already_open_child_request(asynchronous):
         if route.endswith("/council/changed"):
             assert json.loads(body) == {"after": "previous"}
             return 200, {
-                "id": "t1",
+                "id": "w1",
                 "name": "council.changed()",
                 "kind": "tool",
                 "value": request,
             }
-        if method == "POST" and route.endswith("/tasks/t1/acknowledge"):
+        if method == "POST" and route.endswith("/tasks/w1/acknowledge"):
             return 200, {"acknowledged": True}
         raise AssertionError(route)
 
@@ -116,19 +112,15 @@ def test_council_changed_reads_an_already_open_child_request(asynchronous):
                 watch = _team(client).changed(after="previous")
                 assert watch.done() and watch.result() == request
         assert [path for method, path, _, _ in calls if method == "POST"][-1].endswith(
-            "/tasks/t1/acknowledge"
+            "/tasks/w1/acknowledge"
         )
 
 
 def test_council_changed_observes_a_later_request():
     from urllib.parse import urlsplit
 
-    request = {
-        "cursor": "next",
-        "requests": [{"session_id": "child", "entry_id": 7}],
-        "pings": [],
-    }
-    row = {**task_status("t1", "done", {})["task"], "kind": "tool"}
+    request = {"cursor": "next", "requests": [{"session_id": "child", "entry_id": 7}]}
+    row = {**task_status("w1", "done", {})["task"], "kind": "tool"}
     reads = 0
 
     def respond(method, path, body):
@@ -138,13 +130,13 @@ def test_council_changed_observes_a_later_request():
         route = urlsplit(path).path
         if route.endswith("/council/changed"):
             assert json.loads(body) == {}
-            return 200, {"id": "t1", "name": "council.changed()", "kind": "tool"}
-        if route.endswith("/tasks/t1"):
+            return 200, {"id": "w1", "name": "council.changed()", "kind": "tool"}
+        if route.endswith("/tasks/w1"):
             reads += 1
             if reads == 1:
                 return 200, {"task": {**row, "state": "running"}}
             return 200, {"task": row, "value": request}
-        if method == "POST" and route.endswith("/tasks/t1/acknowledge"):
+        if method == "POST" and route.endswith("/tasks/w1/acknowledge"):
             return 200, {"acknowledged": True}
         raise AssertionError(route)
 
@@ -153,7 +145,7 @@ def test_council_changed_observes_a_later_request():
         assert wait([watch], timeout=2).done == {watch}
         assert watch.result() == request
         assert [path for method, path, _, _ in calls if method == "POST"][-1].endswith(
-            "/tasks/t1/acknowledge"
+            "/tasks/w1/acknowledge"
         )
 
 
@@ -172,21 +164,21 @@ def test_async_council_run_records_and_cancels_a_task():
             return result
         route = urlsplit(path).path
         if route.endswith("/agents/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            return 200, [{"id": "a1", "session_id": "child"}]
         if route.endswith("/cancel"):
             cancelled.set()
             return 200, {"requested": True}
         if route.endswith("/events-since"):
             tasks = (
-                [task_status("t1", "cancelled", stopped)["task"]]
+                [task_status("a1", "cancelled", stopped)["task"]]
                 if cancelled.is_set()
                 else []
             )
             return _task_page(tasks)
-        if route.endswith("/tasks/t1"):
+        if route.endswith("/tasks/a1"):
             return 200, task_status(
-                "t1", "cancelled", stopped
-            ) if cancelled.is_set() else task_status("t1", "running", row)
+                "a1", "cancelled", stopped
+            ) if cancelled.is_set() else task_status("a1", "running", row)
         raise AssertionError(route)
 
     async def run():
@@ -268,7 +260,7 @@ def test_one_owner_task_loop_ignores_oversized_unrelated_frames(count):
     from urllib.parse import parse_qs, urlsplit
 
     opened, settle = threading.Event(), threading.Event()
-    ids = [f"t{i}" for i in range(1, count + 1)]
+    ids = [f"a{i}" for i in range(1, count + 1)]
 
     def row(task_id, state):
         return task_status(
@@ -309,8 +301,7 @@ def test_one_owner_task_loop_ignores_oversized_unrelated_frames(count):
             return _task_page([row(i, "done")["task"] for i in ids], after=1)
         if route.path.endswith("/agents/run"):
             return 200, [
-                {"id": f"a{i}", "session_id": f"child-{task_id}", "task_id": task_id}
-                for i, task_id in enumerate(ids, 1)
+                {"id": task_id, "session_id": f"child-{task_id}"} for task_id in ids
             ]
         if "/tasks/" in route.path:
             task_id = route.path.rsplit("/", 1)[1]
@@ -338,9 +329,9 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
     opened = threading.Event()
     settle = threading.Event()
     shell_reads = []
-    shell_reply = {"id": "t2", "status": "exited"}
-    child = task_status("t1", "done", {"session_id": "child", "status": "completed"})
-    shell = {**task_status("t2", "done", {})["task"], "kind": "shell"}
+    shell_reply = {"id": "p2", "status": "exited"}
+    child = task_status("a1", "done", {"session_id": "child", "status": "completed"})
+    shell = {**task_status("p2", "done", {})["task"], "kind": "shell"}
     if outcome == "cancelled":
         shell.update(state="cancelled", cancel_reason="worker_death")
 
@@ -357,14 +348,14 @@ def test_session_shell_and_subagent_share_replay_and_settle_attached_shell(outco
                 else (200, {"cursor": 0, "events": []})
             )
         if route.path.endswith("/agents/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
-        if route.path.endswith("/tasks/t1"):
+            return 200, [{"id": "a1", "session_id": "child"}]
+        if route.path.endswith("/tasks/a1"):
             return 200, child
         if route.path.endswith("/acknowledge"):
             return 200, {"acknowledged": True}
-        if route.path.endswith(("/shell/process", "/shell/t2")):
+        if route.path.endswith(("/shell/process", "/shell/p2")):
             if not parse_qs(route.query).get("wait_ms", [0])[0]:
-                return 200, {"id": "t2", "status": "running"}
+                return 200, {"id": "p2", "status": "running"}
             shell_reads.append(settle.is_set())
             if not settle.wait(2):
                 return 200, None
@@ -433,7 +424,7 @@ def _result(handle):
 def test_task_observer_worker_death_requires_cancellation_evidence(death):
     from urllib.parse import parse_qs, urlsplit
 
-    running = task_status("t1", "running", CHILD)["task"]
+    running = task_status("a1", "running", CHILD)["task"]
     cancelled = {**running, "state": "cancelled", "cancel_reason": "worker_death"}
 
     def respond(method, path, body):
@@ -441,7 +432,7 @@ def test_task_observer_worker_death_requires_cancellation_evidence(death):
             return result
         route = urlsplit(path)
         if route.path.endswith("/agents/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            return 200, [{"id": "a1", "session_id": "child"}]
         if route.path.endswith("/events-since"):
             if parse_qs(route.query)["cursor"] == ["-1"]:
                 return 200, {
@@ -457,7 +448,7 @@ def test_task_observer_worker_death_requires_cancellation_evidence(death):
                     "cursor": 7,
                 }
             return _task_page([cancelled], after=7)
-        if route.path.endswith("/tasks/t1"):
+        if route.path.endswith("/tasks/a1"):
             if death == "before_ready":
                 return 200, {"task": cancelled}
             return 404, {"error": {"type": "task-not-found"}}
@@ -498,26 +489,28 @@ def test_child_controls_answer_records_without_settling_the_task():
                 [task_status(i, "done", completed)["task"] for i in ids]
                 if answered.is_set()
                 else [],
-                after=1 if ids != ("t1",) else 0,
+                after=1 if ids != ("a1",) else 0,
             )
         if path.endswith("/run"):
             if json.loads(body)["tasks"][0] == "Check":
-                submitted[:] = ["t1"]
-                return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
-            submitted[:] = ["t2", "t3"]
+                submitted[:] = ["a1"]
+                return 200, [{"id": "a1", "session_id": "child"}]
+            submitted[:] = ["a2", "a3"]
             return 200, [
-                {"id": "a1", "session_id": "child", "task_id": "t2"},
-                {"id": "a2", "session_id": "second", "task_id": "t3"},
+                {"id": "a2", "session_id": "next"},
+                {"id": "a3", "session_id": "second"},
             ]
-        if path.endswith("/tasks/t1?include_record=true"):
+        if path.endswith("/tasks/a1?include_record=true"):
             if not answered.is_set():
-                return 200, task_status("t1", "running", asking)
-            return 200, task_status("t1", "done", completed)
-        if path.endswith("/tasks/t2?include_record=true"):
-            return 200, task_status("t2", "done", {**completed, "answer": "Follow-up"})
-        if path.endswith("/tasks/t3?include_record=true"):
+                return 200, task_status("a1", "running", asking)
+            return 200, task_status("a1", "done", completed)
+        if path.endswith("/tasks/a2?include_record=true"):
             return 200, task_status(
-                "t3", "done", {"session_id": "second", "status": "blocked"}
+                "a2", "done", {**completed, "session_id": "next", "answer": "Follow-up"}
+            )
+        if path.endswith("/tasks/a3?include_record=true"):
+            return 200, task_status(
+                "a3", "done", {"session_id": "second", "status": "blocked"}
             )
         if path.endswith("/answer"):
             answered.set()
@@ -527,7 +520,7 @@ def test_child_controls_answer_records_without_settling_the_task():
         team = _team(client)
         (task,) = team.run(["Check"])
         assert task.session_id
-        assert (task.id, task.session_id, task.task_id) == ("a1", "child", "t1")
+        assert (task.id, task.session_id, task.task_id) == ("a1", "child", "a1")
         assert task.record().files_request["reason"] == "Docs"
         assert task.record().question_entry_id == 7
         assert task.running() and not task.done()
@@ -550,9 +543,9 @@ def test_child_controls_answer_records_without_settling_the_task():
             ]
         )
         assert (followup.id, followup.session_id, followup.task_id) == (
-            task.id,
-            task.session_id,
-            "t2",
+            "a2",
+            "next",
+            "a2",
         )
         assert _result(followup).answer == "Follow-up"
         assert _result(dependent).status == "blocked"
@@ -584,11 +577,11 @@ def test_cancel_observes_host_settlement_and_sends_one_mutation(accepted):
         if result := council_compatible(method, path, body):
             return result
         if path.endswith("/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            return 200, [{"id": "a1", "session_id": "child"}]
         if "/events-since?" in path:
             terminal = "cancelled" if accepted else "done"
             return _task_page(
-                [task_status("t1", terminal, {})["task"]] if settled.is_set() else []
+                [task_status("a1", terminal, {})["task"]] if settled.is_set() else []
             )
         if path.endswith("/cancel"):
             cancelled.set()
@@ -599,7 +592,7 @@ def test_cancel_observes_host_settlement_and_sends_one_mutation(accepted):
             )
         state = ("cancelled" if accepted else "done") if settled.is_set() else "running"
         return 200, task_status(
-            "t1",
+            "a1",
             state,
             {
                 "session_id": "child",
@@ -627,7 +620,7 @@ def test_cancel_observes_host_settlement_and_sends_one_mutation(accepted):
         assert [
             (verb, path) for verb, path, _, _ in calls if path.endswith("/cancel")
         ] == [
-            ("POST", "/v1/sessions/leader/tasks/t1/cancel"),
+            ("POST", "/v1/sessions/leader/tasks/a1/cancel"),
         ]
 
 
@@ -649,8 +642,8 @@ def test_extension_task_polls_on_the_background_host_door():
             value = {"default_group_id": "G", "activation_id": "active"}
         elif route.endswith("/agents/run"):
             assert caller == threading.get_ident()
-            value = [{"task_id": "t1", "id": "a1", "session_id": "child"}]
-        elif route.endswith("/tasks/t1/cancel"):
+            value = [{"id": "a1", "session_id": "child"}]
+        elif route.endswith("/tasks/a1/cancel"):
             assert frame["method"] == "POST"
             cancelled.set()
             value = {"requested": True}
@@ -659,15 +652,15 @@ def test_extension_task_polls_on_the_background_host_door():
             polled.set()
             value = {
                 "cursor": int(cancelled.is_set()),
-                "events": [_task_frame(task_status("t1", "cancelled", {})["task"])]
+                "events": [_task_frame(task_status("a1", "cancelled", {})["task"])]
                 if cancelled.is_set()
                 else [],
             }
         else:
-            assert route.endswith("/tasks/t1") and frame["method"] == "GET"
+            assert route.endswith("/tasks/a1") and frame["method"] == "GET"
             assert caller != threading.get_ident() and cancelled.is_set()
             value = task_status(
-                "t1", "cancelled", {"session_id": "child", "status": "cancelled"}
+                "a1", "cancelled", {"session_id": "child", "status": "cancelled"}
             )
         return json.dumps(
             {
@@ -701,11 +694,11 @@ def test_foreign_task_status_is_not_accepted_as_a_child_result():
         if result := council_compatible(method, path, body):
             return result
         if path.endswith("/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            return 200, [{"id": "a1", "session_id": "child"}]
         if "/events-since?" in path:
-            return _task_page([task_status("t1", "done", {})["task"]])
+            return _task_page([task_status("a1", "done", {})["task"]])
         return 200, task_status(
-            "t1",
+            "a1",
             "done",
             {
                 "session_id": "child",

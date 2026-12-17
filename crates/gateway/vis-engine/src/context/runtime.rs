@@ -350,7 +350,7 @@ mod tests {
                 );
             }
         }
-        for path in ["/shells/t1", "/shells/_more"] {
+        for path in ["/shells/p1", "/shells/_more"] {
             let mut wire = valid.clone();
             wire["shells"][path.rsplit('/').next().unwrap()] = json!({"log_path":"/private"});
             assert!(validate_schema("runtime-session", "session_context", &wire).is_err());

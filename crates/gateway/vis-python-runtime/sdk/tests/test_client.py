@@ -1174,15 +1174,15 @@ def test_task_observer_retries_only_transient_pages_from_its_cursor(code):
     from test_agents import _task_page, council_compatible, task_status
 
     cursors = []
-    detail = task_status("t1", "done", {"session_id": "child", "status": "completed"})
-    running = task_status("t1", "running", {"session_id": "child", "status": "running"})
+    detail = task_status("a1", "done", {"session_id": "child", "status": "completed"})
+    running = task_status("a1", "running", {"session_id": "child", "status": "running"})
 
     def respond(method, path, body):
         if result := council_compatible(method, path, body):
             return result
         parsed = urlsplit(path)
         if parsed.path.endswith("/agents/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            return 200, [{"id": "a1", "session_id": "child"}]
         if parsed.path.endswith("/events-since"):
             cursors.append(parse_qs(parsed.query)["cursor"][0])
             if len(cursors) == 1:
@@ -1203,7 +1203,7 @@ def test_task_observer_retries_only_transient_pages_from_its_cursor(code):
                     "error": {"type": "unavailable", "message": "unavailable"}
                 }
             return _task_page([detail["task"]], after=8)
-        if parsed.path.endswith("/tasks/t1"):
+        if parsed.path.endswith("/tasks/a1"):
             return 200, detail
         raise AssertionError(parsed.path)
 
@@ -1780,20 +1780,20 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
                 "items": [{"at": 1, "kind": "finished", "status": "completed"}],
             }
         if route.endswith("/agents/run"):
-            return 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            return 200, [{"id": "a1", "session_id": "child"}]
         if route.endswith("/council/changed"):
             return 200, {
-                "id": "t1",
+                "id": "w1",
                 "name": "council.changed()",
                 "kind": "tool",
-                "value": {"cursor": "next", "requests": [], "pings": []},
+                "value": {"cursor": "next", "requests": []},
             }
-        if route.endswith("/tasks/t1/acknowledge"):
+        if route.endswith("/tasks/a1/acknowledge"):
             return 200, {"acknowledged": True}
-        if route.endswith("/tasks/t1/cancel"):
+        if route.endswith("/tasks/a1/cancel"):
             return 200, {"requested": False, "reason": "already_requested"}
-        if route.endswith("/tasks/t1"):
-            return 200, task_status("t1", "running", record, owner="example")
+        if route.endswith("/tasks/a1"):
+            return 200, task_status("a1", "running", record, owner="example")
         if "/agents" in route:
             if route.endswith("/agents"):
                 return 200, child
@@ -1847,7 +1847,8 @@ def test_dedicated_methods_cover_every_public_nonstreaming_operation():
                 .replace("/example/", "/:sid/")
                 .replace("/entries/1", "/entries/:entry-id")
                 .replace("/agents/child/timeline", "/agents/:child-id/timeline")
-                .replace("/tasks/t1", "/tasks/:task-id"),
+                .replace("/tasks/a1", "/tasks/:task-id")
+                .replace("/tasks/w1", "/tasks/:task-id"),
             )
             for method, path, _, _ in calls
             if "/council" in path or "/agents" in path or "/tasks" in path

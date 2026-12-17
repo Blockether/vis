@@ -121,9 +121,9 @@
         }},
         "shells": {"type": "object", "additionalProperties": false,
           "properties": {"_more": {"type": "object", "required": ["count", "items"], "additionalProperties": false, "properties": {
-            "count": {"$ref": "#/$defs/count"}, "items": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string", "pattern": "^t[1-9][0-9]*$"}}}}
+            "count": {"$ref": "#/$defs/count"}, "items": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string", "pattern": "^p[1-9][0-9]*$"}}}}
           }}},
-          "patternProperties": {"^t[1-9][0-9]*$": {"type": "object", "additionalProperties": false, "properties": {
+          "patternProperties": {"^p[1-9][0-9]*$": {"type": "object", "additionalProperties": false, "properties": {
             "command": {"type": "string"}, "shell": {"type": "string"}, "started_at": {"$ref": "#/$defs/count"},
             "uptime_ms": {"$ref": "#/$defs/count"}, "idle_ms": {"$ref": "#/$defs/count"}, "next_offset": {"$ref": "#/$defs/count"},
             "new_bytes": {"$ref": "#/$defs/count"}, "is_tty": {"type": "boolean"}

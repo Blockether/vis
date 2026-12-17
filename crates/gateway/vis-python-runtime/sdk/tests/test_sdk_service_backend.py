@@ -201,7 +201,7 @@ def test_package_council_task_observer_uses_the_call_thread(is_async):
     owner = get_ident()
     reads = []
     completed = task_status(
-        "t1", "done", {"session_id": "child", "status": "completed"}
+        "a1", "done", {"session_id": "child", "status": "completed"}
     )
 
     def exchange(call, service, payload):
@@ -214,11 +214,11 @@ def test_package_council_task_observer_uses_the_call_thread(is_async):
         if compatible := council_compatible(method, route, payload.get("body")):
             status, value = compatible
         elif route.endswith("/agents/run"):
-            status, value = 200, [{"id": "a1", "session_id": "child", "task_id": "t1"}]
+            status, value = 200, [{"id": "a1", "session_id": "child"}]
         elif route.endswith("/events-since"):
             reads.append(route)
             status, value = _task_page([completed["task"]])
-        elif route.endswith("/tasks/t1"):
+        elif route.endswith("/tasks/a1"):
             status, value = 200, completed
         else:
             raise AssertionError(route)

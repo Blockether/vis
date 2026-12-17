@@ -6,7 +6,7 @@ import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored
 import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { isIosNativeApp } from '../lib/host';
-import { markSessionId } from '../lib/session-id';
+import { copiedSessionId } from '../lib/session-id';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
@@ -173,7 +173,7 @@ export function SessionHeader({
   async function copySessionId() {
     window.clearTimeout(copyReset.current);
     try {
-      await navigator.clipboard.writeText(markSessionId(model.sessionId));
+      await navigator.clipboard.writeText(copiedSessionId(model.sessionId));
       setCopy('copied');
     } catch {
       setCopy('failed');

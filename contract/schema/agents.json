@@ -105,16 +105,11 @@
       "subagent_task": {
         "type": "object",
         "required": [
-          "task_id",
           "id",
           "session_id"
         ],
         "additionalProperties": false,
         "properties": {
-          "task_id": {
-            "type": "string",
-            "pattern": "^t[1-9][0-9]*$"
-          },
           "id": {
             "type": "string",
             "pattern": "^a[1-9][0-9]*$"

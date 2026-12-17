@@ -152,24 +152,24 @@ fn repair_only_the_missing_command_and_never_resend_an_exit() {
     let ledger = Ledger::default();
     let mut current = Model::new();
     for n in 1..=5 {
-        current.insert(format!("t{n}"), (format!("job {n}"), 0));
+        current.insert(format!("p{n}"), (format!("job {n}"), 0));
         deliver(&mut sync, &ledger, n, sample(&current)).unwrap();
     }
-    current.get_mut("t1").unwrap().1 = 60;
+    current.get_mut("p1").unwrap().1 = 60;
     deliver(&mut sync, &ledger, 6, sample(&current)).unwrap();
     hide(&ledger, &[1].into());
     assert_eq!(
         deliver(&mut sync, &ledger, 7, sample(&current)).unwrap(),
-        "Shell · t1: job 1"
+        "Shell · p1: job 1"
     );
     hide(&ledger, &[6].into());
     assert_eq!(
         deliver(&mut sync, &ledger, 8, sample(&current)).unwrap(),
-        "Shell · t1: idle 60s"
+        "Shell · p1: idle 60s"
     );
-    current.remove("t1");
+    current.remove("p1");
     let mut update = sample(&current);
-    update.finished.insert("t1".into(), json!({"exit":0}));
+    update.finished.insert("p1".into(), json!({"exit":0}));
     let line = sync.prepare(4, 9, Some(&ledger), update.clone()).unwrap();
     assert!(sync.confirm(8, |_| true).is_none());
     assert!(sync.confirm(9, |_| false).is_none());
@@ -177,7 +177,7 @@ fn repair_only_the_missing_command_and_never_resend_an_exit() {
     hide(&ledger, &[6, 9].into());
     assert_eq!(
         deliver(&mut sync, &ledger, 10, sample(&current)).unwrap(),
-        "Shell · t1: removed"
+        "Shell · p1: removed"
     );
     assert_eq!(deliver(&mut sync, &ledger, 11, sample(&current)), None);
 }
@@ -186,7 +186,7 @@ fn repair_only_the_missing_command_and_never_resend_an_exit() {
 #[test]
 fn a_command_never_reads_as_two_tasks_a_field_or_a_status() {
     let cases = [
-        ("sleep 1; t2: echo a", 0),
+        ("sleep 1; p2: echo a", 0),
         ("echo a: b", 0),
         ("x · idle 60s", 0),
         ("idle 60s", 0),
@@ -200,7 +200,7 @@ fn a_command_never_reads_as_two_tasks_a_field_or_a_status() {
     ];
     for (command, idle) in cases {
         let mut alone: Model = Model::new();
-        alone.insert("t1".into(), (command.to_owned(), idle));
+        alone.insert("p1".into(), (command.to_owned(), idle));
         let mut sync = ShellSync::new(false);
         let line = deliver(&mut sync, &Ledger::default(), 1, sample(&alone)).unwrap();
         let mut read = Model::new();
@@ -211,7 +211,7 @@ fn a_command_never_reads_as_two_tasks_a_field_or_a_status() {
         );
 
         let mut pair = alone.clone();
-        pair.insert("t2".into(), ("echo a".into(), 0));
+        pair.insert("p2".into(), ("echo a".into(), 0));
         let mut sync = ShellSync::new(false);
         let line = deliver(&mut sync, &Ledger::default(), 1, sample(&pair)).unwrap();
         let mut read = Model::new();
@@ -223,18 +223,18 @@ fn a_command_never_reads_as_two_tasks_a_field_or_a_status() {
     }
     let mut sync = ShellSync::new(false);
     let mut two = Model::new();
-    two.insert("t1".into(), ("sleep 1".into(), 0));
-    two.insert("t2".into(), ("echo a".into(), 0));
+    two.insert("p1".into(), ("sleep 1".into(), 0));
+    two.insert("p2".into(), ("echo a".into(), 0));
     assert_eq!(
         deliver(&mut sync, &Ledger::default(), 1, sample(&two)).unwrap(),
-        "Shell · running: t1: sleep 1; t2: echo a"
+        "Shell · running: p1: sleep 1; p2: echo a"
     );
     let mut sync = ShellSync::new(false);
     let mut one = Model::new();
-    one.insert("t1".into(), ("sleep 1; t2: echo a".into(), 0));
+    one.insert("p1".into(), ("sleep 1; p2: echo a".into(), 0));
     assert_eq!(
         deliver(&mut sync, &Ledger::default(), 1, sample(&one)).unwrap(),
-        "Shell · running: t1: \"sleep 1; t2: echo a\""
+        "Shell · running: p1: \"sleep 1; p2: echo a\""
     );
 }
 
@@ -242,7 +242,7 @@ fn a_command_never_reads_as_two_tasks_a_field_or_a_status() {
 fn command(pick: u64) -> String {
     const KINDS: [&str; 10] = [
         "job",
-        "a; t9: b",
+        "a; p9: b",
         "idle 60s",
         "x · idle 60s",
         "active",
@@ -280,7 +280,7 @@ fn exercise(seed: u64, steps: u64) {
                 }
             }
         }
-        let id = format!("t{}", pick % 8);
+        let id = format!("p{}", pick % 8);
         match pick / 8 % 10 {
             0 => {
                 current.remove(&id);
@@ -321,11 +321,11 @@ fn sparse_history_costs_and_fold_repair_size() {
         let mut sync = ShellSync::new(false);
         let ledger = Ledger::default();
         let mut current: Model = (1..=5)
-            .map(|id| (format!("t{id}"), (format!("cargo test -p package-{id}"), 0)))
+            .map(|id| (format!("p{id}"), (format!("cargo test -p package-{id}"), 0)))
             .collect();
         deliver(&mut sync, &ledger, 1, sample(&current)).unwrap();
         for n in 2..=steps {
-            current.get_mut("t1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
+            current.get_mut("p1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
             deliver(&mut sync, &ledger, n, sample(&current)).unwrap();
         }
         let warm: Vec<_> = (0..1000).map(|_| sample(&current)).collect();
@@ -347,7 +347,7 @@ fn sparse_history_costs_and_fold_repair_size() {
             sample(&current),
         )
         .unwrap();
-        assert_eq!(repair, "Shell · t1: idle 60s");
+        assert_eq!(repair, "Shell · p1: idle 60s");
         assert!(repair.len() * 5 < full.len());
         println!(
             "{steps} frames: warm {tick:?}, repair {elapsed:?}, bytes {} vs {}",
@@ -368,11 +368,11 @@ fn repair_cost_follows_frames_not_folds() {
         let mut sync = ShellSync::new(false);
         let ledger = Ledger::default();
         let mut current: Model = (1..=5)
-            .map(|id| (format!("t{id}"), (format!("cargo test -p package-{id}"), 0)))
+            .map(|id| (format!("p{id}"), (format!("cargo test -p package-{id}"), 0)))
             .collect();
         deliver(&mut sync, &ledger, 1, sample(&current)).unwrap();
         for n in 2..=FRAMES {
-            current.get_mut("t1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
+            current.get_mut("p1").unwrap().1 = if n % 2 == 0 { 60 } else { 30 };
             deliver(&mut sync, &ledger, n, sample(&current)).unwrap();
         }
         let intents: Vec<Intent> = (0..folds)
@@ -389,11 +389,11 @@ fn repair_cost_follows_frames_not_folds() {
             .collect();
         ledger.replace(intents);
         // The hidden tail carried an idle this update no longer reports.
-        current.get_mut("t1").unwrap().1 = 30;
+        current.get_mut("p1").unwrap().1 = 30;
         let start = Instant::now();
         let repair = deliver(&mut sync, &ledger, FRAMES + 1, sample(&current));
         let elapsed = start.elapsed();
-        assert_eq!(repair.as_deref(), Some("Shell · t1: idle 30s"));
+        assert_eq!(repair.as_deref(), Some("Shell · p1: idle 30s"));
         measured.push((folds, elapsed));
     }
     println!("{FRAMES} frames, {HIDDEN} hidden over folds: {measured:?}");

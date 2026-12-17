@@ -1,8 +1,8 @@
 {
-  "id": "t3",
+  "id": "w3",
   "session_id": "session",
   "kind": "tool",
-  "name": "t3 gh.watch(42)",
+  "name": "w3 gh.watch(42)",
   "label": "gh.watch",
   "state": "done",
   "origin": {

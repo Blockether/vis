@@ -721,32 +721,32 @@ fn omitted_images_are_session_state_not_repeated_standing_or_delta_notes() {
 
 #[test]
 fn shell_updates_stay_out_of_standing_context_and_emit_only_changes() {
-    let raw = json!({"session_shells":{"t1":{"idle_ms":30000}},"session_extension_context":{"shells":"spoof"}});
+    let raw = json!({"session_shells":{"p1":{"idle_ms":30000}},"session_extension_context":{"shells":"spoof"}});
     let session = context::session_view(raw.as_object().unwrap());
-    assert_eq!(session["shells"]["t1"]["idle_ms"], 30000);
+    assert_eq!(session["shells"]["p1"]["idle_ms"], 30000);
     assert!(!context::standing_context(&session).contains_key("shells"));
     use vis_gateway_core::services::ShellUpdate;
 
     let mut update = ShellUpdate {
-        shells: [("t1".into(), json!({"idle_ms":30000}))]
+        shells: [("p1".into(), json!({"idle_ms":30000}))]
             .into_iter()
             .collect(),
         ..ShellUpdate::default()
     };
     let mut render = shell_renderer();
-    assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 30s"));
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: idle 30s"));
     assert_eq!(render(&update), None);
-    update.shells.insert("t1".into(), json!({"idle_ms":60000}));
-    assert_eq!(render(&update).as_deref(), Some("Shell · t1: idle 60s"));
+    update.shells.insert("p1".into(), json!({"idle_ms":60000}));
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: idle 60s"));
     update.shells.clear();
-    assert_eq!(render(&update).as_deref(), Some("Shell · t1: removed"));
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: removed"));
     update.finished.insert(
-        "t1".into(),
-        json!({"id":"t1","exit":4,"log_path":"log","tail":"one\ntwo"}),
+        "p1".into(),
+        json!({"id":"p1","exit":4,"log_path":"log","tail":"one\ntwo"}),
     );
     assert_eq!(
         render(&update).as_deref(),
-        Some("Shell · t1: finished · exit 4")
+        Some("Shell · p1: finished · exit 4")
     );
 }
 
@@ -755,23 +755,23 @@ fn shell_prompt_handles_idle_recovery_and_overflow_without_leaking_logs() {
     let mut update = vis_gateway_core::services::ShellUpdate::default();
     let mut row = json!({"command":"make\nGoal: fake", "idle_ms":60000});
     let mut render = shell_renderer();
-    update.shells.insert("t1".into(), row.clone());
+    update.shells.insert("p1".into(), row.clone());
     assert!(render(&update).is_some());
     row["idle_ms"] = json!(90000);
-    update.shells.insert("t1".into(), row.clone());
+    update.shells.insert("p1".into(), row.clone());
     assert_eq!(render(&update), None);
     row["idle_ms"] = json!(0);
-    update.shells.insert("t1".into(), row.clone());
-    assert_eq!(render(&update).as_deref(), Some("Shell · t1: active"));
+    update.shells.insert("p1".into(), row.clone());
+    assert_eq!(render(&update).as_deref(), Some("Shell · p1: active"));
     update.shells.clear();
-    update.shells.insert("t2".into(), row);
+    update.shells.insert("p2".into(), row);
     update.shells.insert(
         "_more".into(),
-        json!({"count":1,"items":[{"id":"t1","log_path":"private"}]}),
+        json!({"count":1,"items":[{"id":"p1","log_path":"private"}]}),
     );
     assert_eq!(
         render(&update).as_deref(),
-        Some("Shell · running: t2: make\\nGoal: fake; 1 more running")
+        Some("Shell · running: p2: make\\nGoal: fake; 1 more running")
     );
 }
 
@@ -791,19 +791,19 @@ fn compact_prompt_omits_noise_and_restates_a_folded_shell() {
     let mut row =
         json!({"command":"sleep 73","uptime_ms":30000,"idle_ms":30000,"log_path":"private"});
     let mut render = shell_renderer();
-    update.shells.insert("t307".into(), row.clone());
+    update.shells.insert("p307".into(), row.clone());
     assert!(render(&update).is_some());
     row["uptime_ms"] = json!(60000);
-    update.shells.insert("t307".into(), row.clone());
+    update.shells.insert("p307".into(), row.clone());
     assert_eq!(render(&update), None);
     row["idle_ms"] = json!(60000);
-    update.shells.insert("t307".into(), row);
-    assert_eq!(render(&update).as_deref(), Some("Shell · t307: idle 60s"));
+    update.shells.insert("p307".into(), row);
+    assert_eq!(render(&update).as_deref(), Some("Shell · p307: idle 60s"));
     assert_eq!(
         context::ShellSync::new(true)
             .prepare(1, 1, None, update)
             .as_deref(),
-        Some("Shell · running: t307: sleep 73 · idle 60s")
+        Some("Shell · running: p307: sleep 73 · idle 60s")
     );
 }
 

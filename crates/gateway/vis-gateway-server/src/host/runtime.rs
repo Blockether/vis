@@ -904,8 +904,25 @@ fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Re
             .uuid()
             .ok_or_else(|| io::Error::other("Cannot make a staging name."))?;
         let scratch = parent.join(format!(".stage-{id}"));
-        let result = copy_tree(&entry.path(), &scratch)
-            .and_then(|()| swap_in(&scratch, &destination, is_old));
+        let result = copy_tree(&entry.path(), &scratch).and_then(|()| {
+            let old = if is_old {
+                store_cleanup::tombstone(&destination)?
+            } else {
+                None
+            };
+            let moved = fs::rename(&scratch, &destination);
+            if let Some(old) = old {
+                if moved.is_err() {
+                    fs::rename(&old, &destination)?;
+                } else if let Err(error) = fs::remove_dir_all(&old) {
+                    glog!(
+                        "Cannot remove the replaced runtime {}: {error}",
+                        old.display()
+                    );
+                }
+            }
+            moved
+        });
         if result.is_err() {
             let _ = fs::remove_dir_all(&scratch);
         }
@@ -913,28 +930,6 @@ fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Re
         staged = true;
     }
     Ok(staged)
-}
-
-/// Move `scratch` to `destination`. An old tree is set aside first and comes back if the move fails.
-fn swap_in(scratch: &Path, destination: &Path, is_old: bool) -> io::Result<()> {
-    let old = if is_old {
-        store_cleanup::tombstone(destination)?
-    } else {
-        None
-    };
-    let moved = fs::rename(scratch, destination);
-    let Some(old) = old else {
-        return moved;
-    };
-    if moved.is_err() {
-        fs::rename(&old, destination)?;
-    } else if let Err(error) = fs::remove_dir_all(&old) {
-        glog!(
-            "Cannot remove the replaced runtime {}: {error}",
-            old.display()
-        );
-    }
-    moved
 }
 
 /// True when `to` holds each file of `from` with the same bytes. `to` can hold
@@ -2190,7 +2185,7 @@ impl LazyWorker {
             .map_err(io::Error::other)??;
         let authority = Arc::new(authority);
         // One descriptor channel per session: the guest sends `pass_fds`,
-        // and the jailed shell maps them into the child.
+        // and the jailed or the host shell maps them into the child.
         #[cfg(unix)]
         let (descriptors, guest_end) = vis_tools::native::FdChannel::pair()?;
         #[cfg(unix)]
@@ -2274,7 +2269,7 @@ impl LazyWorker {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(UserEnv),
-                    descriptors: Some(descriptors.clone()),
+                    descriptors: Some(descriptors),
                 },
             });
         #[cfg(unix)]
@@ -2283,11 +2278,11 @@ impl LazyWorker {
         let shell = Some((
             Box::new(vis_tools::native::PolicyShell {
                 jailed: vis_tools::native::JailedShell {
+                    descriptors: None,
                     resources: jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(ShellEnv::new(scope.home.clone())),
-                    descriptors: None,
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
@@ -2348,7 +2343,7 @@ impl LazyWorker {
                 description: None,
             }];
             rows.extend(named_roots.0);
-            add_worker_roots(&mut rows, worker_reads(&self.home, &policy), named_roots.1);
+            add_worker_roots(&mut rows, worker_temp(&self.home, &policy), named_roots.1);
             rows
         } else {
             vec![]
@@ -2428,8 +2423,9 @@ fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
     Ok((Namespace(id), scratch))
 }
 
+/// System temp as a session root, writable unless the policy closes it.
 /// Shell output is served by task ID, never by a log directory grant.
-fn worker_reads(_state: &Path, policy: &Policy) -> Vec<PathBuf> {
+fn worker_temp(_state: &Path, policy: &Policy) -> Vec<(PathBuf, RootMode)> {
     let mut paths: Vec<PathBuf> = Vec::new();
     #[cfg(unix)]
     if let Ok(tmp) = canonicalize("/tmp")
@@ -2437,7 +2433,7 @@ fn worker_reads(_state: &Path, policy: &Policy) -> Vec<PathBuf> {
     {
         paths.push(tmp);
     }
-    paths.retain(|path| {
+    let allowed = |path: &Path, access| {
         policy
             .file_refusal(
                 vis_policy::Scope {
@@ -2445,22 +2441,33 @@ fn worker_reads(_state: &Path, policy: &Policy) -> Vec<PathBuf> {
                     scratch: None,
                 },
                 path,
-                Access::Read,
+                access,
                 false,
             )
             .is_none()
-    });
+    };
     paths
+        .into_iter()
+        .filter(|path| allowed(path, Access::Read))
+        .map(|path| {
+            let mode = if policy.read_write.contains(&path) && allowed(&path, Access::Write) {
+                RootMode::ReadWrite
+            } else {
+                RootMode::ReadOnly
+            };
+            (path, mode)
+        })
+        .collect()
 }
 
-fn add_worker_roots(rows: &mut Vec<Root>, reads: Vec<PathBuf>, caches: Vec<Value>) {
-    for path in reads {
+fn add_worker_roots(rows: &mut Vec<Root>, temp: Vec<(PathBuf, RootMode)>, caches: Vec<Value>) {
+    for (path, mode) in temp {
         if !rows.iter().any(|row| row.path == path) {
             rows.push(Root {
                 name: "system_tmp".into(),
                 source: RootSource::Session,
                 path,
-                mode: Some(RootMode::ReadOnly),
+                mode: Some(mode),
                 description: None,
             });
         }
@@ -2601,6 +2608,14 @@ pub(super) fn filesystem_policy(
     }
     if policy.enabled {
         policy.read_only.extend(state_reads(state));
+    }
+    // Scratch files go to /tmp. Keep it closed when gateway state lives in it.
+    #[cfg(unix)]
+    if let Ok(tmp) = canonicalize("/tmp")
+        && !state.starts_with(&tmp)
+        && !policy.read_write.contains(&tmp)
+    {
+        policy.read_write.push(tmp);
     }
     policy
         .deny_write
@@ -3013,16 +3028,35 @@ mod file_gate_tests {
         let tmp = canonicalize("/tmp").unwrap();
         let state = Path::new("/home/test/.vis");
         let mut policy = Policy::default();
-        let roots = worker_reads(state, &policy);
-        assert!(roots.contains(&tmp));
-        assert_eq!(roots.len(), 1);
-        assert!(
-            !roots
-                .iter()
-                .any(|path| path.ends_with("shell") || path.ends_with("shell/two"))
-        );
+        let roots = worker_temp(state, &policy);
+        assert_eq!(roots, [(tmp.clone(), RootMode::ReadOnly)]);
         policy.deny_read.push(Rule::literal(tmp.clone()).unwrap());
-        assert!(!worker_reads(state, &policy).contains(&tmp));
+        assert!(worker_temp(state, &policy).is_empty());
+    }
+
+    // User report: py3 could not write /tmp/x.patch, "outside the writable roots".
+    #[cfg(unix)]
+    #[test]
+    fn a_session_writes_system_temp() {
+        let dir = std::env::temp_dir().join(format!("vis-tmp-grant-{}", std::process::id()));
+        let (state, home, work) = (dir.join("state"), dir.join("home"), dir.join("work"));
+        for path in [&state, &home, &work] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let tmp = canonicalize("/tmp").unwrap();
+        let inside = canonicalize(&state).unwrap().starts_with(&tmp);
+        let policy = filesystem_policy(&state, &home, &work, &json!({}), &json!({}));
+        let _ = fs::remove_dir_all(&dir);
+        let mut policy = policy.unwrap();
+        // Gateway state under /tmp keeps it closed; elsewhere it opens.
+        assert_eq!(policy.read_write.contains(&tmp), !inside);
+        if inside {
+            policy.read_write.push(tmp.clone());
+        }
+        let elsewhere = Path::new("/home/test/.vis");
+        assert_eq!(worker_temp(elsewhere, &policy), [(tmp.clone(), RootMode::ReadWrite)]);
+        policy.deny_write.push(Rule::literal(tmp.clone()).unwrap());
+        assert_eq!(worker_temp(elsewhere, &policy), [(tmp, RootMode::ReadOnly)]);
     }
 
     #[test]
@@ -3316,8 +3350,8 @@ mod named_roots_tests {
     #[test]
     fn system_temp_is_a_read_only_session_grant() {
         let mut rows = Vec::new();
-        let reads = worker_reads(Path::new("/home/test/.vis"), &Policy::default());
-        add_worker_roots(&mut rows, reads, vec![]);
+        let temp = worker_temp(Path::new("/home/test/.vis"), &Policy::default());
+        add_worker_roots(&mut rows, temp, vec![]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, canonicalize("/tmp").unwrap());
         let wire = SessionContext::live("s", None, None, WorkerAccess::default(), rows)

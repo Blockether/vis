@@ -231,7 +231,7 @@ mod tests {
 
     fn live(id: u64) -> Live {
         Live {
-            id: format!("t{id}"),
+            id: format!("p{id}"),
             started_at: 42,
             prompt: true,
             row: json!({"command":"test"}),
@@ -250,7 +250,7 @@ mod tests {
         });
         registry.sent("s", &registry.update("s"));
         let finish = |id| Samples {
-            finished: [(format!("t{id}"), json!({"exit": 7}))].into(),
+            finished: [(format!("p{id}"), json!({"exit": 7}))].into(),
             ..Samples::default()
         };
         closing.record(|| finish(1));
@@ -258,14 +258,14 @@ mod tests {
         let draft = registry.update("s");
         assert!(draft.shells.is_empty());
         assert!(draft.had_running);
-        assert!(draft.finished.contains_key("t1"));
+        assert!(draft.finished.contains_key("p1"));
         assert_eq!(registry.update("s").finished, draft.finished);
         assert!(registry.update("other").finished.is_empty());
         running.record(|| finish(2));
         registry.sent("s", &draft);
         let next = registry.update("s");
-        assert!(!next.finished.contains_key("t1"));
-        assert!(next.finished.contains_key("t2"));
+        assert!(!next.finished.contains_key("p1"));
+        assert!(next.finished.contains_key("p2"));
         registry.sent("s", &next);
         assert!(registry.update("s").finished.is_empty());
         assert!(registry.update("s").shells.is_empty());
@@ -285,7 +285,7 @@ mod tests {
         });
         assert_eq!(registry.current("s"), json!({}));
         extension.record(|| Samples {
-            finished: [("t1".into(), json!({"tail":"private output"}))].into(),
+            finished: [("p1".into(), json!({"tail":"private output"}))].into(),
             ..Samples::default()
         });
         assert!(registry.update("s").finished.is_empty());
@@ -316,7 +316,7 @@ mod tests {
         let owner = registry.register("s", &sender, true);
         owner.record(|| Samples {
             finished: (0..=MAX_ENTRIES)
-                .map(|id| (format!("t{id}"), json!({"exit":0})))
+                .map(|id| (format!("p{id}"), json!({"exit":0})))
                 .collect(),
             ..Samples::default()
         });
@@ -342,8 +342,8 @@ mod tests {
         let (second, b) = mpsc::channel();
         let model = registry.register("a", &first, true);
         let extension = registry.register("b", &second, false);
-        let _model = model.resources().test_watch("a", "t1");
-        let _private = extension.resources().test_watch("b", "t2");
+        let _model = model.resources().test_watch("a", "p1");
+        let _private = extension.resources().test_watch("b", "p2");
         let _busy = registry.sessions();
         let roots = registry.resource_roots();
         assert_eq!(roots.len(), 2);
@@ -396,7 +396,7 @@ mod tests {
             }],
             ..Samples::default()
         });
-        assert_eq!(registry.current("s")["t1"]["command"], "test");
+        assert_eq!(registry.current("s")["p1"]["command"], "test");
         assert!(registry.update("s").shells.is_empty());
         owner.record(Samples::default);
         assert_eq!(registry.current("s"), json!({}));
@@ -414,21 +414,21 @@ mod tests {
         let current = registry.current("s");
         assert_eq!(current.as_object().unwrap().len(), 18);
         assert!(current.get("_more").is_none());
-        assert_eq!(current["t1"]["command"], "test");
+        assert_eq!(current["p1"]["command"], "test");
         let view = registry.update("s").shells;
         assert_eq!(view.len(), MAX_ENTRIES + 1);
-        assert!(view.contains_key("t18"));
-        assert!(!view.contains_key("t2"));
+        assert!(view.contains_key("p18"));
+        assert!(!view.contains_key("p2"));
         assert_eq!(
             view["_more"],
-            json!({"count":2,"items":[{"id":"t2"},{"id":"t1"}]})
+            json!({"count":2,"items":[{"id":"p2"},{"id":"p1"}]})
         );
         assert!(!view["_more"].to_string().contains("log_path"));
         owner.record(|| Samples {
             running: (1..=17).map(live).collect(),
             ..Samples::default()
         });
-        assert!(registry.update("s").shells.contains_key("t2"));
+        assert!(registry.update("s").shells.contains_key("p2"));
         owner.record(|| Samples {
             running: (1..=100).map(live).collect(),
             ..Samples::default()

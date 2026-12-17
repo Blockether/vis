@@ -719,7 +719,7 @@ mod tests {
             "position": 1,
             "assistant": Message::new(Role::Assistant, Vec::new()),
             "forms": [], "follow_up": [],
-            "input": [text_message(Role::User,"Shell · t1: running"),normal.clone()],
+            "input": [text_message(Role::User,"Shell · p1: running"),normal.clone()],
         }))
         .unwrap();
         step.input[0].parts.mark_context(1);

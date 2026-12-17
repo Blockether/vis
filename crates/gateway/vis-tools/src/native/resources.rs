@@ -59,7 +59,7 @@ mod tests {
         let mut guard = None;
         let report = context.measure(|roots| {
             assert!(roots.is_empty());
-            guard = Some(context.registry().test_watch("session", "t1"));
+            guard = Some(context.registry().test_watch("session", "p1"));
             Default::default()
         });
         assert_eq!(report["partial"], true);

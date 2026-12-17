@@ -54,10 +54,10 @@ fn exercise(steps: u64) {
         if running {
             sample
                 .shells
-                .insert("t1".into(), json!({"command":"make","idle_ms":30000}));
+                .insert("p1".into(), json!({"command":"make","idle_ms":30000}));
         }
         if finished {
-            sample.finished.insert("t1".into(), json!({"exit":0}));
+            sample.finished.insert("p1".into(), json!({"exit":0}));
         }
         sync.replace_apps(if note {
             vec![json!({"id":"a","agent_note":"review"})]
@@ -67,12 +67,12 @@ fn exercise(steps: u64) {
 
         let mut lines = Vec::new();
         if finished {
-            lines.push("Shell · t1: finished · exit 0");
+            lines.push("Shell · p1: finished · exit 0");
         } else if running != visible[0] {
             lines.push(if running {
-                "Shell · t1: make · idle 30s"
+                "Shell · p1: make · idle 30s"
             } else {
-                "Shell · t1: removed"
+                "Shell · p1: removed"
             });
         }
         if goal && !visible[1] {

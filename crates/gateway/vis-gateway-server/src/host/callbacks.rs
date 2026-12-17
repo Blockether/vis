@@ -20,7 +20,7 @@ use tokio::{
     task::JoinSet,
 };
 use vis_gateway_core::{
-    ApiError, Gateway, agents, council, extensions::client::Binding, store::SettingOwner,
+    ApiError, Gateway, agents, council, extensions::client::Binding, refs::Ref, store::SettingOwner,
 };
 #[cfg(test)]
 use vis_guest::native::HostFailure;
@@ -30,7 +30,6 @@ use vis_guest::{
     runtime::ToolBinding,
 };
 
-const TASK: &str = "council:";
 const GOAL: &str = "update_goal";
 const PACKAGE_FOLD: &str = "session.fold_session";
 const CALLS: &[(&str, &[&str], &str)] = &[
@@ -47,7 +46,7 @@ const CALLS: &[(&str, &[&str], &str)] = &[
     (
         "council.changed",
         &[],
-        "Watch child requests. Pass the batch cursor as after. Returns a watch handle.",
+        "Watch child requests and pings to this session. Pass the batch cursor as after. Returns a watch handle.",
     ),
     (
         "council.ask",
@@ -358,8 +357,10 @@ pub(super) async fn cancelled(cancel: &CallbackCancel) {
     }
 }
 
+/// The id of a Council Task handle: a subagent task `a2` or a watch `w1`.
 fn task(id: &Value) -> Option<&str> {
-    id.as_str()?.strip_prefix(TASK).filter(|id| !id.is_empty())
+    let id = id.as_str()?;
+    matches!(Ref::parse(id)?, Ref::Agent(_) | Ref::Watch(_)).then_some(id)
 }
 
 fn arguments(name: &str, args: HostArguments) -> Result<Value, ApiError> {
@@ -714,12 +715,7 @@ async fn dispatch(
             .map(|row| owned(gw, bindings, child_task(row)?))
             .collect::<Result<_, _>>()
             .map(Value::Array),
-        "council.changed" => {
-            let mut handle = response;
-            let id = handle["id"].as_str().unwrap_or_default();
-            handle["id"] = format!("{TASK}{id}").into();
-            owned(gw, bindings, handle)
-        }
+        "council.changed" => owned(gw, bindings, response),
         _ => Ok(response),
     }
 }
@@ -727,8 +723,8 @@ async fn dispatch(
 /// The handle row of one child attempt, from a run or publish result.
 fn child_task(row: &Value) -> Result<Value, ApiError> {
     let failed = || ApiError::new(500, "tool-failed", "A Council result has no task id.");
-    let id = row["task_id"].as_str().ok_or_else(failed)?;
-    let handle = json!({"id":format!("{TASK}{id}"),"kind":"subagent","name":format!("Council {id}"),
+    let id = row["id"].as_str().ok_or_else(failed)?;
+    let handle = json!({"id":id,"kind":"subagent","name":format!("{id} council.run()"),
         "child_id":row["id"],"child_session_id":row["session_id"]});
     Ok(handle)
 }
@@ -900,7 +896,7 @@ mod tests {
         let text = message(
             call(
                 "council.cancel",
-                json!({"task": {"id": "council:t1", "token": "t"}}),
+                json!({"task": {"id": "a1", "token": "t"}}),
             )
             .unwrap_err(),
         );
@@ -1005,7 +1001,7 @@ mod tests {
             Readiness::Ready,
             Services::default(),
         );
-        let row = json!({"task_id":"t2","id":"a1","session_id":"child"});
+        let row = json!({"id":"a2","session_id":"child"});
         let denied = Bindings::default();
         assert!(owned(&gw, &denied, child_task(&row).unwrap()).is_err());
         let bindings = Bindings {
@@ -1013,7 +1009,7 @@ mod tests {
             ..Default::default()
         };
         let handle = owned(&gw, &bindings, child_task(&row).unwrap()).unwrap();
-        assert_eq!(handle["id"], "council:t2");
+        assert_eq!(handle["id"], "a2");
         assert_eq!(handle.as_object().unwrap().len(), 2, "{handle}");
         let saved = bindings.handles.resolve(&handle).unwrap();
         assert_eq!(saved["child_session_id"], "child");

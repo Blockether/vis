@@ -180,7 +180,7 @@ class Council(Entity):
         *,
         thread_id: int | None = None,
         title: str | None = None,
-        ping: list[str] | str | None = None,
+        ping: list[str] | dict[str, list[str]] | str | None = None,
         idempotency_key: str | None = None,
         reply_required: bool = False,
         reply_to: int | None = None,

@@ -1406,7 +1406,7 @@ impl Runtime {
                 input.command = Some(("toggle-thinking-summary".into(), false))
             }
             Action::SwitchSession(id) => input.open = Some(id),
-            Action::CopyId(id) => input.copy = super::header::marked_session_id(&id),
+            Action::CopyId(id) => input.copy = super::header::copied_session_id(&id),
             Action::RemoveAttachment(id) => {
                 input.messages.extend(self.prompt.remove(id, now).messages)
             }

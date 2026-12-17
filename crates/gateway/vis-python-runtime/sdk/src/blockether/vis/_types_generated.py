@@ -3531,7 +3531,6 @@ AgentRecords: TypeAlias = AgentsRecords
 
 
 class AgentsSubagentTask(TypedDict):
-    task_id: str
     id: str
     session_id: str
 

@@ -2238,9 +2238,12 @@ export const ThinkingBand = memo(function ThinkingBand({
   children,
   railed = false,
   searchPart,
+  bare,
 }: {
   searchPart?: string;
   children: string;
+  /** Under a THINKING digest row: no label of its own and nothing hidden. */
+  bare?: boolean;
   /** Align this band with the code and Activity surfaces inside a trace. */
   railed?: boolean;
 }) {
@@ -2274,7 +2277,7 @@ export const ThinkingBand = memo(function ThinkingBand({
   // Collapsing is derived, not stored: a block with nothing hidden is never expanded.
   const expanded = isExpandRequested && hiddenRows > 0;
   if (!normalized || normalized === ENCRYPTED_REASONING_PLACEHOLDER) return null;
-  const collapsible = hiddenRows >= REASONING_COLLAPSE_MIN_HIDDEN;
+  const collapsible = !bare && hiddenRows >= REASONING_COLLAPSE_MIN_HIDDEN;
 
   return (
     // A step's reasoning and code share one edge with no margin between them.
@@ -2303,7 +2306,7 @@ export const ThinkingBand = memo(function ThinkingBand({
         >
           <span className="min-w-0 truncate">THINKING</span>
         </CollapsibleTrigger>
-      ) : (
+      ) : bare ? null : (
         <div className={`mb-1 flex min-h-8 items-center mouse:min-h-6 ${THINKING_LABEL}`}>THINKING</div>
       )}
       {/* Sentences that normalization makes into paragraphs keep this pinned gap;
@@ -3210,7 +3213,7 @@ function StepDigest({
   children,
 }: {
   chunks: Chunk[];
-  /** The steps have reasoning; the row says so first. */
+  /** The steps have thinking; a row with nothing to count names it. */
   reasoning: boolean;
   live: boolean;
   isOpen: boolean;
@@ -3246,9 +3249,13 @@ function StepDigest({
         : [],
     ),
   ];
-  if (!parts.length && forms.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
-  if (reasoning) parts.unshift({ text: 'reasoning', tone: 'text-thinking' });
-  if (!parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
+  // Counts name the steps. With nothing to count, the row names the code, or else the thinking.
+  if (!parts.length)
+    parts.push(
+      forms.length || !reasoning
+        ? { text: 'RAW EXECUTION', tone: '' }
+        : { text: 'THINKING', tone: THINKING_LABEL },
+    );
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3620,9 +3627,9 @@ const TraceSegment = memo(function TraceSegment({
     [segment],
   );
   // Summarized, the steps under a note fold into one digest row. Opening it shows their
-  // thinking, code and Activity. Thinking without code gets the row too: a closed digest
-  // holds all reasoning, so a band never paints loose and then jumps into a row when code
-  // arrives. Mirrors the TUI (`transcript/bubble.rs`).
+  // thinking, code and Activity. Thinking without code gets the row too, named THINKING:
+  // a band never paints loose and then jumps into a row when code arrives. Its band then
+  // repeats no label. Mirrors the TUI (`transcript/bubble.rs`).
   const digest = summarize && (chunks.length > 0 || !!thinking);
   const expanded = !digest || open;
   // A closed digest shows no steps, the running step too: its row counts that step as
@@ -3710,7 +3717,11 @@ const TraceSegment = memo(function TraceSegment({
           )}
         </StepDigest>
       )}
-      {digest && open && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
+      {digest && open && thinking && (
+        <ThinkingBand railed bare={!chunks.length}>
+          {thinking}
+        </ThinkingBand>
+      )}
       {/* Chunk-to-chunk breathing room: each chunk is one call (its program
           glued to its own results), so the ONLY whitespace in the stack
           falls BETWEEN calls. */}

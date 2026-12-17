@@ -1149,7 +1149,7 @@ mod wait_tests {
         let first = Arc::new(Mutex::new(Life::Running));
         let watch = registry.watch("first", resource(&first));
         assert!(registry.roots().is_empty());
-        registry.publish("first", "t1");
+        registry.publish("first", "p1");
         let old = registry.roots().pop().unwrap();
         assert!(old.live());
         let mut reaping = first.lock().unwrap();
@@ -1161,12 +1161,12 @@ mod wait_tests {
         assert!(!old.live());
         let second = Arc::new(Mutex::new(Life::Running));
         let _watch = registry.watch("second", resource(&second));
-        registry.publish("second", "t2");
+        registry.publish("second", "p2");
         drop(watch);
         let rows = registry.roots();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].pid, old.pid);
-        assert_eq!(rows[0].id, "t2");
+        assert_eq!(rows[0].id, "p2");
         assert!(!old.live());
         assert!(rows[0].live());
     }
@@ -1180,7 +1180,7 @@ mod wait_tests {
                 let process = i.to_string();
                 let watch = registry.watch(&process, resource(&state));
                 scope.spawn(move || drop(watch));
-                registry.publish(&process, "t1");
+                registry.publish(&process, "p1");
             }
         });
         assert!(registry.entries().is_empty());

@@ -256,7 +256,7 @@ async fn steering_returns_pending_shells_without_cancelling_or_restarting_them()
             let bridge = worker(&gw, Arc::new(PendingShell), Rc::new(Cell::new(true)));
             let (tx, mut rx) = mpsc::unbounded_channel();
             let args =
-                json!({"handles":[{"id":"t1", "token":"own"}],"timeout":30,"steerable":true});
+                json!({"handles":[{"id":"p1", "token":"own"}],"timeout":30,"steerable":true});
             send(&bridge, &tx, 1, "session.shell_wait", args.clone());
             loop {
                 match event(&mut rx).await {

@@ -258,8 +258,33 @@ pub async fn members(gw: &Gateway, gid: &str) -> Result<Vec<(Member, SessionFact
 pub async fn owners(gw: &Gateway, sid: &str, opts: &Map<String, Value>) -> Result<Value, ApiError> {
     fields(opts, &["group_id", "paths", "revision"])?;
     let gid = group(gw, sid, opts.get("group_id").and_then(Value::as_str)).await?;
-    let paths = owner_paths(opts)?;
-    let revision = owner_revision(opts)?;
+    let paths = match opts.get("paths").filter(|v| !v.is_null()) {
+        Some(value) => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| field_error(&[], "paths", "type \"array\""))?;
+            if items.is_empty() || items.len() > 256 {
+                return Err(invalid("paths takes 1 to 256 workspace paths"));
+            }
+            Some(
+                items
+                    .iter()
+                    .map(|item| nonempty(item, "paths").map(str::to_owned))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        }
+        None => None,
+    };
+    let revision = opts
+        .get("revision")
+        .filter(|v| !v.is_null())
+        .map(|v| nonempty(v, "revision"))
+        .transpose()?;
+    if revision.is_some_and(|rev| rev.starts_with('-') || rev.len() > 256) {
+        return Err(invalid(
+            "revision must be a Git revision, such as HEAD or a commit",
+        ));
+    }
     let store = &gw.services().store;
     let facts = store
         .session_scope(sid.into())
@@ -295,40 +320,9 @@ pub async fn owners(gw: &Gateway, sid: &str, opts: &Map<String, Value>) -> Resul
             sessions.push((other.session.id, other_root));
         }
     }
-    review.owners(root, sessions, paths, revision).await
-}
-
-/// The `paths` option of `council.owners`: 1 to 256 workspace paths, or none.
-fn owner_paths(opts: &Map<String, Value>) -> Result<Option<Vec<String>>, ApiError> {
-    let Some(value) = opts.get("paths").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    let items = value
-        .as_array()
-        .ok_or_else(|| field_error(&[], "paths", "type \"array\""))?;
-    if items.is_empty() || items.len() > 256 {
-        return Err(invalid("paths takes 1 to 256 workspace paths"));
-    }
-    items
-        .iter()
-        .map(|item| nonempty(item, "paths").map(str::to_owned))
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
-}
-
-/// The `revision` option of `council.owners`, refused when it looks like a Git flag.
-fn owner_revision(opts: &Map<String, Value>) -> Result<Option<String>, ApiError> {
-    let revision = opts
-        .get("revision")
-        .filter(|v| !v.is_null())
-        .map(|v| nonempty(v, "revision"))
-        .transpose()?;
-    if revision.is_some_and(|rev| rev.starts_with('-') || rev.len() > 256) {
-        return Err(invalid(
-            "revision must be a Git revision, such as HEAD or a commit",
-        ));
-    }
-    Ok(revision.map(str::to_owned))
+    review
+        .owners(root, sessions, paths, revision.map(str::to_owned))
+        .await
 }
 
 /// The sessions to ping for `ping={"paths": [...]}`: other owners, not own subagents.
@@ -474,15 +468,12 @@ async fn everyone(
     let author = store.agent_get(sid.into()).await?;
     let mut out = Vec::new();
     for (member, _) in members.iter().filter(|(m, _)| m.session_id != sid) {
-        let same = |me: &Value, row: &Value, key: &str| me.get(key) == row.get(key);
-        let keep = store
-            .agent_get(member.session_id.clone())
-            .await?
-            .is_none_or(|row| {
-                author
-                    .as_ref()
-                    .is_some_and(|me| same(me, &row, "leader_id") && same(me, &row, "team_id"))
-            });
+        let keep = match store.agent_get(member.session_id.clone()).await? {
+            None => true,
+            Some(row) => author.as_ref().is_some_and(|me| {
+                me["leader_id"] == row["leader_id"] && me["team_id"] == row["team_id"]
+            }),
+        };
         if keep {
             out.push(member.session_id.clone());
         }
@@ -506,15 +497,6 @@ pub(crate) fn safe_text(text: &str, limit: usize) -> Result<&str, ApiError> {
 
 fn clip(text: &str, n: usize) -> &str {
     text.get(..text.floor_char_boundary(n)).unwrap_or(text)
-}
-
-pub(crate) fn unmark(text: &str) -> &str {
-    const PREFIX: &str = "vis_session_id#";
-    let text = text.trim();
-    text.get(..PREFIX.len())
-        .filter(|p| p.eq_ignore_ascii_case(PREFIX))
-        .and_then(|_| text.get(PREFIX.len()..))
-        .unwrap_or(text)
 }
 
 fn replay(record: Replay, fingerprint: &str) -> Result<Value, ApiError> {
@@ -1020,12 +1002,7 @@ async fn publish_inner(
                 "files needs exactly one recipient: an idle subagent of this session, in ping or as the author of the reply_to entry",
             ));
         };
-        if recipient.active
-            || matches!(
-                child.get("status").and_then(Value::as_str),
-                Some("queued" | "running")
-            )
-        {
+        if recipient.active || matches!(child["status"].as_str(), Some("queued" | "running")) {
             return Err(invalid(
                 "The subagent still runs. Give it more files with council.grant.",
             ));

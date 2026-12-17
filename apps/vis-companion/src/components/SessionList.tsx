@@ -54,7 +54,7 @@ import {
 } from '../lib/fleet';
 import { hasHardwarePointer } from '../lib/pointer';
 import { SESSION_DRAG_MIME, useSessionLift } from '../lib/session-drag';
-import { markSessionId } from '../lib/session-id';
+import { copiedSessionId } from '../lib/session-id';
 import { cn } from '@/lib/utils';
 
 const transcriptRows = new Map<Element, (near: boolean) => void>();
@@ -526,7 +526,7 @@ export const SessionRow = memo(function SessionRow({
   const copySessionId = useCallback(async () => {
     setCopyError('');
     try {
-      await navigator.clipboard.writeText(markSessionId(session.id));
+      await navigator.clipboard.writeText(copiedSessionId(session.id));
     } catch {
       setCopyError('Could not copy the session id.');
     }

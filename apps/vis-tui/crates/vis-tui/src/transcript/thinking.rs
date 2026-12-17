@@ -13,7 +13,14 @@ const INK: Style = Style {
     ..PAPER
 };
 
-pub(super) fn rows(text: &str, cols: usize, folds: &Disclosure, node: &str) -> Vec<Row> {
+/// `bare`: under a THINKING digest row, the band repeats no label and hides nothing.
+pub(super) fn rows(
+    text: &str,
+    cols: usize,
+    folds: &Disclosure,
+    node: &str,
+    bare: bool,
+) -> Vec<Row> {
     let text = normalize(text);
     let mut body = prose::rows(&text, cols, 2, LayoutKind::Thinking);
     for row in &mut body {
@@ -23,7 +30,9 @@ pub(super) fn rows(text: &str, cols: usize, folds: &Disclosure, node: &str) -> V
     }
     let mut rows = vec![Row::new(), Row::band(cols, PAPER)];
     // Hiding only one or two rows costs more space than it saves.
-    if body.len() >= 6 {
+    if bare {
+        // The digest row above names the band and folds it.
+    } else if body.len() >= 6 {
         let open = folds.open(node, false);
         let suffix = if open {
             " ▾".to_owned()
