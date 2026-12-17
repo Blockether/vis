@@ -104,6 +104,54 @@ fn console_replies_become_quota_rows() {
 }
 
 #[test]
+fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
+    let id = "alibaba-token-plan";
+    let report = |data: Value, now| {
+        limits::console_report(id, alibaba_console::parse_usage(id, 200, &data), now)
+    };
+    let good = report(
+        json!({"per5HourPercentage":0.9,"per1WeekPercentage":0.1,"per5HourResetTime":9000}),
+        1000,
+    );
+    for next in [
+        limits::empty_report(id, "error", 2000),
+        report(json!({}), 2000),
+        report(json!({"per1WeekPercentage":0.5}), 2000),
+        report(
+            json!({"per5HourPercentage":0.2,"per1MonthPercentage":0.3,"per5HourResetTime":9000}),
+            2000,
+        ),
+        report(
+            json!({"per5HourPercentage":0.2,"per1WeekPercentage":0.3}),
+            2000,
+        ),
+    ] {
+        let cached = limits::settle(next, 60000, 0, Some(good.clone()));
+        assert_eq!(
+            cached.report["dynamic"]["limits"],
+            good["dynamic"]["limits"]
+        );
+        assert_eq!(cached.report["fetched_at_ms"], 1000);
+        assert!(cached.report["dynamic"]["note"].is_string());
+        assert_eq!(cached.last_good.as_ref(), Some(&good));
+        assert_eq!(cached.expires_at_ms, limits::LIMITS_FRESH_MS);
+    }
+    let fresh = report(
+        json!({"per5HourPercentage":0.2,"per1WeekPercentage":0.3,"per5HourResetTime":10000}),
+        3000,
+    );
+    assert_eq!(
+        limits::settle(fresh.clone(), 60000, 0, Some(good.clone())).last_good,
+        Some(fresh)
+    );
+    let denied = limits::console_report(id, Answer::SignedOut, 4000);
+    assert_eq!(
+        limits::settle(denied, 60000, 0, Some(good)).report["status"],
+        "unauthenticated"
+    );
+}
+
+#[test]
 fn the_console_report_goes_through_the_shared_cache() {
     let case = &fixture()["usage"][0];
     let answer = alibaba_console::parse_usage("alibaba-coding-plan", 200, &case["reply"]);

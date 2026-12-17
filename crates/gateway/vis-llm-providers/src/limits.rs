@@ -43,10 +43,36 @@ fn throttled_status(report: &Value) -> Option<u64> {
     .then_some(status)
 }
 
+/// Alibaba can return HTTP 200 with only some quota windows. Never mix readings.
+pub fn incomplete_console_read(report: &Value, previous: Option<&Value>) -> bool {
+    if report["status"] == "error" {
+        return matches!(report["error"]["data"]["status"].as_u64(), None | Some(200..=299 | 408 | 500 | 502..=504));
+    }
+    if report["status"] != "ok" {
+        return false;
+    }
+    let rows = report["dynamic"]["limits"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    rows.is_empty()
+        || previous
+            .and_then(|old| old["dynamic"]["limits"].as_array())
+            .is_some_and(|old| {
+                old.iter().any(|prior| {
+                    !rows.iter().any(|row| {
+                        row["id"] == prior["id"]
+                            && (prior["window"]["resets_at_ms"].is_null()
+                                || !row["window"]["resets_at_ms"].is_null())
+                    })
+                })
+            })
+}
+
 /// What one fetched `report` becomes in the cache.
 ///
 /// A good report lives for the provider budget `ok_ttl_ms`. A refusal backs off for
-/// [`THROTTLED_FRESH_MS`] and serves the last good report with a note. Any other
+/// [`THROTTLED_FRESH_MS`] and serves the last good report with a note. Incomplete
+/// Alibaba reads keep the previous snapshot for the short retry interval. Any other
 /// failure, such as a rejected credential or a bad request, is served as it is
 /// and asked again after [`LIMITS_FRESH_MS`], so a sign-in can clear it.
 pub fn settle(
@@ -56,6 +82,25 @@ pub fn settle(
     last_good: Option<Value>,
 ) -> CachedReport {
     let throttled = throttled_status(&report);
+    if throttled.is_none()
+        && matches!(
+            report["provider_id"].as_str(),
+            Some("alibaba-token-plan" | "alibaba-coding-plan")
+        )
+        && incomplete_console_read(&report, last_good.as_ref())
+    {
+        let mut served = last_good.clone().unwrap_or(report);
+        if last_good.is_some() {
+            served["dynamic"]["note"] = json!(
+                "Showing the last known usage; the Alibaba quota read failed or was incomplete."
+            );
+        }
+        return CachedReport {
+            report: served,
+            expires_at_ms: now_ms.saturating_add(LIMITS_FRESH_MS),
+            last_good,
+        };
+    }
     let ok = report["status"] == "ok";
     let ttl = match (throttled, ok) {
         (Some(_), _) => THROTTLED_FRESH_MS,

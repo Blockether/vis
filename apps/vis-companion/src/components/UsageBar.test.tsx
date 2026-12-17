@@ -7,12 +7,12 @@ import { UsageBar } from './UsageBar';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function setup(supported = true) {
+function setup(supported = true, note?: string) {
   const client = new GatewayClient({ url: 'http://usage.example.com' });
   const provider: RouterProvider = {
     id: 'openai-codex', label: 'Codex', is_managed: false, models: [],
     is_default: true, default_model: null, is_fallback: false, fallback_model: null,
-    limits: { dynamic: { limits: [80, 40].map((left, index) => ({
+    limits: { fetched_at_ms: Math.floor(Date.now() / 60_000) * 60_000 - 300_000, dynamic: { note, limits: [80, 40].map((left, index) => ({
       window: { resets_at_ms: Date.now() + (index ? 121 : 1) * 3_600_000 },
       presentation: {
         rank: index, label: index ? 'Weekly' : 'Session', value: `${left}% left`,
@@ -41,6 +41,14 @@ function setup(supported = true) {
   render(<UsageBar client={client} sessionId="test" onManage={manage} />);
   return { router, manage, status, save };
 }
+
+it('keeps the percentage visible and marks the last known reading', async () => {
+  setup(true, 'Showing the last known usage; the refresh failed.');
+  await screen.findByText('40%');
+  fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+  expect(screen.getByText(/5m ago/)).toBeTruthy();
+  expect(screen.getAllByText('40%')).toHaveLength(2);
+});
 
 it('omits the sleep control when the gateway has no sleep support', async () => {
   setup(false);

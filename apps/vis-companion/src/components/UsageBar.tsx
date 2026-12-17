@@ -81,7 +81,10 @@ export function UsageBar({ client, sessionId, onManage }: {
   const now = useClock(open, 60_000);
   const failed = providers?.filter((p) => p.limits?.status === 'error') ?? [];
   const rows = (providers ?? []).filter((p) => p.limits?.dynamic?.limits?.length)
-    .map((provider) => ({ provider, lowest: lowestRemaining(provider) }));
+    .map((provider) => ({
+      provider, lowest: lowestRemaining(provider),
+      stale: provider.limits?.dynamic?.note?.startsWith('Showing the last known usage') && provider.limits.fetched_at_ms,
+    }));
   const manage = (id?: string) => {
     setOpen(false);
     onManage(id);
@@ -91,9 +94,10 @@ export function UsageBar({ client, sessionId, onManage }: {
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
         className="app-focus-ring flex h-full min-w-0 items-center gap-3 overflow-hidden px-2 hover:bg-hover aria-expanded:bg-hover"
         onClick={() => setOpen(true)}>
-        {rows.map(({ provider, lowest }) => lowest && (
+        {rows.map(({ provider, lowest, stale }) => lowest && (
           <span key={provider.id} title={`${provider.label}: ${lowest.left}% left`} className="inline-flex items-center gap-1">
             <ProviderMark provider={provider} />{lowest.left}%
+            {!!stale && <AlertIcon className="size-3.5 text-warn" />}
           </span>
         ))}
         {(err || failed.length > 0) && <AlertIcon className="size-3.5 text-warn" />}
@@ -110,7 +114,7 @@ export function UsageBar({ client, sessionId, onManage }: {
             ))}
             {err ? <p role="alert" className="px-4 py-3 text-err">{err.text}</p> : !rows.length ? (
               <p className="px-4 py-3 text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
-            ) : rows.map(({ provider, lowest }) => {
+            ) : rows.map(({ provider, lowest, stale }) => {
               const reset = lowest?.row.window?.resets_at_ms;
               const row = provider.limits?.dynamic?.limits?.[0];
               const value = !lowest && row && (row.presentation?.value ?? legacyQuotaValue(row));
@@ -122,6 +126,9 @@ export function UsageBar({ client, sessionId, onManage }: {
                   <span className="min-w-0 flex-1 truncate font-medium">{provider.label}
                     {value && <span className="font-normal text-muted"> ({value})</span>}
                     {provider.status?.account_type && <span className="font-normal text-muted"> · {provider.status.account_type}</span>}
+                    {!!stale && <span className="block text-meta text-warn" title={provider.limits?.dynamic?.note}>
+                      Last known{now - stale >= 60_000 && ` · ${resetIn(now - stale)} ago`}
+                    </span>}
                   </span>
                   {lowest && <span className="flex shrink-0 items-center gap-1">
                     <span className="h-1 w-9 bg-edge" aria-hidden="true">

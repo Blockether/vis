@@ -11,7 +11,7 @@ use vis_llm_providers::{
         oauth::{self, Grant, Session},
     },
     limits::{self, empty_report},
-    ports::ClockPort,
+    ports::{ClockPort, TimerPort},
 };
 
 /// The providers whose quota the console shows.
@@ -71,8 +71,28 @@ impl Routes {
         access: &Access,
         budget: u64,
     ) -> Value {
+        let previous = self
+            .reports
+            .borrow()
+            .get(id)
+            .and_then(|entry| entry.last_good.clone());
+        // Bound both attempts together, including sign-in and the retry delay.
+        let read = async {
+            let first = self.console_attempt(id, site, access, budget).await;
+            if !limits::incomplete_console_read(&first, previous.as_ref()) {
+                return first;
+            }
+            self.time.sleep_ms(250).await;
+            self.console_attempt(id, site, access, budget).await
+        };
+        crate::transport::before(self.time.as_ref(), alibaba_console::TIMEOUT_MS, read)
+            .await
+            .unwrap_or_else(|()| empty_report(id, "error", self.time.wall_ms()))
+    }
+
+    async fn console_attempt(&self, id: &str, site: Site, access: &Access, budget: u64) -> Value {
         let wall = self.time.wall_ms();
-        let timeout = alibaba_console::TIMEOUT_MS.min(budget);
+        let timeout = budget.clamp(6_000, 7_000);
         for _ in 0..2 {
             let key = match access {
                 Access::Pair(key) => key.clone(),

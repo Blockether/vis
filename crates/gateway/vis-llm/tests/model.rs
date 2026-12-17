@@ -797,6 +797,48 @@ fn alibaba_fixture() -> Value {
 }
 
 #[tokio::test]
+async fn alibaba_retries_a_transient_quota_read_once() {
+    let home = tempfile::tempdir().unwrap();
+    let id = "alibaba-token-plan";
+    let calls = std::cell::Cell::new(0);
+    let http = Rc::new(fake::Http::new(move |request| {
+        if request.url.contains("/generateAccessToken") {
+            return (200, json!({"cliAccessToken":"opaque-token"}));
+        }
+        calls.set(calls.get() + 1);
+        match calls.get() {
+            1 => (503, json!({})),
+            2 => (200, json!({"per5HourPercentage":0.25})),
+            _ => panic!("unexpected retry"),
+        }
+    }));
+    let hub = vis_llm::native::native_providers_with_http(
+        ProviderConfig {
+            providers: vec![ConfiguredProvider {
+                id: id.into(),
+                options: [
+                    ("access_key_id".into(), json!("test")),
+                    ("access_key_secret".into(), json!("secret")),
+                ]
+                .into_iter()
+                .collect(),
+                ..ConfiguredProvider::default()
+            }],
+            ..ProviderConfig::default()
+        },
+        NativeOptions::new(home.path().to_owned()),
+        http.clone(),
+    );
+    let limits = hub
+        .routes
+        .provider(ProviderOp::Limits, Some(id.into()), None, Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(limits["report"]["status"], "ok", "{limits}");
+    assert_eq!(http.seen.borrow().len(), 3);
+}
+
+#[tokio::test]
 async fn alibaba_config_access_key_reads_the_plan_quota_and_the_prompt_asks_only_the_key() {
     use vis_llm::native::native_providers_with_http;
     let fixture = alibaba_fixture();
