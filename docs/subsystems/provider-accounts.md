@@ -7,8 +7,8 @@ order and per-account health in the router and driver. Step 4: the contract (`fd
 the SDK routes (`83b004e24`), the TUI and Companion screens (accounts per provider with
 status and limits, add with a label, sign in and out per account, pin text
 `provider@label/model`), the gateway handlers for the account paths (`eb6394806`) and the
-pinned account (store generation 45). Not built: the driver honouring a pinned account,
-the account on the turn row, rule 4 and one health map for projects.
+pinned account (store generation 45), the account on the turn row and stickiness to it,
+rule 4 and the driver honouring a pinned account. Not built: one health map for projects.
 
 ## Goal
 
@@ -96,7 +96,10 @@ and account.
   `model_pref` turns priority routing off.
 - Built (store generation 44): `session_turn_state.llm_root_account` holds the account of the
   route, NULL = primary. `Store::session_route` returns `{provider, account, model}`. The
-  driver does not report an account yet, so the column stays NULL.
+  reply names its account; the turn row keeps the account of its first routed step. The next
+  turn puts `{provider, account, model}` first in `model_priority` while that account has
+  quota, then the same model on the other accounts. A new subagent takes its leader's account
+  when the leader's route is first in `subagent_models` (rule 4).
 - Built: choosing a model or Auto stamps `session_soul.llm_pref_at`. A turn sticks only to a
   route of a turn that started after that choice, so Auto starts at the top of
   `model_routing`.
@@ -105,7 +108,8 @@ and account.
   `account`; it needs `provider` and `model` (else 400) and must be listed in the
   provider's fleet row (else 404 `unknown-account`). A fork keeps it; a subagent does not.
   `model_pref.account` returns it. Clients turn `@label` into the id; the gateway takes
-  ids only. Not built: `turns.rs` and the driver do not read it yet.
+  ids only. `turns.rs` passes it as `pin_account`; the driver puts it first, and the
+  primary's id means the primary.
 - Built: thread cursors (also on disk, `provider-threads/<session>@<account>`), Codex sockets
   and the OpenCode `x-opencode-session` header key on `session@account`.
 - Test (`driver/account_tests.rs`): `astra@A -> astra@B -> opus@A`, and a second turn that
