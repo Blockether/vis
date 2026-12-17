@@ -191,6 +191,60 @@ int main(int argc, char **argv) {
 #[test]
 #[cfg(target_os = "macos")]
 #[ignore = "needs the pinned macOS jail release resources"]
+fn worker_does_not_start_when_seatbelt_profile_cannot_compile() {
+    let temp = Temp::new();
+    let root = &temp.0;
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let jail = mac_jail(root);
+    let profile = Profile {
+        read_write: vec![scratch.clone()],
+        ..Profile::default()
+    };
+    let spawn = |profile: Profile| {
+        let launcher = Launcher::new(
+            jail.clone(),
+            move |_: &LaunchPurpose| Ok(profile.clone()),
+            scratch.clone(),
+            scratch.clone(),
+        );
+        let mut command = Command::new("/bin/sh");
+        command
+            .current_dir(&scratch)
+            .args(["-c", "printf started > marker"]);
+        launcher.spawn(
+            command,
+            LaunchPurpose::Session {
+                run_dir: scratch.clone(),
+            },
+            LaunchStdio {
+                stdout: None,
+                stderr: None,
+            },
+        )
+    };
+    let marker = scratch.join("marker");
+    assert!(spawn(profile.clone()).unwrap().wait().unwrap().success());
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "started");
+    fs::remove_file(&marker).unwrap();
+
+    let broken = Profile {
+        read_only: vec![PathBuf::from("relative")],
+        ..profile
+    };
+    match spawn(broken) {
+        Ok(mut child) => panic!("worker started despite profile error: {:?}", child.wait()),
+        Err(error) => {
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(error.to_string().contains("compile profile:"), "{error}");
+        }
+    }
+    assert!(!marker.exists());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "needs the pinned macOS jail release resources"]
 fn git_runs_in_the_jail_through_the_xcode_shims() {
     let temp = Temp::new();
     let root = &temp.0;
