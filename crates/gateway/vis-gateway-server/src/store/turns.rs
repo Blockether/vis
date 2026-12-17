@@ -143,6 +143,7 @@ fn replay_settled_step(
         selected_route: None,
         model_fallback: None,
         routing_trace: Vec::new(),
+        account: None,
         input: vec![],
         follow_up: vec![],
         answer: None,
@@ -841,6 +842,11 @@ impl NativeStore {
                     .remove(&(run.run_id.clone(), step.position))
                     .map(Value::Array);
                 let llm_routing = routing(&step);
+                if llm_routing.is_some() {
+                    w.root_accounts
+                        .entry(run.turn_id.clone())
+                        .or_insert_with(|| step.account.clone());
+                }
                 let routing_events = step.routing_events();
                 let thinking = step.thinking();
                 let tokens = tokens(&step);
@@ -946,6 +952,13 @@ impl NativeStore {
                 let iteration_count = integer(outcome.iteration_count)
                     .max(i64::try_from(saved.len()).unwrap_or(i64::MAX));
                 let (tokens, mut cost) = accounting(saved);
+                // The root route is the first routed step; its account is the root account.
+                let root_account = w.root_accounts.remove(&run.turn_id).flatten();
+                if let Some(cost) = &mut cost
+                    && cost.provider.is_some()
+                {
+                    cost.account = root_account;
+                }
                 // Calls made beside the request are priced here when the turn saved no step to
                 // carry them. A saved step already holds their price.
                 if let Some(side) = cost_usd {

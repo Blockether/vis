@@ -986,8 +986,8 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         let sid = &facts.session.id;
         let child = self.0.store.agent_get(sid.clone()).await?.is_some();
         // A spawn writes the child's model without a choice time; only a person's pick pins it.
-        let pinned = facts.session.model_pref.is_some()
-            && self.0.store.session_pinned(sid.clone()).await?;
+        let pinned =
+            facts.session.model_pref.is_some() && self.0.store.session_pinned(sid.clone()).await?;
         let routes = if child && !pinned {
             agents::subagent_routes(&gw, sid).await?
         } else if facts.session.model_pref.is_none() {
@@ -998,15 +998,15 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
         if let Some(features) = &mut turn.input.turn_features {
             features.remove("model_priority");
         }
-        if let Some(routes) = routes
-            && let Some(first) = routes.first()
+        if let Some(sticky) = routes
+            && let Some(first) = sticky.routes.first()
         {
             turn.input.provider = Some(first.provider.clone());
             turn.input.model = Some(first.model.clone());
             turn.input
                 .turn_features
                 .get_or_insert_with(Default::default)
-                .insert("model_priority".into(), json!(routes));
+                .insert("model_priority".into(), sticky.priority());
         }
         Ok(())
     }

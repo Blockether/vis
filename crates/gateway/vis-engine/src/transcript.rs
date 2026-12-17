@@ -172,6 +172,9 @@ pub struct Step {
     pub model_fallback: Option<ModelFallback>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routing_trace: Vec<Value>,
+    /// Vis account id the step ran on; None is the provider's primary account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     pub input: Vec<Message>,
     pub follow_up: Vec<Message>,
     pub answer: Option<Vec<Value>>,

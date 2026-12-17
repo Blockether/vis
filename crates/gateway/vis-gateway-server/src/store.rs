@@ -124,6 +124,8 @@ struct Worker {
     views: ViewStore,
     home: PathBuf,
     council_publications: BTreeMap<(String, u64), Vec<Value>>,
+    /// Turn id -> account of its first routed step, for `llm_root_account` at the end.
+    root_accounts: BTreeMap<String, Option<String>>,
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -236,6 +238,7 @@ impl NativeStore {
                     views: ViewStore::new(&home),
                     home,
                     council_publications: BTreeMap::new(),
+                    root_accounts: BTreeMap::new(),
                     #[cfg(any(
                         all(
                             any(target_os = "macos", target_os = "linux"),
@@ -875,11 +878,17 @@ impl Store for NativeStore {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         self.call(move |w| w.session_facts(&id))
     }
-    fn session_last_route(&self, sid: String) -> StoreFuture<'_, Option<ModelPin>> {
+    fn session_last_route(
+        &self,
+        sid: String,
+    ) -> StoreFuture<'_, Option<(ModelPin, Option<String>)>> {
         self.call(move |w| {
-            Ok(w.db.session_route(&sid)?.map(|route| ModelPin {
-                provider: route.provider,
-                model: route.model,
+            Ok(w.db.session_route(&sid)?.map(|route| {
+                let pin = ModelPin {
+                    provider: route.provider,
+                    model: route.model,
+                };
+                (pin, route.account)
             }))
         })
     }

@@ -372,8 +372,11 @@ pub trait Store {
         settings_write(owner: SettingOwner, expected: Settings, changes: SettingChanges) -> Settings;
     }
 
-    /// The route the newest turn of the session ran on.
-    fn session_last_route(&self, _sid: String) -> StoreFuture<'_, Option<ModelPin>> {
+    /// The route and account (None: primary) of the session's last turn since its model pick.
+    fn session_last_route(
+        &self,
+        _sid: String,
+    ) -> StoreFuture<'_, Option<(ModelPin, Option<String>)>> {
         Box::pin(async { Ok(None) })
     }
 

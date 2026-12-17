@@ -204,12 +204,13 @@ fn a_spent_account_moves_to_the_same_model_on_the_next_account() {
     assert_eq!(driver.fleet()[0].accounts, ["b"]);
 
     let slot = Slot::silent();
-    assert!(
-        ready(driver.run(&call(), &slot)).is_ok(),
-        "account b serves astra: {:?}",
-        accounts.sent
-    );
+    let reply = ready(driver.run(&call(), &slot));
     assert_eq!(*accounts.sent.borrow(), ["A/astra", "B/astra"]);
+    // The reply names the account it ran on, so the turn row keeps it.
+    let Ok(reply) = reply else {
+        panic!("account b serves astra");
+    };
+    assert_eq!(reply.continuation.account.as_deref(), Some("b"));
 
     // The primary's quota is spent; the next turn goes straight to account b.
     accounts.sent.borrow_mut().clear();

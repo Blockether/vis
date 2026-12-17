@@ -1143,24 +1143,57 @@ pub(crate) fn routes_from_snapshot(
     Ok((!routes.is_empty()).then_some(routes))
 }
 
-pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
-    sticky_routes(gw, sid, "model_routing").await
+/// Routes in priority order, and the account the first runs on (None: its primary).
+#[derive(Debug)]
+pub struct Sticky {
+    pub routes: Vec<ModelPin>,
+    pub account: Option<String>,
 }
 
-/// A session stays on the route it last ran on while that route works. Only a pin moves it.
-/// A session with no turn yet starts at the top of the order.
+impl Sticky {
+    /// The `model_priority` list. A named account comes first, then the same model on
+    /// every account, so a spent account still falls back to the others (rule 2).
+    pub fn priority(&self) -> Value {
+        let mut list: Vec<Value> = self.routes.iter().map(|route| json!(route)).collect();
+        if let (Some(account), Some(first)) = (&self.account, self.routes.first()) {
+            list.insert(
+                0,
+                json!({"provider":first.provider,"account":account,"model":first.model}),
+            );
+        }
+        Value::Array(list)
+    }
+}
+
+pub async fn session_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
+    sticky_routes(gw, sid, "model_routing", None).await
+}
+
+/// A session stays on the route and account it last ran on while they work. Only a pin
+/// moves it. A session with no turn yet starts at the top of the order; a new subagent
+/// takes its leader's account when the leader's route is first there (rule 4).
 async fn sticky_routes(
     gw: &Gateway,
     sid: &str,
     key: &str,
-) -> Result<Option<Vec<ModelPin>>, ApiError> {
+    leader: Option<&str>,
+) -> Result<Option<Sticky>, ApiError> {
     let Some(mut routes) = configured_routes(gw, sid, key).await? else {
         return Ok(None);
     };
-    if let Some(last) = gw.services().store.session_last_route(sid.into()).await? {
-        keep_first(&mut routes, &last);
+    let store = &gw.services().store;
+    let mut last = store.session_last_route(sid.into()).await?;
+    if let Some((route, _)) = &last {
+        keep_first(&mut routes, route);
+    } else if let Some(leader) = leader {
+        last = store.session_last_route(leader.into()).await?;
     }
-    Ok(Some(routes))
+    let account = last
+        .filter(|(route, _)| routes.first() == Some(route))
+        .and_then(|(route, account)| {
+            account.filter(|id| gw.services().routing.account_available(&route.provider, id))
+        });
+    Ok(Some(Sticky { routes, account }))
 }
 
 /// Move `last` to the front and keep the order of the rest.
@@ -1172,8 +1205,14 @@ fn keep_first(routes: &mut [ModelPin], last: &ModelPin) {
     }
 }
 
-pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Vec<ModelPin>>, ApiError> {
-    sticky_routes(gw, sid, "subagent_models").await
+pub async fn subagent_routes(gw: &Gateway, sid: &str) -> Result<Option<Sticky>, ApiError> {
+    let child = gw.services().store.agent_get(sid.into()).await?;
+    let leader = child.as_ref().and_then(|row| {
+        row["leader_id"]
+            .as_str()
+            .or_else(|| row["parent_id"].as_str())
+    });
+    sticky_routes(gw, sid, "subagent_models", leader).await
 }
 
 fn turn_failure(row: &Value, content: Option<&Value>, not_started: Option<&str>) -> Value {
@@ -2512,6 +2551,28 @@ pub(crate) async fn task_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sticky_account_leads_and_keeps_the_same_model_on_the_other_accounts() {
+        let pin = |provider: &str, model: &str| ModelPin {
+            provider: provider.into(),
+            model: model.into(),
+        };
+        let mut sticky = Sticky {
+            routes: vec![pin("p", "astra"), pin("q", "opus")],
+            account: Some("b".into()),
+        };
+        assert_eq!(
+            sticky.priority(),
+            json!([{"provider":"p","account":"b","model":"astra"},
+                {"provider":"p","model":"astra"},{"provider":"q","model":"opus"}])
+        );
+        sticky.account = None;
+        assert_eq!(
+            sticky.priority(),
+            json!([{"provider":"p","model":"astra"},{"provider":"q","model":"opus"}])
+        );
+    }
 
     #[test]
     fn long_subagent_titles_do_not_reject_the_batch_or_shorten_the_task() {

@@ -541,7 +541,7 @@ impl ModelDriver {
             .any(|account| self.account_available(provider, account.as_deref()))
     }
 
-    fn account_available(&self, provider: &str, account: Option<&str>) -> bool {
+    pub fn account_available(&self, provider: &str, account: Option<&str>) -> bool {
         let key = self.health_key(provider, account);
         // The sign-in probe checks the primary account only.
         !(account.is_none() && self.auth_rejected(provider))
@@ -1197,6 +1197,7 @@ impl ModelDriver {
             {
                 Ok(mut reply) => {
                     reply.continuation.routing_trace = trace;
+                    reply.continuation.account.clone_from(&pick.account);
                     self.spent(model, reply.usage.as_ref());
                     return Ok(reply);
                 }

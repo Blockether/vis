@@ -1036,6 +1036,10 @@ impl Routing for Routes {
         self.driver.route_available(provider)
     }
 
+    fn account_available(&self, provider: &str, account: &str) -> bool {
+        self.driver.account_available(provider, Some(account))
+    }
+
     fn preview_fallback(&self, configured: Option<&ModelPin>) -> Option<ModelPin> {
         let preferred = configured.cloned().or_else(|| self.primary())?;
         if self.route_available(&preferred.provider) {

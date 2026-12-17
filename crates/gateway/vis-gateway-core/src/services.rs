@@ -41,6 +41,11 @@ pub trait Routing {
         true
     }
 
+    /// Report whether one account of a provider has quota now. Do not probe it.
+    fn account_available(&self, _provider: &str, _account: &str) -> bool {
+        true
+    }
+
     /// Suggest a fallback only while the preferred provider cannot take a turn.
     fn preview_fallback(&self, _configured: Option<&ModelPin>) -> Option<ModelPin> {
         None

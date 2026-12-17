@@ -342,6 +342,9 @@ pub struct ContinuationFacts {
     /// Routing events in attempt order, before host event IDs are added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routing_trace: Vec<Value>,
+    /// Vis account id of the route that answered; None is the provider's primary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// Complete provider media, never a URL to fetch or a part to replay.

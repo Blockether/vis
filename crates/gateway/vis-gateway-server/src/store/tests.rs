@@ -468,6 +468,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
         selected_route: None,
         model_fallback: None,
         routing_trace: vec![],
+        account: None,
         input: vec![],
         follow_up: vec![],
         answer: None,
@@ -3196,6 +3197,7 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
                 selected_route: Some(route),
                 model_fallback: None,
                 routing_trace: vec![],
+                account: Some("acct-b".into()),
                 input: vec![],
                 follow_up: vec![],
                 answer: None,
@@ -3230,6 +3232,16 @@ async fn cache_warm_cost_is_durable_without_an_executable_iteration() {
     assert_eq!(saved.iteration_count, 1);
     assert_eq!(saved.total_cost, 0.1875);
     assert_eq!(saved.output_tokens, 0);
+    // The turn row keeps the account it ran on, so the next turn stays on it.
+    let (last, account) = store
+        .session_last_route(sid.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (last.model.as_str(), account.as_deref()),
+        ("test-model", Some("acct-b"))
+    );
     let path = format!("/v1/sessions/{sid}");
     let usage = call(
         &g,
@@ -3355,6 +3367,7 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
         selected_route: Some(route("first")),
         model_fallback: None,
         routing_trace: vec![retry.clone()],
+        account: None,
         input: vec![],
         follow_up: vec![],
         answer: None,
@@ -3544,6 +3557,7 @@ async fn the_trace_and_the_transcript_carry_the_run_of_each_step() {
         selected_route: None,
         model_fallback: None,
         routing_trace: vec![],
+        account: None,
         input: vec![],
         follow_up: vec![],
         answer: None,
