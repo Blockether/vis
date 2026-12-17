@@ -31,7 +31,7 @@ function setup(supported = true, note?: string) {
     limits: { dynamic: { limits: [{ label: 'Credits', is_unlimited: true }] } },
   }]);
   const status = vi.spyOn(client, 'status').mockResolvedValue(supported ? { keep_awake: 'inactive' } : {});
-  const setting = vi.spyOn(client, 'setting').mockResolvedValue({ id: 'keep_awake', type: 'enum', label: 'Keep computer awake', value: 'off' });
+  const setting = vi.spyOn(client, 'setting').mockResolvedValue({ id: 'keep_awake', type: 'enum', label: 'Keep computer awake', description: 'On prevents idle sleep while the gateway runs. Agent does so only during turns and automations. Off allows normal sleep. The screen can still turn off.', value: 'off' });
   const save = vi.spyOn(client, 'setSetting').mockImplementation(async (id, _, value) => {
     const row = { id, type: 'enum' as const, label: 'Keep computer awake', value };
     setting.mockResolvedValue(row);
@@ -70,6 +70,18 @@ it('controls sleep from the footer and distinguishes mode from the system hold',
   fireEvent.click(coffee);
   await waitFor(() => expect(coffee.title).toContain('Active.'));
   expect(await screen.findByRole('button', { name: /Agent Stay awake/, pressed: true })).toBeTruthy();
+});
+
+it('explains the sleep modes behind a help button', async () => {
+  setup();
+  fireEvent.click(await screen.findByRole('button', { name: 'Keep computer awake' }));
+  const help = await screen.findByRole('button', { name: 'What is this?' });
+  expect(screen.queryByText(/prevents idle sleep/)).toBeNull();
+  fireEvent.click(help);
+  expect(help.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByText(/The screen can still turn off/)).toBeTruthy();
+  fireEvent.click(help);
+  expect(screen.queryByText(/prevents idle sleep/)).toBeNull();
 });
 
 it('shows one compact row per provider with the reset for the lowest limit', async () => {

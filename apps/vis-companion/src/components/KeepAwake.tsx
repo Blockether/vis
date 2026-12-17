@@ -20,6 +20,8 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   const [status, setStatus] = useState<GatewayStatus['keep_awake']>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [about, setAbout] = useState<string>();
+  const [isAboutShown, setAboutShown] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
 
@@ -27,8 +29,9 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
     if (!open) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void client.setting('keep_awake', signal).then(({ value }) => {
+    void client.setting('keep_awake', signal).then(({ value, description }) => {
       if (signal.aborted) return;
+      setAbout(description);
       if (typeof value === 'string' && choices.some(([id]) => id === value)) setMode(value);
       else setError('Sleep mode unavailable');
     }).catch(() => {
@@ -78,7 +81,7 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
     <ButtonBase type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       title={`${label}: ${state}. The screen can still turn off.`}
       className="app-focus-ring flex h-full shrink-0 items-center justify-center px-2 hover:bg-hover aria-expanded:bg-hover"
-      onClick={() => { setError(''); setMode(undefined); setOpen(true); }}>
+      onClick={() => { setError(''); setMode(undefined); setAboutShown(false); setOpen(true); }}>
       <KeepAwakeIcon />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
@@ -86,7 +89,11 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] text-ui text-fg outline-none">
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-edge px-3 text-muted">
           <span className="font-medium text-fg">{label}</span>
+          {about && <ButtonBase type="button" aria-label="What is this?" aria-expanded={isAboutShown} aria-controls="keep-awake-about"
+            className="app-focus-ring flex size-6 shrink-0 items-center justify-center border border-edge hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg"
+            onClick={() => setAboutShown((shown) => !shown)}>?</ButtonBase>}
         </div>
+        {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-3 py-2 text-meta text-muted">{about}</p>}
         <div className="overflow-y-auto">
           {!selected && <p role="status" className="px-3 py-2 text-muted">{error || 'Loading…'}</p>}
           {selected && choices.map(([id, name, hint]) => (
