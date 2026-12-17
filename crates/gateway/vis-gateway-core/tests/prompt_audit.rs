@@ -14,6 +14,8 @@ use vis_gateway_core::{
     turns::{Call, Turns},
 };
 
+use vis_testkit::counterexample::Vocabulary;
+
 const LEADER: &str = "00000000-0000-4000-8000-000000000001";
 const OTHER: &str = "00000000-0000-4000-8000-000000000002";
 
@@ -387,42 +389,37 @@ fn a_part_is_new_then_same_after_accept_then_changed() {
     assert_eq!(alpha["parts"][0]["status"], "changed");
 }
 
-// Keep the corpus symbolic. Never persist raw requests, identities or credentials.
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Counterexample {
-    invariant: Invariant,
-    tool: Generator,
-    seed: u8,
-    trace: Vec<Claim>,
-    expected: Attribution,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Caller {
+    Spoof,
+    Bound,
+    Foreign,
 }
 
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-enum Invariant {
-    #[serde(rename = "INV-AUTH-004")]
-    CallerProof,
-}
-
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-enum Generator {
-    #[serde(rename = "audit-header-subsets/1")]
-    HeaderSubsets,
-}
-
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-enum Claim {
-    Agent,
-    Session,
-}
-
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Attribution {
     Human,
     Agent,
+    Denied,
 }
 
-fn audit_request(g: &Gateway, trace: &[Claim]) -> Request {
+const AUDIT: Vocabulary<Caller, Attribution> = Vocabulary {
+    invariant: "INV-AUTH-004",
+    tool: "audit-header-subsets",
+    version: "1",
+    actions: &[
+        ("SpoofAgent", Caller::Spoof),
+        ("BoundAgent", Caller::Bound),
+        ("ForeignAgent", Caller::Foreign),
+    ],
+    decisions: &[
+        ("Human", Attribution::Human),
+        ("Agent", Attribution::Agent),
+        ("Denied", Attribution::Denied),
+    ],
+};
+
+fn audit_request(g: &Gateway, caller: Caller) -> Request {
     let path = format!("/v1/sessions/{LEADER}/prompt-audit/decisions");
     let mut req = Request::new("POST", &path).with_body(
         json!({
@@ -433,74 +430,71 @@ fn audit_request(g: &Gateway, trace: &[Claim]) -> Request {
     );
     req.headers
         .insert("x-vis-protocol", g.protocol()["protocol"].to_string());
-    for claim in trace {
-        match claim {
-            Claim::Agent => req.headers.insert("x-vis-caller", "agent"),
-            Claim::Session => req.headers.insert("x-vis-caller-session", LEADER),
-        };
+    match caller {
+        Caller::Spoof => {
+            req.headers.insert("x-vis-caller", "agent");
+            req
+        }
+        Caller::Bound => req.with_agent_session(LEADER),
+        Caller::Foreign => req.with_agent_session(OTHER),
     }
-    req
+}
+
+fn replay(case: &vis_testkit::counterexample::Case<Caller, Attribution>) {
+    let world = World::with_rules("rules");
+    let g = gateway(&world);
+    case.check(|caller| {
+        let before = world.decisions.borrow().clone();
+        let reply = vis_gateway_core::testing::ready(g.handle(audit_request(&g, caller)));
+        if reply.status == 403 {
+            assert_eq!(*world.decisions.borrow(), before);
+            return Attribution::Denied;
+        }
+        assert_eq!(reply.status, 200);
+        match body(&reply)["by"].as_str() {
+            Some("human") => Attribution::Human,
+            Some("agent") => Attribution::Agent,
+            _ => panic!("missing audit attribution"),
+        }
+    })
+    .expect("unexpected attribution at step");
 }
 
 #[test]
 fn replay_audit_counterexample() {
-    let saved: Counterexample =
-        serde_json::from_str(include_str!("fixtures/counterexamples/caller.json")).unwrap();
-    assert_eq!(saved.expected, Attribution::Human);
-    let world = World::with_rules("rules");
-    let g = gateway(&world);
-    let reply = vis_gateway_core::testing::ready(g.handle(audit_request(&g, &saved.trace)));
-    assert_eq!(reply.status, 200);
-    assert_eq!(body(&reply)["by"], "human");
-}
-
-// The two low seed bits select agent and session headers, in that order.
-// Enumerate all subsets by size. The old rule is the negative control.
-fn minimize_audit_failure(seed: u8) -> Option<Counterexample> {
-    assert!(seed < 4);
+    let case = AUDIT
+        .decode(include_str!("fixtures/counterexamples/caller.json"))
+        .unwrap();
+    assert_eq!(case.seed, 3);
+    assert_eq!(case.trace, [(Caller::Spoof, Attribution::Human)]);
+    // The historical header-based rule misattributed this request to an agent.
     let g = gateway(&World::with_rules("rules"));
-    for mask in [0, 1, 2, 3] {
-        if mask & seed != mask {
-            continue;
-        }
-        let mut trace = Vec::new();
-        if mask & 1 != 0 {
-            trace.push(Claim::Agent);
-        }
-        if mask & 2 != 0 {
-            trace.push(Claim::Session);
-        }
-        let req = audit_request(&g, &trace);
+    let legacy = case.check(|caller| {
+        let req = audit_request(&g, caller);
         if req.headers.get("x-vis-caller") == Some("agent") {
-            return Some(Counterexample {
-                invariant: Invariant::CallerProof,
-                tool: Generator::HeaderSubsets,
-                seed,
-                trace,
-                expected: Attribution::Human,
-            });
+            Attribution::Agent
+        } else {
+            Attribution::Human
         }
-    }
-    None
+    });
+    assert_eq!(legacy, Err(1));
+    replay(&case);
 }
 
 #[test]
-fn regenerate_audit_counterexample() {
-    let saved: Value =
-        serde_json::from_str(include_str!("fixtures/counterexamples/caller.json")).unwrap();
-    let case: Counterexample = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(case.seed, 3);
-    let minimal = minimize_audit_failure(case.seed).unwrap();
-    assert_eq!(serde_json::to_value(minimal).unwrap(), saved);
-    assert!(minimize_audit_failure(0).is_none());
-    assert!(minimize_audit_failure(2).is_none());
-    assert_eq!(minimize_audit_failure(1).unwrap().trace, [Claim::Agent]);
-    let mut invalid = saved.clone();
-    invalid["trace"] = json!(["raw header"]);
-    assert!(serde_json::from_value::<Counterexample>(invalid).is_err());
-    let mut invalid = saved;
-    invalid["headers"] = json!({"example": "not a symbolic claim"});
-    assert!(serde_json::from_value::<Counterexample>(invalid).is_err());
+fn replay_audit_counterexample_across_callers() {
+    let manual = Vocabulary {
+        tool: "manual",
+        ..AUDIT
+    };
+    let case = manual
+        .decode(include_str!(
+            "fixtures/counterexamples/caller_sequence.json"
+        ))
+        .unwrap();
+    assert_eq!(case.trace.len(), 4);
+    replay(&case);
+    replay(&case);
 }
 
 #[test]
@@ -508,7 +502,7 @@ fn socket_headers_do_not_set_audit_provenance() {
     let world = World::with_rules("rules");
     let g = gateway(&world);
     for session in [LEADER, OTHER] {
-        let mut req = audit_request(&g, &[Claim::Agent]);
+        let mut req = audit_request(&g, Caller::Spoof);
         req.headers.insert("x-vis-caller-session", session);
         let reply = vis_gateway_core::testing::ready(g.handle(req));
         assert_eq!(reply.status, 200);

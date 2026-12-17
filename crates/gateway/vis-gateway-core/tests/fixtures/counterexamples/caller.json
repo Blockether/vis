@@ -1,7 +1,14 @@
 {
+  "generator": {
+    "seed": 3,
+    "tool": "audit-header-subsets",
+    "version": "1"
+  },
   "invariant": "INV-AUTH-004",
-  "tool": "audit-header-subsets/1",
-  "seed": 3,
-  "trace": ["Agent"],
-  "expected": "Human"
+  "trace": [
+    {
+      "action": "SpoofAgent",
+      "expected": "Human"
+    }
+  ]
 }

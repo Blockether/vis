@@ -1,5 +1,7 @@
 //! Offline contract helpers for tests. Do not link this crate into a gateway.
 
+pub mod counterexample;
+
 use jsonschema::{Draft, Retrieve, Uri};
 use serde_json::{Value, json};
 use std::collections::HashMap;
