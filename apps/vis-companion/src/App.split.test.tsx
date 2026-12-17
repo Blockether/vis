@@ -68,6 +68,36 @@ describe('a desk keeps the list beside the conversation', () => {
     view.unmount();
   });
 
+  it('walks subagent visits with the history arrows and no extra parent chevron', async () => {
+    const restoreDensity = onADesk();
+    const lead = listSession({ id: 'lead', title: 'Leader session' });
+    const child = listSession({
+      id: 'child',
+      title: 'Child task',
+      agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' },
+    });
+    window.location.hash = '#/s/child';
+    const view = renderApp({
+      machines: [{
+        sessions: [lead],
+        routes: {
+          '/v1/sessions/lead': { ...lead, queued_turns: [] },
+          '/v1/sessions/child': { ...child, queued_turns: [] },
+        },
+      }],
+    });
+    restore = () => { view.restore(); restoreDensity(); };
+    fireEvent.click(await screen.findByRole('button', { name: /→ Child task/ }));
+    await waitFor(() => expect(window.location.hash).toContain('#/s/lead'));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous session' }));
+    await waitFor(() => expect(window.location.hash).toContain('#/s/child'));
+    await screen.findByRole('button', { name: /→ Child task/ });
+    expect(document.querySelector('header > button[data-parent-link]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next session' }));
+    await waitFor(() => expect(window.location.hash).toContain('#/s/lead'));
+    view.unmount();
+  });
+
   it('walks session visits in both directions and drops forward visits after a new choice', async () => {
     const restoreDensity = onADesk();
     window.location.hash = '';

@@ -241,10 +241,10 @@ export function SessionHeader({
       className={`group/parent z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
     >
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
-      {backToParent && <ParentMark onClick={backToParent} />}
+      {!isDesk && backToParent && <ParentMark onClick={backToParent} />}
       {navigation}
       <div
-        className={`flex min-w-0 flex-1 flex-col justify-center ${backToParent && !navigation ? '' : 'pl-1 mouse:pl-4'} pr-1 mouse:pr-4 py-1 mouse:py-0`}
+        className={`flex min-w-0 flex-1 flex-col justify-center ${!isDesk && backToParent && !navigation ? '' : 'pl-1 mouse:pl-4'} pr-1 mouse:pr-4 py-1 mouse:py-0`}
       >
         <h1 className="flex items-center text-title font-semibold text-white mouse:text-body">
           {/* A subagent session names its path from the leader instead of its title, and the
