@@ -1,0 +1,39 @@
+name: Gateway egress
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gateway-egress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install build and isolation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake iproute2 libasound2-dev pkg-config strace util-linux
+      - name: Test the trace parser
+        run: python3 -I -B tools/testenv/test_gateway_egress.py --self-test
+      - name: Build the default gateway
+        run: bin/build --release --locked -p vis-gateway-server --bin vis
+      - name: Check runtime egress in an isolated namespace
+        run: |
+          host_netns=$(readlink /proc/self/ns/net)
+          sudo unshare --net --mount --pid --fork --mount-proc --kill-child -- \
+            bash -euc '
+              # Hide host resolver and other local service sockets.
+              mount -t tmpfs -o mode=755,nosuid,nodev,noexec tmpfs /run
+              mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
+              ip link set lo up
+              exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+                --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
+                /usr/bin/python3 -I -B "$3/tools/testenv/test_gateway_egress.py" \
+                --host-netns "$4" "$3/target/release/vis"
+            ' gateway-egress "$(id -u)" "$(id -g)" "$GITHUB_WORKSPACE" "$host_netns"
