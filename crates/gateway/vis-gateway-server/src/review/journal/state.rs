@@ -169,6 +169,8 @@ impl Store {
         });
         safe::check_deadline(deadline)?;
         let mut out = Snapshot::new();
+        // git lists paths sorted, so files of one directory come together.
+        let mut dirs = safe::LastDir::default();
         let Some(paths) = self.git_paths(".", deadline)? else {
             self.walk(Path::new(""), &self.workspace, cache, &mut out, deadline)?;
             return Ok(out);
@@ -179,7 +181,7 @@ impl Store {
         {
             safe::check_deadline(deadline)?;
             if self.allowed(path) && !out.contains_key(path) {
-                self.capture(path, cache, &mut out, deadline)?;
+                self.capture(path, cache, &mut out, deadline, &mut dirs)?;
             }
         }
         Ok(out)
@@ -200,7 +202,7 @@ impl Store {
                         .any(|name| name == path.as_bytes())
                 })
             {
-                self.capture(path, cache, &mut out, deadline)?;
+                self.capture(path, cache, &mut out, deadline, &mut safe::LastDir::default())?;
             }
             Ok(out)
         };
@@ -227,7 +229,7 @@ impl Store {
             match safe::subdir(dir, &name) {
                 Ok(subdir) => self.walk(&relative, &subdir, cache, out, deadline)?,
                 Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
-                    self.capture(path, cache, out, deadline)?;
+                    self.capture(path, cache, out, deadline, &mut safe::LastDir::default())?;
                 }
                 Err(error) if missing(&error) => (),
                 Err(error) => return Err(error),
@@ -242,11 +244,12 @@ impl Store {
         cache: Option<&Snapshot>,
         out: &mut Snapshot,
         deadline: Instant,
+        dirs: &mut safe::LastDir,
     ) -> io::Result<()> {
-        let read = || {
-            let (dir, name) = safe::parent(&self.workspace, path, false)?;
+        let mut read = || {
+            let (dir, name) = dirs.parent(&self.workspace, path)?;
             safe::read(
-                &dir,
+                dir,
                 &name,
                 cache.and_then(|cache| cache.get(path)),
                 Some(deadline),

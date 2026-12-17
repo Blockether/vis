@@ -82,6 +82,30 @@ pub(super) fn valid(path: &str) -> bool {
             .all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
 }
 
+/// The last opened parent directory. A sorted scan reuses it for every file in that directory.
+#[derive(Default)]
+pub(super) struct LastDir(Option<(String, File)>);
+
+impl LastDir {
+    pub(super) fn parent(&mut self, root: &File, path: &str) -> io::Result<(&File, CString)> {
+        let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+        if !valid(path) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let name = CString::new(file)?;
+        if self.0.as_ref().is_none_or(|(open, _)| open != folder) {
+            self.0 = None;
+            let mut dir = root.try_clone()?;
+            for part in folder.split('/').filter(|part| !part.is_empty()) {
+                dir = child(&dir, &CString::new(part)?, DIR, 0)?;
+            }
+            self.0 = Some((folder.to_owned(), dir));
+        }
+        let (_, dir) = self.0.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
+        Ok((dir, name))
+    }
+}
+
 pub(super) fn parent(root: &File, path: &str, create: bool) -> io::Result<(File, CString)> {
     if !valid(path) {
         return Err(io::ErrorKind::InvalidInput.into());
