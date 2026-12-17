@@ -1533,6 +1533,7 @@ export interface VoiceProgress {
 }
 
 export interface GatewayStatus {
+  keep_awake?: 'active' | 'inactive' | 'unavailable';
   pid?: number;
   url?: string;
   db?: string;

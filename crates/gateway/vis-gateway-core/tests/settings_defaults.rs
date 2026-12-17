@@ -8,7 +8,10 @@ use vis_gateway_core::{
 #[test]
 fn default_settings_nest_their_toggles_and_answer_in_batches() {
     let gateway = Gateway::new(
-        Config::default(),
+        Config {
+            version: Some("dev".into()),
+            ..Config::default()
+        },
         Ports {
             clock: Rc::new(ManualClock::default()),
             random: Rc::new(CountedIds::default()),
@@ -34,6 +37,20 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     assert_eq!(batch["items"]["unknown"]["status"], 404);
     assert_eq!(batch["items"]["Invalid"]["status"], 400);
     let settings = get("/v1/settings");
+    for (state, expected) in [
+        (vis_gateway_core::AwakeStatus::Inactive, "inactive"),
+        (vis_gateway_core::AwakeStatus::Active, "active"),
+        (vis_gateway_core::AwakeStatus::Unavailable, "unavailable"),
+    ] {
+        gateway.set_awake_status(state);
+        let status = get("/v1/admin/status");
+        assert_eq!(status["keep_awake"], expected);
+        vis_testkit::assert_schema("gateway", "gateway_status", &status);
+    }
+    let power = get("/v1/settings?global_ids=keep_awake");
+    let row = &power["items"]["keep_awake"]["setting"];
+    assert_eq!(row["value"], "agent");
+    assert_eq!(row["choices"], serde_json::json!(["on", "agent", "off"]));
     let revision = settings["revision"].as_str().unwrap();
     assert_eq!(revision.len(), 64);
     assert!(

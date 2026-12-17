@@ -17976,6 +17976,10 @@
         "protocol": {
           "$ref": "#/$defs/protocol_info"
         },
+        "keep_awake": {
+          "type": "string",
+          "enum": ["active", "inactive", "unavailable"]
+        },
         "running_turns": {
           "type": "integer"
         },

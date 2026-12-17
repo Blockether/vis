@@ -902,6 +902,8 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                                 }
                             });
                         }
+                        let automation_running = Rc::new(std::cell::Cell::new(false));
+                        event_tasks.spawn_local(crate::awake::monitor(gateway.clone(), automation_running.clone()));
                         let automation_busy=automation_busy.clone();
                         let gateway = gateway.clone();
                         event_tasks.spawn_local(async move {
@@ -909,10 +911,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                                 let _ = gateway.services().extensions.reload(vis_gateway_core::extensions::ReloadTarget::Catalog(None)).await;
                             }
                             let mut scheduler = vis_gateway_core::automation::Scheduler::default();
-                            let mut awake = crate::awake::Awake::default();
                             loop {
                                 let pass = scheduler.pass(&gateway).await;
-                                awake.set(pass.as_ref().is_ok_and(|pass| pass.running));
+                                automation_running.set(pass.as_ref().is_ok_and(|pass| pass.running));
                                 let wait = pass.map_or(1000, |pass| {
                                     automation_busy.set(pass.keep_awake);
                                     pass.sleep_ms

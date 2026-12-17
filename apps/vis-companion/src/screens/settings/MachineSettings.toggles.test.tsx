@@ -57,6 +57,18 @@ async function openSettings() {
   return await screen.findByRole('combobox', { name: 'Sample mode' });
 }
 
+it('shows the gateway hold separately from the selected mode', async () => {
+  vi.spyOn(GatewayClient.prototype, 'status').mockResolvedValue({ keep_awake: 'active' });
+  vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
+    revision: 'power',
+    groups: [{ id: 'general', title: 'General', toggles: [backend,
+      { ...backend, id: 'keep_awake', label: 'Keep computer awake', choices: ['on', 'agent', 'off'], value: 'agent' },
+    ] }],
+  });
+  await openSettings();
+  expect(await screen.findByText(/Caffeinated/)).toBeTruthy();
+});
+
 it('shows skill tabs by installation and extension, not by name prefix', async () => {
   vi.mocked(GatewayClient.prototype.settings).mockResolvedValue({
     revision: 'skills',

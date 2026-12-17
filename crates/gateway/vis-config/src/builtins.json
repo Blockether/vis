@@ -12,6 +12,16 @@
     "is_settings": false
   },
   {
+    "id": "keep_awake",
+    "label": "Keep computer awake",
+    "description": "On prevents idle sleep while the gateway runs. Agent does so only during turns and automations. Off allows normal sleep. The screen can still turn off.",
+    "group": "session",
+    "scopes": ["global"],
+    "type": "enum",
+    "default": "agent",
+    "choices": ["on", "agent", "off"]
+  },
+  {
     "id": "speech_model_memory",
     "label": "Voice model memory limit",
     "description": "Unload the least recently used voice model when the loaded voice models are larger than this.",

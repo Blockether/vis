@@ -125,6 +125,15 @@ pub type Handler = for<'a> fn(
     Params<'a>,
 ) -> LocalBoxFuture<'a, Result<Response, ApiError>>;
 
+/// State of this gateway's idle sleep assertion, not the configured policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AwakeStatus {
+    Inactive,
+    Active,
+    Unavailable,
+}
+
 #[derive(Debug)]
 pub struct Gateway {
     block_instance: Rc<()>,
@@ -137,6 +146,7 @@ pub struct Gateway {
     started_at: u64,
     web_opened: Cell<bool>,
     readiness: Cell<Readiness>,
+    awake: Cell<AwakeStatus>,
     leases: RefCell<leases::Leases>,
     subscriptions: routes::events::Subscriptions,
     views: Rc<views::ViewRegistry>,
@@ -196,6 +206,7 @@ impl Gateway {
             id,
             started_at,
             readiness: Cell::new(readiness),
+            awake: Cell::new(AwakeStatus::Inactive),
             leases: RefCell::default(),
             subscriptions: Default::default(),
             views: Rc::new(views::ViewRegistry::default()),
@@ -535,6 +546,10 @@ impl Gateway {
         }
     }
 
+    pub fn set_awake_status(&self, status: AwakeStatus) {
+        self.awake.set(status);
+    }
+
     async fn status(&self) -> Value {
         let service = &self.services.configuration;
         let mut paths = service.paths.clone();
@@ -556,6 +571,7 @@ impl Gateway {
             "clients": leases.len() + sse, "client_leases": leases.len(), "sse_clients": sse,
             "client_registrations_total": leases.registrations, "client_releases_total": leases.releases,
             "client_replacements_total": leases.replacements, "client_leases_reaped_total": leases.reaped,
+            "keep_awake": self.awake.get(),
             "running_turns": self.services.turns.status_running_count(), "speech_models": {"models": [], "bytes": 0, "limit_bytes": 4294967296u64}
         });
         if let Some(models) = self
