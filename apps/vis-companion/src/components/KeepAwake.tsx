@@ -77,14 +77,14 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   return <>
     <ButtonBase type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
       title={`${label}: ${state}. The screen can still turn off.`}
-      className={`app-focus-ring flex h-full shrink-0 items-center px-2 hover:bg-hover aria-expanded:bg-hover ${
+      className={`app-focus-ring flex h-full shrink-0 items-center justify-center w-5 hover:bg-hover aria-expanded:bg-transparent ${
         status === 'active' ? 'text-accent-ink' : status === 'unavailable' ? 'text-warn' : 'text-muted'}`}
       onClick={() => { setError(''); setMode(undefined); setOpen(true); }}>
       <KeepAwakeIcon />
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label={label} size="menu"
-        at={{ left: 0, bottom: 34 }} className="left-auto right-2 w-[min(16rem,calc(100vw-16px))] rounded-[12px] border-fg/8 shadow-[0_6px_24px_rgb(0_0_0/0.07),0_1px_3px_rgb(0_0_0/0.04)] [font-family:system-ui,sans-serif] text-fg blockether-light:bg-[white] blockether-light:text-[black] outline-none">
+        at={{ left: 0, bottom: 34 }} className="left-auto right-[7px] w-[min(16rem,calc(100vw-16px))] rounded-[12px] border-current/8 shadow-[0_6px_24px_rgb(0_0_0/0.07),0_1px_3px_rgb(0_0_0/0.04)] [font-family:system-ui,sans-serif] text-fg blockether-light:bg-[white] blockether-light:text-[black] outline-none">
         <div className="flex min-h-9 shrink-0 items-center justify-between gap-1 border-b border-current/10 px-4 text-ui text-current/60">
           <span className="font-semibold">{label}</span>
           <span role="status">{selected ? `${selected} · ${state}` : null}</span>
