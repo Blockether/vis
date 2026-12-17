@@ -110,6 +110,21 @@ const review = {
 
 const sessionReview = async () => ({ revision: 'r', files: [], checkpoints: [] });
 
+it('warms Files before the sidebar opens and paints it without a second read', async () => {
+  const suggestFiles = vi.fn(async () => [{ name: 'warm.ts', size: '', status: '', age: '' }]);
+  renderSessionScreen({
+    session: sessionFixture({ id: 'warm-files', root: '/work' }),
+    client: { sessionReview, suggestFiles },
+    subscriptions: { subscribeConnection: connected },
+  });
+  const toggle = await screen.findByRole('button', { name: 'Right sidebar' });
+  await waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(1));
+  fireEvent.click(toggle);
+  expect(screen.getByText('warm.ts')).toBeVisible();
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+  expect(suggestFiles).toHaveBeenCalledTimes(1);
+});
+
 it('slides the phone sidebar over the transcript like a chat opening over the list', async () => {
   renderSessionScreen({
     session: sessionFixture({ id: 'sidebar-slide' }),

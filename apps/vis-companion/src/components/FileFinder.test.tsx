@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useVisitState } from '../lib/review-memory';
+import { fileFolders } from '../lib/file-folders';
 import { FileFinder } from './FileFinder';
 
 afterEach(cleanup);
@@ -30,16 +30,28 @@ function setup(hasFiles = false) {
   return { onOpen, suggestFiles };
 }
 
+it('reads only a newly expanded folder and reuses it on reopen', async () => {
+  const { suggestFiles } = setup();
+  const src = await screen.findByText('src');
+  fireEvent.click(src);
+  await screen.findByText('app.ts');
+  fireEvent.click(src);
+  fireEvent.click(src);
+  await screen.findByText('app.ts');
+  expect(suggestFiles.mock.calls.map((call) => call[5])).toEqual(['.', 'src/']);
+});
+
 it('reloads a missing result once and reuses a refresh already in flight', async () => {
   const row = { name: 'first.ts', size: '', age: '', status: '' };
   const suggestFiles = vi.fn(async () => [row]);
-  const key = JSON.stringify(['gateway', 'eviction', 'finder', 'result']);
-  const cache = renderHook(() => useVisitState(key, undefined));
-  const evict = () => act(() => cache.result.current[1](undefined));
-  render(<FileFinder client={{ base: 'gateway', suggestFiles }} sid="eviction" hasFiles={false} onOpen={vi.fn()} />);
+  const client = { base: 'gateway', suggestFiles };
+  const visit = () => render(<FileFinder client={client} sid="eviction" hasFiles={false} onOpen={vi.fn()} />);
+  const first = visit();
   await screen.findByText('first.ts');
   suggestFiles.mockResolvedValueOnce([{ ...row, name: 'second.ts' }]);
-  evict();
+  first.unmount();
+  fileFolders(client).forget('eviction');
+  const second = visit();
   await screen.findByText('second.ts');
   expect(suggestFiles).toHaveBeenCalledTimes(2);
 
@@ -47,7 +59,10 @@ it('reloads a missing result once and reuses a refresh already in flight', async
   suggestFiles.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
   fireEvent.click(screen.getByLabelText('Refresh files'));
   await waitFor(() => expect(suggestFiles).toHaveBeenCalledTimes(3));
-  evict();
+  second.unmount();
+  visit();
+  expect(screen.getByText('second.ts')).toBeVisible();
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   fail(new Error('Offline'));
   expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
   expect(screen.queryByText('Loading files…')).toBeNull();
@@ -57,9 +72,12 @@ it('reloads a missing result once and reuses a refresh already in flight', async
 it('shows the last tree immediately on return while checking for changes', async () => {
   const row = { name: 'before.ts', size: '', age: '', status: '' };
   const suggestFiles = vi.fn(async () => [row]);
+  const client = { base: 'gateway', suggestFiles };
   const visit = (sid: string) => render(
-    <FileFinder client={{ base: 'gateway', suggestFiles }} sid={sid} hasFiles={false} onOpen={vi.fn()} />,
+    <FileFinder client={client} sid={sid} hasFiles={false} onOpen={vi.fn()} />,
   );
+  const now = Date.now();
+  using clock = vi.spyOn(Date, 'now').mockReturnValue(now);
   const first = visit('a');
   await screen.findByText('before.ts');
   const tree = screen.getByLabelText('Project files');
@@ -70,6 +88,7 @@ it('shows the last tree immediately on return while checking for changes', async
   expect(screen.queryByText('before.ts')).toBeNull();
   other.unmount();
   suggestFiles.mockResolvedValue([{ ...row, name: 'after.ts' }]);
+  clock.mockReturnValue(now + 20_000);
   visit('a');
   expect(screen.getByText('before.ts')).toBeVisible();
   expect(screen.getByLabelText('Project files').scrollTop).toBe(90);

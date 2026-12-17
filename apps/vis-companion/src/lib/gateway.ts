@@ -45,6 +45,7 @@ import {
   holdSending,
   hydrateDraftMessages,
 } from './draft-messages';
+import { fileFolders } from './file-folders';
 import { approxBytes, registerMemoryOwner, registerMemorySource, type MemoryCell } from './perf';
 import { flattenSettings, replaceSetting } from './setting-tree';
 import { randomUuid } from './uuid';
@@ -4762,6 +4763,7 @@ export class GatewayClient {
 
   /** Drop every snapshot of one session — it is gone or is being replaced. */
   forgetSession(sid: string): void {
+    fileFolders(this).forget(sid);
     this.forgetProjectHeads(sid, this.cachedSession(sid)?.root ?? undefined);
     const transcriptKey = this.snapshotKey('transcript', sid);
     snapshots.delete(this.snapshotKey('session', sid));

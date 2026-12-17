@@ -86,6 +86,7 @@ import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voic
 import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext } from '../components/AppAttachment';
 import { SessionAppSlot } from '../components/SessionAppSlot';
 import { SessionArchivedBar, SessionArchivedDialog } from '../components/SessionArchived';
+import { fileFolders } from '../lib/file-folders';
 import { useVisitState } from '../lib/review-memory';
 import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type AppReveal } from '../lib/app-surfaces';
 import { canOpenApp } from '../lib/app-view';
@@ -5712,6 +5713,14 @@ export function SessionScreen({
   );
   // A tablet or a desk docks the panel beside the transcript. A phone opens it as a sheet.
   const docksPanel = useMediaMatch('(min-width: 48rem)');
+  // Let the transcript paint first. A quick switch never starts a directory read.
+  useEffect(() => {
+    if (!isActive || !session?.root) return;
+    const timer = setTimeout(() => {
+      void fileFolders(client).read(sid, false, '.').catch(() => {});
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [client, sid, isActive, session?.root]);
   const panelKey = JSON.stringify([client.base, sid, 'sidebar']);
   const [sideTab, setSideTab] = useVisitState(`${panelKey}:tab`, 'files');
   const [panelChoice, setPanelChoice] = useVisitState<boolean | null>(`${panelKey}:open`, null);
@@ -6898,7 +6907,8 @@ export function SessionScreen({
   }, [onParent, sid, parentId, isLoaded]);
 
   const rightPanel = (processes: ReactNode) => (
-    <SessionSidebar under={docksPanel ? undefined : surfaceRef} client={client} sid={sid} selected={selectedTab} processes={processes}
+    <SessionSidebar key={JSON.stringify([panelKey, session?.root])} under={docksPanel ? undefined : surfaceRef}
+      client={client} sid={sid} selected={selectedTab} processes={processes}
       onSelect={(id) => { setSideTab(id); setPanelChoice(true); }} onClose={() => setPanelChoice(false)}
       onOpen={openPath}
       files={openFiles.length > 0 && docksPanel ? (

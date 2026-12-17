@@ -1,14 +1,14 @@
+import { fileFolders } from '../lib/file-folders';
 import { useVisitState } from '../lib/review-memory';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
 import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, RefreshIcon, VisibilityIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
-const TREE_LIMIT = 1000;
 const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
-const rowClass = 'flex min-h-8 w-full items-center gap-1.5 rounded-md px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
+const rowClass = 'flex min-h-8 w-full items-center gap-1.5 px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
 
 const badges = new Map([
   ['untracked', ['U', 'Untracked', 'text-ok']],
@@ -62,35 +62,90 @@ type Props = {
   hasFiles: boolean;
 };
 
-async function readFiles(client: Props['client'], sid: string, query: string, hidden: boolean, expanded: Set<string>, signal: AbortSignal) {
-  const rows = query
-    ? await client.suggestFiles(sid, query, signal, undefined, hidden)
-    : await client.suggestFiles(sid, '', signal, TREE_LIMIT, hidden, '.');
-  if (!query) {
-    // Only descend into expanded folders still present after refresh.
-    for (const row of rows) {
-      if (signal.aborted) return [];
-      if (!row.name.endsWith('/') || !expanded.has(row.name)) continue;
-      const children = await client.suggestFiles(sid, '', signal, TREE_LIMIT, hidden, row.name);
-      rows.push(...children.filter((child) => child.name.startsWith(row.name) && child.name !== row.name));
-    }
+function appendChildren(rows: FileSuggestion[], path: string, children: FileSuggestion[]) {
+  for (const child of children) {
+    if (child.name.startsWith(path) && child.name !== path) rows.push(child);
+  }
+}
+
+function cachedTree(client: Props['client'], sid: string, hidden: boolean, expanded: Set<string>) {
+  const folders = fileFolders(client);
+  const root = folders.peek(sid, hidden, '.');
+  if (!root || !expanded.size) return root;
+  const rows = root.slice();
+  for (const { name } of rows) {
+    if (!expanded.has(name)) continue;
+    const children = folders.peek(sid, hidden, name);
+    if (children) appendChildren(rows, name, children);
   }
   return rows;
+}
+
+async function readFiles(client: Props['client'], sid: string, query: string, hidden: boolean, expanded: Set<string>, signal: AbortSignal, refresh: boolean) {
+  if (query) return client.suggestFiles(sid, query, signal, undefined, hidden);
+  const folders = fileFolders(client);
+  const root = await folders.read(sid, hidden, '.', refresh);
+  if (!expanded.size) return root;
+  // Only the mounted view holds a flattened tree. Never append to shared rows.
+  const rows = root.slice();
+  // Two readers share the growing list. A child only enters it after its parent
+  // confirms it still exists. Do not start a Git status per folder all at once.
+  let cursor = 0;
+  async function next(): Promise<void> {
+    if (signal.aborted) return;
+    while (cursor < rows.length) {
+      const row = rows[cursor++];
+      if (!expanded.has(row.name)) continue;
+      return folders.read(sid, hidden, row.name, refresh).then((children) => {
+        appendChildren(rows, row.name, children);
+        return next();
+      });
+    }
+  }
+  await Promise.all([next(), next()]);
+  return rows;
+}
+
+function useFileRows(client: Props['client'], sid: string, query: string, hidden: boolean, expanded: Set<string>, show: boolean, revision: number) {
+  const [result, setResult] = useState<{ rows: FileSuggestion[]; revision: number; error?: string } | undefined>(() => {
+    const rows = !query && show && cachedTree(client, sid, hidden, expanded);
+    return rows ? { rows, revision: 0 } : undefined;
+  });
+  const refreshed = useRef(0);
+  useEffect(() => {
+    if (!show) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const refresh = refreshed.current !== revision;
+        refreshed.current = revision;
+        const rows = await readFiles(client, sid, query, hidden, expanded, controller.signal, refresh);
+        if (!controller.signal.aborted) setResult((old) => old?.rows === rows && old.revision === revision ? old : { rows, revision });
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        controller.abort();
+        setResult({ rows: [], revision, error: cause instanceof Error && cause.message ? cause.message : 'Cannot load files.' });
+      }
+    }, query ? 120 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, sid, query, show, revision, hidden, expanded]);
+
+  return [result, setResult] as const;
 }
 
 export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
   const key = (field: string) => client.base ? JSON.stringify([client.base, sid, 'finder', field]) : null;
   const [query, setQuery] = useVisitState(key('query'), '');
   const [hidden, setHidden] = useVisitState(key('hidden'), false);
-  const [revision, setRevision] = useVisitState(key('revision'), 0);
+  const [revision, setRevision] = useState(0);
   const [expanded, setExpanded] = useVisitState(key('expanded'), new Set<string>());
   const [visible, setVisible] = useVisitState(key('visible'), true);
   const show = !hasFiles || visible || !!query;
-  function toggleHidden() {
+  const toggleHidden = useCallback(() => {
     setHidden((value) => !value);
     setVisible(true);
     setRevision((n) => n + 1);
-  }
+  }, [setHidden, setVisible]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.altKey || !event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
@@ -100,41 +155,22 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, []);
-  const [result, setResult] = useVisitState<{ rows: FileSuggestion[]; revision: number; error?: string } | undefined>(
-    key('result'), undefined,
-  );
+  }, [toggleHidden]);
+  const [result, setResult] = useFileRows(client, sid, query, hidden, expanded, show, revision);
   const tree = useRef<HTMLElement>(null);
   const [position, setPosition] = useVisitState(key('scroll'), 0);
+  // Save on departure, not on every scroll frame.
   useLayoutEffect(() => {
-    if (show && tree.current) tree.current.scrollTop = position;
-  }, [show, position]);
-  const pending = useRef(false);
-  useEffect(() => {
-    if (!show) return;
-    pending.current = true;
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const rows = await readFiles(client, sid, query, hidden, expanded, controller.signal);
-        if (!controller.signal.aborted) setResult({ rows, revision });
-      } catch (cause) {
-        if (!controller.signal.aborted) setResult({ rows: [], revision, error: cause instanceof Error && cause.message ? cause.message : 'Cannot load files.' });
-      } finally {
-        if (!controller.signal.aborted) pending.current = false;
-      }
-    }, query ? 120 : 0);
-    return () => { clearTimeout(timer); controller.abort(); pending.current = false; };
-  }, [client, sid, query, show, revision, hidden, expanded, setResult]);
-
-  useEffect(() => {
-    if (show && !result && !pending.current) setRevision((n) => n + 1);
-  }, [show, result, setRevision]);
-
-  const { root, paths } = useMemo(() => fileIndex(result?.rows ?? []), [result]);
+    const node = tree.current;
+    if (!node || !show) return;
+    node.scrollTop = position;
+    return () => setPosition(node.scrollTop);
+  }, [show, position, setPosition]);
+  const { root, paths } = useMemo(() => fileIndex(query ? [] : result?.rows ?? []), [query, result]);
   const collapse = expanded.size > 0;
   function search(value: string) {
     setPosition(0);
+    if (tree.current) tree.current.scrollTop = 0;
     setQuery(value);
     setResult(undefined);
   }
@@ -180,6 +216,13 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
       </>
     );
   }
+  function contents() {
+    if (result?.error) return <p role="alert" className="p-2 text-err">{result.error}</p>;
+    if (!result?.rows.length) {
+      return <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>;
+    }
+    return query ? result.rows.map(fileRow) : branch(root, '');
+  }
   return (
     <>
       <div className="flex shrink-0 items-center gap-1 px-2 py-2">
@@ -207,11 +250,9 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           {collapse ? <CollapseAllIcon /> : <ExpandAllIcon />}
         </Button>}
       </div>
-      {show && <nav ref={tree} onScroll={(event) => { setPosition(event.currentTarget.scrollTop); }}
+      {show && <nav ref={tree}
         aria-label="Project files" className={`min-h-0 overflow-y-auto overscroll-contain px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
-        {result?.error ? <p role="alert" className="p-2 text-err">{result.error}</p> : !result?.rows.length ? (
-          <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>
-        ) : query ? result.rows.map(fileRow) : branch(root, '')}
+        {contents()}
       </nav>}
     </>
   );
