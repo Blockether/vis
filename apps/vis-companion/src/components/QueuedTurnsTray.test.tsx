@@ -38,6 +38,27 @@ const second: QueuedTurn = {
 };
 
 describe('queued turns tray', () => {
+
+  // User report: a paste opened from the queue was as narrow as its chip, a word per line.
+  it('opens a paste panel as wide as the queue, not the chip', () => {
+    const preview = ['````vis-paste', '[Pasted #2: 1 line, 40B]', 'Zeby szukac dalej, potrzebuje dwoch rzeczy', '````', ' ddd'].join('\n');
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const width = this.hasAttribute('data-chip-frame') ? 600 : 80;
+      return { left: 10, top: 10, right: 10 + width, bottom: 30, width, height: 20, x: 10, y: 10, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      render(
+        <QueuedTurnsTray client={gateway()} sid="session-1" queued={[{ ...second, request: preview, preview }]}
+          paused={null} running={false} onMove={() => {}} onEdit={noEdit} onError={() => {}} />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Pasted #2/ }));
+      const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
+      expect(panel.style.getPropertyValue('--menu-width')).toBe('600px');
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it('shows image references once, without a redundant filename badge', async () => {
     const preview = '[IMAGE #1] Inspect the screenshot';
     const fetchTurnAttachments = vi.fn().mockResolvedValue([

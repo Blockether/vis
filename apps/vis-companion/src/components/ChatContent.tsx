@@ -6365,9 +6365,10 @@ function InlineChip({
   // The panel spans the column of the message, so text wraps and justifies
   // like the words around it. A narrower panel broke short lines into wide gaps.
   // It opens under the whole line of the chip, so it never cuts the next line in half.
+  // Outside the transcript, a `data-chip-frame` host (the queue) gives the column.
   const place = (chip: HTMLElement): MenuPosition => {
     const box = chip.getBoundingClientRect();
-    const columnElement = chip.closest('[data-transcript-user-input], article') ?? chip.parentElement ?? chip;
+    const columnElement = chip.closest('[data-transcript-user-input], article, [data-chip-frame]') ?? chip.parentElement ?? chip;
     const column = columnElement.getBoundingClientRect();
     const line = Number.parseFloat(getComputedStyle(chip.parentElement ?? chip).lineHeight) || box.height;
     const lineBottom = Math.max(box.bottom, (box.top + box.bottom) / 2 + line / 2);

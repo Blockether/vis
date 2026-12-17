@@ -88,7 +88,7 @@ export function QueuedTurnsTray({
     <>
       {/* The queue shares the composer's flat square frame above the dock. */}
       {queued.length > 0 && (
-        <div className="@container mb-1.5 overflow-clip rounded-none border border-edge-strong bg-panel">
+        <div data-chip-frame className="@container mb-1.5 overflow-clip rounded-none border border-edge-strong bg-panel">
           <div className="flex items-center gap-1.5 border-b border-edge-strong bg-dialog-title px-2.5 py-1 font-mono text-meta font-bold text-dialog-title-foreground">
             QUEUED · {queued.length}
             {paused && (
