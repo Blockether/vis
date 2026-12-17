@@ -1328,17 +1328,23 @@ CREATE TABLE council_entry (
 CREATE INDEX idx_council_group ON council_entry(group_id, id);
 CREATE INDEX idx_council_thread ON council_entry(group_id, thread_id, id);
 
+-- A ping belongs to its recipient session, not to one of its turns. Any later
+-- turn of the recipient shows a pending ping once, then marks it delivered.
 CREATE TABLE council_ping (
   recipient_sid TEXT NOT NULL,
-  activation_id TEXT NOT NULL,
   group_id TEXT NOT NULL,
   entry_id INTEGER NOT NULL REFERENCES council_entry(id) ON DELETE CASCADE,
   state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'delivered', 'replied', 'unavailable', 'interrupted')),
   reply_entry_id INTEGER REFERENCES council_entry(id),
-  PRIMARY KEY (recipient_sid, activation_id, group_id, entry_id)
+  -- The recipient turn whose model call first showed the ping, and when (epoch ms).
+  delivered_turn_id TEXT,
+  delivered_at INTEGER,
+  PRIMARY KEY (recipient_sid, group_id, entry_id)
 );
 
 CREATE INDEX idx_council_ping_entry ON council_ping(entry_id, recipient_sid);
+CREATE INDEX idx_council_ping_pending ON council_ping(recipient_sid, group_id, entry_id) WHERE state = 'pending';
+-- END COUNCIL PING
 
 -- Keep the last Task row until its terminal event reaches the gateway journal.
 CREATE TABLE host_task_intent (

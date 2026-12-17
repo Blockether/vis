@@ -318,11 +318,11 @@ pub trait CouncilStore {
     fn council_insert(
         &self,
         e: &NewCouncilEntry,
-        recipients: &[CouncilRecipient],
-        infer: Option<&mut dyn FnMut(&str) -> CouncilRecipient>,
+        recipients: &[String],
+        infer_reply: bool,
     ) -> Result<CouncilReplay>;
-    fn council_bind_wake(&self, id: i64, sid: &str, activation: &str) -> Result<usize>;
-    fn council_skip_wake(&self, id: i64, sid: &str, required: bool) -> Result<usize>;
+    /// Mark a pending ping that no turn can take.
+    fn council_unavailable(&self, id: i64, sid: &str) -> Result<usize>;
     fn council_page(
         &self,
         gid: &str,
@@ -331,20 +331,21 @@ pub trait CouncilStore {
         after: i64,
         limit: i64,
     ) -> Result<CouncilPage>;
-    fn council_pending(
+    /// Pending pings belong to the recipient, not to one of its turns.
+    fn council_pending(&self, sid: &str, gid: &str, limit: i64) -> Result<Vec<CouncilPending>>;
+    /// Read only the obligations already delivered to this active session.
+    fn council_guest_replies(&self, sid: &str, turn: &str, group: &str) -> Result<Vec<Value>>;
+    fn council_unanswered(&self, sid: &str, ids: &[i64]) -> Result<Vec<i64>>;
+    /// `turn` is the recipient turn that showed the pings, if any.
+    fn council_delivered(
         &self,
         sid: &str,
-        activation: &str,
-        gid: &str,
-        after: i64,
-        limit: i64,
-    ) -> Result<Vec<CouncilPending>>;
-    /// Read only the obligations already delivered to this active session.
-    fn council_guest_replies(&self, sid: &str, activation: &str, group: &str)
-    -> Result<Vec<Value>>;
-    fn council_unanswered(&self, sid: &str, ids: &[i64]) -> Result<Vec<i64>>;
-    fn council_delivered(&self, sid: &str, ids: &[i64]) -> Result<usize>;
-    fn council_interrupt(&self, sid: &str, activation: &str) -> Result<usize>;
+        turn: Option<&str>,
+        ids: &[i64],
+        at: i64,
+    ) -> Result<usize>;
+    /// Interrupt the obligations that `turn` saw, and its own task `entry`.
+    fn council_interrupt(&self, sid: &str, turn: &str, entry: Option<i64>) -> Result<usize>;
     fn council_source(&self, sid: &str, source: &CouncilSourceInput) -> Result<CouncilSource>;
 }
 

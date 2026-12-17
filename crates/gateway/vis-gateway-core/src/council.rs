@@ -8,7 +8,8 @@ use vis_codec::{etag::sha256_hex, wire::canonical_json_str};
 #[derive(Clone, Debug, Serialize)]
 pub struct Recipient {
     pub session_id: String,
-    pub activation_id: String,
+    /// The recipient has an active turn in this group now.
+    pub active: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -472,9 +473,12 @@ async fn dispatched(
             }
             continue;
         }
-        let skipped = store
-            .council_skip_wake(id, recipient.into(), required)
-            .await;
+        // A plain ping waits for the recipient's next turn, also behind a paused queue.
+        let skipped = if required || task || resumed.is_some() {
+            store.council_unavailable(id, recipient.into()).await
+        } else {
+            Ok(())
+        };
         if let Some(row) = resumed {
             let failure = admission
                 .as_ref()
@@ -816,8 +820,8 @@ async fn publish_inner(
             ));
         }
         let member = members.iter().find(|(row, _)| row.session_id == session_id);
-        let activation_id = if let Some((row, _)) = member {
-            row.activation_id.clone()
+        let active = if member.is_some() {
+            true
         } else {
             let facts = store.session_get(session_id.clone()).await?.ok_or_else(|| error(409, "invalid-recipient", format!("Ping recipient {session_id} is not a known session. Use council.members() to get the session ids of this group.")))?;
             let target = session_group(gw, &facts).await?;
@@ -842,12 +846,9 @@ async fn publish_inner(
                     return Err(refusal);
                 }
             }
-            "council-dispatch".into()
+            false
         };
-        recipients.push(Recipient {
-            session_id,
-            activation_id,
-        });
+        recipients.push(Recipient { session_id, active });
     }
     let host = &gw.services().council;
     if let Some(files) = opts.get("files") {
@@ -866,9 +867,7 @@ async fn publish_inner(
                 "files needs exactly one recipient: an idle subagent of this session, in ping or as the author of the reply_to entry",
             ));
         };
-        if recipient.activation_id != "council-dispatch"
-            || matches!(child["status"].as_str(), Some("queued" | "running"))
-        {
+        if recipient.active || matches!(child["status"].as_str(), Some("queued" | "running")) {
             return Err(invalid(
                 "The subagent still runs. Give it more files with council.grant.",
             ));
@@ -898,34 +897,31 @@ async fn publish_inner(
         None
     };
     let record = store
-        .council_insert(
-            Publication {
-                group_id: gid,
-                author_session_id: sid.into(),
-                activation_id: activation.unwrap_or_default().into(),
-                source,
-                source_ref: if wake {
-                    None
-                } else {
-                    source_ref
-                        .or_else(|| {
-                            activation.and_then(|id| gw.services().turns.council_source(sid, id))
-                        })
-                        .or_else(|| host.source(sid))
-                },
-                thread_id: thread,
-                reply_required: required,
-                reply_to,
-                title,
-                content: content.into(),
-                created_at: gw.ports().clock.wall_ms(),
-                idempotency_key: key,
-                fingerprint: fingerprint.clone(),
-                recipients,
-                infer_reply,
+        .council_insert(Publication {
+            group_id: gid,
+            author_session_id: sid.into(),
+            activation_id: activation.unwrap_or_default().into(),
+            source,
+            source_ref: if wake {
+                None
+            } else {
+                source_ref
+                    .or_else(|| {
+                        activation.and_then(|id| gw.services().turns.council_source(sid, id))
+                    })
+                    .or_else(|| host.source(sid))
             },
-            members.into_iter().map(|(m, _)| m).collect(),
-        )
+            thread_id: thread,
+            reply_required: required,
+            reply_to,
+            title,
+            content: content.into(),
+            created_at: gw.ports().clock.wall_ms(),
+            idempotency_key: key,
+            fingerprint: fingerprint.clone(),
+            recipients,
+            infer_reply,
+        })
         .await?;
     let inserted = record.inserted;
     let mut entry = replay(record, &fingerprint)?;

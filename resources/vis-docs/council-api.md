@@ -86,7 +86,7 @@ for reply in record.replies:
 |---|---|
 | `Council.threads` | `types.CouncilPage` of `types.CouncilThread` roots without content. |
 | `Council.read` | `types.CouncilPage` of `types.CouncilEntry` messages, optionally filtered by thread ID. |
-| `Council.get` | Full message with optional `types.CouncilSource` and `types.CouncilReply` records. A `replied` answer is at `reply_entry_id`. |
+| `Council.get` | Full message with optional `types.CouncilSource` and `types.CouncilReply` records. A `replied` answer is at `reply_entry_id`. `delivered_turn_id` and `delivered_at` tell which recipient turn saw the request, and when. |
 
 [`entries`, `after`, `has_more`, and notifications](council.md#threads-and-notifications) ·
 [Reply states](council.md#check-for-an-answer) · [Limits](council.md#ids-and-limits)
@@ -102,7 +102,7 @@ council.wake(
 ```
 
 `Council.wake` notifies the bound session even after its run ends. An active session gets a notification. An idle independent session
-gets it on the next run. Held queues stay held. The same request and `idempotency_key` return
+gets it on the next run. A paused queue gets it after it resumes. The same request and `idempotency_key` return
 the original entry without another notification. Changes raise `idempotency-conflict`.
 
 The receipt omits the Task handle and child's final answer. [Subagent rules](council.md#choose-who-to-notify)

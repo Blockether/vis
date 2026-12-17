@@ -642,6 +642,16 @@
         },
         "reply_entry_id": {
           "$ref": "#/$defs/entry_id"
+        },
+        "delivered_turn_id": {
+          "description": "The recipient turn whose model call first showed the ping.",
+          "type": "string",
+          "minLength": 1
+        },
+        "delivered_at": {
+          "description": "When that model call showed the ping, in epoch milliseconds.",
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [

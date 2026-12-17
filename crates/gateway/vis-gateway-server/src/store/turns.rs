@@ -275,35 +275,32 @@ fn user_attachment(mut row: serde_json::Map<String, Value>) -> Option<db::NewAtt
 }
 
 impl NativeStore {
-    pub(crate) fn bind_council(
-        &self,
-        sid: String,
-        activation: String,
-        entry: i64,
-    ) -> StoreFuture<'_, usize> {
-        self.call(move |w| w.db.council_bind_wake(entry, &sid, &activation))
-    }
-
+    /// End the obligations this turn saw, and its own task entry.
     pub(crate) fn interrupt_council(
         &self,
         sid: String,
-        activation: String,
+        turn: String,
+        entry: Option<i64>,
     ) -> StoreFuture<'_, usize> {
-        self.call(move |w| w.db.council_interrupt(&sid, &activation))
+        self.call(move |w| w.db.council_interrupt(&sid, &turn, entry))
     }
 
     pub(crate) fn council_input(
         &self,
         sid: String,
-        activation: String,
         group: String,
-        after: i64,
     ) -> StoreFuture<'_, Vec<db::CouncilPending>> {
-        self.call(move |w| w.db.council_pending(&sid, &activation, &group, after, 20))
+        self.call(move |w| w.db.council_pending(&sid, &group, 20))
     }
 
-    pub(crate) fn acknowledge_council(&self, sid: String, ids: Vec<i64>) -> StoreFuture<'_, usize> {
-        self.call(move |w| w.db.council_delivered(&sid, &ids))
+    pub(crate) fn acknowledge_council(
+        &self,
+        sid: String,
+        turn: String,
+        ids: Vec<i64>,
+        at: i64,
+    ) -> StoreFuture<'_, usize> {
+        self.call(move |w| w.db.council_delivered(&sid, Some(&turn), &ids, at))
     }
 
     #[cfg(any(
@@ -316,10 +313,10 @@ impl NativeStore {
     pub(crate) fn guest_council_replies(
         &self,
         sid: String,
-        activation: String,
+        turn: String,
         group: String,
     ) -> StoreFuture<'_, Vec<Value>> {
-        self.call(move |w| w.db.council_guest_replies(&sid, &activation, &group))
+        self.call(move |w| w.db.council_guest_replies(&sid, &turn, &group))
     }
 
     pub(crate) fn unanswered_council(

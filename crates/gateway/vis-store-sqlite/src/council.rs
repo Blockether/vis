@@ -43,6 +43,8 @@ fn hydrate(db: &Connection, mut entries: Vec<CouncilEntry>) -> Result<Vec<Counci
                         session_id: r.get(1)?,
                         state: r.get(2)?,
                         reply_entry_id: r.get(3)?,
+                        delivered_turn_id: r.get(4)?,
+                        delivered_at: r.get(5)?,
                     },
                 ))
             },
@@ -75,24 +77,8 @@ fn replay(db: &Connection, sid: &str, key: &str) -> Result<Option<CouncilReplay>
         inserted: false,
     }))
 }
-fn wake(r: &Row<'_>) -> rusqlite::Result<CouncilWake> {
-    Ok(CouncilWake {
-        entry_id: r.get(0)?,
-        session_id: r.get(1)?,
-    })
-}
 
 impl SqliteStore {
-    pub fn council_hold(&self, id: i64, sid: &str, held: bool) -> vis_store::Result<usize> {
-        self.write(|db|Ok(db.execute("UPDATE council_ping SET activation_id=CASE WHEN ?3 THEN 'council-held' ELSE 'council-wake' END WHERE entry_id=?1 AND recipient_sid=?2 AND ((?3 AND activation_id IN ('council-dispatch','council-wake')) OR (NOT ?3 AND activation_id='council-held'))",params![id,sid,held])?))
-    }
-    pub fn council_held(&self) -> vis_store::Result<Vec<(String, CouncilEntry)>> {
-        self.read(|db|rows(db,"SELECT entry_id,recipient_sid FROM council_ping WHERE activation_id='council-held' AND state='pending' ORDER BY entry_id",[],wake)?.into_iter().map(|w|Ok((w.session_id,get(db,w.entry_id)?.ok_or(Error::Invalid("The held Council entry is missing."))?))).collect())
-    }
-    pub fn council_wake_pending(&self, id: i64, sid: &str) -> vis_store::Result<bool> {
-        self.read(|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM council_ping WHERE entry_id=?1 AND recipient_sid=?2 AND activation_id='council-dispatch' AND state='pending')",params![id,sid],|r|r.get(0))?))
-    }
-
     pub fn council_obligation_states(
         &self,
         sid: &str,
@@ -132,8 +118,8 @@ impl CouncilStore for SqliteStore {
     fn council_insert(
         &self,
         e: &NewCouncilEntry,
-        recipients: &[CouncilRecipient],
-        mut infer: Option<&mut dyn FnMut(&str) -> CouncilRecipient>,
+        recipients: &[String],
+        infer_reply: bool,
     ) -> vis_store::Result<CouncilReplay> {
         let content = e.content.clone();
         let source_ref = e
@@ -147,7 +133,7 @@ impl CouncilStore for SqliteStore {
             }
             let mut reply = e.reply_to;
             let mut inferred = None;
-            if let (Some(thread), Some(f)) = (e.thread_id, infer.as_mut()) {
+            if let Some(thread) = e.thread_id.filter(|_| infer_reply) {
                 let request = one(
                     db,
                     sql::COUNCIL_INFER,
@@ -167,7 +153,7 @@ impl CouncilStore for SqliteStore {
                 {
                     let _ = state;
                     reply = Some(id);
-                    inferred = Some([f(&sid)]);
+                    inferred = Some([sid]);
                 }
             }
             if let Some(id) = reply {
@@ -206,10 +192,7 @@ impl CouncilStore for SqliteStore {
                 .map(|a| a.as_slice())
                 .unwrap_or(recipients)
             {
-                db.execute(
-                    sql::COUNCIL_PING_ADD,
-                    params![id, e.group_id, ping.session_id, ping.activation_id],
-                )?;
+                db.execute(sql::COUNCIL_PING_ADD, params![id, e.group_id, ping])?;
             }
             if let Some(reply) = reply {
                 db.execute(
@@ -226,12 +209,8 @@ impl CouncilStore for SqliteStore {
         })
     }
 
-    fn council_bind_wake(&self, id: i64, sid: &str, activation: &str) -> vis_store::Result<usize> {
-        self.write(|db|Ok(db.execute("UPDATE council_ping SET activation_id=?3 WHERE entry_id=?1 AND recipient_sid=?2 AND activation_id IN ('council-dispatch','council-wake','council-held')",params![id,sid,activation])?))
-    }
-
-    fn council_skip_wake(&self, id: i64, sid: &str, required: bool) -> vis_store::Result<usize> {
-        self.write(|db| Ok(db.execute(sql::COUNCIL_SKIP_WAKE, params![id, sid, required])?))
+    fn council_unavailable(&self, id: i64, sid: &str) -> vis_store::Result<usize> {
+        self.write(|db| Ok(db.execute(sql::COUNCIL_UNAVAILABLE, params![id, sid])?))
     }
 
     fn council_page(
@@ -271,19 +250,33 @@ impl CouncilStore for SqliteStore {
     fn council_pending(
         &self,
         sid: &str,
-        activation: &str,
         gid: &str,
-        after: i64,
         limit: i64,
     ) -> vis_store::Result<Vec<CouncilPending>> {
-        self.read(|db|rows(db,"SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND ((e.reply_to IS NULL AND p.activation_id=?3 AND p.entry_id>?4) OR (e.reply_to IS NOT NULL AND p.state='pending')) ORDER BY p.entry_id LIMIT ?5",params![sid,gid,activation,after,limit],|r|Ok(CouncilPending{entry_id:r.get(0)?,thread_id:r.get(1)?,group_id:r.get(2)?,author_session_id:r.get(3)?,created_at:r.get(4)?,source:r.get(5)?,source_ref:json_col(r,"source_ref")?,reply_required:r.get(7)?,reply_to:r.get(8)?,content:r.get(9)?,content_bytes:r.get(10)?})))
+        self.read(|db| {
+            rows(db, sql::COUNCIL_PENDING, params![sid, gid, limit], |r| {
+                Ok(CouncilPending {
+                    entry_id: r.get(0)?,
+                    thread_id: r.get(1)?,
+                    group_id: r.get(2)?,
+                    author_session_id: r.get(3)?,
+                    created_at: r.get(4)?,
+                    source: r.get(5)?,
+                    source_ref: json_col(r, "source_ref")?,
+                    reply_required: r.get(7)?,
+                    reply_to: r.get(8)?,
+                    content: r.get(9)?,
+                    content_bytes: r.get(10)?,
+                })
+            })
+        })
     }
 
     /// Read only the obligations already delivered to this active session.
     fn council_guest_replies(
         &self,
         sid: &str,
-        activation: &str,
+        turn: &str,
         group: &str,
     ) -> vis_store::Result<Vec<Value>> {
         self.read(|db| {
@@ -291,10 +284,10 @@ impl CouncilStore for SqliteStore {
                 db,
                 "SELECT e.id,coalesce(e.thread_id,e.id),e.author_sid FROM council_ping p
              JOIN council_entry e ON e.id=p.entry_id
-             WHERE p.recipient_sid=?1 AND p.activation_id=?2 AND p.group_id=?3
+             WHERE p.recipient_sid=?1 AND p.delivered_turn_id=?2 AND p.group_id=?3
              AND p.state='delivered' AND p.reply_entry_id IS NULL AND e.reply_required=1
              ORDER BY p.entry_id LIMIT 256",
-                params![sid, activation, group],
+                params![sid, turn, group],
                 |r| {
                     Ok(serde_json::json!({
                         "entry_id":r.get::<_,i64>(0)?, "thread_id":r.get::<_,i64>(1)?,
@@ -311,15 +304,29 @@ impl CouncilStore for SqliteStore {
         })
     }
 
-    fn council_delivered(&self, sid: &str, ids: &[i64]) -> vis_store::Result<usize> {
-        if let [id] = ids {
-            return self.write(|db| Ok(db.execute(sql::COUNCIL_DELIVER_ONE, params![sid, id])?));
-        }
-        self.write(|db|{let mut n=0;for ids in unique_ids(ids).chunks(500){n+=db.execute(&format!("UPDATE council_ping SET state='delivered' WHERE recipient_sid=? AND entry_id IN ({}) AND state='pending'",marks(ids.len())),id_args(sid,ids))?;}Ok(n)})
+    fn council_delivered(
+        &self,
+        sid: &str,
+        turn: Option<&str>,
+        ids: &[i64],
+        at: i64,
+    ) -> vis_store::Result<usize> {
+        self.write(|db| {
+            let mut n = 0;
+            for id in unique_ids(ids) {
+                n += db.execute(sql::COUNCIL_DELIVER_ONE, params![sid, id, turn, at])?;
+            }
+            Ok(n)
+        })
     }
 
-    fn council_interrupt(&self, sid: &str, activation: &str) -> vis_store::Result<usize> {
-        self.write(|db|Ok(db.execute("UPDATE council_ping SET state='interrupted' WHERE recipient_sid=?1 AND activation_id=?2 AND state IN ('pending','delivered') AND entry_id IN (SELECT id FROM council_entry WHERE reply_required=1)",params![sid,activation])?))
+    fn council_interrupt(
+        &self,
+        sid: &str,
+        turn: &str,
+        entry: Option<i64>,
+    ) -> vis_store::Result<usize> {
+        self.write(|db| Ok(db.execute(sql::COUNCIL_INTERRUPT, params![sid, turn, entry])?))
     }
 
     fn council_source(

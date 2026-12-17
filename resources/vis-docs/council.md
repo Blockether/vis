@@ -143,6 +143,8 @@ print(status["replies"])
 | `interrupted` | The recipient's run ended without an answer. |
 
 `replied` includes refusals and progress reports. Independent work can continue.
+Once a model call shows the request, its reply record also has `delivered_turn_id`,
+the recipient turn, and `delivered_at`, the time in epoch milliseconds.
 
 ### Delegate work and review results
 
@@ -198,10 +200,12 @@ child session that ran it.
 | Notification | Behavior |
 |---|---|
 | Missing target, outside group, or author | Rejected. |
-| Active recipient | Notified at a model call in the same turn. Held or paused queues stay held. |
+| Active recipient | Notified at its next model call. |
+| Ping during the last model call | Shown at the first model call of the recipient's next turn. |
+| Paused queue | The ping waits. The recipient sees it after the queue resumes. |
 | Idle peer | Resumes on an explicit ping or reply. |
-| Ordinary ping | Lost on cancellation or restart. |
-| `reply_to` | Can wait for the next eligible call, even after the run ends. |
+| Any ping | Shown once, with `age_ms`, the time since it was sent. A resumed turn does not show it again. |
+| `reply_required` | The request becomes `interrupted` when the turn that saw it ends without an answer. |
 | Saved message | Confirms logging only. |
 
 Managed subagents follow these rules.

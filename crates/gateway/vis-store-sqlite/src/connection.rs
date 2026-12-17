@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 46 binds Council pings to the recipient and records delivery.
 /// Generation 45 adds the pinned account; 44 the time of the model choice and
 /// the account of each turn route.
 /// Generation 43 replaces fold snapshots with events.
@@ -19,7 +20,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 45;
+pub const GENERATION: i64 = 46;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -534,7 +535,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=44 => (),
+        32..=45 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -551,6 +552,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         inherit_fold_revisions(db)?;
     }
     add_route_columns(db)?;
+    migrate_council_pings(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
@@ -914,6 +916,39 @@ fn add_route_columns(db: &Connection) -> Result<()> {
             db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column};"))?;
         }
     }
+    Ok(())
+}
+
+/// Generation 46: a ping belongs to its recipient. Old unseen plain pings were
+/// bound to turns that are gone, so they become `unavailable`, not a flood.
+fn migrate_council_pings(db: &Connection) -> Result<()> {
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('council_ping') WHERE name='activation_id')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    let schema = schema()?;
+    let table = schema
+        .find("CREATE TABLE council_ping (")
+        .and_then(|start| schema.get(start..))
+        .and_then(|tail| tail.split_once("-- END COUNCIL PING"))
+        .ok_or(Error::Invalid("Missing Council ping table."))?;
+    db.execute_batch(
+        "DROP INDEX idx_council_ping_entry;
+        ALTER TABLE council_ping RENAME TO old_council_ping;",
+    )?;
+    db.execute_batch(table.0)?;
+    db.execute_batch(
+        "INSERT OR IGNORE INTO council_ping(recipient_sid,group_id,entry_id,state,reply_entry_id)
+        SELECT p.recipient_sid,p.group_id,p.entry_id,
+               CASE WHEN p.state='pending' AND e.reply_to IS NULL THEN 'unavailable' ELSE p.state END,
+               p.reply_entry_id
+        FROM old_council_ping p JOIN council_entry e ON e.id=p.entry_id
+        ORDER BY p.entry_id,p.state='pending';
+        DROP TABLE old_council_ping;",
+    )?;
     Ok(())
 }
 

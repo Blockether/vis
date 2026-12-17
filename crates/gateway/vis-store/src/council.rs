@@ -18,17 +18,16 @@ pub struct NewCouncilEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct CouncilRecipient {
-    pub session_id: String,
-    pub activation_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CouncilReply {
     pub session_id: String,
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_entry_id: Option<i64>,
+    /// The recipient turn whose model call first showed the ping.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered_turn_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -58,12 +57,6 @@ pub struct CouncilReplay {
     pub fingerprint: String,
     pub entry: CouncilEntry,
     pub inserted: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CouncilWake {
-    pub entry_id: i64,
-    pub session_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

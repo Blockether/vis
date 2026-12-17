@@ -1,7 +1,7 @@
 use super::{NativeStore, db};
 use serde_json::{Value, json};
 use vis_gateway_core::{
-    council::{Member, Publication, Replay},
+    council::{Publication, Replay},
     store::StoreFuture,
 };
 
@@ -51,11 +51,7 @@ pub(super) fn replay(
     store.call(move |w| w.db.council_replay(&session, &key)?.map(wire).transpose())
 }
 
-pub(super) fn insert(
-    store: &NativeStore,
-    entry: Publication,
-    members: Vec<Member>,
-) -> StoreFuture<'_, Replay> {
+pub(super) fn insert(store: &NativeStore, entry: Publication) -> StoreFuture<'_, Replay> {
     store.call(move |w| {
         let meta = entry.source_ref.unwrap_or_default();
         let source = w.db.council_source(
@@ -96,27 +92,9 @@ pub(super) fn insert(
             idempotency_key: entry.idempotency_key,
             fingerprint: entry.fingerprint,
         };
-        let recipients: Vec<_> = entry
-            .recipients
-            .into_iter()
-            .map(|r| db::CouncilRecipient {
-                session_id: r.session_id,
-                activation_id: r.activation_id,
-            })
-            .collect();
-        let mut recipient = |id: &str| db::CouncilRecipient {
-            session_id: id.into(),
-            activation_id: members
-                .iter()
-                .find(|m| m.session_id == id)
-                .map(|m| m.activation_id.clone())
-                .unwrap_or_else(|| "council-dispatch".into()),
-        };
-        let record = w.db.council_insert(
-            &value,
-            &recipients,
-            entry.infer_reply.then_some(&mut recipient),
-        )?;
+        let recipients: Vec<_> = entry.recipients.into_iter().map(|r| r.session_id).collect();
+        let record =
+            w.db.council_insert(&value, &recipients, entry.infer_reply)?;
         if record.inserted
             && value.source == "host"
             && let Some(source) = &record.entry.source_ref

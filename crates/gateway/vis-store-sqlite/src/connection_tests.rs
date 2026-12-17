@@ -2023,3 +2023,53 @@ fn invalid_turn_payload_rolls_back_schema_and_preceding_rows() {
         );
     }
 }
+
+#[test]
+fn upgrades_generation_45_council_pings_to_the_recipient() {
+    let temp = Temp::new();
+    SqliteStore::open(&temp.0).unwrap().close();
+    let conn = Connection::open(temp.0.join("store.db")).unwrap();
+    conn.execute_batch(
+        "DROP INDEX idx_council_ping_pending;
+         DROP TABLE council_ping;
+         CREATE TABLE council_ping (
+           recipient_sid TEXT NOT NULL, activation_id TEXT NOT NULL, group_id TEXT NOT NULL,
+           entry_id INTEGER NOT NULL REFERENCES council_entry(id) ON DELETE CASCADE,
+           state TEXT NOT NULL DEFAULT 'pending', reply_entry_id INTEGER REFERENCES council_entry(id),
+           PRIMARY KEY (recipient_sid, activation_id, group_id, entry_id));
+         CREATE INDEX idx_council_ping_entry ON council_ping(entry_id, recipient_sid);
+         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+           VALUES (1,'g','lead','run','t','root',1,'a','a');
+         INSERT INTO council_entry(id,group_id,author_sid,activation_id,thread_id,reply_to,content,created_at,idempotency_key,fingerprint)
+           VALUES (2,'g','kid','run',1,1,'reply',2,'b','b');
+         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+           VALUES (3,'g','lead','run','u','lost',3,'c','c');
+         INSERT INTO council_ping VALUES ('kid','council-dispatch','g',1,'pending',NULL),
+           ('kid','turn-a','g',1,'delivered',NULL), ('lead','turn-x','g',2,'pending',NULL),
+           ('kid','council-wake','g',3,'pending',NULL);
+         UPDATE vis_schema SET generation=45 WHERE id=1;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let rows = store
+        .read(|db| {
+            crate::rows(
+                db,
+                "SELECT recipient_sid,entry_id,state FROM council_ping ORDER BY entry_id,recipient_sid",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)),
+            )
+        })
+        .unwrap();
+    // The delivered copy wins over its sentinel twin; an unseen plain ping is
+    // not replayed; a pending reply still waits for its recipient.
+    assert_eq!(
+        rows,
+        [
+            ("kid".into(), 1, "delivered".into()),
+            ("lead".into(), 2, "pending".into()),
+            ("kid".into(), 3, "unavailable".into()),
+        ]
+    );
+}

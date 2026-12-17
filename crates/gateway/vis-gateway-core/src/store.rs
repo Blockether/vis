@@ -362,12 +362,12 @@ pub trait Store {
         agent_timeline(id: String, since: i64) -> Vec<Value>;
         agent_answer(id: String, after: i64) -> Option<Value>;
         agent_checkpoint(id: String) -> Option<Value>;
-        council_skip_wake(id: i64, session: String, required: bool) -> ();
+        council_unavailable(id: i64, session: String) -> ();
         council_deliver_reply(session: String, id: i64) -> ();
         council_get(id: i64) -> Option<Value>;
         council_page(group: String, thread: Option<i64>, roots: bool, after: i64, limit: i64) -> Vec<Value>;
         council_replay(session: String, key: String) -> Option<crate::council::Replay>;
-        council_insert(input: crate::council::Publication, members: Vec<crate::council::Member>) -> crate::council::Replay;
+        council_insert(input: crate::council::Publication) -> crate::council::Replay;
         settings_read(owner: SettingOwner) -> Settings;
         settings_write(owner: SettingOwner, expected: Settings, changes: SettingChanges) -> Settings;
     }

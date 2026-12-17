@@ -676,11 +676,12 @@ impl Store for NativeStore {
     }
 
     fn council_deliver_reply(&self, sid: String, id: i64) -> StoreFuture<'_, ()> {
-        self.call(move |w| w.db.council_delivered(&sid, &[id]).map(|_| ()))
+        let at = i64::try_from(crate::server::wall_ms()).unwrap_or(i64::MAX);
+        self.call(move |w| w.db.council_delivered(&sid, None, &[id], at).map(|_| ()))
     }
 
-    fn council_skip_wake(&self, id: i64, session: String, required: bool) -> StoreFuture<'_, ()> {
-        self.call(move |w| w.db.council_skip_wake(id, &session, required).map(|_| ()))
+    fn council_unavailable(&self, id: i64, session: String) -> StoreFuture<'_, ()> {
+        self.call(move |w| w.db.council_unavailable(id, &session).map(|_| ()))
     }
     fn council_get(&self, id: i64) -> StoreFuture<'_, Option<Value>> {
         council::get(self, id)
@@ -705,9 +706,8 @@ impl Store for NativeStore {
     fn council_insert(
         &self,
         input: vis_gateway_core::council::Publication,
-        members: Vec<vis_gateway_core::council::Member>,
     ) -> StoreFuture<'_, vis_gateway_core::council::Replay> {
-        council::insert(self, input, members)
+        council::insert(self, input)
     }
 
     fn view_get(&self, sid: Option<String>, id: String) -> StoreFuture<'_, Option<ViewRecord>> {

@@ -157,22 +157,16 @@ global session revision alone leave the snapshot valid.
 | council source | `council_source` |
 | council get | `council_get` |
 | council replay | `council_replay` |
-| council insert | `council_insert` — Resolve inferred recipient activation in a side-effect-free callback; compare replay fingerprints at the caller. |
-| council bind wake | `council_bind_wake` |
-| council hold | `council_hold` |
-| council held | `council_held` |
+| council insert | `council_insert` — Pings belong to recipient sessions, not turns; compare replay fingerprints at the caller. |
 | council page | `council_page` |
-| council pending | `council_pending` |
+| council pending | `council_pending` — Every `pending` ping of the recipient in the group. State, not a cursor, stops a second delivery. |
 | council unanswered | `council_unanswered` |
-| council delivered | `council_delivered` |
-| council interrupt | `council_interrupt` |
+| council delivered | `council_delivered` — Records `delivered_turn_id` and `delivered_at`. |
+| council interrupt | `council_interrupt` — Reply-required pings the turn saw, and its own task entry. |
 | council unavailable | `council_unavailable` |
 | activity apply | `activity_apply` — Reducer and event validation are host seams. The store owns identity, visibility, transitions, counts, and revision. |
 | activity settle | `activity_settle` |
 | activity page | `activity_records` returns full, visible rows in keyset order under one read snapshot. The native gateway applies page bounds, projection, grouping, and search. Bash handle presentation still needs the presenter. |
-| council wakes | `council_wakes` |
-| council wake pending? | `council_wake_pending` |
-| council skip wake | `council_skip_wake` |
 | automation list | `automation_list` |
 | automation stamps | `automation_stamps` |
 | automation last runs | `automation_last_runs` |

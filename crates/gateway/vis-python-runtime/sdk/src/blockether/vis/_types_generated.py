@@ -3649,6 +3649,8 @@ class CouncilEntryTasksItem1(TypedDict):
     id: str
     token: str
 
+    delivered_turn_id: NotRequired[str]
+    delivered_at: NotRequired[int]
 
 class CouncilEntryTasksItem2(TypedDict):
     task_id: str

@@ -1858,7 +1858,7 @@ pub async fn recover_queued(gw: &Gateway, leader: &str) -> Result<(), ApiError> 
             .await?
             && let Some(entry) = record.entry.get("entry_id").and_then(Value::as_i64)
         {
-            store.council_skip_wake(entry, child.into(), false).await?;
+            store.council_unavailable(entry, child.into()).await?;
         }
     }
     Ok(())

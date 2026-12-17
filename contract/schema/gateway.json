@@ -3762,7 +3762,7 @@
           "body_required": false,
           "tag": "mutation",
           "summary": "Complete a provider account sign-in",
-          "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone. When the sign-in has only a workspace or organization id that another account already has, the answer is `confirm-account`; the client asks the person and calls again with `confirm`. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -4050,7 +4050,7 @@
           "body_required": false,
           "tag": "mutation",
           "summary": "Complete a provider sign-in",
-          "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone. When the sign-in has only a workspace or organization id that another account already has, the answer is `confirm-account`; the client asks the person and calls again with `confirm`.",
+          "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone.",
           "section": "Providers",
           "statuses": {
             "200": {
@@ -10767,14 +10767,6 @@
         },
         "code": {
           "type": "string"
-        },
-        "confirm": {
-          "type": "string",
-          "enum": [
-            "same",
-            "new"
-          ],
-          "description": "The person's answer to `confirm-account`: `same` updates the named account, `new` saves the sign-in to the account of the flow."
         }
       }
     },
@@ -19075,18 +19067,10 @@
         {
           "type": "object",
           "title": "provider_auth_status",
-          "description": "The status of a sign-in step, with the poll message and the sign-in lines. `confirm-account` means the sign-in has only a workspace or organization id, and another account already has it: `account` and `label` name that account. The person answers with `confirm` on `auth/complete`; nothing is saved before.",
+          "description": "The status of a sign-in step, with the poll message and the sign-in lines.",
           "properties": {
             "status": {
               "type": "string"
-            },
-            "account": {
-              "type": "string",
-              "description": "The UUID of the account that has the same workspace or organization id. Only on `confirm-account`."
-            },
-            "label": {
-              "type": "string",
-              "description": "The label of that account. Only on `confirm-account`."
             },
             "message": {
               "type": [

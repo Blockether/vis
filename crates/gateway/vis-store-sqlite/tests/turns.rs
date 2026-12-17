@@ -474,7 +474,7 @@ fn host_council_source_names_the_committed_iteration() {
                 ..Default::default()
             },
             &[],
-            None,
+            false,
         )
         .unwrap()
         .entry
@@ -726,7 +726,7 @@ fn council_turn_names_the_author_session_title() {
                 ..Default::default()
             },
             &[],
-            None,
+            false,
         )
         .unwrap()
         .entry;

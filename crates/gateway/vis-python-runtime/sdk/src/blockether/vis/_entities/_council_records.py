@@ -53,6 +53,8 @@ class CouncilReply:
     session_id: str
     state: str
     reply_entry_id: int | None = None
+    delivered_turn_id: str | None = None
+    delivered_at: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -1022,14 +1022,6 @@ fn alibaba_hub<H: vis_llm_providers::ports::HttpPort + 'static>(
     )
 }
 
-/// The international console sign-in file of the primary account of `plan`.
-fn console_intl(home: &std::path::Path, plan: &str) -> std::path::PathBuf {
-    let accounts = vis_llm::native::accounts::file(home, plan, &vis_llm::native::accounts::legacy_id(plan));
-    let path = accounts.parent().unwrap().join("console/intl").join(accounts.file_name().unwrap());
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    path
-}
-
 #[tokio::test]
 async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     let fixture = alibaba_fixture();
@@ -1099,7 +1091,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
     )
     .await
     .unwrap();
-    assert!(console_intl(home.path(), id).exists());
+    assert!(home.path().join("alibaba-cloud-intl-auth.json").exists());
     let status = call(ProviderOp::Status, Value::Null).await.unwrap();
     assert_eq!(status["status"]["console"], "linked");
 
@@ -1138,7 +1130,7 @@ async fn alibaba_cloud_sign_in_reads_the_plan_quota_without_an_access_key() {
         .await
         .unwrap();
     assert_eq!(out["status"], "logged-out");
-    assert!(!console_intl(home.path(), id).exists());
+    assert!(!home.path().join("alibaba-cloud-intl-auth.json").exists());
     let revoke = http.seen.borrow().iter().any(|r| {
         r.url.ends_with("/v1/revoke") && String::from_utf8_lossy(&r.body).contains("token=rt-1")
     });
@@ -1158,7 +1150,7 @@ async fn a_revoked_alibaba_cloud_sign_in_asks_to_connect_again() {
         }
     }));
     let home = tempfile::tempdir().unwrap();
-    let file = console_intl(home.path(), "alibaba-token-plan");
+    let file = home.path().join("alibaba-cloud-intl-auth.json");
     // An access token that ended long ago: the read must refresh it first.
     fs::write(
         &file,

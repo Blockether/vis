@@ -138,18 +138,7 @@ fn dispatch<'a>(
                         .find_map(|k| body[k].as_str())
                         .map(str::to_owned)
                         .or_else(|| req.query_str("redirect_url"));
-                    let confirm = match &body["confirm"] {
-                        Value::Null => None,
-                        Value::String(answer) if matches!(answer.as_str(), "same" | "new") => {
-                            Some(answer.as_str())
-                        }
-                        _ => return Err(invalid("confirm must be same or new")),
-                    };
-                    let mut out = json!({"flow_id": flow, "input": input});
-                    if let Some(answer) = confirm {
-                        out["confirm"] = json!(answer);
-                    }
-                    out
+                    json!({"flow_id": flow, "input": input})
                 } else {
                     json!({"flow_id": flow})
                 }

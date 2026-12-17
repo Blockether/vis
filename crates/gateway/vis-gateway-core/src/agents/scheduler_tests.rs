@@ -191,11 +191,7 @@ impl Store for Scheduler {
         Box::pin(async move { Ok(self.entries.borrow().get(&key).cloned()) })
     }
 
-    fn council_insert(
-        &self,
-        p: council::Publication,
-        _: Vec<council::Member>,
-    ) -> StoreFuture<'_, council::Replay> {
+    fn council_insert(&self, p: council::Publication) -> StoreFuture<'_, council::Replay> {
         Box::pin(async move {
             let mut entries = self.entries.borrow_mut();
             let record = council::Replay {
@@ -211,7 +207,7 @@ impl Store for Scheduler {
         })
     }
 
-    fn council_skip_wake(&self, _: i64, _: String, _: bool) -> StoreFuture<'_, ()> {
+    fn council_unavailable(&self, _: i64, _: String) -> StoreFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 }

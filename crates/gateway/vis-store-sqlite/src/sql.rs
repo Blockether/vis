@@ -1,7 +1,7 @@
 //! SQL statements of the SQLite store.
 
 /// The generation of the vendored `schema.sql`.
-pub(crate) const GENERATION: i64 = 45;
+pub(crate) const GENERATION: i64 = 46;
 
 // Older stores keep these nullable columns. Dropping them would rewrite each row.
 pub(crate) const RETIRED_ITERATION_FIELDS: &[&str] = &[
@@ -139,12 +139,14 @@ pub const COUNCIL_INFER: &str = "SELECT e.id,e.author_sid,e.reply_to,p.reply_ent
 pub const COUNCIL_REPLY: &str =
     "SELECT reply_entry_id FROM council_ping WHERE entry_id=?1 AND recipient_sid=?2";
 pub const COUNCIL_PING_ADD: &str =
-    "INSERT INTO council_ping(entry_id,group_id,recipient_sid,activation_id) VALUES(?1,?2,?3,?4)";
+    "INSERT INTO council_ping(entry_id,group_id,recipient_sid) VALUES(?1,?2,?3)";
 pub const COUNCIL_REPLIED: &str = "UPDATE council_ping SET state='replied',reply_entry_id=?3 WHERE entry_id=?1 AND recipient_sid=?2 AND reply_entry_id IS NULL";
-pub const COUNCIL_PINGS: &str =
-    "SELECT entry_id,recipient_sid,state,reply_entry_id FROM council_ping";
-pub const COUNCIL_DELIVER_ONE: &str = "UPDATE council_ping SET state='delivered' WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'";
-pub const COUNCIL_SKIP_WAKE: &str = "UPDATE council_ping SET activation_id='council-wake',state=CASE WHEN ?3 THEN 'unavailable' ELSE state END WHERE entry_id=?1 AND recipient_sid=?2 AND activation_id='council-dispatch' AND state='pending'";
+pub const COUNCIL_PINGS: &str = "SELECT entry_id,recipient_sid,state,reply_entry_id,delivered_turn_id,delivered_at FROM council_ping";
+pub const COUNCIL_DELIVER_ONE: &str = "UPDATE council_ping SET state='delivered',delivered_turn_id=?3,delivered_at=?4 WHERE recipient_sid=?1 AND entry_id=?2 AND state='pending'";
+pub const COUNCIL_UNAVAILABLE: &str = "UPDATE council_ping SET state='unavailable' WHERE entry_id=?1 AND recipient_sid=?2 AND state='pending'";
+/// A ping waits for any turn of its recipient. State, not a cursor, stops a second delivery.
+pub const COUNCIL_PENDING: &str = "SELECT e.id,coalesce(e.thread_id,e.id),e.group_id,e.author_sid,e.created_at,e.source,e.source_ref,e.reply_required,e.reply_to,substr(e.content,1,1025),length(CAST(e.content AS BLOB)) FROM council_ping p JOIN council_entry e ON e.id=p.entry_id WHERE p.recipient_sid=?1 AND p.group_id=?2 AND p.state='pending' ORDER BY p.entry_id LIMIT ?3";
+pub const COUNCIL_INTERRUPT: &str = "UPDATE council_ping SET state='interrupted' WHERE recipient_sid=?1 AND ((state='delivered' AND delivered_turn_id=?2) OR (state='pending' AND entry_id=?3)) AND entry_id IN (SELECT id FROM council_entry WHERE reply_required=1)";
 
 pub const COUNCIL_SOURCE_TURN: &str = "SELECT t.id AS session_turn_soul_id,t.session_state_id,(SELECT s.id FROM session_turn_state s WHERE s.session_turn_soul_id=t.id ORDER BY s.version DESC LIMIT 1) AS session_turn_state_id FROM session_turn_soul t JOIN session_state ss ON ss.id=t.session_state_id WHERE ss.session_soul_id=?1 AND (t.id=?2 OR (?2 IS NULL AND t.session_state_id=?3 AND t.position=?4))";
 
