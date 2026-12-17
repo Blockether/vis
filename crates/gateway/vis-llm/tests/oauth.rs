@@ -20,6 +20,14 @@ use vis_llm::native::{
 use vis_llm_providers::ports::{HttpPort, HttpRequest, HttpResponse, LocalFuture, PortError};
 use vis_testkit::assert_schema;
 
+/// The primary account file of a provider kind; creates its directory.
+fn auth_path(home: &std::path::Path, kind: &str) -> std::path::PathBuf {
+    let path =
+        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::legacy_id(kind));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
 // This test port forwards only scripted, expected URLs to the loopback server.
 // A request to any other URL fails without opening a socket.
 struct Script {
@@ -565,7 +573,7 @@ async fn pkce_callback_validates_state_and_status_refreshes_the_saved_token() {
         assert!(script.sent.borrow().is_empty());
         assert!(redirect(port, redirect_uri, &format!("code=pasted%2Bcode&state={state}")).await.starts_with("HTTP/1.1 200"));
         assert_eq!(auth(&g, ANTHROPIC, "poll", input).await["status"], "ok");
-        let token_path = home.path().join("anthropic-auth.json");
+        let token_path = auth_path(home.path(), "anthropic-coding-plan");
         let status = send(&g, "GET", format!("/v1/providers/{ANTHROPIC}/status"), Value::Null, 200).await;
         assert_schema("gateway", "provider_status", &status);
         assert_eq!(status["status"]["is_authenticated"], true);
@@ -647,7 +655,7 @@ async fn codex_device_worker_retains_verdict_and_does_not_need_client_polling() 
         let input = json!({"flow_id":flow["flow_id"]});
         assert_eq!(auth(&g, CODEX, "poll", input.clone()).await["status"], "pending");
         server.await.unwrap();
-        let saved = home.path().join("openai-codex-auth.json");
+        let saved = auth_path(home.path(), "openai-codex");
         while !saved.exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
         assert_eq!(auth(&g, CODEX, "poll", input.clone()).await["status"], "ok");
         let credentials: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
@@ -684,7 +692,7 @@ async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
         assert_eq!(flow["user_code"], "FIXTURE");
         assert!(!flow.to_string().contains("private-device"));
         let input = json!({"flow_id":flow["flow_id"]});
-        let saved = home.path().join("github-copilot-auth.json");
+        let saved = auth_path(home.path(), "github-copilot");
         while !saved.exists() { tokio::time::sleep(Duration::from_millis(20)).await; }
         assert_eq!(auth(&g, COPILOT, "poll", input).await["status"], "ok");
         for _ in 0..2 {
@@ -713,7 +721,7 @@ async fn copilot_device_login_exchanges_the_saved_github_token_for_a_lease() {
 async fn copilot_enterprise_uses_only_the_configured_realm_and_its_credential() {
     LocalSet::new().run_until(timeout(Duration::from_secs(12), async {
         let home = tempfile::tempdir().unwrap();
-        let public_file = home.path().join("github-copilot-auth.json");
+        let public_file = auth_path(home.path(), "github-copilot");
         let public = br#"{"oauth_token":"fixture-public","account_type":"individual","created_at":0}"#;
         std::fs::write(&public_file, public).unwrap();
         let (script, server) = scripted(vec![
@@ -773,7 +781,7 @@ async fn antigravity_manual_callback_saves_user_info_without_exposing_the_client
             assert!(form.contains("client_secret=fixture-secret"));
             assert_eq!(requests[1].headers["authorization"], "Bearer fixture-access");
         }
-        let saved = home.path().join("antigravity-auth.json");
+        let saved = auth_path(home.path(), "antigravity");
         let credentials: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
         assert_eq!(credentials["email"], "fixture@example.invalid");
         assert_eq!(credentials["refresh_token"], "fixture-refresh");
@@ -813,7 +821,7 @@ async fn expiry_during_stream_does_not_replay_and_new_login_replaces_rejected_ac
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(8), async {
             let home = tempfile::tempdir().unwrap();
-            let token = home.path().join("anthropic-auth.json");
+            let token = auth_path(home.path(), "anthropic-coding-plan");
             let seed = |expiry: i64| {
                 std::fs::write(
                     &token,
@@ -996,7 +1004,7 @@ async fn anthropic_limits_refresh_once_on_rejection() {
     LocalSet::new().run_until(async {
         for (first, second) in [(401, 200), (403, 403)] {
             let home = tempfile::tempdir().unwrap();
-            std::fs::write(home.path().join("anthropic-auth.json"), json!({
+            std::fs::write(auth_path(home.path(), "anthropic-coding-plan"), json!({
                 "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
                 "expires_at_ms":4_000_000_000_000_i64
             }).to_string()).unwrap();
@@ -1028,7 +1036,7 @@ async fn subscription_limits_refresh_after_rejection() {
     const USAGE: &str = "https://chatgpt.com/backend-api/wham/usage";
     LocalSet::new().run_until(async {
         let project = || (PROJECT, 200, json!({"cloudaicompanionProject":"fixture-project"}));
-        for (provider, file, replies) in [
+        for (provider, _file, replies) in [
             (CODEX, OAuth::Codex.file(), vec![
                 (USAGE, 403, json!({})),
                 (CODEX_TOKEN, 200, json!({"access_token":JWT,"refresh_token":"next","expires_in":3600})),
@@ -1041,7 +1049,7 @@ async fn subscription_limits_refresh_after_rejection() {
             ]),
         ] {
             let home = tempfile::tempdir().unwrap();
-            std::fs::write(home.path().join(file), json!({
+            std::fs::write(auth_path(home.path(), provider), json!({
                 "access_token":"old","refresh_token":"fixture-refresh","account_id":"sample",
                 "expires_at_ms":4_000_000_000_000_i64
             }).to_string()).unwrap();
@@ -1060,7 +1068,7 @@ async fn rejected_refresh_during_limits_requests_reconnect() {
         .run_until(async {
             let home = tempfile::tempdir().unwrap();
             std::fs::write(
-                home.path().join("anthropic-auth.json"),
+                auth_path(home.path(), "anthropic-coding-plan"),
                 json!({
                     "access_token":"sk-ant-oat-a","refresh_token":"fixture-refresh-a",
                     "expires_at_ms":4_000_000_000_000_i64

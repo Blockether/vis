@@ -89,7 +89,12 @@ pub fn saved(home: &Path, provider: &str) -> Vec<String> {
     if !valid_provider(provider) {
         return Vec::new();
     }
-    let mut ids: Vec<String> = fs::read_dir(dir(home, provider))
+    saved_in(&dir(home, provider))
+}
+
+/// Account ids with a saved file in `dir`, sorted.
+pub fn saved_in(dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()

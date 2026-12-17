@@ -584,7 +584,9 @@ impl Routes {
         let mut config = self.current();
         self.hooks.change(ConfigChange::Remove(id.into())).await?;
         self.cancel_owner(id);
-        let _ = self.credentials.logout(id).await;
+        for account in self.credentials.ordered_accounts(id) {
+            let _ = self.credentials.logout(id, Some(&account.id)).await;
+        }
         config.providers.retain(|p| p.id != id);
         if !config.suppressed.iter().any(|p| p == id) {
             config.suppressed.push(id.into());

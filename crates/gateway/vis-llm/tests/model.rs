@@ -31,6 +31,14 @@ use vis_llm_providers::{
 };
 use vis_testkit::assert_schema;
 
+/// The primary account file of a provider kind; creates its directory.
+fn auth_path(home: &std::path::Path, kind: &str) -> std::path::PathBuf {
+    let path =
+        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::legacy_id(kind));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
 struct Script {
     child: Child,
     home: PathBuf,
@@ -556,7 +564,7 @@ async fn rejected_refresh_emits_recorded_iteration_error() {
     }
     let home = tempfile::tempdir().unwrap();
     fs::write(
-        home.path().join("anthropic-auth.json"),
+        auth_path(home.path(), "anthropic-coding-plan"),
         br#"{"reauth_required":true}"#,
     )
     .unwrap();

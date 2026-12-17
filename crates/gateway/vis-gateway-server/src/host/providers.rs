@@ -58,6 +58,13 @@ pub(super) async fn start(
         ))]
         runtime,
     });
+    let home = PathBuf::from(&hooks.config.paths.home);
+    // Old files stay in place on failure; the next start tries again.
+    let _ = vis_llm::native::migrate_auth(
+        &home,
+        nonblank_env("VIS_COPILOT_ENTERPRISE_DOMAIN").as_deref(),
+    )
+    .await;
     let config = hooks.read().await.map_err(io::Error::other)?;
     let providers = hooks
         .provider_config(&config)

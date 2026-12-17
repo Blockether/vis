@@ -468,8 +468,9 @@ impl Routes {
         let token = self.token(a, request).await?;
         self.flow(flow)?;
         self.credentials
-            .save_oauth(a, &token)
+            .save_oauth(a, None, &token)
             .await
+            .map(|_| ())
             .map_err(|_| failed())
     }
     fn settle(&self, id: &str, owner: &str) {
@@ -531,7 +532,7 @@ impl Routes {
                 DevicePoll::Authorized(token) => {
                     self.flow(id)?;
                     self.credentials
-                        .save_copilot(&token)
+                        .save_copilot(None, &token)
                         .await
                         .map_err(|_| failed())?;
                     self.settle(id, &owner);
@@ -548,7 +549,7 @@ impl Routes {
                         .await?;
                     self.flow(id)?;
                     self.credentials
-                        .save_oauth(a, &token)
+                        .save_oauth(a, None, &token)
                         .await
                         .map_err(|_| failed())?;
                     self.settle(id, &owner);
@@ -568,7 +569,7 @@ impl Routes {
         }
         let cleared = if adapter(id).is_some() {
             self.credentials
-                .logout(id)
+                .logout(id, None)
                 .await
                 .map_err(|_| upstream("logout-failed", "Could not remove the provider sign-in."))?;
             true

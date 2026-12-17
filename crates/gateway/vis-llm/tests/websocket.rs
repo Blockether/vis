@@ -23,6 +23,14 @@ use vis_llm_providers::{
     presets::{ApiStyle, preset},
 };
 
+/// The primary account file of a provider kind; creates its directory.
+fn auth_path(home: &std::path::Path, kind: &str) -> std::path::PathBuf {
+    let path =
+        vis_llm::native::accounts::file(home, kind, &vis_llm::native::accounts::legacy_id(kind));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
 async fn event(lease: &mut SocketLease) -> Option<Result<Vec<u8>, PortError>> {
     timeout(
         Duration::from_secs(3),
@@ -469,7 +477,7 @@ async fn live_host_answers_over_the_websocket() {
     let home = tempfile::tempdir().unwrap();
     std::fs::copy(
         std::env::var("VIS_LIVE_CODEX_AUTH").unwrap(),
-        home.path().join("openai-codex-auth.json"),
+        auth_path(home.path(), "openai-codex"),
     )
     .unwrap();
     let host = native_providers_with_http(

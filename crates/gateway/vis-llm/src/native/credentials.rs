@@ -321,6 +321,10 @@ pub fn macos_copilot_keychain(path: PathBuf) -> Option<CopilotKeychain> {
     }))
 }
 
+type Gate = Rc<tokio::sync::Mutex<()>>;
+/// A provider kind and, for a shared key book, its plan.
+type Target = (&'static str, Option<&'static str>);
+
 pub(crate) struct NativeCredentials {
     home: PathBuf,
     clients: BTreeMap<String, OAuthClient>,
@@ -328,13 +332,143 @@ pub(crate) struct NativeCredentials {
     http: Rc<dyn HttpPort>,
     time: Rc<NativeTime>,
     command_cache: RefCell<BTreeMap<String, CommandResult>>,
-    serial: tokio::sync::Mutex<()>,
+    /// One gate per purpose and account (or provider, for key commands).
+    /// A refresh of one account never waits for another.
+    gates: RefCell<BTreeMap<(&'static str, String), Gate>>,
     pub(crate) copilot_domain: Option<String>,
-    copilot_file: String,
     copilot_keychain: Option<CopilotKeychain>,
     keychain_cache: RefCell<Option<(u64, Option<String>)>>,
-    copilot: RefCell<Option<(String, CopilotLease)>>,
-    project: RefCell<Option<(String, String)>>,
+    /// Copilot leases by account UUID, with the OAuth hash that minted each.
+    copilot: RefCell<BTreeMap<String, (String, CopilotLease)>>,
+    /// Cloud Code projects by account UUID, with the token that found each.
+    project: RefCell<BTreeMap<String, (String, String)>>,
+}
+
+/// The Copilot auth file from before accounts. Enterprise domains had their own.
+fn copilot_legacy_file(domain: Option<&str>) -> String {
+    domain.map_or_else(
+        || OAuth::Copilot.file().into(),
+        |domain| {
+            let hash = auth::copilot_cache_account(domain);
+            let tag = hash.split_once(':').map_or(hash.as_str(), |(_, tag)| tag);
+            format!("github-copilot-auth-{tag}.json")
+        },
+    )
+}
+
+/// The directory of a kind's account files. An enterprise Copilot realm keeps
+/// its own subdirectory, so it never uses a public GitHub sign-in.
+fn auth_dir(home: &Path, provider: &str, copilot_domain: Option<&str>) -> PathBuf {
+    let dir = accounts::dir(home, provider);
+    match copilot_domain {
+        Some(domain) if provider == "github-copilot" => {
+            let hash = auth::copilot_cache_account(domain);
+            let tag = hash.split_once(':').map_or(hash.as_str(), |(_, tag)| tag);
+            dir.join(tag)
+        }
+        _ => dir,
+    }
+}
+
+/// The provider kind that an OAuth adapter signs in to.
+fn oauth_kind(a: OAuth) -> &'static str {
+    match a {
+        OAuth::Anthropic => "anthropic-coding-plan",
+        OAuth::Codex => "openai-codex",
+        OAuth::Copilot => "github-copilot",
+        OAuth::Antigravity => "antigravity",
+    }
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// The id that the provider reports for the account in `bytes`.
+fn provider_account(provider: &str, bytes: &[u8]) -> Option<String> {
+    let a = adapter(provider)?;
+    if a == OAuth::Copilot {
+        return CopilotOAuth::read_file(bytes)
+            .ok()
+            .map(|t| auth::copilot_cache_account(&t.oauth_token));
+    }
+    OAuthToken::read_file(a, bytes).ok()?.account
+}
+
+/// Whether `provider_account` names one person. Only then may a sign-in
+/// update another entry. A workspace or organization id never merges.
+fn per_person(provider: &str) -> bool {
+    matches!(provider, "antigravity" | "github-copilot")
+}
+
+/// Old auth files and the accounts they move to: `(file, [(kind, plan)])`.
+fn legacy_files(copilot_file: String) -> Vec<(String, Vec<Target>)> {
+    let mut table: Vec<(String, Vec<_>)> = [OAuth::Codex, OAuth::Anthropic, OAuth::Antigravity]
+        .into_iter()
+        .map(|a| (a.file().to_owned(), vec![(oauth_kind(a), None)]))
+        .collect();
+    table.push((copilot_file, vec![("github-copilot", None)]));
+    for kind in [
+        "zai",
+        "zai-coding-plan",
+        "alibaba-coding-plan",
+        "alibaba-token-plan",
+        "openrouter",
+        "opencode-go",
+    ] {
+        let Some(book) = auth::key_book(kind) else {
+            continue;
+        };
+        match table.iter_mut().find(|(file, _)| file == book.file) {
+            Some((_, targets)) => targets.push((kind, book.plan)),
+            None => table.push((book.file.to_owned(), vec![(kind, book.plan)])),
+        }
+    }
+    table
+}
+
+/// Move auth files from before accounts to `auth/<kind>/<uuid>.json`.
+///
+/// Each step holds the old file's lock, writes the new file, reads it back,
+/// then deletes the old one. A refresh by another process waits for the lock.
+/// A new file that exists already wins. Returns how many old files moved.
+pub async fn migrate_auth(home: &Path, copilot_domain: Option<&str>) -> Result<usize> {
+    let domain = copilot_domain.map(|d| d.trim().to_ascii_lowercase());
+    let mut moved = 0;
+    for (file, targets) in legacy_files(copilot_legacy_file(domain.as_deref())) {
+        let old = home.join(&file);
+        let _old = lock(lock_path(&old)).await?;
+        let Some(bytes) = read(&old).map_err(unavailable)? else {
+            continue;
+        };
+        for (kind, plan) in targets {
+            let new = auth_dir(home, kind, domain.as_deref())
+                .join(format!("{}.json", accounts::legacy_id(kind)));
+            let _new = lock(lock_path(&new)).await?;
+            if new.is_file() {
+                continue;
+            }
+            let part = match plan {
+                None => bytes.clone(),
+                Some(plan) => {
+                    let value: Value = serde_json::from_slice(&bytes).map_err(unavailable)?;
+                    match value.get(plan).filter(|v| v.is_object()) {
+                        Some(slice) => serde_json::to_vec_pretty(slice).map_err(unavailable)?,
+                        None => continue,
+                    }
+                }
+            };
+            write_at(&new, &part).map_err(unavailable)?;
+            if read(&new).map_err(unavailable)?.as_deref() != Some(&part[..]) {
+                return Err(CredentialError::Unavailable);
+            }
+        }
+        remove(&old).map_err(unavailable)?;
+        moved += 1;
+    }
+    Ok(moved)
 }
 
 impl NativeCredentials {
@@ -351,26 +485,17 @@ impl NativeCredentials {
         time: Rc<NativeTime>,
     ) -> Self {
         let copilot_domain = copilot_domain.map(|domain| domain.trim().to_ascii_lowercase());
-        let copilot_file = copilot_domain.as_ref().map_or_else(
-            || OAuth::Copilot.file().into(),
-            |domain| {
-                let hash = auth::copilot_cache_account(domain);
-                let tag = hash.split_once(':').map_or(hash.as_str(), |(_, tag)| tag);
-                format!("github-copilot-auth-{tag}.json")
-            },
-        );
         Self {
             home,
             clients,
             copilot_domain,
-            copilot_file,
             copilot_keychain,
             keychain_cache: RefCell::default(),
             config: RefCell::default(),
             http,
             time,
             command_cache: RefCell::default(),
-            serial: tokio::sync::Mutex::new(()),
+            gates: RefCell::default(),
             copilot: RefCell::default(),
             project: RefCell::default(),
         }
@@ -394,13 +519,8 @@ impl NativeCredentials {
             {
                 continue;
             }
-            let saved = adapter(p.id).is_some_and(|a| self.home.join(self.auth_file(a)).is_file())
-                || auth::key_book(p.id).is_some_and(|book| {
-                    self.read_at(book.file)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|bytes| book.read(&bytes).is_some())
-                });
+            let saved = (adapter(p.id).is_some() || auth::key_book(p.id).is_some())
+                && !self.saved_ids(p.id).is_empty();
             let external = if p.id == "github-copilot" {
                 self.copilot_domain.is_none()
                     && (self.copilot_keychain.is_some() || env_key(p.id).is_some())
@@ -431,48 +551,109 @@ impl NativeCredentials {
                 ..ConfiguredProvider::default()
             })
     }
+    fn saved_ids(&self, provider: &str) -> Vec<String> {
+        if accounts::valid_provider(provider) {
+            accounts::saved_in(&self.dir(provider))
+        } else {
+            Vec::new()
+        }
+    }
+    pub(crate) fn gate(&self, purpose: &'static str, key: &str) -> Rc<tokio::sync::Mutex<()>> {
+        self.gates
+            .borrow_mut()
+            .entry((purpose, key.to_owned()))
+            .or_default()
+            .clone()
+    }
+    fn dir(&self, provider: &str) -> PathBuf {
+        auth_dir(&self.home, provider, self.copilot_domain.as_deref())
+    }
+    fn path(&self, provider: &str, account: &str) -> PathBuf {
+        self.dir(provider).join(format!("{account}.json"))
+    }
+    /// Where a sign-in to `account` (`None`: the primary) is saved. Another
+    /// entry with the same per-person id gets the update instead.
+    fn target(
+        &self,
+        provider: &str,
+        account: Option<&str>,
+        person: Option<&str>,
+    ) -> Result<String> {
+        let accounts = self.ordered_accounts(provider);
+        if per_person(provider)
+            && let Some(person) = person
+            && let Some(same) = accounts
+                .iter()
+                .find(|a| a.provider_account.as_deref() == Some(person))
+        {
+            return Ok(same.id.clone());
+        }
+        match account {
+            None => accounts.into_iter().next().map(|a| a.id),
+            Some(id) if accounts::valid_id(id) => Some(id.to_owned()),
+            Some(_) => None,
+        }
+        .ok_or(CredentialError::Missing)
+    }
+    /// Save an OAuth sign-in. Returns the account UUID that holds it.
+    pub(crate) async fn save_oauth(
+        &self,
+        a: OAuth,
+        account: Option<&str>,
+        token: &OAuthToken,
+    ) -> Result<String> {
+        let kind = oauth_kind(a);
+        let id = self.target(kind, account, token.account.as_deref())?;
+        let path = self.path(kind, &id);
+        let _lock = lock(lock_path(&path)).await?;
+        write(
+            &path,
+            &token
+                .file_bytes(a, self.time.wall_ms())
+                .map_err(unavailable)?,
+        )
+        .map_err(unavailable)?;
+        self.project.borrow_mut().remove(&id);
+        Ok(id)
+    }
+    /// Save a Copilot sign-in. Returns the account UUID that holds it.
+    pub(crate) async fn save_copilot(
+        &self,
+        account: Option<&str>,
+        token: &CopilotOAuth,
+    ) -> Result<String> {
+        let person = auth::copilot_cache_account(&token.oauth_token);
+        let id = self.target("github-copilot", account, Some(&person))?;
+        let path = self.path("github-copilot", &id);
+        let _lock = lock(lock_path(&path)).await?;
+        self.copilot.borrow_mut().remove(&id);
+        write(&path, &token.file_bytes()).map_err(unavailable)?;
+        Ok(id)
+    }
+    /// Remove the sign-in of one account (`None`: the primary).
+    pub(crate) async fn logout(&self, provider: &str, account: Option<&str>) -> Result<bool> {
+        if adapter(provider).is_none() {
+            return Ok(false);
+        }
+        let id = self.account_id(provider, account)?;
+        let path = self.path(provider, &id);
+        let _lock = lock(lock_path(&path)).await?;
+        self.copilot.borrow_mut().remove(&id);
+        self.project.borrow_mut().remove(&id);
+        if self
+            .ordered_accounts(provider)
+            .first()
+            .is_some_and(|a| a.id == id)
+        {
+            self.keychain_cache.take();
+        }
+        remove(&path).map_err(unavailable)
+    }
     fn read_at(&self, file: &str) -> Result<Option<Vec<u8>>> {
         read(&self.home.join(file)).map_err(unavailable)
     }
     async fn lock_at(&self, file: &str) -> Result<Lock> {
         lock(self.home.join(format!("{file}.lock"))).await
-    }
-    pub(crate) async fn save_oauth(&self, a: OAuth, token: &OAuthToken) -> Result<()> {
-        let _lock = self.lock_at(a.file()).await?;
-        write(
-            &self.home.join(a.file()),
-            &token
-                .file_bytes(a, self.time.wall_ms())
-                .map_err(unavailable)?,
-        )
-        .map_err(unavailable)
-    }
-    fn auth_file(&self, a: OAuth) -> &str {
-        if a == OAuth::Copilot {
-            &self.copilot_file
-        } else {
-            a.file()
-        }
-    }
-    pub(crate) async fn save_copilot(&self, token: &CopilotOAuth) -> Result<()> {
-        let _lock = self.lock_at(&self.copilot_file).await?;
-        self.copilot.take();
-        write(&self.home.join(&self.copilot_file), &token.file_bytes()).map_err(unavailable)
-    }
-    pub(crate) async fn logout(&self, id: &str) -> Result<bool> {
-        if let Some(a) = adapter(id) {
-            let file = self.auth_file(a);
-            let _lock = self.lock_at(file).await?;
-            if a == OAuth::Copilot {
-                self.copilot.take();
-                self.keychain_cache.take();
-            }
-            if a == OAuth::Antigravity {
-                self.project.take();
-            }
-            return remove(&self.home.join(file)).map_err(unavailable);
-        }
-        Ok(false)
     }
     async fn command_key(
         &self,
@@ -480,7 +661,8 @@ impl NativeCredentials {
         argv: &[String],
         rejected: Option<&str>,
     ) -> Result<String> {
-        let _gate = self.serial.lock().await;
+        let gate = self.gate("command", id);
+        let _gate = gate.lock().await;
         let now = self.time.monotonic_ms();
         if let Some(cached) = self.command_cache.borrow().get(id)
             && cached.argv == argv
@@ -504,24 +686,32 @@ impl NativeCredentials {
         );
         token.ok_or(CredentialError::Missing)
     }
-    fn read_oauth(&self, a: OAuth) -> Result<OAuthToken> {
-        let bytes = self.read_at(a.file())?.ok_or(CredentialError::Missing)?;
+    fn read_oauth(&self, a: OAuth, path: &Path) -> Result<OAuthToken> {
+        let bytes = read(path)
+            .map_err(unavailable)?
+            .ok_or(CredentialError::Missing)?;
         OAuthToken::read_file(a, &bytes).map_err(|error| match error {
             AuthError::Reauthentication => CredentialError::ReauthenticationRequired,
             AuthError::MissingField => CredentialError::Missing,
             _ => CredentialError::Unavailable,
         })
     }
-    async fn oauth(&self, id: &str, a: OAuth, rejected: Option<&str>) -> Result<OAuthToken> {
+    async fn oauth(
+        &self,
+        id: &str,
+        a: OAuth,
+        path: &Path,
+        rejected: Option<&str>,
+    ) -> Result<OAuthToken> {
         let usable = |token: &OAuthToken| {
             token.usable_at(self.time.wall_ms()) && rejected != Some(&token.access_token)
         };
-        let previous = self.read_oauth(a)?;
+        let previous = self.read_oauth(a, path)?;
         if usable(&previous) {
             return Ok(previous);
         }
-        let _lock = self.lock_at(a.file()).await?;
-        let previous = self.read_oauth(a)?;
+        let _lock = lock(lock_path(path)).await?;
+        let previous = self.read_oauth(a, path)?;
         if usable(&previous) {
             return Ok(previous);
         }
@@ -532,16 +722,15 @@ impl NativeCredentials {
             .await
             .map_err(unavailable)?;
         if matches!(status, 400 | 401) && value["error"] == "invalid_grant" {
-            let current = self.read_oauth(a)?;
+            let current = self.read_oauth(a, path)?;
             if current.refresh_token == previous.refresh_token {
-                let bytes = self.read_at(a.file())?.ok_or(CredentialError::Missing)?;
+                let bytes = read(path)
+                    .map_err(unavailable)?
+                    .ok_or(CredentialError::Missing)?;
                 let mut raw = serde_json::from_slice::<Value>(&bytes).map_err(unavailable)?;
                 raw["reauth_required"] = Value::Bool(true);
-                write(
-                    &self.home.join(a.file()),
-                    &serde_json::to_vec_pretty(&raw).map_err(unavailable)?,
-                )
-                .map_err(unavailable)?;
+                write(path, &serde_json::to_vec_pretty(&raw).map_err(unavailable)?)
+                    .map_err(unavailable)?;
                 return Err(CredentialError::ReauthenticationRequired);
             }
             return Ok(current);
@@ -556,7 +745,7 @@ impl NativeCredentials {
         )
         .map_err(unavailable)?;
         write(
-            &self.home.join(a.file()),
+            path,
             &fresh
                 .file_bytes(a, self.time.wall_ms())
                 .map_err(unavailable)?,
@@ -580,15 +769,17 @@ impl NativeCredentials {
             .replace(Some((now.saturating_add(60_000), token.clone())));
         token
     }
-    async fn copilot(&self, rejected: Option<&str>) -> Result<Resolved> {
-        let _serial = self.serial.lock().await;
-        let saved = self
-            .read_at(&self.copilot_file)?
+    async fn copilot(&self, id: &str, primary: bool, rejected: Option<&str>) -> Result<Resolved> {
+        let gate = self.gate("copilot", id);
+        let _gate = gate.lock().await;
+        let saved = read(&self.path("github-copilot", id))
+            .map_err(unavailable)?
             .and_then(|b| CopilotOAuth::read_file(&b).ok());
         let account = saved.as_ref().map(|t| t.account_type).unwrap_or_default();
         let domain = self.copilot_domain.as_deref();
         let oauth = match (saved, domain) {
             (Some(saved), _) => Some(saved.oauth_token),
+            (None, None) if !primary => None,
             (None, None) => match env_key("github-copilot") {
                 Some(key) => Some(key),
                 None => self.keychain_token().await,
@@ -600,7 +791,7 @@ impl NativeCredentials {
         let cached = self
             .copilot
             .borrow()
-            .as_ref()
+            .get(id)
             .filter(|(k, lease)| {
                 &key == k
                     && self.time.wall_ms() < lease.refresh_at_ms
@@ -627,7 +818,9 @@ impl NativeCredentials {
                     )
                 })
                 .map_err(unavailable)?;
-            self.copilot.replace(Some((key.clone(), lease.clone())));
+            self.copilot
+                .borrow_mut()
+                .insert(id.into(), (key.clone(), lease.clone()));
             lease
         };
         Ok(Resolved {
@@ -678,6 +871,7 @@ impl NativeCredentials {
     async fn cloud_project(
         &self,
         entry: &ConfiguredProvider,
+        account: &str,
         resolved: &Resolved,
     ) -> Result<String> {
         if let Some(project) = entry
@@ -692,11 +886,12 @@ impl NativeCredentials {
             .credential
             .as_deref()
             .ok_or(CredentialError::Missing)?;
-        let _serial = self.serial.lock().await;
+        let gate = self.gate("project", account);
+        let _gate = gate.lock().await;
         if let Some((_, project)) = self
             .project
             .borrow()
-            .as_ref()
+            .get(account)
             .filter(|(key, _)| key == token)
         {
             return Ok(project.clone());
@@ -741,17 +936,32 @@ impl NativeCredentials {
                 project.ok_or(CredentialError::Unavailable)?
             }
         };
-        self.project.replace(Some((token.into(), project.clone())));
+        self.project
+            .borrow_mut()
+            .insert(account.into(), (token.into(), project.clone()));
         Ok(project)
     }
 
-    async fn resolve_entry(&self, id: &str, rejected: Option<&str>) -> Result<Resolved> {
+    /// Settings, key commands and the environment belong to the primary
+    /// account. Other accounts have only their own file.
+    async fn resolve_entry(
+        &self,
+        id: &str,
+        account: &str,
+        primary: bool,
+        rejected: Option<&str>,
+    ) -> Result<Resolved> {
         let entry = self.entry(id);
         let def = entry.definition();
         if def.preset_or_custom().auth == AuthKind::Local {
             return Ok(Resolved::default());
         }
-        let mut resolved = if let Some(argv) = entry.api_key_command.as_deref() {
+        let mut resolved = if !primary {
+            if !trust_builtin(&entry) {
+                return Err(CredentialError::Missing);
+            }
+            self.saved(id, account, false, rejected).await?
+        } else if let Some(argv) = entry.api_key_command.as_deref() {
             Resolved {
                 credential: Some(self.command_key(id, argv, rejected).await?),
                 ..Resolved::default()
@@ -769,27 +979,39 @@ impl NativeCredentials {
             return Ok(Resolved::default());
         } else if !trust_builtin(&entry) {
             return Err(CredentialError::Missing);
-        } else if let Some(a) = adapter(id) {
+        } else {
+            self.saved(id, account, true, rejected).await?
+        };
+        if def.style.unwrap_or(def.preset_or_custom().style) == ApiStyle::CloudCode {
+            resolved.cloud_project = Some(self.cloud_project(&entry, account, &resolved).await?);
+        }
+        Ok(resolved)
+    }
+    /// A built-in provider's sign-in or key from the account file.
+    async fn saved(
+        &self,
+        id: &str,
+        account: &str,
+        primary: bool,
+        rejected: Option<&str>,
+    ) -> Result<Resolved> {
+        if let Some(a) = adapter(id) {
             if a == OAuth::Copilot {
-                return self.copilot(rejected).await;
+                return self.copilot(account, primary, rejected).await;
             }
-            let t = self.oauth(id, a, rejected).await?;
-            Resolved {
+            let t = self.oauth(id, a, &self.path(id, account), rejected).await?;
+            return Ok(Resolved {
                 credential: Some(t.access_token),
                 account: t.account,
                 ..Resolved::default()
-            }
-        } else {
-            let credential = static_key(env_key(id), || self.saved_key(id))?;
-            Resolved {
-                credential: Some(credential),
-                ..Resolved::default()
-            }
-        };
-        if def.style.unwrap_or(def.preset_or_custom().style) == ApiStyle::CloudCode {
-            resolved.cloud_project = Some(self.cloud_project(&entry, &resolved).await?);
+            });
         }
-        Ok(resolved)
+        let env = primary.then(|| env_key(id)).flatten();
+        let credential = static_key(env, || self.saved_key(id, account))?;
+        Ok(Resolved {
+            credential: Some(credential),
+            ..Resolved::default()
+        })
     }
 }
 impl NativeCredentials {
@@ -802,7 +1024,14 @@ impl NativeCredentials {
             .get(provider)
             .cloned()
             .unwrap_or_default();
-        accounts::ordered(provider, &rows, &accounts::saved(&self.home, provider))
+        let mut list = accounts::ordered(provider, &rows, &self.saved_ids(provider));
+        for account in &mut list {
+            account.provider_account = read(&self.path(provider, &account.id))
+                .ok()
+                .flatten()
+                .and_then(|bytes| provider_account(provider, &bytes));
+        }
+        list
     }
     /// The account UUID that `account` names; `None` names the primary.
     pub(crate) fn account_id(&self, provider: &str, account: Option<&str>) -> Result<String> {
@@ -821,22 +1050,22 @@ impl NativeCredentials {
         rejected: Option<&str>,
     ) -> Result<Resolved> {
         let id = self.account_id(provider, account)?;
-        if self
+        let primary = self
             .ordered_accounts(provider)
             .first()
-            .is_some_and(|a| a.id == id)
-        {
-            return self.resolve_entry(provider, rejected).await;
-        }
-        // Fallback accounts get their own files in step 2.
-        Err(CredentialError::Missing)
+            .is_some_and(|a| a.id == id);
+        self.resolve_entry(provider, &id, primary, rejected).await
     }
     /// The key in the auth file of `id`, if the provider keeps one there.
-    fn saved_key(&self, id: &str) -> Result<Option<String>> {
+    fn saved_key(&self, id: &str, account: &str) -> Result<Option<String>> {
         let Some(book) = auth::key_book(id) else {
             return Ok(None);
         };
-        Ok(self.read_at(book.file)?.and_then(|bytes| book.read(&bytes)))
+        // Each account file holds one plan, so read it without the plan slice.
+        let book = auth::KeyBook { plan: None, ..book };
+        Ok(read(&self.path(id, account))
+            .map_err(unavailable)?
+            .and_then(|bytes| book.read(&bytes)))
     }
 }
 impl Credentials for NativeCredentials {
@@ -845,7 +1074,7 @@ impl Credentials for NativeCredentials {
         id: &'a str,
         rejected: Option<&'a str>,
     ) -> LocalFuture<'a, Result<Resolved>> {
-        Box::pin(self.resolve_entry(id, rejected))
+        Box::pin(self.resolve_account_of(id, None, rejected))
     }
     fn accounts(&self, provider: &str) -> Vec<Account> {
         self.ordered_accounts(provider)
@@ -860,5 +1089,7 @@ impl Credentials for NativeCredentials {
     }
 }
 
+#[cfg(all(test, unix))]
+mod accounts_tests;
 #[cfg(all(test, unix))]
 mod tests;
