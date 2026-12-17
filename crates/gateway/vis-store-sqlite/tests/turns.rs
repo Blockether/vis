@@ -726,3 +726,52 @@ fn council_turn_names_the_author_session_title() {
     );
     assert!(history[0].council.is_none());
 }
+
+/// A turn route sticks only after the last model choice. A fork keeps the choice and the route.
+#[test]
+fn session_route_follows_the_last_model_choice_and_survives_a_fork() {
+    let db = SqliteStore::memory().unwrap();
+    let sid = session(&db);
+    let tick = || std::thread::sleep(std::time::Duration::from_millis(3));
+    let ran = |id: &str, model: &str| {
+        let cost = TurnCost {
+            provider: Some("test".into()),
+            model: Some(model.into()),
+            ..Default::default()
+        };
+        let finish = FinishTurn {
+            status: Some(TurnStatus::Done),
+            cost: Some(cost),
+            ..Default::default()
+        };
+        assert!(db.turn_finish(id, &finish).unwrap());
+    };
+    let route = |model: &str| {
+        Some(TurnRoute {
+            provider: "test".into(),
+            account: None,
+            model: model.into(),
+        })
+    };
+    let first = turn(&db, &sid, "one");
+    ran(&first, "first");
+    assert_eq!(db.session_route(&sid).unwrap(), route("first"));
+    tick();
+    db.session_set_model_pref(&sid, None, None).unwrap();
+    assert_eq!(db.session_route(&sid).unwrap(), None);
+    tick();
+    let second = turn(&db, &sid, "two");
+    ran(&second, "second");
+    assert_eq!(db.session_route(&sid).unwrap(), route("second"));
+    let fork = |through: &str| {
+        db.session_fork_with_state(&sid, through, "/fork", &mut |_, _| Ok(()))
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(db.session_route(&fork(&second)).unwrap(), route("second"));
+    tick();
+    db.session_set_model_pref(&sid, Some("test"), Some("first"))
+        .unwrap();
+    assert_eq!(db.session_route(&sid).unwrap(), None);
+    assert_eq!(db.session_route(&fork(&second)).unwrap(), None);
+}
