@@ -433,7 +433,8 @@ pub(crate) fn declared_roots(
 /// The built-in cache roots that `policy` grants, for the session access view.
 pub(crate) fn builtin_roots(policy: &Policy, home: &Path) -> Vec<Value> {
     let env = |name: &str| env::var_os(name);
-    std::iter::once(tool_caches::user_cache(home, &env))
+    tool_caches::user_caches(home, &env)
+        .into_iter()
         .chain(tool_caches::candidates(home, tool_caches::Os::HOST, &env))
         .filter_map(|cache| {
             let path = real_or_missing(&cache.path).ok()?;
@@ -465,7 +466,7 @@ fn grant_tool_caches(
     }
 }
 
-/// Grant the user cache folder, made when missing, even with `tool_caches` off.
+/// Grant the user cache folders, made when missing, even with `tool_caches` off.
 /// Tools that follow XDG write there. A deny rule or a declared root still wins.
 fn grant_user_cache(
     policy: &mut Policy,
@@ -476,13 +477,14 @@ fn grant_user_cache(
     let Ok(home) = real_or_missing(home) else {
         return;
     };
-    let cache = tool_caches::user_cache(&home, env);
-    if home.is_dir()
-        && let Err(error) = fs::create_dir_all(&cache.path)
-    {
-        cache_not_made(&cache.path, &error);
+    for cache in tool_caches::user_caches(&home, env) {
+        if home.is_dir()
+            && let Err(error) = fs::create_dir_all(&cache.path)
+        {
+            cache_not_made(&cache.path, &error);
+        }
+        grant_cache(policy, &home, state, &cache);
     }
-    grant_cache(policy, &home, state, &cache);
 }
 
 /// Tell the gateway log that the user cache folder could not be made.
@@ -662,7 +664,11 @@ mod tests {
         let xdg = dir.join("xdg");
         let env = |name: &str| (name == "XDG_CACHE_HOME").then(|| xdg.clone().into_os_string());
         grant_user_cache(&mut p, &home, &state, &env);
-        assert!(p.read_write.contains(&xdg), "XDG_CACHE_HOME moves it");
+        assert!(p.read_write.contains(&xdg), "XDG_CACHE_HOME adds a folder");
+        assert!(
+            p.read_write.contains(&home.join(".cache")),
+            "~/.cache stays granted beside XDG_CACHE_HOME"
+        );
         let raw =
             serde_json::json!({"jail":{"enabled":true,"filesystem":{"deny_write":["~/.cache"]}}});
         let denied = policy(&raw, &work, &home, &state).unwrap();

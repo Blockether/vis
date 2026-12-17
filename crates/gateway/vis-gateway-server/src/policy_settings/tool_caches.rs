@@ -114,17 +114,21 @@ impl Base<'_> {
     }
 }
 
-/// The user cache folder, `XDG_CACHE_HOME` or `~/.cache`. The jail always grants it.
-pub(crate) fn user_cache(home: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Cache {
-    let path = env("XDG_CACHE_HOME")
+/// The user cache folders the jail always grants: `~/.cache`, and `XDG_CACHE_HOME` when it
+/// names another absolute folder. Many tools write to `~/.cache` and ignore XDG.
+pub(crate) fn user_caches(home: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<Cache> {
+    let default = home.join(".cache");
+    let xdg = env("XDG_CACHE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".cache"));
-    Cache {
-        path,
-        read_only: false,
-    }
+        .filter(|path| path.is_absolute() && *path != default);
+    std::iter::once(default)
+        .chain(xdg)
+        .map(|path| Cache {
+            path,
+            read_only: false,
+        })
+        .collect()
 }
 
 /// The candidate roots for `home`. `env` reads the gateway environment.
