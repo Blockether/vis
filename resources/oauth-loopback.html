@@ -41,15 +41,12 @@ body {
 }
 main { width: min(34rem, 86vw); padding: 2rem 0; text-align: center }
 header {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--line);
-  font-size: 1.4rem;
-  font-weight: 750;
-  letter-spacing: -.05em;
+}
+header svg { display: block; margin: auto }
+@media (prefers-color-scheme: dark) {
+  header svg { fill: #faf9f5 }
 }
 button, a {
   display: inline-flex;
@@ -75,12 +72,10 @@ button, a {
   button, a { min-height: 28px }
 }
 button::after { content: '×'; font-size: 1rem }
-a::after { content: '↗'; font-size: 1rem }
 :is(button, a):focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent) }
 @media (prefers-reduced-motion: no-preference) {
-  button, a, button::after, a::after { transition: transform 150ms }
+  button, a, button::after { transition: transform 150ms }
   :is(button, a):active { transform: scale(.98) }
-  a:hover::after { transform: translate(2px, -2px) }
   button:hover::after { transform: rotate(90deg) }
   .plate { animation: assemble .72s cubic-bezier(.2,.8,.25,1.12) both }
   .middle { animation-delay: .14s }
@@ -108,11 +103,7 @@ p { color: var(--dialog-hint); margin: .8rem auto 0; max-width: 42ch; overflow-w
 <body class="{{state}}">
 <main>
   <header>
-    <svg aria-hidden="true" width="32" height="28" viewBox="0 0 32 28">
-      <path fill="currentColor" d="M0 1h8l8 14 8-14h8L16 28Z"/>
-      <path fill="var(--primary)" d="M11 1h10l-5 9Z"/>
-    </svg>
-    Vis
+    <svg role="img" aria-label="Vis" width="82" height="40" viewBox="0 -5 243 118" fill="#101216"><path d="M0 0H34L39 16L9 26Z M23 66L52 56L59 78L84 0H118L78 110H39Z"/><circle cx="138" cy="10" r="15"/><path d="M123 29H153V110H123Z M242 37C230 28 217 25 203 25C179 25 165 36 165 53C165 83 213 76 213 87C213 95 189 94 174 82L161 101C173 110 188 113 203 113C229 113 243 102 243 85C243 54 195 61 195 50C195 43 215 44 230 54Z"/><g fill="#ffda00"><path d="M11 32L41 22L50 50L21 60Z"/></g></svg>
   </header>
   <svg class="figure" aria-hidden="true" viewBox="-240 -142 480 284" fill="none" stroke="currentColor">
     <defs>
