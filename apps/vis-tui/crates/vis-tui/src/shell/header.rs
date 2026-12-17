@@ -35,10 +35,10 @@ pub struct Breadcrumb {
     pub parent_id: String,
 }
 
-pub fn placeholder(title: Option<&str>) -> &str {
+pub fn placeholder(title: Option<&str>) -> String {
     title
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("Untitled session")
+        .and_then(crate::view::session_preview)
+        .unwrap_or_else(|| "Untitled session".into())
 }
 
 pub fn marked_session_id(id: &str) -> Option<String> {
@@ -119,12 +119,8 @@ pub fn render(buf: &mut Buffer, area: Rect, s: &Header, now_ms: u64, ctx: &mut C
         .breadcrumb
         .as_ref()
         .map(|crumb| format!("< {}", crumb.text));
-    let title = ellipsize(
-        crumb
-            .as_deref()
-            .unwrap_or_else(|| placeholder(s.title.as_deref())),
-        limit.saturating_sub(1 + status_room),
-    );
+    let title = crumb.unwrap_or_else(|| placeholder(s.title.as_deref()));
+    let title = ellipsize(&title, limit.saturating_sub(1 + status_room));
     let title_width = width(&title);
     let status_at = 1 + title_width + usize::from(title_width > 0) * GAP;
     if let Some((status, label)) = status.zip(status_text)

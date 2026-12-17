@@ -17,6 +17,25 @@ use vis_tui_theme::Palette;
 use super::*;
 
 #[test]
+fn session_preview_keeps_only_prose() {
+    for (raw, expected) in [
+        ("[IMAGE #1] XD to nie wygląda", "XD to nie wygląda"),
+        ("/plan [Image #2] popraw [IMAGE #3] tekst", "popraw tekst"),
+        ("[Pasted #1: 2 lines, 95 B] /help", "Untitled session"),
+        ("/tmp/file [notes]", "/tmp/file [notes]"),
+    ] {
+        let session = serde_json::json!({"title":raw});
+        assert_eq!(model::session_title(&session, None), expected);
+        let local = LocalTab {
+            draft: raw.into(),
+            ..Default::default()
+        };
+        assert_eq!(model::session_title(&Value::Null, Some(&local)), expected);
+        assert_eq!(crate::shell::header::placeholder(Some(raw)), expected);
+    }
+}
+
+#[test]
 fn fleet_safety_poll_waits_for_a_ready_sidebar_and_reads_on_draft_changes() {
     let mut rail = NavigatorState::default();
     let poll = |rail: &mut NavigatorState, now, dirty: &[&str]| {

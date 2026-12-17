@@ -326,12 +326,12 @@ pub(super) fn local_tab<'a>(state: &'a NavigatorState, id: &str) -> Option<&'a L
 }
 
 pub(super) fn session_title(session: &Value, local: Option<&LocalTab>) -> String {
-    if let Some(title) = non_blank(text(session, "title")) {
-        return title.into();
+    if let Some(title) = crate::view::session_preview(text(session, "title")) {
+        return title;
     }
     if let Some(local) = local {
-        if let Some(draft) = local.draft.lines().next().and_then(non_blank) {
-            return draft.into();
+        if let Some(draft) = local.draft.lines().find_map(crate::view::session_preview) {
+            return draft;
         }
         match local.attachments {
             0 => (),

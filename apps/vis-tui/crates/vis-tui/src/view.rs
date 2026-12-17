@@ -32,6 +32,34 @@ pub fn label(text: &str) -> String {
         .collect()
 }
 
+/// Show prose, not composer tokens or leading slash commands.
+pub fn session_preview(raw: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut start = 0;
+    for token in crate::composer::paste::tokens(raw) {
+        if token.range.start >= start {
+            text.push_str(&raw[start..token.range.start]);
+            text.push(' ');
+            start = token.range.end;
+        }
+    }
+    text.push_str(&raw[start..]);
+    let text = label(&text);
+    let prose = text
+        .split_whitespace()
+        .skip_while(|word| {
+            word.strip_prefix('/').is_some_and(|name| {
+                name.starts_with(char::is_alphabetic)
+                    && name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!prose.is_empty()).then_some(prose)
+}
+
 struct PromptView<'a> {
     runtime: &'a mut Runtime,
     app: &'a App,
@@ -56,9 +84,8 @@ fn return_crumb(app: &App, runtime: &Runtime) -> Option<team_model::Breadcrumb> 
         .iter()
         .find(|session| session.id == *to)
         .and_then(|session| session.title.as_deref())
-        .map(str::trim)
-        .filter(|title| !title.is_empty())
-        .map_or_else(|| to.chars().take(8).collect(), label);
+        .and_then(session_preview)
+        .unwrap_or_else(|| to.chars().take(8).collect());
     Some(team_model::Breadcrumb {
         parent_id: to.clone(),
         text: title,

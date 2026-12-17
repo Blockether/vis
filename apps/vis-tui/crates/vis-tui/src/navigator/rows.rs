@@ -485,7 +485,7 @@ fn append_tab_fallback(
                     id: tab.session_id.clone(),
                     waiting: tab.waiting,
                 },
-                non_blank(&tab.label).unwrap_or("Untitled session"),
+                crate::shell::header::placeholder(Some(&tab.label)),
             ));
         }
     }

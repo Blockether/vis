@@ -49,12 +49,12 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn session_title(session: &Value) -> String {
-    let title = text(session, "title");
+    let title = crate::shell::header::placeholder(Some(text(session, "title")));
     let normalized = title.trim().to_ascii_lowercase();
     let title = if matches!(normalized.as_str(), "" | "untitled" | "untitled session") {
         "Untitled session"
     } else {
-        title
+        title.as_str()
     };
     let forks = session["fork_count"].as_i64().unwrap_or_default();
     if forks > 0 {
