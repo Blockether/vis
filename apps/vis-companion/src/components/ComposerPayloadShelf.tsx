@@ -14,6 +14,11 @@ export type ComposerPayloadCommands = {
   removeComment?: (comment: ComposerComment) => void;
 };
 
+const shelfRow =
+  'flex gap-1.5 overflow-x-auto overscroll-x-contain px-1.5 py-1 [scrollbar-width:thin]';
+const shelfItem =
+  'flex min-h-8.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden bg-code px-0.5 py-px font-mono text-ui text-dialog-foreground';
+
 /** Staged content that has no marker in the composer's text: files, clips, recordings and comments. */
 export function ComposerPayloadShelf({
   attachments,
@@ -28,17 +33,14 @@ export function ComposerPayloadShelf({
   return (
     <>
       {comments.length > 0 && (
-        <div
-          aria-label="Comments"
-          className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-edge px-1.5 py-1 [scrollbar-width:thin]"
-        >
+        <div aria-label="Comments" className={shelfRow}>
           {comments.map((comment) => (
             <span
               key={comment.key}
               title={comment.detail ? `${comment.label}: ${comment.detail}` : comment.label}
-              className="inline-flex min-h-7 max-w-[min(18rem,100%)] shrink-0 items-center gap-1 overflow-hidden rounded-none bg-code pl-1.5 font-mono text-chip"
+              className={`${shelfItem} max-w-[min(18rem,100%)]`}
             >
-              <span className="min-w-0 shrink truncate text-dialog-foreground">{comment.reference}</span>
+              <span className="min-w-0 truncate pl-1">{comment.reference}</span>
               {comment.detail && (
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{comment.detail}</span>
               )}
@@ -53,11 +55,11 @@ export function ComposerPayloadShelf({
       )}
 
       {attachments.length > 0 && (
-        <div className="flex gap-1.5 overflow-x-auto overscroll-x-contain border-b border-edge px-1.5 py-1.5 [scrollbar-width:thin]">
+        <div className={shelfRow}>
           {attachments.map((attachment) => (
             <div
               key={attachment.id}
-              className="group relative flex min-w-0 max-w-40 shrink-0 items-center gap-1.5 overflow-hidden rounded-none bg-code transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
+              className={`${shelfItem} group relative max-w-40 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
             >
               {isVideoMediaType(attachment.media_type) ? (
                 <ClipVideo
@@ -65,22 +67,14 @@ export function ComposerPayloadShelf({
                   className="size-8 shrink-0 object-cover"
                   muted
                 />
-              ) : isAudioMediaType(attachment.media_type) ? (
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-1.5">
-                  <MicIcon className="size-4 shrink-0" />
-                  <span className="truncate font-mono text-chip text-dialog-hint">
-                    {attachment.filename}
-                  </span>
-                </span>
               ) : !attachment.media_type.startsWith('image/') ? (
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-1.5">
-                  <span className="font-mono text-ui text-dialog-hint">
-                    {artifactMedia(attachment)}
-                  </span>
-                  <span
-                    className="truncate font-mono text-ui text-dialog-foreground"
-                    title={attachment.filename}
-                  >
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 pl-1">
+                  {isAudioMediaType(attachment.media_type) ? (
+                    <MicIcon className="size-4 shrink-0" />
+                  ) : (
+                    <span className="text-dialog-hint">{artifactMedia(attachment)}</span>
+                  )}
+                  <span className="truncate" title={attachment.filename}>
                     {attachment.filename}
                   </span>
                 </span>
@@ -90,16 +84,14 @@ export function ComposerPayloadShelf({
                   alt={attachment.filename}
                   loading="eager"
                   className="size-8 shrink-0 object-cover"
-                  frameClassName="min-w-0 flex-1"
+                  frameClassName="min-w-0 flex-1 font-mono text-ui text-dialog-foreground"
                   onApply={(edited) => commands.editAttachment(attachment.id, edited)}
                 >
                   <span className="flex min-w-0 flex-col">
                     {attachment.reference && (
-                      <span className="whitespace-nowrap font-mono text-chip text-dialog-foreground">
-                        {attachment.reference}
-                      </span>
+                      <span className="truncate text-dialog-hint">{attachment.reference}</span>
                     )}
-                    <span className="truncate font-mono text-chip text-dialog-hint">
+                    <span className="truncate" title={attachment.filename}>
                       {attachment.filename}
                     </span>
                   </span>

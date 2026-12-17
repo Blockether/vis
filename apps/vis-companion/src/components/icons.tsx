@@ -47,14 +47,11 @@ import {
   FileCode2,
   FileCog,
   FileDiff as FileDiffMark,
-  FileImage,
   FileKey,
   FileLock,
-  FileMusic,
   FileSpreadsheet,
   FileTerminal,
   FileType,
-  FileVideoCamera,
   Container,
   MessageSquarePlus,
   FileText,
@@ -809,9 +806,9 @@ function fileTypeMark(path: string): LucideIcon {
   if (/\.lock$|^package-lock\.json$|-lock\.ya?ml$/.test(name)) return FileLock;
   if (/^\.env(\.|$)|\.(pem|key|crt|cer|p12|pfx|pub|asc|gpg)$/.test(name)) return FileKey;
   if (/^\.(git|docker|npm|prettier|eslint|editor)\w*$|\.(ini|conf|cfg|config|properties)$|^(makefile|justfile|\.?config\..*)$/.test(name)) return FileCog;
-  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|heic|tiff?)$/.test(name)) return FileImage;
-  if (/\.(mp4|mov|webm|mkv|avi|m4v)$/.test(name)) return FileVideoCamera;
-  if (/\.(mp3|wav|m4a|ogg|opus|flac|aac)$/.test(name)) return FileMusic;
+  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|heic|tiff?)$/.test(name)) return Image;
+  if (/\.(mp4|mov|webm|mkv|avi|m4v)$/.test(name)) return Video;
+  if (/\.(mp3|wav|m4a|ogg|opus|flac|aac)$/.test(name)) return Music;
   if (/\.(zip|tar|gz|tgz|bz2|xz|zst|7z|rar|jar|whl)$/.test(name)) return FileArchive;
   if (/\.(csv|tsv|xlsx?|ods|parquet)$/.test(name)) return FileSpreadsheet;
   if (/\.(diff|patch)$/.test(name)) return FileDiffMark;

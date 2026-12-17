@@ -1,3 +1,4 @@
+import { inlineChip } from './ui/inline-chip-variants';
 import { useOpenPath } from '../lib/open-path';
 import { keepKeyboard } from '../lib/keyboard';
 import { FileTypeIcon } from './icons';
@@ -9,11 +10,11 @@ export function FileReferenceChip({ path, token, editing = false }: { path: stri
   const props = {
     title: path,
     'data-file-reference': token,
-    className: `inline-flex max-w-full items-center gap-1 whitespace-nowrap border border-field-edge bg-code px-1 font-mono text-meta font-semibold text-accent-ink ${editing ? 'h-4 align-top leading-[14px]' : 'align-baseline leading-[12px]'}`,
+    className: inlineChip({ editing }),
   };
   const content = (
     <>
-      <FileTypeIcon path={path} className={editing ? 'size-2.5 text-link' : 'size-3 text-link'} />
+      <FileTypeIcon path={path} className="size-3" />
       <span className="max-w-[30ch] truncate">{label}</span>
     </>
   );

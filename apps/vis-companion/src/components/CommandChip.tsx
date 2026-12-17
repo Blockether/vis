@@ -1,3 +1,4 @@
+import { inlineChip } from './ui/inline-chip-variants';
 import { createContext } from 'react';
 import type { SlashCommand } from '../lib/types';
 import { SlashIcon } from './icons';
@@ -22,12 +23,12 @@ export function leadingCommand(text: string, catalog: readonly SlashCommand[]) {
 
 function tone(name: string) {
   switch (name) {
-    case '/goal': return 'border-ok/50 bg-ok/10 text-ok-ink';
-    case '/plan': return 'border-link/50 bg-link/10 text-link';
-    case '/review': return 'border-machine-purple/50 bg-machine-purple/10 text-you-message-foreground';
-    case '/compact': return 'border-warn-edge bg-warn-surface text-warn';
-    case '/clear': return 'border-err-edge bg-err/10 text-err-ink';
-    default: return 'border-field-edge bg-code text-accent-ink';
+    case '/goal': return 'goal';
+    case '/plan': return 'plan';
+    case '/review': return 'review';
+    case '/compact': return 'compact';
+    case '/clear': return 'clear';
+    default: return 'default';
   }
 }
 
@@ -36,9 +37,9 @@ export function CommandChip({ command, editing = false }: { command: SlashComman
     <span
       data-command={command.name}
       title={command.doc}
-      className={`inline-flex max-w-full items-center gap-1 whitespace-nowrap border px-1 font-mono text-meta font-semibold ${tone(command.name)} ${editing ? 'h-4 align-top leading-[14px]' : 'align-baseline leading-[12px]'}`}
+      className={inlineChip({ editing, tone: tone(command.name) })}
     >
-      <SlashIcon name={command.name} className={command.name === '/goal' ? 'size-[9px]' : editing ? 'size-2.5' : 'size-3'} />
+      <SlashIcon name={command.name} className="size-3" />
       <span className="truncate">{commandLabel(command.name)}</span>
     </span>
   );

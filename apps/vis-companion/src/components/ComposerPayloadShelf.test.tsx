@@ -35,3 +35,30 @@ it('shows pasted diagnostics as a file, not an image editor', () => {
   fireEvent.click(view.getByRole('button', { name: `Remove ${log.filename}` }));
   expect(commands.removeAttachment).toHaveBeenCalledWith('logs');
 });
+
+it('aligns mixed previews and comments on the same type scale and keeps their actions', () => {
+  const comment = {
+    key: 'note', view_id: 'view', node_id: 'node', thread_id: 'thread',
+    label: 'map.ts:4', reference: '[COMMENT map.ts:4]', detail: 'Check this',
+  };
+  const attachments = [
+    { ...image, reference: '[IMAGE 1]' },
+    { ...image, id: 'clip', filename: 'clip.mp4', media_type: 'video/mp4' },
+    { ...image, id: 'voice', filename: 'voice.wav', media_type: 'audio/wav' },
+    { ...image, id: 'doc', filename: 'notes.pdf', media_type: 'application/pdf' },
+  ];
+  const commands = { editAttachment: vi.fn(), removeAttachment: vi.fn(), removeComment: vi.fn() };
+  const view = render(
+    <ComposerPayloadShelf attachments={attachments} comments={[comment]} commands={commands} />,
+  );
+  const buttons = view.getAllByRole('button', { name: /^Remove / });
+  expect(buttons).toHaveLength(5);
+  for (const button of buttons) {
+    expect(button.parentElement).toHaveClass('min-h-8.5', 'items-center', 'font-mono', 'text-ui');
+    expect(button.parentElement?.querySelector('.text-chip')).toBeNull();
+  }
+  expect(view.getByRole('button', { name: `Open ${image.filename} full screen` })).toBeVisible();
+  expect(view.container.querySelector('video')).toBeVisible();
+  fireEvent.click(view.getByRole('button', { name: 'Remove comment on map.ts:4' }));
+  expect(commands.removeComment).toHaveBeenCalledWith(comment);
+});

@@ -9,7 +9,12 @@ import type { TranscriptIteration } from '../lib/types';
 it('renders a leading command beside a paste without changing the text', () => {
   const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
   expect(container.querySelector('[data-command]')?.textContent).toBe('GOAL');
-  expect(container.querySelector('[data-command] svg')).toHaveClass('size-[9px]');
+  const chips = container.querySelectorAll('[data-command], [data-paste] button');
+  expect(chips).toHaveLength(2);
+  for (const chip of chips) {
+    expect(chip).toHaveClass('inline-flex', 'h-4', 'border-transparent', 'py-px', 'items-center');
+    expect(chip.querySelector('svg')).toHaveClass('size-3');
+  }
   expect(container.querySelector('[data-paste] button')?.textContent).toContain('Pasted #2');
   rerender(<UserMessage>/goal check this</UserMessage>);
   const message = container.querySelector('[data-search-text]')!;
@@ -29,6 +34,7 @@ it('shows files inline beside a command and a folded paste', () => {
   const { container } = render(<UserMessage>{'/goal check [Attached File: src/main.ts] and [Attached File: docs/my file.md]\n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
   expect(container.querySelector('[data-command]')).not.toBeNull();
   expect(Array.from(container.querySelectorAll('[data-file-reference]'), node => node.textContent)).toEqual(['main.ts', 'my file.md']);
+  expect(container.querySelector('[data-file-reference]')).toHaveClass('h-4', 'border-transparent', 'align-top');
   expect(container.querySelector('[data-paste]')).not.toBeNull();
 });
 
@@ -86,6 +92,7 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.textContent).toContain('Compare with this [paste 3 lines]');
     expect(band?.textContent).not.toContain('raw paste');
     expect(band?.textContent).toContain('Image #1');
+    expect(band?.querySelector('[data-image] button')).toHaveClass('h-4', 'border-transparent', 'align-top');
   });
 
   // User report: a paste sent with `→` showed its raw ````vis-paste fence in the band.

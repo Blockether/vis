@@ -105,6 +105,7 @@ import { defaultUrlTransform } from 'react-markdown';
 import { markdownRenderer } from '../lib/markdown-render';
 import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
+import { inlineChip } from './ui/inline-chip-variants';
 import { FileReferenceChip } from './FileReferenceChip';
 import { CommandChip, leadingCommand, SlashCatalog } from './CommandChip';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
@@ -6382,7 +6383,7 @@ function InlineChip({
         }}
         className={kind === 'council'
           ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
-          : "mx-0.5 inline-block whitespace-nowrap border border-field-edge bg-code px-1 align-baseline font-mono text-meta font-semibold leading-[12px] text-accent-ink transition-colors hover:border-accent-ink aria-expanded:border-accent-ink focus-visible:outline-2 focus-visible:outline-accent"}
+          : inlineChip({ className: 'mx-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent' })}
       >
         {icon}
         {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
@@ -6424,7 +6425,7 @@ const HOVER_OPEN_MS = 250;
 /** Time to cross from the chip into its panel. */
 const HOVER_CLOSE_MS = 150;
 
-const CHIP_ICON = 'mr-1 inline size-3 align-[-0.2em] text-dialog-hint';
+const CHIP_ICON = 'size-3';
 
 /**
  * One folded paste, as a chip in the line where it was pasted. The panel shows the text
