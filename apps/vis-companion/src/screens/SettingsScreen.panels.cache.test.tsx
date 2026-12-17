@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Machine panels are warmed before settings open. Once they have answered,
 // reopening that machine must paint the cached answer immediately instead of flickering.
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderOpenBands } from '../test-settings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -67,13 +67,14 @@ describe('opening settings for a machine that already answered', () => {
   it('paints the MCP servers and providers in the first open frame', async () => {
     globalThis.fetch = machine() as unknown as typeof fetch;
     const first = open();
-    await waitFor(() => expect(screen.getAllByTitle('Online').length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
     await waitFor(() => expect(screen.getByText('files')).toBeVisible());
     first.unmount();
 
     // A recheck is pending, but the last online verdict and panels are still fresh.
     globalThis.fetch = silent() as unknown as typeof fetch;
     const second = open();
+    fireEvent.click(screen.getByRole('button', { name: 'MCP servers' }));
     expect(screen.getByText('files')).toBeVisible();
     expect(screen.queryByText('Checking provider sign-in…')).toBeNull();
     second.unmount();

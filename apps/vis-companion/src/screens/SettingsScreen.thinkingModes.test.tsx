@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Simplified thinking modes decide how the reasoning chip works, so the switch sits
 // in the Application column with the other ways that this app shows a session.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -53,7 +53,7 @@ async function openApplication() {
       onClose={() => {}}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Show application settings' }));
+  await userEvent.click(within(screen.getByRole('group', { name: 'Application' })).getByRole('button', { name: 'General' }));
 }
 
 describe('simplified thinking modes in the Application column', () => {

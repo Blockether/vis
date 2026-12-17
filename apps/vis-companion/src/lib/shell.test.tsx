@@ -192,6 +192,7 @@ describe('the app bar', () => {
     // One box: this application's appearance AND the machines it talks to — a
     // machine's own verbs wait under its own row, and Escape closes what THEY
     // opened before it closes the dialog under it.
+    await userEvent.click(screen.getByRole('button', { name: 'Paired machines' }));
     await userEvent.click(
       within(screen.getByRole('group', { name: 'laptop actions' })).getByRole('button', {
         name: 'Forget',

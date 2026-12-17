@@ -600,6 +600,23 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
 }
 
 const MODELS_TITLE = 'Models';
+
+/** One page of a machine's settings: a fixed section, or a group the gateway names. */
+export type MachineSection = 'general' | 'engines' | 'models' | 'skills' | 'mcp' | 'extensions' | `group:${string}`;
+
+/** The pages of one machine, in order, from its catalog. Unknown catalogs list the fixed ones. */
+export function machineSections(groups: readonly ToggleGroup[] | null): { id: MachineSection; title: string }[] {
+  const found = groups ? searchMachine(groups, '') : null;
+  return [
+    { id: 'general', title: found?.general?.title ?? 'General' },
+    ...(!found || found.isEnginesShown ? [{ id: 'engines' as const, title: 'Engines' }] : []),
+    { id: 'models', title: MODELS_TITLE },
+    ...(found?.otherGroups ?? []).map((group) => ({ id: `group:${group.id}` as const, title: group.title })),
+    ...(found?.skills.length ? [{ id: 'skills' as const, title: 'Skills' }] : []),
+    { id: 'mcp', title: 'MCP servers' },
+    ...(found?.extensions.length ? [{ id: 'extensions' as const, title: 'Extensions' }] : []),
+  ];
+}
 const settingsTabBar = { className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' };
 
 function routingLabel(row: Toggle) {
@@ -708,6 +725,8 @@ export function MachineSettings({
   isProvidersOpen = false,
   focusProviderId,
   search = '',
+  only,
+  onGroups,
 }: {
   gateway: GatewayConn;
   speechPrefs: SpeechPrefs;
@@ -720,6 +739,10 @@ export function MachineSettings({
   focusProviderId?: string;
   /** The dialog's search: only matching rows and panels stand. */
   search?: string;
+  /** Draw only this section (`MachineSection`), as one page of the settings screen. */
+  only?: MachineSection;
+  /** Hears each catalog this machine answers with, so the screen can list its sections. */
+  onGroups?: (groups: ToggleGroup[]) => void;
 }) {
   // ONE CLIENT PER MACHINE, and the transport pair is its whole identity. A fresh
   // `new GatewayClient(...)` per render re-fired every panel's `load` on every
@@ -737,6 +760,13 @@ export function MachineSettings({
   const [groups, setGroups] = useState<ToggleGroup[] | null>(
     () => client.cachedSettings()?.groups ?? null,
   );
+  const onGroupsRef = useRef(onGroups);
+  useLayoutEffect(() => {
+    onGroupsRef.current = onGroups;
+  });
+  useEffect(() => {
+    if (groups) onGroupsRef.current?.(groups);
+  }, [groups]);
   const [err, setErr] = useState<string | null>(null);
   // A refusal that a row shows at its own editor, such as a presets row.
   const [rowErr, setRowErr] = useState<{ id: string; message: string } | null>(null);
@@ -882,6 +912,7 @@ export function MachineSettings({
   const engine = engineChoices.find(({ id }) => id === engineTab) ?? engineChoices[0];
   const [routeId, setRouteId] = useState('model_routing');
   const route = modelRows.find((row) => row.id === routeId) ?? modelRows[0];
+  const isPage = (id: MachineSection) => !only || only === id;
 
   return (
     // Groups run FULL BLEED and are divided by one rule, so the dialog's own frame is
@@ -905,7 +936,7 @@ export function MachineSettings({
               No settings match “{search.trim()}”.
             </Text>
           )}
-          {isGeneralShown && (
+          {isGeneralShown && isPage('general') && (
           <SettingsSection title={general?.title ?? 'General'}>
             {rowList(generalRows)}
             {voice && settingRows(voice)}
@@ -921,7 +952,7 @@ export function MachineSettings({
             )}
           </SettingsSection>
           )}
-          {engine && (
+          {engine && isPage('engines') && (
             <SettingsSection title="Engines">
               <Tabs label="Engines" choices={engineChoices} selected={engine.id} onSelect={setEngineTab}
                 className="space-y-0" bar={settingsTabBar}>
@@ -943,7 +974,7 @@ export function MachineSettings({
             </SettingsSection>
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
-          {isProvidersShown && (
+          {isProvidersShown && isPage('models') && (
             <ModelsPanel
               showAccounts={!needle || 'models providers'.includes(needle)}
               defaultOpen={isProvidersOpen || undefined}
@@ -997,7 +1028,7 @@ export function MachineSettings({
         // A band's meta says what the list itself CANNOT — `unauthorized`, `app
         // logs`, `this device`. A tally of the rows you are already looking at is
         // not that, and it said the same nothing over every group.
-        otherGroups.map((group) => (
+        otherGroups.filter((group) => isPage(`group:${group.id}`)).map((group) => (
             <SettingsPanel key={group.id} title={group.title}>
               {settingRows(group)}
             </SettingsPanel>
@@ -1006,9 +1037,9 @@ export function MachineSettings({
 
       {isReady && (
         <>
-          <SkillSources groups={skills} rows={settingRows} searching={Boolean(needle)} />
-          {isMcpShown && <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />}
-          {extensions.length > 0 && (
+          {isPage('skills') && <SkillSources groups={skills} rows={settingRows} searching={Boolean(needle)} />}
+          {isMcpShown && isPage('mcp') && <McpServersPanel client={client} machine={gateway.id ?? gateway.url} />}
+          {extensions.length > 0 && isPage('extensions') && (
             <ExtensionsPanel client={client} groups={extensions}
               projectExtensions={projectExtensions} hasActions={!needle} onRefresh={load} renderSetting={settingRow} />
           )}

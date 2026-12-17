@@ -53,11 +53,7 @@ it('finds application and machine settings with one search, and Escape clears it
   const user = userEvent.setup();
   const onClose = vi.fn();
   render(<SettingsDialog gateways={[{ url: URL_A, token: 't', label: 'tower' }]} onAddMachine={async () => {}} onClose={onClose} />);
-  // The band holds only a search icon; it opens into the field, focused.
-  expect(screen.queryByRole('searchbox')).toBeNull();
-  await user.click(screen.getByRole('button', { name: 'Search settings' }));
   const search = screen.getByRole('searchbox', { name: 'Search settings' });
-  expect(search).toHaveFocus();
 
   await user.type(search, 'compress');
   expect(await screen.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();
@@ -74,10 +70,6 @@ it('finds application and machine settings with one search, and Escape clears it
   await user.keyboard('{Escape}');
   expect(search).toHaveValue('');
   expect(onClose).not.toHaveBeenCalled();
-  // A second Escape folds the empty field back into its icon, still without closing.
-  await user.keyboard('{Escape}');
-  expect(screen.queryByRole('searchbox')).toBeNull();
-  expect(onClose).not.toHaveBeenCalled();
 });
 
 // With several machines, a search hides each machine whose settings have no match and names it.
@@ -90,9 +82,8 @@ it('hides the machines without a match and names them', async () => {
       onClose={() => {}}
     />,
   );
-  await user.click(screen.getByRole('button', { name: 'Search settings' }));
   const search = screen.getByRole('searchbox', { name: 'Search settings' });
-  await screen.findByText('laptop');
+  await screen.findByRole('combobox', { name: 'Machine' });
 
   await user.type(search, 'compress');
   expect(await screen.findByText('Hidden without matches: laptop')).toBeVisible();
@@ -105,7 +96,6 @@ it('hides the machines without a match and names them', async () => {
   expect(await screen.findByRole('switch', { name: 'Alerts: on' })).toBeVisible();
 
   await user.clear(search);
-  expect(screen.getByText('tower')).toBeVisible();
-  expect(screen.getByText('laptop')).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveTextContent('tower');
   expect(screen.queryByText(/Hidden without matches/)).toBeNull();
 });

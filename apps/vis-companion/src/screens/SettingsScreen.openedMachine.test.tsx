@@ -71,15 +71,9 @@ const open = (gateways: GatewayConn[], providerMachineUrl?: string, providerId?:
     />,
   );
 
-/** A row becomes a disclosure only once its health check answers. */
-const onlineRows = (count = 1) =>
-  waitFor(() => {
-    const rows = screen
-      .getAllByRole('button')
-      .filter((row) => row.querySelector('[title="Online"]'));
-    expect(rows).toHaveLength(count);
-    return rows;
-  });
+/** The dialog band: where in the settings the page is. */
+const band = () =>
+  screen.getByText((_, node) => node?.tagName === 'P' && /^Settings \//.test(node.textContent ?? ''));
 
 describe('machine settings disclosures', () => {
   it('opens a sole machine automatically and keeps it open when its name is pressed', async () => {
@@ -97,37 +91,31 @@ describe('machine settings disclosures', () => {
   });
 
   // Reported over the settings dialog: a band scrolled the machine row out of view,
-  // so General no longer said whose settings it showed.
-  it('names the open machine in the column heading', async () => {
+  // so General no longer said whose settings it showed. The band names it now.
+  it('names the chosen machine in the band', async () => {
     const view = open([
       { url: URL_A, token: 't', label: 'tower' },
       { url: URL_B, token: 't', label: 'laptop' },
     ]);
-    const heading = () => screen.getByRole('heading', { level: 3, name: /^Machines/ });
 
-    const [tower, laptop] = await onlineRows(2);
-    expect(heading()).toHaveTextContent(/^Machines$/);
-    fireEvent.click(tower);
-    await waitFor(() => expect(heading()).toHaveTextContent(/^Machines › tower$/));
-    // Two open machines have no one name.
-    fireEvent.click(laptop);
-    await waitFor(() => expect(heading()).toHaveTextContent(/^Machines$/));
+    await waitFor(() => expect(band()).toHaveTextContent(/^Settings \/ tower \/ General$/));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Machine' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'laptop' }));
+    await waitFor(() => expect(band()).toHaveTextContent(/^Settings \/ laptop \/ General$/));
     view.unmount();
   });
 
   it('opens the requested machine directly at its provider settings', async () => {
     const view = open(
       [
-        { url: URL_A, token: 't', id: 'be2c15686eaef0f4' },
-        { url: URL_B, token: 't', id: 'cad6247b600f9bbc' },
+        { url: URL_A, token: 't', id: 'be2c15686eaef0f4', label: 'tower' },
+        { url: URL_B, token: 't', id: 'cad6247b600f9bbc', label: 'laptop' },
       ],
       URL_B,
     );
 
-    const [first, second] = await onlineRows(2);
-    expect(first).toHaveAttribute('aria-expanded', 'false');
-    expect(second).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(screen.getByText('Models')).toBeVisible());
+    expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveTextContent('laptop');
+    await waitFor(() => expect(band()).toHaveTextContent(/^Settings \/ laptop \/ Models$/));
     view.unmount();
   });
 

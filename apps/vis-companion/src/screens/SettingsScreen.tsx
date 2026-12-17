@@ -18,12 +18,28 @@ import {
   watchThemePref,
 } from '../lib/storage';
 import { speechOutput } from '../lib/speech';
-import { MinusIcon, PlusIcon, SearchIcon } from '../components/icons';
+import {
+  AppsIcon,
+  ChevronIcon,
+  FileTreeIcon,
+  LogIcon,
+  MinusIcon,
+  PaletteIcon,
+  PlusIcon,
+  ProjectsIcon,
+  SearchIcon,
+  SettingsIcon,
+  StarIcon,
+  ThinkingIcon,
+  AddressIcon,
+} from '../components/icons';
 import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { cn } from '@/lib/utils';
 import { ItemChoiceCell } from '@/components/ui/item';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -36,11 +52,32 @@ import {
   useLocalEngine,
 } from '../lib/local-engine';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
-import { MachineSettings, searchMachine } from './settings/MachineSettings';
+import { MachineSettings, machineSections, searchMachine, type MachineSection } from './settings/MachineSettings';
 import { machineLabel } from '../lib/fleet';
-import { SettingsBandsOpen, SettingsColumn, SettingsPanel } from './settings/SettingsLayout';
+import { SettingsBandsOpen, SettingsPanel } from './settings/SettingsLayout';
+
+/** One page of the settings screen: this device's own, the paired machines, or a machine section. */
+type Page = 'app:general' | 'app:theme' | 'app:diagnostics' | 'machines' | MachineSection;
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
+/** Icon for one settings page in the section list. */
+function pageIcon(id: Page) {
+  if (id.startsWith('group:')) return FileTreeIcon;
+  const icons: Partial<Record<Page, typeof SettingsIcon>> = {
+    general: SettingsIcon,
+    engines: ThinkingIcon,
+    models: StarIcon,
+    skills: ProjectsIcon,
+    mcp: AddressIcon,
+    extensions: AppsIcon,
+    machines: AddressIcon,
+    'app:general': SettingsIcon,
+    'app:theme': PaletteIcon,
+    'app:diagnostics': LogIcon,
+  };
+  return icons[id] ?? SettingsIcon;
+}
+
 function machineId(conn: GatewayConn): string {
   return conn.id ?? conn.url;
 }
@@ -121,8 +158,6 @@ export function SettingsDialog({
   const addRef = useRef<HTMLDivElement | null>(null);
   // One search for both columns: the application rows and each machine's own settings.
   const [search, setSearch] = useState('');
-  // The band holds a search icon; it opens into the field and folds back when empty and left.
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const needle = search.toLowerCase().trim();
   const bandsOpen = useContext(SettingsBandsOpen);
@@ -131,6 +166,7 @@ export function SettingsDialog({
     setSearch('');
     searchInput.current?.focus();
   };
+  const clearSearchText = () => setSearch('');
 
   // The form opens at the TOP of a column that scrolls itself, so a fleet already
   // scrolled past its first rows would otherwise answer the ＋ off-screen.
@@ -156,6 +192,13 @@ export function SettingsDialog({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // `/` finds a setting from anywhere outside a field.
+      const target = event.target as HTMLElement | null;
+      if (event.key === '/' && !target?.closest('input, textarea, [contenteditable="true"]')) {
+        event.preventDefault();
+        searchInput.current?.focus();
+        return;
+      }
       if (event.key !== 'Escape') return;
       event.preventDefault();
       // One Escape, one surface: the pairing form closes first, or adding a machine
@@ -212,13 +255,27 @@ export function SettingsDialog({
     gateways.filter((conn) => needle || openIds.has(machineId(conn))).map((conn) => conn.url),
   );
 
-  // On a phone the columns stack and the machines lead, so the application's own
-  // settings fold until asked for; side by side there is room and no fold exists.
-  const [appOpen, setAppOpen] = useState(false);
+  // ONE SECTION AT A TIME. A route names its machine and section; else the machine
+  // the app talks to opens on its General page. On a phone the list shows first.
+  const [selectedId, setSelectedId] = useState<string | undefined>(() => {
+    const routed = gateways.find((conn) => conn.url === providerMachineUrl || conn.url.replace(/\/+$/, '') === machineUrl)
+      ?? gateways.find((conn) => conn.url === primaryUrl)
+      ?? gateways[0];
+    return routed && machineId(routed);
+  });
+  const selected = gateways.find((conn) => machineId(conn) === selectedId) ?? gateways[0];
+  const [page, setPage] = useState<Page>(() =>
+    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
+  const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
+  // Each machine's catalog names its sections; a cached one draws the list at once.
+  const [machineGroups, setMachineGroups] = useState<Record<string, readonly ToggleGroup[]>>({});
+  const selectedClient = useMemo(() => selected && new GatewayClient(selected), [selected]);
+  // No catalog yet, no machine sections: a list that may not exist would mislead.
+  const knownGroups = (selected && machineGroups[selected.url]) ?? selectedClient?.cachedSettings()?.groups;
+  const sections = knownGroups ? machineSections(knownGroups) : [];
 
-  // The diagnostics band keeps its own fold at EVERY width: its facts are support
-  // material this device reads a few times a year, not a setting it changes.
-  const [diagOpen, setDiagOpen] = useState(false);
+  // Diagnostics is its own page, so it opens with its facts shown.
+  const [diagOpen, setDiagOpen] = useState(true);
 
   const { health, retry } = useFleetHealth(gateways);
 
@@ -257,12 +314,6 @@ export function SettingsDialog({
     searchMachine(catalogs[conn.url], search).isEmpty;
   const hiddenMachines = gateways.filter(isWithoutMatch);
   const shownMachines = gateways.filter((conn) => !isWithoutMatch(conn));
-  // The heading names the one machine whose settings show, because a band scrolls its
-  // row out of view. A sole online machine is always open; several open have no one name.
-  const panelMachines = shownMachines.filter(
-    (conn) => health[conn.url]?.state === 'online' && (shownMachines.length === 1 || openUrls.has(conn.url)),
-  );
-  const openMachine = panelMachines.length === 1 ? machineLabel(panelMachines[0]) : undefined;
 
   // Keep the cached switch interactive while the primary machine refreshes it.
   const thinkingRead = useRef<AbortController | null>(null);
@@ -359,233 +410,326 @@ export function SettingsDialog({
     !isThemeShown &&
     !isDiagnosticsShown;
 
+  const sectionTitle = (id: Page) =>
+    id === 'app:general' ? 'General'
+      : id === 'app:theme' ? 'Appearance'
+        : id === 'app:diagnostics' ? 'Diagnostics'
+          : id === 'machines' ? 'Machines'
+            : sections.find((section) => section.id === id)?.title ?? 'General';
+  const choose = (next: Page) => {
+    setPage(next);
+    setIsPageShown(true);
+  };
+  const navItem = (id: Page, label = sectionTitle(id)) => {
+    const Icon = pageIcon(id);
+    return (
+      <Button
+        key={id}
+        variant="plain"
+        nativeClick
+        aria-current={page === id && !needle ? 'page' : undefined}
+        onClick={() => {
+          clearSearchText();
+          choose(id);
+        }}
+        className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:outline-none aria-[current=page]:bg-hover aria-[current=page]:text-foreground mouse:min-h-9"
+      >
+        <Icon className="size-4 shrink-0" />
+        <span className="truncate">{label}</span>
+      </Button>
+    );
+  };
+  const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
+    <div role="group" aria-label={title} className="px-2 pb-3">
+      <div className="flex min-h-8 items-center gap-2 px-3">
+        <Text as="h3" variant="group" className="min-w-0 flex-1 truncate text-dialog-hint">{title}</Text>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+
+  const appGeneral = (
+    <>
+      {err && (
+        <div className="p-3 sm:p-4">
+          <Alert variant="destructive">{err}</Alert>
+        </div>
+      )}
+      {isAppEmpty && (
+        <Text as="p" role="status" variant="description" className="px-3 py-4 text-center [overflow-wrap:anywhere] sm:px-4">
+          No application settings match “{search.trim()}”.
+        </Text>
+      )}
+      <div className="min-w-0 divide-y divide-edge bg-panel empty:hidden">
+        {/* Only the desktop app has this state: Vis on this computer and its update. */}
+        {local.engine && isEngineShown && (
+          <div className="px-3 py-3 sm:px-4">
+            <ThisComputer
+              engine={local.engine}
+              isChecking={local.isChecking}
+              isCheckFailed={local.isCheckFailed}
+              {...ENGINE_VERBS}
+              onConnect={
+                local.isGatewayOpen && !isLocalPaired(gateways, local.gatewayId)
+                  ? connectEngine
+                  : undefined
+              }
+            />
+          </div>
+        )}
+        {appRows.map((row) => (
+          <div
+            key={row.label}
+            className={
+              row.isStacked
+                ? 'space-y-3 px-3 py-3 sm:px-4'
+                : 'flex items-center justify-between gap-4 px-3 py-3 sm:px-4'
+            }
+          >
+            <div className="min-w-0 space-y-1">
+              <Text as="p" variant="label">
+                {row.label}
+              </Text>
+              {row.description && (
+                <Text as="p" variant="description">
+                  {row.description}
+                </Text>
+              )}
+            </div>
+            {row.control}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+  const appTheme = isThemeShown && (
+    <SettingsPanel title="Theme">
+      <div className="grid grid-cols-1 gap-px bg-edge">
+        {/* NO MODE COLUMN. Every theme is named `Blockether Light`, `Solarized
+            Dark`, `Vis Light`, so a trailing `light`/`dark` restated the last word
+            of its own row six times down the list. The name is the whole answer. */}
+        {isAutoThemeShown && (
+          <ItemChoiceCell
+            title="Auto"
+            sub="Follows the system"
+            variant="list"
+            selected={pref === AUTO_THEME_PREF}
+            isLeaf
+            disabled={pending?.startsWith('theme:') ?? false}
+            onClick={() => void chooseTheme(AUTO_THEME_PREF)}
+          />
+        )}
+        {themeChoices.map((choice) => (
+          <ItemChoiceCell
+            key={choice.id}
+            title={choice.label}
+            variant="list"
+            selected={pref === choice.id}
+            isLeaf
+            disabled={pending?.startsWith('theme:') ?? false}
+            onClick={() => void chooseTheme(choice.id)}
+          />
+        ))}
+      </div>
+    </SettingsPanel>
+  );
+  const appDiagnostics = isDiagnosticsShown && (
+    <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+  );
+  const machineSettings = (conn: GatewayConn, only?: MachineSection) => (
+    <MachineSettings
+      key={machineId(conn)}
+      gateway={conn}
+      only={only}
+      speechPrefs={speechPrefs}
+      onSpeechChange={changeSpeech}
+      onGroups={(groups) => setMachineGroups((known) => ({ ...known, [conn.url]: groups }))}
+      contextSessionId={contextSession?.url === conn.url ? contextSession.sid : undefined}
+      isProvidersOpen={conn.url === providerMachineUrl}
+      focusProviderId={conn.url === providerMachineUrl ? providerId : undefined}
+      search={search}
+    />
+  );
+  // PAIRING OPENS ON THE MACHINES PAGE, never as a second dialog over this one.
+  const machinesList = (renderPanel?: (conn: GatewayConn) => ReactNode) => (
+    <>
+      {isAdding && (
+        <div ref={addRef}>
+          <SettingsPanel title="Add a machine" defaultOpen>
+            <div className="p-3 sm:p-4">
+              <AddMachine
+                onAdd={async (conn, makeActive) => {
+                  await onAddMachine(conn, makeActive);
+                  setIsAdding(false);
+                }}
+              />
+            </div>
+          </SettingsPanel>
+        </div>
+      )}
+      {gateways.length > 0 ? (
+        <MachineRows
+          conns={shownMachines}
+          alignMenuWithHeader
+          openUrls={openUrls}
+          primaryUrl={primaryUrl}
+          health={health}
+          onPick={renderPanel ? toggleMachine : (conn) => {
+            setSelectedId(machineId(conn));
+            choose('general');
+          }}
+          onRetry={retry}
+          onMakePrimary={onMakePrimary}
+          onRename={onRename}
+          onForget={onRemove}
+          onSelectAddress={onSelectAddress}
+          renderPanel={renderPanel}
+        />
+      ) : (
+        <Text as="p" variant="description" className="px-4 py-4 text-center">
+          No paired machines.
+        </Text>
+      )}
+      {hiddenMachines.length > 0 && (
+        <Text as="p" role="status" variant="meta" className="border-t border-edge px-3 py-3 sm:px-4">
+          Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
+        </Text>
+      )}
+    </>
+  );
+  const addMachineButton = (
+    <Button
+      size="icon"
+      variant="ghost"
+      aria-label={isAdding ? 'Cancel adding a machine' : 'Add a machine'}
+      aria-expanded={isAdding}
+      onClick={() => {
+        setIsAdding((open) => !open);
+        clearSearchText();
+        choose('machines');
+      }}
+    >
+      {isAdding ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
+    </Button>
+  );
+
+  // A search shows every match at once: the machines with their open settings, then
+  // this device's own rows. Without one, the page holds one section.
+  const content = needle ? (
+    <SettingsBandsOpen.Provider key="search" value>
+      <div className="divide-y divide-edge-strong">
+        {machinesList((conn) => machineSettings(conn))}
+        {appGeneral}
+        {appTheme}
+        {appDiagnostics}
+      </div>
+    </SettingsBandsOpen.Provider>
+  ) : (
+    <SettingsBandsOpen.Provider key={page} value={bandsOpen || page !== 'machines'}>
+      {page === 'app:general' ? appGeneral
+        : page === 'app:theme' ? appTheme
+          : page === 'app:diagnostics' ? appDiagnostics
+            : page === 'machines' ? machinesList()
+              // A machine that has not answered shows its row, with its retry, not an empty page.
+              : selected && health[selected.url]?.state === 'online' ? machineSettings(selected, page)
+                : machinesList()}
+    </SettingsBandsOpen.Provider>
+  );
+
   return (
-    // The app's ONE dialog component, as a screen over the whole window: Settings has
-    // its own search, two columns and drill-in panels, so a framed box over the chat
-    // only took room from them.
+    // The app's ONE dialog component, as a screen over the whole window: sections on
+    // the left, one section on the right. On a phone the list and the section take
+    // turns, and the band's back returns to the list.
     <Dialog variant="screen" onOpenChange={onClose}>
       <DialogContent
         title="Settings"
         onClose={onClose}
-        band={isSearchOpen || search ? (
-          <Input
-            ref={searchInput}
-            type="search"
-            autoFocus
-            className="max-w-md"
-            icon={<SearchIcon className="size-4" />}
-            action={search && <CloseButton aria-label="Clear settings search" onClick={clearSearch} />}
-            aria-label="Search settings"
-            placeholder="Search settings"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onBlur={() => setIsSearchOpen(false)}
-            onKeyDown={(event) => {
-              // One Escape, one surface: the search clears, then folds, before the dialog closes.
-              if (event.key === 'Escape' && (search || isSearchOpen)) {
-                event.preventDefault();
-                event.stopPropagation();
-                if (search) clearSearch();
-                else setIsSearchOpen(false);
-              }
-            }}
-          />
-        ) : (
-          <Button size="icon" variant="ghost" aria-label="Search settings" onClick={() => setIsSearchOpen(true)}>
-            <SearchIcon className="size-4" />
-          </Button>
+        band={(
+          <span className="flex min-w-0 items-center gap-1">
+            {isPageShown && !needle && (
+              <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
+                <ChevronIcon back className="size-4" />
+              </Button>
+            )}
+            <Text as="p" variant="label" className="truncate">
+              <span className="text-dialog-hint">
+                {`Settings / ${!needle && selected && !page.startsWith('app:') && page !== 'machines' ? `${machineLabel(selected)} / ` : ''}`}
+              </span>
+              {needle ? 'Search' : sectionTitle(page)}
+            </Text>
+          </span>
         )}
       >
-        {/* A search opens every band, so a folded band cannot hide a match. The key
-            mounts the bands again, because a band reads this only when it mounts. */}
-        <SettingsBandsOpen.Provider key={needle ? 'search' : 'browse'} value={bandsOpen || Boolean(needle)}>
-        {/* Each column scrolls ITSELF on desktop. One shared scroller made the short
-            column a 1500px empty gutter: scrolling to a machine's Sandbox panel dragged
-            Theme off the top of the screen for no reason. Below `sm:` the halves stack
-            and the dialog body is the one scroller again. */}
-        <div className="grid min-w-0 grid-cols-1 divide-y divide-edge-strong sm:min-h-0 sm:flex-1 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:overflow-hidden">
-          <SettingsColumn
-            title="Machines"
-            context={openMachine}
-            action={
-              /* Like Providers, the band uses one +/− toggle on the disclosure rail. */
-              <Button
-                size="icon"
-                variant="ghost"
-                align="trailing"
-                aria-label={isAdding ? 'Cancel adding a machine' : 'Add a machine'}
-                aria-expanded={isAdding}
-                onClick={() => setIsAdding((open) => !open)}
-              >
-                {isAdding ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
-              </Button>
-            }
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <nav
+            aria-label="Settings sections"
+            className={cn(
+              'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 sm:w-72 sm:border-r sm:border-edge-strong',
+              isPageShown && !needle && 'hidden sm:flex',
+              needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
+            )}
           >
-            {/* THE COG'S FIRST ANSWER IS THE FLEET. Reported over the machines screen:
-                this should open when I click the cog. It did not — this column held a
-                strip of bare machine NAMES and a `Pair machine` button whose only job
-                was to CLOSE the dialog and navigate to a screen the app bar has no door
-                to, so "which machines does this app know, and how do I add one?" was
-                answered nowhere the cog could reach. The list and both ways to pair are
-                now the very components that screen is made of: one object, and nothing
-                leaves this dialog to reach it. It leads the dialog because it is what
-                the cog was opened FOR — below `sm:` the columns stack in that order. */}
-            {/* PAIRING IS A BAND IN THIS COLUMN, never a second dialog over the first.
-                Reported from the settings dialog: the ＋ opened `Add a machine` as its
-                own modal ON TOP of Settings — a dialog inside a dialog, with two close
-                marks, two Escape targets, and the fleet the machine was about to join
-                greyed out behind it. It opens where it belongs instead: the first band
-                under the heading whose ＋ asked for it, carrying the same edge and
-                rhythm as every other group of settings. It stays closed until it is
-                asked for, so the cog still opens on the fleet it was pressed for. */}
-            {isAdding && (
-              <div ref={addRef}>
-                <SettingsPanel title="Add a machine" defaultOpen>
-                  <div className="p-3 sm:p-4">
-                    <AddMachine
-                      onAdd={async (conn, makeActive) => {
-                        await onAddMachine(conn, makeActive);
-                        setIsAdding(false);
-                      }}
-                    />
-                  </div>
-                </SettingsPanel>
-              </div>
-            )}
-            {gateways.length > 0 ? (
-              <MachineRows
-                conns={shownMachines}
-                alignMenuWithHeader
-                openUrls={openUrls}
-                primaryUrl={primaryUrl}
-                health={health}
-                onPick={toggleMachine}
-                onRetry={retry}
-                onMakePrimary={onMakePrimary}
-                onRename={onRename}
-                onForget={onRemove}
-                onSelectAddress={onSelectAddress}
-                renderPanel={(conn) => (
-                  <MachineSettings
-                    key={machineId(conn)}
-                    gateway={conn}
-                    speechPrefs={speechPrefs}
-                    onSpeechChange={changeSpeech}
-                    contextSessionId={contextSession?.url === conn.url ? contextSession.sid : undefined}
-                    isProvidersOpen={conn.url === providerMachineUrl}
-                    focusProviderId={conn.url === providerMachineUrl ? providerId : undefined}
-                    search={search}
-                  />
-                )}
-              />
-            ) : (
-              <Text as="p" variant="description" className="px-4 py-4 text-center">
-                No paired machines.
-              </Text>
-            )}
-            {hiddenMachines.length > 0 && (
-              <Text as="p" role="status" variant="meta" className="border-t border-edge px-3 py-3 sm:px-4">
-                Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
-              </Text>
-            )}
-          </SettingsColumn>
-
-          <SettingsColumn
-            title="Application"
-            disclosure={{
-              isOpen: appOpen || Boolean(needle),
-              onToggle: () => setAppOpen((open) => !open),
-              label: `${appOpen ? 'Hide' : 'Show'} application settings`,
-            }}
-          >
-            {err && (
-              <div className="p-3 sm:p-4">
-                <Alert variant="destructive">{err}</Alert>
-              </div>
-            )}
-
-            {isAppEmpty && (
-              <Text as="p" role="status" variant="description" className="px-3 py-4 text-center [overflow-wrap:anywhere] sm:px-4">
-                No application settings match “{search.trim()}”.
-              </Text>
-            )}
-            <div className="min-w-0 divide-y divide-edge bg-panel empty:hidden">
-              {/* Only the desktop app has this state: Vis on this computer and its update. */}
-              {local.engine && isEngineShown && (
-                <div className="px-3 py-3 sm:px-4">
-                  <ThisComputer
-                    engine={local.engine}
-                    isChecking={local.isChecking}
-                    isCheckFailed={local.isCheckFailed}
-                    {...ENGINE_VERBS}
-                    onConnect={
-                      local.isGatewayOpen && !isLocalPaired(gateways, local.gatewayId)
-                        ? connectEngine
-                        : undefined
-                    }
-                  />
-                </div>
-              )}
-              {appRows.map((row) => (
-                <div
-                  key={row.label}
-                  className={
-                    row.isStacked
-                      ? 'space-y-3 px-3 py-3 sm:px-4'
-                      : 'flex items-center justify-between gap-4 px-3 py-3 sm:px-4'
+            <div className="sticky top-0 z-10 bg-panel-2 p-3 sm:px-4">
+              <Input
+                ref={searchInput}
+                type="search"
+                icon={<SearchIcon className="size-4" />}
+                action={search && <CloseButton aria-label="Clear settings search" onClick={clearSearch} />}
+                aria-label="Search settings"
+                placeholder="Search  /"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  // One Escape, one surface: the search clears before the dialog closes.
+                  if (event.key === 'Escape' && search) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    clearSearch();
                   }
-                >
-                  <div className="min-w-0 space-y-1">
-                    <Text as="p" variant="label">
-                      {row.label}
-                    </Text>
-                    {row.description && (
-                      <Text as="p" variant="description">
-                        {row.description}
-                      </Text>
-                    )}
-                  </div>
-                  {row.control}
-                </div>
-              ))}
+                }}
+              />
             </div>
-            {isThemeShown && (
-              <SettingsPanel title="Theme">
-                <div className="grid grid-cols-1 gap-px bg-edge">
-                  {/* NO MODE COLUMN. Every theme is named `Blockether Light`, `Solarized
-                      Dark`, `Vis Light`, so a trailing `light`/`dark` restated the last word
-                      of its own row six times down the list. The name is the whole answer. */}
-                  {isAutoThemeShown && (
-                    <ItemChoiceCell
-                      title="Auto"
-                      sub="Follows the system"
-                      variant="list"
-                      selected={pref === AUTO_THEME_PREF}
-                      isLeaf
-                      disabled={pending?.startsWith('theme:') ?? false}
-                      onClick={() => void chooseTheme(AUTO_THEME_PREF)}
-                    />
-                  )}
-                  {themeChoices.map((choice) => (
-                    <ItemChoiceCell
-                      key={choice.id}
-                      title={choice.label}
-                      variant="list"
-                      selected={pref === choice.id}
-                      isLeaf
-                      disabled={pending?.startsWith('theme:') ?? false}
-                      onClick={() => void chooseTheme(choice.id)}
-                    />
-                  ))}
-                </div>
-              </SettingsPanel>
+            {!needle && (
+              <>
+                {selected && navGroup(
+                  gateways.length > 1 ? 'Machine' : machineLabel(selected),
+                  <>
+                    {gateways.length > 1 && (
+                      <div className="px-3 pb-2 sm:px-4">
+                        <Select
+                          aria-label="Machine"
+                          className="w-full"
+                          value={machineId(selected)}
+                          options={gateways.map((conn) => ({ value: machineId(conn), label: machineLabel(conn) }))}
+                          onValueChange={setSelectedId}
+                        />
+                      </div>
+                    )}
+                    {sections.map((section) => navItem(section.id, section.title))}
+                  </>,
+                )}
+                {navGroup('Machines', navItem('machines', 'Paired machines'), addMachineButton)}
+                {navGroup('Application', (
+                  <>
+                    {navItem('app:general')}
+                    {!hasBrandTheme && navItem('app:theme')}
+                    {navItem('app:diagnostics')}
+                  </>
+                ))}
+              </>
             )}
-            {isDiagnosticsShown && (
-              <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+          </nav>
+          <main
+            aria-label={needle ? 'Search results' : sectionTitle(page)}
+            className={cn(
+              'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain',
+              !isPageShown && !needle && 'hidden sm:block',
             )}
-          </SettingsColumn>
+          >
+            <div className="mx-auto w-full max-w-4xl sm:px-8 sm:py-6">{content}</div>
+          </main>
         </div>
-        </SettingsBandsOpen.Provider>
       </DialogContent>
     </Dialog>
   );
