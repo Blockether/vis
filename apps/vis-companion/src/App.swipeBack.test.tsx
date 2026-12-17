@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderApp, sessionArrived } from './app-harness';
 import { listSession } from './screens/sessions-screen-harness';
-import { drag } from './lib/pull-to-search.fixture';
+import { drag, fireTouch } from './lib/pull-to-search.fixture';
 
 let restore = () => {};
 afterEach(() => {
@@ -42,6 +42,42 @@ const swipe = (element: Element, x: number, distance: number) =>
 // everywhere else on that phone — a finger in from the left edge — has to mean it
 // here too, without reaching for the arrow at the top of the glass.
 describe('swiping in from the edge of a transcript', () => {
+  it('keeps the list as the destination when the parent arrives mid-swipe', async () => {
+    window.location.hash = '#/s/child';
+    const child = listSession({
+      id: 'child', title: 'Child task',
+      agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' },
+    });
+    const view = renderApp({ machines: [{
+      sessions: [listSession({ id: 'lead', title: 'Leader session' })],
+      routes: { '/v1/sessions/child': child },
+    }] });
+    restore = view.restore;
+    const fetch = globalThis.fetch;
+    let resume!: () => void;
+    const delay = new Promise<void>((resolve) => { resume = resolve; });
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('/sessions/child')) await delay;
+      return fetch(input, init);
+    };
+    const pane = await waitFor(() => {
+      const top = view.baseElement.querySelector('main')?.lastElementChild;
+      expect(top).toHaveClass('bg-ink');
+      return top!;
+    });
+    await sessionArrived();
+    act(() => {
+      fireTouch(pane, 'touchstart', [{ x: 6, y: 300 }]);
+      fireTouch(pane, 'touchmove', [{ x: FAR, y: 300 }]);
+    });
+    expect(screen.getByRole('region', { name: 'Sessions' })).toBeVisible();
+    resume();
+    await screen.findAllByTitle('Open the parent session');
+    act(() => { fireTouch(pane, 'touchend', []); });
+    await waitFor(() => expect(location.hash).toBe('#/'));
+    view.unmount();
+  });
+
   it('goes back to the session list', async () => {
     window.location.hash = '';
     const view = renderApp({ machines: fleet() });

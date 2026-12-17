@@ -856,7 +856,6 @@ export function App({ launch = null }: AppProps = {}) {
   const reportParent = useCallback((sid: string, parentId: string | null) => {
     setParents((known) => (known[sid] === parentId ? known : { ...known, [sid]: parentId }));
   }, []);
-  const parentSid = openTarget ? (parents[openTarget.sid] ?? null) : null;
   // THE SESSION PANES ARE A STACK ON A PHONE: the parent of a subagent session stands under
   // it, so the back swipe uncovers the parent as it was left, and the step back mounts
   // nothing. Each pane keeps its key, so a screen that moves between the two places keeps
@@ -867,10 +866,15 @@ export function App({ launch = null }: AppProps = {}) {
   if (!openTarget && freshKeys.size > 0) setFreshKeys(new Set());
   const [lastPaneKey, setLastPaneKey] = useState<string | null>(null);
   if (openKey && openKey !== lastPaneKey) setLastPaneKey(openKey);
+  // Until the snapshot arrives, the opener is the pane waiting underneath.
+  const parentSid = openTarget
+    ? openTarget.sid in parents ? parents[openTarget.sid] : (openTarget.from ?? null)
+    : null;
+  const [backSid, setBackSid] = useState<string | null>(null);
   const goBack = useCallback(() => {
-    if (openTarget && parentSid) openGatewaySession(openTarget.conn, parentSid);
+    if (openTarget && backSid) openGatewaySession(openTarget.conn, backSid);
     else leaveSession();
-  }, [openTarget, parentSid, openGatewaySession, leaveSession]);
+  }, [openTarget, backSid, openGatewaySession, leaveSession]);
 
   // Android's hardware/gesture back. Registering a listener REPLACES Capacitor's
   // default, which is `history.back()` — the thing that did nothing here. One
@@ -1481,10 +1485,10 @@ export function App({ launch = null }: AppProps = {}) {
     page: edgePage(shellView, isDesk),
     holds: openTarget?.sid ?? null,
   });
-  // A stroke to a parent session uncovers no list and no app bar. The choice is made
-  // before the stroke and kept to its end: the parent opens before the stroke lets go.
-  const [isParentStroke, setParentStroke] = useState(false);
-  if (!edgeBack.isSwiping && isParentStroke !== !!parentSid) setParentStroke(!!parentSid);
+  // Keep the revealed pane and the back action on the same destination, even if
+  // the snapshot names a parent while the finger is down.
+  if (!edgeBack.isBacking && backSid !== parentSid) setBackSid(parentSid);
+  const isParentStroke = !!backSid && (!edgeBack.isSwiping || edgeBack.isBacking);
   const isListStroke = edgeBack.isSwiping && !isParentStroke;
 
   useEffect(() => {
@@ -1551,12 +1555,7 @@ export function App({ launch = null }: AppProps = {}) {
     !(shellView === 'session' && openTarget && isLiveVoiceOf(voice, normalizeBase(openTarget.conn.url), openTarget.sid));
   // The pane under the open one: its parent, or until that is known, the session that opened it.
   const isScreenUp = shellView === 'session' && !!openTarget && !!client && !!subscriptions;
-  const underSid =
-    !canSplit && isScreenUp && openTarget
-      ? openTarget.sid in parents
-        ? parents[openTarget.sid]
-        : (openTarget.from ?? null)
-      : null;
+  const underSid = !canSplit && isScreenUp && backSid !== openTarget?.sid ? backSid : null;
   const panes: { key: string; target: typeof openTarget; isTop: boolean }[] = [];
   if (underSid && openTarget)
     panes.push({ key: paneKey(openTarget.conn, underSid), target: { conn: openTarget.conn, sid: underSid }, isTop: false });

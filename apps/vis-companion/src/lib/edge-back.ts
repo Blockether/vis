@@ -436,6 +436,8 @@ export interface EdgeBackPanes {
    * must be on the glass.
    */
   readonly isSwiping: boolean;
+  /** Only the way out, not the slide into a session. */
+  readonly isBacking: boolean;
   /**
    * Take the way back with no finger on the pane: the header's arrow and the phone's
    * own back. The page slides out, then the step is taken. A stroke in flight is
@@ -950,5 +952,5 @@ export function useEdgeBack(
   }, []);
   const drag = useCallback((step: number | null) => hands.current?.drag(step), []);
 
-  return { pane: setPane, under: setUnder, isSwiping: swiping || isEntering, leave, drag };
+  return { pane: setPane, under: setUnder, isSwiping: swiping || isEntering, isBacking: swiping, leave, drag };
 }
