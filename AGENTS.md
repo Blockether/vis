@@ -56,7 +56,8 @@
 ## Checks
 - Rust -> use `rs.workspace` to find the crate, `rs.repl_eval` for probes, `rs.run_tests` for affected
   tests, `rs.check` for Clippy and `rs.format` for formatting. For the terminal client select `vis-tui`.
-- Companion edit -> `npm ci && npm run typecheck` in `apps/vis-companion`.
+- Companion edit -> `npm run typecheck` in `apps/vis-companion`. The live Vite (:5273) serves from
+  its `node_modules`: run `npm ci` only when `package-lock.json` changed or `node_modules` is missing.
 - Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`; commit
   its outputs in the same commit. After a merge or rebase -> run `gen` again: generated files keep
   our side without a conflict (`.gitattributes`).
