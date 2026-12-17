@@ -3,7 +3,8 @@
 Status: partly built. Built: the shared quota router (`f80ffbfcc`), rule 3 for sessions
 and subagents, account ids and order (step 1, `aa2acb874`) and per-account auth files,
 locks, leases, projects and the migration (step 2, `30fb2e6a6`). Not built: the router
-steps (3), the contract and clients (4), and the gateway handlers for the account paths.
+steps (3), the gateway handlers for the account paths, and the TUI and Companion screens.
+Step 4 so far: the contract (`fdd9cfc33`) and the SDK routes (`83b004e24`).
 
 ## Goal
 
@@ -165,7 +166,7 @@ The gateway owns accounts. The SDK follows the contract. These rules are fixed:
    account only where the person chose one: sign-in, logout, a limits read or a session pin.
    It never retries on another account and never reads quota to choose one.
 
-Contract shape:
+Contract shape (built in `fdd9cfc33`; fixture `contract/fixtures/provider-accounts.json`):
 
 - `GET /v1/providers` rows list `accounts: [{account, label, provider_account, is_primary,
   status, limits}]`.
