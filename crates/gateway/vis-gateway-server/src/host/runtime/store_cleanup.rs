@@ -1,6 +1,6 @@
 //! Stage the selected runtime packages for the gateway.
 
-use super::{Package, Target, digest, session_peer, stage_bundled};
+use super::{Package, Target, digest, refresh_bundled, session_peer};
 use std::{
     fs::{self, File, OpenOptions, ReadDir},
     io,
@@ -210,7 +210,7 @@ pub(crate) fn selected(home: &Path, bundle: &Path, report: bool) -> io::Result<(
         return Ok(());
     };
     for package in packages {
-        stage_bundled(bundle, &home, &package.descriptor().id)?;
+        refresh_bundled(bundle, &home, &package.descriptor().id)?;
     }
     Ok(())
 }
@@ -308,6 +308,38 @@ mod tests {
         let selected = selected_packages(&home.0, Some(&bundle)).unwrap();
         assert_eq!(selected[0].descriptor().version, "2.0.0");
         assert!(bundled.root().is_dir());
+    }
+
+    #[test]
+    fn startup_replaces_a_version_whose_files_changed() {
+        let home = Home::new();
+        let bundle = home.select("chosen", "");
+        let source = write_package(&bundle, "1.0.0", 1);
+        fs::write(source.root().join("bin/toy"), b"new").unwrap();
+        let old = write_package(&home.0, "1.0.0", 1).root().to_owned();
+        fs::write(old.join("bin/toy"), b"old").unwrap();
+        let toy = || fs::read(old.join("bin/toy")).unwrap();
+        // An extension install runs beside a gateway, so it replaces nothing.
+        assert!(!super::super::stage_bundled(&bundle, &home.0, "toy").unwrap());
+        let port = hold(&home.0).unwrap();
+        selected(&home.0, &bundle, false).unwrap();
+        assert_eq!(toy(), b"old");
+        drop(port);
+        selected(&home.0, &bundle, false).unwrap();
+        assert_eq!(toy(), b"new");
+        // A second start keeps the same copy, with the files that the runtime wrote.
+        fs::write(old.join("bin/cache"), b"").unwrap();
+        selected(&home.0, &bundle, false).unwrap();
+        assert!(old.join("bin/cache").is_file());
+        assert_eq!(
+            fs::read_dir(home.0.join("runtimes/toy")).unwrap().count(),
+            1
+        );
+        // A runtime that a person installed keeps its bytes.
+        fs::write(old.join("bin/toy"), b"own").unwrap();
+        fs::write(home.0.join("runtimes/.managed-toy.json"), "{}").unwrap();
+        selected(&home.0, &bundle, false).unwrap();
+        assert_eq!(toy(), b"own");
     }
 
     #[test]

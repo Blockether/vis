@@ -868,6 +868,18 @@ pub(super) fn bundle_resources(bundle: &Path) -> io::Result<PathBuf> {
 /// Return true when a version was copied. A clean Vis home can then install
 /// extensions without a separate runtime install.
 pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<bool> {
+    stage_versions(bundle, home, id, false)
+}
+
+/// Stage like [`stage_bundled`] and also replace a version whose files differ from
+/// the bundle. The version does not change with each SDK change, and an old SDK
+/// does not fit a new gateway. The caller holds the store lock, so nobody uses it.
+fn refresh_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<bool> {
+    let replace = !managed::overrides(&home.join("runtimes"), id);
+    stage_versions(bundle, home, id, replace)
+}
+
+fn stage_versions(bundle: &Path, home: &Path, id: &str, replace: bool) -> io::Result<bool> {
     let source = bundle.join("runtimes").join(id);
     if !package::valid_id(id) || !source.is_dir() {
         return Ok(false);
@@ -880,7 +892,8 @@ pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<
             continue;
         }
         let destination = parent.join(entry.file_name());
-        if destination.exists() {
+        let is_old = destination.exists();
+        if is_old && (!replace || holds_tree(&entry.path(), &destination)?) {
             continue;
         }
         fs::DirBuilder::new()
@@ -891,8 +904,25 @@ pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<
             .uuid()
             .ok_or_else(|| io::Error::other("Cannot make a staging name."))?;
         let scratch = parent.join(format!(".stage-{id}"));
-        let result =
-            copy_tree(&entry.path(), &scratch).and_then(|()| fs::rename(&scratch, &destination));
+        let result = copy_tree(&entry.path(), &scratch).and_then(|()| {
+            let old = if is_old {
+                store_cleanup::tombstone(&destination)?
+            } else {
+                None
+            };
+            let moved = fs::rename(&scratch, &destination);
+            if let Some(old) = old {
+                if moved.is_err() {
+                    fs::rename(&old, &destination)?;
+                } else if let Err(error) = fs::remove_dir_all(&old) {
+                    glog!(
+                        "Cannot remove the replaced runtime {}: {error}",
+                        old.display()
+                    );
+                }
+            }
+            moved
+        });
         if result.is_err() {
             let _ = fs::remove_dir_all(&scratch);
         }
@@ -900,6 +930,26 @@ pub(super) fn stage_bundled(bundle: &Path, home: &Path, id: &str) -> io::Result<
         staged = true;
     }
     Ok(staged)
+}
+
+/// True when `to` holds each file of `from` with the same bytes. `to` can hold
+/// more, such as the bytecode that a runtime writes.
+fn holds_tree(from: &Path, to: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let same = if entry.file_type()?.is_dir() {
+            target.is_dir() && holds_tree(&source, &target)?
+        } else {
+            target.is_file()
+                && fs::metadata(&target)?.len() == entry.metadata()?.len()
+                && fs::read(&source)? == fs::read(&target)?
+        };
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Copy a runtime package. A link in a package is an error.
