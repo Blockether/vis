@@ -44,6 +44,17 @@ it('pages through Search recents from the title without adding history or losing
     await waitFor(() => expect(location.hash).toContain('new'));
     expect((await screen.findByLabelText('Message Vis') as HTMLTextAreaElement).value).toBe('keep this');
     expect(history.length).toBe(entries);
+
+    // The pane can sit to the right of the viewport edge. Its own edge still
+    // belongs to Back, even when the finger lands on a swipeable title.
+    const pane = document.querySelector('main')!.lastElementChild!;
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 0, 360, 800));
+    const heading = document.querySelector('[data-session-header] h1')!;
+    act(() => {
+      drag(heading, { x: 52, y: 40 }, [{ x: -40, y: 40 }]);
+      drag(heading, { x: 390, y: 40 }, [{ x: 290, y: 40 }]);
+    });
+    expect(location.hash).toContain('new');
   } finally {
     view.restore();
   }

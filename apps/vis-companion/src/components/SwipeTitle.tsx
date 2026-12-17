@@ -1,5 +1,5 @@
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react';
-import { EDGE_EASING, EDGE_ZONE_PX, isLayerUp } from '../lib/edge-back';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { EDGE_EASING, isLayerUp, registerTitleSwipe } from '../lib/edge-back';
 import { machineLabel, projectPath } from '../lib/fleet';
 import { selectionHaptic } from '../lib/host';
 import { RecentContext, type Recent } from '../lib/session-recents';
@@ -17,6 +17,7 @@ export function SwipeTitle({ swipeKey, menuOpen, className, children }: {
   children: ReactNode;
 }) {
   const source = useContext(RecentContext);
+  const zone = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const offset = swipeKey && source?.current?.arrival(swipeKey);
@@ -41,7 +42,6 @@ export function SwipeTitle({ swipeKey, menuOpen, className, children }: {
     setFailed(false);
     if (!swipeKey || menuOpen || event.touches.length !== 1 || isLayerUp()) return;
     const { clientX: x, clientY: y } = event.touches[0];
-    if (x <= EDGE_ZONE_PX || x >= window.innerWidth - EDGE_ZONE_PX) return;
     stroke.current = { x, y, time: event.timeStamp, dx: 0, speed: 0 };
   }
   function move(event: TouchEvent) {
@@ -75,12 +75,18 @@ export function SwipeTitle({ swipeKey, menuOpen, className, children }: {
     else setFailed(true);
   }
 
+  useLayoutEffect(() => {
+    if (zone.current) return registerTitleSwipe(zone.current, { start, move, release, cancel });
+  });
+  useLayoutEffect(() => { cancel(); }, [source, swipeKey, menuOpen]);
+
   if (!source || !swipeKey) return <div className={className}>{children}</div>;
   const next = preview?.next;
   return (
     <div
       className={`${className} touch-pan-y select-none overflow-hidden`}
-      onTouchStart={start} onTouchMove={move} onTouchEnd={release} onTouchCancel={cancel}
+      ref={zone}
+      data-swipe-title
       onKeyDownCapture={() => { suppressTap.current = false; }}
       onClickCapture={(event) => {
         if (suppressTap.current && event.detail) {

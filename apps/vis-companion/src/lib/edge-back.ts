@@ -33,6 +33,20 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useSessionActive } from './session-active';
 import { isAppForeground, isKeyboardInputElement } from './viewport';
 
+type TitleSwipe = {
+  start(event: TouchEvent): void;
+  move(event: TouchEvent): void;
+  release(event: TouchEvent): void;
+  cancel(): void;
+};
+
+// The pane owns the touch stream. The title only supplies the actions for its zone.
+const titleSwipes = new WeakMap<Element, TitleSwipe>();
+export function registerTitleSwipe(element: Element, actions: TitleSwipe) {
+  titleSwipes.set(element, actions);
+  return () => { titleSwipes.delete(element); };
+}
+
 /** A finger, in client coordinates. */
 export interface EdgePoint {
   readonly x: number;
@@ -635,7 +649,13 @@ export function useEdgeBack(
   }, [isEntering, pane]);
 
   useEffect(() => {
-    if (!pane || !hasDoor) return;
+    // A wide native session still pages through titles, but has no back gesture.
+    if (!pane || (!hasDoor && !holds)) return;
+    let title: Element | null = null;
+    const cancelTitle = () => {
+      if (title) titleSwipes.get(title)?.cancel();
+      title = null;
+    };
     const view = pane.ownerDocument.defaultView;
     let gesture: EdgeGesture | null = null;
     let stage: EdgeStage | null = null;
@@ -774,6 +794,7 @@ export function useEdgeBack(
     };
 
     const leave = () => {
+      cancelTitle();
       if (isLeaving) return;
       // A page that is still on its way, in or home, takes the plain step.
       if (entering.current || landing) {
@@ -807,6 +828,7 @@ export function useEdgeBack(
         if (driven !== null && stage) finish(false, driven);
         return;
       }
+      cancelTitle();
       if (driven === null) {
         if (isLeaving || entering.current) return;
         // THE PHONE TOOK THE TOUCH THAT BEGAN THIS STROKE. The page saw the start of the
@@ -838,9 +860,10 @@ export function useEdgeBack(
       driven = floor + Math.max(0, Math.min(step, 1)) * (stage.width - floor);
       edgePaint(stage, driven);
     };
-    hands.current = { leave, drag };
+    if (hasDoor) hands.current = { leave, drag };
 
-    const onStart = (event: Event) => {
+    const onStart = (event: TouchEvent) => {
+      cancelTitle();
       if (landing || entering.current) return;
       // A STROKE STILL ON THE STAGE NEVER ENDED HERE. A second finger refused its
       // gesture, or its lift went to a node that left the tree. Send it home first.
@@ -849,20 +872,28 @@ export function useEdgeBack(
         finish(false, driven ?? gesture?.across ?? 0);
         return;
       }
-      const touchEvent = event as TouchEvent;
-      const at = pointOf(touchEvent);
-      const started = at
-        ? edgeStart(pane.getBoundingClientRect(), touchEvent.touches.length, at)
-        : null;
-      // The strip is asked about FIRST, so the walk up the tree only happens for
-      // the few touches that landed where the gesture could begin at all.
-      gesture = started && edgeIsFree(touchEvent.target, pane, isLayer) ? started : null;
+      gesture = null;
+      const at = pointOf(event);
+      if (!at || event.touches.length !== 1) return;
+      const box = pane.getBoundingClientRect();
+      const started = edgeStart(box, event.touches.length, at);
+      // Pick once. A blocked or cancelled edge never falls through to paging.
+      if (!started) {
+        if (!holds || isLayer || at.x < box.left) return;
+        const right = box.right || view?.innerWidth || 0;
+        if (at.x >= right - EDGE_ZONE_PX) return;
+        title = event.target instanceof Element ? event.target.closest('[data-swipe-title]') : null;
+        if (title) titleSwipes.get(title)?.start(event);
+        return;
+      }
+      if (!hasDoor || !edgeIsFree(event.target, pane, isLayer)) return;
+      gesture = started;
       velocity = 0;
       isKeyboardDropped = false;
-      from = touchEvent.target;
+      from = event.target;
       isScrollHeld = false;
       lastAt = event.timeStamp;
-      lastX = at?.x ?? 0;
+      lastX = at.x;
       // THE STAGE IS SET UNDER THE FINGER, BEFORE IT MOVES. Bringing the app bar and the
       // list back is a React commit; made at the first move, it took that move's frame
       // and the page stuck, then jumped. Behind a page that has not moved, it is unseen.
@@ -872,11 +903,11 @@ export function useEdgeBack(
       }
     };
 
-    const onMove = (event: Event) => {
+    const onMove = (event: TouchEvent) => {
+      if (title) return titleSwipes.get(title)?.move(event);
       if (!gesture) return;
-      const touchEvent = event as TouchEvent;
-      const at = pointOf(touchEvent);
-      const next = at ? edgeMove(gesture, touchEvent.touches.length, at) : null;
+      const at = pointOf(event);
+      const next = at ? edgeMove(gesture, event.touches.length, at) : null;
       if (at) track(at, event.timeStamp);
       if (!next) {
         // The stroke stopped being a way back — the finger turned into a scroll,
@@ -909,7 +940,12 @@ export function useEdgeBack(
     };
 
     // The lift is the commitment.
-    const onEnd = (event: Event) => {
+    const onEnd = (event: TouchEvent) => {
+      if (title) {
+        const actions = titleSwipes.get(title);
+        title = null;
+        return actions?.release(event);
+      }
       if (!gesture) return;
       // A finger that stopped before it let go throws nothing, whatever it did before.
       if (event.timeStamp - lastAt > EDGE_STILL_MS) velocity = 0;
@@ -920,6 +956,7 @@ export function useEdgeBack(
     // A cancel is not a lift. WebKit sends one when it hands the drag to a native
     // scroller, and a stroke the browser took away was never released here.
     const onCancel = () => {
+      cancelTitle();
       // The phone's own stroke holds the stage: its cancel is not this touch's.
       if (driven !== null) return;
       if (gesture || stage) finish(false, gesture?.across ?? 0);
@@ -930,6 +967,7 @@ export function useEdgeBack(
     pane.addEventListener('touchend', onEnd, { capture: true, passive: true });
     pane.addEventListener('touchcancel', onCancel, { capture: true, passive: true });
     return () => {
+      cancelTitle();
       pane.removeEventListener('touchstart', onStart, true);
       pane.removeEventListener('touchmove', onMove, true);
       pane.removeEventListener('touchend', onEnd, true);
