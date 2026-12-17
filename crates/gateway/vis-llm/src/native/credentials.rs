@@ -660,6 +660,25 @@ impl NativeCredentials {
         }
         .ok_or(CredentialError::Missing)
     }
+    /// Another account with the same workspace or organization id as `token`.
+    /// Such an id does not name one person, so the person decides.
+    pub(crate) fn shared_match(
+        &self,
+        a: OAuth,
+        account: Option<&str>,
+        token: &OAuthToken,
+    ) -> Option<Account> {
+        let kind = oauth_kind(a);
+        let shared = token.account.as_deref().filter(|_| !per_person(kind))?;
+        let target = self.target(kind, account, None).ok()?;
+        let accounts = self.ordered_accounts(kind);
+        let holds = |a: &Account| a.provider_account.as_deref() == Some(shared);
+        // The person answered before when the target already holds the id.
+        if accounts.iter().any(|a| a.id == target && holds(a)) {
+            return None;
+        }
+        accounts.into_iter().find(|a| a.id != target && holds(a))
+    }
     /// Save an OAuth sign-in. Returns the account UUID that holds it.
     pub(crate) async fn save_oauth(
         &self,

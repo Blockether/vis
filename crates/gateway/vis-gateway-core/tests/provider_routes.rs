@@ -513,7 +513,31 @@ fn account_routes_name_the_account_and_refuse_unknown_ids() {
         )));
         assert_eq!(res.status, 400, "{label}");
     }
+    for confirm in [json!("maybe"), json!(true)] {
+        let res = ready(g.handle(request(
+            "POST",
+            &format!("{base}/auth/complete"),
+            json!({"flow_id":"f","confirm":confirm}),
+        )));
+        assert_eq!(res.status, 400, "{confirm}");
+    }
     assert_eq!(host.calls.borrow().len(), calls.len());
+    success(
+        &g,
+        request(
+            "POST",
+            &format!("{base}/auth/complete"),
+            json!({"flow_id":"f","confirm":"same"}),
+        ),
+        "provider_auth",
+    );
+    assert_eq!(
+        host.calls.borrow().last().unwrap(),
+        &(
+            ProviderOp::AuthComplete,
+            json!({"flow_id":"f","input":null,"confirm":"same","account":ACCOUNT})
+        )
+    );
 }
 
 #[test]
