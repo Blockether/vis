@@ -4,12 +4,16 @@ import type {
   AuthFlow,
   AuthPurpose,
   ProviderAuthState,
+  ProviderAccount,
   ProviderLimitRow,
+  ProviderLimits,
   ProviderPreset,
   ProviderResetOutcome,
   RouterProvider,
 } from '../lib/types';
 import { ProviderLimitReset } from './ProviderLimitReset';
+import { ProviderAccounts } from './ProviderAccounts';
+import { accountErrorText } from '../lib/provider-accounts';
 import { humanMs, legacyQuotaValue, providerQuotaMark } from './provider-limits';
 import { clientAuthFlow, watchAuth, type AuthWatch } from '../lib/oauth';
 import { openExternalUrl } from '../lib/desktop';
@@ -39,6 +43,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem 
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+
+/** The account argument of a sign-in call: none for the primary path. */
+function accountArgs(account: string | undefined): [] | [string] {
+  return account ? [account] : [];
+}
 
 /** The daemon classifies live evidence once; every surface only paints it. */
 export function providerAuthState(provider: RouterProvider): ProviderAuthState {
@@ -337,8 +346,17 @@ export interface ProviderAuth extends ProviderFleet {
   /** Values of the flow's extra `fields`, by field id. */
   fieldValues: Record<string, string>;
   setFieldValue: (id: string, value: string) => void;
-  /** `purpose` `console` starts the Alibaba Cloud sign-in that reads a plan quota. */
-  signIn: (provider: RouterProvider, purpose?: AuthPurpose) => Promise<void>;
+  /**
+   * `purpose` `console` starts the Alibaba Cloud sign-in that reads a plan quota.
+   * `account` signs in that account the person chose; without it, the primary.
+   */
+  signIn: (provider: RouterProvider, purpose?: AuthPurpose, account?: ProviderAccount) => Promise<void>;
+  /** Add an account with a label; it starts signed out. Throws what the gateway refused. */
+  addAccount: (provider: RouterProvider, label: string) => Promise<void>;
+  /** Sign one account out. Throws what the gateway refused. */
+  signOutAccount: (provider: RouterProvider, account: ProviderAccount) => Promise<void>;
+  /** The live limits of one account. */
+  accountLimits: (provider: RouterProvider, account: ProviderAccount) => Promise<ProviderLimits>;
   /** End the Alibaba Cloud sign-in of an Alibaba plan. Its API key stays. */
   disconnectConsole: (provider: RouterProvider) => Promise<void>;
   recheck: (providerId: string) => Promise<void>;
@@ -609,12 +627,19 @@ export function useProviderAuth(
                   started.flow_id,
                   input,
                   filledFields(fieldValuesRef.current),
+                  ...accountArgs(started.account),
                 )
-              : clientRef.current.completeProviderAuth(started.provider_id, started.flow_id, input),
+              : clientRef.current.completeProviderAuth(
+                  started.provider_id,
+                  started.flow_id,
+                  input,
+                  ...accountArgs(started.account),
+                ),
           poll: async () => {
             const verdict = await clientRef.current.pollProviderAuth(
               started.provider_id,
               started.flow_id,
+              ...accountArgs(started.account),
             );
             const lines = verdict.instructions;
             // A provider's own sign-in prints its lines while it runs; show the latest.
@@ -624,7 +649,12 @@ export function useProviderAuth(
               );
             return verdict;
           },
-          cancel: () => clientRef.current.cancelProviderAuth(started.provider_id, started.flow_id),
+          cancel: () =>
+            clientRef.current.cancelProviderAuth(
+              started.provider_id,
+              started.flow_id,
+              ...accountArgs(started.account),
+            ),
         },
         (verdict) => {
           setFlow(null);
@@ -635,7 +665,9 @@ export function useProviderAuth(
             setNote(
               started.purpose === 'console'
                 ? 'Connected the Alibaba Cloud account.'
-                : `Signed in to ${started.provider_id}.`,
+                : started.account_label
+                  ? `Signed in to ${started.provider_id} as ${started.account_label}.`
+                  : `Signed in to ${started.provider_id}.`,
               started.provider_id,
             );
             void reload(undefined, { force: true });
@@ -648,7 +680,7 @@ export function useProviderAuth(
   );
 
   const signIn = useCallback(
-    async (provider: RouterProvider, purpose?: AuthPurpose) => {
+    async (provider: RouterProvider, purpose?: AuthPurpose, account?: ProviderAccount) => {
       const generation = ++startGeneration.current;
       stopPolling();
       setFlow(null);
@@ -659,18 +691,31 @@ export function useProviderAuth(
       setApiKey('');
       await (async () => {
         try {
-          const started = await client.startProviderAuth(provider.id, contextSessionId, purpose);
+          const started = await client.startProviderAuth(
+            provider.id,
+            contextSessionId,
+            purpose,
+            ...accountArgs(account?.account),
+          );
           if (generation !== startGeneration.current) {
-            void client.cancelProviderAuth(started.provider_id, started.flow_id).catch(() => {});
+            void client
+              .cancelProviderAuth(started.provider_id, started.flow_id, ...accountArgs(account?.account))
+              .catch(() => {});
             return;
           }
           let url = started.url;
           if (url == null) url = started.verification_uri;
-          const presented = clientAuthFlow({ ...started, url }, client.base);
+          const presented = clientAuthFlow(
+            account
+              ? { ...started, url, account: account.account, account_label: account.label }
+              : { ...started, url },
+            client.base,
+          );
           setFlow(presented);
           watchFlow(presented);
         } catch (e) {
-          if (generation === startGeneration.current) setErr((e as Error).message, provider.id);
+          if (generation === startGeneration.current)
+            setErr(account ? accountErrorText(e) : (e as Error).message, provider.id);
         }
       })().finally(() => {
         if (generation === startGeneration.current) setPending(null);
@@ -762,6 +807,32 @@ export function useProviderAuth(
   const hasPendingReset = useCallback(
     (providerId: string, accountId: string) =>
       client.hasPendingProviderReset(providerId, accountId),
+    [client],
+  );
+
+  /** Add an account with a label. A failure reaches the caller, which shows it on the form. */
+  const addAccount = useCallback(
+    async (provider: RouterProvider, label: string) => {
+      const added = await client.addProviderAccount(provider.id, label);
+      setNote(`Added the account ${added.label ?? label}. Sign in to use it.`, provider.id);
+      await reload(undefined, { force: true });
+    },
+    [client, reload, setNote],
+  );
+
+  /** Sign one account out. A failure reaches the caller, which shows it on that account. */
+  const signOutAccount = useCallback(
+    async (provider: RouterProvider, account: ProviderAccount) => {
+      await client.logoutProviderAccount(provider.id, account.account);
+      setNote(`Signed out of ${account.label}.`, provider.id);
+      await reload(undefined, { force: true });
+    },
+    [client, reload, setNote],
+  );
+
+  const accountLimits = useCallback(
+    (provider: RouterProvider, account: ProviderAccount) =>
+      client.providerAccountLimits(provider.id, account.account),
     [client],
   );
 
@@ -907,6 +978,9 @@ export function useProviderAuth(
     fieldValues,
     setFieldValue,
     signIn,
+    addAccount,
+    signOutAccount,
+    accountLimits,
     disconnectConsole,
     recheck,
     resetLimits,
@@ -1494,7 +1568,9 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
         const mark = providerQuotaMark(provider);
         const limits = provider.limits?.dynamic?.limits ?? [];
         const unlimitedOnly = limits.length > 0 && limits.every((row) => row.is_unlimited);
-        const canExpand = authed && !unlimitedOnly;
+        // Accounts live in the fold, so a provider that reports them always opens.
+        const hasAccounts = provider.accounts !== undefined;
+        const canExpand = authed && (!unlimitedOnly || hasAccounts);
         const isOpen = canExpand && expanded.has(provider.id);
         const panelId = `provider-limits-${provider.id}`;
         const hasLimits = limits.some(
@@ -1605,7 +1681,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   selected={provider.id === focusId}
                   aria-current={provider.id === focusId || undefined}
                   className={`${settingsRowHeight} min-w-0 gap-3 py-0`}
-                  disabled={authed && unlimitedOnly}
+                  disabled={authed && !canExpand}
                   aria-expanded={canExpand ? isOpen : undefined}
                   aria-controls={isOpen ? panelId : undefined}
                   onClick={() => {
@@ -1662,6 +1738,14 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     onConsume={(accountId) => auth.resetLimits(provider.id, accountId)}
                   />
                 )}
+                <ProviderAccounts
+                  provider={provider}
+                  now={now}
+                  onAdd={(label) => auth.addAccount(provider, label)}
+                  onSignIn={(account) => auth.signIn(provider, undefined, account)}
+                  onSignOut={(account) => auth.signOutAccount(provider, account)}
+                  onLimits={(account) => auth.accountLimits(provider, account)}
+                />
               </div>
             </CollapsibleContent>
             <ProviderNotice auth={auth} provider={provider} />

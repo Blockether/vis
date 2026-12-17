@@ -10,6 +10,9 @@ import {
   STORY_SESSION,
 } from '../dev/story-data';
 import { ProviderRouterDialog } from './RouterScreen';
+import accountsFixture from '../../../../contract/fixtures/provider-accounts.json';
+import { GatewayClient } from '../lib/gateway';
+import type { GatewayConn, RouterProvider } from '../lib/types';
 
 const noop = () => {};
 
@@ -139,4 +142,16 @@ it('uses the session pin supplied by the open transcript without another read', 
   const client = Object.assign(Object.create(STORY_FLEET_CLIENT) as typeof STORY_FLEET_CLIENT, { sessionModel });
   render(<ProviderRouterDialog client={client} sid={STORY_SESSION.id} onClose={noop} pin={null} />);
   expect(sessionModel).not.toHaveBeenCalled();
+});
+
+// A pin may name an account; the subtitle names it by its label as pin text.
+describe('the subtitle shows the pin as pin text', () => {
+  it('names the account of the pin by its label', async () => {
+    cleanup();
+    const client = new GatewayClient({ id: 'pin-text', url: 'https://gw.example', token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([accountsFixture.row as unknown as RouterProvider]);
+    const pin = { provider: 'openai-codex', model: 'gpt-5', account: accountsFixture.row.accounts[0].account };
+    render(<ProviderRouterDialog client={client} sid="s1" pin={pin} onClose={noop} />);
+    expect(await screen.findByText('openai-codex@work/gpt-5')).toBeTruthy();
+  });
 });

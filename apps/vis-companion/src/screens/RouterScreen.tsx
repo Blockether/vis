@@ -21,6 +21,7 @@ import {
 } from '../components/ProviderAuth';
 import { providerQuotaMark } from '../components/provider-limits';
 import { useClock } from '../lib/clock';
+import { pinText } from '../lib/provider-accounts';
 
 interface Props {
   client: GatewayClient;
@@ -185,7 +186,7 @@ export function ProviderRouterDialog({
         title="Model"
         // The pin, and only the pin: `Current: ` said what standing under the title of a
         // model picker already says, in 54px this band does not have to give.
-        subtitle={pref?.model ? `${pref.provider ?? '?'}/${pref.model}` : onChoose ? 'Choose a model' : 'No model pinned'}
+        subtitle={(pref && pinText(pref, providers)) ?? (onChoose ? 'Choose a model' : 'No model pinned')}
         closeLabel="Close model picker"
         onClose={onClose}
       >

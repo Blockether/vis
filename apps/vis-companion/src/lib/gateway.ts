@@ -66,6 +66,7 @@ import type {
   QueuedTurn,
   QueuedTurnDeliver,
   QueuePausedInfo,
+  ProviderAccount,
   ProviderLimits,
   ProviderResetOutcome,
   ProviderPreset,
@@ -947,6 +948,12 @@ function routerKeys(base: string): string[] {
   return [...new Set([...routerCache.keys(), ...routerInflight.keys()])].filter(
     (key) => key === base || key.startsWith(`${base}\n`),
   );
+}
+
+/** A provider route; with `account`, the route of that account, else of the primary. */
+function providerPath(providerId: string, account: string | undefined, tail: string): string {
+  const root = `/v1/providers/${encodeURIComponent(providerId)}`;
+  return account ? `${root}/accounts/${encodeURIComponent(account)}/${tail}` : `${root}/${tail}`;
 }
 
 /** Add the session whose project decides the providers that only projects register (#410). */
@@ -4036,11 +4043,17 @@ export class GatewayClient {
     return pref;
   }
 
-  async setSessionModel(sid: string, provider: string, model: string): Promise<ModelPref | null> {
+  /** `account` pins one account the person chose; without it the router picks. */
+  async setSessionModel(
+    sid: string,
+    provider: string,
+    model: string,
+    account?: string,
+  ): Promise<ModelPref | null> {
     const response = await this.request<{ model?: ModelPref }>(
       'PATCH',
       `/v1/sessions/${encodeURIComponent(sid)}/model`,
-      { provider, model },
+      account ? { provider, model, account } : { provider, model },
     );
     const pref = response.model ?? null;
     writeSnapshot(this.snapshotKey('model', sid), pref);
@@ -4055,15 +4068,48 @@ export class GatewayClient {
     providerId: string,
     contextSessionId?: string,
     purpose?: AuthPurpose,
+    account?: string,
   ): Promise<AuthFlow> {
     return this.request<AuthFlow>(
       'POST',
-      withContextSession(
-        `/v1/providers/${encodeURIComponent(providerId)}/auth/start`,
-        contextSessionId,
-      ),
+      withContextSession(providerPath(providerId, account, 'auth/start'), contextSessionId),
       purpose ? { purpose } : undefined,
     );
+  }
+
+  /** Add an account with the label the person gave it. It starts signed out, last in order. */
+  addProviderAccount(providerId: string, label: string): Promise<ProviderAccount> {
+    return this.request<ProviderAccount>(
+      'POST',
+      `/v1/providers/${encodeURIComponent(providerId)}/accounts`,
+      { label },
+    );
+  }
+
+  /** Sign one chosen account out. Other accounts of the provider keep their sign-in. */
+  async logoutProviderAccount(providerId: string, account: string): Promise<AuthVerdict> {
+    const verdict = await this.request<AuthVerdict>(
+      'POST',
+      providerPath(providerId, account, 'logout'),
+      {},
+    );
+    this.invalidateRouter();
+    return verdict;
+  }
+
+  /** The limits report of one chosen account. The provider row keeps its own report. */
+  async providerAccountLimits(
+    providerId: string,
+    account: string,
+    signal?: AbortSignal,
+  ): Promise<ProviderLimits> {
+    const response = await this.request<{ report?: ProviderLimits }>(
+      'GET',
+      providerPath(providerId, account, 'limits'),
+      undefined,
+      signal,
+    );
+    return response.report ?? {};
   }
 
   /** End the Alibaba Cloud sign-in that reads this plan's quota. The API key stays. */
@@ -4081,10 +4127,11 @@ export class GatewayClient {
     providerId: string,
     flowId: string,
     redirectUrl: string,
+    account?: string,
   ): Promise<AuthVerdict> {
     const verdict = await this.request<AuthVerdict>(
       'POST',
-      `/v1/providers/${encodeURIComponent(providerId)}/auth/complete`,
+      providerPath(providerId, account, 'auth/complete'),
       { flow_id: flowId, redirect_url: redirectUrl },
     );
     this.invalidateRouter();
@@ -4097,20 +4144,21 @@ export class GatewayClient {
     flowId: string,
     apiKey: string,
     fields: Record<string, string> = {},
+    account?: string,
   ): Promise<AuthVerdict> {
     const verdict = await this.request<AuthVerdict>(
       'POST',
-      `/v1/providers/${encodeURIComponent(providerId)}/auth/complete`,
+      providerPath(providerId, account, 'auth/complete'),
       { ...fields, flow_id: flowId, api_key: apiKey },
     );
     this.invalidateRouter();
     return verdict;
   }
 
-  async pollProviderAuth(providerId: string, flowId: string): Promise<AuthVerdict> {
+  async pollProviderAuth(providerId: string, flowId: string, account?: string): Promise<AuthVerdict> {
     const verdict = await this.request<AuthVerdict>(
       'POST',
-      `/v1/providers/${encodeURIComponent(providerId)}/auth/poll`,
+      providerPath(providerId, account, 'auth/poll'),
       { flow_id: flowId },
     );
     // A settled verdict changed the daemon's credentials; a pending one did not.
@@ -4118,10 +4166,10 @@ export class GatewayClient {
     return verdict;
   }
 
-  cancelProviderAuth(providerId: string, flowId: string): Promise<AuthVerdict> {
+  cancelProviderAuth(providerId: string, flowId: string, account?: string): Promise<AuthVerdict> {
     return this.request<AuthVerdict>(
       'POST',
-      `/v1/providers/${encodeURIComponent(providerId)}/auth/cancel`,
+      providerPath(providerId, account, 'auth/cancel'),
       { flow_id: flowId },
     );
   }

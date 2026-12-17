@@ -885,6 +885,25 @@ export interface RouterProvider {
   reasoning_effort?: string | null;
   status?: ProviderStatus;
   limits?: ProviderLimits;
+  /**
+   * The accounts of this provider in router order, primary first. The gateway router
+   * picks among them; a client never does. A gateway without accounts omits it.
+   */
+  accounts?: ProviderAccount[];
+}
+
+/** One account of a provider (`provider_account` in the contract). */
+export interface ProviderAccount {
+  /** The Vis account id. */
+  account: string;
+  /** The name the person gave it; no `/` or `@`. */
+  label: string;
+  /** The id that the provider reports, for display only. */
+  provider_account: string | null;
+  is_primary: boolean;
+  status: ProviderStatus;
+  /** The last limits report of this account, or null when none was read. */
+  limits?: ProviderLimits | null;
 }
 
 /**
@@ -911,6 +930,8 @@ export interface ProviderPreset {
 export interface ModelPref {
   provider?: string;
   model?: string;
+  /** The pinned account, or absent when the router picks it. */
+  account?: string | null;
 }
 
 /**
@@ -952,6 +973,10 @@ export interface AuthField {
 
 export interface AuthFlow extends SignInFlow {
   provider_id: string;
+  /** Client side: the account this sign-in is for; absent for the primary path. */
+  account?: string;
+  /** Client side: the label of that account, for the notes. */
+  account_label?: string;
 }
 
 export interface AuthVerdict {
