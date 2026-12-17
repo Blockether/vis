@@ -647,7 +647,7 @@ export function TranscriptOutline({
             ref={cardRef}
             role="dialog"
             aria-label="Jump to a message"
-            className="fixed z-50 overflow-y-auto overscroll-contain border border-dialog-edge/40 bg-panel py-1 shadow-md transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
+            className="fixed z-50 overflow-y-auto overscroll-contain border border-dialog-edge/40 bg-panel shadow-md transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
             style={{
               left: place.left,
               top: place.top,
