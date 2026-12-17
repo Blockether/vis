@@ -1151,6 +1151,7 @@ export function SessionScreen({
   subscriptions,
   sid,
   onBack,
+  navigation,
   swipeKey,
   onOpenSession,
   onOpenCouncil,
@@ -1168,6 +1169,7 @@ export function SessionScreen({
   sid: string;
   searchTarget?: TranscriptSearchTarget;
   onBack: () => void;
+  navigation?: ReactNode;
   swipeKey?: string;
   onOpenSession: (sid: string, fresh?: boolean) => void;
   /** Opens the sender of a Council message; that session leads back here. Defaults to onOpenSession. */
@@ -6987,6 +6989,7 @@ export function SessionScreen({
             <PromptAudit client={client} sid={sid} onClose={() => setPromptAuditSid(null)} />
           )}
           <SessionHeader
+            navigation={navigation}
               model={headerModel}
               commands={headerCommands}
               panel={{ isOpen: isPanelOpen, onToggle: togglePanel }}

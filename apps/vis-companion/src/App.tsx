@@ -1555,6 +1555,21 @@ export function App({ launch = null }: AppProps = {}) {
     !(shellView === 'session' && openTarget && isLiveVoiceOf(voice, normalizeBase(openTarget.conn.url), openTarget.sid));
   // The pane under the open one: its parent, or until that is known, the session that opened it.
   const isScreenUp = shellView === 'session' && !!openTarget && !!client && !!subscriptions;
+  const previousSession = canSplit && isScreenUp ? sessionStep(-1) : undefined;
+  const nextSession = canSplit && isScreenUp ? sessionStep(1) : undefined;
+  const navigation = canSplit && (
+    <div className="flex shrink-0 items-center pl-2">
+      <SidebarToggle open={isSidebarShown} onOpenChange={toggleSidebar} />
+      <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
+        disabled={!previousSession} onClick={previousSession}>
+        <KeyArrowIcon direction="left" className="size-4" />
+      </Button>
+      <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
+        disabled={!nextSession} onClick={nextSession}>
+        <KeyArrowIcon direction="right" className="size-4" />
+      </Button>
+    </div>
+  );
   const underSid = !canSplit && isScreenUp && backSid !== openTarget?.sid ? backSid : null;
   const panes: { key: string; target: typeof openTarget; isTop: boolean }[] = [];
   if (underSid && openTarget)
@@ -1585,9 +1600,6 @@ export function App({ launch = null }: AppProps = {}) {
         <Shell>
           {(isChromeVisible || isListStroke) && (
             <Header
-              previousSession={sessionStep(-1)}
-              nextSession={sessionStep(1)}
-              sidebar={canSplit ? { isShown: isSidebarShown, onToggle: toggleSidebar } : undefined}
               // There is nothing to search until a session list stands behind the dialog.
               onSearch={sessionsMounted ? openSearch : null}
               globalApps={{ apps: listedApps, openId: globalAppId, onOpen: openGlobalApp }}
@@ -1659,7 +1671,7 @@ export function App({ launch = null }: AppProps = {}) {
             {/* The list's toggle stands on the pane's leading edge — in the empty pane's
                 band, then in the session header's — never in the app bar beside the mark. */}
             {canSplit && shellView === 'sessions' && (
-              <EmptyPane />
+              <EmptyPane navigation={navigation} />
             )}
             {panes.map((entry) => (
               <SessionPane
@@ -1677,6 +1689,7 @@ export function App({ launch = null }: AppProps = {}) {
                           client={client}
                           subscriptions={subscriptions}
                           sid={entry.target.sid}
+                          navigation={navigation}
                           swipeKey={entry.isTop ? sessionRowKey(entry.target.conn, entry.target.sid) : undefined}
                           searchTarget={entry.isTop && searchLanding?.pane === entry.key ? searchLanding.hit : undefined}
                           fresh={freshKeys.has(entry.key)}
@@ -1777,9 +1790,6 @@ function ShellCommands({ handlers }: ShellCommandsProps) {
 }
 
 interface HeaderProps {
-  previousSession?: () => void;
-  nextSession?: () => void;
-  sidebar?: { isShown: boolean; onToggle: () => void };
   /** Open the search dialog. `null` while there is no session list to search. */
   onSearch: (() => void) | null;
   /** The listed global apps: one icon button each, which opens that app. */
@@ -1814,7 +1824,7 @@ function SessionActions({ onSearch, onAppSettings }: { onSearch: () => void; onA
   );
 }
 
-export function Header({ sidebar, previousSession, nextSession, onSearch, globalApps }: HeaderProps) {
+export function Header({ onSearch, globalApps }: HeaderProps) {
   // `/` opens the search from anywhere on the shell except a field, where it is a
   // character someone is typing. From a field, C-x s s opens it, as in the TUI
   // (`CommandSurface`). A chord with a modifier is never this key. Another dialog
@@ -1855,7 +1865,7 @@ export function Header({ sidebar, previousSession, nextSession, onSearch, global
     </>
   );
   const inset = `shrink-0 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`;
-  if (!sidebar && !mark && !globalApps?.apps.length && !brand.links?.length) {
+  if (!mark && !globalApps?.apps.length && !brand.links?.length) {
     return <div aria-hidden="true" className={inset} />;
   }
   return (
@@ -1891,19 +1901,6 @@ export function Header({ sidebar, previousSession, nextSession, onSearch, global
             {mark}
           </div>
         ))}
-        {sidebar && (
-          <div className="flex items-center">
-            <SidebarToggle open={sidebar.isShown} onOpenChange={sidebar.onToggle} />
-            <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
-              disabled={!previousSession} onClick={previousSession}>
-              <KeyArrowIcon direction="left" className="size-4" />
-            </Button>
-            <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
-              disabled={!nextSession} onClick={nextSession}>
-              <KeyArrowIcon direction="right" className="size-4" />
-            </Button>
-          </div>
-        )}
         {/* Global destinations share the same labelled icon controls. The negative margin
             takes back the empty face beside the last 16px glyph, so it ends on the bar's
             inset exactly as the mark starts on it. */}

@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import { sessionBarClass } from '../components/SessionHeader';
 import { Text } from '@/components/ui/text';
 
 /**
@@ -7,12 +9,16 @@ import { Text } from '@/components/ui/text';
  * `+` a project header carries. This pane gives a short cue and offers no second
  * door — a create here would have to ask which project it meant, which is the chooser the list is.
  */
-export function EmptyPane() {
+export function EmptyPane({ navigation }: { navigation: ReactNode }) {
   return (
     <section
       aria-label="No session open"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none"
     >
+      <header data-session-header className={`min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}>
+        {navigation}
+        <h1 className="self-center pl-4 text-title font-semibold text-white mouse:text-body">Chat</h1>
+      </header>
       <div className="grid min-h-0 flex-1 place-items-center px-4 py-6 text-center">
         <Text as="p" variant="description">Open a session from the list.</Text>
       </div>

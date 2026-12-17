@@ -77,20 +77,20 @@ describe('a desk keeps the list beside the conversation', () => {
     restore = () => { view.restore(); restoreDensity(); };
     const list = within(await screen.findByRole('region', { name: 'Sessions' }));
     fireEvent.click(await list.findByText('Alpha one'));
-    const back = screen.getByRole('button', { name: 'Previous session' });
-    const forward = screen.getByRole('button', { name: 'Next session' });
-    expect(back).toBeDisabled();
+    const back = () => screen.getByRole('button', { name: 'Previous session' });
+    const forward = () => screen.getByRole('button', { name: 'Next session' });
+    expect(back()).toBeDisabled();
     fireEvent.click(list.getByText('Alpha two'));
-    expect(forward).toBeDisabled();
-    fireEvent.click(back);
+    expect(forward()).toBeDisabled();
+    fireEvent.click(back());
     await waitFor(() => expect(window.location.hash).toContain('#/s/one'));
-    expect(back).toBeDisabled();
-    fireEvent.click(forward);
+    expect(back()).toBeDisabled();
+    fireEvent.click(forward());
     await waitFor(() => expect(window.location.hash).toContain('#/s/two'));
-    fireEvent.click(back);
-    expect(forward).toBeEnabled();
+    fireEvent.click(back());
+    expect(forward()).toBeEnabled();
     fireEvent.click(list.getByText('Alpha two'));
-    expect(forward).toBeDisabled();
+    expect(forward()).toBeDisabled();
     view.unmount();
   });
 
@@ -108,7 +108,10 @@ describe('a desk keeps the list beside the conversation', () => {
     await screen.findByText('Alpha one');
     fireEvent.click(screen.getByRole('button', { name: 'Hide the session list' }));
     const toggle = screen.getByRole('button', { name: 'Show the session list' });
-    expect(toggle.closest('[data-app-header]')).not.toBeNull();
+    const empty = within(screen.getByRole('region', { name: 'No session open' }));
+    expect(empty.getByRole('heading', { name: 'Chat' }).closest('header')).toContainElement(toggle);
+    expect(empty.getByRole('button', { name: 'Previous session' })).toBeDisabled();
+    expect(empty.getByRole('button', { name: 'Next session' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Search sessions' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open preferences' })).toBeNull();
     // With nothing open, putting the list away leaves the empty pane and the
@@ -121,8 +124,9 @@ describe('a desk keeps the list beside the conversation', () => {
     fireEvent.click(screen.getByText('Alpha one'));
     await screen.findByLabelText('Message Vis');
 
-    expect(screen.getByRole('button', { name: 'Hide the session list' })).toBe(toggle);
-    fireEvent.click(toggle);
+    const hide = screen.getByRole('button', { name: 'Hide the session list' });
+    expect(hide.closest('[data-session-header]')).not.toBeNull();
+    fireEvent.click(hide);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show the session list' }));
     expect(screen.getByRole('region', { name: 'Sessions' })).toBeVisible();

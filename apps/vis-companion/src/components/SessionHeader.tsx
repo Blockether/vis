@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
 import { SwipeTitle } from './SwipeTitle';
@@ -132,11 +132,13 @@ export type SessionHeaderCommands = Readonly<{
  * then a verb, in the same menu every row in the app hangs off the same mark.
  */
 export function SessionHeader({
+  navigation,
   model,
   commands,
   panel,
   apps,
 }: {
+  navigation?: ReactNode;
   model: SessionHeaderModel;
   commands: SessionHeaderCommands;
   /** The right sidebar of this session. */
@@ -234,6 +236,7 @@ export function SessionHeader({
       data-session-header
       className={`group/parent z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
     >
+      {navigation}
       {!isDesk && !backToParent && <BackButton label="Back to sessions" onClick={commands.back} />}
       {backToParent && <ParentMark onClick={backToParent} />}
       <SwipeTitle
