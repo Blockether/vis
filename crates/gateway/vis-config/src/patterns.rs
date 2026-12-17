@@ -62,6 +62,16 @@ pub(crate) fn matches(re: &str, s: &str) -> bool {
                     .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
         }
         r".*\S.*" => !s.trim().is_empty(),
+        r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" => {
+            s.len() == 36
+                && s.bytes().enumerate().all(|(i, b)| {
+                    if matches!(i, 8 | 13 | 18 | 23) {
+                        b == b'-'
+                    } else {
+                        b.is_ascii_digit() || matches!(b, b'a'..=b'f')
+                    }
+                })
+        }
         r"^(?:.*_)?(?:[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Pp][Hh][Rr][Aa][Ss][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss])$" => {
             secret_name(s)
         }
@@ -134,6 +144,7 @@ mod tests {
     #[test]
     fn matching_keeps_unicode_whitespace_and_separator_rules() {
         let origin = r"^https?://[^\s/?#@]+(?:/[^\s?#@]*)?$";
+        let uuid = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
         for (pattern, text, expected) in [
             (r".*\S.*", "\u{00a0}\u{2003}", false),
             (r".*\S.*", "\u{00a0}λ", true),
@@ -146,6 +157,9 @@ mod tests {
             (origin, "https://[::1]:8080/v1/path", true),
             (origin, "https://user@example.com/v1", false),
             (origin, "https://example.com/v1\u{2003}path", false),
+            (uuid, "5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f", true),
+            (uuid, "5F1C2A3E-8D4B-4C6A-9E1F-0A2B3C4D5E6F", false),
+            (uuid, "5f1c2a3e8d4b-4c6a-9e1f-0a2b3c4d5e6f-", false),
         ] {
             assert_eq!(matches(pattern, text), expected, "{pattern} {text:?}");
         }

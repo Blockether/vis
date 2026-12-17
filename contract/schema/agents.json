@@ -311,6 +311,11 @@
         "model": {
           "type": "string",
           "minLength": 1
+        },
+        "account": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The pinned account. Absent: the router picks the account of the provider."
         }
       },
       "required": [

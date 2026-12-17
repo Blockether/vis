@@ -1,0 +1,91 @@
+{
+  "description": "Provider accounts on the wire. `row` is one fleet provider row with its accounts. `add` is the body of POST /v1/providers/:provider-id/accounts. `pins` holds pin text cases: `provider/model` or `provider@label/model`; the model may hold `/`. A label never holds `/` or `@`. `null` means the text is not a pin.",
+  "row": {
+    "id": "openai-codex",
+    "is_authenticated": true,
+    "accounts": [
+      {
+        "account": "5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f",
+        "label": "work",
+        "provider_account": "acct_work",
+        "is_primary": true,
+        "status": {
+          "auth_state": "authenticated",
+          "is_authenticated": true
+        },
+        "limits": null
+      },
+      {
+        "account": "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "label": "private",
+        "provider_account": null,
+        "is_primary": false,
+        "status": {
+          "auth_state": "signed_out",
+          "is_authenticated": false
+        }
+      }
+    ]
+  },
+  "add": {
+    "label": "private"
+  },
+  "pins": [
+    {
+      "text": "openai-codex/gpt-5",
+      "pin": {
+        "provider": "openai-codex",
+        "label": null,
+        "model": "gpt-5"
+      }
+    },
+    {
+      "text": "openai-codex@work/gpt-5",
+      "pin": {
+        "provider": "openai-codex",
+        "label": "work",
+        "model": "gpt-5"
+      }
+    },
+    {
+      "text": "openrouter/anthropic/claude-sonnet-4-5",
+      "pin": {
+        "provider": "openrouter",
+        "label": null,
+        "model": "anthropic/claude-sonnet-4-5"
+      }
+    },
+    {
+      "text": "openrouter@home/anthropic/claude-sonnet-4-5",
+      "pin": {
+        "provider": "openrouter",
+        "label": "home",
+        "model": "anthropic/claude-sonnet-4-5"
+      }
+    },
+    {
+      "text": "openai-codex",
+      "pin": null
+    },
+    {
+      "text": "openai-codex@work",
+      "pin": null
+    },
+    {
+      "text": "@work/gpt-5",
+      "pin": null
+    },
+    {
+      "text": "openai-codex@/gpt-5",
+      "pin": null
+    },
+    {
+      "text": "openai-codex/",
+      "pin": null
+    },
+    {
+      "text": " openai-codex/gpt-5",
+      "pin": null
+    }
+  ]
+}

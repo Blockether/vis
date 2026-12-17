@@ -3674,6 +3674,327 @@
         "post": {
           "request": "json",
           "response": "json",
+          "response_schema": "provider_account",
+          "request_schema": "provider_account_add",
+          "tag": "mutation",
+          "summary": "Add a provider account",
+          "description": "Adds one more account to a provider with the label that the person gives it and returns the account, signed out. Sign in through `POST /v1/providers/:provider-id/accounts/:account-id/auth/start`. The new account goes last in the account order; the router uses it only when the accounts before it cannot serve a turn.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The new account with its id."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The label is blank or another account of this provider has it."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider is not configured."
+            }
+          }
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "provider_auth",
+          "parameters": [
+            {
+              "name": "flow_id",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The flow to forget, when the body does not carry it."
+            }
+          ],
+          "request_schema": "provider_flow",
+          "body_required": false,
+          "tag": "mutation",
+          "summary": "Cancel a provider account sign-in",
+          "description": "Forgets an abandoned sign-in flow. The call is idempotent, so a client that lost track of its flow can always cancel it. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The flow status after the cancel."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider or the account is unknown."
+            }
+          }
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/auth/cancel"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "provider_auth",
+          "parameters": [
+            {
+              "name": "flow_id",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The flow to finish, when the body does not carry it."
+            },
+            {
+              "name": "redirect_url",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The redirect URL that the browser returned, when the body does not carry it."
+            }
+          ],
+          "request_schema": "provider_flow_complete",
+          "body_required": false,
+          "tag": "mutation",
+          "summary": "Complete a provider account sign-in",
+          "description": "Finishes a sign-in flow with the input that a client cannot supply alone: the redirect URL that the person pasted back, the code, or an API key. The gateway exchanges the credential and stores it, and the answer carries the status alone. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The finished sign-in and its status."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The flow id or the input is absent or malformed."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider or the flow is unknown, or the account is unknown."
+            },
+            "502": {
+              "schema": "error_response",
+              "description": "The provider refused the exchange."
+            }
+          }
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/auth/complete"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "provider_auth",
+          "parameters": [
+            {
+              "name": "flow_id",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The flow to read, when the body does not carry it."
+            }
+          ],
+          "request_schema": "provider_flow",
+          "body_required": false,
+          "tag": "mutation",
+          "summary": "Poll a provider account sign-in",
+          "description": "Returns the verdict of a device sign-in flow without blocking: pending, done or failed. The gateway waits for the provider answer on its own thread from the moment the flow started, so a phone polls at any pace. `instructions` carries the lines that the sign-in printed so far. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The flow verdict with its status and instructions."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider or the flow is unknown, or the account is unknown."
+            },
+            "502": {
+              "schema": "error_response",
+              "description": "The provider refused the flow."
+            }
+          }
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/auth/poll"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "provider_auth",
+          "request_schema": "provider_auth_purpose",
+          "body_required": false,
+          "tag": "mutation",
+          "summary": "Start a provider account sign-in",
+          "description": "Mints a headless sign-in flow for one provider and returns it: `flow_id`, its kind, the URL that the person opens, and for a device flow the code and the poll interval. The verifier and the device code stay in the gateway. A `pkce` flow finishes at `auth/complete`; a `device` flow through `auth/poll`. With `purpose` `console`, an Alibaba plan starts the Alibaba Cloud sign-in that reads its quota instead. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The new flow with its URL and its instructions."
+            },
+            "400": {
+              "schema": "error_response",
+              "description": "The provider cannot start a flow."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider is not configured, or the account is unknown."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "Several projects register this provider id."
+            },
+            "502": {
+              "schema": "error_response",
+              "description": "The provider refused the flow."
+            }
+          },
+          "parameters": [
+            {
+              "name": "context_session_id",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Use the provider catalog of this session’s project. If the gateway finds no project, it uses the machine catalog."
+            }
+          ]
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/auth/start"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "provider_limits",
+          "tag": "observation",
+          "summary": "Read provider account limits",
+          "description": "Returns the quota and rate-limit report of one provider, read from the daemon that owns its credential. The report carries quota windows, their reset times, and display values set by the gateway. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The limits report of the provider."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider or the account is unknown."
+            }
+          },
+          "parameters": [
+            {
+              "name": "context_session_id",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Use the provider catalog of this session’s project. If the gateway finds no project, it uses the machine catalog."
+            }
+          ]
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/limits"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "provider_auth",
+          "request_schema": "provider_auth_purpose",
+          "body_required": false,
+          "tag": "mutation",
+          "summary": "Sign out of a provider account",
+          "description": "Clears the stored credential of one provider through its own logout and invalidates the fleet cache, so the next `GET /v1/router` reports `is_authenticated` false. With `purpose` `console`, an Alibaba plan ends only the Alibaba Cloud sign-in of its console site. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The sign-out status."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider is not configured, or the account is unknown."
+            },
+            "409": {
+              "schema": "error_response",
+              "description": "Several projects register this provider id."
+            },
+            "502": {
+              "schema": "error_response",
+              "description": "The provider refused the logout."
+            }
+          },
+          "parameters": [
+            {
+              "name": "context_session_id",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Use the provider catalog of this session’s project. If the gateway finds no project, it uses the machine catalog."
+            }
+          ]
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/logout"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "provider_status",
+          "tag": "observation",
+          "summary": "Read provider account status",
+          "description": "Returns the sign-in and readiness status of one provider. The call also starts a background refresh of its model catalog, so a fleet that an older build configured stops advertising that build's models. This path acts on the named account of the provider; the path without `accounts/:account-id` acts on the primary account.",
+          "section": "Providers",
+          "statuses": {
+            "200": {
+              "description": "The status of the provider."
+            },
+            "404": {
+              "schema": "error_response",
+              "description": "The provider or the account is unknown."
+            }
+          },
+          "parameters": [
+            {
+              "name": "context_session_id",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Use the provider catalog of this session’s project. If the gateway finds no project, it uses the machine catalog."
+            }
+          ]
+        }
+      },
+      "path": "/v1/providers/:provider-id/accounts/:account-id/status"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
           "response_schema": "provider_auth",
           "parameters": [
             {
@@ -9035,6 +9356,7 @@
     }
   ],
   "x-vis-path-parameters": {
+    "account-id": "The Vis account id of a provider account.",
     "aid": "The id of the activity row.",
     "alias": "The decision alias.",
     "automation-id": "The automation id.",
@@ -10532,6 +10854,10 @@
         "model": {
           "$ref": "#/$defs/session_model_text",
           "description": "The model to pin. Omit it or send null or blank text to clear the pin."
+        },
+        "account": {
+          "$ref": "#/$defs/session_model_text",
+          "description": "The account of the provider to pin, a Vis account id. Omit it or send null to let the router pick the account."
         }
       }
     },
@@ -11293,6 +11619,73 @@
         }
       ]
     },
+    "provider_account_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "The Vis id of one provider account."
+    },
+    "provider_account": {
+      "type": "object",
+      "description": "One account of a provider. Accounts have a fixed order, primary first; the gateway router picks among them, clients never do.",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/provider_account_id"
+        },
+        "label": {
+          "type": "string",
+          "pattern": "^[^/@]*[^/@\\s][^/@]*$",
+          "description": "The name the person gave the account, unique within the provider. It holds no `/` or `@`, so pin text `provider@label/model` stays plain."
+        },
+        "provider_account": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The account id that the provider reports, for display. Null when the provider reports none or the account is signed out."
+        },
+        "is_primary": {
+          "type": "boolean",
+          "description": "True for the first account in the order. A path without `accounts/:account-id` acts on it."
+        },
+        "status": {
+          "$ref": "#/$defs/provider_status/properties/status"
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "provider.json#/$defs/report"
+            }
+          ],
+          "description": "The last limits report of this account, or null when none was read."
+        }
+      },
+      "required": [
+        "account",
+        "label",
+        "provider_account",
+        "is_primary",
+        "status"
+      ]
+    },
+    "provider_account_add": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+          "pattern": "^[^/@]*[^/@\\s][^/@]*$",
+          "maxLength": 64,
+          "description": "The name of the new account, unique within the provider, without `/` or `@`."
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
     "provider_add": {
       "type": "object",
       "properties": {
@@ -11881,6 +12274,11 @@
                 "model": {
                   "type": "string",
                   "minLength": 1
+                },
+                "account": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "description": "The pinned account. Absent: the router picks the account of the provider."
                 }
               },
               "required": [
@@ -15388,6 +15786,10 @@
                   "model": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "account": {
+                    "$ref": "#/$defs/provider_account_id",
+                    "description": "Limits the route to one account. Absent: every account of the provider, in account order."
                   }
                 }
               }
@@ -16237,6 +16639,10 @@
         },
         "model": {
           "$ref": "#/$defs/session_model_text"
+        },
+        "account": {
+          "$ref": "#/$defs/session_model_text",
+          "description": "The account of the pinned provider, a Vis account id. Send it only with `provider` and `model`."
         },
         "root": {
           "type": "string",
@@ -18448,7 +18854,8 @@
         "providers": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "description": "One provider row. `accounts` lists its accounts in router order, primary first, each a `provider_account`."
           }
         }
       },
@@ -21609,6 +22016,13 @@
             "null"
           ]
         },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The pinned account, or null when the router picks it."
+        },
         "reason": {
           "type": "string"
         }
@@ -22771,6 +23185,11 @@
             "model": {
               "type": "string",
               "minLength": 1
+            },
+            "account": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "description": "The pinned account. Absent: the router picks the account of the provider."
             }
           },
           "required": [

@@ -1,8 +1,9 @@
 # Provider accounts
 
-Status: proposal, reviewed twice against the code. Built: the shared quota router
-(`f80ffbfcc`) and rule 3 without accounts, for sessions and subagents. Accounts (steps 1-4)
-are not built: the contract has no `account` field and `~/.vis/auth/` does not exist.
+Status: partly built. Built: the shared quota router (`f80ffbfcc`), rule 3 for sessions
+and subagents, account ids and order (step 1, `aa2acb874`) and per-account auth files,
+locks, leases, projects and the migration (step 2, `30fb2e6a6`). Not built: the router
+steps (3), the contract and clients (4), and the gateway handlers for the account paths.
 
 ## Goal
 
@@ -118,6 +119,16 @@ keys and the Antigravity project lookup, and the Copilot lease and Antigravity p
 have one slot. Accounts need a map keyed by account UUID for the lock, the lease and the
 project. Then a refresh of one account never waits for another, and two accounts never
 overwrite each other's lease.
+
+Built in `30fb2e6a6`: one gate map keyed by purpose and account replaces `serial`; the
+Copilot lease and the Cloud Code project are maps keyed by account UUID. The primary account
+UUID is derived from the kind (`accounts::legacy_id`), so a repeated migration writes the same
+file. Order and labels: `provider_accounts.<kind>: [{account, label}]` in `state.yml`; without
+rows, the legacy id is the primary and unlisted files follow, sorted. Settings keys, key
+commands and the environment belong to the primary only. An enterprise Copilot realm keeps
+its files in `auth/github-copilot/<realm tag>/`. Only `antigravity` (email) and
+`github-copilot` (token hash) count as per-person ids; Anthropic's id can be an organization,
+so it never merges. Not moved yet: the Alibaba console sign-ins (`alibaba-cloud-*-auth.json`).
 
 Migration, once at update, safe to run twice:
 

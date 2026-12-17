@@ -1553,6 +1553,33 @@
             "pattern": ".*\\S.*"
           }
         },
+        "provider_accounts": {
+          "type": "object",
+          "description": "Account order and labels per provider kind. The first account is the primary. No secrets: tokens and keys stay in the auth files.",
+          "propertyNames": {
+            "pattern": ".*\\S.*"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "label": {
+                  "$ref": "#/$defs/nonBlankString"
+                }
+              },
+              "required": [
+                "account",
+                "label"
+              ]
+            }
+          }
+        },
         "default_provider": {
           "type": "string",
           "pattern": ".*\\S.*"
