@@ -126,15 +126,147 @@ fn check_both_signatures_for_the_exact_pair_and_input() {
     }
 }
 
+fn fixtures() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../contract/fixtures/signed-documents.json"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn signed_document_bytes_match_the_contract() {
+    let keys = pair(1, 2);
+    let trusted = keys.public_keys().unwrap();
+    let cases = fixtures();
+    for row in cases["canonical"].as_array().unwrap() {
+        let input = row[0].as_str().unwrap().as_bytes();
+        let expected = row[1].as_str().unwrap().as_bytes();
+        assert_eq!(vis_crypto::canonicalize(input).unwrap(), expected);
+        assert_eq!(vis_crypto::canonicalize(expected).unwrap(), expected);
+        let wire = keys.sign(CTX, expected).unwrap();
+        trusted.verify(CTX, expected, &wire).unwrap();
+        if input != expected {
+            assert!(keys.sign(CTX, input).is_err());
+            assert!(trusted.verify(CTX, input, &wire).is_err());
+        }
+    }
+    for input in cases["invalid"].as_array().unwrap() {
+        let bytes = input.as_str().unwrap().as_bytes();
+        assert!(vis_crypto::canonicalize(bytes).is_err());
+        assert!(keys.sign(CTX, bytes).is_err());
+    }
+    assert!(vis_crypto::canonicalize(b"{\"a\":\"\xff\"}").is_err());
+}
+
+#[test]
+fn each_signature_binds_the_document_purpose() {
+    let keys = pair(1, 2);
+    let trusted = keys.public_keys().unwrap();
+    let cases = fixtures();
+    let purposes = [
+        Purpose::Genesis,
+        Purpose::Rotation,
+        Purpose::Recovery,
+        Purpose::Delegation,
+        Purpose::Revocation,
+    ];
+    assert_eq!(purposes.len(), cases["purposes"].as_array().unwrap().len());
+    for (i, purpose) in purposes.into_iter().enumerate() {
+        let wire = keys.sign(Context { purpose, ..CTX }, DOC).unwrap();
+        let env: Value = serde_json::from_slice(&wire).unwrap();
+        for sig in env["signatures"].as_array().unwrap() {
+            let raw = Url::decode_vec(sig["protected"].as_str().unwrap()).unwrap();
+            let header: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(header["typ"], cases["purposes"][i]);
+            assert_eq!(vis_crypto::canonicalize(&raw).unwrap(), raw);
+        }
+        for (j, other) in purposes.into_iter().enumerate() {
+            assert_eq!(
+                trusted
+                    .verify(
+                        Context {
+                            purpose: other,
+                            ..CTX
+                        },
+                        DOC,
+                        &wire
+                    )
+                    .is_ok(),
+                i == j
+            );
+        }
+    }
+}
+
+#[test]
+fn reject_noncanonical_bytes_even_with_two_valid_signatures() {
+    use ml_dsa::{MlDsa65, Signer, SigningKey};
+
+    let keys = pair(1, 2);
+    let trusted = keys.public_keys().unwrap();
+    let ml = SigningKey::<MlDsa65>::from_seed(&[1; 32].into());
+    let ed = ed25519_dalek::SigningKey::from_bytes(&[2; 32]);
+    // Bypass the document check on the signing side only.
+    for document in [DOC, br#"{"a": 1}"#, br#"{"a":1,"a":1}"#] {
+        let mut env = signed(&keys);
+        let data = Url::encode_string(document);
+        let input = |i: usize| {
+            format!(
+                "{}.{data}",
+                env["signatures"][i]["protected"].as_str().unwrap()
+            )
+        };
+        let pq = ml.sign(input(0).as_bytes());
+        let classical: ed25519_dalek::Signature = ed.sign(input(1).as_bytes());
+        env["payload"] = data.into();
+        env["signatures"][0]["signature"] = Url::encode_string(&pq.encode()).into();
+        env["signatures"][1]["signature"] = Url::encode_string(&classical.to_bytes()).into();
+        assert_eq!(
+            trusted
+                .verify(CTX, document, env.to_string().as_bytes())
+                .is_ok(),
+            document == DOC
+        );
+    }
+}
+
+#[test]
+fn count_all_values_and_containers() {
+    let nested = |n| format!("{{\"a\":{}0{}}}", "[".repeat(n), "]".repeat(n));
+    let wide = |n| format!("{{\"a\":[{}0]}}", "0,".repeat(n));
+    for (good, bad) in [(nested(31), nested(32)), (wide(4093), wide(4094))] {
+        assert_eq!(
+            vis_crypto::canonicalize(good.as_bytes()).unwrap(),
+            good.as_bytes()
+        );
+        assert!(vis_crypto::canonicalize(bad.as_bytes()).is_err());
+    }
+}
+
 #[test]
 fn bound_input_before_processing() {
     let keys = pair(1, 2);
     assert!(keys.sign(CTX, b"").is_err());
     assert!(keys.sign(CTX, &vec![0; 65537]).is_err());
-    let doc = vec![0; 65536];
+    let doc = format!(r#"{{"a":"{}"}}"#, "a".repeat(65536 - 8)).into_bytes();
     let mut wire = keys.sign(CTX, &doc).unwrap();
     let trusted = keys.public_keys().unwrap();
     trusted.verify(CTX, &doc, &wire).unwrap();
     wire.resize(96 * 1024 + 1, b' ');
     assert!(trusted.verify(CTX, &doc, &wire).is_err());
+}
+
+const CASES: &str = include_str!("../../../../contract/fixtures/signed-documents.json");
+
+#[test]
+fn reject_ambiguous_documents_before_signing() {
+    let keys = pair(1, 2);
+    let cases: Value = serde_json::from_str(CASES).unwrap();
+    for input in cases["invalid"].as_array().unwrap() {
+        assert!(
+            keys.sign(CTX, input.as_str().unwrap().as_bytes()).is_err(),
+            "{input}"
+        );
+    }
+    assert!(keys.sign(CTX, b"{\"a\":\"\xff\"}").is_err());
 }

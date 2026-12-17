@@ -2,6 +2,8 @@
 //! policy. A matching tag and length do not validate a key or prove ownership.
 #![forbid(unsafe_code)]
 
+mod canonical;
+pub use canonical::canonicalize;
 pub mod jws;
 
 use sha2::{Digest, Sha256};

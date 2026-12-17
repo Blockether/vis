@@ -1,5 +1,5 @@
 //! Restricted General JWS (RFC 7515 §7.2.1). The caller supplies canonical
-//! bytes and an authorized pair; verification does not establish either policy.
+//! bytes and an authorized pair. Verification checks canonical form, not trust.
 use crate::{Ed25519, MlDsa65, PublicKey, SecretSeed};
 use base64ct::{Base64UrlUnpadded as Url, Encoding};
 use ed25519_dalek as ed;
@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::marker::PhantomData;
 
-const MAX_DOCUMENT: usize = 64 * 1024;
 const MAX_ENVELOPE: usize = 96 * 1024;
 
 #[derive(Clone, Copy, Debug)]
@@ -92,7 +91,7 @@ impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<PhantomData<T>
 }
 
 fn payload(document: &[u8]) -> Result<String, Invalid> {
-    if document.is_empty() || document.len() > MAX_DOCUMENT {
+    if crate::canonicalize(document)? != document {
         return Err(Invalid);
     }
     Ok(Url::encode_string(document))
