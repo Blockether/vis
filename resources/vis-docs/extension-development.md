@@ -141,17 +141,19 @@ Opening or reloading the project prepares it with bundled uv. It can download de
 | Change the Vis runtime or project interpreter | Sync with a compatible interpreter and run `/reload --all`. |
 | Replace compiled code | Rebuild and install it, then start a fresh Vis process. |
 
-`/reload` picks up new, edited, and failed entries. It skips unchanged entries and checks source roots,
-dependencies, the project lock, and `vis.yml` environment values. Use `/reload --all` for
-every extension, including changes outside those inputs.
+`/reload` closes every extension of the session, then loads new, edited, and unchanged entries.
 
 | uv check | When Vis runs it |
 | --- | --- |
 | `uv sync --check` | On extension changes. Vis skips sync if the environment is ready. |
 | After successful `uv sync` | Skips uv on next start. Checks when `pyproject.toml`, `uv.lock`, a local path source, or installed packages change. |
 
-The report's `Time` line and gateway's `reload-phases` log show phase times. Only the current session switches next turn.
-Current calls can finish with old code. Vis then restarts those workers, ending threads and releasing locks.
+The report's `Time` line and gateway's `reload-phases` log show phase times. Only the current session switches.
+
+A running turn uses the new hooks and tools from its next block. Session values and background shells stay.
+Calls into the old extensions stop. In a running block, their tools fail until the block ends. Vis calls an
+`after` hook again if a reload interrupted it, so make it safe to run twice. If no extension can load and the
+old ones had a `before` hook for the block, Vis refuses the block.
 [Background work and reload](extension-api.md#background-work-and-reload)
 
 Vis runs approved copies of entry files and source roots. Writes beside them touch the private copy. Use

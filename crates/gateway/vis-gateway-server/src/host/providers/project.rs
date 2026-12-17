@@ -215,6 +215,7 @@ pub(in crate::host) async fn fleet(
 }
 
 pub(in crate::host) async fn driver(
+    host: &Rc<crate::host::runtime::Installed>,
     base: &vis_llm::ModelDriver,
     lease: Rc<Lease>,
 ) -> vis_llm::ModelDriver {
@@ -230,7 +231,8 @@ pub(in crate::host) async fn driver(
         base.scoped(
             definitions,
             Rc::new(ScopedCredentials {
-                lease,
+                host: Rc::downgrade(host),
+                lease: std::cell::RefCell::new(lease),
                 gate: Default::default(),
             }),
         )
@@ -238,8 +240,24 @@ pub(in crate::host) async fn driver(
 }
 
 struct ScopedCredentials {
-    lease: Rc<Lease>,
+    host: std::rc::Weak<crate::host::runtime::Installed>,
+    lease: std::cell::RefCell<Rc<Lease>>,
     gate: tokio::sync::Mutex<()>,
+}
+
+impl ScopedCredentials {
+    /// The lease of the session. A reload ends it, so a running turn takes the new one.
+    async fn lease(&self) -> Result<Rc<Lease>, CredentialError> {
+        let held = self.lease.borrow().clone();
+        if held.live() {
+            return Ok(held);
+        }
+        let host = self.host.upgrade().ok_or(CredentialError::Unavailable)?;
+        let next = host.provider_scope(held.session(), true).await;
+        let next = next.ok().flatten().ok_or(CredentialError::Unavailable)?;
+        self.lease.replace(next.clone());
+        Ok(next)
+    }
 }
 
 pub(in crate::host) fn credential(value: &Value) -> Option<Resolved> {
@@ -269,15 +287,13 @@ impl Credentials for ScopedCredentials {
     ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let _guard = self.gate.lock().await;
-            let row = self
-                .lease
-                .provider(id)
-                .ok_or(CredentialError::Unavailable)?;
+            let lease = self.lease().await?;
+            let row = lease.provider(id).ok_or(CredentialError::Unavailable)?;
             let bound = |slot: &str| row["callbacks"].get(slot).is_some();
             let read = async || {
                 for slot in ["get_token_fn", "detect_fn"] {
                     if bound(slot)
-                        && let Ok(value) = self.lease.invoke(id, slot, Vec::new()).await
+                        && let Ok(value) = lease.invoke(id, slot, Vec::new()).await
                         && let Some(result) = credential(&value)
                     {
                         return Some(result);
@@ -291,8 +307,7 @@ impl Credentials for ScopedCredentials {
                 return Ok(known);
             }
             if rejected.is_none()
-                && self
-                    .lease
+                && lease
                     .first_use_auth(id)
                     .await
                     .map_err(|_| CredentialError::Unavailable)?
@@ -302,7 +317,7 @@ impl Credentials for ScopedCredentials {
             }
             if rejected.is_some() && bound("refresh_token_fn") {
                 let arguments = vec![Value::from(rejected)];
-                if let Ok(value) = self.lease.invoke(id, "refresh_token_fn", arguments).await
+                if let Ok(value) = lease.invoke(id, "refresh_token_fn", arguments).await
                     && let Some(result) = credential(&value)
                 {
                     return Ok(result);

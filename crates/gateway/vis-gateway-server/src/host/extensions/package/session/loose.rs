@@ -300,7 +300,7 @@ pub(super) async fn pick(
                 realm,
                 &config,
                 &discovery,
-            );
+            )?;
             let release = if sources.is_empty() {
                 String::new()
             } else {

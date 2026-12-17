@@ -42,6 +42,8 @@ pub(super) struct Cache(Rc<RefCell<State>>);
 struct State {
     current: BTreeMap<String, Weak<Cell<bool>>>,
     idle: BTreeMap<String, Entry>,
+    /// The release mark of each lease. A newer lease does not release an older one.
+    leases: Vec<(String, Weak<Cell<bool>>)>,
     reaping: bool,
 }
 
@@ -50,6 +52,7 @@ pub(super) struct Lease {
     state: Weak<RefCell<State>>,
     id: String,
     reusable: Rc<Cell<bool>>,
+    released: Rc<Cell<bool>>,
 }
 
 impl Cache {
@@ -58,10 +61,14 @@ impl Cache {
         state.current.retain(|_, mark| mark.strong_count() > 0);
         let reusable = Rc::new(Cell::new(true));
         state.current.insert(id.into(), Rc::downgrade(&reusable));
+        let released = Rc::new(Cell::new(false));
+        state.leases.retain(|(_, mark)| mark.strong_count() > 0);
+        state.leases.push((id.into(), Rc::downgrade(&released)));
         let lease = Lease {
             state: Rc::downgrade(&self.0),
             id: id.into(),
             reusable,
+            released,
         };
         let entry = state.idle.remove(id).filter(Entry::live);
         (lease, entry)
@@ -87,6 +94,11 @@ impl Cache {
         let mut state = self.0.borrow_mut();
         state.current.remove(id);
         state.idle.remove(id);
+        for (_, mark) in state.leases.iter().filter(|(owner, _)| owner == id) {
+            if let Some(mark) = mark.upgrade() {
+                mark.set(true);
+            }
+        }
     }
 
     /// Idle sandboxes kept for their next turn.
@@ -119,6 +131,11 @@ impl Cache {
 }
 
 impl Lease {
+    /// True when the session closed or moved after this checkout.
+    pub fn released(&self) -> bool {
+        self.released.get()
+    }
+
     pub fn current(&self) -> bool {
         self.state.upgrade().is_some_and(|s| {
             s.borrow()
@@ -215,7 +232,6 @@ impl Key {
 
 pub(super) struct Entry {
     pub worker: Worker,
-    pub owner: AttachmentOwner,
     idle_since: Instant,
 }
 
@@ -232,13 +248,23 @@ impl Entry {
 
 pub(super) struct Continuity {
     pub key: Key,
-    pub handles: Rc<TaskHandles>,
     pub context: vis_engine::context::SessionContext,
     pub capabilities: Option<String>,
 }
 
+/// What a worker keeps when new extensions replace the old ones.
+#[derive(Clone, Default)]
+pub(super) struct Link {
+    /// The worker reads attachments through the owner it started with.
+    pub owner: AttachmentOwner,
+    pub handles: Rc<TaskHandles>,
+    pub mcp_roots: Vec<Value>,
+    pub shell: bool,
+}
+
 pub(super) struct Worker {
     pub session: Session,
+    pub link: Link,
     pub continuity: Option<Continuity>,
     pub saved: bool,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -254,7 +280,7 @@ impl Worker {
         peer.peer.configure(data).await
     }
 
-    pub fn retire(self, owner: AttachmentOwner) -> Option<Entry> {
+    pub fn retire(self) -> Option<Entry> {
         self.continuity.as_ref()?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if let Some(peer) = &self.peer {
@@ -265,7 +291,6 @@ impl Worker {
         }
         Some(Entry {
             worker: self,
-            owner,
             idle_since: Instant::now(),
         })
     }
@@ -307,7 +332,10 @@ mod tests {
         assert!(leader.current());
         assert!(!leader.reusable.get());
         assert!(child.current() && child.reusable.get());
+        // A manual block takes the lease, but the turn can still take new extensions.
+        assert!(!old.released() && !leader.released());
         cache.release("leader");
+        assert!(old.released() && leader.released() && !child.released());
         assert!(!leader.current());
         assert!(child.current());
         cache.clear();
@@ -410,6 +438,7 @@ mod tests {
                 .unwrap();
                 Worker {
                     session,
+                    link: Link::default(),
                     continuity: Some(Continuity {
                         key: Key {
                             home: root.clone(),
@@ -423,7 +452,6 @@ mod tests {
                             declarations: vec![],
                             shell_on: true,
                         },
-                        handles: Rc::default(),
                         context: Default::default(),
                         capabilities: None,
                     }),
@@ -433,12 +461,11 @@ mod tests {
                 }
             };
             worker.saved = true;
-            let owner = AttachmentOwner::default();
-            let entry = worker.retire(owner.clone()).unwrap();
-            assert!(entry.owner.same(&owner));
+            let owner = worker.link.owner.clone();
+            let entry = worker.retire().unwrap();
             // User report: after extension workers restarted, every attach said
-            // "Attachments require an active session block".
-            assert!(!entry.owner.same(&AttachmentOwner::default()));
+            // "Attachments require an active session block". A block begins this owner.
+            assert!(entry.worker.link.owner.same(&owner));
             let ttl = Duration::from_millis(DEFAULT_TTL_MS as u64);
             let expires = entry.idle_since + ttl;
             assert!(entry.live_at(expires - Duration::from_millis(1), Some(ttl)));

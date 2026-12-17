@@ -235,6 +235,12 @@ impl Lease {
     }
 }
 
+impl Lease {
+    pub(in crate::host) fn session(&self) -> &str {
+        &self.session
+    }
+}
+
 impl ProviderBindings for Lease {
     fn live(&self) -> bool {
         self.active.get() && self.worker.is_active()

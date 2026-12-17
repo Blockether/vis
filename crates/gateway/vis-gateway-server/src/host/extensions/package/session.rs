@@ -1994,6 +1994,13 @@ impl Extensions {
         self.hooks.iter().any(|hook| hook.covers(op))
     }
 
+    /// True when a `before` hook can refuse the operation `op`.
+    pub(in crate::host) fn guards(&self, op: &str) -> bool {
+        self.hooks
+            .iter()
+            .any(|hook| hook.is_before && hook.covers(op))
+    }
+
     /// Run each `before` hook of `op` in order with the hook payload of the
     /// extension host contract. The first `block` decision refuses the operation
     /// with its reason. A hook that fails or times out does not stop the operation.
@@ -2010,15 +2017,31 @@ impl Extensions {
     }
 
     /// Run each `after` hook of `op`. An `is_async` hook runs in the background,
-    /// so the result does not wait for it.
-    pub(in crate::host) async fn after_op(&self, op: &str, payload: &Object) {
+    /// so the result does not wait for it. `done` names the hooks that finished:
+    /// after a reload, only the others run again.
+    pub(in crate::host) async fn after_op(
+        &self,
+        op: &str,
+        payload: &Object,
+        done: &mut BTreeSet<(String, String)>,
+    ) {
         for hook in self.hooks.iter().filter(|h| !h.is_before && h.covers(op)) {
+            let owner = self.workers.get(hook.worker).map(|row| row.owner.clone());
+            let name = (owner.unwrap_or_default(), hook.target.clone());
+            if done.contains(&name) {
+                continue;
+            }
+            // Start nothing on closed workers. The next try calls the rest.
+            if self.is_revoked() {
+                return;
+            }
             let call = self.call_hook(hook, payload.clone());
             if hook.is_async {
                 detach(call);
-            } else {
-                call.await;
+            } else if call.await.is_none() {
+                continue;
             }
+            done.insert(name);
         }
     }
 

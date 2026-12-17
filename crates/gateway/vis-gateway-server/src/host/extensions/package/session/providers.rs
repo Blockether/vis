@@ -64,6 +64,11 @@ impl Extensions {
         self.providers.keys().map(String::as_str)
     }
 
+    /// True when a worker ended for good. A crashed worker is not revoked.
+    pub(in crate::host) fn is_revoked(&self) -> bool {
+        self.workers.iter().any(|worker| worker.peer.is_revoked())
+    }
+
     pub(in crate::host) fn stop_provider_scope(&self) {
         for worker in &self.workers {
             worker.peer.abort();

@@ -1711,6 +1711,33 @@ fn installed_message(
     out
 }
 
+/// Install and approve `project` in `home` for the runtime at `runtime`.
+#[cfg(test)]
+pub(in crate::host) fn install_for_proof(
+    home: &Path,
+    user: &Path,
+    resources: &Path,
+    runtime: &Path,
+    project: &Path,
+) {
+    let package = Package::read_at(runtime, vis_guest::native::Target::host().unwrap()).unwrap();
+    let id = package.descriptor().id.clone();
+    InstallHost {
+        home,
+        user,
+        resources,
+        catalog: &home.join("extension-approvals"),
+        runtime: interpreter::bind(package, &json!({})).unwrap(),
+        artifact_limit: approval::ARTIFACT_LIMIT,
+    }
+    .install_with(
+        &home.join("extensions/.runtimes").join(id),
+        project,
+        InstallOptions::default(),
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 mod replace_tests {
     use super::*;

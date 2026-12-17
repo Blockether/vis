@@ -41,6 +41,7 @@ impl ScopeRow {
 
 impl Drop for ScopeRow {
     fn drop(&mut self) {
+        self.catalog.closed.set(true);
         self.catalog.workers.stop_provider_scope();
     }
 }
@@ -52,9 +53,16 @@ pub(super) struct Catalog {
     pub attachments: AttachmentOwner,
     pub prompts: RefCell<Option<Vec<vis_engine::prompt::Extension>>>,
     context_digest: Value,
+    closed: Cell<bool>,
 }
 
 impl Catalog {
+    /// True when its scope ended or one of its workers was revoked. A reload
+    /// revokes the workers before it drops the scope. They never start again.
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.get() || self.workers.is_revoked()
+    }
+
     fn reload_report(
         &self,
         home: &Path,
@@ -164,6 +172,12 @@ impl Scopes {
         (rows.len(), workers, processes)
     }
 
+    #[cfg(test)]
+    pub(super) fn loading_for(&self, sid: &str) -> bool {
+        let gates = self.loading.sessions.borrow();
+        gates.get(sid).is_some_and(|gate| gate.strong_count() != 0)
+    }
+
     fn discard(&self, retain: impl FnMut(&ScopeRow) -> bool) {
         self.rows.borrow_mut().retain(retain);
     }
@@ -269,6 +283,18 @@ impl Installed {
         }));
     }
 
+    /// The live catalog of the session of a turn.
+    pub(super) async fn turn_catalog(
+        &self,
+        facts: &SessionFacts,
+        sources: ConfigSources,
+        runtime: Arc<Package>,
+    ) -> io::Result<Rc<Catalog>> {
+        let root = facts.root.as_ref().map(PathBuf::from);
+        self.extension_scope(&facts.session.id, root, sources, runtime)
+            .await
+    }
+
     pub(super) fn extension_scope<'a>(
         &'a self,
         sid: &'a str,
@@ -301,7 +327,16 @@ impl Installed {
             {
                 return Ok(catalog);
             }
-            scopes.discard(|row| row.key != key && (sid.is_empty() || row.key.session != sid));
+            scopes.discard(|row| {
+                let other = sid.is_empty() || row.key.session != sid;
+                // A turn can use a folder of the project as its root. Its scope
+                // and the scope of the session root must not end each other.
+                let held = row.key.root != key.root
+                    && row.key.sources == key.sources
+                    && row.key.runtime == key.runtime
+                    && Rc::strong_count(&row.catalog) > 1;
+                row.key != key && (other || held)
+            });
             let attachments = AttachmentOwner::default();
             let (workers, declarations, failed) = Workers::load_report(
                 self.home.clone(),
@@ -330,6 +365,7 @@ impl Installed {
                 failed,
                 attachments,
                 prompts: RefCell::default(),
+                closed: Cell::default(),
             });
             scopes.keep(key, catalog.clone());
             Ok(catalog)
@@ -562,6 +598,7 @@ mod tests {
                 attachments: AttachmentOwner::default(),
                 prompts: RefCell::default(),
                 context_digest: Value::Null,
+                closed: Cell::default(),
             }),
             used,
         }

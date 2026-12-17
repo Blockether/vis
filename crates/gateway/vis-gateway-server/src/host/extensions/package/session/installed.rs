@@ -66,7 +66,9 @@ impl Installed {
     async fn current(&self) -> Result<Rc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
         if self.closed.get() {
-            return Err(worker_fault("The extension scope is closed."));
+            return Err(worker_fault(
+                "This extension was reloaded or stopped. Use it again in the next block.",
+            ));
         }
         let prior = self.live.borrow().clone();
         if prior.is_active() {

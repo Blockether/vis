@@ -1440,3 +1440,20 @@ fn failed_note_writes_expire_cached_rows_and_reads_retry() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl NativeStore {
+    /// A running turn of `sid`: its ID and its run ID.
+    pub(crate) async fn turn_for_proof(&self, sid: String) -> (String, String) {
+        self.call(move |w| {
+            let turn = w.db.turn_create(&db::NewTurn {
+                session_id: sid,
+                ..Default::default()
+            })?;
+            let run = w.db.turn_states(&turn)?[0].state_id.clone();
+            Ok((turn, run))
+        })
+        .await
+        .unwrap()
+    }
+}

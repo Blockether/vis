@@ -54,6 +54,10 @@ impl WorkerPeer {
         peer
     }
 
+    pub(in super::super) fn is_revoked(&self) -> bool {
+        self.identity.borrow().is_none()
+    }
+
     pub(in super::super) fn abort(&self) {
         self.identity.take();
         self.wire.abort();

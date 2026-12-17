@@ -305,7 +305,9 @@ impl Managed {
     async fn current(&self) -> Result<Rc<dyn RuntimeWorker>, Fault> {
         let _restart = self.restart.lock().await;
         if self.closed.get() {
-            return Err(fault(bad("The extension scope is closed.")));
+            return Err(fault(bad(
+                "This extension was reloaded or stopped. Use it again in the next block.",
+            )));
         }
         let prior = self.live.borrow().wire.clone();
         if prior.is_active() {
@@ -326,7 +328,7 @@ impl Managed {
         if self.closed.get() || self.hello != hello || self.bound != bound {
             next.wire.abort();
             let error = if self.closed.get() {
-                "The extension scope is closed."
+                "This extension was reloaded or stopped. Use it again in the next block."
             } else {
                 "The runtime binding changed after restart."
             };

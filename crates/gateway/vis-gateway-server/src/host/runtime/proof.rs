@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod reload_stress;
+
 #[test]
 fn startup_deadline_is_visible_in_the_tool_result() {
     let cause = runtime::Fault {
@@ -429,4 +431,183 @@ ext.expose(greet, name="greet")
     drop(gateway);
     drop(store);
     worker.join().unwrap();
+}
+
+const GUARD: &str = r#"from blockether import vis
+from blockether.vis import hooks
+ext = vis.Extension("guard", description="Refuse a block.")
+@ext.hook(when="before", op="py3")
+def refuse(event):
+    if "refuse-me" in event["args"][0]:
+        return hooks.block("refused by VERSION")
+"#;
+
+const FRESH: &str = r#"from blockether import vis
+ext = vis.Extension("fresh", description="Added later.")
+async def hello() -> str:
+    """Say hello."""
+    return "hello from fresh"
+ext.expose(hello, name="hello")
+"#;
+
+/// A reload in the middle of a turn ends the old hooks and tools as one unit. The next
+/// block of the same turn uses the new files, and a removed extension does not come back.
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn reload_gives_a_running_turn_the_new_extensions() {
+    let tasks = tokio::task::LocalSet::new();
+    let store = tasks.run_until(Box::pin(reload_during_a_turn())).await;
+    // Background tasks keep the store open until their set ends.
+    drop(tasks);
+    store.join().unwrap();
+}
+
+async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
+    /// The turn of this test is the active one.
+    struct Active;
+    impl vis_gateway_core::turns::Turns for Active {
+        fn active_activation(&self, _: &str, activation: &str) -> bool {
+            activation == "turn"
+        }
+    }
+    let path = |name| PathBuf::from(env::var_os(name).expect("Set the session proof paths"));
+    let scratch = Scratch(env::temp_dir().join(NativeRandom.uuid().unwrap()));
+    let home = scratch.0.join("state");
+    let root = scratch.0.join("project");
+    let sources = root.join(".vis/extensions");
+    let runtime = installed_package(&path("VIS_TEST_SESSION_PACKAGE"), &home);
+    fs::create_dir_all(&sources).unwrap();
+    let guard = sources.join("guard.py");
+    let tool = package_tool(runtime.descriptor(), true).unwrap().0.name;
+    let guard_text = |version| GUARD.replace("VERSION", version).replace("py3", &tool);
+    fs::write(&guard, guard_text("v1")).unwrap();
+    let (store, opened, worker) = NativeStore::start(":memory:".into(), home.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let gateway = Rc::new(vis_gateway_core::Gateway::with_services(
+        Default::default(),
+        vis_gateway_core::Ports {
+            clock: Rc::new(crate::server::NativeClock(Instant::now())),
+            random: Rc::new(NativeRandom),
+            spawner: Rc::new(crate::server::NativeSpawner),
+        },
+        vis_gateway_core::ports::Readiness::Ready,
+        vis_gateway_core::services::Services {
+            store: Rc::new(store.clone()),
+            turns: Rc::new(Active),
+            ..Default::default()
+        },
+    ));
+    let id = runtime.descriptor().id.clone();
+    let host = Rc::new(Installed {
+        home,
+        store: store.clone(),
+        configuration: Default::default(),
+        packages: vec![runtime],
+        _runtime_store: None,
+        resources: Some(path("VIS_GATEWAY_RESOURCES")),
+        resources_error: None,
+        active_prompts: Default::default(),
+        setting_catalogs: Default::default(),
+        shell_states: Default::default(),
+        skill_gates: Default::default(),
+        prompt_cache: Default::default(),
+        prompt_counter: Default::default(),
+        shells: Default::default(),
+        shell_context: Default::default(),
+        resource_cache: Default::default(),
+        gateway: RefCell::new(Rc::downgrade(&gateway)),
+        provider_scopes: Default::default(),
+        automation_runtimes: Default::default(),
+        extension_reload: Default::default(),
+        extension_scopes: Default::default(),
+        retained: Default::default(),
+    });
+    let facts = store
+        .session_create(NewSession {
+            runtime_id: Some(id),
+            root: Some(root.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .facts;
+    let (turn, definition, ..) = host
+        .tool(&facts, "turn", None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let scope = turn.scope.borrow().clone();
+    let errors = scope.catalog.iter().flat_map(|row| &row.failed);
+    let errors: Vec<_> = errors.map(|row| row.error.clone()).collect();
+    assert!(scope.catalog.is_some() && errors.is_empty(), "{errors:?}");
+    drop(scope);
+    let block = async |source: &str| {
+        let run = vis_engine::driver::Run {
+            session_id: facts.session.id.clone(),
+            turn_id: "turn".into(),
+            run_id: "turn".into(),
+        };
+        let call = vis_llm_providers::canonical::ToolCall {
+            id: NativeRandom.uuid().unwrap(),
+            name: definition.name.clone(),
+            input: Value::Null,
+        };
+        let call = Invocation {
+            run,
+            iteration: 1,
+            index: 0,
+            call,
+            source: source.into(),
+            provider: None,
+        };
+        let result = turn.evaluate(call, None).await;
+        format!(
+            "{}{}",
+            result.stdout.unwrap_or_default(),
+            result.error.unwrap_or_default()
+        )
+    };
+    assert_eq!(block("kept = (n for n in [7])").await, "");
+    let refused = block("print('refuse-me')").await;
+    assert!(refused.contains("refused by v1"), "{refused}");
+
+    fs::write(&guard, guard_text("v2")).unwrap();
+    fs::write(sources.join("fresh.py"), FRESH).unwrap();
+    host.reload_extensions(None, true).await.unwrap();
+    let refused = block("print('refuse-me')").await;
+    assert!(refused.contains("refused by v2"), "{refused}");
+    let hello = block("print(await hello())").await;
+    assert!(hello.contains("hello from fresh"), "{hello}");
+    // No checkpoint can hold a generator: the same worker is still alive.
+    assert_eq!(block("print(next(kept))").await.trim(), "7");
+
+    // A reload that overlaps the hook or the worker never lets the block through.
+    for wait in 0..12 {
+        let reload = async {
+            tokio::time::sleep(Duration::from_millis(wait * 15)).await;
+            host.reload_extensions(None, true).await.unwrap();
+        };
+        let (refused, ()) = tokio::join!(block("print('refuse-me')"), reload);
+        assert!(
+            refused.contains("refused by v2") || refused.contains("The block did not run"),
+            "{refused}"
+        );
+    }
+    // The running block keeps its closed tools. The next block has the new ones.
+    assert_eq!(block("pass").await, "");
+    let long = "import asyncio\nawait asyncio.sleep(2)\nprint(await hello())";
+    let reload = async {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        host.reload_extensions(None, true).await.unwrap();
+    };
+    let (closed, ()) = tokio::join!(block(long), reload);
+    assert!(closed.contains("in the next block"), "{closed}");
+    let hello = block("print(await hello())").await;
+    assert!(hello.contains("hello from fresh"), "{hello}");
+
+    fs::remove_file(&guard).unwrap();
+    host.reload_session(facts.session.id.clone()).await.unwrap();
+    let ran = block("print('refuse-me')").await;
+    assert_eq!(ran.trim(), "refuse-me");
+    worker
 }

@@ -217,7 +217,8 @@ impl Installed {
     }
 
     /// Load the extension catalog and sync automations. `revoke` first drops the
-    /// scopes, workers and views of `root_dir`; a turn that holds one loses its hooks.
+    /// scopes, workers and views of `root_dir`; a running turn takes the new ones
+    /// at its next block.
     pub(super) fn reload_extensions<'a>(
         &'a self,
         root_dir: Option<String>,
@@ -515,7 +516,7 @@ impl Installed {
     }
 
     pub(crate) async fn run_block(
-        &self,
+        self: &Rc<Self>,
         facts: SessionFacts,
         id: String,
         source: String,
@@ -569,7 +570,7 @@ impl Installed {
     }
 
     pub(super) async fn tool(
-        &self,
+        self: &Rc<Self>,
         facts: &SessionFacts,
         activation: &str,
         turn: Option<&vis_engine::queue::Turn>,
@@ -594,38 +595,40 @@ impl Installed {
         let (lease, prior) = self.retained.checkout(&facts.session.id);
         // A block run without a turn uses the kept worker too. Each run saves the state.
         let sources = base.sources;
-        let catalog = if package.descriptor().roles.contains(&Role::Extension) {
-            self.extension_scope(
-                &facts.session.id,
-                facts.root.as_ref().map(PathBuf::from),
-                sources,
-                package.clone(),
-            )
-            .await
-            .ok()
+        let extends = package.descriptor().roles.contains(&Role::Extension);
+        let catalog = if extends {
+            let loaded = self.turn_catalog(facts, sources, package.clone()).await;
+            loaded
+                .inspect_err(|error| {
+                    glog!(session = facts.session.id; "Cannot load the extensions of a turn: {error}");
+                })
+                .ok()
         } else {
             None
         };
-        let (extensions, attachment_owner) = if let Some(catalog) = &catalog {
-            (catalog.workers.clone(), catalog.attachments.clone())
-        } else {
-            (
-                Default::default(),
-                prior
+        let scope = match catalog {
+            Some(catalog) => TurnScope::new(catalog, facts).await,
+            None => TurnScope {
+                owner: prior
                     .as_ref()
-                    .map_or_else(AttachmentOwner::default, |entry| entry.owner.clone()),
-            )
+                    .map_or_else(AttachmentOwner::default, |entry| {
+                        entry.worker.link.owner.clone()
+                    }),
+                missing: extends,
+                ..Default::default()
+            },
         };
         if let Some(text) = &mut definition.description {
-            extensions.description(text);
+            scope.extensions.description(text);
         }
         let live = Rc::new(RefCell::new(None));
         let folds = Rc::default();
-        let extension_facts = extensions.context_facts(facts).await;
         let lazy = LazyWorker {
-            extension_facts,
+            host: Rc::downgrade(self),
+            sources,
+            scope: RefCell::new(scope.clone()),
+            notice: RefCell::default(),
             store: self.store.clone(),
-            attachment_owner,
             home: self.home.clone(),
             configuration: self.configuration.clone(),
             facts: facts.clone(),
@@ -635,8 +638,6 @@ impl Installed {
             worker: Mutex::new(None),
             lease,
             prior: RefCell::new(prior),
-            extensions,
-            catalog,
             gateway,
             activation: activation.into(),
             turn_id: turn.map(|turn| turn.turn_id.clone()),
@@ -651,20 +652,17 @@ impl Installed {
             skills: self.skill_gate(&facts.session.id),
         };
         let (base, mut input, mut standing) = self
-            .prompt_parts(facts, &lazy.extensions.guidance_roots)
+            .prompt_parts(facts, &scope.extensions.guidance_roots)
             .await?;
-        if !lazy.extension_facts.is_empty() {
-            standing.insert(
-                "extensions".into(),
-                Value::Object(lazy.extension_facts.clone()),
-            );
+        if !scope.facts.is_empty() {
+            standing.insert("extensions".into(), Value::Object(scope.facts.clone()));
         }
         input.standing_baseline = Some(standing.clone());
         let child = standing
             .get("agent")
             .is_some_and(|agent| agent.get("role").and_then(Value::as_str) == Some("subagent"));
-        input.extensions = lazy.extensions.prompts(facts, child).await;
-        if let Some(catalog) = &lazy.catalog {
+        input.extensions = scope.extensions.prompts(facts, child).await;
+        if let Some(catalog) = &scope.catalog {
             catalog.prompts.replace(Some(input.extensions.clone()));
         }
         base.guides.add(&mut input, &prompt, &standing, false);
@@ -953,9 +951,37 @@ fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, O
     (packages, resources, Some(locked))
 }
 
+/// The extensions that the next block of a turn uses. A reload closes them all:
+/// hooks, tools and workers. The turn then takes the new ones as one unit.
+#[derive(Clone, Default)]
+struct TurnScope {
+    catalog: Option<Rc<extension_scope::Catalog>>,
+    extensions: Rc<super::extensions::Installed>,
+    facts: Object,
+    owner: AttachmentOwner,
+    /// The first load failed. The next block tries again.
+    missing: bool,
+}
+
+impl TurnScope {
+    async fn new(catalog: Rc<extension_scope::Catalog>, facts: &SessionFacts) -> Self {
+        Self {
+            extensions: catalog.workers.clone(),
+            facts: catalog.workers.context_facts(facts).await,
+            owner: catalog.attachments.clone(),
+            catalog: Some(catalog),
+            missing: false,
+        }
+    }
+}
+
 pub(super) struct LazyWorker {
+    host: Weak<Installed>,
+    sources: ConfigSources,
+    scope: RefCell<TurnScope>,
+    /// What a reload changed. The next block result tells the model.
+    notice: RefCell<Option<String>>,
     store: NativeStore,
-    attachment_owner: AttachmentOwner,
     home: PathBuf,
     configuration: Configuration,
     facts: SessionFacts,
@@ -965,14 +991,11 @@ pub(super) struct LazyWorker {
     worker: Mutex<Option<(retained::Worker, Value)>>,
     lease: retained::Lease,
     prior: RefCell<Option<retained::Entry>>,
-    extensions: Rc<super::extensions::Installed>,
-    catalog: Option<Rc<extension_scope::Catalog>>,
     gateway: Weak<vis_gateway_core::Gateway>,
     activation: String,
     turn_id: Option<String>,
     live_turn: bool,
     position: Option<u64>,
-    extension_facts: Object,
     session_context: RefCell<SessionContext>,
     shell_context: vis_tools::native::ShellContext,
     live: Rc<crate::turns::LiveCapabilities>,
@@ -989,7 +1012,7 @@ impl Drop for LazyWorker {
             if let Some(saved) = &mut worker.continuity {
                 saved.capabilities.clone_from(&self.live.borrow());
             }
-            worker.retire(self.attachment_owner.clone())
+            worker.retire()
         } else {
             self.prior.get_mut().take()
         };
@@ -1006,7 +1029,7 @@ impl Tools for LazyWorker {
             .then(|| "This tool cannot run in this session.".into())
     }
     fn cancelled_activity(&self, run: &Run, iteration: u64, index: usize) -> Option<Value> {
-        self.extensions.cancelled_activity(run, iteration, index)
+        self.extensions().cancelled_activity(run, iteration, index)
     }
     fn run(&self, call: Invocation) -> LocalFuture<'_, ToolResult> {
         self.evaluate(call, None)
@@ -1029,7 +1052,9 @@ impl Tools for LazyWorker {
                 // Close the invocation before waiting for its detached saves.
                 drop(run);
                 drop(crate::store::folds::publication(&self.folds).await);
-                return None;
+                // The block finished. Only its `after` hooks were cancelled.
+                let finished = interrupt.finished.take();
+                return finished.filter(|_| !cancel.parking());
             }
             let settled = interrupt.settled.get();
             let result = run.await;
@@ -1086,6 +1111,8 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
 struct EvalInterrupt {
     sent: Cell<bool>,
     settled: Cell<bool>,
+    /// The result of a block whose `after` hooks still run.
+    finished: RefCell<Option<ToolResult>>,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     capture_cancel: tokio::sync::Notify,
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -1123,6 +1150,76 @@ impl EvalInterrupt {
 }
 
 impl LazyWorker {
+    fn extensions(&self) -> Rc<super::extensions::Installed> {
+        self.scope.borrow().extensions.clone()
+    }
+
+    fn attachment_owner(&self) -> AttachmentOwner {
+        self.scope.borrow().owner.clone()
+    }
+
+    fn is_scope_closed(&self) -> bool {
+        let scope = self.scope.borrow();
+        let catalog = scope.catalog.as_ref();
+        scope.missing || catalog.is_some_and(|catalog| catalog.is_closed())
+    }
+
+    /// Take the new extensions after a reload closed the ones this turn holds.
+    /// Old hooks, tools and workers go as one unit. The load checks each approval
+    /// again. The session worker keeps its values and shells and gets the new tools.
+    /// Returns false when the turn has no live scope.
+    async fn renew_scope(&self, slot: &mut Option<(retained::Worker, Value)>) -> bool {
+        if !self.is_scope_closed() {
+            return true;
+        }
+        // Never load extensions again for a session that closed or moved.
+        let Some(host) = self.host.upgrade().filter(|_| !self.lease.released()) else {
+            return false;
+        };
+        let next = host
+            .turn_catalog(&self.facts, self.sources, self.package.clone())
+            .await;
+        let catalog = match next {
+            Ok(catalog) => catalog,
+            Err(error) => {
+                glog!(session = self.facts.session.id; "Cannot load the extensions after a reload: {error}");
+                return false;
+            }
+        };
+        let failed = catalog.failed.iter().map(|failure| {
+            let file = failure.file.as_ref().map(|file| file.display().to_string());
+            let name = failure.extension.clone().or(file);
+            name.unwrap_or_else(|| "an extension".into())
+        });
+        let failed: Vec<_> = failed.collect();
+        let scope = TurnScope::new(catalog, &self.facts).await;
+        let mut bindings = self.bindings(&scope).await;
+        let notice = reload_notice(&self.extensions(), &scope.extensions, &failed);
+        // No await from here: the scope and the tools of the worker change together.
+        self.scope.replace(scope);
+        if notice.is_some() {
+            self.notice.replace(notice);
+        }
+        if let Some((worker, _)) = slot {
+            let link = worker.link.clone();
+            bindings.handles = link.handles;
+            bindings.mcp_roots = link.mcp_roots;
+            if let Some(saved) = &mut worker.continuity {
+                saved.key.declarations = bindings.declarations();
+            }
+            let bound = match &worker.peer {
+                Some(live) => live.peer.bind(self, bindings, link.shell),
+                None => Err(io::Error::other("Missing session peer.")),
+            };
+            if let Err(error) = bound {
+                glog!(session = self.facts.session.id; "Cannot bind the reloaded extensions: {error}");
+                *slot = None;
+                self.live.replace(None);
+            }
+        }
+        true
+    }
+
     /// Start the session worker while the model writes its first reply, so the
     /// first tool call does not wait for the start. The tool call takes the same
     /// slot: it waits for a start in progress, and it starts the worker again
@@ -1275,20 +1372,43 @@ impl LazyWorker {
             .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))
     }
 
-    async fn prepare_evaluation(
+    /// Run the `before` hooks on live extensions. A reload can end them between two
+    /// steps, so check again after the hooks: no block runs past a hook that was closed.
+    async fn admit(
         &self,
-        call: &mut Invocation,
+        slot: &mut Option<(retained::Worker, Value)>,
+        call: &Invocation,
     ) -> Result<(String, Option<Object>), Box<ToolResult>> {
         let op = call.call.name.clone();
-        let hook = self
-            .extensions
-            .has_op_hooks(&op)
-            .then(|| hook_payload(call));
-        if let Some(payload) = &hook
-            && let Some(reason) = self.extensions.before_op(&op, payload).await
-        {
-            return Err(Box::new(failed(reason)));
+        for _ in 0..RENEW_LIMIT {
+            let live = self.renew_scope(slot).await;
+            self.evaluation_worker(slot, call).await?;
+            let extensions = self.extensions();
+            if !live {
+                if extensions.guards(&op) {
+                    return Err(Box::new(failed(GUARD_LOST.into())));
+                }
+                return Ok((op, None));
+            }
+            let hook = extensions.has_op_hooks(&op).then(|| hook_payload(call));
+            if let Some(payload) = &hook
+                && let Some(reason) = extensions.before_op(&op, payload).await
+            {
+                return Err(Box::new(failed(reason)));
+            }
+            if !self.is_scope_closed() {
+                return Ok((op, hook));
+            }
         }
+        Err(Box::new(failed(RELOAD_BUSY.into())))
+    }
+
+    async fn prepare_evaluation(
+        &self,
+        slot: &mut Option<(retained::Worker, Value)>,
+        call: &mut Invocation,
+    ) -> Result<(String, Option<Object>), Box<ToolResult>> {
+        let admitted = self.admit(slot, call).await?;
         // A model writes markers, never values: the block runs with the values back,
         // after the hooks saw the markers. Values go only into a jailed worker; a
         // secret with a host list keeps its marker, since a block reaches any host.
@@ -1297,7 +1417,7 @@ impl LazyWorker {
         }
         // A dropped evaluation may have left a save in flight.
         take_fold_count(&self.folds, &self.fold_count).await;
-        Ok((op, hook))
+        Ok(admitted)
     }
 
     async fn run_evaluation(
@@ -1334,17 +1454,19 @@ impl LazyWorker {
                 return failed(error);
             }
             let mut slot = self.worker.lock().await;
-            let worker = match self.evaluation_worker(&mut slot, &call).await {
-                Ok(worker) => worker,
-                Err(result) => return *result,
-            };
-            let (op, mut hook) = match self.prepare_evaluation(&mut call).await {
+            let (op, mut hook) = match self.prepare_evaluation(&mut slot, &mut call).await {
                 Ok(prepared) => prepared,
                 Err(result) => return *result,
             };
+            let Some((worker, _)) = slot.as_mut() else {
+                return failed("Session worker is unavailable.".into());
+            };
             #[cfg(unix)]
             let review = self.review_step(&call).await;
-            let owner = self.attachment_owner.begin(&call);
+            let attachments = self.attachment_owner();
+            // After a reload the worker and the new extensions have different owners.
+            let own = worker.link.owner.clone();
+            let owner = (own.begin(&call), attachments.begin(&call));
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             if let Some(peer) = worker.peer.as_mut()
                 && let Err(error) = peer.before_eval()
@@ -1364,7 +1486,7 @@ impl LazyWorker {
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
-            self.extensions.finish_activity(&mut result.activity);
+            self.extensions().finish_activity(&mut result.activity);
             drop(owner);
             if retire_peer || !result.fatal && worker.is_stopped() {
                 // The worker is no longer safe to reuse, but the block already settled.
@@ -1376,11 +1498,64 @@ impl LazyWorker {
                 worker.saved = true;
             }
             if let Some(payload) = &hook {
-                self.extensions.after_op(&op, payload).await;
+                if let Some(interrupt) = interrupt {
+                    interrupt.finished.replace(Some(result.clone()));
+                }
+                // The block or a reload during a hook can close the extensions.
+                let mut done = Default::default();
+                for _ in 0..RENEW_LIMIT {
+                    if !self.renew_scope(&mut slot).await {
+                        break;
+                    }
+                    let extensions = self.extensions();
+                    extensions.after_op(&op, payload, &mut done).await;
+                    if !self.is_scope_closed() {
+                        break;
+                    }
+                }
+            }
+            if let Some(notice) = self.notice.take() {
+                append_note(&mut result, &notice);
             }
             result
         })
     }
+}
+
+/// How often one block takes new extensions before it gives up.
+const RENEW_LIMIT: usize = 4;
+const GUARD_LOST: &str = "The block did not run. Its extension hooks stopped and Vis could not load them again. Fix the extensions, run /reload, and try again.";
+const RELOAD_BUSY: &str =
+    "The block did not run, because the extensions reloaded several times. Try again.";
+
+/// Tell the model which tools a reload added or removed, and what did not load.
+fn reload_notice(
+    old: &super::extensions::Installed,
+    new: &super::extensions::Installed,
+    failed: &[String],
+) -> Option<String> {
+    use std::collections::BTreeSet;
+    let names = |scope: &super::extensions::Installed| -> BTreeSet<String> {
+        scope.declarations().map(|row| row.tool).collect()
+    };
+    let (old, new) = (names(old), names(new));
+    let mut parts = Vec::new();
+    for (label, rows) in [
+        ("New tools", new.difference(&old).cloned().collect()),
+        ("Removed tools", old.difference(&new).cloned().collect()),
+        ("Not loaded", failed.to_vec()),
+    ] {
+        if !rows.is_empty() {
+            parts.push(format!("{label}: {}.", rows.join(", ")));
+        }
+    }
+    (!parts.is_empty()).then(|| format!("Note: The extensions reloaded. {}", parts.join(" ")))
+}
+
+fn append_note(result: &mut ToolResult, note: &str) {
+    let text = result.replay_text();
+    let separator = if text.is_empty() { "" } else { "\n\n" };
+    result.model_text = Some(format!("{text}{separator}{note}"));
 }
 
 /// Seconds since the Unix epoch, as the hook payload of the extension host gives them.
@@ -1459,9 +1634,7 @@ const INTERRUPT_RESTART_WARNING: &str = "The session runtime could not resume af
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn checkpoint_failure(result: &mut ToolResult, warning: &str) {
-    let text = result.replay_text();
-    let separator = if text.is_empty() { "" } else { "\n\n" };
-    result.model_text = Some(format!("{text}{separator}Warning: {warning}"));
+    append_note(result, &format!("Warning: {warning}"));
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -1758,7 +1931,7 @@ impl LazyWorker {
             .unwrap_or_default()
             .with_worker(&self.session_context.borrow());
         let root = data.project_root().map(PathBuf::from);
-        data.extensions.clone_from(&self.extension_facts);
+        data.extensions.clone_from(&self.scope.borrow().facts);
         self.shell_context.sample(sid).await;
         data.set_shells(self.shell_context.current(sid))?;
         if let Some(position) = self.position {
@@ -1779,7 +1952,7 @@ impl LazyWorker {
         }
         data.set_environment(
             session_facts::environment(root, ToolClock(Instant::now()).wall_ms()).await,
-            extension_scope::context_digest(self.catalog.as_deref()),
+            extension_scope::context_digest(self.scope.borrow().catalog.as_deref()),
         )?;
         if !self.live_turn {
             return worker.configure_context(data.runtime()).await;
@@ -1804,7 +1977,7 @@ impl LazyWorker {
             .map_or(Value::Null, |mut row| row["files"].take()))
     }
 
-    async fn bindings(&self) -> super::callbacks::Bindings {
+    async fn bindings(&self, scope: &TurnScope) -> super::callbacks::Bindings {
         let mut bindings = super::callbacks::Bindings::default();
         if let Some(gw) = self.gateway.upgrade() {
             let sid = &self.facts.session.id;
@@ -1819,19 +1992,19 @@ impl LazyWorker {
             bindings.council = true;
             bindings.subagents = true;
             bindings.history = true;
-            bindings.manual_history = (!self.live_turn).then(|| self.attachment_owner.clone());
+            bindings.manual_history = (!self.live_turn).then(|| scope.owner.clone());
             bindings.goal = true;
             bindings.task_door = true;
             bindings.fold = Some(super::callbacks::FoldBinding {
                 store: self.store.clone(),
-                active: self.attachment_owner.clone(),
+                active: scope.owner.clone(),
                 ledger: Rc::clone(&self.folds),
                 count: Rc::clone(&self.fold_count),
             });
             bindings.mcp = configured.then_some(owners);
             bindings.mcp_sampling.clone_from(&self.sampling);
         }
-        bindings.installed = Some(self.extensions.clone());
+        bindings.installed = Some(scope.extensions.clone());
         bindings
     }
 
@@ -1861,7 +2034,8 @@ impl LazyWorker {
                 .await
                 .map_err(io::Error::other)??
         };
-        let mut bindings = self.bindings().await;
+        let scope = self.scope.borrow().clone();
+        let mut bindings = self.bindings(&scope).await;
         let declarations = bindings.declarations();
         let shell_on = read_shell_on(&self.gateway, &sid).await;
         let reusable = files.is_null();
@@ -1869,8 +2043,6 @@ impl LazyWorker {
         if let Some(mut entry) = prior
             && reusable
             && entry.live()
-            // The worker reads attachments through the owner it started with.
-            && entry.owner.same(&self.attachment_owner)
             && let Some(saved) = entry.worker.continuity.as_mut()
         {
             let key = &saved.key;
@@ -1900,9 +2072,11 @@ impl LazyWorker {
                     && key.permits(&home, &root, &policy)
                     && self.lease.current()
                 {
-                    bindings.handles = saved.handles.clone();
                     let root_dir = self.facts.root.as_ref().map(|_| root.as_path());
                     bindings.mcp_roots = super::mcp::session_roots(root_dir, &policy);
+                    let link = &mut entry.worker.link;
+                    bindings.handles = link.handles.clone();
+                    link.mcp_roots.clone_from(&bindings.mcp_roots);
                     self.session_context.replace(saved.context.clone());
                     self.live.replace(saved.capabilities.take());
                     if let Some(peer) = &entry.worker.peer {
@@ -1979,7 +2153,6 @@ impl LazyWorker {
                 declarations: declarations.clone(),
                 shell_on,
             },
-            handles: bindings.handles.clone(),
             context: SessionContext::default(),
             capabilities: None,
         });
@@ -2031,6 +2204,12 @@ impl LazyWorker {
         // The `bash` setting off binds no shell verb and lets no process start.
         let shell = shell.filter(|_| shell_on);
         let has_shell = shell.is_some();
+        let link = retained::Link {
+            owner: self.attachment_owner(),
+            handles: bindings.handles.clone(),
+            mcp_roots: bindings.mcp_roots.clone(),
+            shell: has_shell,
+        };
         let ports = ToolPorts {
             authority,
             random: Box::new(NativeRandom),
@@ -2042,7 +2221,7 @@ impl LazyWorker {
             shell_context: Some(self.shell_context.clone()),
             attachments: Some(Box::new(GuestFiles {
                 store: self.store.clone(),
-                active: self.attachment_owner.clone(),
+                active: link.owner.clone(),
             })),
             other_callbacks: None,
             skills: Some(self.skills.clone()),
@@ -2101,6 +2280,7 @@ impl LazyWorker {
         }
         Ok(retained::Worker {
             session,
+            link,
             continuity,
             saved: false,
             peer: Some(live),

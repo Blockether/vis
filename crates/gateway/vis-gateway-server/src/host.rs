@@ -443,7 +443,7 @@ impl Factories for NativeExecution {
                             model: pin.model,
                         });
                     }
-                    Rc::new(providers::project::driver(&provider, lease).await)
+                    Rc::new(providers::project::driver(&self.runtime, &provider, lease).await)
                 } else {
                     provider
                 };

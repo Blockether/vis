@@ -36,6 +36,25 @@ fn children(path: &Path, keep: impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
     files
 }
 
+/// A missing directory has no extensions. One that Vis cannot read fails the load:
+/// its hooks must not disappear in silence.
+fn readable(path: &Path) -> io::Result<()> {
+    match fs::read_dir(path) {
+        Err(error)
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Err(io::Error::other(format!(
+                "Cannot read the extension directory {}: {error}",
+                path.display()
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn matches(discovery: &Discovery, path: &Path, implicit: bool) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -176,7 +195,7 @@ pub(super) fn scan(
     realm: ConfigSources,
     config: &[Value; 4],
     discovery: &Discovery,
-) -> (Vec<Source>, Vec<LoadFailure>) {
+) -> io::Result<(Vec<Source>, Vec<LoadFailure>)> {
     let mut candidates = Vec::new();
     let mut expanded = Vec::new();
     let mut failed = Vec::new();
@@ -188,6 +207,7 @@ pub(super) fn scan(
         if !(if project { realm.project } else { realm.global }) {
             continue;
         }
+        readable(&directory)?;
         candidates.extend(
             children(&directory, |path| {
                 !path.is_dir() && matches(discovery, path, true)
@@ -259,7 +279,7 @@ pub(super) fn scan(
             Err(error) => failed.push(LoadFailure::new(None, Some(path), &error)),
         }
     }
-    (inputs, failed)
+    Ok((inputs, failed))
 }
 
 #[cfg(test)]
@@ -285,7 +305,8 @@ mod tests {
             global: false,
             project: true,
         };
-        let (inputs, failed) = scan(&home, &user, Some(&root_dir), realm, &config, &discovery);
+        let (inputs, failed) =
+            scan(&home, &user, Some(&root_dir), realm, &config, &discovery).unwrap();
         let _ = fs::remove_dir_all(&base);
         assert_eq!(inputs.len(), 1);
         assert_eq!(
@@ -327,6 +348,7 @@ mod tests {
         };
         let count = || {
             scan(&home, &user, Some(&root_dir), realm, &config, &discovery)
+                .unwrap()
                 .0
                 .len()
         };
