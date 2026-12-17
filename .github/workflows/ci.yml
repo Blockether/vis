@@ -27,6 +27,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: bin/check-layout
       - run: cargo run --bin vis-gen -- --check
+      - run: cargo test --locked -p vis-testkit --test schedules
       - run: cargo run --bin vis-runtime-names
       - run: cargo run --bin vis-lint-ratchet
       - run: bin/check-reasons
