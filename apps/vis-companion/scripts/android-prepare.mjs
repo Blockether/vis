@@ -128,6 +128,9 @@ const launchThemeOk = () => {
 };
 
 if (has('check')) {
+  const xml = readFileSync(join(androidApp, 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  if (!xml.includes('android:icon="@mipmap/ic_launcher"') || !xml.includes('android:roundIcon="@mipmap/ic_launcher_round"'))
+    die('AndroidManifest.xml must use the Vis launcher and round icon resources');
   const mismatched = mismatchedLauncherAssets();
   if (mismatched.length) {
     die(`Android launcher assets differ from tracked Vis branding: ${mismatched.join(', ')}`);

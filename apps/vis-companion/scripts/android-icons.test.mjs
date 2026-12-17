@@ -136,6 +136,25 @@ const mipmap = (density, name) => join(res, `mipmap-${density}`, `${name}.png`);
 
 const brand = ink(decodePng(iosMaster));
 
+describe('Dark launcher icons', () => {
+  it('inverts the tile and V but keeps the cut yellow', () => {
+    const dark = join(here, '..', 'native-assets', 'ios', 'AppIcon-dark.png');
+    const ios = decodePng(dark);
+    expect([ios.width, ios.height]).toEqual([1024, 1024]);
+    expect(ios.pixel(0, 0)).toEqual([250, 249, 245, 255]);
+    expect(ios.pixel(512, 760)).toEqual([16, 18, 22, 255]);
+    for (const density of densities) {
+      for (const name of ['ic_launcher', 'ic_launcher_round', 'ic_launcher_foreground']) {
+        const img = decodePng(mipmap(`night-${density}`, name));
+        const size = sizes[density][name.endsWith('foreground') ? 0 : 1];
+        expect([img.width, img.height]).toEqual([size, size]);
+        expect([...every(img)].some(([, , p]) => near(p, [255, 218, 0, 255], 3))).toBe(true);
+        expect([...every(img)].some(([, , p]) => near(p, [16, 18, 22, 255], 3))).toBe(true);
+      }
+    }
+  });
+});
+
 describe('Android launcher icon', () => {
   it('keeps the yellow cut and the opaque iOS background', () => {
     for (const density of densities) {

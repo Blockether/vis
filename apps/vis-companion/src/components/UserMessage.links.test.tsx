@@ -31,7 +31,7 @@ it('names session links from the list and reads a missing title once for both me
   expect(screen.getAllByRole('link', { name: 'Known chat' })).toHaveLength(2);
   const links = await screen.findAllByRole('link', { name: 'Another chat' });
   expect(links).toHaveLength(2);
-  for (const link of links) expect(link.querySelector('img')?.getAttribute('src')).toBe('/vis-logo.png');
+  for (const link of links) expect(link.querySelector('img')?.getAttribute('src')).toBe('/assets/vis-icon.svg');
   expect(links[0].getAttribute('href')).toBe(`vis://s/${other}`);
   expect(session).toHaveBeenCalledExactlyOnceWith(other);
 });

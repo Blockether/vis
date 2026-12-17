@@ -53,10 +53,23 @@ const bundleId = JSON.parse(readFileSync(join(root, 'capacitor.config.json'), 'u
 // One group, named after the app, carried by the app target and the extension.
 const appGroup = `group.${bundleId}`;
 
-const appIconSource = join(root, 'native-assets', 'ios', 'AppIcon-512@2x.png');
-const appIconTarget = join(appDir, 'Assets.xcassets', 'AppIcon.appiconset', 'AppIcon-512@2x.png');
-const appIcon = readFileSync(appIconSource);
-const appIconOk = existsSync(appIconTarget) && readFileSync(appIconTarget).equals(appIcon);
+const iconDir = join(appDir, 'Assets.xcassets', 'AppIcon.appiconset');
+const universal = { idiom: 'universal', platform: 'ios', size: '1024x1024' };
+const images = [
+  { ...universal, filename: 'AppIcon-512@2x.png' },
+  {
+    ...universal,
+    filename: 'AppIcon-dark.png',
+    appearances: [{ appearance: 'luminosity', value: 'dark' }],
+  },
+];
+const iconFiles = images.map(({ filename }) => [
+  join(iconDir, filename),
+  readFileSync(join(root, 'native-assets', 'ios', filename)),
+]);
+const catalog = { images, info: { author: 'xcode', version: 1 } };
+iconFiles.push([join(iconDir, 'Contents.json'), Buffer.from(JSON.stringify(catalog, null, 2) + '\n')]);
+const appIconOk = iconFiles.every(([path, data]) => existsSync(path) && readFileSync(path).equals(data));
 
 // ── Launch screen ─────────────────────────────────────────────────────────────────────
 //
@@ -2131,7 +2144,10 @@ if (check) {
   );
 }
 
-if (!appIconOk) copyFileSync(appIconSource, appIconTarget);
+if (!appIconOk) {
+  mkdirSync(iconDir, { recursive: true });
+  for (const [path, data] of iconFiles) writeFileSync(path, data);
+}
 if (!splashFilesOk) {
   mkdirSync(splashDir, { recursive: true });
   for (const name of splashStale) rmSync(join(splashDir, name));
