@@ -22,7 +22,7 @@ describe('native composer input', () => {
     suggestions.set('s1', { tid: 't', text: 'Run tests' });
     expect(screen.queryByText('Run tests')).toBeNull();
     view.rerenderSession('s1');
-    fireEvent.click(await screen.findByRole('button', { name: 'Run tests' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggestion: Run tests' }));
     expect(suggestions.has('s1')).toBe(false);
     editNatively(screen.getByLabelText('Message Vis') as ComposerEditorElement, '');
   });
@@ -36,9 +36,10 @@ describe('native composer input', () => {
       hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 });
       hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: suggestion, seq: 2 });
     });
-    const hint = await screen.findByRole('button', { name: suggestion });
+    const hint = await screen.findByRole('button', { name: `Suggestion: ${suggestion}` });
     expect(hint.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(hint).toHaveClass('truncate');
+    expect(screen.getByText(suggestion)).toHaveClass('italic', 'line-clamp-2', 'mouse:line-clamp-1');
+    expect(screen.getByText('Tab')).toHaveClass('hidden', 'mouse:inline');
     expect(composer.value).toBe('');
     if (method === 'Tab') fireEvent.keyDown(composer, { key: 'Tab' });
     else fireEvent.click(hint);
