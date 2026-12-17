@@ -81,7 +81,6 @@ function ReasoningChoice({ control }: { control: ChoiceControl }) {
         size="sm"
         className="shrink-0"
         data-command-anchor={anchor}
-        onMouseDown={keepKeyboard}
         onClick={(event) =>
           setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
         }
@@ -128,7 +127,6 @@ function ReasoningCycle({ control }: { control: CycleControl }) {
       variant="meta"
       size="sm"
       className="shrink-0"
-      onMouseDown={keepKeyboard}
       onClick={() => void control.cycle()}
       disabled={control.busy}
       aria-busy={control.busy}
@@ -172,7 +170,12 @@ export function ComposerResponseControls({
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
   return (
-    <div data-composer-controls className="flex w-full items-center gap-2 pt-1 mouse:gap-3 mouse:pt-0.5">
+    <div
+      data-composer-controls
+      className="flex w-full items-center gap-2 pt-1 mouse:gap-3 mouse:pt-0.5"
+      onPointerDown={keepKeyboard}
+      onMouseDown={keepKeyboard}
+    >
       <Button
         variant="meta-picker"
         size="sm"
@@ -200,7 +203,6 @@ export function ComposerResponseControls({
             variant="meta"
             size="sm"
             className="shrink-0"
-            onMouseDown={keepKeyboard}
             onClick={() => void controls.verbosity?.cycle()}
             disabled={controls.verbosity.busy}
             aria-busy={controls.verbosity.busy}
@@ -220,7 +222,6 @@ export function ComposerResponseControls({
             variant="meta"
             size="sm"
             className="shrink-0"
-            onMouseDown={keepKeyboard}
             onClick={() => void controls.thinking?.toggle()}
             disabled={controls.thinking.busy}
             aria-busy={controls.thinking.busy}
@@ -240,7 +241,6 @@ export function ComposerResponseControls({
             variant="meta"
             size="sm"
             className="shrink-0"
-            onMouseDown={keepKeyboard}
             onClick={() => void controls.speed?.cycle()}
             disabled={controls.speed.busy}
             aria-busy={controls.speed.busy}

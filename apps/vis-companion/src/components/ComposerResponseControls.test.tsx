@@ -7,6 +7,20 @@ import { ComposerResponseControls } from './ComposerResponseControls';
 afterEach(cleanup);
 
 describe('composer response controls', () => {
+  it('keeps pointer presses on response controls from moving the caret', () => {
+    const cycle = { label: 'Reasoning', value: 'balanced', busy: false, cycle: vi.fn() };
+    render(<ComposerResponseControls controls={{
+      model: { title: 'Model', value: 'model', choose: vi.fn() },
+      reasoning: cycle,
+      verbosity: { ...cycle, label: 'Verbosity' },
+      thinking: { enabled: true, busy: false, toggle: vi.fn() },
+      speed: { ...cycle, label: 'Speed' },
+    }} />);
+    for (const button of screen.getAllByRole('button')) {
+      expect(fireEvent.pointerDown(button)).toBe(false);
+    }
+  });
+
   it('lists every reasoning level and keeps the current one without a write', () => {
     const chooseReasoning = vi.fn();
     render(

@@ -64,17 +64,29 @@ describe('composer response controls', () => {
 
   // Regression: on iOS, the focused composer's native caret paints through the
   // model sheet when a new session opens its picker without dismissing focus.
-  it('blurs the composer before opening the model picker', () => {
+  it('restores the draft selection after closing the model picker', async () => {
     renderSessionScreen({ client: { onProviderLimits: () => () => {} } });
     const composer = screen.getByRole('textbox', { name: 'Message Vis' });
+    const user = userEvent.setup();
+    fireEvent.change(composer, { target: { value: 'some draft' } });
     composer.focus();
-    expect(document.activeElement).toBe(composer);
+    document.getSelection()!.setBaseAndExtent(composer.firstChild!, 2, composer.firstChild!, 6);
 
-    // A phone tap on a button need not move DOM focus off the textarea.
-    fireEvent.click(screen.getByRole('button', { name: 'Change provider and model' }));
+    await user.click(screen.getByRole('button', { name: 'Change provider and model' }));
 
     expect(screen.getByRole('dialog', { name: 'Model' })).toBeInTheDocument();
     expect(document.activeElement).not.toBe(composer);
+    await user.click(screen.getByRole('button', { name: 'Close model picker' }));
+    expect(composer).toHaveFocus();
+    expect(document.getSelection()?.toString()).toBe('me d');
+  });
+
+  it('leaves the keyboard down when the picker opened outside the draft', async () => {
+    renderSessionScreen({ client: { onProviderLimits: () => () => {} } });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Change provider and model' }));
+    await user.click(screen.getByRole('button', { name: 'Close model picker' }));
+    expect(screen.getByRole('textbox', { name: 'Message Vis' })).not.toHaveFocus();
   });
 
   it('orders reasoning, verbosity, then speed and cycles verbosity', async () => {
