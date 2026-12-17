@@ -1563,11 +1563,11 @@ export function App({ launch = null }: AppProps = {}) {
     <div className={`flex shrink-0 items-center mouse:gap-2 ${canSplit ? 'pl-2.5' : ''}`}>
       {canSplit && <SidebarToggle className="mouse:w-7" open={isSidebarShown} onOpenChange={toggleSidebar} />}
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
-        disabled={!isScreenUp || !previousSession} onClick={previousSession?.open}>
+        className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className="size-4" />
       </Button>
       <Button size="icon" variant="ghost" aria-label="Next session" title="Next session"
-        disabled={!isScreenUp || !nextSession} onClick={nextSession?.open}>
+        className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !nextSession} onClick={nextSession?.open}>
         <KeyArrowIcon direction="right" className="size-4" />
       </Button>
     </div>

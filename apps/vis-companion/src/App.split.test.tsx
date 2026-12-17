@@ -80,6 +80,7 @@ describe('a desk keeps the list beside the conversation', () => {
     const back = () => screen.getByRole('button', { name: 'Previous session' });
     const forward = () => screen.getByRole('button', { name: 'Next session' });
     expect(back()).toBeDisabled();
+    for (const arrow of [back(), forward()]) expect(arrow).toHaveClass('disabled:[&_svg]:opacity-40');
     fireEvent.click(list.getByText('Alpha two'));
     expect(forward()).toBeDisabled();
     fireEvent.click(back());
