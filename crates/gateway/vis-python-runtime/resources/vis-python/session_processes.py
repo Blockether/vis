@@ -67,7 +67,10 @@ def _stdin(data):
     return {"base64": base64.b64encode(raw).decode("ascii")}
 
 
-def _options(args, cwd, env, stdin, shell, start_new_session=False):
+def _options(args, cwd, env, stdin, shell, start_new_session=False, preexec_fn=None,
+             launch=()):
+    launch_ops, new_session = _preexec(preexec_fn)
+    launch_ops += launch
     single = isinstance(args, (str, bytes, os.PathLike))
     if shell:
         if not single:
@@ -78,8 +81,10 @@ def _options(args, cwd, env, stdin, shell, start_new_session=False):
         if not words or not words[0]:
             raise ValueError("A program name is required")
         options = {"argv": words}
-    if start_new_session:
+    if start_new_session or new_session:
         options["start_new_session"] = True
+    if launch_ops:
+        options["launch_ops"] = launch_ops
     if cwd is not None:
         options["cwd"] = os.fsdecode(os.fspath(cwd))
     if env is not None:
@@ -253,14 +258,88 @@ class _Output(io.RawIOBase):
         return count
 
 
+LIMITS = ("as", "core", "cpu", "data", "fsize", "memlock", "nofile", "nproc", "stack")
+PREEXEC = (
+    "preexec_fn cannot run Python in a Vis shell task; use os.setpgrp, os.setsid "
+    "or functools.partial of os.umask, os.nice, resource.setrlimit or "
+    "signal.signal(sig, signal.SIG_DFL)"
+)
+
+
+def _whole(value, low=None, high=None):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError
+    if (low is not None and value < low) or (high is not None and value > high):
+        raise TypeError
+    return int(value)
+
+
+def _rlimit(args):
+    import resource
+
+    names = {getattr(resource, "RLIMIT_" + name.upper(), None): name for name in LIMITS}
+    names.pop(None, None)
+    if len(args) != 2 or not isinstance(args[1], (tuple, list)) or len(args[1]) != 2:
+        raise TypeError
+    name = names.get(_whole(args[0]))
+    if name is None:
+        raise TypeError
+
+    def bound(value):
+        return None if value == resource.RLIM_INFINITY else _whole(value, 0)
+
+    return {"op": "setrlimit", "resource": name,
+            "soft": bound(args[1][0]), "hard": bound(args[1][1])}
+
+
+def _preexec(preexec_fn):
+    """Turn a known preexec_fn into launch ops and a new session flag."""
+    if preexec_fn is None:
+        return [], False
+    if os.name == "nt":
+        raise ValueError(PREEXEC)
+    if preexec_fn is os.setsid:
+        return [], True
+    if preexec_fn is os.setpgrp:
+        return [{"op": "setpgid"}], False
+    import functools
+    import resource
+    import signal
+
+    if type(preexec_fn) is functools.partial and not preexec_fn.keywords:
+        target, args = preexec_fn.func, preexec_fn.args
+        try:
+            if target is os.umask and len(args) == 1:
+                return [{"op": "umask", "value": _whole(args[0], 0, 0o777)}], False
+            if target is os.nice and len(args) == 1:
+                return [{"op": "nice", "value": _whole(args[0], 1, 19)}], False
+            if target is resource.setrlimit:
+                return [_rlimit(args)], False
+            if target is signal.signal and len(args) == 2 and args[1] is signal.SIG_DFL:
+                return [{"op": "reset_signal", "signal": _whole(args[0], 1)}], False
+        except TypeError:
+            pass
+    raise ValueError(PREEXEC)
+
+
 def _launch_defaults(*, pass_fds=(), restore_signals=True,
                      creationflags=0, startupinfo=None, group=None, extra_groups=None,
                      user=None, umask=-1, pipesize=-1, process_group=None):
-    if (pass_fds or not restore_signals or creationflags
+    """Refuse launch options a shell task cannot honour; return keyword launch ops."""
+    if pass_fds:
+        raise ValueError(
+            "pass_fds needs a descriptor channel to the gateway, "
+            "and this session has none"
+        )
+    if (not restore_signals or creationflags
             or startupinfo is not None or group is not None or extra_groups is not None
-            or user is not None or umask != -1 or pipesize != -1
-            or process_group not in (None, -1)):
+            or user is not None or pipesize != -1
+            or process_group not in (None, -1, 0)
+            or (umask != -1 and (os.name == "nt" or not 0 <= umask <= 0o777))
+            or (process_group == 0 and os.name == "nt")):
         raise ValueError("Unsupported subprocess launch options")
+    ops = [] if umask == -1 else [{"op": "umask", "value": umask}]
+    return ops + ([{"op": "setpgid"}] if process_group == 0 else [])
 
 
 def _signal_task(process, sig):
@@ -295,10 +374,10 @@ class ShellPopen:
         start_new_session=False,
         **launch,
     ):
-        _launch_defaults(**launch)
+        launch = _launch_defaults(**launch)
         if _call is None:
             raise RuntimeError(OFF)
-        if executable is not None or preexec_fn is not None or not close_fds or rest:
+        if executable is not None or not close_fds or rest:
             raise ValueError("Unsupported subprocess launch options")
         if (
             text is not None
@@ -312,7 +391,9 @@ class ShellPopen:
         self.text_mode = bool(text or universal_newlines or encoding or errors)
         self.encoding, self.errors = encoding or "utf-8", errors or "strict"
         self._input_closed = False
-        options = _options(args, cwd, env, stdin, shell, start_new_session)
+        options = _options(
+            args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
+        )
         started = _host(SHELL, options=options)
         self._task = _ShellTask(started, stdout, stderr)
         self.stdin = self.stdout = self.stderr = None
@@ -597,14 +678,16 @@ class _AsyncProcess:
 
 async def _create_async(
     args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None,
-    start_new_session=False, **launch
+    start_new_session=False, preexec_fn=None, **launch
 ):
-    _launch_defaults(**launch)
+    launch = _launch_defaults(**launch)
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:
         raise ValueError("Limit cannot be <= 0")
-    options = _options(args, cwd, env, stdin, shell, start_new_session)
+    options = _options(
+        args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
+    )
     started = await _host_async(SHELL, options=options)
     return _AsyncProcess(started, stdin, stdout, stderr, limit)
 

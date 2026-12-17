@@ -445,6 +445,78 @@ fn bash_takes_stdin_bytes_a_terminal_flag_and_words() {
 }
 
 #[test]
+fn bash_checks_launch_ops_and_pass_fds() {
+    use super::tests::{TestFile, call};
+    use crate::{RlimitResource, ShellLaunchOp};
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, Vec::new());
+    let owner = caller("launch");
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&process, &clock);
+    let many_ops: Vec<_> = (0..17).map(|_| json!({"op": "setpgid"})).collect();
+    let many_fds: Vec<_> = (3..68).collect();
+    for bad in [
+        json!({"launch_ops": {"op": "setpgid"}}),
+        json!({"launch_ops": [{"op": "fork"}]}),
+        json!({"launch_ops": [{"op": "setpgid", "value": 1}]}),
+        json!({"launch_ops": [{"op": "umask"}]}),
+        json!({"launch_ops": [{"op": "umask", "value": 512}]}),
+        json!({"launch_ops": [{"op": "nice", "value": 0}]}),
+        json!({"launch_ops": [{"op": "nice", "value": 20}]}),
+        json!({"launch_ops": [{"op": "reset_signal", "signal": 0}]}),
+        json!({"launch_ops": [{"op": "setrlimit", "resource": "rss", "soft": 1, "hard": 1}]}),
+        json!({"launch_ops": [{"op": "setrlimit", "resource": "core", "soft": 2, "hard": 1}]}),
+        json!({"launch_ops": [{"op": "setrlimit", "resource": "core", "soft": -1, "hard": 1}]}),
+        json!({"launch_ops": [{"op": "setrlimit", "resource": "core", "soft": 1}]}),
+        json!({"launch_ops": [{"op": "setpgid"}], "is_tty": true}),
+        json!({"launch_ops": many_ops}),
+        json!({"pass_fds": [0]}),
+        json!({"pass_fds": [2]}),
+        json!({"pass_fds": [4, 3]}),
+        json!({"pass_fds": [3, 3]}),
+        json!({"pass_fds": ["3"]}),
+        json!({"pass_fds": many_fds}),
+    ] {
+        let answer = format!(
+            "{:?}",
+            tools.call(&owner, "bash", args(json!(["cat"]), bad.clone()))
+        );
+        assert!(answer.contains("Error"), "{bad}: {answer}");
+        assert!(process.request.borrow().is_none(), "{bad}");
+    }
+    call(
+        &mut tools,
+        &owner,
+        "bash",
+        json!(["cat"]),
+        json!({"launch_ops": [
+            {"op": "setpgid"},
+            {"op": "umask", "value": 0o22},
+            {"op": "nice", "value": 5},
+            {"op": "setrlimit", "resource": "nofile", "soft": 64, "hard": null},
+            {"op": "reset_signal", "signal": 13}
+        ], "pass_fds": [3, 9]}),
+    );
+    let request = process.request.borrow().clone().unwrap();
+    assert_eq!(
+        request.launch_ops,
+        [
+            ShellLaunchOp::Setpgid,
+            ShellLaunchOp::Umask(0o22),
+            ShellLaunchOp::Nice(5),
+            ShellLaunchOp::Setrlimit {
+                resource: RlimitResource::Nofile,
+                soft: Some(64),
+                hard: None
+            },
+            ShellLaunchOp::ResetSignal(13),
+        ]
+    );
+    assert_eq!(request.pass_fds, [3, 9]);
+}
+
+#[test]
 fn shell_sdk_uses_the_admitted_generation_and_different_origin_does_not_attach() {
     use super::tests::TestFile;
     use vis_gateway_core::services::ShellCall;

@@ -1989,6 +1989,7 @@ impl LazyWorker {
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
             Box::new(vis_tools::native::PolicyShell {
                 jailed: vis_tools::native::JailedShell {
+                    descriptors: None,
                     jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
@@ -2011,6 +2012,7 @@ impl LazyWorker {
         let shell = Some((
             Box::new(vis_tools::native::PolicyShell {
                 jailed: vis_tools::native::JailedShell {
+                    descriptors: None,
                     resources: jail,
                     scope: scope.clone(),
                     authority: authority.clone(),

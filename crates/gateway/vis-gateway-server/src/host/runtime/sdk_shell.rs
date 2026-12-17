@@ -604,6 +604,7 @@ mod native {
                     environment: Box::new(environment),
                     unix_connect: vec![],
                     egress,
+                    descriptors: None,
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),

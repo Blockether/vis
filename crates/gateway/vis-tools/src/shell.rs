@@ -57,6 +57,160 @@ pub struct ShellRequest {
     pub args: Vec<String>,
     pub timeout_ms: Option<u64>,
     pub timeout_secs: Option<f64>,
+    /// POSIX steps the jail runs in the child before exec, in order.
+    pub launch_ops: Vec<ShellLaunchOp>,
+    /// Child descriptor numbers for descriptors the runtime sends with SCM_RIGHTS.
+    pub pass_fds: Vec<i32>,
+}
+
+/// A resource that a `setrlimit` launch step names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RlimitResource {
+    As,
+    Core,
+    Cpu,
+    Data,
+    Fsize,
+    Memlock,
+    Nofile,
+    Nproc,
+    Stack,
+}
+
+impl RlimitResource {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "as" => Self::As,
+            "core" => Self::Core,
+            "cpu" => Self::Cpu,
+            "data" => Self::Data,
+            "fsize" => Self::Fsize,
+            "memlock" => Self::Memlock,
+            "nofile" => Self::Nofile,
+            "nproc" => Self::Nproc,
+            "stack" => Self::Stack,
+            _ => return None,
+        })
+    }
+}
+
+/// One POSIX step the jail runs in the child before exec.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShellLaunchOp {
+    Setpgid,
+    Umask(u32),
+    /// Raise niceness by 1 to 19.
+    Nice(i32),
+    /// `None` means unlimited.
+    Setrlimit {
+        resource: RlimitResource,
+        soft: Option<u64>,
+        hard: Option<u64>,
+    },
+    ResetSignal(i32),
+}
+
+pub const MAX_LAUNCH_OPS: usize = 16;
+pub const MAX_PASS_FDS: usize = 64;
+
+fn launch_ops(value: Option<&Value>) -> Result<Vec<ShellLaunchOp>, Error> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let items = value
+        .as_array()
+        .filter(|items| items.len() <= MAX_LAUNCH_OPS)
+        .ok_or_else(|| {
+            Error::tool(format!(
+                "bash: launch_ops must be a list of at most {MAX_LAUNCH_OPS} steps."
+            ))
+        })?;
+    items.iter().map(launch_op).collect()
+}
+
+fn launch_op(item: &Value) -> Result<ShellLaunchOp, Error> {
+    let bad = || Error::tool(format!("bash: invalid launch step {item}."));
+    let fields = item.as_object().ok_or_else(bad)?;
+    let only = |keys: &[&str]| {
+        fields
+            .keys()
+            .all(|key| key == "op" || keys.contains(&key.as_str()))
+    };
+    let whole = |key: &str, low: i64, high: i64| {
+        fields
+            .get(key)
+            .and_then(Value::as_i64)
+            .filter(|n| (low..=high).contains(n))
+            .ok_or_else(bad)
+    };
+    let limit = |key: &str| match fields.get(key) {
+        Some(Value::Null) => Ok(None),
+        Some(value) => value.as_u64().map(Some).ok_or_else(bad),
+        None => Err(bad()),
+    };
+    let op = match fields.get("op").and_then(Value::as_str) {
+        Some("setpgid") if only(&[]) => ShellLaunchOp::Setpgid,
+        Some("umask") if only(&["value"]) => {
+            ShellLaunchOp::Umask(u32::try_from(whole("value", 0, 0o777)?).map_err(|_| bad())?)
+        }
+        Some("nice") if only(&["value"]) => {
+            ShellLaunchOp::Nice(i32::try_from(whole("value", 1, 19)?).map_err(|_| bad())?)
+        }
+        Some("reset_signal") if only(&["signal"]) => {
+            ShellLaunchOp::ResetSignal(i32::try_from(whole("signal", 1, 128)?).map_err(|_| bad())?)
+        }
+        Some("setrlimit") if only(&["resource", "soft", "hard"]) => {
+            let resource = fields
+                .get("resource")
+                .and_then(Value::as_str)
+                .and_then(RlimitResource::parse)
+                .ok_or_else(bad)?;
+            let (soft, hard) = (limit("soft")?, limit("hard")?);
+            if let (Some(soft), Some(hard)) = (soft, hard)
+                && soft > hard
+            {
+                return Err(bad());
+            }
+            if soft.is_none() && hard.is_some() {
+                return Err(bad());
+            }
+            ShellLaunchOp::Setrlimit {
+                resource,
+                soft,
+                hard,
+            }
+        }
+        _ => return Err(bad()),
+    };
+    Ok(op)
+}
+
+/// Child descriptor numbers: ascending, unique, 3 or more, at most 64.
+fn pass_fds(value: Option<&Value>) -> Result<Vec<i32>, Error> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let bad = || {
+        Error::tool(format!(
+            "bash: pass_fds must be at most {MAX_PASS_FDS} ascending, unique descriptor numbers of 3 or more."
+        ))
+    };
+    let fds = value
+        .as_array()
+        .filter(|items| items.len() <= MAX_PASS_FDS)
+        .ok_or_else(bad)?
+        .iter()
+        .map(|fd| {
+            fd.as_i64()
+                .filter(|fd| *fd >= 3)
+                .and_then(|fd| i32::try_from(fd).ok())
+                .ok_or_else(bad)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if fds.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(bad());
+    }
+    Ok(fds)
 }
 
 #[derive(Clone, Debug)]
@@ -620,6 +774,8 @@ fn launch(
             "timeout",
             "allow_read_write",
             "unix_connect",
+            "launch_ops",
+            "pass_fds",
         ]
     } else {
         &[
@@ -632,6 +788,8 @@ fn launch(
             "is_stdin_open",
             "args",
             "timeout",
+            "launch_ops",
+            "pass_fds",
         ]
     };
     for (key, value) in &opts {
@@ -664,6 +822,15 @@ fn launch(
                 format!("Invalid value for bash `{key}`.")
             }));
         }
+    }
+    let launch_ops = launch_ops(opts.get("launch_ops"))?;
+    let pass_fds = pass_fds(opts.get("pass_fds"))?;
+    if opts.get("is_tty").and_then(Value::as_bool) == Some(true)
+        && launch_ops.contains(&ShellLaunchOp::Setpgid)
+    {
+        return Err(Error::tool(
+            "bash: setpgid cannot run with is_tty; a terminal gets its own session.",
+        ));
     }
     let id = opts
         .get("id")
@@ -812,6 +979,8 @@ fn launch(
                     .unwrap_or_default(),
                 timeout_ms: timeout_secs.map(|s| (s * 1000.0).ceil() as u64),
                 timeout_secs,
+                launch_ops,
+                pass_fds,
             };
             if detach {
                 adapter.detach(caller, &request)?;

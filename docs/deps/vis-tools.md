@@ -2,6 +2,7 @@
 
 | Dependency | Use | Size cost |
 |---|---|---|
+| `libc` | Run declared launch steps (umask, nice, limits, signals) in the host shell child before exec. | Already in the gateway through vis-guest; no new crate. |
 | `similar` | Compute edit hunks from in-memory text without Git. | One Rust crate with no extra dependencies. |
 | `serde_json` | Callback values and integers above `u64`. Activity data needs `native` | The gateway already links it. |
 | `vis-contract` | Typed language results for Activity presentation | Already in the gateway; no new dependencies. |

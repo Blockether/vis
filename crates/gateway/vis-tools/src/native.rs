@@ -38,6 +38,10 @@ pub use session::ShellActor;
 pub use session::{ActivityRecord, RuntimeFactory, Session, ShellContext, ToolPorts};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+mod fd_channel;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use fd_channel::FdChannel;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod jailed;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod shell;

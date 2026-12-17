@@ -71,6 +71,64 @@ pub struct JailedShell {
     pub environment: Box<dyn shell::Environment>,
     pub unix_connect: Vec<PathBuf>,
     pub egress: Egress,
+    /// The session descriptor socket. Without it a launch refuses `pass_fds`.
+    pub descriptors: Option<Arc<crate::native::FdChannel>>,
+}
+
+/// Map checked launch steps to the jail ABI. Unlimited takes the current hard limit.
+fn jail_launch_ops(ops: &[crate::ShellLaunchOp]) -> Result<Vec<vis_policy::LaunchOp>, Error> {
+    use crate::{RlimitResource, ShellLaunchOp};
+    use rustix::process::{Resource, getrlimit};
+    use vis_policy::LaunchOp;
+    ops.iter()
+        .map(|op| {
+            Ok(match *op {
+                ShellLaunchOp::Setpgid => LaunchOp::SetPgid,
+                ShellLaunchOp::Umask(mask) => LaunchOp::Umask(mask),
+                ShellLaunchOp::Nice(step) => LaunchOp::Nice(step),
+                ShellLaunchOp::ResetSignal(signal) => LaunchOp::ResetSignal(signal),
+                ShellLaunchOp::Setrlimit {
+                    resource,
+                    soft,
+                    hard,
+                } => {
+                    let native = match resource {
+                        RlimitResource::As => Resource::As,
+                        RlimitResource::Core => Resource::Core,
+                        RlimitResource::Cpu => Resource::Cpu,
+                        RlimitResource::Fsize => Resource::Fsize,
+                        RlimitResource::Nofile => Resource::Nofile,
+                        RlimitResource::Data
+                        | RlimitResource::Memlock
+                        | RlimitResource::Nproc
+                        | RlimitResource::Stack => {
+                            return Err(Error::tool(
+                                "setrlimit: the jail sets only as, core, cpu, fsize and nofile.",
+                            ));
+                        }
+                    };
+                    let unlimited = || {
+                        Error::tool(
+                            "setrlimit: the jail cannot set an unlimited value; give a number.",
+                        )
+                    };
+                    let hard = match hard {
+                        Some(hard) => hard,
+                        None => getrlimit(native).maximum.ok_or_else(unlimited)?,
+                    };
+                    let soft = soft.unwrap_or(hard);
+                    if i64::try_from(hard).is_err() || soft > hard {
+                        return Err(unlimited());
+                    }
+                    LaunchOp::SetRlimit {
+                        resource: native as i32,
+                        soft,
+                        hard,
+                    }
+                }
+            })
+        })
+        .collect()
 }
 
 struct Terminal(Box<dyn WorkerProcess>);
@@ -121,6 +179,24 @@ impl crate::native::Launcher for JailedShell {
         profile.start_new_session = request.session == crate::ShellSession::New;
         profile.explicit_env = request.environment == crate::ShellEnvironment::Replace;
         profile.landlock_shell = request.door == ShellDoor::Sandbox;
+        profile.launch_ops = jail_launch_ops(&request.launch_ops)?;
+        // Keep the received descriptors open until the spawn returns.
+        let passed = if request.pass_fds.is_empty() {
+            Vec::new()
+        } else {
+            self.descriptors
+                .as_ref()
+                .ok_or_else(|| Error::tool("pass_fds: this session has no descriptor channel."))?
+                .receive(request.pass_fds.len())?
+        };
+        profile.pass_fds = passed
+            .iter()
+            .zip(&request.pass_fds)
+            .map(|(source, &target)| vis_policy::PassFd {
+                source: std::os::fd::AsRawFd::as_raw_fd(source),
+                target,
+            })
+            .collect();
         for (kind, paths) in &request.jail_requests {
             if request.door != ShellDoor::JailedExtension {
                 return Err(Error::tool("This shell door does not take jail grants."));
@@ -176,6 +252,7 @@ impl crate::native::Launcher for JailedShell {
             })
         }
         .map_err(|error| shell::launch_error(&error))?;
+        drop(passed);
         Ok(ShellChild {
             child: Box::new(Terminal(child)),
             stdin: input.map(|f| Box::new(f) as _),

@@ -18,6 +18,7 @@ use std::{
     sync::Arc,
 };
 use crate::native::blocked_env;
+use vis_policy::{LaunchOp, Profile};
 
 pub const RELEASE_TAG: &str = "v0.2.7";
 pub const RELEASE_COMMIT: &str = "61bad3edc5167b78307bdc51622aa7b230892cc0";
@@ -28,27 +29,28 @@ const LIBRARY: &str = "libvisjail.so";
 const MAX_LIBRARY: u64 = 8 * 1024 * 1024;
 const CONFINED: c_int = 4;
 const PTY: c_int = 1;
+const MAX_LAUNCH: usize = 64;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-arm64",
-    "a708064f69aeb3911fd8ec73899757129d6a3033677fee24101916ee4225fd05",
+    "650848934eea5de56de949df24af3f846142012682a52715a2cc0736fbd854fa",
 );
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "darwin-x64",
-    "3d1c44f5ca07d16065b3625a04552491e9f041832ce8ba0f500d1a4fa4ed95c1",
+    "c9327788743e35e8962530c1c0b4ed0fb72dc7b9707abd4632f1492911e3bd21",
 );
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const PLATFORM: (&str, &str) = (
     "linux-arm64",
-    "cc023222e865fce471b5e8403e8b5ccd409d82af0e42427dd605c25e4308b79e",
+    "bc236eb17f2f24c73c9c1573ddc7d1c82b1c004e4781dd54179fa7c49f5a247b",
 );
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: (&str, &str) = (
     "linux-x64",
-    "ec4438ef7fc1536986813121441793e12550ac1df6866e01ad4e817249e9db6f",
+    "8294fa9c2ad376bc8af5265f0d3f94d4eb9351b96de251cb07ec5829ca5461a0",
 );
 
 #[derive(Default)]
@@ -59,6 +61,62 @@ pub(super) struct LaunchPolicy {
     pub prefix: Vec<std::ffi::OsString>,
     pub proxy_port: u16,
     pub inbound_port: u16,
+    pub ops: Vec<RawOp>,
+    pub fds: Vec<RawFd>,
+}
+
+/// `visjail_launch_op` from ABI 2.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct RawOp {
+    kind: c_int,
+    target: c_int,
+    value: i64,
+    hard: i64,
+}
+
+/// `visjail_fd` from ABI 2.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct RawFd {
+    source_fd: c_int,
+    target_fd: c_int,
+}
+
+impl LaunchPolicy {
+    /// Copy the profile's launch steps and inherited descriptors. The jail checks the values.
+    pub(super) fn with_launch(mut self, profile: &Profile) -> io::Result<Self> {
+        if profile.launch_ops.len() > MAX_LAUNCH || profile.pass_fds.len() > MAX_LAUNCH {
+            return Err(invalid("The jail takes at most 64 launch steps and 64 descriptors"));
+        }
+        let limit = |v: u64| i64::try_from(v).map_err(|_| invalid("Resource limit is too large"));
+        self.ops = profile
+            .launch_ops
+            .iter()
+            .map(|op| {
+                let (kind, target, value, hard) = match *op {
+                    LaunchOp::SetPgid => (1, 0, 0, 0),
+                    LaunchOp::Umask(mask) => (2, 0, i64::from(mask), 0),
+                    LaunchOp::SetRlimit { resource, soft, hard } => {
+                        (3, resource, limit(soft)?, limit(hard)?)
+                    }
+                    LaunchOp::ResetSignal(signal) => (4, signal, 0, 0),
+                    LaunchOp::Nice(step) => (5, 0, i64::from(step), 0),
+                };
+                Ok(RawOp { kind, target, value, hard })
+            })
+            .collect::<io::Result<_>>()?;
+        self.fds = profile
+            .pass_fds
+            .iter()
+            .map(|fd| RawFd { source_fd: fd.source, target_fd: fd.target })
+            .collect();
+        Ok(self)
+    }
+
+    fn needs_v2(&self) -> bool {
+        !self.ops.is_empty() || !self.fds.is_empty()
+    }
 }
 
 type AbiVersion = unsafe extern "C" fn() -> c_int;
@@ -74,6 +132,26 @@ type Spawn = unsafe extern "C" fn(
     c_int,
     c_int,
     c_int,
+    c_int,
+    *mut c_int,
+    *mut c_char,
+    c_int,
+) -> c_int;
+type SpawnV2 = unsafe extern "C" fn(
+    *const c_char,
+    c_int,
+    *const c_char,
+    c_int,
+    *const c_char,
+    *const c_char,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    *const RawOp,
+    c_int,
+    *const RawFd,
     c_int,
     *mut c_int,
     *mut c_char,
@@ -136,9 +214,7 @@ impl Jail {
         // SAFETY: initialization uses the signatures from the pinned ABI header.
         let version: AbiVersion = unsafe { library.symbol(c"visjail_abi_version")? };
         let caps: Capabilities = unsafe { library.symbol(c"visjail_capabilities")? };
-        if unsafe { version() } != 1 {
-            return Err(invalid("The process jail does not use C ABI 1"));
-        }
+        let v2 = has_spawn_v2(unsafe { version() })?;
         let json = unsafe { caps() };
         if json.is_null() {
             return Err(invalid("The process jail did not report capabilities"));
@@ -146,10 +222,16 @@ impl Jail {
         // SAFETY: this ABI owns a live terminated JSON string for the library lifetime.
         capabilities(unsafe { CStr::from_ptr(json) }.to_bytes())?;
         let spawn: Spawn = unsafe { library.symbol(c"visjail_spawn")? };
+        let spawn_v2: Option<SpawnV2> = if v2 {
+            Some(unsafe { library.symbol(c"visjail_spawn_v2")? })
+        } else {
+            None
+        };
         #[cfg(target_os = "macos")]
         let end: EndConfined = unsafe { library.symbol(c"visjail_end_confined")? };
         Ok(Self(Arc::new(Symbols {
             spawn,
+            spawn_v2,
             #[cfg(target_os = "macos")]
             end,
             _library: library,
@@ -186,27 +268,60 @@ impl Jail {
         let env = blob(env.iter().map(Vec::as_slice))?;
         let mut result = [-1; 4];
         let mut error = [0u8; 4096];
-        // SAFETY: shapes, lengths and flags match ABI 1; the calls do not retain pointers.
-        let code = unsafe {
-            (self.0.spawn)(
-                argv.as_ptr().cast(),
-                abi_len(&argv)?,
-                env.as_ptr().cast(),
-                abi_len(&env)?,
-                cwd.as_ptr(),
-                policy
-                    .profile
-                    .as_deref()
-                    .map_or(std::ptr::null(), CStr::as_ptr),
-                (if policy.confined { CONFINED } else { 0 }) | if pty { PTY } else { 0 },
-                if pty { 40 } else { 0 },
-                if pty { 120 } else { 0 },
-                policy.proxy_port.into(),
-                policy.inbound_port.into(),
-                result.as_mut_ptr(),
-                error.as_mut_ptr().cast(),
-                4096,
-            )
+        let profile = policy.profile.as_deref().map_or(std::ptr::null(), CStr::as_ptr);
+        let flags = (if policy.confined { CONFINED } else { 0 }) | if pty { PTY } else { 0 };
+        let (rows, cols) = if pty { (40, 120) } else { (0, 0) };
+        let code = if policy.needs_v2() {
+            let spawn_v2 = self.0.spawn_v2.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "The process jail has no launch steps or descriptor passing; it needs C ABI 2",
+                )
+            })?;
+            // SAFETY: shapes, lengths and flags match ABI 2; op and fd arrays are
+            // repr(C) and live for the call; the calls do not retain pointers.
+            unsafe {
+                spawn_v2(
+                    argv.as_ptr().cast(),
+                    abi_len(&argv)?,
+                    env.as_ptr().cast(),
+                    abi_len(&env)?,
+                    cwd.as_ptr(),
+                    profile,
+                    flags,
+                    rows,
+                    cols,
+                    policy.proxy_port.into(),
+                    policy.inbound_port.into(),
+                    policy.ops.as_ptr(),
+                    c_int::try_from(policy.ops.len()).map_err(|_| invalid("Too many launch steps"))?,
+                    policy.fds.as_ptr(),
+                    c_int::try_from(policy.fds.len()).map_err(|_| invalid("Too many descriptors"))?,
+                    result.as_mut_ptr(),
+                    error.as_mut_ptr().cast(),
+                    4096,
+                )
+            }
+        } else {
+            // SAFETY: shapes, lengths and flags match ABI 1; the calls do not retain pointers.
+            unsafe {
+                (self.0.spawn)(
+                    argv.as_ptr().cast(),
+                    abi_len(&argv)?,
+                    env.as_ptr().cast(),
+                    abi_len(&env)?,
+                    cwd.as_ptr(),
+                    profile,
+                    flags,
+                    rows,
+                    cols,
+                    policy.proxy_port.into(),
+                    policy.inbound_port.into(),
+                    result.as_mut_ptr(),
+                    error.as_mut_ptr().cast(),
+                    4096,
+                )
+            }
         };
         if code != 0 {
             let end = error.iter().position(|v| *v == 0).unwrap_or(error.len());
@@ -255,6 +370,7 @@ pub(super) struct Started {
 #[derive(Debug)]
 struct Symbols {
     spawn: Spawn,
+    spawn_v2: Option<SpawnV2>,
     #[cfg(target_os = "macos")]
     end: EndConfined,
     _library: Library,
@@ -309,6 +425,15 @@ impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.0.join(LIBRARY));
         let _ = fs::remove_dir(&self.0);
+    }
+}
+
+/// ABI 2 keeps `visjail_spawn` and adds `visjail_spawn_v2`.
+fn has_spawn_v2(version: c_int) -> io::Result<bool> {
+    match version {
+        1 => Ok(false),
+        2 => Ok(true),
+        _ => Err(invalid("The process jail does not use C ABI 1 or 2")),
     }
 }
 
@@ -469,5 +594,53 @@ mod tests {
             .into_iter()
             .collect()
         );
+    }
+
+    #[test]
+    fn launch_ops_and_descriptors_match_the_c_abi() {
+        use vis_policy::{LaunchOp, PassFd, Profile};
+        let plain = LaunchPolicy::default().with_launch(&Profile::default()).unwrap();
+        assert!(!plain.needs_v2());
+        let profile = Profile {
+            launch_ops: vec![
+                LaunchOp::SetPgid,
+                LaunchOp::Umask(0o077),
+                LaunchOp::SetRlimit { resource: 4, soft: 0, hard: 10 },
+                LaunchOp::ResetSignal(13),
+                LaunchOp::Nice(5),
+            ],
+            pass_fds: vec![PassFd { source: 9, target: 3 }],
+            ..Profile::default()
+        };
+        let launch = LaunchPolicy::default().with_launch(&profile).unwrap();
+        assert!(launch.needs_v2());
+        assert_eq!(
+            launch.ops,
+            [
+                RawOp { kind: 1, target: 0, value: 0, hard: 0 },
+                RawOp { kind: 2, target: 0, value: 0o077, hard: 0 },
+                RawOp { kind: 3, target: 4, value: 0, hard: 10 },
+                RawOp { kind: 4, target: 13, value: 0, hard: 0 },
+                RawOp { kind: 5, target: 0, value: 5, hard: 0 },
+            ]
+        );
+        assert_eq!(launch.fds, [RawFd { source_fd: 9, target_fd: 3 }]);
+        let many = Profile {
+            pass_fds: (3..68).map(|target| PassFd { source: 0, target }).collect(),
+            ..Profile::default()
+        };
+        assert!(LaunchPolicy::default().with_launch(&many).is_err());
+        let huge = Profile {
+            launch_ops: vec![LaunchOp::SetRlimit { resource: 4, soft: 0, hard: u64::MAX }],
+            ..Profile::default()
+        };
+        assert!(LaunchPolicy::default().with_launch(&huge).is_err());
+    }
+
+    #[test]
+    fn accepts_abi_one_and_two_only() {
+        assert!(!has_spawn_v2(1).unwrap());
+        assert!(has_spawn_v2(2).unwrap());
+        assert!(has_spawn_v2(3).is_err());
     }
 }

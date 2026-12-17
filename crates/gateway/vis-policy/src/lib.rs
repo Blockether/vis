@@ -269,6 +269,8 @@ impl Policy {
             start_new_session: false,
             program: false,
             display: false,
+            launch_ops: Vec::new(),
+            pass_fds: Vec::new(),
         })
     }
 }
@@ -303,6 +305,33 @@ pub struct Profile {
     pub program: bool,
     /// Let a host program open windows. Only meaningful with `program`.
     pub display: bool,
+    /// Steps the jail applies in the child before exec, in order. Windows refuses them.
+    pub launch_ops: Vec<LaunchOp>,
+    /// Host descriptors the child inherits. The caller keeps each source open
+    /// until the spawn returns. Windows refuses them.
+    pub pass_fds: Vec<PassFd>,
+}
+
+/// One step the jail applies in the child before exec.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LaunchOp {
+    /// Start a new process group instead of a new session. Not with a terminal.
+    SetPgid,
+    /// File mode creation mask, at most `0o777`.
+    Umask(u32),
+    /// Native resource number with soft and hard limits; soft is at most hard.
+    SetRlimit { resource: i32, soft: u64, hard: u64 },
+    /// Restore the default action of a native signal number.
+    ResetSignal(i32),
+    /// Raise niceness by 1 to 19.
+    Nice(i32),
+}
+
+/// Inherit host descriptor `source` as descriptor `target` (3 or more) in the child.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PassFd {
+    pub source: i32,
+    pub target: i32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

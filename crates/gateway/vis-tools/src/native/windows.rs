@@ -1323,6 +1323,11 @@ impl crate::native::Launcher for JailedShell {
         if !request.jail_requests.is_empty() {
             return Err(Error::tool("The Windows shell does not take jail grants."));
         }
+        if !request.launch_ops.is_empty() || !request.pass_fds.is_empty() {
+            return Err(Error::tool(
+                "The Windows shell does not take launch_ops or pass_fds.",
+            ));
+        }
         let profile = profile(&self.scope, self.authority.as_ref())
             .ok_or_else(|| Error::tool("The shell jail is not enabled."))?;
         let env = shell::resolve(
@@ -1608,6 +1613,8 @@ mod tests {
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
+            launch_ops: Vec::new(),
+            pass_fds: Vec::new(),
         };
         let log = root.join("shell.log");
         let mut child = crate::native::Launcher::launch(

@@ -4816,6 +4816,7 @@ version = "1.9.0"
 dependencies = [
  "base64 0.22.1",
  "fff-search",
+ "libc",
  "regex-automata",
  "regex-syntax",
  "rustix",

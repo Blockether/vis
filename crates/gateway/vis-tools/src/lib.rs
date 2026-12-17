@@ -27,8 +27,8 @@ pub use glob::Pattern as PathGlob;
 pub use listing::{Entry, Listing, Search, WalkOptions};
 pub use search::{Candidate, Candidates, GrepSpec};
 pub use shell::{
-    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, ShellDoor,
-    ShellEnvironment, ShellMode, ShellRequest, ShellSession, Started, powershell,
+    ContextSnapshot, ProcessSnapshot, ProcessState, Processes, Removal, RlimitResource, ShellDoor,
+    ShellEnvironment, ShellLaunchOp, ShellMode, ShellRequest, ShellSession, Started, powershell,
 };
 pub use vis_gateway_core::ports::{Clock, Random};
 pub use vis_guest::{CallId, HostArguments, HostResult, Namespace};

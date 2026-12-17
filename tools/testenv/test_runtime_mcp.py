@@ -81,6 +81,16 @@ class RuntimeMCPTest(unittest.TestCase):
                 "'import os; print(os.getsid(0) == os.getpid())'], start_new_session=True, text=True, timeout=5))",
                 "True",
             ))
+            cases.append((
+                "import os, functools\nprint(subprocess.check_output(['/bin/sh', '-c', 'umask'], "
+                "preexec_fn=functools.partial(os.umask, 0o27), timeout=5).strip())",
+                "b'0027'",
+            ))
+            cases.append((
+                "try:\n    subprocess.run(['/usr/bin/true'], preexec_fn=lambda: print('x'))\n"
+                "except ValueError:\n    print('refused')",
+                "refused",
+            ))
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):
                     result = send("tools/call", {"name": tool["name"], "arguments": {"code": code}}, i)

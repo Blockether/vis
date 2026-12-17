@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import functools
 import os
 import subprocess
 import sys
@@ -182,3 +183,99 @@ class ProcessEnvironmentTest(unittest.TestCase):
     def test_shell_disabled_takes_priority(self):
         with patch.object(processes, "_call", None), self.assertRaisesRegex(RuntimeError, "shell commands are off"):
             processes.ShellPopen(["prog"], env={})
+
+
+@unittest.skipIf(os.name == "nt", "preexec_fn and pass_fds are POSIX launch options")
+class LaunchOperationTest(unittest.TestCase):
+    def launched(self, **kwargs):
+        with (
+            patch.object(processes, "_call", side_effect=PermissionError) as sync,
+            patch.object(
+                processes, "_call_async", new_callable=AsyncMock, side_effect=PermissionError
+            ) as asynchronous,
+        ):
+            with self.assertRaises(PermissionError):
+                processes.ShellPopen(["prog"], **kwargs)
+            with self.assertRaises(PermissionError):
+                asyncio.run(processes.create_exec("prog", **kwargs))
+            sent = sync.call_args.args[1]["options"]
+            self.assertEqual(asynchronous.await_args.args[1]["options"], sent)
+            return sent
+
+    def test_declarative_preexec_fn_becomes_launch_ops(self):
+        import resource
+        import signal
+
+        limit = (resource.RLIMIT_NOFILE, (64, 128))
+        for preexec_fn, expected in (
+            (os.setpgrp, [{"op": "setpgid"}]),
+            (functools.partial(os.umask, 0o077), [{"op": "umask", "value": 0o077}]),
+            (functools.partial(os.nice, 5), [{"op": "nice", "value": 5}]),
+            (
+                functools.partial(resource.setrlimit, *limit),
+                [{"op": "setrlimit", "resource": "nofile", "soft": 64, "hard": 128}],
+            ),
+            (
+                functools.partial(
+                    resource.setrlimit, resource.RLIMIT_CORE, (0, resource.RLIM_INFINITY)
+                ),
+                [{"op": "setrlimit", "resource": "core", "soft": 0, "hard": None}],
+            ),
+            (
+                functools.partial(signal.signal, signal.SIGPIPE, signal.SIG_DFL),
+                [{"op": "reset_signal", "signal": int(signal.SIGPIPE)}],
+            ),
+        ):
+            with self.subTest(preexec_fn=preexec_fn):
+                self.assertEqual(
+                    self.launched(preexec_fn=preexec_fn),
+                    {"argv": ["prog"], "launch_ops": expected},
+                )
+
+    def test_setsid_starts_new_session(self):
+        self.assertEqual(
+            self.launched(preexec_fn=os.setsid),
+            {"argv": ["prog"], "start_new_session": True},
+        )
+
+    def test_other_preexec_fn_fails_before_launch(self):
+        import signal
+
+        for preexec_fn in (
+            lambda: None,
+            os.getpid,
+            functools.partial(os.umask),
+            functools.partial(os.umask, 0o1000),
+            functools.partial(os.nice, 0),
+            functools.partial(os.nice, 20),
+            functools.partial(os.umask, "077"),
+            functools.partial(os.nice, increment=1),
+            functools.partial(signal.signal, signal.SIGPIPE, signal.SIG_IGN),
+        ):
+            with self.subTest(preexec_fn=preexec_fn):
+                with (
+                    patch.object(processes, "_call", side_effect=AssertionError("launched")),
+                    self.assertRaisesRegex(ValueError, "preexec_fn"),
+                ):
+                    processes.ShellPopen(["prog"], preexec_fn=preexec_fn)
+
+    def test_umask_and_process_group_keywords_become_launch_ops(self):
+        self.assertEqual(
+            self.launched(
+                umask=0o022, process_group=0, preexec_fn=functools.partial(os.nice, 1)
+            ),
+            {
+                "argv": ["prog"],
+                "launch_ops": [
+                    {"op": "nice", "value": 1},
+                    {"op": "umask", "value": 0o022},
+                    {"op": "setpgid"},
+                ],
+            },
+        )
+
+    def test_pass_fds_names_missing_descriptor_channel(self):
+        with patch.object(processes, "_call", side_effect=AssertionError("launched")):
+            with self.assertRaisesRegex(ValueError, "pass_fds.*descriptor channel"):
+                processes.ShellPopen(["prog"], pass_fds=(3,))
+        self.assertEqual(self.launched(pass_fds=()), {"argv": ["prog"]})

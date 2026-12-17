@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 native = [
     "dep:fff-search",
+    "dep:libc",
     "dep:rustix",
     "dep:uds_windows",
     "dep:vis-engine",
@@ -34,7 +35,8 @@ vis-engine = { path = "../vis-engine", optional = true }
 vis-policy = { path = "../vis-policy", optional = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.6", features = ["event", "fs", "process", "pty", "termios"], optional = true }
+libc = { version = "=0.2.191", optional = true }
+rustix = { version = "=1.1.6", features = ["event", "fs", "net", "process", "pty", "termios"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 uds_windows = { version = "=1.2.1", optional = true }

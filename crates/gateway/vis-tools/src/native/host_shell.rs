@@ -35,6 +35,11 @@ impl HostShell {
         if !request.jail_requests.is_empty() && request.door != ShellDoor::JailedExtension {
             return Err(Error::tool("This shell door does not take jail grants."));
         }
+        if !request.pass_fds.is_empty() {
+            return Err(Error::tool(
+                "pass_fds needs the jailed shell; this shell runs without the jail.",
+            ));
+        }
         let env = shell::resolve(
             self.environment.as_ref(),
             caller,
@@ -60,6 +65,7 @@ impl Launcher for HostShell {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         new_session(&mut command);
+        launch_ops(&mut command, &request.launch_ops);
         // Reserve the reaper before spawning. It owns no session resources.
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -105,6 +111,79 @@ fn new_session(command: &mut std::process::Command) {
     }
 }
 
+/// Run the declared POSIX steps in the child before exec, in order.
+#[cfg(unix)]
+fn launch_ops(command: &mut std::process::Command, ops: &[crate::ShellLaunchOp]) {
+    use std::os::unix::process::CommandExt;
+    if ops.is_empty() {
+        return;
+    }
+    let ops = ops.to_vec();
+    // SAFETY: each step calls only async-signal-safe functions on owned values.
+    unsafe {
+        command.pre_exec(move || {
+            for op in &ops {
+                apply_launch_op(*op)?;
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(unix)]
+fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
+    use crate::{RlimitResource, ShellLaunchOp};
+    let check = |code: libc::c_int| {
+        if code == -1 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    };
+    match op {
+        // SAFETY: async-signal-safe calls with plain integer arguments.
+        ShellLaunchOp::Setpgid => check(unsafe { libc::setpgid(0, 0) }),
+        ShellLaunchOp::Umask(mask) => {
+            let mask = libc::mode_t::try_from(mask).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+            // SAFETY: umask cannot fail.
+            unsafe { libc::umask(mask) };
+            Ok(())
+        }
+        ShellLaunchOp::Nice(step) => {
+            // SAFETY: getpriority and setpriority are async-signal-safe.
+            let now = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+            let value = now.saturating_add(step).min(19);
+            check(unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) })
+        }
+        ShellLaunchOp::Setrlimit { resource, soft, hard } => {
+            let resource = match resource {
+                RlimitResource::As => libc::RLIMIT_AS,
+                RlimitResource::Core => libc::RLIMIT_CORE,
+                RlimitResource::Cpu => libc::RLIMIT_CPU,
+                RlimitResource::Data => libc::RLIMIT_DATA,
+                RlimitResource::Fsize => libc::RLIMIT_FSIZE,
+                RlimitResource::Memlock => libc::RLIMIT_MEMLOCK,
+                RlimitResource::Nofile => libc::RLIMIT_NOFILE,
+                RlimitResource::Nproc => libc::RLIMIT_NPROC,
+                RlimitResource::Stack => libc::RLIMIT_STACK,
+            };
+            let limit = libc::rlimit {
+                rlim_cur: soft.unwrap_or(libc::RLIM_INFINITY),
+                rlim_max: hard.unwrap_or(libc::RLIM_INFINITY),
+            };
+            // SAFETY: limit is a valid rlimit for this call.
+            check(unsafe { libc::setrlimit(resource, &limit) })
+        }
+        ShellLaunchOp::ResetSignal(signal) => {
+            // SAFETY: restoring the default action is async-signal-safe.
+            if unsafe { libc::signal(signal, libc::SIG_DFL) } == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Run the command in its own process group. With a terminal, the child
 /// gets a new session whose controlling terminal is a PTY.
 #[cfg(unix)]
@@ -131,6 +210,7 @@ fn launch_unix(
     } else {
         command.process_group(0);
     }
+    launch_ops(&mut command, &request.launch_ops);
     crate::native::spawn_copied(&mut command, output, |command| {
         ShellChild::from_group(command.spawn().map_err(failed)?)
     })
@@ -427,6 +507,8 @@ mod tests {
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
+            launch_ops: Vec::new(),
+            pass_fds: Vec::new(),
         };
         let output = crate::native::Output::create(&temp.join("out.log")).unwrap();
         let mut child = shell.launch(&caller, &request, output).unwrap();
@@ -451,7 +533,7 @@ mod tests {
                 cwd: PathGrant { path: root.to_string_lossy().into_owned(), display: String::new() },
                 environment: crate::ShellEnvironment::Inherit,
                 env: Map::new(), jail_requests: Map::new(), tty: false, session: crate::ShellSession::Default, stdin: None, stdin_open: false,
-                args: Vec::new(), timeout_ms: None, timeout_secs: None,
+                args: Vec::new(), timeout_ms: None, timeout_secs: None, launch_ops: Vec::new(), pass_fds: Vec::new(),
             };
             shell.authority = Arc::new(Live(vis_policy::Policy {
                 enabled: true,
@@ -505,6 +587,8 @@ mod tests {
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
+            launch_ops: Vec::new(),
+            pass_fds: Vec::new(),
         };
         let mut clean = ShellRequest {
             mode: crate::ShellMode::Program,
@@ -593,6 +677,8 @@ mod tests {
             args: Vec::new(),
             timeout_ms: None,
             timeout_secs: None,
+            launch_ops: Vec::new(),
+            pass_fds: Vec::new(),
         };
         let read = format!("cat {}", outside.join("note.txt").display());
         let mut child = shell
@@ -649,6 +735,7 @@ mod tests {
                     environment: Box::new(Env),
                     unix_connect: vec![],
                     egress: vis_policy::Egress::Off,
+                    descriptors: None,
                 },
                 host: HostShell {
                     scope: scope.clone(),
@@ -680,6 +767,8 @@ mod tests {
                 args: Vec::new(),
                 timeout_ms: None,
                 timeout_secs: None,
+                launch_ops: Vec::new(),
+                pass_fds: Vec::new(),
             };
             let log = root_dir.join(format!("log-{enabled}"));
             let mut child = shell

@@ -235,6 +235,7 @@ fn start(
     let group = !namespace;
     #[cfg(target_os = "macos")]
     let group = terminal;
+    let launch = launch.with_launch(profile)?;
     let (child, streams) = child_streams(
         owned.jail.spawn(&command, launch, terminal).map_err(stage("spawn jailed child"))?,
         group,
