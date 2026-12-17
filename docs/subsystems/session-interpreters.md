@@ -57,7 +57,7 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
 - Debug strings used `str` and skipped user formatters. Session output missed
   direct stdout writes and built-in print calls. Cover these through MCP.
 - Annotation parsing lost signed literals and accepted keywords and leading
-  zeroes. This parser targets annotations, not arbitrary source files.
+  zeroes. Test module, expression and interactive parsing as well as annotations.
 - Imports could return a stale module, skip children in `__all__`, or lose
   decorator metadata. Module listing must not run lazy imports. Test package
   dependencies and read-only resources on disk; archives are not covered.
@@ -70,14 +70,14 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
 - Check eager `gather`, repeated awaits, cancellation during child cleanup and
   stream closure during startup. A stopped process must not spin while it waits.
 - Test signed and escaped annotation literals, adjacent strings, field metadata,
-  `vars`, and dispatch to in-place and reflected matrix operators. The annotation
-  parser is not a full AST. Check string annotations in `__main__` separately.
+  `vars`, and dispatch to in-place and reflected matrix operators. Check syntax errors and source locations.
+  Check string annotations in `__main__` separately.
 - Check Unix thread shutdown and changes to `daemon` after start. Compare
-  environment reads in fresh sessions. The portable engine lacks `subprocess`.
+  environment reads in fresh sessions. Run `subprocess` through the gateway, never a local shell backend.
   Gateway shell calls inherit a base environment. Use `env=None` or pass a copy
   of `os.environ` with overrides. Removing variables is not supported.
-- Review checkpoint omissions for aliases and function attributes. The data
-  format does not preserve shared object identity. Test repeated arguments in
+- Round-trip aliases of lists, dictionaries and sets, including cycles between
+  lists and dictionaries. Check omissions for function attributes. Test repeated arguments in
   a browser worker separately: copying arguments is not shared memory.
 - On Windows, run the resource tests on both architectures. Compare timings
   for large annotations at 512 and 1,024 entries before claiming a speedup.

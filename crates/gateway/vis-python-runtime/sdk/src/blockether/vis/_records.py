@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import sys
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from types import SimpleNamespace
@@ -100,9 +99,9 @@ def _encode(
         plan = plans.get(id(cls))
         if plan is None:
             from blockether.vis._declare import _items_field
-            from blockether.vis._symbols import _annotation_name
+            from blockether.vis._symbols import _annotation_name, _record_module
 
-            module = sys.modules.get(cls.__module__)
+            module = _record_module(cls)
             sequence = _items_field(
                 cls, vars(module) if module else {}, _annotation_name
             )

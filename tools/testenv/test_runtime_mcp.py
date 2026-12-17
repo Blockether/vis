@@ -50,6 +50,10 @@ class RuntimeMCPTest(unittest.TestCase):
                 ("from dataclasses import field; print(field(metadata={'unit': 'kg'}).metadata['unit'])", "kg"),
                 (r'''print(ast.parse(r'Literal["\101" "B"]', mode="eval").body.slice.value)''', "AB"),
                 ("print(*([None]*2049))", " ".join(["None"] * 2049)),
+                ("print(ast.unparse(ast.parse('x = (a + b) * c')))", "x = (a + b) * c"),
+                ("tree = ast.parse('async def f(): await work()'); print(type(tree.body[0]).__name__)", "AsyncFunctionDef"),
+                ("import os; print(os.environ.get('VIS_SYNTHETIC_32', 'unset'))", "unset"),
+                ("import subprocess; print(subprocess.check_output(['/usr/bin/printf', 'vis-ok'], text=True, timeout=5))", "vis-ok"),
             ]
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):

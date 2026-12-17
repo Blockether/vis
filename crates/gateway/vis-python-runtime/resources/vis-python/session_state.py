@@ -42,7 +42,7 @@ class Budget:
             raise ValueError("State value is too complex.")
 
 
-def encode(item, budget, depth=0):
+def encode(item, budget, depth=0, memo=None):
     budget.visit(depth)
     kind = type(item)
     if item is None or kind is bool:
@@ -65,6 +65,18 @@ def encode(item, budget, depth=0):
     if kind is bytes and len(item) <= budget.maximum * 3 // 4:
         budget.charge(12 + (len(item) + 2) // 3 * 4)
         return ["bytes", base64.b64encode(item).decode("ascii")]
+    if memo is None:
+        memo = {"ref": {}, "setref": {}, "frozenref": {}}
+    if isinstance(item, (list, dict, set)):
+        # Number mutable containers before their children, across all data rows.
+        tag = "setref" if isinstance(item, set) else "ref"
+        seen = memo[tag]
+        if id(item) in seen:
+            index, _ = seen[id(item)]
+            budget.charge(len(tag) + 5 + len(str(index)))
+            return [tag, index]
+        # Keep even transient values from custom iterators alive to prevent id reuse.
+        seen[id(item)] = (len(seen), item)
     if isinstance(item, dict):
         # A mapping that prints as a summary holds data only, so a checkpoint
         # keeps it as the mapping it is.
@@ -72,7 +84,7 @@ def encode(item, budget, depth=0):
         return [
             "dict",
             [
-                [encode(k, budget, depth + 1), encode(v, budget, depth + 1)]
+                [encode(k, budget, depth + 1, memo), encode(v, budget, depth + 1, memo)]
                 for k, v in item.items()
             ],
         ]
@@ -81,13 +93,26 @@ def encode(item, budget, depth=0):
             # A list that prints as a summary holds data only, so a checkpoint
             # keeps it as the plain list, tuple or set it is.
             budget.charge(len(plain.__name__) + 8 + len(item))
-            return [plain.__name__, [encode(v, budget, depth + 1) for v in item]]
+            frozen = memo["frozenref"]
+            immutable = plain in (tuple, frozenset)
+            if immutable and id(item) in frozen:
+                budget.charge(16)
+                return ["frozenref", frozen[id(item)][0]]
+            children = [encode(v, budget, depth + 1, memo) for v in item]
+            if immutable:
+                # A child list can finish this tuple first. Keep its encoded
+                # children so the decoder registers their mutable references.
+                if id(item) in frozen:
+                    budget.charge(24)
+                    return ["revisit", [children, frozen[id(item)][0]]]
+                frozen[id(item)] = (len(frozen), item)
+            return [plain.__name__, children]
     if kind is types.FunctionType and item.__dict__:
         raise ValueError("Function attributes cannot be restored from source.")
     raise ValueError("Not supported by the data codec.")
 
 
-def decode(item, budget, depth=0):
+def decode(item, budget, depth=0, memo=None):
     budget.visit(depth)
     kind = type(item)
     if item is None or kind in (bool, str):
@@ -106,27 +131,45 @@ def decode(item, budget, depth=0):
     tag, data = item
     if tag == "bytes" and type(data) is str:
         return base64.b64decode(data, validate=True)
+    if memo is None:
+        memo = {"ref": [], "setref": [], "frozenref": []}
+    if tag in memo:
+        if type(data) is not int or not 0 <= data < len(memo[tag]):
+            raise ValueError("Invalid state reference.")
+        return memo[tag][data]
     if type(data) is not list:
         raise ValueError("Invalid tagged state collection.")
     if tag == "dict":
         result = {}
+        memo["ref"].append(result)
         for pair in data:
             if type(pair) is not list or len(pair) != 2:
                 raise ValueError("Invalid state entry.")
-            key = decode(pair[0], budget, depth + 1)
+            key = decode(pair[0], budget, depth + 1, memo)
             if key in result:
                 raise ValueError("Duplicate state key.")
-            result[key] = decode(pair[1], budget, depth + 1)
+            result[key] = decode(pair[1], budget, depth + 1, memo)
         return result
-    constructor = {
-        "list": list,
-        "tuple": tuple,
-        "set": set,
-        "frozenset": frozenset,
-    }.get(tag)
-    if constructor is None:
-        raise ValueError("Unknown state tag.")
-    return constructor(decode(v, budget, depth + 1) for v in data)
+    children = (decode(v, budget, depth + 1, memo) for v in data)
+    if tag == "list":
+        result = []
+        memo["ref"].append(result)
+        result.extend(children)
+        return result
+    if tag == "set":
+        result = set()
+        memo["setref"].append(result)
+        result.update(children)
+        return result
+    if tag in ("tuple", "frozenset"):
+        result = tuple(children) if tag == "tuple" else frozenset(children)
+        memo["frozenref"].append(result)
+        return result
+    if tag == "revisit" and len(data) == 2 and type(data[0]) is list:
+        for child in data[0]:
+            decode(child, budget, depth + 1, memo)
+        return decode(["frozenref", data[1]], budget, depth + 1, memo)
+    raise ValueError("Unknown state tag.")
 
 
 def _binds(node):
@@ -250,24 +293,24 @@ def capture(namespace, reserved, maximum, omissions, max_metadata, definitions=(
         )
         yield header
     omission_bytes = 24
-    mutable_ids = set()
+    memo = {"ref": {}, "setref": {}, "frozenref": {}}
     for name, value in namespace.items():
         if name in reserved or name in restored:
             continue
         if type(name) is str and name.startswith("__"):
             continue
         before = budget.remaining
+        sizes = {tag: len(seen) for tag, seen in memo.items()}
         try:
             if not valid_name(name):
                 raise ValueError("Invalid state name.")
-            if id(value) in mutable_ids:
-                raise ValueError("Mutable alias cannot be restored by value.")
             budget.charge(len(name.encode()) + 6)
-            entry = encode(value, budget)
-            if isinstance(value, (dict, list, set)):
-                mutable_ids.add(id(value))
+            entry = encode(value, budget, memo=memo)
         except (ValueError, RecursionError) as error:
             budget.remaining = before
+            for tag, seen in memo.items():
+                while len(seen) > sizes[tag]:
+                    seen.popitem()
             omission = {
                 "name": name if valid_name(name) else "<invalid>",
                 "reason": str(error),
@@ -316,6 +359,7 @@ def restore(payload, reserved):
             definitions.append((name, segment))
         start = end + 1
     declared = {name for name, _ in definitions}
+    memo = {"ref": [], "setref": [], "frozenref": []}
     while start < len(payload):
         end = payload.find(b"\n", start)
         if end < 0:
@@ -326,7 +370,7 @@ def restore(payload, reserved):
         name, value = entry
         if not valid_name(name) or name in result or name in declared:
             raise ValueError("Invalid or conflicting state name.")
-        result[name] = decode(value, budget)
+        result[name] = decode(value, budget, memo=memo)
         start = end + 1
     # A newly installed tool may own a saved name. Validate the whole payload
     # before dropping collisions so duplicate or malformed entries still fail.

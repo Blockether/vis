@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import __future__
+import __main__
 
 import ast
 import builtins
@@ -222,6 +223,12 @@ def _inert_signature(fn: Callable[..., object]) -> inspect.Signature:
     return inspect.signature(fn, eval_str=False)
 
 
+def _record_module(cls: type) -> ModuleType | None:
+    # MicroPython exposes the live main module outside sys.modules.
+    name = cls.__module__
+    return sys.modules.get(name, __main__ if name == "__main__" else None)
+
+
 def _annotation_name(node: ast.expr, namespace: Mapping[str, object]) -> object:
     """Resolve names statically. Never import modules or run annotation expressions."""
     if isinstance(node, ast.Name):
@@ -289,7 +296,7 @@ def _contract_type(
         if annotation in seen:
             return {"kind": "reference", "name": name}
         if is_dataclass(annotation):
-            module = sys.modules.get(annotation.__module__)
+            module = _record_module(annotation)
             scope = vars(module) if module else namespace
             doc = inspect.getdoc(annotation) or ""
             record_fields: list[_ContractField] = []
@@ -1018,7 +1025,7 @@ def _rebuilt_record(
         return _Unfit(
             f"expected {_type_label(cls)}, got {_value_label(value)} with {misfit}"
         )
-    module = sys.modules.get(cls.__module__)
+    module = _record_module(cls)
     scope = getattr(module, "__dict__", None) or {}
     # An extension file's module may be missing or replaced: use the tool's globals.
     if scope.get(cls.__name__) is not cls:

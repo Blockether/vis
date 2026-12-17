@@ -47,6 +47,23 @@ def test_sequence_declaration_is_inert_and_describes_the_backing_field():
         iter(PageList((), 0))
 
 
+def test_text_sequence_in_main_without_module_cache_entry(monkeypatch):
+    import __main__
+
+    from blockether.vis._records import callback_result
+    from blockether.vis._symbols import _contract_type
+
+    Result = make_dataclass("Result", [("x", "Marked[list[int], Projection]")])
+
+    Result.__module__ = "__main__"
+    monkeypatch.setattr(__main__, "Marked", Annotated, raising=False)
+    monkeypatch.setattr(__main__, "Projection", Items, raising=False)
+    # MicroPython exposes __main__ but omits it from sys.modules.
+    monkeypatch.delitem(sys.modules, "__main__")
+    assert list(callback_result(Result([2]))) == [2]
+    assert _contract_type(Result, {}).get("sequence_field") == "x"
+
+
 def test_plain_records_and_subclasses_do_not_opt_in_implicitly():
     @dataclass
     class Plain:
