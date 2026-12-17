@@ -5,6 +5,7 @@ These pages describe the gateway.
 - [Gateway architecture](gateway.md)
 - [Companion push relay](../../crates/relay/README.md)
 - [Providers](providers.md)
+- [Provider accounts](provider-accounts.md)
 - [Turn engine](engine.md)
 - [Prompt injection: proposal and delivery plan](injection.md)
 - [Guest and jail](guest.md)
