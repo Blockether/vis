@@ -6093,6 +6093,27 @@
       "path": "/v1/sessions/:sid/resume-queue"
     },
     {
+      "audience": "administration",
+      "operations": {
+        "post": {
+          "request": "json",
+          "response": "json",
+          "request_schema": "review_request",
+          "response_schema": "review_snapshot",
+          "tag": "mutation",
+          "summary": "Review session changes",
+          "description": "Read changes or run a review action as an interactive client. Workspace actions use the session root.",
+          "section": "Version control",
+          "statuses": {
+            "200": {
+              "description": "The current review snapshot."
+            }
+          }
+        }
+      },
+      "path": "/v1/sessions/:sid/review"
+    },
+    {
       "audience": "sdk",
       "operations": {
         "post": {
@@ -24207,6 +24228,197 @@
         "agents",
         "team_clocks"
       ]
+    },
+    "review_thread": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "line",
+        "body"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "body": {
+          "type": "string"
+        }
+      }
+    },
+    "review_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "read",
+            "refresh",
+            "undo_file",
+            "undo_checkpoint",
+            "restore",
+            "commit",
+            "commit_push",
+            "push",
+            "push_branch",
+            "pull",
+            "checks",
+            "tests",
+            "ai",
+            "send"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "session",
+            "all",
+            "latest",
+            "head",
+            "base",
+            "checkpoint"
+          ]
+        },
+        "checkpoint": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "full": {
+          "type": "boolean"
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "threads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/review_thread"
+          }
+        }
+      }
+    },
+    "review_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "files",
+        "checkpoints"
+      ],
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "added",
+              "removed",
+              "diff"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "added": {
+                "type": "integer"
+              },
+              "removed": {
+                "type": "integer"
+              },
+              "diff": {
+                "type": "string"
+              },
+              "before_url": {
+                "type": "string"
+              },
+              "after_url": {
+                "type": "string"
+              },
+              "preview_note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "checkpoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "git": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "branch",
+            "ahead",
+            "behind"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "ahead": {
+              "type": "integer"
+            },
+            "behind": {
+              "type": "integer"
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/review_thread"
+          }
+        },
+        "summary": {
+          "type": "string"
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "message": {
+          "type": "string"
+        }
+      }
     },
     "session_vc": {
       "type": "object",

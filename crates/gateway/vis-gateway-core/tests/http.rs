@@ -149,6 +149,15 @@ fn superseded_protocol_25_operations_are_not_in_the_catalog() {
 }
 
 #[test]
+fn review_reaches_the_session_lookup() {
+    let (gateway, _) = open();
+    let path = "/v1/sessions/invalid-id/review";
+    let response = ready(gateway.handle(call("POST", path)));
+    assert_eq!(response.status, 404);
+    assert_eq!(data(&response)["error"]["type"], "session-not-found");
+}
+
+#[test]
 fn a_missing_turn_with_trace_include_is_not_found() {
     let (gateway, _) = open();
     let path = "/v1/sessions/00000000-0000-4000-8000-000000000033/turns/unknown?include=trace";

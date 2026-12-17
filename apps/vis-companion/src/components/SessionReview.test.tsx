@@ -3,6 +3,18 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { SessionReview } from './SessionReview';
 
+it('shows only a retry on initial failure, then renders the snapshot', async () => {
+  const sessionReview = vi.fn().mockRejectedValueOnce(new Error('no such route'))
+    .mockResolvedValueOnce({ revision: 'now', checkpoints: [], files: [] });
+  render(<SessionReview client={{ base: 'test', sessionReview }} sid="retry" />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Update the gateway');
+  expect(screen.queryByRole('toolbar', { name: 'Diff display' })).toBeNull();
+  expect(screen.queryByText(/No net changes|No Git work tree/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Reload review' }));
+  expect(await screen.findByText(/No net changes/)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('keeps comments across tab changes and sends them on the new side of the diff', async () => {
   const sessionReview = vi.fn(async () => ({
     revision: 'now', checkpoints: [],

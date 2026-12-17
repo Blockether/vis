@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEven
 import type { GatewayClient, ReviewAction, ReviewFile, ReviewRequest, ReviewResponse, ReviewScope, ReviewThread } from '../lib/gateway';
 import { LIVE_IMAGE_MEDIA, type LiveButtonNode, type LiveDiffPreview, type LiveMenuNode, type LiveNode, type LiveThread } from '../lib/live-view';
 import { ReviewMemoryContext, ReviewPrefsContext, useReviewScroll, useVisitState } from '../lib/review-memory';
+import { randomUuid } from '../lib/uuid';
 import type { ViewAnchor } from '../lib/view';
 import type { AppNodeActions } from './AppNodes';
 import { LiveViewPanel } from './LiveView';
@@ -159,9 +160,20 @@ export function SessionReview({ client, sid, target }: {
     target.handled();
   }, [target, pending]);
 
+  if (!snapshot) {
+    return <section aria-label="Review changes" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel p-4 text-center text-ui text-fg">
+      {error ? <div role="alert" className="flex flex-col items-center gap-3">
+        <p className="max-w-full whitespace-pre-wrap break-words text-err-ink">
+          {error === 'no such route' ? 'This gateway does not support Review. Update the gateway and retry.' : error}
+        </p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void run('read')}>Reload review</Button>
+      </div> : <p role="status" className="text-dialog-hint">Loading changes…</p>}
+    </section>;
+  }
+
   const gitScope = selection.scope === 'head' || selection.scope === 'base';
   const busy = pending !== undefined;
-  const canAct = !!snapshot && !busy;
+  const canAct = !busy;
   const enabled = (action: ReviewAction) => {
     if (!canAct) return false;
     if (action === 'checks' || action === 'tests' || action === 'ai') return visible.length > 0;
@@ -188,7 +200,7 @@ export function SessionReview({ client, sid, target }: {
   const draft: AppNodeActions['draft'] = async (_, target) => {
     const anchor = target.anchor ?? review.notes.find((note) => note.id === target.threadId)?.anchor;
     if (!anchor) return { status: 'stale' };
-    const id = target.threadId ?? crypto.randomUUID();
+    const id = target.threadId ?? randomUuid();
     const { body } = target;
     setDrafts((held) => {
       const rest = held.filter((item) => item.id !== id);
@@ -282,10 +294,9 @@ export function SessionReview({ client, sid, target }: {
         </div>
       </form>}
       {pending && <p role="status" className="text-sm">{pending === 'read' ? 'Loading changes…' : `${ACTIONS[pending]?.[0]} in progress…`}</p>}
-      {error && <div role="alert" className="space-y-2 text-sm text-err-ink">
+      {error && <div role="alert" className="space-y-2 p-3 text-ui text-err-ink">
         <p className="whitespace-pre-wrap break-words">{error}</p>
-        {!snapshot && <Button type="button" size="sm" variant="outline" onClick={() => void run('read', INITIAL)}>Reload review</Button>}
-        {snapshot && !busy && <Button type="button" size="sm" variant="outline" onClick={() => choose(selection)}>Reload snapshot</Button>}
+        {!busy && <Button type="button" size="sm" variant="outline" onClick={() => choose(selection)}>Reload snapshot</Button>}
       </div>}
       {!busy && !error && snapshot && filePath && !file && (
         <p role="status" className="text-sm">No changes for {filePath} in this range. Showing all files.</p>
@@ -297,7 +308,7 @@ export function SessionReview({ client, sid, target }: {
             <LiveViewPanel inDialog view={{
               id: 'review', title: 'Review', seq: 1, placement: 'attachment',
               shortcuts: Object.entries(ACTIONS).map(([node_id, [, key]]) => ({ node_id, key })),
-              nodes: [{ id: 'diff', type: 'diff', patch: patch || (snapshot ? 'No change in this range.' : ''),
+              nodes: [{ id: 'diff', type: 'diff', patch: patch || 'No change in this range.',
                 old_revision: base, new_revision: 'now', threads: review.notes, previews: mediaPreviews, children: toolbar }],
             }} onActivate={busy || confirmation ? undefined : activate} app={{ draft, isReadOnly: busy || !!confirmation }} />
           </ReviewPrefsContext>

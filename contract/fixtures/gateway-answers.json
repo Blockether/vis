@@ -2147,6 +2147,11 @@
       "marked": [],
       "skipped": []
     },
+    "POST /v1/sessions/:sid/review": {
+      "revision": "abc123",
+      "files": [],
+      "checkpoints": []
+    },
     "POST /v1/sessions/:sid/resume-queue": {
       "turn": null
     },
