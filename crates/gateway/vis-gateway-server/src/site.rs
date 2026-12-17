@@ -160,11 +160,21 @@ async fn html_export_reads_the_bundled_web_app() {
         .join("gateway-test")
         .with_extension(std::env::consts::EXE_EXTENSION);
     fs::copy(std::env::current_exe().unwrap(), &engine).unwrap();
-    let status = std::process::Command::new(engine)
-        .arg("html_export_reads_the_bundled_web_app")
+    let mut copy = std::process::Command::new(engine);
+    copy.arg("html_export_reads_the_bundled_web_app")
         .env_remove("VIS_WEB_DIR")
-        .env("VIS_TEST_BUNDLED_EXPORT", "1")
-        .status();
+        .env("VIS_TEST_BUNDLED_EXPORT", "1");
+    // On Linux, a child that another test forks during the copy can hold the file
+    // open for writing until it runs its own program.
+    let mut status = copy.status();
+    for _ in 0..100 {
+        match &status {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+            _ => break,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        status = copy.status();
+    }
     fs::remove_dir_all(bundle).unwrap();
     assert!(status.unwrap().success());
 }

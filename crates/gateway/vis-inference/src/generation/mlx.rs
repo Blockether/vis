@@ -240,9 +240,10 @@ fn validate(reply: Value, max_tokens: i32) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    fn mock(program: &str) -> Worker {
-        let mut command = Command::new("/usr/bin/awk");
-        command.arg(program);
+    /// A helper in `sh`: `mawk`, the awk of Debian and Ubuntu, reads no line until its input ends.
+    fn mock(script: &str) -> Worker {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
         Worker::spawn(command).unwrap()
     }
 
@@ -259,21 +260,17 @@ mod tests {
 
     #[test]
     fn probe_requires_success_and_metal() {
-        let valid = r#"BEGIN { print "{\"devices\":[\"metal\"]}"; exit "#;
-        assert_eq!(mock(&format!("{valid}0 }}")).devices().unwrap(), ["metal"]);
-        assert!(mock(&format!("{valid}1 }}")).devices().is_err());
-        assert!(
-            mock(r#"BEGIN { print "{\"devices\":[]}" }"#)
-                .devices()
-                .is_err()
-        );
+        let valid = r#"echo '{"devices":["metal"]}'; exit"#;
+        assert_eq!(mock(&format!("{valid} 0")).devices().unwrap(), ["metal"]);
+        assert!(mock(&format!("{valid} 1")).devices().is_err());
+        assert!(mock(r#"echo '{"devices":[]}'"#).devices().is_err());
         assert!(Worker::open(Path::new("--probe")).is_err());
     }
 
     #[test]
     fn one_line_per_request_and_reuse() {
         let mut process = mock(
-            r#"{ print "{\"text\":\"" NR "\",\"prompt_tokens\":3,\"generated_tokens\":1}"; fflush() }"#,
+            r#"while read -r _; do n=$((n+1)); echo '{"text":"'$n'","prompt_tokens":3,"generated_tokens":1}'; done"#,
         );
         for i in ["1", "2"] {
             let reply = process
@@ -286,9 +283,9 @@ mod tests {
     #[test]
     fn rejects_malformed_oversized_and_private_errors() {
         for program in [
-            r#"{ print "invalid"; exit }"#,
-            r#"{ print "{\"error\":\"private\"}"; exit }"#,
-            r#"{ for(i=0;i<20000;i++) printf "%064d", i; exit }"#,
+            r#"read -r _; echo invalid"#,
+            r#"read -r _; echo '{"error":"private"}'"#,
+            r#"read -r _; while [ $((n+=1)) -le 20000 ]; do printf %064d "$n"; done"#,
         ] {
             let mut process = mock(program);
             let err = process
@@ -308,7 +305,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_requests_before_io() {
-        let mut process = mock("{ exit }");
+        let mut process = mock("read -r _");
         for request in [
             LocalGeneration {
                 audio: true,
