@@ -18,7 +18,10 @@ targets = [
 ignore = []
 
 [licenses]
-# Each license lets us ship the binaries under Apache-2.0 with a notice file.
+# Check libraries linked into tests too. Standalone tools are reviewed separately.
+include-dev = true
+include-build = true
+# This screens Cargo metadata. Check notices and bundled code separately.
 # No blanket copyleft approval: release binaries link crates statically.
 allow = [
     "0BSD",
@@ -76,14 +79,15 @@ crate = "symphonia-format-riff@0.6.1"
 allow = ["MPL-2.0"]
 crate = "symphonia-metadata@0.6.1"
 
-# The gateway watches session roots with notify, and fff-search uses it as its
-# file watcher. CC0-1.0 is a public domain dedication with no conditions.
+# CC0 waives copyright with a fallback license, not patent or trademark rights.
+# Review each new version of the gateway and fff-search file watchers.
 [[licenses.exceptions]]
 allow = ["CC0-1.0"]
-crate = "notify"
+crate = "notify@8.2.2"
 
-[licenses.private]
-ignore = true
+[[licenses.exceptions]]
+allow = ["CC0-1.0"]
+crate = "notify@9.0.0-rc.8"
 
 [bans]
 multiple-versions = "warn"

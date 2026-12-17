@@ -120,8 +120,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny,cargo-shear,cargo-hack
+          tool: cargo-deny@0.22.3,cargo-shear,cargo-hack
       - run: cargo deny --locked check
+      - run: python3 tests/test_cargo_licenses.py
       - run: cargo shear
       - run: cargo hack check --locked -j2 --each-feature -p vis-gateway-server
   vis-agent:
