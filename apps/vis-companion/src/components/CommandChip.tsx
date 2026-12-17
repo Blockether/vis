@@ -34,7 +34,7 @@ export function CommandChip({ command, editing = false }: { command: SlashComman
       title={command.doc}
       className={`inline-flex max-w-full items-center gap-1 whitespace-nowrap border px-1 font-mono text-meta font-semibold ${tone(command.name)} ${editing ? 'h-4 align-top leading-[14px]' : 'align-baseline leading-[12px]'}`}
     >
-      <SlashIcon name={command.name} className={editing ? 'size-2.5' : 'size-3'} />
+      <SlashIcon name={command.name} className={command.name === '/goal' ? 'size-[9px]' : editing ? 'size-2.5' : 'size-3'} />
       <span className="truncate">{command.name}</span>
     </span>
   );

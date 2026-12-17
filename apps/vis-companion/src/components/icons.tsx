@@ -11,7 +11,7 @@ import {
   FileDiff,
   CodeXml,
   SquareTerminal,
-  Target,
+  Crosshair,
   ListTree,
   ScanSearch,
   Minimize2,
@@ -153,7 +153,7 @@ const classes = (...parts: (string | false | undefined)[]) =>
 
 /** Does this class list already say how big the mark is? */
 const slashIcons: Partial<Record<string, LucideIcon>> = {
-  '/goal': Target, '/plan': ListTree, '/review': ScanSearch, '/compact': Minimize2,
+  '/goal': Crosshair, '/plan': ListTree, '/review': ScanSearch, '/compact': Minimize2,
   '/clear': Eraser, '/reload': RefreshCw, '/rename': Pencil, '/cd': FolderOpen,
   '/new-session': MessageSquarePlus,
 };
