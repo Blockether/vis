@@ -2105,13 +2105,22 @@ impl LazyWorker {
             .await
             .map_err(io::Error::other)??;
         let authority = Arc::new(authority);
-        let launcher = Arc::new(launcher(
+        // One descriptor channel per session: the guest sends `pass_fds`,
+        // and the jailed shell maps them into the child.
+        #[cfg(unix)]
+        let (descriptors, guest_end) = vis_tools::native::FdChannel::pair()?;
+        #[cfg(unix)]
+        let descriptors = Arc::new(descriptors);
+        let session_launcher = launcher(
             jail.clone(),
             scope.clone(),
             authority.clone(),
             scratch.clone(),
             package.boot_paths(),
-        ));
+        );
+        #[cfg(unix)]
+        let session_launcher = session_launcher.with_session_channel(guest_end);
+        let launcher = Arc::new(session_launcher);
         let descriptor = package.descriptor().clone();
         let (factory, started) = session_peer::live::factory(package, launcher, scope.clone());
         let root_dir = scope.root.clone();
@@ -2162,7 +2171,7 @@ impl LazyWorker {
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
             Box::new(vis_tools::native::PolicyShell {
                 jailed: vis_tools::native::JailedShell {
-                    descriptors: None,
+                    descriptors: Some(descriptors.clone()),
                     jail,
                     scope: scope.clone(),
                     authority: authority.clone(),

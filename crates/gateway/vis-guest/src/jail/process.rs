@@ -51,7 +51,14 @@ pub struct Launcher {
     home: PathBuf,
     temp: PathBuf,
     confined: bool,
+    /// The runtime end of the session descriptor socket.
+    channel: Option<Arc<std::os::fd::OwnedFd>>,
 }
+
+/// The descriptor number of the session channel in a session worker.
+pub const SESSION_CHANNEL_FD: i32 = 3;
+/// The variable that names the session channel descriptor.
+pub const SESSION_CHANNEL_ENV: &str = "VIS_FD_CHANNEL";
 
 impl fmt::Debug for Launcher {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -73,7 +80,16 @@ impl Launcher {
             home,
             temp,
             confined: true,
+            channel: None,
         }
+    }
+
+    /// Give each confined session worker this socket as descriptor
+    /// `SESSION_CHANNEL_FD` and name it in `SESSION_CHANNEL_ENV`.
+    #[must_use]
+    pub fn with_session_channel(mut self, runtime: std::os::fd::OwnedFd) -> Self {
+        self.channel = Some(Arc::new(runtime));
+        self
     }
 
     /// A launcher for a host whose configuration turns the jail off. The child
@@ -349,11 +365,20 @@ fn stage(name: &'static str) -> impl FnOnce(io::Error) -> io::Error {
 impl crate::native::Launcher for Launcher {
     fn spawn(
         &self,
-        command: Command,
+        mut command: Command,
         purpose: LaunchPurpose,
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
-        let profile = self.policy.profile(&purpose).map_err(stage("build jail policy"))?;
+        let mut profile = self.policy.profile(&purpose).map_err(stage("build jail policy"))?;
+        if let (Some(channel), LaunchPurpose::Session { .. }, true) =
+            (&self.channel, &purpose, self.confined)
+        {
+            profile.pass_fds.push(vis_policy::PassFd {
+                source: channel.as_raw_fd(),
+                target: SESSION_CHANNEL_FD,
+            });
+            command.env(SESSION_CHANNEL_ENV, SESSION_CHANNEL_FD.to_string());
+        }
         if purpose.run_dir().is_none() {
             return self.spawn_command(command, &profile, stdio, None);
         }
@@ -1071,5 +1096,48 @@ mod stop_tests {
         // A set stop stays ready for every later wait.
         assert!(!wait_io(read.as_raw_fd(), libc::POLLIN, &stop));
         assert!(stop.is_set());
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+    use crate::native::Launcher as _;
+    use std::os::unix::net::UnixDatagram;
+    use vis_policy::WorkerPaths;
+
+    #[test]
+    fn a_session_worker_inherits_the_descriptor_channel_and_its_number() {
+        let Some(resources) = std::env::var_os("VIS_JAIL_TEST_RESOURCES") else {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES.");
+            return;
+        };
+        let private = tempfile::tempdir_in("/tmp").unwrap();
+        let root = private.path().canonicalize().unwrap();
+        let jail = super::super::Jail::load(std::path::Path::new(&resources), &root).unwrap();
+        let (gateway, runtime) = UnixDatagram::pair().unwrap();
+        let launcher = Launcher::new(
+            jail,
+            |purpose: &LaunchPurpose| {
+                let run = purpose.run_dir().unwrap().to_owned();
+                let paths = WorkerPaths { run_directory: run, boot_read_paths: vec![] };
+                Profile::default().for_worker(&paths, &paths, None).map_err(io::Error::other)
+            },
+            root.clone(),
+            root.clone(),
+        )
+        .with_session_channel(runtime.into());
+        let mut command = Command::new("/bin/sh");
+        command
+            .current_dir(&root)
+            .args(["-c", r#"printf '%s' "$VIS_FD_CHANNEL" >&"$VIS_FD_CHANNEL""#]);
+        let mut child = launcher
+            .spawn(command, LaunchPurpose::Session { run_dir: root.clone() }, LaunchStdio::default())
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        gateway.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut got = [0_u8; 8];
+        let size = gateway.recv(&mut got).unwrap();
+        assert_eq!(&got[..size], SESSION_CHANNEL_FD.to_string().as_bytes());
     }
 }

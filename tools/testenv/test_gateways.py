@@ -68,7 +68,7 @@ class Gateway:
 
 
 @contextmanager
-def gateway(*, scripted=True):
+def gateway(*, scripted=True, jail=False):
     """Keep state and the scripted provider alive across gateway restarts."""
     packages = staged_packages()
     worker = staged_runtime()
@@ -79,6 +79,10 @@ def gateway(*, scripted=True):
         state = Path(env["VIS_HOME"])
         shutil.copytree(packages, state / "runtimes")
         configure(home, port, state=state)
+        if jail:
+            # Confined sessions get the descriptor channel that pass_fds uses.
+            with open(state / "config.yml", "a") as config:
+                config.write("\njail:\n  enabled: true\n")
         env.update(VIS_LOGIN_ENV="0")
         if scripted:
             env["VIS_TEST_PROVIDER_PORT"] = str(port)

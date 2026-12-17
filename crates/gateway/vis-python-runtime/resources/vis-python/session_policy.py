@@ -99,6 +99,27 @@ def _roots(default, grants):
     return tuple(os.path.normcase(_realpath(p)) for p in paths)
 
 
+# Set only while session_processes hands descriptors to the gateway. Connects,
+# binds and sends to other sockets stay blocked.
+HANDOVER = threading.local()
+
+
+def _channel_socket(event, args):
+    """Whether the event belongs to the descriptor channel of this session."""
+    if not getattr(HANDOVER, "active", False):
+        return False
+    if event == "socket.__new__":
+        return True
+    if event != "socket.sendmsg":
+        return False
+    try:
+        mine = os.fstat(int(os.environ["VIS_FD_CHANNEL"]))
+        used = os.fstat(args[0].fileno())
+    except (KeyError, ValueError, OSError, AttributeError):
+        return False
+    return (mine.st_dev, mine.st_ino) == (used.st_dev, used.st_ino)
+
+
 class Policy:
     def __init__(self, root, scratch, grants):
         self.read = _roots(
@@ -138,7 +159,7 @@ class Policy:
         )
 
     def audit(self, event, args):
-        if event.startswith("socket."):
+        if event.startswith("socket.") and not _channel_socket(event, args):
             raise PermissionError(
                 "This py3 session has no network access. Direct access to the Vis "
                 "gateway is blocked. Use bound functions inside py3. "

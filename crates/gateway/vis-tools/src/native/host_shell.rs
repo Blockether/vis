@@ -144,8 +144,7 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
         // SAFETY: async-signal-safe calls with plain integer arguments.
         ShellLaunchOp::Setpgid => check(unsafe { libc::setpgid(0, 0) }),
         ShellLaunchOp::Umask(mask) => {
-            let mask =
-                libc::mode_t::try_from(mask).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+            let mask = libc::mode_t::try_from(mask).map_err(|_| std::io::ErrorKind::InvalidInput)?;
             // SAFETY: umask cannot fail.
             unsafe { libc::umask(mask) };
             Ok(())
@@ -156,11 +155,7 @@ fn apply_launch_op(op: crate::ShellLaunchOp) -> std::io::Result<()> {
             let value = now.saturating_add(step).min(19);
             check(unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, value) })
         }
-        ShellLaunchOp::Setrlimit {
-            resource,
-            soft,
-            hard,
-        } => {
+        ShellLaunchOp::Setrlimit { resource, soft, hard } => {
             let resource = match resource {
                 RlimitResource::As => libc::RLIMIT_AS,
                 RlimitResource::Core => libc::RLIMIT_CORE,
@@ -788,5 +783,88 @@ mod tests {
         let modes = [run(false), run(true)];
         let _ = fs::remove_dir_all(&temp);
         assert_eq!(modes, [true, false]);
+    }
+
+    #[test]
+    fn the_jailed_shell_maps_received_descriptors_to_pass_fds() {
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+        use std::{io::Read, mem::MaybeUninit, os::fd::AsFd};
+        let Some(resources) = std::env::var_os("VIS_JAIL_TEST_RESOURCES") else {
+            eprintln!("Skip: set VIS_JAIL_TEST_RESOURCES.");
+            return;
+        };
+        let temp = std::env::temp_dir().join(format!("vis-pass-fds-{}", std::process::id()));
+        let root_dir = temp.join("project");
+        fs::create_dir_all(&root_dir).unwrap();
+        let root_dir = fs::canonicalize(root_dir).unwrap();
+        let scope = Scope {
+            session: "s".into(),
+            namespace: Namespace("ns".into()),
+            root: root_dir.clone(),
+            scratch: Some(root_dir.clone()),
+            home: temp.clone(),
+        };
+        let (channel, runtime) = crate::native::FdChannel::pair().unwrap();
+        let shell = |descriptors| crate::native::JailedShell {
+            jail: vis_guest::jail::Jail::load(Path::new(&resources), &root_dir).unwrap(),
+            scope: scope.clone(),
+            authority: Arc::new(Live(vis_policy::Policy {
+                enabled: true,
+                ..vis_policy::Policy::default()
+            })),
+            temp: root_dir.clone(),
+            environment: Box::new(Env),
+            unix_connect: vec![],
+            egress: vis_policy::Egress::Off,
+            descriptors,
+        };
+        let caller = Caller {
+            session: "s".into(),
+            namespace: Namespace("ns".into()),
+            call: None,
+        };
+        let request = ShellRequest {
+            mode: crate::ShellMode::Script,
+            door: ShellDoor::Sandbox,
+            id: "1".into(),
+            command: "printf passed >&7".into(),
+            cwd: PathGrant {
+                path: root_dir.to_string_lossy().into_owned(),
+                display: String::new(),
+            },
+            environment: crate::ShellEnvironment::Inherit,
+            env: Map::new(),
+            jail_requests: Map::new(),
+            tty: false,
+            session: crate::ShellSession::Default,
+            stdin: None,
+            stdin_open: false,
+            args: Vec::new(),
+            timeout_ms: None,
+            timeout_secs: None,
+            launch_ops: Vec::new(),
+            pass_fds: vec![7],
+        };
+        let output = || crate::native::Output::create(&root_dir.join("log")).unwrap();
+        let refused = shell(None).launch(&caller, &request, output()).err().unwrap();
+        assert!(format!("{refused:?}").contains("no descriptor channel"), "{refused:?}");
+
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        let fds = [writer.as_fd()];
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        let sequence = 1_u64.to_le_bytes();
+        let payload = [std::io::IoSlice::new(&sequence)];
+        sendmsg(&runtime, &payload, &mut control, SendFlags::empty()).unwrap();
+        drop(writer);
+        let mut child = shell(Some(Arc::new(channel)))
+            .launch(&caller, &request, output())
+            .unwrap();
+        assert!(child.child.wait().unwrap().success());
+        let mut text = String::new();
+        reader.read_to_string(&mut text).unwrap();
+        let _ = fs::remove_dir_all(&temp);
+        assert_eq!(text, "passed");
     }
 }

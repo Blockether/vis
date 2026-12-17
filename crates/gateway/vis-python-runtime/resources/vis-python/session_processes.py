@@ -322,15 +322,60 @@ def _preexec(preexec_fn):
     raise ValueError(PREEXEC)
 
 
-def _launch_defaults(*, pass_fds=(), restore_signals=True,
-                     creationflags=0, startupinfo=None, group=None, extra_groups=None,
-                     user=None, umask=-1, pipesize=-1, process_group=None):
-    """Refuse launch options a shell task cannot honour; return keyword launch ops."""
-    if pass_fds:
+_fd_sequence = 0
+
+
+def _fd_channel():
+    """Return the session descriptor socket from VIS_FD_CHANNEL, or refuse."""
+    try:
+        return int(os.environ["VIS_FD_CHANNEL"])
+    except (KeyError, ValueError):
         raise ValueError(
             "pass_fds needs a descriptor channel to the gateway, "
             "and this session has none"
-        )
+        ) from None
+
+
+def _pass_fds(pass_fds):
+    """Check pass_fds like the gateway does: unique, ascending, 3 or more, at most 64."""
+    if not pass_fds:
+        return []
+    if os.name == "nt":
+        raise ValueError("pass_fds is not supported on Windows")
+    fds = sorted({_whole(fd) for fd in pass_fds})
+    if fds[0] < 3 or len(fds) > 64:
+        raise ValueError("pass_fds takes at most 64 descriptors of 3 or more")
+    _fd_channel()
+    return fds
+
+
+def _hand_over(options, fds):
+    """Send fds over the descriptor channel just before the launch request names them."""
+    global _fd_sequence
+    if not fds:
+        return
+    import socket
+
+    _fd_sequence = max(_fd_sequence + 1, time.time_ns())
+    from session_policy import HANDOVER
+
+    HANDOVER.active = True
+    try:
+        channel = socket.socket(fileno=os.dup(_fd_channel()))
+        try:
+            socket.send_fds(channel, [_fd_sequence.to_bytes(8, "little")], fds)
+        finally:
+            channel.close()
+    finally:
+        HANDOVER.active = False
+    options["pass_fds"] = fds
+
+
+def _launch_defaults(*, pass_fds=(), restore_signals=True,
+                     creationflags=0, startupinfo=None, group=None, extra_groups=None,
+                     user=None, umask=-1, pipesize=-1, process_group=None):
+    """Refuse launch options a shell task cannot honour; return launch ops and pass_fds."""
+    fds = _pass_fds(pass_fds)
     if (not restore_signals or creationflags
             or startupinfo is not None or group is not None or extra_groups is not None
             or user is not None or pipesize != -1
@@ -339,7 +384,7 @@ def _launch_defaults(*, pass_fds=(), restore_signals=True,
             or (process_group == 0 and os.name == "nt")):
         raise ValueError("Unsupported subprocess launch options")
     ops = [] if umask == -1 else [{"op": "umask", "value": umask}]
-    return ops + ([{"op": "setpgid"}] if process_group == 0 else [])
+    return ops + ([{"op": "setpgid"}] if process_group == 0 else []), fds
 
 
 def _signal_task(process, sig):
@@ -374,7 +419,7 @@ class ShellPopen:
         start_new_session=False,
         **launch,
     ):
-        launch = _launch_defaults(**launch)
+        launch, fds = _launch_defaults(**launch)
         if _call is None:
             raise RuntimeError(OFF)
         if executable is not None or not close_fds or rest:
@@ -394,6 +439,7 @@ class ShellPopen:
         options = _options(
             args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
         )
+        _hand_over(options, fds)
         started = _host(SHELL, options=options)
         self._task = _ShellTask(started, stdout, stderr)
         self.stdin = self.stdout = self.stderr = None
@@ -680,7 +726,7 @@ async def _create_async(
     args, stdin, stdout, stderr, limit, *, shell, cwd=None, env=None,
     start_new_session=False, preexec_fn=None, **launch
 ):
-    launch = _launch_defaults(**launch)
+    launch, fds = _launch_defaults(**launch)
     if _call_async is None:
         raise RuntimeError(OFF)
     if limit <= 0:
@@ -688,6 +734,7 @@ async def _create_async(
     options = _options(
         args, cwd, env, stdin, shell, start_new_session, preexec_fn, launch
     )
+    _hand_over(options, fds)
     started = await _host_async(SHELL, options=options)
     return _AsyncProcess(started, stdin, stdout, stderr, limit)
 

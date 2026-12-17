@@ -9,7 +9,7 @@ from test_gateways import VIS, gateway
 
 class RuntimeMCPTest(unittest.TestCase):
     def test_record_display_and_imports(self):
-        with gateway(scripted=False) as client:
+        with gateway(scripted=False, jail=True) as client:
             portable = "micropython"
             for runtime, implementation in (("python", "cpython"), (portable, portable)):
                 with self.subTest(runtime=runtime):
@@ -90,6 +90,11 @@ class RuntimeMCPTest(unittest.TestCase):
                 "try:\n    subprocess.run(['/usr/bin/true'], preexec_fn=lambda: print('x'))\n"
                 "except ValueError:\n    print('refused')",
                 "refused",
+            ))
+            cases.append((
+                "import os\nr, w = os.pipe()\nos.write(w, b'fd-ok')\nos.close(w)\n"
+                "print(subprocess.check_output(['/bin/sh', '-c', 'cat <&' + str(r)], pass_fds=(r,), timeout=5))",
+                "b'fd-ok'",
             ))
             for i, (code, expected) in enumerate(cases, 3):
                 with self.subTest(block=i):

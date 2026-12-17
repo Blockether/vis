@@ -275,7 +275,68 @@ class LaunchOperationTest(unittest.TestCase):
         )
 
     def test_pass_fds_names_missing_descriptor_channel(self):
-        with patch.object(processes, "_call", side_effect=AssertionError("launched")):
-            with self.assertRaisesRegex(ValueError, "pass_fds.*descriptor channel"):
+        for value in (None, "", "not-a-descriptor"):
+            env = {} if value is None else {"VIS_FD_CHANNEL": value}
+            with (
+                self.subTest(channel=value),
+                patch.dict(os.environ, env),
+                patch.object(processes, "_call", side_effect=AssertionError("launched")),
+                self.assertRaisesRegex(ValueError, "pass_fds.*descriptor channel"),
+            ):
+                if value is None:
+                    os.environ.pop("VIS_FD_CHANNEL", None)
                 processes.ShellPopen(["prog"], pass_fds=(3,))
         self.assertEqual(self.launched(pass_fds=()), {"argv": ["prog"]})
+
+    def test_pass_fds_sends_descriptors_before_launch(self):
+        import socket
+
+        gateway, runtime = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        first, second = os.pipe()
+        handoffs, launched = [], []
+
+        def receive(_tool, args):
+            handoffs.append(socket.recv_fds(gateway, 9, 4, socket.MSG_DONTWAIT))
+            launched.append(args["options"])
+            raise PermissionError
+
+        try:
+            with (
+                patch.dict(os.environ, {"VIS_FD_CHANNEL": str(runtime.fileno())}),
+                patch.object(processes, "_call", side_effect=receive),
+                patch.object(processes, "_call_async", side_effect=receive),
+            ):
+                for launch in (
+                    lambda: processes.ShellPopen(["prog"], pass_fds=(second, first, second)),
+                    lambda: asyncio.run(processes.create_exec("prog", pass_fds=[second, first])),
+                ):
+                    with self.assertRaises(PermissionError):
+                        launch()
+            self.assertEqual(
+                launched, [{"argv": ["prog"], "pass_fds": sorted((first, second))}] * 2
+            )
+            sequences = []
+            for payload, fds, _, _ in handoffs:
+                self.assertEqual(len(payload), 8)
+                sequences.append(int.from_bytes(payload, "little"))
+                self.assertEqual(
+                    [os.fstat(fd).st_ino for fd in fds],
+                    [os.fstat(fd).st_ino for fd in sorted((first, second))],
+                )
+                for fd in fds:
+                    os.close(fd)
+            self.assertEqual(len(sequences), 2)
+            self.assertLess(sequences[0], sequences[1])
+        finally:
+            for item in (gateway, runtime):
+                item.close()
+            os.close(first)
+            os.close(second)
+
+    def test_pass_fds_refuses_standard_descriptors(self):
+        with (
+            patch.dict(os.environ, {"VIS_FD_CHANNEL": "99"}),
+            patch.object(processes, "_call", side_effect=AssertionError("launched")),
+            self.assertRaisesRegex(ValueError, "pass_fds"),
+        ):
+            processes.ShellPopen(["prog"], pass_fds=(2,))
