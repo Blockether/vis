@@ -69,7 +69,40 @@ impl Extensions {
         self.workers.iter().any(|worker| worker.peer.is_revoked())
     }
 
-    pub(in crate::host) fn stop_provider_scope(&self) {
+    /// Keep the workers for one block or command.
+    pub(in crate::host) fn hold(self: &Rc<Self>) -> Hold {
+        self.holds.set(self.holds.get().saturating_add(1));
+        Hold(self.clone())
+    }
+
+    /// True when the scope ended. Work that holds it can still finish.
+    pub(in crate::host) fn is_retired(&self) -> bool {
+        self.retired.get()
+    }
+
+    /// End the scope. The workers stop now, or when the last hold ends.
+    pub(in crate::host) fn retire(&self) {
+        self.retired.set(true);
+        if self.holds.get() == 0 {
+            self.stop();
+        }
+    }
+
+    pub(in crate::host) fn is_held(&self) -> bool {
+        self.holds.get() != 0
+    }
+
+    /// Stop the installed packages that are not in `approved`, also in the middle of a
+    /// call. A loose file has no approval, so its work can finish.
+    pub(in crate::host) fn stop_unapproved(&self, approved: &BTreeSet<String>) {
+        for worker in &self.workers {
+            if !worker.discovered && !approved.contains(&worker.owner) {
+                worker.peer.abort();
+            }
+        }
+    }
+
+    pub(in crate::host) fn stop(&self) {
         for worker in &self.workers {
             worker.peer.abort();
         }
@@ -172,7 +205,7 @@ mod tests {
             installed.add(
                 &mut tools,
                 Worker {
-                    peer: services::WorkerPeer::new(wire, None, String::new()),
+                    peer: services::WorkerPeer::new(wire, String::new()),
                     discovered: false,
                     owner: owner.clone(),
                     views: None,
@@ -213,7 +246,7 @@ mod tests {
             installed.add(
                 &mut tools,
                 Worker {
-                    peer: services::WorkerPeer::new(Box::new(Fake(name)), None, String::new()),
+                    peer: services::WorkerPeer::new(Box::new(Fake(name)), String::new()),
                     discovered: false,
                     owner: name.into(),
                     views: None,

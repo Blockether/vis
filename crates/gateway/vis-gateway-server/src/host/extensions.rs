@@ -55,14 +55,11 @@ pub(crate) fn end_host_programs() {
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(super) use package::session::{
-    AutomationCall, Extensions as Installed, HostContext as InstalledContext, LoadFailure,
+    AutomationCall, Extensions as Installed, Hold, HostContext as InstalledContext, LoadFailure,
     directories,
     loose::{clear as clear_loose_discovery, names as loose_names},
     package_skills, run_automation,
-    services::{
-        contract_problems, release_session as release_worker_views, reload as reload_worker_views,
-        ui_media_fields,
-    },
+    services::{contract_problems, release_session as release_worker_views, ui_media_fields},
     setting_owner,
 };
 

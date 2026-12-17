@@ -251,9 +251,8 @@ impl Installed {
                 self.retained.clear();
                 self.provider_scopes.invalidate(root.as_deref());
                 super::extensions::clear_loose_discovery();
-                let canonical = root.as_deref().and_then(|path| canonicalize(path).ok());
-                super::extensions::reload_worker_views(canonical.as_deref().or(root.as_deref()));
-                self.extension_scopes.reload(root.as_deref()).await;
+                self.extension_scopes.reload(root.as_deref());
+                self.stop_unapproved().await;
                 let gateway = self.gateway.borrow().upgrade();
                 if let Some(gw) = &gateway {
                     gw.views().retire_extension_views(gw, None).await;
@@ -951,8 +950,8 @@ fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, O
     (packages, resources, Some(locked))
 }
 
-/// The extensions that the next block of a turn uses. A reload closes them all:
-/// hooks, tools and workers. The turn then takes the new ones as one unit.
+/// The extensions that the next block of a turn uses. A reload ends them all after
+/// the running block: hooks, tools and workers. The turn then takes the new ones as one unit.
 #[derive(Clone, Default)]
 struct TurnScope {
     catalog: Option<Rc<extension_scope::Catalog>>,
@@ -1164,6 +1163,19 @@ impl LazyWorker {
         scope.missing || catalog.is_some_and(|catalog| catalog.is_closed())
     }
 
+    /// Close the views of the extensions that stopped with this block.
+    fn close_retired_views(&self) {
+        if !self.is_scope_closed() {
+            return;
+        }
+        if let Some(gw) = self.gateway.upgrade() {
+            let sid = self.facts.session.id.clone();
+            crate::server::spawn_local(Box::pin(async move {
+                gw.views().retire_extension_views(&gw, Some(&sid)).await;
+            }));
+        }
+    }
+
     /// Take the new extensions after a reload closed the ones this turn holds.
     /// Old hooks, tools and workers go as one unit. The load checks each approval
     /// again. The session worker keeps its values and shells and gets the new tools.
@@ -1372,23 +1384,32 @@ impl LazyWorker {
             .ok_or_else(|| Box::new(failed("Session worker is unavailable.".into())))
     }
 
-    /// Run the `before` hooks on live extensions. A reload can end them between two
-    /// steps, so check again after the hooks: no block runs past a hook that was closed.
+    /// Take the newest extensions, hold them for the whole block and run its `before`
+    /// hooks. A reload does not wait, but the held workers live on next to the new ones,
+    /// so the block ends on the code it started with.
     async fn admit(
         &self,
         slot: &mut Option<(retained::Worker, Value)>,
         call: &Invocation,
-    ) -> Result<(String, Option<Object>), Box<ToolResult>> {
+    ) -> Result<Admitted, Box<ToolResult>> {
         let op = call.call.name.clone();
         for _ in 0..RENEW_LIMIT {
             let live = self.renew_scope(slot).await;
-            self.evaluation_worker(slot, call).await?;
             let extensions = self.extensions();
+            let hold = extensions.hold();
+            self.evaluation_worker(slot, call).await?;
             if !live {
                 if extensions.guards(&op) {
                     return Err(Box::new(failed(GUARD_LOST.into())));
                 }
-                return Ok((op, None));
+                // An `after` hook can still hold the old workers. This block is a
+                // later one and must not call them.
+                extensions.stop();
+                return Ok(Admitted {
+                    op,
+                    hook: None,
+                    hold,
+                });
             }
             let hook = extensions.has_op_hooks(&op).then(|| hook_payload(call));
             if let Some(payload) = &hook
@@ -1396,8 +1417,9 @@ impl LazyWorker {
             {
                 return Err(Box::new(failed(reason)));
             }
-            if !self.is_scope_closed() {
-                return Ok((op, hook));
+            // A reload before the hold, or a closed session, stopped the workers.
+            if !extensions.is_revoked() {
+                return Ok(Admitted { op, hook, hold });
             }
         }
         Err(Box::new(failed(RELOAD_BUSY.into())))
@@ -1407,7 +1429,7 @@ impl LazyWorker {
         &self,
         slot: &mut Option<(retained::Worker, Value)>,
         call: &mut Invocation,
-    ) -> Result<(String, Option<Object>), Box<ToolResult>> {
+    ) -> Result<Admitted, Box<ToolResult>> {
         let admitted = self.admit(slot, call).await?;
         // A model writes markers, never values: the block runs with the values back,
         // after the hooks saw the markers. Values go only into a jailed worker; a
@@ -1454,10 +1476,11 @@ impl LazyWorker {
                 return failed(error);
             }
             let mut slot = self.worker.lock().await;
-            let (op, mut hook) = match self.prepare_evaluation(&mut slot, &mut call).await {
-                Ok(prepared) => prepared,
-                Err(result) => return *result,
-            };
+            let Admitted { op, mut hook, hold } =
+                match self.prepare_evaluation(&mut slot, &mut call).await {
+                    Ok(prepared) => prepared,
+                    Err(result) => return *result,
+                };
             let Some((worker, _)) = slot.as_mut() else {
                 return failed("Session worker is unavailable.".into());
             };
@@ -1501,25 +1524,29 @@ impl LazyWorker {
                 if let Some(interrupt) = interrupt {
                     interrupt.finished.replace(Some(result.clone()));
                 }
-                // The block or a reload during a hook can close the extensions.
-                let mut done = Default::default();
-                for _ in 0..RENEW_LIMIT {
-                    if !self.renew_scope(&mut slot).await {
-                        break;
-                    }
+                // A cancelled tool stops its worker for good. Only then do these
+                // hooks need new extensions.
+                if !self.extensions().is_revoked() || self.renew_scope(&mut slot).await {
                     let extensions = self.extensions();
-                    extensions.after_op(&op, payload, &mut done).await;
-                    if !self.is_scope_closed() {
-                        break;
-                    }
+                    let _hold = extensions.hold();
+                    extensions.after_op(&op, payload).await;
                 }
             }
+            drop(hold);
+            self.close_retired_views();
             if let Some(notice) = self.notice.take() {
                 append_note(&mut result, &notice);
             }
             result
         })
     }
+}
+
+/// A block that its `before` hooks let through.
+struct Admitted {
+    op: String,
+    hook: Option<Object>,
+    hold: super::extensions::Hold,
 }
 
 /// How often one block takes new extensions before it gives up.

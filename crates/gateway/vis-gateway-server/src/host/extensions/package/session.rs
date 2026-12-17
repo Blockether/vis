@@ -125,6 +125,22 @@ pub(in crate::host) struct Extensions {
     commands: BTreeMap<String, commands::Command>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
     pub(in crate::host) project_names: BTreeSet<String>,
+    /// Blocks and commands that still use these workers.
+    holds: std::cell::Cell<usize>,
+    retired: std::cell::Cell<bool>,
+}
+
+/// Keeps the workers of one scope alive. A retired scope stops with its last hold.
+pub(in crate::host) struct Hold(Rc<Extensions>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let left = self.0.holds.get().saturating_sub(1);
+        self.0.holds.set(left);
+        if left == 0 && self.0.retired.get() {
+            self.0.stop();
+        }
+    }
 }
 
 /// One declared `before` or `after` hook of an operation, such as `py3`.
@@ -1495,7 +1511,6 @@ async fn finish(
 ) -> io::Result<(Worker, Bound, Value)> {
     let Prepared {
         discovered,
-        relay_root,
         owner,
         declaration,
         relay,
@@ -1514,7 +1529,7 @@ async fn finish(
         bus.set_call_owned(hello.supports(CALL_OWNED_BUS));
         bus.set_gateway_stream(stream_offered && hello.supports(GATEWAY_STREAM));
     }
-    let peer = services::WorkerPeer::new(peer, relay_root, host.session.clone());
+    let peer = services::WorkerPeer::new(peer, host.session.clone());
     relay.install(&peer, hello, host.attachments.clone());
     let bound = if let Some(bound) = bound {
         bound
@@ -1752,17 +1767,36 @@ impl Extensions {
         realm: ConfigSources,
         runtime: Arc<Package>,
     ) -> io::Result<bool> {
-        let bound = if can_extend(&runtime) {
+        let (rows, _) = Self::reviewed(home, root, resources, realm, runtime).await?;
+        Ok(rows
+            .iter()
+            .any(|(row, _)| providers::declared(row).next().is_some()))
+    }
+
+    /// The reviewed declarations of a scope, each with whether it is a loose file, and
+    /// whether each package is in them. This starts no worker.
+    pub(in crate::host) async fn reviewed(
+        home: PathBuf,
+        root: Option<PathBuf>,
+        resources: &Path,
+        realm: ConfigSources,
+        runtime: Arc<Package>,
+    ) -> io::Result<(Vec<(Value, bool)>, bool)> {
+        let extends = can_extend(&runtime);
+        let bound = if extends {
             interpreter::bind_scope(runtime.clone(), &home).await.ok()
         } else {
             None
         };
         let chosen = bound.as_ref().unwrap_or(&runtime);
-        let (snapshots, _, _, _) =
+        let (snapshots, failed, _, _) =
             review(home, root, resources, realm, chosen, bound.is_some()).await?;
-        Ok(snapshots
-            .iter()
-            .any(|item| providers::declared(&item.declaration).next().is_some()))
+        let complete = failed.is_empty() && bound.is_some() == extends;
+        let rows = snapshots.into_iter();
+        let rows = rows
+            .map(|item| (item.declaration, item.source_dir.is_some()))
+            .collect();
+        Ok((rows, complete))
     }
 
     pub(in crate::host) fn load_report<'a>(
@@ -2017,31 +2051,19 @@ impl Extensions {
     }
 
     /// Run each `after` hook of `op`. An `is_async` hook runs in the background,
-    /// so the result does not wait for it. `done` names the hooks that finished:
-    /// after a reload, only the others run again.
-    pub(in crate::host) async fn after_op(
-        &self,
-        op: &str,
-        payload: &Object,
-        done: &mut BTreeSet<(String, String)>,
-    ) {
+    /// so the result does not wait for it, but it holds the workers until it ends.
+    pub(in crate::host) async fn after_op(self: &Rc<Self>, op: &str, payload: &Object) {
         for hook in self.hooks.iter().filter(|h| !h.is_before && h.covers(op)) {
-            let owner = self.workers.get(hook.worker).map(|row| row.owner.clone());
-            let name = (owner.unwrap_or_default(), hook.target.clone());
-            if done.contains(&name) {
-                continue;
-            }
-            // Start nothing on closed workers. The next try calls the rest.
-            if self.is_revoked() {
-                return;
-            }
             let call = self.call_hook(hook, payload.clone());
             if hook.is_async {
-                detach(call);
-            } else if call.await.is_none() {
-                continue;
+                let hold = self.hold();
+                detach(async move {
+                    let _hold = hold;
+                    call.await
+                });
+            } else {
+                call.await;
             }
-            done.insert(name);
         }
     }
 
@@ -2497,11 +2519,7 @@ mod tests {
         extensions.add(
             &mut BTreeMap::new(),
             Worker {
-                peer: services::WorkerPeer::new(
-                    Box::new(Slow(budget.clone())),
-                    None,
-                    String::new(),
-                ),
+                peer: services::WorkerPeer::new(Box::new(Slow(budget.clone())), String::new()),
                 discovered: false,
                 owner: "slow".into(),
                 views: None,

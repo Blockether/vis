@@ -150,10 +150,10 @@ Opening or reloading the project prepares it with bundled uv. It can download de
 
 The report's `Time` line and gateway's `reload-phases` log show phase times. Only the current session switches.
 
-A running turn uses the new hooks and tools from its next block. Session values and background shells stay.
-Calls into the old extensions stop. In a running block, their tools fail until the block ends. Vis calls an
-`after` hook again if a reload interrupted it, so make it safe to run twice. If no extension can load and the
-old ones had a `before` hook for the block, Vis refuses the block.
+A running block ends on the old code, with its hooks and tools. The next block of the turn uses the new
+code. A package that lost its approval stops at once. Session values and background shells stay.
+Until the old block ends, both versions of an extension can run. If no extension can load and the old
+ones had a `before` hook for the block, Vis refuses the block.
 [Background work and reload](extension-api.md#background-work-and-reload)
 
 Vis runs approved copies of entry files and source roots. Writes beside them touch the private copy. Use

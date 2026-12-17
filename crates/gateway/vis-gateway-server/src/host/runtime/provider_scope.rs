@@ -26,6 +26,12 @@ struct Loaded {
     lease: Rc<Lease>,
 }
 
+/// Whether a reload of `root` ends a scope at `held`. A turn can use a folder of
+/// the project as its root. No `root` means every scope.
+pub(super) fn covers(root: Option<&Path>, held: Option<&Path>) -> bool {
+    root.is_none_or(|root| held.is_some_and(|held| held.starts_with(root)))
+}
+
 impl Drop for Loaded {
     fn drop(&mut self) {
         self.lease.active.set(false);
@@ -48,7 +54,7 @@ impl Scopes {
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
         self.loaded
             .borrow_mut()
-            .retain(|_, entry| root.is_some() && root != entry.root);
+            .retain(|_, entry| !covers(root.as_deref(), entry.root.as_deref()));
     }
 }
 
@@ -439,4 +445,14 @@ impl Installed {
         );
         Ok(Some(lease))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_project_reload_covers_the_folders_of_the_project() {
+    let path = |text| Some(Path::new(text));
+    assert!(covers(None, None) && covers(None, path("/a")));
+    assert!(covers(path("/a"), path("/a")) && covers(path("/a"), path("/a/b")));
+    assert!(!covers(path("/a"), path("/ab")) && !covers(path("/a/b"), path("/a")));
+    assert!(!covers(path("/a"), None));
 }

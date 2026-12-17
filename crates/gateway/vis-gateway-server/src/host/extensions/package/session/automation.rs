@@ -8,6 +8,8 @@ pub(in crate::host) fn cannot_ask() -> &'static str {
     "The automation asked for input. An automation cannot answer questions."
 }
 
+pub(in crate::host) type Watch = Box<dyn Fn(&Rc<Extensions>)>;
+
 pub(in crate::host) struct AutomationCall {
     pub owner: Owner,
     pub root: Option<PathBuf>,
@@ -15,6 +17,8 @@ pub(in crate::host) struct AutomationCall {
     pub id: CallId,
     pub payload: Object,
     pub timeout_ms: u64,
+    /// Lets a reload find this run when an approval is gone.
+    pub watch: Watch,
 }
 
 pub(in crate::host) fn run_automation<'a>(
@@ -32,6 +36,7 @@ pub(in crate::host) fn run_automation<'a>(
             id,
             payload,
             timeout_ms,
+            watch,
         } = call;
         let target = format!("automations/{}", owner.key);
         let root_dir = owner.root;
@@ -51,22 +56,24 @@ pub(in crate::host) fn run_automation<'a>(
         }
         let worker_settings =
             hello_settings(&home, root.as_deref(), exact, &runtime.descriptor().id).await;
-        let (mut reviewed, user) = scan_reviewed(home, root, exact, vec![runtime], false)
-            .await
-            .map_err(|_| missing())?;
-        let Reviewed { runtime, packages } = reviewed.pop().ok_or_else(missing)?;
-        let Review { snapshots, .. } = packages.map_err(|_| missing())?;
-        let snapshot = snapshots
-            .into_iter()
-            .find(|row| {
+        let find = async || {
+            let runtimes = vec![runtime.clone()];
+            let (mut reviewed, user) =
+                scan_reviewed(home.clone(), root.clone(), exact, runtimes, false)
+                    .await
+                    .ok()?;
+            let Reviewed { runtime, packages } = reviewed.pop()?;
+            let snapshot = packages.ok()?.snapshots.into_iter().find(|row| {
                 row.declaration["name"] == owner.extension
                     && items(&row.declaration["automations"]).any(|row| row["key"] == owner.key)
-            })
-            .ok_or_else(missing)?;
+            })?;
+            Some((runtime, user, snapshot))
+        };
+        let (bound, user, snapshot) = find().await.ok_or_else(missing)?;
         let asked = Arc::new(AtomicBool::new(false));
         let specs = services::settings::declarations(&snapshot.declaration, snapshot.project);
         let (worker, _, _) = start(
-            runtime,
+            bound,
             resources,
             user,
             snapshot,
@@ -82,7 +89,16 @@ pub(in crate::host) fn run_automation<'a>(
         )
         .await
         .map_err(|_| missing())?;
-        let reply = worker
+        let scope = Rc::new(Extensions {
+            session: Some(host.session.clone()),
+            workers: vec![Rc::new(worker)],
+            ..Extensions::default()
+        });
+        let _hold = scope.hold();
+        watch(&scope);
+        // A reload during the start did not see this worker. Read the approval again.
+        find().await.ok_or_else(missing)?;
+        let reply = scope.workers[0]
             .peer
             .timed_call(
                 Call {

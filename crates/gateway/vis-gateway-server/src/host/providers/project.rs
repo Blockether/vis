@@ -289,6 +289,23 @@ impl Credentials for ScopedCredentials {
     ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
         Box::pin(async move {
             let _guard = self.gate.lock().await;
+            let first = self.read(id, rejected).await;
+            // A reload can end the lease in the middle of a call.
+            if first.is_err() && !self.lease.borrow().live() {
+                return self.read(id, rejected).await;
+            }
+            first
+        })
+    }
+}
+
+impl ScopedCredentials {
+    fn read<'a>(
+        &'a self,
+        id: &'a str,
+        rejected: Option<&'a str>,
+    ) -> LocalFuture<'a, Result<Resolved, CredentialError>> {
+        Box::pin(async move {
             let lease = self.lease().await?;
             let row = lease.provider(id).ok_or(CredentialError::Unavailable)?;
             let bound = |slot: &str| row["callbacks"].get(slot).is_some();

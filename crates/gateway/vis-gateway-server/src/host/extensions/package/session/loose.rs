@@ -315,6 +315,7 @@ pub(super) async fn pick(
     let epoch = CACHE.with_borrow(|cache| cache.epoch);
     let python_abi = interpreter::abi(runtime);
     let bb_version = interpreter::bb_version(runtime);
+    let mut rows = Vec::new();
     for source in sources {
         let key = Identity {
             runtime: runtime.descriptor().id.clone(),
@@ -324,7 +325,7 @@ pub(super) async fn pick(
             source: sha256_hex(&source.bytes),
             file: source.path.clone(),
         };
-        let mut snapshot = match staged(source, session_root.as_deref()) {
+        let snapshot = match staged(source, session_root.as_deref()) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));
@@ -338,11 +339,28 @@ pub(super) async fn pick(
                 .find(|row| row.0 == key)
                 .map(|row| row.1.clone())
         });
+        rows.push((key, snapshot, cached));
+    }
+    // Each unknown file needs its own process. Read them at the same time.
+    let permits = tokio::sync::Semaphore::new(8);
+    let mut reads: Vec<vis_gateway_core::ports::LocalBoxFuture<'_, _>> = Vec::new();
+    for (_, snapshot, cached) in &rows {
+        let (permits, limits) = (&permits, &limits);
+        reads.push(Box::pin(async move {
+            if cached.is_some() {
+                return None;
+            }
+            let _permit = permits.acquire().await;
+            Some(declaration(runtime, resources, user, snapshot, limits.clone()).await)
+        }));
+    }
+    let reads = join_all(reads).await;
+    for ((key, mut snapshot, cached), read) in rows.into_iter().zip(reads) {
         snapshot.declaration = if let Some(value) = cached {
             value
         } else {
-            let value = match declaration(runtime, resources, user, &snapshot, limits.clone()).await
-            {
+            let read = read.unwrap_or_else(|| Err(bad("The declaration was not read.")));
+            let value = match read {
                 Ok(value) => value,
                 Err(error) => {
                     failed.push(LoadFailure::new(None, Some(key.file.clone()), &error));

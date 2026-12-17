@@ -302,7 +302,7 @@ async fn install_native_greet_for_language_and_session_only_runtimes() {
                 cancel(&extensions).await;
                 let extensions = load(&home.0, &resources, runtime.clone(), store.clone()).await;
                 greet(&extensions).await;
-                services::reload(None);
+                extensions.retire();
                 assert!(!extensions.workers[0].peer.is_active());
                 greet(&load(&home.0, &resources, runtime, store.clone()).await).await;
             }

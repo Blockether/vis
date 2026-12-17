@@ -593,17 +593,22 @@ async fn reload_during_a_turn() -> std::thread::JoinHandle<()> {
             "{refused}"
         );
     }
-    // The running block keeps its closed tools. The next block has the new ones.
+    // The running block ends on the old code. The next block has the new one.
     assert_eq!(block("pass").await, "");
+    let old = turn.extensions();
     let long = "import asyncio\nawait asyncio.sleep(2)\nprint(await hello())";
     let reload = async {
         tokio::time::sleep(Duration::from_millis(700)).await;
+        let next = FRESH.replace("hello from fresh", "hello again");
+        fs::write(sources.join("fresh.py"), next).unwrap();
         host.reload_extensions(None, true).await.unwrap();
+        assert!(!old.is_revoked() && old.is_retired());
     };
-    let (closed, ()) = tokio::join!(block(long), reload);
-    assert!(closed.contains("in the next block"), "{closed}");
+    let (kept, ()) = tokio::join!(block(long), reload);
+    assert!(kept.contains("hello from fresh"), "{kept}");
+    assert!(old.is_revoked(), "the old workers did not stop");
     let hello = block("print(await hello())").await;
-    assert!(hello.contains("hello from fresh"), "{hello}");
+    assert!(hello.contains("hello again"), "{hello}");
 
     fs::remove_file(&guard).unwrap();
     host.reload_session(facts.session.id.clone()).await.unwrap();

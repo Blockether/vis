@@ -4,7 +4,6 @@ use crate::store::guest_files::Active;
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
-    path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
 use tokio::sync::RwLock;
@@ -25,23 +24,17 @@ pub(in super::super) struct WorkerPeer {
     connection: RwLock<()>,
     tools: Cell<usize>,
     identity: RefCell<Option<Rc<()>>>,
-    root: Option<PathBuf>,
     sid: String,
     turn_context: RefCell<Option<(Active, Weak<Relay>)>>,
 }
 
 impl WorkerPeer {
-    pub(in super::super) fn new(
-        wire: Box<dyn RuntimeWorker>,
-        root: Option<PathBuf>,
-        sid: String,
-    ) -> Rc<Self> {
+    pub(in super::super) fn new(wire: Box<dyn RuntimeWorker>, sid: String) -> Rc<Self> {
         let peer = Rc::new(Self {
             wire,
             connection: RwLock::new(()),
             tools: Cell::new(0),
             identity: RefCell::new(Some(Rc::new(()))),
-            root,
             sid,
             turn_context: RefCell::default(),
         });
@@ -152,22 +145,15 @@ thread_local! {
     static PEERS: RefCell<Vec<Weak<WorkerPeer>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Revoke workers in the scope that reloads. No request waits on its old connection.
-pub(in crate::host) fn reload(root: Option<&Path>) {
-    stop_matching(|peer| root.is_none_or(|root| peer.root.as_deref() == Some(root)));
-}
-
+/// Stop every worker of a session that closed or moved, also in the middle of a call.
+/// A reload does not come here: it lets the running work finish.
 pub(in crate::host) fn release_session(sid: &str) {
-    stop_matching(|peer| peer.sid == sid);
-}
-
-fn stop_matching(matches: impl Fn(&WorkerPeer) -> bool) {
     PEERS.with_borrow_mut(|peers| {
         peers.retain(|peer| {
             let Some(peer) = peer.upgrade() else {
                 return false;
             };
-            if matches(&peer) {
+            if peer.sid == sid {
                 peer.abort();
                 false
             } else {
@@ -363,7 +349,7 @@ mod tests {
             }
         }
         let count = Rc::new(Cell::new(0));
-        let peer = WorkerPeer::new(Box::new(Waiting(count.clone())), None, String::new());
+        let peer = WorkerPeer::new(Box::new(Waiting(count.clone())), String::new());
         let tool = |name: &str| {
             Operation::Call(Call {
                 package: None,

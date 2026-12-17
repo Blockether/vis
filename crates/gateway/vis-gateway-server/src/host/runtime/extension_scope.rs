@@ -3,7 +3,7 @@
 use super::*;
 use crate::host::extensions::{Installed as Workers, InstalledContext};
 use std::collections::BTreeSet;
-use tokio::sync::{OwnedMutexGuard, RwLock, RwLockReadGuard};
+use tokio::sync::Notify;
 use vis_gateway_core::{
     services::ApiFuture,
     store::SettingOwner,
@@ -14,10 +14,18 @@ use vis_gateway_core::{
 pub(super) struct Scopes {
     rows: RefCell<Vec<ScopeRow>>,
     loading: ScopeLoads,
-    reload_barrier: RwLock<()>,
+    /// The loads that run now. A reload starts those that it covers again, so it
+    /// waits for no load and holds back no other session.
+    running: RefCell<Vec<(Option<PathBuf>, Weak<Notify>)>>,
+    /// Scopes that ended while work still held them, and running automations.
+    held: Held,
 }
 
-#[derive(PartialEq, Eq)]
+/// Tells the scopes about the workers of a running automation.
+type Watch = Box<dyn Fn(&Rc<Workers>)>;
+type Held = Rc<RefCell<Vec<(Key, Weak<Workers>)>>>;
+
+#[derive(Clone, PartialEq, Eq)]
 struct Key {
     session: String,
     root: Option<PathBuf>,
@@ -41,8 +49,7 @@ impl ScopeRow {
 
 impl Drop for ScopeRow {
     fn drop(&mut self) {
-        self.catalog.closed.set(true);
-        self.catalog.workers.stop_provider_scope();
+        self.catalog.workers.retire();
     }
 }
 
@@ -53,14 +60,13 @@ pub(super) struct Catalog {
     pub attachments: AttachmentOwner,
     pub prompts: RefCell<Option<Vec<vis_engine::prompt::Extension>>>,
     context_digest: Value,
-    closed: Cell<bool>,
 }
 
 impl Catalog {
-    /// True when its scope ended or one of its workers was revoked. A reload
-    /// revokes the workers before it drops the scope. They never start again.
+    /// True when the next block must take a new scope: this one ended, or a
+    /// cancelled tool stopped one of its workers.
     pub(super) fn is_closed(&self) -> bool {
-        self.closed.get() || self.workers.is_revoked()
+        self.workers.is_retired() || self.workers.is_revoked()
     }
 
     fn reload_report(
@@ -125,9 +131,22 @@ fn extension_digest(declarations: &[Value]) -> Value {
 }
 
 impl Scopes {
-    async fn begin_load(&self, sid: &str) -> (OwnedMutexGuard<()>, RwLockReadGuard<'_, ()>) {
-        let session = self.loading.lock(sid).await;
-        (session, self.reload_barrier.read().await)
+    /// Run `load` from the start again each time that a reload covers `root`. A result
+    /// that comes back is current until the next await.
+    async fn load_current<T>(&self, root: Option<&Path>, load: impl AsyncFn() -> T) -> T {
+        loop {
+            let stale = Rc::new(Notify::new());
+            {
+                let mut running = self.running.borrow_mut();
+                running.retain(|(_, load)| load.strong_count() != 0);
+                running.push((root.map(Path::to_owned), Rc::downgrade(&stale)));
+            }
+            tokio::select! {
+                biased;
+                () = stale.notified() => {}
+                loaded = load() => return loaded,
+            }
+        }
     }
 
     fn keep(&self, key: Key, catalog: Rc<Catalog>) {
@@ -172,31 +191,57 @@ impl Scopes {
         (rows.len(), workers, processes)
     }
 
-    #[cfg(test)]
-    pub(super) fn loading_for(&self, sid: &str) -> bool {
-        let gates = self.loading.sessions.borrow();
-        gates.get(sid).is_some_and(|gate| gate.strong_count() != 0)
+    fn discard(&self, mut retain: impl FnMut(&ScopeRow) -> bool) {
+        self.rows.borrow_mut().retain(|row| {
+            let keep = retain(row);
+            let workers = &row.catalog.workers;
+            if !keep && workers.is_held() {
+                let mut held = self.held.borrow_mut();
+                held.push((row.key.clone(), Rc::downgrade(workers)));
+            }
+            keep
+        });
     }
 
-    fn discard(&self, retain: impl FnMut(&ScopeRow) -> bool) {
-        self.rows.borrow_mut().retain(retain);
+    /// Register one running automation under the scope that approved it.
+    pub(super) fn watch(
+        &self,
+        sid: &str,
+        root: Option<PathBuf>,
+        runtime: PathBuf,
+        sources: ConfigSources,
+    ) -> Watch {
+        let held = self.held.clone();
+        let key = Key {
+            session: sid.into(),
+            root: root.map(|root| root.canonicalize().unwrap_or(root)),
+            runtime,
+            sources,
+        };
+        Box::new(move |workers| {
+            let mut held = held.borrow_mut();
+            held.push((key.clone(), Rc::downgrade(workers)));
+        })
     }
 
-    pub(super) async fn reload(&self, root: Option<&Path>) {
-        let _load = self.reload_barrier.write().await;
+    pub(super) fn reload(&self, root: Option<&Path>) {
         let root = root.map(|root| root.canonicalize().unwrap_or_else(|_| root.into()));
-        self.discard(|row| root.is_some() && row.key.root != root);
+        for (held, load) in self.running.borrow().iter() {
+            if provider_scope::covers(root.as_deref(), held.as_deref())
+                && let Some(load) = load.upgrade()
+            {
+                load.notify_one();
+            }
+        }
+        self.discard(|row| !provider_scope::covers(root.as_deref(), row.key.root.as_deref()));
     }
 
     pub(super) async fn release(&self, sid: &str) {
-        let _load = self.begin_load(sid).await;
+        let _load = self.loading.lock(sid).await;
         self.discard(|row| row.key.session != sid);
     }
 
     fn reap(&self, gateway: &vis_gateway_core::Gateway, ttl: Duration, max: usize) -> bool {
-        let Ok(_load) = self.reload_barrier.try_write() else {
-            return false;
-        };
         let mut rows = self.rows.borrow_mut();
         let count = rows.len();
         expire(
@@ -207,6 +252,7 @@ impl Scopes {
             |row| {
                 gateway.services().events.working(&row.key.session)
                     || row.catalog.workers.is_busy()
+                    || row.catalog.workers.is_held()
                     || Rc::strong_count(&row.catalog) > 1
             },
             |row| gateway.views().owns_open_extension_view(&row.key.session),
@@ -283,6 +329,38 @@ impl Installed {
         }));
     }
 
+    /// Running work can finish on its old code after a reload, but not without an
+    /// approval: stop each package that the files no longer approve. When Vis cannot
+    /// read the approvals, no package keeps running.
+    pub(super) async fn stop_unapproved(&self) {
+        let held = {
+            let mut held = self.extension_scopes.held.borrow_mut();
+            held.retain(|(_, workers)| workers.upgrade().is_some_and(|row| row.is_held()));
+            held.clone()
+        };
+        for (key, workers) in held {
+            let package = self.packages.iter().find(|row| row.root() == key.runtime);
+            let mut approved = BTreeSet::new();
+            if let Some((package, resources)) = package.zip(self.resources.as_deref()) {
+                let read = Workers::reviewed(
+                    self.home.clone(),
+                    key.root,
+                    resources,
+                    key.sources,
+                    package.clone(),
+                );
+                if let Ok((rows, _)) = read.await {
+                    let packages = rows.iter().filter(|(_, loose)| !loose);
+                    let names = packages.filter_map(|(row, _)| row["name"].as_str());
+                    approved.extend(names.map(str::to_owned));
+                }
+            }
+            if let Some(workers) = workers.upgrade() {
+                workers.stop_unapproved(&approved);
+            }
+        }
+    }
+
     /// The live catalog of the session of a turn.
     pub(super) async fn turn_catalog(
         &self,
@@ -314,7 +392,7 @@ impl Installed {
                 sources,
             };
             let scopes = &self.extension_scopes;
-            let _load = scopes.begin_load(sid).await;
+            let _load = scopes.loading.lock(sid).await;
             if let Some(catalog) = scopes
                 .rows
                 .borrow_mut()
@@ -337,14 +415,9 @@ impl Installed {
                     && Rc::strong_count(&row.catalog) > 1;
                 row.key != key && (other || held)
             });
-            let attachments = AttachmentOwner::default();
-            let (workers, declarations, failed) = Workers::load_report(
-                self.home.clone(),
-                key.root.clone(),
-                resources,
-                sources,
-                runtime,
-                InstalledContext {
+            let load = async || {
+                let attachments = AttachmentOwner::default();
+                let context = InstalledContext {
                     store: self.store.clone(),
                     session: sid.into(),
                     attachments: attachments.clone(),
@@ -354,9 +427,19 @@ impl Installed {
                     } else {
                         self.gateway.borrow().clone()
                     },
-                },
-            )
-            .await?;
+                };
+                let report = Workers::load_report(
+                    self.home.clone(),
+                    key.root.clone(),
+                    resources,
+                    sources,
+                    runtime.clone(),
+                    context,
+                );
+                report.await.map(|report| (report, attachments))
+            };
+            let loaded = scopes.load_current(key.root.as_deref(), load).await?;
+            let ((workers, declarations, failed), attachments) = loaded;
             crate::host::extensions::rebuild::start(&self.gateway.borrow());
             let catalog = Rc::new(Catalog {
                 workers: Rc::new(workers),
@@ -365,7 +448,6 @@ impl Installed {
                 failed,
                 attachments,
                 prompts: RefCell::default(),
-                closed: Cell::default(),
             });
             scopes.keep(key, catalog.clone());
             Ok(catalog)
@@ -419,7 +501,6 @@ impl Installed {
         &self,
         sid: String,
     ) -> Result<vis_gateway_core::extensions::Reload, ApiError> {
-        let _load = self.extension_reload.lock().await;
         let facts = self
             .store
             .session_get(sid.clone())
@@ -435,13 +516,62 @@ impl Installed {
 
         self.retained.reload_session(&sid);
         self.prompt_cache.reload_session(&facts, sources);
-        super::super::extensions::release_worker_views(&sid);
         self.release_extension_session(&sid).await;
+        self.stop_unapproved().await;
         let catalog = self
             .extension_scope(&sid, root.clone(), sources, package)
             .await
             .map_err(|_| runtime_unavailable(runtime))?;
+        // The sessions share the automations, and nothing else here.
+        let _sync = self.extension_reload.lock().await;
+        self.refresh_automations(&home, &user, root.as_deref())
+            .await?;
         Ok(catalog.reload_report(&home, &user, root.as_deref(), sources))
+    }
+
+    /// Register the automations that the files declare now. This starts no worker
+    /// and leaves the machine-wide host scope alone.
+    async fn refresh_automations(
+        &self,
+        home: &Path,
+        user: &Path,
+        root: Option<&Path>,
+    ) -> Result<(), ApiError> {
+        let Some(resources) = self.resources.as_deref() else {
+            return Ok(());
+        };
+        for (scope, _) in super::super::extensions::directories(home, user, root) {
+            let project = scope == "project";
+            let owner = root.filter(|_| project);
+            let realm = ConfigSources {
+                global: !project,
+                project,
+            };
+            let mut catalog = BTreeMap::new();
+            let mut complete = !self.packages.is_empty();
+            for package in &self.packages {
+                let read = Workers::reviewed(
+                    self.home.clone(),
+                    owner.map(Path::to_owned),
+                    resources,
+                    realm,
+                    package.clone(),
+                );
+                let Ok((rows, whole)) = read.await else {
+                    complete = false;
+                    continue;
+                };
+                complete &= whole;
+                for (row, _) in rows {
+                    if let Some(name) = row["name"].as_str() {
+                        let runtime = package.descriptor().id.clone();
+                        catalog.insert(name.to_owned(), (runtime, row));
+                    }
+                }
+            }
+            self.sync_automations(owner, catalog, complete).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn release_extension_session(&self, sid: &str) {
@@ -598,7 +728,6 @@ mod tests {
                 attachments: AttachmentOwner::default(),
                 prompts: RefCell::default(),
                 context_digest: Value::Null,
-                closed: Cell::default(),
             }),
             used,
         }
@@ -611,26 +740,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scope_load_blocks_only_its_session_and_reload() {
+    async fn a_load_holds_back_only_its_own_session() {
         use std::task::{Context, Waker};
 
         let scopes = Scopes::default();
-        let first = scopes.begin_load("one").await;
+        let first = scopes.loading.lock("one").await;
         let mut cx = Context::from_waker(Waker::noop());
-        let mut same = std::pin::pin!(scopes.begin_load("one"));
+        let mut same = std::pin::pin!(scopes.release("one"));
         assert!(same.as_mut().poll(&mut cx).is_pending());
         let mut other = std::pin::pin!(scopes.release("two"));
         assert!(other.as_mut().poll(&mut cx).is_ready());
-        let mut reload = std::pin::pin!(scopes.reload(None));
-        assert!(reload.as_mut().poll(&mut cx).is_pending());
-        scopes
-            .rows
-            .borrow_mut()
-            .push(row("one", None, Instant::now()));
         drop(first);
-        reload.await;
-        assert!(scopes.rows.borrow().is_empty());
-        drop(same.await);
+        same.await;
+    }
+
+    #[tokio::test]
+    async fn a_reload_starts_a_running_load_again_and_waits_for_none() {
+        use std::task::{Context, Poll, Waker};
+
+        let scopes = Scopes::default();
+        let (starts, gate) = (Cell::new(0), Notify::new());
+        let load = async || {
+            starts.set(starts.get() + 1);
+            let start = starts.get();
+            gate.notified().await;
+            start
+        };
+        let root = Path::new("/vis-test/one");
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut run = std::pin::pin!(scopes.load_current(Some(root), load));
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        scopes.reload(Some(Path::new("/vis-test/two")));
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(starts.get(), 1);
+        // The load ends at the same time as the reload: its result is old.
+        scopes.reload(Some(root));
+        gate.notify_one();
+        assert_eq!(run.as_mut().poll(&mut cx), Poll::Ready(2));
     }
 
     #[tokio::test]

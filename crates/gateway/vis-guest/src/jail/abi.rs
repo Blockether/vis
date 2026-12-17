@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr::NonNull,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 use crate::native::blocked_env;
 use vis_policy::{LaunchOp, Profile};
@@ -167,6 +167,8 @@ impl Jail {
     /// `resources` contains `vis-jail/prebuilds/<platform>/` from the Vis build.
     /// A sidecar is not a trust root: it must match the pinned library hash.
     /// Stage the verified bytes in a private host directory before loading.
+    /// A process loads the library once: the pinned hash allows one set of bytes, and
+    /// macOS checks the signature of each new copy while the event loop waits.
     pub fn load(resources: &Path, scratch: &Path) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         if fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|r| {
@@ -185,6 +187,17 @@ impl Jail {
         if stamp.trim() != PLATFORM.1 {
             return Err(invalid("Unexpected jail library digest sidecar"));
         }
+        static LOADED: Mutex<Option<Jail>> = Mutex::new(None);
+        let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(jail) = &*loaded {
+            return Ok(jail.clone());
+        }
+        let jail = Self::open(&source, scratch)?;
+        *loaded = Some(jail.clone());
+        Ok(jail)
+    }
+
+    fn open(source: &Path, scratch: &Path) -> io::Result<Self> {
         let mut bytes = Vec::new();
         fs::File::open(source.join(LIBRARY))?
             .take(MAX_LIBRARY + 1)
@@ -207,10 +220,9 @@ impl Jail {
         let library =
             NonNull::new(unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_LOCAL | libc::RTLD_NOW) })
                 .ok_or_else(dl_error)?;
-        let library = Library {
-            library,
-            _stage: stage,
-        };
+        let library = Library(library);
+        // The mapping stays valid without its file.
+        drop(stage);
         // SAFETY: initialization uses the signatures from the pinned ABI header.
         let version: AbiVersion = unsafe { library.symbol(c"visjail_abi_version")? };
         let caps: Capabilities = unsafe { library.symbol(c"visjail_capabilities")? };
@@ -377,10 +389,7 @@ struct Symbols {
 }
 
 #[derive(Debug)]
-struct Library {
-    library: NonNull<c_void>,
-    _stage: Stage,
-}
+struct Library(NonNull<c_void>);
 
 // SAFETY: a live library is immutable and the pinned functions do not use shared mutable handles.
 unsafe impl Sync for Library {}
@@ -390,7 +399,7 @@ unsafe impl Send for Library {}
 impl Library {
     unsafe fn symbol<T: Copy>(&self, name: &CStr) -> io::Result<T> {
         // SAFETY: the loader handle is live and name has a terminal zero.
-        let address = unsafe { libc::dlsym(self.library.as_ptr(), name.as_ptr()) };
+        let address = unsafe { libc::dlsym(self.0.as_ptr(), name.as_ptr()) };
         if address.is_null() {
             return Err(dl_error());
         }
@@ -402,7 +411,7 @@ impl Drop for Library {
     fn drop(&mut self) {
         // SAFETY: the last library owner drops the one dlopen reference.
         unsafe {
-            libc::dlclose(self.library.as_ptr());
+            libc::dlclose(self.0.as_ptr());
         }
     }
 }

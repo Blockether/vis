@@ -119,7 +119,19 @@ impl Installed {
             .ok_or_else(unavailable)?;
         let turn = claim.turn_id;
         if let Some(attempt) = claim.attempt_id {
+            let runtime_root = runtime.as_ref().map(|row| row.root().to_owned());
+            let root = facts.root.as_ref().map(PathBuf::from);
+            let watch = self.extension_scopes.watch(
+                &session.id,
+                root,
+                runtime_root.unwrap_or_default(),
+                ConfigSources {
+                    global: owner.root.is_empty(),
+                    project: !owner.root.is_empty(),
+                },
+            );
             let call = AutomationCall {
+                watch,
                 owner: owner.clone(),
                 root: facts.root.as_ref().map(PathBuf::from),
                 sources: ConfigSources::from_saved(settings.get(vis_config::SESSION_SOURCES)),

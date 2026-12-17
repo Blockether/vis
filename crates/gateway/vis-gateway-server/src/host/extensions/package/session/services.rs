@@ -19,8 +19,8 @@ pub(super) use attachments::AttachmentAccess;
 pub(super) use bus::Bus;
 pub(in crate::host) use host_exec::end_all as end_host_programs;
 pub(super) use interactive::Interactive;
+pub(in crate::host) use relay::release_session;
 pub(super) use relay::{Relay, WorkerPeer};
-pub(in crate::host) use relay::{release_session, reload};
 pub(in crate::host) use ui_media::reply as ui_media_fields;
 
 use crate::review::history;

@@ -59,7 +59,7 @@ impl Extensions {
     }
 
     pub(in crate::host) fn resolve_command(
-        &self,
+        self: &Rc<Self>,
         facts: &SessionFacts,
         name: &str,
         raw: &str,
@@ -67,6 +67,7 @@ impl Extensions {
     ) -> Option<CommandCall> {
         let command = self.commands.get(name)?;
         let peer = command.worker.peer.clone();
+        let hold = self.hold();
         let root = facts.root.clone();
         let session = facts.session.id.clone();
         let channel = facts.session.channel.clone();
@@ -74,6 +75,7 @@ impl Extensions {
         let raw = raw.to_owned();
         let target = command.target.clone();
         Some(Box::pin(async move {
+            let _hold = hold;
             let session_root = root
                 .clone()
                 .or_else(|| {

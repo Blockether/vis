@@ -192,16 +192,6 @@ impl Rig {
         self.lines().await.iter().filter(|row| *row == line).count()
     }
 
-    /// A block that tells when it runs and waits for `go`.
-    fn parked(&self, name: &str, rest: &str) -> (String, PathBuf, PathBuf) {
-        let up = self.root.join(format!("{name}.up"));
-        let go = self.root.join(format!("{name}.go"));
-        let source = format!(
-            "import asyncio, pathlib\npathlib.Path({up:?}).write_text('')\nwhile not pathlib.Path({go:?}).exists():\n    await asyncio.sleep(0.01)\n{rest}"
-        );
-        (source, up, go)
-    }
-
     fn scope_closed(&self) -> bool {
         let scope = self.turn.scope.borrow();
         scope.catalog.as_ref().is_some_and(|row| row.is_closed())
@@ -267,65 +257,85 @@ async fn reload_between_the_renewal_and_the_before_hook() {
     .await;
 }
 
-/// A reload while the `after` hook runs. The block already settled.
+/// An `after` hook that gives time for a reload or a stop.
+fn slow_after(rig: &Rig, version: &str) {
+    let text = PROBE.replace("NAME", "guard").replace("VERSION", version);
+    let text = text.replace(
+        "    log(\"after\", event)",
+        "    log(\"started\", event)\n    time.sleep(0.6)\n    log(\"after\", event)",
+    );
+    fs::write(rig.file("guard"), text).unwrap();
+}
+
+/// A reload while the `after` hook runs lets it finish. It runs once, on the old code.
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn reload_while_the_after_hook_runs() {
     run(Box::pin(async {
         let rig = Rig::new().await;
-        let slow = |version: &str| {
-            let text = PROBE.replace("NAME", "guard").replace("VERSION", version);
-            let text = text.replace(
-                "    log(\"after\", event)",
-                "    log(\"started\", event)\n    time.sleep(0.6)\n    log(\"after\", event)",
-            );
-            fs::write(rig.file("guard"), text).unwrap();
-        };
-        slow("v1");
+        slow_after(&rig, "v1");
         rig.reload().await;
-        let (out, ()) = tokio::join!(rig.block("print('ran') # mark-b3"), async {
-            while rig.count("guard v1 started print('ran') # mark-b3").await == 0 {
+        let source = "print('ran') # mark-b3";
+        let (out, ()) = tokio::join!(rig.block(source), async {
+            while rig.count(&format!("guard v1 started {source}")).await == 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            slow("v2");
+            slow_after(&rig, "v2");
             rig.reload().await;
         });
-        let rows = rig.lines().await;
         assert_eq!(out.trim(), "ran");
-        let ended = |row: &String| row.ends_with(" after print('ran') # mark-b3");
-        assert!(
-            rows.iter().any(ended),
-            "no `after` hook finished for this block"
-        );
+        let rows = rig.lines().await;
+        let calls: Vec<_> = rows.iter().filter(|row| row.ends_with(source)).collect();
+        let wanted = ["before", "started", "after"].map(|when| format!("guard v1 {when} {source}"));
+        assert_eq!(calls, wanted.iter().collect::<Vec<_>>());
+        rig.block("print('next')").await;
+        assert_eq!(rig.count("guard v2 after print('next')").await, 1);
     }))
     .await;
 }
 
-/// The block is settled; a stop during the renewal before its `after` hook keeps its result.
+/// `/reload` in a session registers its new automations and drops the removed ones.
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn a_session_reload_refreshes_the_automations() {
+    run(Box::pin(async {
+        let rig = Rig::new().await;
+        let known = || {
+            let rows = rig.host.automation_runtimes.borrow();
+            rows.get("").map_or(0, |rows| rows.len())
+        };
+        rig.reload_session().await;
+        assert_eq!(known(), 0);
+        rig.install(
+            &json!({"automations":[{"key":"tick", "name":"Tick", "handler":"tick",
+            "triggers":[{"kind":"every", "seconds":3600}]}]}),
+        )
+        .await;
+        rig.reload_session().await;
+        assert_eq!(known(), 1);
+        fs::remove_dir_all(rig.host.home.join("extensions/.runtimes/python/sealed")).unwrap();
+        rig.reload_session().await;
+        assert_eq!(known(), 0);
+    }))
+    .await;
+}
+
+/// The block is settled; a stop during its `after` hook keeps its result.
 #[tokio::test]
 #[ignore = "Needs the pinned runtime package and OS jail resources"]
 async fn a_stop_after_the_block_keeps_its_result() {
     run(Box::pin(async {
         let rig = Rig::new().await;
-        assert_eq!(rig.block("kept = 7 # zero").await, "");
-        let (source, up, go) = rig.parked("e", "print('ended') # mark-e");
+        slow_after(&rig, "v1");
+        rig.reload().await;
+        let source = "print('ended') # mark-e";
         let cancel = Cancel::default();
-        let (out, ()) = tokio::join!(
-            rig.turn.run_cancellable(rig.call(&source), &cancel),
-            async {
-                until("block e", || up.exists()).await;
-                rig.reload().await;
-                let gate = rig.host.extension_scopes.loading_for(&rig.facts.session.id);
-                assert!(!gate);
-                fs::write(&go, "").unwrap();
-                // The load of the renewal holds the session gate: the block has settled.
-                until("renewal", || {
-                    rig.host.extension_scopes.loading_for(&rig.facts.session.id)
-                })
-                .await;
-                cancel.stop();
+        let (out, ()) = tokio::join!(rig.turn.run_cancellable(rig.call(source), &cancel), async {
+            while rig.count(&format!("guard v1 started {source}")).await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        );
+            cancel.stop();
+        });
         let out = out.map(text);
         assert!(
             out.is_some_and(|out| out.contains("ended")),
@@ -357,6 +367,33 @@ async fn an_unreadable_directory_does_not_drop_the_guard() {
         let next = rig.block("print('refuse-me') # h2").await;
         assert!(next.contains("refused by v0"), "{next}");
         assert!(text(out).contains("did not run"), "the guard was dropped");
+    }))
+    .await;
+}
+
+/// An `after` hook still holds the old extensions when the load of the next block fails.
+#[tokio::test]
+#[ignore = "Needs the pinned runtime package and OS jail resources"]
+async fn a_failed_load_does_not_run_old_tools() {
+    run(Box::pin(async {
+        let rig = Rig::new().await;
+        let text = "from blockether import vis\next = vis.Extension(\"guard\", description=\"Give a version.\")\nasync def old_tool() -> str:\n    \"\"\"Give the version.\"\"\"\n    return \"old code\"\next.expose(old_tool, name=\"old_tool\")\n";
+        fs::write(rig.file("guard"), text).unwrap();
+        rig.reload().await;
+        let call = "print(await old_tool())";
+        assert_eq!(rig.block(call).await.trim(), "old code");
+        let old = rig.turn.extensions();
+        let _hook = old.hold();
+        rig.reload().await;
+        let config = rig.root.join("vis.yml");
+        fs::write(
+            &config,
+            "runtime_settings: {python: {environment: shared}}\n",
+        )
+        .unwrap();
+        let out = self::text(rig.raw(call).await);
+        assert!(!out.contains("old code"), "{out}");
+        assert!(old.is_revoked());
     }))
     .await;
 }
@@ -455,40 +492,22 @@ async fn attachments_work_after_a_reload() {
 async fn a_revoked_package_never_comes_back() {
     run(Box::pin(async {
         let rig = Rig::new().await;
-        let project = rig._scratch.0.join("package");
-        fs::create_dir_all(&project).unwrap();
-        let manifest = json!({"contract_version":2, "name":"sealed", "version":"1.0.0",
-            "description":"Refuse a block.", "category":"tools",
-            "implementations":{"python":"extension.py"},
-            "tools":[],
-            "hooks":[{"id":"hook_0", "phase":"before", "handler":"stop", "ops":["py3"]}]});
-        fs::write(project.join("vis-extension.json"), manifest.to_string()).unwrap();
-        fs::write(project.join("extension.py"), SEALED).unwrap();
-        let home = rig.host.home.canonicalize().unwrap();
-        let runtime = rig.host.packages[0].root().to_path_buf();
-        let resources = rig.host.resources.clone().unwrap();
-        let user = rig._scratch.0.canonicalize().unwrap();
-        let src = project.canonicalize().unwrap();
-        tokio::task::spawn_blocking(move || {
-            crate::host::extensions::package::install_for_proof(
-                &home, &user, &resources, &runtime, &src,
-            );
-        })
-        .await
-        .unwrap();
+        rig.install(
+            &json!({"hooks":[{"id":"hook_0", "phase":"before", "handler":"stop", "ops":["py3"]}]}),
+        )
+        .await;
         rig.reload().await;
         let on = rig.block("print('seal-me')").await;
         assert!(on.contains("sealed refusal"), "{on}");
-        let approvals = rig.host.home.join("extension-approvals");
-        let mut removed = 0;
-        for entry in fs::read_dir(&approvals).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                fs::remove_file(path).unwrap();
-                removed += 1;
-            }
-        }
-        assert!(removed > 0);
+        // A package with its approval ends its block. One without it stops at once.
+        let held = rig.turn.extensions();
+        let hold = held.hold();
+        rig.reload().await;
+        assert!(held.is_retired() && !held.is_revoked());
+        rig.revoke_approvals();
+        rig.reload().await;
+        assert!(held.is_held() && held.is_revoked());
+        drop(hold);
         for n in 0..5 {
             if n % 2 == 0 {
                 rig.reload().await;
@@ -510,6 +529,45 @@ async fn a_revoked_package_never_comes_back() {
         }
     }))
     .await;
+}
+
+impl Rig {
+    /// Install and approve the package `sealed` with these declarations.
+    async fn install(&self, extra: &Value) {
+        let project = self._scratch.0.join("package");
+        fs::create_dir_all(&project).unwrap();
+        let mut manifest = json!({"contract_version":2, "name":"sealed", "version":"1.0.0",
+            "description":"Refuse a block.", "category":"tools",
+            "implementations":{"python":"extension.py"}, "tools":[]});
+        let rows = extra.as_object().unwrap().clone();
+        manifest.as_object_mut().unwrap().extend(rows);
+        fs::write(project.join("vis-extension.json"), manifest.to_string()).unwrap();
+        fs::write(project.join("extension.py"), SEALED).unwrap();
+        let home = self.host.home.canonicalize().unwrap();
+        let runtime = self.host.packages[0].root().to_path_buf();
+        let resources = self.host.resources.clone().unwrap();
+        let user = self._scratch.0.canonicalize().unwrap();
+        let src = project.canonicalize().unwrap();
+        tokio::task::spawn_blocking(move || {
+            crate::host::extensions::package::install_for_proof(
+                &home, &user, &resources, &runtime, &src,
+            );
+        })
+        .await
+        .unwrap();
+    }
+
+    fn revoke_approvals(&self) {
+        let mut removed = 0;
+        for entry in fs::read_dir(self.host.home.join("extension-approvals")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                fs::remove_file(path).unwrap();
+                removed += 1;
+            }
+        }
+        assert!(removed > 0);
+    }
 }
 
 const SEALED: &str = r#"from blockether.vis import Extension, hooks
