@@ -166,6 +166,11 @@ mod platform {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn wsl_kernel(release: &str) -> bool {
+    release.to_ascii_lowercase().contains("microsoft")
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
     use std::process::Stdio;
@@ -178,6 +183,9 @@ mod platform {
         pub(super) async fn acquire() -> Option<Self> {
             if std::env::var_os("WSL_INTEROP").is_some()
                 || std::env::var_os("WSL_DISTRO_NAME").is_some()
+                // A service started by systemd may inherit neither variable.
+                || std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                    .is_ok_and(|release| super::wsl_kernel(&release))
             {
                 // logind cannot prevent the Windows host from sleeping.
                 return Self::start("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", r#"$p = Add-Type -Namespace Vis -Name Power -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'; if ($p::SetThreadExecutionState([uint32]2147483649)) { [Console]::Out.Write('1'); [void][Console]::In.ReadToEnd() }"#]).await;
@@ -258,6 +266,13 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_wsl_services_without_interactive_environment() {
+        assert!(wsl_kernel("6.6.87.2-microsoft-standard-WSL2"));
+        assert!(wsl_kernel("4.4.0-19041-Microsoft"));
+        assert!(!wsl_kernel("6.11.0-25-generic"));
+    }
 
     #[test]
     fn policy_counts_all_turns_but_not_scheduled_future_work() {

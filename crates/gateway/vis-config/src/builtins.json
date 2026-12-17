@@ -19,6 +19,7 @@
     "scopes": ["global"],
     "type": "enum",
     "default": "agent",
+    "is_settings": false,
     "choices": ["on", "agent", "off"]
   },
   {

@@ -47,7 +47,7 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
         assert_eq!(status["keep_awake"], expected);
         vis_testkit::assert_schema("gateway", "gateway_status", &status);
     }
-    let power = get("/v1/settings?global_ids=keep_awake");
+    let power = get("/v1/settings?scope=global&ids=keep_awake");
     let row = &power["items"]["keep_awake"]["setting"];
     assert_eq!(row["value"], "agent");
     assert_eq!(row["choices"], serde_json::json!(["on", "agent", "off"]));
@@ -71,6 +71,7 @@ fn default_settings_nest_their_toggles_and_answer_in_batches() {
     }
     let toggle = |id: &str| *toggles.iter().find(|t| t["id"] == id).unwrap();
     assert!(toggles.iter().all(|row| row["id"] != "agent_name"));
+    assert!(toggles.iter().all(|row| row["id"] != "keep_awake"));
     assert!(
         toggles
             .iter()

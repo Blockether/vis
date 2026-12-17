@@ -30,10 +30,32 @@ function setup() {
     ...provider, id: 'openrouter', label: 'OpenRouter',
     limits: { dynamic: { limits: [{ label: 'Credits', is_unlimited: true }] } },
   }]);
+  const status = vi.spyOn(client, 'status').mockResolvedValue({ keep_awake: 'inactive' });
+  const setting = vi.spyOn(client, 'setting').mockResolvedValue({ id: 'keep_awake', type: 'enum', label: 'Keep computer awake', value: 'off' });
+  const save = vi.spyOn(client, 'setSetting').mockImplementation(async (id, _, value) => {
+    const row = { id, type: 'enum' as const, label: 'Keep computer awake', value };
+    setting.mockResolvedValue(row);
+    return row;
+  });
   const manage = vi.fn();
   render(<UsageBar client={client} sessionId="test" onManage={manage} />);
-  return { router, manage };
+  return { router, manage, status, save };
 }
+
+it('controls sleep from the footer and distinguishes mode from the system hold', async () => {
+  const { status, save } = setup();
+  const coffee = screen.getByRole('button', { name: 'Keep computer awake' });
+  fireEvent.click(coffee);
+  expect(await screen.findByText('Off · Inactive')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Off Allow normal system sleep behavior/, pressed: true })).toBeTruthy();
+  fireEvent.click(screen.getByText('Agent'));
+  expect(save).toHaveBeenCalledWith('keep_awake', 'value', 'agent');
+  expect(await screen.findByText('Agent · Inactive')).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  status.mockResolvedValue({ keep_awake: 'active' });
+  fireEvent.click(coffee);
+  expect(await screen.findByText('Agent · Active')).toBeTruthy();
+});
 
 it('shows one compact row per provider with the reset for the lowest limit', async () => {
   const { manage } = setup();

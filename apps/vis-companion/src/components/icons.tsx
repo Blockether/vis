@@ -7,6 +7,7 @@
  */
 import {
   Brain,
+  Coffee,
   Unplug,
   FileDiff,
   CodeXml,
@@ -201,6 +202,10 @@ function Mark({
  * face is centred by its own box and must never be nudged.
  */
 export const MARK_NUDGE = 'translate-y-[2px]';
+
+export function KeepAwakeIcon() {
+  return <Mark icon={Coffee} className="size-4" />;
+}
 
 export function FolderIcon({ open }: { open: boolean }) {
   return <Mark icon={open ? FolderOpen : Folder} className="size-4 text-dialog-hint" />;

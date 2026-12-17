@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
 import { homeifyPath } from '../../lib/path';
 import { Tabs } from '@/components/ui/tabs';
@@ -14,7 +14,6 @@ import {
 import { filterSettings, settingsSections, replaceSetting, settingWriteMessage } from '../../lib/setting-tree';
 import type {
   GatewayConn,
-  GatewayStatus,
   McpAuthFlow,
   McpServer,
   McpKeep,
@@ -65,31 +64,6 @@ import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } fr
 import { machineLabel } from '../../lib/fleet';
 import { PresetsField } from './PresetsField';
 import { ModelsField } from './ModelsField';
-
-function AwakeStatus({ mode }: { mode: Toggle['value'] }) {
-  const client = useContext(SettingMachine)?.client;
-  const [status, setStatus] = useState<GatewayStatus['keep_awake']>();
-  useEffect(() => {
-    if (!client) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh(gateway: GatewayClient) {
-      const result = await gateway.status(controller.signal).catch(() => null);
-      if (controller.signal.aborted) return;
-      setStatus(result?.keep_awake);
-      timer = setTimeout(() => void refresh(gateway), 3000);
-    }
-    void refresh(client);
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [client, mode]);
-  if (!client) return null;
-  return (
-    <Text variant="meta" role="status">
-      {status === 'active' ? '☕ Caffeinated' : status === 'inactive' ? 'Inactive'
-        : status === 'unavailable' ? 'Sleep prevention unavailable' : 'Status unknown'}
-    </Text>
-  );
-}
 
 /** Closed-choice setting: one shared picker, with saving disabling input. */
 export function EnumSetting({
@@ -597,7 +571,6 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
                   <span className="bg-thinking-surface px-1 font-mono text-ui text-warn">Experimental</span>
                 )}
                 <SettingTag />
-                {toggle.id === 'keep_awake' && <AwakeStatus mode={toggle.value} />}
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
               </div>
               {/* The row that names an extension omits the shared Auto/On/Off explanation. */}
