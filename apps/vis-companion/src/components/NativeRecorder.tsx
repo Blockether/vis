@@ -110,7 +110,7 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
       if (current.current !== next) return;
       cancel();
       if (error instanceof Error && ['NotAllowedError', 'SecurityError'].includes(error.name)) {
-        onError('Recording permission denied. Allow microphone and any requested camera or screen access.');
+        onError('Recording permission denied.');
       } else {
         onError(error instanceof Error ? error.message : 'Recording failed.');
       }
@@ -132,7 +132,7 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
 
   return (
     <>
-      {source && (
+      {source && (capture || preview) && (
         <Dialog variant="fit" onOpenChange={cancel}>
           <DialogContent manageFocus title={preview ? 'Review recording' : `Recording ${source}`}
             onClose={cancel} closeLabel="Discard recording">
@@ -141,9 +141,9 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
                 source === 'audio'
                   ? <audio controls src={preview.url} className="w-full" />
                   : <video controls playsInline src={preview.url} className="max-h-[50dvh] w-full" />
-              ) : capture ? (
+              ) : capture && (
                 <Monitor capture={capture} video={source !== 'audio'} />
-              ) : <span role="status">Waiting for permission…</span>}
+              )}
               {preview && source !== 'audio' && switchTo && (
                 <p>Attaching this video switches the session to {switchTo}.</p>
               )}

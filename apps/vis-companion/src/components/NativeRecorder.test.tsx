@@ -76,6 +76,7 @@ it('previews mono PCM WAV and only sends a file on Attach', async () => {
   render(<NativeRecorder {...props} video={false} />);
   expect(screen.queryByRole('button', { name: /camera|screen/ })).toBeNull();
   act(() => props.trigger.current?.('audio'));
+  expect(screen.queryByRole('dialog')).toBeNull();
   await screen.findByRole('timer');
   processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array([-1, 0, 1]) } });
   await waitFor(() => expect(screen.getByRole('timer').parentElement?.querySelector('rect:last-child')?.getAttribute('height')).toBe('21'));
@@ -106,6 +107,7 @@ it('adds the microphone to screen video and finishes when sharing ends', async (
   render(<NativeRecorder {...props} audio={false} />);
   expect(screen.queryByRole('button', { name: 'Record audio' })).toBeNull();
   act(() => props.trigger.current?.('screen'));
+  expect(screen.queryByRole('dialog')).toBeNull();
   await screen.findByRole('timer');
   expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
   expect(addTrack).toHaveBeenCalledWith(mic);
@@ -138,6 +140,7 @@ it('cancels a camera recording without emitting a file', async () => {
   const { props, mic, getUserMedia } = device();
   render(<NativeRecorder {...props} />);
   act(() => props.trigger.current?.('camera'));
+  expect(screen.queryByRole('dialog')).toBeNull();
   await screen.findByRole('timer');
   expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: true });
   press('Cancel');
