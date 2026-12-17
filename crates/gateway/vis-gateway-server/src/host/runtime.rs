@@ -1356,7 +1356,7 @@ impl LazyWorker {
             if let Some(payload) = &mut hook {
                 hook_result(payload, &result);
             }
-            self.extensions.clear_activity();
+            self.extensions.finish_activity(&mut result.activity);
             drop(owner);
             if retire_peer || !result.fatal && worker.is_stopped() {
                 // The worker is no longer safe to reuse, but the block already settled.

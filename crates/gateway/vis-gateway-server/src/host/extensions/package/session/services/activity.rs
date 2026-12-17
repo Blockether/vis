@@ -214,7 +214,7 @@ impl Activity {
             if !changed {
                 return Ok(true);
             }
-            let Some(activity) = p.wire() else {
+            let Some(activity) = p.wire(None) else {
                 return Ok(true);
             };
             let (run, iteration, index) = &p.form;
@@ -240,8 +240,17 @@ impl Activity {
         Ok(true)
     }
 
-    pub(in super::super) fn clear(&self) {
-        self.projection.borrow_mut().take();
+    pub(in super::super) fn finish(&self, receipt: &mut Option<Value>) {
+        let Some(mut projection) = self.projection.borrow_mut().take() else {
+            return;
+        };
+        if self.active.form(&self.sid).as_ref() != Some(&projection.form) {
+            return;
+        }
+        projection.cancel_running();
+        if let Some(merged) = projection.wire(receipt.as_mut()) {
+            *receipt = Some(merged);
+        }
     }
 
     /// The driver reads the last projection after it revokes the form, before turn end.
@@ -257,31 +266,43 @@ impl Activity {
             return None;
         }
         let mut p = slot.take()?;
-        for row in &mut p.rows {
-            if row.state == State::Running {
-                row.state = State::Cancelled;
-            }
-        }
-        p.wire()
+        p.cancel_running();
+        p.wire(None)
     }
 }
 
 impl Projection {
-    fn wire(&self) -> Option<Value> {
+    fn cancel_running(&mut self) {
+        for row in &mut self.rows {
+            if row.state == State::Running {
+                row.state = State::Cancelled;
+            }
+        }
+    }
+
+    fn wire(&self, native: Option<&mut Value>) -> Option<Value> {
+        if !self.rows.iter().any(|row| row.presentation.is_some()) {
+            return None;
+        }
+        let mut rows = Vec::new();
         let mut counts = [0; 4];
-        let rows: Vec<_> = self.rows.iter().enumerate().filter_map(|(idx, row)| {
+        if let Some(native) = native {
+            for (count, key) in counts.iter_mut().zip(STATES) {
+                *count = native["counts"][key].as_u64().unwrap_or_default();
+            }
+            rows = std::mem::take(native.get_mut("rows")?.as_array_mut()?);
+        }
+        let offset = rows.len();
+        rows.extend(self.rows.iter().enumerate().filter_map(|(idx, row)| {
             let presentation = row.presentation.as_ref()?;
             let state = row.state as usize;
             if let Some(count) = counts.get_mut(state) {
                 *count += 1;
             }
-            Some(json!({"id":row.call.0,"sequence":idx+1,"operation":row.operation,"presenter":row.presenter,
+            Some(json!({"id":row.call.0,"sequence":offset+idx+1,"operation":row.operation,"presenter":row.presenter,
                 "signal":"generic","state":STATES.get(state),"summary":"","resources":[],"evidence":[],
                 "presentation":presentation}))
-        }).collect();
-        if rows.is_empty() {
-            return None;
-        }
+        }));
         let state = [
             State::Running,
             State::Failed,
@@ -335,6 +356,60 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn finished_activity_keeps_tests_beside_native_calls() {
+        let active = Active::default();
+        let activity = Activity::new(Weak::new(), active.clone(), "session".into());
+        let _owner = active.begin(&vis_engine::driver::Invocation {
+            run: Run {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                run_id: "run".into(),
+            },
+            iteration: 1,
+            index: 0,
+            call: vis_llm_providers::canonical::ToolCall {
+                id: "call".into(),
+                name: "py3".into(),
+                input: json!({}),
+            },
+            source: String::new(),
+            provider: None,
+        });
+        let call = CallId("tests".into());
+        let run_tests = || {
+            activity
+                .begin(
+                    &call,
+                    "js.run_tests",
+                    &json!({"activity":{"presenter":"tests"}}),
+                )
+                .unwrap()
+        };
+        let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
+        run_tests().finish(State::Succeeded, Some(&result)).await;
+        let mut only = None;
+        activity.finish(&mut only);
+        assert_eq!(only.unwrap()["rows"][0]["id"], "tests");
+        run_tests().finish(State::Succeeded, Some(&result)).await;
+        let mut receipt = Some(
+            json!({"state":"failed","counts":{"running":0,"failed":1,"succeeded":0,"cancelled":0},
+            "rows":[{"id":"call-1","sequence":1,"operation":"patch","presenter":"patch","signal":"mutation","state":"failed","summary":"","resources":[],"evidence":[]}]}),
+        );
+        activity.finish(&mut receipt);
+        let receipt = receipt.unwrap();
+        assert_eq!(receipt["rows"][1]["presentation"]["summary"], "3 passed");
+        assert_eq!(receipt["rows"][1]["sequence"], 2);
+        assert_eq!(receipt["rows"][0]["id"], "call-1");
+        assert_eq!(receipt["state"], "failed");
+        assert_eq!(receipt["counts"]["succeeded"], 1);
+        vis_testkit::assert_schema(
+            "gateway",
+            "block_activity_payload",
+            &json!({"turn_id":"turn","iteration":1,"form_index":0,"activity":receipt}),
+        );
+    }
+
     #[test]
     fn activity_keeps_nested_rows_and_cancels_only_the_matching_form() {
         let run = Run {
@@ -371,7 +446,7 @@ mod tests {
             .borrow()
             .as_ref()
             .unwrap()
-            .wire()
+            .wire(None)
             .unwrap();
         let fields = payload(&before);
         vis_testkit::assert_schema("gateway", "block_activity_payload", &fields);

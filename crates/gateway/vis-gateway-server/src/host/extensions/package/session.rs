@@ -1727,9 +1727,9 @@ impl Extensions {
         self.activity.as_ref()?.cancel(run, iteration, index)
     }
 
-    pub(in crate::host) fn clear_activity(&self) {
+    pub(in crate::host) fn finish_activity(&self, receipt: &mut Option<Value>) {
         if let Some(activity) = &self.activity {
-            activity.clear();
+            activity.finish(receipt);
         }
     }
 
