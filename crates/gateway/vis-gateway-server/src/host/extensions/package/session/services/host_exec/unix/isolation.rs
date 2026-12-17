@@ -129,7 +129,12 @@ pub(super) fn command(
         .env_clear()
         .env("HOME", &dirs.home)
         .env("PATH", path)
-        .env("TMPDIR", &dirs.tmp)
+        .env("TMPDIR", &dirs.tmp);
+    // Chromium on macOS ignores TMPDIR and puts its singleton socket in the
+    // per-user temp folder, which the jail does not grant.
+    #[cfg(target_os = "macos")]
+    command.env("MAC_CHROMIUM_TMPDIR", &dirs.tmp);
+    command
         .envs(crate::shell_profile::config_dirs(&dirs.home))
         .envs(inherited)
         .envs(&input.env)

@@ -139,6 +139,7 @@ fn host_exec_names_forbidden_environment_overrides() {
         "USERPROFILE",
         "APPDATA",
         "TMPDIR",
+        "MAC_CHROMIUM_TMPDIR",
         "TEMP",
         "TMP",
         "XDG_CACHE_HOME",
@@ -288,6 +289,9 @@ fn expected_env(
     ] {
         expected.insert(key.into(), value.into_os_string().into_string().unwrap());
     }
+    // User report: headed Chromium failed its ProcessSingleton in the jail.
+    #[cfg(target_os = "macos")]
+    expected.insert("MAC_CHROMIUM_TMPDIR".into(), expected["TMPDIR"].clone());
     let path = format!(
         "{}:/usr/bin:/bin:/usr/sbin:/sbin",
         path.parent().unwrap().display()

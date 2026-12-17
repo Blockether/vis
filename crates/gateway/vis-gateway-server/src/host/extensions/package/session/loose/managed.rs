@@ -99,7 +99,13 @@ impl WorkerLaunch {
             } else {
                 Value::Null
             };
-            let files = grants::policy(grants::rows(&declaration)?, root.as_deref(), &user, &home)?;
+            let files = grants::policy(
+                grants::rows(&declaration)?,
+                root.as_deref(),
+                None,
+                &user,
+                &home,
+            )?;
             policy.read_only.extend(files.read_only);
             policy.read_write.extend(files.read_write);
             let access = Access::start(

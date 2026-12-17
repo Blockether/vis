@@ -18,6 +18,15 @@ pub(in super::super) fn root_tail(path: &Path) -> Option<&Path> {
     ROOTS.iter().find_map(|root| path.strip_prefix(root).ok())
 }
 
+/// The package state directory in a host program grant. The gateway keeps the
+/// program's private directories in its `host` subdirectory.
+const STATE: &str = "${state}";
+
+/// The part of a grant path after the package state directory, or None.
+fn state_tail(path: &Path) -> Option<&Path> {
+    path.strip_prefix(STATE).ok()
+}
+
 /// True when the grant path is the session root itself.
 pub(in super::super) fn is_root(path: &str) -> bool {
     ROOTS.contains(&path)
@@ -25,7 +34,19 @@ pub(in super::super) fn is_root(path: &str) -> bool {
 
 /// The file permissions of the extension worker itself.
 pub(in super::super) fn rows(declaration: &Value) -> io::Result<&[Value]> {
-    list(declaration.get("permissions").and_then(|p| p.get("files")))
+    let rows = list(declaration.get("permissions").and_then(|p| p.get("files")))?;
+    if rows.iter().any(|row| {
+        row["path"]
+            .as_str()
+            .map(Path::new)
+            .and_then(state_tail)
+            .is_some()
+    }) {
+        return Err(bad(
+            "Only a host program grant can name ${state}. The worker already owns its state directory.",
+        ));
+    }
+    Ok(rows)
 }
 
 /// Check a list of file permission rows: path, mode and reason.
@@ -47,7 +68,11 @@ pub(in crate::host::extensions) fn list(value: Option<&Value>) -> io::Result<&[V
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(invalid)?;
         let path = Path::new(path);
-        if !path.is_absolute() && !path.starts_with("~") && root_tail(path).is_none() {
+        if !path.is_absolute()
+            && !path.starts_with("~")
+            && root_tail(path).is_none()
+            && state_tail(path).is_none()
+        {
             return Err(invalid());
         }
         if map
@@ -67,7 +92,7 @@ pub(in crate::host::extensions) fn list(value: Option<&Value>) -> io::Result<&[V
 
 fn invalid() -> io::Error {
     bad(
-        "Give an absolute or rooted path, a mode of read or read_write, and a reason for each filesystem grant.",
+        "Give an absolute path, or one that starts with ~, ${root} or ${state}, a mode of read or read_write, and a reason for each filesystem grant.",
     )
 }
 
@@ -103,9 +128,9 @@ pub(super) fn check_bound(
             continue;
         }
         let row = Value::Object(request.clone());
-        let rooted = path
-            .and_then(Value::as_str)
-            .is_some_and(|path| root_tail(Path::new(path)).is_none());
+        let rooted = path.and_then(Value::as_str).is_some_and(|path| {
+            root_tail(Path::new(path)).is_none() && state_tail(Path::new(path)).is_none()
+        });
         if !host_paths || !rooted || list(Some(&serde_json::json!([&row]))).is_err() {
             return Err(undeclared());
         }
@@ -151,9 +176,12 @@ pub(super) fn host_roots(
     Ok((read, read_write))
 }
 
+/// Resolve the grant rows of a jail. `state` is the package state directory of
+/// a host program; a worker has none and cannot use `${state}`.
 pub(super) fn policy(
     rows: &[Value],
     root_dir: Option<&Path>,
+    state: Option<&Path>,
     user: &Path,
     home: &Path,
 ) -> io::Result<Policy> {
@@ -163,6 +191,19 @@ pub(super) fn policy(
     };
     for row in rows {
         let requested = Path::new(row["path"].as_str().ok_or_else(invalid)?);
+        if let Some(tail) = state_tail(requested) {
+            let state = state.ok_or_else(|| bad("Only a host program grant can name ${state}."))?;
+            let resolved = state_dir(state, tail)?;
+            let roots = if row["mode"] == "read" {
+                &mut policy.read_only
+            } else {
+                &mut policy.read_write
+            };
+            if !roots.contains(&resolved) {
+                roots.push(resolved);
+            }
+            continue;
+        }
         let workspace_grant = root_tail(requested).is_some();
         let resolved = if let Some(tail) = root_tail(requested) {
             // A scope without a session root, such as the global scope of a reload,
@@ -212,6 +253,40 @@ pub(super) fn policy(
         }
     }
     Ok(policy)
+}
+
+/// Create and resolve a private directory under the package state directory.
+/// It cannot be the state directory itself or reach the gateway's `host`
+/// directory, which holds the program's home and its host-only call files.
+fn state_dir(state: &Path, tail: &Path) -> io::Result<std::path::PathBuf> {
+    let mut parts = tail.components();
+    let first = parts.next();
+    if !tail
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+        || first.is_none_or(|part| part.as_os_str() == "host")
+    {
+        return Err(bad(
+            "A ${state} grant names a subdirectory of the package state, not the state itself or its host directory.",
+        ));
+    }
+    let state = state.canonical()?;
+    let path = state.join(tail);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)?;
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(&path)?;
+    let path = path.canonical()?;
+    if !path.starts_with(&state) || path.starts_with(state.join("host")) {
+        return Err(bad("A ${state} grant cannot leave the package state."));
+    }
+    Ok(path)
 }
 
 /// Tell the gateway log that a session root grant was skipped.
@@ -286,16 +361,16 @@ mod tests {
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
         let rows = [json!({"path":"${root}","mode":"read_write","reason":"Fix files."})];
-        let policy = policy(&rows, Some(&user), &user, &home).unwrap();
+        let policy = policy(&rows, Some(&user), None, &user, &home).unwrap();
         assert!(policy.read_write.is_empty());
         let policy = policy_of(&rows, &project, &user, &home);
         assert_eq!(policy.read_write, [project.canonical().unwrap()]);
         // User report: vis-graphify did not load in the global scope of a reload.
-        let policy = super::policy(&rows, None, &user, &home).unwrap();
+        let policy = super::policy(&rows, None, None, &user, &home).unwrap();
         assert!(policy.read_write.is_empty());
         // An explicit host path that covers the user home is still an error.
         let home_grant = [json!({"path":"~","mode":"read","reason":"Read all."})];
-        assert!(super::policy(&home_grant, Some(&project), &user, &home).is_err());
+        assert!(super::policy(&home_grant, Some(&project), None, &user, &home).is_err());
     }
 
     #[cfg(unix)]
@@ -324,7 +399,7 @@ mod tests {
 
     #[cfg(unix)]
     fn policy_of(rows: &[Value], root_dir: &Path, user: &Path, home: &Path) -> Policy {
-        super::policy(rows, Some(root_dir), user, home).unwrap()
+        super::policy(rows, Some(root_dir), None, user, home).unwrap()
     }
 
     #[cfg(unix)]
@@ -385,6 +460,7 @@ mod tests {
         let applied = policy(
             checked,
             Some(&root_dir),
+            None,
             &user.canonical().unwrap(),
             &home.canonical().unwrap(),
         )
@@ -411,6 +487,7 @@ mod tests {
                 policy(
                     &[row],
                     Some(&root_dir),
+                    None,
                     &user.canonical().unwrap(),
                     &home.canonical().unwrap()
                 )
@@ -419,12 +496,59 @@ mod tests {
             );
         }
         // Without a session root, only the host grant applies.
-        let bare = policy(checked, None, &user, &home).unwrap();
+        let bare = policy(checked, None, None, &user, &home).unwrap();
         assert_eq!(bare.read_write.len(), 1);
         assert!(bare.read_only.is_empty());
         assert!(
             rows(&json!({"permissions":{"files":[{"path":"/tmp","mode":"read","reason":""}]}}))
                 .is_err()
         );
+    }
+
+    // User report: spel profiles failed with EPERM, because the jailed program
+    // could not reach the profile directory in the package state.
+    #[cfg(unix)]
+    #[test]
+    fn state_grants_open_a_private_subdirectory_of_the_package_state() {
+        use std::os::unix::fs::PermissionsExt;
+        let base =
+            std::env::temp_dir().join(format!("vis-state-grant-{}", NativeRandom.uuid().unwrap()));
+        let user = base.join("user");
+        let home = user.join(".vis");
+        let state = home.join("extension-state/pkg");
+        std::fs::create_dir_all(state.join("host/spel/io")).unwrap();
+        let _scratch = super::super::super::Scratch(base);
+        let (user, home, state) = (
+            user.canonical().unwrap(),
+            home.canonical().unwrap(),
+            state.canonical().unwrap(),
+        );
+        let grant = |path: &str| json!({"path":path,"mode":"read_write","reason":"Keep profiles."});
+        let declared = json!({"permissions":{"files":[grant("${state}/spel/profiles")]}});
+        assert!(
+            rows(&declared).is_err(),
+            "a worker grant cannot name ${{state}}"
+        );
+        let rows = [grant("${state}/spel/profiles")];
+        assert!(list(Some(&json!(rows))).is_ok());
+        let applied = policy(&rows, None, Some(&state), &user, &home).unwrap();
+        let profiles = state.join("spel/profiles");
+        assert_eq!(applied.read_write, std::slice::from_ref(&profiles));
+        let mode = std::fs::metadata(&profiles).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        assert!(policy(&rows, None, None, &user, &home).is_err());
+        std::os::unix::fs::symlink(&user, state.join("out")).unwrap();
+        for path in [
+            "${state}",
+            "${state}/host",
+            "${state}/host/spel/io",
+            "${state}/../x",
+            "${state}/out",
+        ] {
+            assert!(
+                policy(&[grant(path)], None, Some(&state), &user, &home).is_err(),
+                "{path}"
+            );
+        }
     }
 }

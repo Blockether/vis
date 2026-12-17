@@ -123,6 +123,7 @@ pub(in super::super) fn profile(
     let files = super::super::super::super::grants::policy(
         &pin.files,
         approved.session_root.as_deref(),
+        Some(&approved.state),
         &approved.user_home,
         &vis_home,
     )?;

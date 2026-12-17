@@ -597,7 +597,7 @@ fn select_runtime(
             {
                 return Err(bad("The filesystem grants do not match the approval."));
             }
-            let policy = grants::policy(grants, session_root, user, home)?;
+            let policy = grants::policy(grants, session_root, None, user, home)?;
             if declaration["name"] != name {
                 return Err(bad("Invalid installed declaration name."));
             }

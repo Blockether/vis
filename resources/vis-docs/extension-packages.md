@@ -112,7 +112,7 @@ Each entry of `permissions.executables` names a program on `PATH`:
 | `jail` | `true` | `false` runs the program without a sandbox. |
 | `home` | `"private"` | `"user"` gives the program your real home. |
 | `env` | `[]` | Gateway variables the program gets. |
-| `files` | `[]` | More paths, as rows like `permissions.files`. |
+| `files` | `[]` | More paths, as rows like `permissions.files`. A path may also start with `${state}/`: a private directory in the package state that the worker and the program share, such as browser profiles. It cannot be `${state}` itself or `${state}/host`. |
 | `network` | none | `["*"]` for every host, or a host list such as `["api.github.com", "*.example.com"]`. |
 | `display` | `false` | The program may open windows. |
 | `background` | `false` | Processes the program leaves running live until the session ends. |

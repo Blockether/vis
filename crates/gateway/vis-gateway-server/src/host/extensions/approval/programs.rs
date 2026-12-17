@@ -144,6 +144,7 @@ pub(in super::super) fn allowed_host_env(key: &str) -> bool {
                 | "APPDATA"
                 | "LOCALAPPDATA"
                 | "TMPDIR"
+                | "MAC_CHROMIUM_TMPDIR"
                 | "TEMP"
                 | "TMP"
                 | "NODE_OPTIONS"
