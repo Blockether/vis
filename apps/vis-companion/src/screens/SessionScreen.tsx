@@ -4991,10 +4991,12 @@ export function SessionScreen({
     const pendingAttachments = ownedAttachments;
     const pendingPastes = pastes;
     const sent: GatewayAttachment[] = pendingAttachments;
-    setSubmitScrollRequest((request) => request + 1);
-    // A locally or remotely observed running bubble means submit should enqueue without
-    // replacing the answer currently streaming.
-    if (running || runningTurn || queued.length) {
+    // A queue row shrinks the viewport. At the live edge, follow that resize
+    // immediately rather than blocking its correction with a smooth scroll.
+    const enqueue = running || runningTurn || queued.length;
+    if (enqueue && scrollRef.current && isAtBottom(scrollRef.current)) pinToEnd();
+    else setSubmitScrollRequest((request) => request + 1);
+    if (enqueue) {
       setAttachments([], pendingAttachments);
       setPrompt('');
       setPastes(new Map());
