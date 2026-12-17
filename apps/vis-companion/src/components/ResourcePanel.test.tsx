@@ -44,9 +44,8 @@ it('splits host memory into Vis, other programs and free, with the gateway and s
   expect(panel.getByText('Vis 8 MB')).toBeTruthy();
   expect(panel.getByText('Other 4 MB')).toBeTruthy();
   expect(panel.getByText('Free 4 MB')).toBeTruthy();
-  const footer = panel.getByText('CPU 3%').parentElement!;
-  expect(footer.compareDocumentPosition(panel.getByText('Name')) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-  expect(within(footer).getByText('2 sessions')).toBeTruthy();
+  // No footer: the Vis row already gives the totals.
+  expect(panel.queryByText(/sessions$|processes$|^CPU \d/)).toBeNull();
   const vis = panel.getByRole('button', { name: /Vis.*3%.*8 MB/ });
   expect(panel.getByText('Gateway')).toBeTruthy();
   const sessions = panel.getByRole('button', { name: /Sessions.*2%.*4 MB/ });
@@ -83,7 +82,6 @@ it('marks incomplete results without treating missing metrics as zero', async ()
     other: { cpu_percent: null, rss_bytes: null } });
   const panel = openPanel();
   expect(await panel.findByText(/Partial/)).toBeTruthy();
-  expect(panel.getByText('CPU —')).toBeTruthy();
   // Memory and CPU legends both lack a gateway total.
   expect(panel.getAllByText('Vis —')).toHaveLength(2);
   expect(panel.getAllByText('Other —')).toHaveLength(2);
@@ -105,8 +103,7 @@ it('shows CPU as a share of all cores and swap use', async () => {
   const panel = openPanel();
   // Rows add up to 10% of one core; 10 / 4 cores = 2.5%. The host uses 50 / 4 = 12.5%.
   expect(await panel.findByText('Vis 3% · Other 10% / 4 cores')).toBeTruthy();
-  // The table uses the same unit: the footer and the Vis row show 3%, not 10%.
-  expect(panel.getByText('CPU 3%')).toBeTruthy();
+  // The table uses the same unit: the Vis row shows 3%, not 10%.
   expect(panel.getByRole('button', { name: /^Vis\s*3%/ })).toBeTruthy();
   expect(panel.getByText('Idle 88%')).toBeTruthy();
   expect(panel.getByText('2 MB / 8 MB')).toBeTruthy();

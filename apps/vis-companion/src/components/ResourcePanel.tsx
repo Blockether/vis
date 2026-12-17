@@ -144,18 +144,6 @@ function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metr
   })).sort(compare);
 }
 
-function ResourceFooter({ snapshot, sessions }: { snapshot: ResourceSnapshot; sessions: number }) {
-  const { gateway, other, processes: rows, partial } = snapshot;
-  const unavailable = partial && !rows.length;
-  return (
-    <div className="mt-auto flex shrink-0 justify-between border-t border-edge px-3 py-2 text-muted">
-      <span>{unavailable ? '—' : sessions} {sessions === 1 ? 'session' : 'sessions'}</span>
-      <span>{unavailable ? '—' : rows.length} {rows.length === 1 ? 'process' : 'processes'}</span>
-      <span>CPU {cpu(total([gateway, other, ...rows], 'cpu_percent'))}</span>
-    </div>
-  );
-}
-
 // ps counts 100% per busy core. Show every CPU value as a share of all cores, so rows and meters agree.
 export function shareOfCores(snapshot: ResourceSnapshot): ResourceSnapshot {
   const cores = snapshot.host_cpu_count;
@@ -188,7 +176,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
       <span className="text-left">Name</span>
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
         <ButtonBase key={key} type="button" aria-pressed={sort === key} onClick={() => setSort(key)}
-          className="app-focus-ring text-right text-muted hover:text-fg aria-pressed:text-fg">
+          className="app-focus-ring text-right font-medium text-fg hover:text-accent-ink">
           {key === 'rss_bytes' ? 'Mem' : 'CPU'}
         </ButtonBase>
       ))}
@@ -237,7 +225,6 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
         </>}
       </>}
     </div>
-    <ResourceFooter snapshot={snapshot} sessions={groups.length} />
   </>;
 }
 
