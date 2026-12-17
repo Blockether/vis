@@ -40,7 +40,7 @@ import {
 } from './icons';
 import { GatewayClient, GatewayError } from '../lib/gateway';
 import type { GatewayConn, Session, SessionGroup, SessionUsage } from '../lib/types';
-import { draftMessageHasUnsent, draftTitle, type DraftMessage } from '../lib/draft-messages';
+import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
 import { isFavorite } from '../lib/favorites';
 import { groupSwatch } from '../lib/group-colors';
@@ -430,10 +430,10 @@ export const SessionRow = memo(function SessionRow({
   const hasUnsent = draftMessageHasUnsent(draft);
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
-  const title =
-    (renameBusy && renameDraft?.trim()) || session.title?.trim() ||
-    (hasUnsent || draft.sending ? draftTitle(draft.text, draft.attachments) : '') ||
-    'Untitled session';
+  const title = sessionTitle(
+    (renameBusy && renameDraft?.trim()) || session.title,
+    hasUnsent || draft.sending ? draft.text : '',
+  );
   const live = sessionIsLive(session);
   // Opening a session marks its answers read on the gateway. Its list row and its
   // project page can still hold the old NEW until their next read; the visit counts

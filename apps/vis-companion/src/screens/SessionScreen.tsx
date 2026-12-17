@@ -195,7 +195,7 @@ import {
 } from '../lib/paste';
 import {
   draftMessageKey,
-  draftTitle,
+  sessionTitle,
   flushDraftMessages,
   peekDraftMessage,
   readDraftMessage,
@@ -5591,10 +5591,7 @@ export function SessionScreen({
         }
       : undefined,
   };
-  const title = session?.title?.trim() ||
-    draftTitle(confirmedText(prompt), attachments) ||
-    (runningTurn && draftTitle(runningTurn.request, runningTurn.attachments ?? [])) ||
-    'Untitled';
+  const title = sessionTitle(session?.title, confirmedText(prompt), runningTurn?.request);
   const runningTurnId = runningTurn?.id;
   // Which turns can be PAINTED at all, measured BEFORE the render window.
   //

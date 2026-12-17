@@ -63,6 +63,7 @@ import { menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '
 import {
   draftMessageKey,
   EMPTY_DRAFT_MESSAGE,
+  sessionTitle,
   type DraftMessageStore,
 } from '../../lib/draft-messages';
 import { isFavorite } from '../../lib/favorites';
@@ -225,8 +226,7 @@ function settled(
 
 /** What a session is called in a list of choices. */
 function rowTitle(session: Session): string {
-  const title = typeof session.title === 'string' ? session.title.trim() : '';
-  return title === '' ? 'Untitled session' : title;
+  return sessionTitle(session.title);
 }
 
 /** Running rows, newest first regardless of favorite or draft ordering. */

@@ -58,6 +58,26 @@ function row(rename = vi.fn(async () => {})) {
   return commands;
 }
 
+it.each([
+  ['[IMAGE #1] [IMAGE #2] [IMAGE #3]', '', 'Untitled session'],
+  ['[IMAGE #1] XD to nie wygląda dobrze', '', 'XD to nie wygląda dobrze'],
+  ['', '/plan [Pasted #2: 3 lines, 95 B] popraw tekst', 'popraw tekst'],
+])('filters session titles and drafts: %s %s', (title, text, expected) => {
+  pointing('fine');
+  render(
+    <SessionRow
+      session={{ ...STORY_SESSION_ROW, title }}
+      group={null}
+      draft={{ ...EMPTY_DRAFT_MESSAGE, text }}
+      conn={conn}
+      needle=""
+      commands={{ open: vi.fn(), rename: vi.fn(), requestDelete: vi.fn(), toggleStar: vi.fn() }}
+      deletion={null}
+    />,
+  );
+  expect(screen.getByText(expected)).toBeTruthy();
+});
+
 function startRename() {
   const actions = screen.getByRole('group', {
     name: `${STORY_SESSION_ROW.title} actions`,

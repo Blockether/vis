@@ -7,7 +7,7 @@ import {
   draftMessageKey,
   peekDraftMessage,
 } from "../lib/draft-messages";
-import { renderSessionScreen, subscriptionHub } from "./session-screen-harness";
+import { renderSessionScreen, sessionFixture, subscriptionHub } from "./session-screen-harness";
 import type { SseEvent } from "../lib/types";
 import { attached } from "../lib/attach-test-fixture";
 
@@ -49,6 +49,19 @@ async function pasteImage() {
     ).toBeInTheDocument(),
   );
 }
+
+it("keeps composer markers out of the session heading", async () => {
+  renderSessionScreen({ session: sessionFixture({ title: "" }) });
+  await pasteImage();
+  await pasteImage();
+  await pasteImage();
+  const heading = document.querySelector("h1");
+  expect(heading).toHaveTextContent("Untitled session");
+  const value = "[IMAGE #1] XD to nie wygląda dobrze";
+  fireEvent.input(editor(), { target: { value } });
+  expect(heading?.textContent).toBe("XD to nie wygląda dobrze");
+  expect(editor().value).toBe(value);
+});
 
 it.each(["nie no", " nie no", ", tekst", "https://example.org"])('spaces a paste after an image: %s', async (text) => {
   renderSessionScreen();

@@ -73,6 +73,7 @@ import {
 import {
   draftMessageHasUnsent,
   draftMessageKey,
+  sessionTitle,
   useDraftMessages,
 } from '../lib/draft-messages';
 import { shareSummary, type SharedPayload } from '../lib/share-intake';
@@ -2568,7 +2569,7 @@ export function SessionsScreen({
           messages={
             preview && (
               <SearchMessages
-                title={preview.session.title?.trim() || 'Untitled session'}
+                title={sessionTitle(preview.session.title)}
                 match={searching ? matches?.get(preview.session.id) ?? null : null}
                 query={searching ? searchNeedle : ''}
                 isSearching={searching && searchPending}

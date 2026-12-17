@@ -9,7 +9,6 @@ import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import type { ComposerPaste } from './paste';
 import type { PendingAttachment } from './attachments';
-import type { GatewayAttachment } from './types';
 
 const DRAFT_MESSAGES_KEY = 'vis.draftMessages';
 /** The staged bytes, apart from the words that are rewritten on every pause. */
@@ -26,20 +25,24 @@ const MAX_PASTE_CHARS = 200_000;
 const MAX_STORED_ATTACHMENT_CHARS = 4_000_000;
 const WRITE_DEBOUNCE_MS = 400;
 
-// The first line of an unsent message, short enough to sit on one row. A dirty
-// session has no other name, and a wall of pasted text must not become one.
-function firstLine(text: string): string {
-  const line = text.split('\n', 1)[0]?.trim() ?? '';
-  return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line;
+// Filter before clipping: a marker can itself be longer than the preview.
+function titleProse(text: string): string {
+  return text
+    .replace(/\[(?:IMAGE|Image|Pasted) #\d+(?:: [^\]\n]*)?\]/g, ' ')
+    .trim()
+    .replace(/^(?:\/[\p{L}][\p{L}\p{N}_-]*(?:\s+|$))+/u, '')
+    .replace(/\s+/g, ' ');
 }
 
-export function draftTitle(text: string, attachments: readonly GatewayAttachment[]): string {
-  const line = firstLine(text);
-  if (line) return line;
-  const first = attachments[0];
-  if (!first) return '';
-  const name = firstLine(first.filename) || first.media_type;
-  return attachments.length > 1 ? `${name} +${attachments.length - 1}` : name;
+export function sessionTitle(saved?: string | null, ...messages: (string | undefined)[]): string {
+  const title = titleProse(saved ?? '');
+  if (title) return title;
+  for (const message of messages) {
+    if (!message) continue;
+    const line = titleProse(message.split('\n', 1)[0] ?? '');
+    if (line) return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+  }
+  return 'Untitled session';
 }
 
 export interface DraftMessage {
