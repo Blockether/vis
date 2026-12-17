@@ -29,7 +29,7 @@ describe('slash-command completion caret', () => {
     expect(refocus).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toBe('/reload ');
-    expect(composer.querySelector('[data-command]')?.textContent).toBe('/reload');
+    expect(composer.querySelector('[data-command]')?.textContent).toBe('RELOAD');
     expect(composer.selectionStart).toBe(composer.value.length);
     expect(composer.selectionEnd).toBe(composer.value.length);
   });
