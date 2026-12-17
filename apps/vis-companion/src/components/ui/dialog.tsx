@@ -234,7 +234,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
     >
       {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1.5', LIST_EDGE, band && 'flex items-center justify-end')}>
+      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1.5', LIST_EDGE, band && 'flex items-center')}>
         {/* File names use one row. Questions can wrap to three. */}
         <DialogTitle
           id={titleId}
