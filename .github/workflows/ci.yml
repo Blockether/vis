@@ -31,6 +31,7 @@ jobs:
       - run: cargo test --locked -p vis-gateway-server --test admission_races
       - run: cargo test --locked -p vis-gateway-server --test council_activation
       - run: cargo test --locked -p vis-gateway-server --test council_access
+      - run: cargo test --locked -p vis-gateway-server --test durable_delivery
       - run: cargo test --locked -p vis-gateway-server --lib replay_callback_revocation
       - run: cargo test --locked -p vis-gateway-core --test simulation
       - run: cargo test --locked -p vis-store-sqlite --lib persistence_faults
