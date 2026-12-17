@@ -284,8 +284,8 @@ impl Routes {
         );
         Ok(result)
     }
-    /// Start the Alibaba Cloud sign-in of the console site of `id`. Both plans
-    /// of a site share it.
+    /// Start the Alibaba Cloud sign-in of the console site of `id`. It belongs to
+    /// the primary account of that plan.
     async fn start_console(&self, id: &str) -> Result<Value, ApiError> {
         let account: Option<&str> = None;
         let site = self.console_site_of(id).ok_or_else(no_console)?;
@@ -332,6 +332,7 @@ impl Routes {
     async fn finish_console(
         &self,
         flow: &str,
+        id: &str,
         site: Site,
         challenge: &Pkce,
         value: &str,
@@ -357,17 +358,17 @@ impl Routes {
         };
         self.flow(flow)?;
         self.credentials
-            .save_console(site, Some(&session))
+            .save_console(id, site, Some(&session))
             .await
             .map_err(|_| failed())?;
-        self.forget_console(site);
+        self.forget_console(id);
         Ok(())
     }
     /// End the Alibaba Cloud sign-in of the console site of `id`. Alibaba is
     /// asked to revoke it; the local sign-in goes either way.
     async fn logout_console(&self, id: &str) -> Result<Value, ApiError> {
         let site = self.console_site_of(id).ok_or_else(no_console)?;
-        let Some(session) = self.credentials.console_session(site) else {
+        let Some(session) = self.credentials.console_session(id, site) else {
             return Ok(json!({"status":"not-authenticated"}));
         };
         // Best effort: an unreachable Alibaba must not keep the sign-in here.
@@ -375,7 +376,7 @@ impl Routes {
             .exchange(oauth::revoke_request(site, &session.refresh_token), 5_000)
             .await;
         self.credentials
-            .save_console(site, None)
+            .save_console(id, site, None)
             .await
             .map_err(|_| {
                 upstream(
@@ -383,7 +384,7 @@ impl Routes {
                     "Could not remove the Alibaba Cloud sign-in.",
                 )
             })?;
-        self.forget_console(site);
+        self.forget_console(id);
         Ok(json!({"status":"logged-out"}))
     }
     async fn save_key(&self, id: &str, key: Option<String>) -> Result<bool, ApiError> {
@@ -486,7 +487,7 @@ impl Routes {
                 self.finish_pkce(id, &owner, *a, challenge, value).await?;
             }
             Kind::Console(site, challenge) => {
-                self.finish_console(id, *site, challenge, value).await?;
+                self.finish_console(id, &owner, *site, challenge, value).await?;
             }
             Kind::Done => return Ok(json!({"status":"ok"})),
             Kind::Error => return Err(failed()),

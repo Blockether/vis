@@ -15,7 +15,7 @@ use vis_llm_providers::{
 };
 
 /// The providers whose quota the console shows.
-pub(super) const PROVIDERS: [&str; 2] = ["alibaba-coding-plan", "alibaba-token-plan"];
+pub(super) const PROVIDERS: [&str; 2] = crate::native::credentials::CONSOLE_PLANS;
 
 /// Renew an STS key this long before it ends.
 const STS_EARLY_MS: i64 = 60_000;
@@ -47,7 +47,7 @@ impl Routes {
             return None;
         }
         let site = console_site(def, preset_url)?;
-        if self.credentials.console_session(site).is_some() {
+        if self.credentials.console_session(&def.id, site).is_some() {
             return Some((site, Access::SignIn));
         }
         self.credentials
@@ -156,7 +156,7 @@ impl Routes {
         Ok((token.token, false))
     }
 
-    /// The STS key of the Alibaba Cloud sign-in of `site`. A stale access token
+    /// The STS key of the Alibaba Cloud sign-in of `id` on `site`. A stale access token
     /// is refreshed first; a refused exchange refreshes once more.
     async fn sts_key(
         &self,
@@ -169,7 +169,7 @@ impl Routes {
         let cached = self
             .sts
             .borrow()
-            .get(&site.international)
+            .get(id)
             .filter(|(_, ends)| wall < ends.saturating_sub(STS_EARLY_MS))
             .map(|(key, _)| key.clone());
         if let Some(key) = cached {
@@ -178,12 +178,12 @@ impl Routes {
         let report = |answer| limits::console_report(id, answer, wall);
         let mut session = self
             .credentials
-            .console_session(site)
+            .console_session(id, site)
             .ok_or_else(|| report(Answer::Unlinked))?;
         for attempt in 0..2 {
             if attempt > 0 || session.is_stale(wall) {
                 session = self
-                    .refresh_console(site, &session, wall, timeout)
+                    .refresh_console(id, site, &session, wall, timeout)
                     .await
                     .map_err(report)?;
             }
@@ -196,7 +196,7 @@ impl Routes {
                 Ok((key, ends)) => {
                     self.sts
                         .borrow_mut()
-                        .insert(site.international, (key.clone(), ends));
+                        .insert(id.into(), (key.clone(), ends));
                     return Ok(key);
                 }
                 Err(401) if attempt == 0 => {}
@@ -206,10 +206,11 @@ impl Routes {
         Err(report(Answer::Unlinked))
     }
 
-    /// Refresh the sign-in of `site` and save it. A refused refresh token ends
-    /// the sign-in.
+    /// Refresh the sign-in of `id` on `site` and save it. A refused refresh token
+    /// ends the sign-in.
     async fn refresh_console(
         &self,
+        id: &str,
         site: Site,
         session: &Session,
         wall: i64,
@@ -223,27 +224,25 @@ impl Routes {
         match oauth::parse_session(code, &body, Some(&session.refresh_token), wall) {
             Grant::Session(fresh) => {
                 self.credentials
-                    .save_console(site, Some(&fresh))
+                    .save_console(id, site, Some(&fresh))
                     .await
                     .map_err(|_| Answer::Failed(500, None))?;
                 Ok(fresh)
             }
             Grant::Rejected => {
                 // Best effort: the sign-in is gone either way.
-                let _ = self.credentials.save_console(site, None).await;
-                self.forget_console(site);
+                let _ = self.credentials.save_console(id, site, None).await;
+                self.forget_console(id);
                 Err(Answer::Unlinked)
             }
             Grant::Failed(status) => Err(Answer::Failed(status, None)),
         }
     }
 
-    /// Drop the cached keys, status and quota of `site`, after a sign-in or sign-out.
-    pub(super) fn forget_console(&self, site: Site) {
-        self.sts.borrow_mut().remove(&site.international);
-        for id in PROVIDERS {
-            self.flush(id);
-        }
+    /// Drop the cached key, status and quota of `id`, after a sign-in or sign-out.
+    pub(super) fn forget_console(&self, id: &str) {
+        self.sts.borrow_mut().remove(id);
+        self.flush(id);
     }
 
     /// Add the console sign-in state to the status of an Alibaba plan:
@@ -253,7 +252,7 @@ impl Routes {
         if let Some(site) = console_site(def, preset.base_url)
             && let Some(map) = status.as_object_mut()
         {
-            let linked = self.credentials.console_session(site).is_some();
+            let linked = self.credentials.console_session(&def.id, site).is_some();
             map.insert(
                 "console".into(),
                 json!(if linked { "linked" } else { "available" }),

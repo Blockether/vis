@@ -9,8 +9,9 @@ status and limits, add with a label, sign in and out per account, pin text
 `provider@label/model`), the gateway handlers for the account paths (`eb6394806`) and the
 pinned account (store generation 45), the account on the turn row and stickiness to it,
 rule 4 and the driver honouring a pinned account. A gateway test over HTTP covers rules 2,
-3 and 5 with two accounts. Not built: one health map for projects; asking the person about a
-duplicate workspace sign-in.
+3 and 5 with two accounts. The turn row keeps its account from the first step, and the
+Alibaba console sign-ins moved to `auth/`. Not built: one health map for projects; asking the
+person about a duplicate workspace sign-in.
 
 ## Goal
 
@@ -99,7 +100,8 @@ and account.
   `model_pref` turns priority routing off.
 - Built (store generation 44): `session_turn_state.llm_root_account` holds the account of the
   route, NULL = primary. `Store::session_route` returns `{provider, account, model}`. The
-  reply names its account; the turn row keeps the account of its first routed step. The next
+  reply names its account; the first routed step writes provider, model and account to the
+  turn row with the step itself, so a gateway restart in the middle of a turn keeps them. The next
   turn puts `{provider, account, model}` first in `model_priority` while that account has
   quota, then the same model on the other accounts. A new subagent takes its leader's account
   when the leader's route is first in `subagent_models` (rule 4).
@@ -159,8 +161,9 @@ rows, the legacy id is the primary and unlisted files follow, sorted. Settings k
 commands and the environment belong to the primary only. An enterprise Copilot realm keeps
 its files in `auth/github-copilot/<realm tag>/`, one level deeper. Only `antigravity` (email)
 and `github-copilot` (token hash) count as per-person ids; Anthropic's id can be an
-organization, so it never merges. Not moved yet: the Alibaba console sign-ins
-(`alibaba-cloud-intl-auth.json`, `alibaba-cloud-cn-auth.json`) keep their old files.
+organization, so it never merges. The Alibaba console sign-in belongs to the primary account
+of a plan: `auth/<plan>/console/<intl|cn>/<uuid>.json`. The key file of that account cannot
+hold it, since a key change rewrites that file. Each plan now signs in to the console alone.
 
 Migration, once at update, safe to run twice:
 
@@ -173,7 +176,7 @@ Migration, once at update, safe to run twice:
 | `github-copilot-auth-<realm tag>.json` | `auth/github-copilot/<realm tag>/<uuid>.json` |
 | `zai-auth.json` | split: `auth/zai/<uuid>.json`, `auth/zai-coding-plan/<uuid>.json` |
 | `alibaba-auth.json` | split: `auth/alibaba-coding-plan/...`, `auth/alibaba-token-plan/...` |
-| `alibaba-cloud-*-auth.json` | not moved yet (console sign-in) |
+| `alibaba-cloud-<intl\|cn>-auth.json` | copied to both plans: `auth/<plan>/console/<site>/<uuid>.json` |
 | `openrouter-auth.json`, `opencode-auth.json` | `auth/openrouter/...`, `auth/opencode-go/...` |
 
 Each step holds the old file's lock, writes the new file, reads it back, then deletes the old

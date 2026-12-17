@@ -50,8 +50,8 @@ pub(crate) struct Routes {
     catalog_at: RefCell<BTreeMap<String, u64>>,
     /// Alibaba console tokens by provider, with the AccessKey ID that minted each.
     console: RefCell<BTreeMap<String, (String, ConsoleToken)>>,
-    /// STS keys of the Alibaba Cloud sign-in, by whether the site is international.
-    sts: RefCell<BTreeMap<bool, (AccessKey, i64)>>,
+    /// STS keys of the Alibaba Cloud sign-in, by Alibaba plan.
+    sts: RefCell<BTreeMap<String, (AccessKey, i64)>>,
     /// One sign-in refresh at a time: a refresh token is used once.
     console_gate: tokio::sync::Mutex<()>,
     openrouter: openrouter::Cache,
