@@ -733,6 +733,13 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let backend =
         crate::store::backend::Backend::configured(spec.as_ref(), &options.db, options.db_default)?;
     options.db = backend.path().to_owned();
+    let store_file = match &backend {
+        crate::store::backend::Backend::Sqlite(dir) => {
+            Some(std::path::Path::new(dir).join("store.db"))
+        }
+        crate::store::backend::Backend::SqliteMemory => None,
+    };
+    let mut missing = 0;
     if !notices.is_empty() {
         let report = vis_config::report(&notices);
         let _ = io::stderr().write_all(report.as_bytes());
@@ -794,12 +801,12 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     #[cfg(unix)]
     let _hangup = options
-        .managed
+        .detached
         .then(|| tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()))
         .transpose()?;
     let stopped = async {
         #[cfg(unix)]
-        tokio::select! { _ = term.recv() => (), _ = interrupt.recv(), if !options.managed => () }
+        tokio::select! { _ = term.recv() => (), _ = interrupt.recv(), if !options.detached => () }
         #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -927,6 +934,24 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                 }
             }
             _ = reaper.tick() => {
+                if let Some((pid, started)) = options.owner
+                    && !discovery::owner_alive(pid, started) {
+                    glog!("Gateway owner {pid} exited. Shutting down.");
+                    break;
+                }
+                // SQLite keeps an open handle after unlink. Allow brief moves
+                // and count only confirmed missing files.
+                if !store_starting && let Some(file) = &store_file {
+                    if matches!(file.try_exists(), Ok(false)) {
+                        missing += 1;
+                        if missing >= 4 {
+                            glog!("Gateway store {} is missing. Shutting down.", file.display());
+                            break;
+                        }
+                        continue;
+                    }
+                    missing = 0;
+                }
                 let now = gateway.ports().clock.monotonic_ms();
                 pids.trim(now);
                 let removed = gateway.reap_leases(&|pid| pids.alive(pid, now));
@@ -973,7 +998,16 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
     worker
         .join()
         .map_err(|_| io::Error::other("The store worker stopped."))?;
-    shutdown.map_err(|error| io::Error::other(format!("Cannot end active turns: {error:?}")))
+    // Shutdown still cancels work and closes the workers. Its last step
+    // writes turn state, which cannot succeed after the store is gone.
+    match shutdown {
+        Err(error) if missing >= 4 && error.envelope()["error"]["type"] == "store-unavailable" => {
+            Ok(())
+        }
+        result => {
+            result.map_err(|error| io::Error::other(format!("Cannot end active turns: {error:?}")))
+        }
+    }
 }
 
 /// Interrupt the running turns of an old gateway once it exits, for at most 24 seconds.

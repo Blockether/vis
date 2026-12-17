@@ -60,6 +60,8 @@ struct Options {
     token_file: PathBuf,
     force_token: bool,
     managed: bool,
+    detached: bool,
+    owner: Option<(i64, Option<i64>)>,
     pair: bool,
     advertise: Option<String>,
 }
@@ -120,6 +122,30 @@ impl Options {
             .transpose()
             .map_err(|_| argument("Invalid port"))?
             .unwrap_or(DEFAULT_PORT);
+        let owner = nonblank("VIS_GATEWAY_OWNER_PID")
+            .map(|value| {
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|pid| *pid > 0)
+                    .map(|pid| (pid, discovery::pid_started_ms(pid)))
+                    .ok_or_else(|| argument("Invalid VIS_GATEWAY_OWNER_PID"))
+            })
+            .transpose()?;
+        // A task can launch an isolated gateway without keeping a client lease.
+        let mode = nonblank("VIS_GATEWAY_MANAGED");
+        let detached = mode.as_deref() == Some("1");
+        let managed = mode.map_or_else(
+            || {
+                owner.is_none()
+                    && !pair
+                    && nonblank("VIS_SESSION_TMPDIR").is_some_and(|path| {
+                        let scratch = host::extensions::package::resolved(&PathBuf::from(path));
+                        scratch.parent().is_some() && home.starts_with(scratch)
+                    })
+            },
+            |_| detached,
+        );
         let advertise = client::launch::advertise(args);
         if let Some(address) = &advertise {
             client::launch::advertised_url(address, port)?;
@@ -132,7 +158,9 @@ impl Options {
             home,
             token_file,
             force_token: args.flag("require-token") || pair,
-            managed: env::var("VIS_GATEWAY_MANAGED").as_deref() == Ok("1"),
+            managed,
+            detached,
+            owner,
             pair,
             advertise,
         })

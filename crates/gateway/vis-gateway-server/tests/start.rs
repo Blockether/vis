@@ -2088,7 +2088,15 @@ fn installed_slash_runs_without_a_model_and_binds_view_actions() {
 }
 
 fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u16) {
-    let mut daemon = cli(root)
+    start_command(cli(root), root, root_dir)
+}
+
+fn start_command(
+    mut command: Command,
+    root: &std::path::Path,
+    root_dir: &std::path::Path,
+) -> (Child, u16) {
+    let mut daemon = command
         .current_dir(root_dir)
         .env("VIS_GATEWAY_RESOURCES", root)
         .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
@@ -2124,6 +2132,103 @@ fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u1
     let _ = daemon.kill();
     let _ = daemon.wait();
     panic!("gateway store did not get ready");
+}
+
+#[test]
+fn gateway_exits_after_persistent_store_loss() {
+    let root = std::env::temp_dir().join(format!("vis-lost-db-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let (child, port) = start_ready(&root, &root);
+    let mut home = TestHome {
+        root,
+        daemon: Some(child),
+    };
+    let db = home.root.join("vis-home/vis.mdb/store.db");
+    let saved = db.with_extension("saved");
+    fs::rename(&db, &saved).unwrap();
+    thread::sleep(Duration::from_millis(1300));
+    fs::rename(&saved, &db).unwrap();
+    thread::sleep(Duration::from_millis(1300));
+    assert!(
+        exchange(
+            port,
+            b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .starts_with("HTTP/1.1 200")
+    );
+    fs::remove_file(db).unwrap();
+    for _ in 0..80 {
+        if let Some(status) = home.daemon.as_mut().unwrap().try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("gateway still listening after its store was removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn gateway_follows_test_owner_lifetime() {
+    let root = std::env::temp_dir().join(format!("vis-test-owner-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut owner = Command::new("sleep").arg("15").spawn().unwrap();
+    let mut command = cli(&root);
+    command.env("VIS_GATEWAY_OWNER_PID", owner.id().to_string());
+    let (child, _) = start_command(command, &root, &root);
+    let mut home = TestHome {
+        root,
+        daemon: Some(child),
+    };
+    owner.kill().unwrap();
+    owner.wait().unwrap();
+    for _ in 0..50 {
+        if let Some(status) = home.daemon.as_mut().unwrap().try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("gateway outlived its test owner");
+}
+
+#[test]
+fn gateway_started_in_task_scratch_is_managed() {
+    let root = std::env::temp_dir().join(format!("vis-task-test-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut command = cli(&root);
+    command.env("VIS_SESSION_TMPDIR", &root);
+    let (child, port) = start_command(command, &root, &root);
+    let home = TestHome {
+        root,
+        daemon: Some(child),
+    };
+    assert_eq!(
+        send_json(port, "GET", "/healthz", serde_json::Value::Null, 200)["managed"],
+        true
+    );
+    #[cfg(unix)]
+    {
+        let mut home = home;
+        let child = home.daemon.as_mut().unwrap();
+        assert!(
+            Command::new("kill")
+                .args(["-INT", &child.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        for _ in 0..50 {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        panic!("task gateway ignored SIGINT");
+    }
+    #[cfg(not(unix))]
+    drop(home);
 }
 
 /// A gateway that dies during a turn leaves its queued turn. The next gateway

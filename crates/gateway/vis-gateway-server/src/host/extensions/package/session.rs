@@ -3,6 +3,7 @@
 mod automation;
 mod commands;
 pub(in crate::host::extensions) mod grants;
+mod installed;
 pub(in crate::host) mod loose;
 mod native_packages;
 mod nested;
@@ -1613,7 +1614,8 @@ fn start_pooled<'a>(
             .await?;
             (peer, hello, Some(bound))
         } else {
-            let (peer, hello) = installed_worker(runtime, resources, &prepared, pool).await?;
+            let (peer, hello) =
+                installed_worker(runtime, resources, &prepared, pool, &host.session).await?;
             (peer, hello, None)
         };
         let result = finish(prepared, peer, &hello, bound, host).await;
@@ -1635,6 +1637,7 @@ async fn installed_worker(
     resources: &Path,
     prepared: &Prepared,
     pool: Option<Rc<pool::Pool>>,
+    session: &str,
 ) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
     #[cfg(unix)]
     let mode = match &prepared.vis_home {
@@ -1693,22 +1696,29 @@ async fn installed_worker(
     {
         peer = peer.with_logs(logs);
     }
-    let peer = if prepared.native_entry.is_some() {
-        peer.start_native()
-    } else {
-        peer.start(descriptor, Role::Extension)
-    }
-    .await
-    .map_err(|error| io::Error::other(error.message))?;
-    let hello = peer
-        .hello(Hello {
+    let native = prepared.native_entry.is_some();
+    installed::start(
+        move || {
+            let peer = peer.clone();
+            let descriptor = descriptor.clone();
+            Box::pin(async move {
+                if native {
+                    peer.start_native().await
+                } else {
+                    peer.start(descriptor, Role::Extension).await
+                }
+            })
+        },
+        Hello {
             protocol_version: PROTOCOL_VERSION,
             role: Role::Extension,
             limits: prepared.hello_limits.clone(),
-        })
-        .await
-        .map_err(|error| io::Error::other(error.message))?;
-    Ok((peer, hello))
+        },
+        session.to_owned(),
+        prepared.owner.clone(),
+    )
+    .await
+    .map_err(|error| io::Error::other(error.message))
 }
 
 impl Extensions {

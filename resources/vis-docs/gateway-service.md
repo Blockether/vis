@@ -39,6 +39,14 @@ the local token automatically. Keep it out of source control, logs, screenshots,
 [Desktop launcher lifecycle](distributions.md#cached-files-and-pairing). Opening the app
 directly skips gateway startup.
 
+For a test that starts a detached gateway, set `VIS_GATEWAY_OWNER_PID` to the test
+process ID. The gateway stops when that process exits. A gateway with its home inside
+`VIS_SESSION_TMPDIR` uses managed idle shutdown unless it has an owner or uses
+`--pair`. Set `VIS_GATEWAY_MANAGED=0` to keep it in the foreground.
+
+The gateway stops if four consecutive checks, one second apart, find its database
+file missing. This check starts after the store opens. It skips in-memory stores.
+
 ### Stop or restart a gateway
 
 Stopping interrupts clients and active work. Drain before a planned stop. Use the service
@@ -236,15 +244,18 @@ default. For the replay budget, `0` keeps no idle replay. For the other variable
 | `VIS_GATEWAY_MAX_CONCURRENT_TURNS` | `50` | Turns that can run at once across all sessions |
 | `VIS_GATEWAY_EVENT_RING_MAX` | `2000` | Events per session for SSE replay |
 | `VIS_ENV_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session worker stops. Vis keeps up to eight idle workers. |
-| `VIS_EXTENSION_IDLE_TTL_MS` | `1800000` | Idle milliseconds before a session's extension workers stop |
-| `VIS_EXTENSION_CACHE_MAX` | `128` | Sessions that keep extension workers; Vis stops the least recently used first |
-| `VIS_EXTENSION_REAPER_INTERVAL_MS` | `60000` | How often Vis checks for idle extension workers |
+| `VIS_EXTENSION_IDLE_TTL_MS` | `180000` | Idle milliseconds before a session's extension workers stop |
+| `VIS_EXTENSION_CACHE_MAX` | `8` | Idle session and project scopes that keep extension workers. Vis stops the least recently used first. |
+| `VIS_EXTENSION_REAPER_INTERVAL_MS` | `15000` | How often Vis checks for idle extension workers |
 | `VIS_SDK_SHELL_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes an SDK or extension Shell registry with no running processes |
 | `VIS_SDK_SHELL_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle Shell registries |
 | `VIS_SESSION_IDLE_TTL_MS` | `300000` | Idle milliseconds before Vis drops session caches, checked once a minute. A session is idle when it has no running turn or live subscriber. `0` disables time-based eviction. |
 | `VIS_EVENT_REPLAY_BUDGET_BYTES` | `67108864` | Replay bytes across all sessions. Vis drops the oldest idle rings first. Running or watched sessions may exceed this budget. |
 | `VIS_FILE_INDEX_IDLE_TTL_MS` | `600000` | Idle milliseconds before Vis closes a file index and its watcher |
 | `VIS_FILE_INDEX_REAPER_INTERVAL_MS` | `60000` | Milliseconds between checks for idle file indexes |
+
+A running turn, a busy worker or an open extension view keeps its scope active.
+Vis loads an evicted scope again when the session or project next needs it.
 
 A running process keeps its Shell registry open. A search or file update keeps its index
 open while it runs. Setting either idle time or its check interval to `0` disables timed

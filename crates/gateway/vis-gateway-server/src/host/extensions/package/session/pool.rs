@@ -16,12 +16,12 @@ pub(super) use unix::{Owner, Pool};
 #[cfg(unix)]
 mod unix {
     use super::super::*;
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
     use tokio::sync::Mutex;
     use vis_guest::native::{
         CallbackCancel, HostCalls, HostFailure, HostRequest, SharedExtension, SharedPackage,
     };
-    use vis_guest::runtime::{Capabilities, Fault, RuntimeFuture};
+    use vis_guest::runtime::{Capabilities, Fault};
 
     #[derive(Default)]
     enum Process {
@@ -135,20 +135,33 @@ mod unix {
                 services: prepared.services.clone(),
                 namespace: prepared.namespace.clone(),
                 environment,
-                bind: prepared.bind.clone(),
             };
             let Some((wire, hello)) = lane.open().await? else {
                 return Ok(None);
             };
-            let worker = Installed {
-                lane,
-                live: RefCell::new(Rc::new(wire)),
-                hello: hello.clone(),
-                bound: RefCell::new(None),
-                closed: Cell::new(false),
-                restart: Mutex::new(()),
-            };
-            Ok(Some((Box::new(worker), hello)))
+            let lane = Rc::new(lane);
+            let worker = installed::supervise(
+                Rc::new(wire),
+                hello.clone(),
+                self.session.clone(),
+                lane.name.clone(),
+                move || {
+                    let lane = lane.clone();
+                    Box::pin(async move {
+                        let (wire, hello) = lane
+                            .open()
+                            .await
+                            .map_err(|err| installed::worker_fault(err.to_string()))?
+                            .ok_or_else(|| {
+                                installed::worker_fault(
+                                    "The replacement worker cannot host packages.",
+                                )
+                            })?;
+                        Ok((Rc::new(wire) as Rc<dyn RuntimeWorker>, hello))
+                    })
+                },
+            );
+            Ok(Some((worker, hello)))
         }
 
         /// Reserve the lane `name` in the current shared process.
@@ -171,7 +184,7 @@ mod unix {
         }
     }
 
-    /// The original bind and host authority of an installed package.
+    /// The host authority of an installed package.
     struct InstalledLane {
         pool: Rc<Pool>,
         runtime: Arc<Package>,
@@ -184,7 +197,6 @@ mod unix {
         services: Arc<dyn HostCalls>,
         namespace: Namespace,
         environment: BTreeMap<String, String>,
-        bind: Bind,
     }
 
     impl InstalledLane {
@@ -206,125 +218,6 @@ mod unix {
                     self.environment.clone(),
                 )
                 .await
-        }
-    }
-
-    struct Installed {
-        lane: InstalledLane,
-        live: RefCell<Rc<SharedPackage>>,
-        hello: Capabilities,
-        bound: RefCell<Option<Value>>,
-        closed: Cell<bool>,
-        restart: Mutex<()>,
-    }
-
-    fn worker_fault(message: impl Into<String>) -> Fault {
-        Fault {
-            code: "extension-worker".into(),
-            message: message.into(),
-            data: None,
-        }
-    }
-
-    impl Installed {
-        async fn current(&self) -> Result<Rc<SharedPackage>, Fault> {
-            let _restart = self.restart.lock().await;
-            if self.closed.get() {
-                return Err(worker_fault("The extension scope is closed."));
-            }
-            let prior = self.live.borrow().clone();
-            if prior.is_active() {
-                return Ok(prior);
-            }
-            // Finish closing the old lane before the new one can use its host services.
-            prior.abort();
-            let next = self.rebind().await.inspect_err(|error| {
-                self.lane.pool.log(format_args!(
-                    "Could not rebind extension {:?}: {}",
-                    self.lane.name, error.message
-                ));
-            })?;
-            self.live.replace(next.clone());
-            Ok(next)
-        }
-
-        async fn rebind(&self) -> Result<Rc<SharedPackage>, Fault> {
-            let Some((next, hello)) = self
-                .lane
-                .open()
-                .await
-                .map_err(|err| worker_fault(err.to_string()))?
-            else {
-                return Err(worker_fault("The replacement worker cannot host packages."));
-            };
-            if hello != self.hello || self.closed.get() {
-                return Err(worker_fault(
-                    "The runtime capabilities changed after restart.",
-                ));
-            }
-            let bound = next.request(Frame::Bind(self.lane.bind.clone())).await?;
-            if self.bound.borrow().as_ref() != Some(&bound) || self.closed.get() {
-                return Err(worker_fault("The runtime binding changed after restart."));
-            }
-            Ok(Rc::new(next))
-        }
-
-        async fn exchange(&self, op: Frame) -> Result<Value, Fault> {
-            if matches!(op, Frame::Stop {}) {
-                self.abort();
-                return Ok(Value::Null);
-            }
-            if matches!(op, Frame::Cancel { .. }) {
-                let wire = self.live.borrow().clone();
-                return wire.request(op).await;
-            }
-            let binding = matches!(op, Frame::Bind(_));
-            let value = self.current().await?.request(op).await?;
-            if binding {
-                // `finish` still validates the original bind and installs its grants.
-                self.bound.replace(Some(value.clone()));
-            }
-            Ok(value)
-        }
-
-        async fn nested(&self, call: Call, parent: Option<CallId>) -> Result<Value, Fault> {
-            let wire = if parent.is_some() {
-                self.live.borrow().clone()
-            } else {
-                self.current().await?
-            };
-            wire.nested_call(call, parent).await
-        }
-    }
-
-    impl RuntimeWorker for Installed {
-        fn abort(&self) {
-            self.closed.set(true);
-            self.live.borrow().abort();
-        }
-
-        fn is_active(&self) -> bool {
-            !self.closed.get() && self.live.borrow().is_active()
-        }
-
-        fn process_key(&self) -> usize {
-            self.live.borrow().process_key()
-        }
-
-        fn is_busy(&self) -> bool {
-            self.live.borrow().is_busy()
-        }
-
-        fn request(&self, op: Frame) -> RuntimeFuture<'_, Value> {
-            Box::pin(self.exchange(op))
-        }
-
-        fn timed_call(&self, call: Call, timeout_ms: u64) -> RuntimeFuture<'_, Value> {
-            Box::pin(async move { self.current().await?.timed_call(call, timeout_ms).await })
-        }
-
-        fn nested_call(&self, call: Call, parent: Option<CallId>) -> RuntimeFuture<'_, Value> {
-            Box::pin(self.nested(call, parent))
         }
     }
 

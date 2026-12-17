@@ -210,29 +210,26 @@ fn expire(
     busy: impl Fn(&ScopeRow) -> bool,
     viewed: impl Fn(&ScopeRow) -> bool,
 ) {
-    for row in rows.iter_mut() {
-        if !row.permanent() && busy(row) {
+    let mut idle = Vec::new();
+    let mut index = 0;
+    rows.retain_mut(|row| {
+        if row.permanent() || busy(row) || viewed(row) {
             row.used = now;
+        } else {
+            if !ttl.is_zero() && now.duration_since(row.used) >= ttl {
+                return false;
+            }
+            idle.push((row.used, index));
         }
-    }
-    rows.retain(|row| {
-        row.permanent()
-            || ttl.is_zero()
-            || now.duration_since(row.used) < ttl
-            || busy(row)
-            || viewed(row)
+        index += 1;
+        true
     });
-    if max != 0 {
-        while rows.iter().filter(|row| !row.permanent()).count() > max {
-            let Some((index, _)) = rows
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| !row.permanent() && !busy(row))
-                .min_by_key(|(_, row)| row.used)
-            else {
-                break;
-            };
-            rows.swap_remove(index);
+    if max != 0 && idle.len() > max {
+        idle.sort_unstable();
+        idle.truncate(idle.len() - max);
+        idle.sort_unstable_by_key(|&(_, i)| i);
+        for (_, i) in idle.into_iter().rev() {
+            rows.swap_remove(i);
         }
     }
 }
@@ -247,9 +244,9 @@ impl Installed {
                 .max(0) as u64
         };
         // The session sandbox has its own `VIS_ENV_*` limits in `retained`.
-        let ttl = Duration::from_millis(limit("VIS_EXTENSION_IDLE_TTL_MS", 1_800_000));
-        let max = limit("VIS_EXTENSION_CACHE_MAX", 128) as usize;
-        let period = Duration::from_millis(limit("VIS_EXTENSION_REAPER_INTERVAL_MS", 60_000));
+        let ttl = Duration::from_millis(limit("VIS_EXTENSION_IDLE_TTL_MS", 180_000));
+        let max = limit("VIS_EXTENSION_CACHE_MAX", 8) as usize;
+        let period = Duration::from_millis(limit("VIS_EXTENSION_REAPER_INTERVAL_MS", 15_000));
         if period.is_zero() || (ttl.is_zero() && max == 0) {
             return;
         }
@@ -630,6 +627,33 @@ mod tests {
             kept(&rows),
             [("", None), ("s2", Some(Path::new("/tmp/worktree")))]
         );
+    }
+
+    #[test]
+    fn idle_limit_spares_busy_and_viewed_sessions() {
+        let now = Instant::now();
+        let mut rows = ["view", "busy", "old", "new"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, sid)| {
+                row(
+                    sid,
+                    None,
+                    now.checked_sub(Duration::from_secs(5 - i as u64)).unwrap(),
+                )
+            })
+            .collect();
+        expire(
+            &mut rows,
+            now,
+            Duration::ZERO,
+            1,
+            |r| r.key.session == "busy",
+            |r| r.key.session == "view",
+        );
+        let mut remaining = kept(&rows);
+        remaining.sort();
+        assert_eq!(remaining, [("busy", None), ("new", None), ("view", None)]);
     }
 
     #[test]

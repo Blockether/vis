@@ -1,6 +1,7 @@
 """Run after bin/test-env stage and cargo build -p vis-gateway-server --features turn-fixture."""
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -39,7 +40,8 @@ class Gateway:
     def start(self):
         self.child = subprocess.Popen(
             [VIS, "gateway", "start", "--host", HOST, "--port", "0", "--require-token"],
-            env=self.env, cwd=self.project, start_new_session=True, stdin=subprocess.DEVNULL,
+            env=dict(self.env, VIS_GATEWAY_OWNER_PID=str(os.getpid())), cwd=self.project,
+            start_new_session=True, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline and self.child.poll() is None:
