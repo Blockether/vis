@@ -59,10 +59,20 @@ pub struct ShellStart {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LaunchOp {
     Setpgid {},
-    Umask { value: u32 },
-    Nice { value: i32 },
-    Setrlimit { resource: Rlimit, soft: Option<u64>, hard: Option<u64> },
-    ResetSignal { signal: i32 },
+    Umask {
+        value: u32,
+    },
+    Nice {
+        value: i32,
+    },
+    Setrlimit {
+        resource: Rlimit,
+        soft: Option<u64>,
+        hard: Option<u64>,
+    },
+    ResetSignal {
+        signal: i32,
+    },
 }
 
 /// A resource that `setrlimit` limits. `None` means unlimited.
@@ -218,10 +228,12 @@ mod tests {
         );
         assert_eq!(ok.timeout, Some(2.0));
         assert!(ok.inherit_env);
-        let ops = parse(json!({"command":"true","inherit_env":false,"start_new_session":true,
+        let ops = parse(
+            json!({"command":"true","inherit_env":false,"start_new_session":true,
             "launch_ops":[{"op":"setpgid"},{"op":"umask","value":18},{"op":"nice","value":19},
             {"op":"setrlimit","resource":"nofile","soft":64,"hard":null},
-            {"op":"reset_signal","signal":15}]}))
+            {"op":"reset_signal","signal":15}]}),
+        )
         .unwrap();
         assert!(!ops.inherit_env && ops.start_new_session);
         assert_eq!(ops.launch_ops.len(), 5);

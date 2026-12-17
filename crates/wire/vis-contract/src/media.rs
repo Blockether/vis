@@ -16,7 +16,8 @@ pub fn by_filename(filename: &str) -> Option<&'static str> {
     BY_EXTENSION
         .binary_search_by(|(known, _)| (*known).cmp(extension.as_str()))
         .ok()
-        .map(|at| BY_EXTENSION[at].1)
+        .and_then(|at| BY_EXTENSION.get(at))
+        .map(|(_, media)| *media)
 }
 
 #[cfg(test)]

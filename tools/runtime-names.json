@@ -115,6 +115,11 @@
       "b6f3e9f05f271bb967e0ec925b3f30e5d38e053fc9791e0da22da1d825e1e2aa": 1,
       "be285c84d03c1c0b7ef7297124bee9dc23c32a01fc0346976793bfeccecd7b39": 1
     },
+    "contract/schema/media.json": {
+      "fd965f73d8cf820e0570ec3ceb45cbc32ab4b7f5052790f5bb80bc69d2411b2b": 1,
+      "14e413687a7babb639c3ee03ec3d78c0e31cbbf3de8646a2ffd16f2073fea134": 1,
+      "a1833979b4f0f9a2e53ae1ac752b63c202efd1301c5a62cc4ee8b84bce5cbc77": 1
+    },
     "contract/schema/runtime-package.json": {
       "7b7a54eca0e7fab4254770bea5245fb39f997e5e4c457b8c2cb07deaeb5a0fae": 1
     },
@@ -237,6 +242,14 @@
     },
     "crates/gateway/vis-tools/src/tests.rs": {
       "ece92913c7ba1ff6bf93936088e942c920f4520ef613f0ecae82c48d063f6911": 1
+    },
+    "crates/wire/vis-contract/src/media.rs": {
+      "74d068c023cd5332b059ac034946a9eb3bde820dc692bdadcd8458c8a6279dea": 1
+    },
+    "crates/wire/vis-contract/src/media_gen.rs": {
+      "90be65bf050bc565eb934eadf26bc153c1651607aa6d3d9ba71b8a9bde34db88": 1,
+      "eb80109dd8a46b8ac031df824b0a3d04ec44df6f272265ccbe68e5accc8bb403": 1,
+      "599aee43e418ac632a642c77a89b7277d1321a137f9ea752a8dfcafe01653cbe": 1
     }
   },
   "other": {
@@ -264,6 +277,7 @@
     "apps/vis-companion/src/components/ViewDetail.test.tsx": 1,
     "apps/vis-companion/src/dev/rich-activity.ts": 5,
     "apps/vis-companion/src/dev/story-data.ts": 4,
+    "apps/vis-companion/src/lib/attachments.test.ts": 1,
     "apps/vis-companion/src/lib/private-links.ts": 1,
     "apps/vis-companion/src/lib/running-turn.test.ts": 7,
     "apps/vis-companion/src/lib/running-turn.ts": 3,
@@ -360,6 +374,7 @@
     "crates/gateway/vis-gateway-server/src/host/runtime/doctor.rs": 5,
     "crates/gateway/vis-gateway-server/src/host/runtime/interpreter.rs": 70,
     "crates/gateway/vis-gateway-server/src/host/runtime/proof/reload_stress.rs": 4,
+    "crates/gateway/vis-gateway-server/src/store/guest_files.rs": 2,
     "crates/gateway/vis-gateway-server/src/store/tests.rs": 2,
     "crates/gateway/vis-gateway-server/src/turns/fixture.rs": 1,
     "crates/gateway/vis-gateway-server/tests/extension_cli.rs": 1,
