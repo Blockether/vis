@@ -64,11 +64,8 @@ impl Default for Accounts {
 }
 impl HttpPort for Accounts {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
-        let token = request
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
-            .map(|(_, v)| v.trim_start_matches("Bearer ").to_owned())
+        let token = vis_llm_providers::ports::header(&request.headers, "authorization")
+            .map(|v| v.trim_start_matches("Bearer ").to_owned())
             .unwrap_or_default();
         let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
         let route = format!("{token}/{}", body["model"].as_str().unwrap_or_default());

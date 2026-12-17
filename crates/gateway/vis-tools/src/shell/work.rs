@@ -82,7 +82,11 @@ pub(crate) fn call(tools: &Tools<'_>, session: &str, request: WorkCall) -> Resul
     let snapshot = |task: &Task| processes.snapshot(&task.started.process).map_err(sdk_error);
     let running = |snap: &ProcessSnapshot| matches!(snap.state, ProcessState::Running);
     // A list needs the state alone. A snapshot reads whole logs.
-    let state = |task: &Task| processes.process_state(&task.started.process).map_err(sdk_error);
+    let state = |task: &Task| {
+        processes
+            .process_state(&task.started.process)
+            .map_err(sdk_error)
+    };
     match request {
         WorkCall::OwnerEnded => {
             let mut failure = None;

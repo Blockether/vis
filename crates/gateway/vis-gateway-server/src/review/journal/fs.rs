@@ -197,14 +197,22 @@ fn unchanged(dir: &File, name: &CString, blob: &Blob) -> bool {
     // SAFETY: The descriptor and the NUL-terminated name remain live, and fstatat
     // fills `stat` before it returns 0.
     let result = unsafe {
-        libc::fstatat(dir.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+        libc::fstatat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
     };
     if result != 0 {
         return false;
     }
     // SAFETY: fstatat returned 0, so it initialized `stat`.
     let stat = unsafe { stat.assume_init() };
-    #[expect(clippy::useless_conversion, reason = "stat field widths differ between Unix targets")]
+    #[expect(
+        clippy::useless_conversion,
+        reason = "stat field widths differ between Unix targets"
+    )]
     let stamp = (
         u64::try_from(stat.st_dev).unwrap_or(u64::MAX),
         u64::from(stat.st_ino),

@@ -57,11 +57,7 @@ pub(crate) fn format(bytes: [u8; 16]) -> String {
 
 /// Whether `id` is a lowercase UUID. Only such ids name files.
 pub fn valid_id(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-        })
+    vis_codec::id::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase())
 }
 
 /// Whether `provider` can name a directory: a provider kind, no path parts.

@@ -188,12 +188,7 @@ fn dispatch<'a>(
 
 /// A Vis account id: a lowercase UUID. Any other text names no account.
 fn account_id(id: &str) -> Result<String, crate::ApiError> {
-    let uuid = id.len() == 36
-        && id.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-        });
-    if uuid {
+    if vis_codec::id::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase()) {
         Ok(id.to_owned())
     } else {
         Err(crate::ApiError::new(

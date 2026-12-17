@@ -63,14 +63,7 @@ pub(crate) fn matches(re: &str, s: &str) -> bool {
         }
         r".*\S.*" => !s.trim().is_empty(),
         r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" => {
-            s.len() == 36
-                && s.bytes().enumerate().all(|(i, b)| {
-                    if matches!(i, 8 | 13 | 18 | 23) {
-                        b == b'-'
-                    } else {
-                        b.is_ascii_digit() || matches!(b, b'a'..=b'f')
-                    }
-                })
+            vis_codec::id::is_uuid(s) && !s.bytes().any(|b| b.is_ascii_uppercase())
         }
         r"^(?:.*_)?(?:[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Pp][Hh][Rr][Aa][Ss][Ee]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll][Ss])$" => {
             secret_name(s)
