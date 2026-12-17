@@ -1482,13 +1482,14 @@ shareManifest = shareManifest.replace(
 }
 // Private-use OAuth callback: OS -> this activity -> Capacitor App -> paired gateway.
 // A separate filter prevents schemes/hosts being combined with unrelated share links.
-const oauthFilter = `            <intent-filter>
+// A foreground-only return must not match the authorization callback.
+const oauthFilter = [['oauth', '/callback'], ['return', '/vis']].map(([host, path]) => `            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.blockether.viscompanion" android:host="oauth" android:path="/callback" />
+                <data android:scheme="com.blockether.viscompanion" android:host="${host}" android:path="${path}" />
             </intent-filter>
-`;
+`).join('');
 shareManifest = shareManifest.replace(
   /[ \t]*<intent-filter>(?:(?!<\/intent-filter>)[\s\S])*?android:scheme="com\.blockether\.viscompanion"[\s\S]*?<\/intent-filter>\n/g,
   '',

@@ -36,6 +36,7 @@ main { width: min(34rem, 86vw); padding: 2rem 0; text-align: center }
 header {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: .5rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--line);
@@ -43,13 +44,41 @@ header {
   font-weight: 750;
   letter-spacing: -.05em;
 }
-header span {
-  margin-left: auto;
-  color: var(--muted);
-  font: 600 .75rem ui-monospace, monospace;
-  letter-spacing: .14em;
+button, a {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5rem;
+  margin-top: 1.6rem;
+  padding: .9rem 1.4rem;
+  border: 1px solid #191915;
+  border-radius: .75rem;
+  box-shadow: 0 4px #191915;
+  background: var(--gold);
+  color: #191915;
+  font: 700 1rem/1.3 system-ui, sans-serif;
+  text-decoration: none;
+  cursor: pointer;
 }
-.figure { display: block; width: min(100%, 78svh); margin: 1.25rem auto 0 }
+button::after { content: '×'; font-size: 1.25rem }
+a::after { content: '↗'; font-size: 1.25rem }
+:is(button, a):hover { background: #ffd35a }
+:is(button, a):active { transform: translateY(3px); box-shadow: 0 1px #191915 }
+:is(button, a):focus-visible { outline: 3px solid var(--ink); outline-offset: 6px }
+@media (prefers-reduced-motion: no-preference) {
+  .bloom { animation: unfurl 1.25s cubic-bezier(.16,.85,.25,1) both }
+  #sector ellipse { animation: trace 1.1s ease-out both }
+  .disc { animation: pop .55s .42s cubic-bezier(.2,1.7,.35,1) both }
+  .symbol { animation: trace .45s .7s ease-out both }
+  .satellite { animation: orbit 3.8s .4s cubic-bezier(.65,0,.2,1) both }
+  @keyframes unfurl { from { transform: rotate(-95deg) scale(.25) } }
+  @keyframes pop { from { transform: scale(0) } }
+  @keyframes trace {
+    from { stroke-dasharray: 1 1; stroke-dashoffset: 1; opacity: 0 }
+    to { stroke-dasharray: 1 1; stroke-dashoffset: 0; opacity: 1 }
+  }
+  @keyframes orbit { to { transform: rotate(360deg) } }
+}
+.figure { display: block; width: min(100%, 62svh); margin: 1.25rem auto 0 }
 .symbol { display: none }
 .success .check, .received .arrow, .error .cross { display: block }
 .error .disc { fill: #ff806b }
@@ -63,7 +92,7 @@ p { color: var(--muted); margin: .8rem auto 0; max-width: 38ch; overflow-wrap: a
       <path fill="currentColor" d="M0 1h8l8 14 8-14h8L16 28Z"/>
       <path fill="var(--gold)" d="M11 1h10l-5 9Z"/>
     </svg>
-    Vis <span>OAUTH 2.0</span>
+    Vis
   </header>
   <svg class="figure" aria-hidden="true" viewBox="-240 -142 480 284" fill="none" stroke="currentColor">
     <g stroke-width=".8">
@@ -72,9 +101,9 @@ p { color: var(--muted); margin: .8rem auto 0; max-width: 38ch; overflow-wrap: a
       <path d="M-238 0h8m-4-4v8M230 0h8m-4-4v8M-130 0h10m240 0h10M0-130v10M0 120v10"/>
     </g>
     <!-- 36 ellipses, spaced five degrees apart over a half turn. -->
-    <g stroke-width=".75">
+    <g class="bloom" stroke-width=".75">
       <g id="sector">
-        <ellipse id="orbit" rx="113" ry="48"/>
+        <ellipse id="orbit" pathLength="1" rx="113" ry="48"/>
         <use href="#orbit" transform="rotate(5)"/>
         <use href="#orbit" transform="rotate(10)"/>
         <use href="#orbit" transform="rotate(15)"/>
@@ -87,16 +116,28 @@ p { color: var(--muted); margin: .8rem auto 0; max-width: 38ch; overflow-wrap: a
       <use href="#sector" transform="rotate(120)"/>
       <use href="#sector" transform="rotate(150)"/>
     </g>
+    <g class="satellite" fill="var(--gold)">
+      <circle cx="100" cy="-75" r="5"/>
+      <circle cx="-100" cy="75" r="3"/>
+    </g>
     <circle r="44" fill="var(--paper)" stroke="none"/>
     <circle class="disc" r="37" fill="var(--gold)" stroke="none"/>
     <g stroke="#171914" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
-      <path class="symbol check" d="m-15 0 10 10 20-21"/>
-      <path class="symbol arrow" d="M-15 0h30M3-12 15 0 3 12"/>
-      <path class="symbol cross" d="M-11-11 11 11M-11 11 11-11"/>
+      <path pathLength="1" class="symbol check" d="m-15 0 10 10 20-21"/>
+      <path pathLength="1" class="symbol arrow" d="M-15 0h30M3-12 15 0 3 12"/>
+      <path pathLength="1" class="symbol cross" d="M-11-11 11 11M-11 11 11-11"/>
     </g>
   </svg>
   <h1>{{title}}</h1>
   <p>{{message}}</p>
+  <!-- desktop -->
+  <button type="button">Close tab</button>
+  <p id="hint" role="status" hidden>Press Ctrl+W (⌘W on Mac) to close this tab, then switch to Vis.</p>
+  <script>document.querySelector('button').addEventListener('click', () => {
+  window.close();
+  document.querySelector('#hint').hidden = false;
+});</script>
+  <!-- /desktop -->
 </main>
 </body>
 </html>

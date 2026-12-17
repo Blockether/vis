@@ -5,6 +5,7 @@ import { join } from 'node:path';
 export function embedOAuthPage(source) {
   const template = readFileSync(new URL('../../../resources/oauth-loopback.html', import.meta.url), 'utf8');
   const page = (state, title, message) => JSON.stringify(template
+    .replace(/<!-- desktop -->[\s\S]*?<!-- \/desktop -->/, '<a href="com.blockether.viscompanion://return/vis">Return to Vis</a>')
     .replaceAll('{{state}}', state)
     .replaceAll('{{title}}', title)
     .replaceAll('{{message}}', message));

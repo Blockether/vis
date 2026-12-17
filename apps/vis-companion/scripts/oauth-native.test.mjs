@@ -2,7 +2,26 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, cpSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { prepareAndroidOAuth } from './oauth-native.mjs';
+import { embedOAuthPage, prepareAndroidOAuth } from './oauth-native.mjs';
+import { createHash } from 'node:crypto';
+
+it('returns to the app without replaying the authorization callback', () => {
+  const page = JSON.parse(embedOAuthPage('"Sign-in received. Return to Vis."'));
+  expect(page).toContain('href="com.blockether.viscompanion://return/vis"');
+  expect(page).not.toContain('<script>');
+});
+
+it('allows the exact close-tab script in both desktop receivers', () => {
+  const read = (file) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+  const script = read('resources/oauth-loopback.html').split('<script>')[1].split('</script>')[0];
+  const digest = createHash('sha256').update(script).digest('base64');
+  for (const file of [
+    'apps/vis-tui/crates/vis-tui/src/settings/oauth.rs',
+    'crates/gateway/vis-llm/src/native/oauth_loopback.rs',
+  ]) {
+    expect(read(file)).toContain(`script-src 'sha256-${digest}'`);
+  }
+});
 
 it('stamps and registers the tested Android receiver idempotently, without release secrets', () => {
   const root = mkdtempSync(join(tmpdir(), 'vis-oauth-'));
