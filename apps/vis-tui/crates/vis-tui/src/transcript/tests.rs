@@ -1096,7 +1096,10 @@ fn steps_between_two_notes_share_one_digest() {
         .filter(|line| line.trim_start().starts_with('▸'))
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
-    assert_eq!(digests, ["▸ 3 observations 35ms", "▸ RAW EXECUTION 10ms"]);
+    assert_eq!(
+        digests,
+        ["▸ reasoning · 3 observations 35ms", "▸ RAW EXECUTION 10ms"]
+    );
 
     let mut folds = Disclosure::default();
     folds.set("runs:1:digest".to_owned(), true);
@@ -1426,39 +1429,50 @@ fn java_digest_reference_frames() {
 }
 
 #[test]
-fn thinking_alone_folds_under_its_digest_row_and_keeps_heading_breaks() {
+fn thinking_fold_is_independent_and_preserves_heading_breaks() {
     let mut bubble = Bubble::assistant("thought", "");
     bubble.iterations = vec![
         json!({"thinking":"**Plan**\nInspect source.\nVerify the tests.\nCheck the queue.\nCompare both themes.\nFinish the work."}),
     ];
     let mut folds = Disclosure::default();
     // User report: thinking painted loose, then jumped into the digest once code came.
-    // Thinking always lives in a digest; with nothing to count, the row says THINKING.
+    // Thinking always lives in a digest; closed, the row says `reasoning` and hides it.
     let closed = bubble::layout(&bubble, 80, &folds, false, false);
-    assert!(closed.iter().any(|r| r.text().trim() == "▸ THINKING"));
-    assert!(!closed.iter().any(|r| r.text().contains("Plan")));
+    assert!(closed.iter().any(|r| r.text().contains("▸ reasoning")));
+    assert!(!closed.iter().any(|r| r.text().contains("THINKING")));
     folds.set("thought:1:digest", true);
     let rows = bubble::layout(&bubble, 80, &folds, false, false);
-    // User report: THINKING showed twice, in the row and in the band label under it.
-    let named: Vec<_> = rows
+    // One band under the row, as inside a digest with code.
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.text().contains("THINKING"))
+            .count(),
+        1
+    );
+    let header = rows
         .iter()
-        .filter(|r| r.text().contains("THINKING"))
-        .collect();
-    assert_eq!(named.len(), 1);
+        .find(|r| r.text().contains("THINKING ▸"))
+        .unwrap();
     assert!(
-        named[0]
+        header
             .runs
             .iter()
-            .any(|(_, r)| r.text.contains("THINKING") && r.style.bold && r.style.italic)
+            .any(|(_, r)| r.text == "THINKING" && r.style.bold && r.style.italic)
     );
-    // The row folds the band, so the band hides nothing and has no toggle of its own.
-    assert!(!rows.iter().any(|r| {
-        r.hits
+    assert!(
+        header
+            .hits
             .iter()
             .any(|(_, _, t)| matches!(t, Target::Toggle(id) if id == "thought:1:thinking"))
-    }));
+    );
     assert!(rows.iter().any(|r| r.text().trim() == "Plan"));
-    assert!(rows.iter().any(|r| r.text().contains("Finish the work")));
+    assert!(!rows.iter().any(|r| r.text().contains("Finish the work")));
+    folds.set("thought:1:thinking", true);
+    assert!(
+        bubble::layout(&bubble, 80, &folds, false, false)
+            .iter()
+            .any(|r| r.text().contains("Finish the work"))
+    );
 }
 
 // A bash receipt used to disable joining for the entire execution run.

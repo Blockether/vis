@@ -688,6 +688,7 @@ mod native {
                         scope,
                         authority: authority.clone(),
                         environment: Box::new(super::super::UserEnv),
+                        #[cfg(any(target_os = "macos", target_os = "linux"))]
                         descriptors: None,
                     }),
                     root.clone(),

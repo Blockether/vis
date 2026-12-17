@@ -2143,7 +2143,7 @@ fn timeout(args: &Value, key: &str, default: u64) -> Result<u64, ApiError> {
         .map(|v| {
             v.as_f64()
                 .filter(|n| (1.0..=1800.0).contains(n))
-                .map(|n| n.ceil() as u64)
+                .and_then(|n| (1u32..=1800).find(|&s| f64::from(s) >= n).map(u64::from))
                 .ok_or_else(|| invalid(format!("{key} must be a number of seconds from 1 to 1800")))
         })
         .transpose()
@@ -2466,7 +2466,8 @@ pub async fn cancelled_turn(gw: &Gateway, sid: &str, id: &str) -> Result<Option<
     let Some(row) = store.agent_get(child).await? else {
         return Ok(None);
     };
-    if row["status"] != "cancelled" || row["leader_id"] != sid {
+    let text = |key: &str| row.get(key).and_then(Value::as_str);
+    if text("status") != Some("cancelled") || text("leader_id") != Some(sid) {
         return Ok(None);
     }
     let turns = leader_turns(&row);

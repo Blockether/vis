@@ -1454,7 +1454,7 @@ fn send_now_wakes_a_task_wait_without_stopping_the_child() {
                 )
                 .await
                 .unwrap();
-                let id = batch[0]["task_id"].as_str().unwrap();
+                let id = batch[0]["id"].as_str().unwrap();
                 let result = task_wait::wait(
                     &gw,
                     sid,

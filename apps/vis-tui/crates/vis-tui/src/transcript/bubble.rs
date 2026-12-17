@@ -684,7 +684,7 @@ pub(super) fn runs(steps: &[Value]) -> Vec<Vec<(usize, &Value)>> {
     runs
 }
 
-/// Whether a run shows a digest row: a gateway run of steps with code, errors or thinking.
+/// Whether a run shows a digest row: a gateway run of steps with code, errors or reasoning.
 fn digested(run: &[(usize, &Value)]) -> bool {
     run.iter()
         .all(|(_, s)| s["run"]["kind"].as_str() == Some("steps"))
@@ -921,8 +921,8 @@ fn iteration(
         .filter_map(|(_, s)| nonblank(text(s, "thinking")))
         .collect::<Vec<_>>()
         .join("\n\n");
-    // Thinking without code gets the digest row too, named THINKING: a band never paints
-    // loose and then jumps into a row when code arrives.
+    // Thinking without code gets the digest row too: a closed digest holds all reasoning,
+    // so a band never paints loose and then jumps into a row when code arrives.
     // Mirrors the Companion (`TraceSegment`).
     if forms.is_empty() && errors.is_empty() && thinking.is_empty() {
         for &(index, step) in run {
@@ -962,11 +962,11 @@ fn iteration(
     }
     let mut parts = activity::cost(&receipts);
     parts.extend(activity::summary(states));
-    // Counts name the run. With nothing to count, the row names the code, or else the thinking;
-    // the band under a THINKING row then repeats no label.
-    let bare = parts.is_empty() && forms.is_empty();
-    if parts.is_empty() {
-        parts.push(if bare { "THINKING" } else { "RAW EXECUTION" }.into());
+    if parts.is_empty() && !forms.is_empty() {
+        parts.push("RAW EXECUTION".into());
+    }
+    if !thinking.is_empty() {
+        parts.insert(0, "reasoning".into());
     }
     let caption = parts.join(" · ");
     let stamp = forms
@@ -993,8 +993,6 @@ fn iteration(
             "status-bad"
         } else if states[0] > 0 {
             "warning-fg"
-        } else if bare {
-            "dialog-hint"
         } else {
             "text-fg"
         },
@@ -1008,11 +1006,7 @@ fn iteration(
         );
         summary = format!("{} · {live_label}", ellipsize(&summary, room));
     }
-    let label = Style {
-        italic: bare,
-        ..bold(style)
-    };
-    activity::suffix(&mut digest, 0, &summary, &tail, cols, label);
+    activity::suffix(&mut digest, 0, &summary, &tail, cols, bold(style));
     digest.hit(0, cols, Target::Toggle(id.clone()));
     if let Some(value) = latest {
         digest.hit(
@@ -1037,7 +1031,6 @@ fn iteration(
             cols,
             folds,
             &format!("{}:{}:thinking", bubble.id, head + 1),
-            bare,
         ));
     }
     if !forms.is_empty() && thinking.is_empty() {
