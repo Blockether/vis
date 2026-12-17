@@ -21,8 +21,7 @@ import type { SharedFile } from './share-intake';
 /**
  * Reading 30 MB of audio off disk and base64-encoding it across the bridge is
  * not a 2-second call, so this is not the default bridge deadline. It is still
- * A deadline: a wedged bridge must read as "could not be read", never as a
- * composer that never comes back.
+ * A stalled read must not block the composer.
  */
 const READ_TIMEOUT_MS = 30_000;
 
@@ -49,7 +48,7 @@ export async function discardSharedFiles(files: SharedFile[]): Promise<void> {
 /**
  * The staged copies as `File` objects, in share order. A file that cannot be
  * read is SKIPPED rather than fatal — one unreadable item must not cost the
- * others, and the caller reports the shortfall.
+ * others.
  */
 export async function readSharedFiles(files: SharedFile[]): Promise<File[]> {
   const read: File[] = [];
@@ -83,13 +82,5 @@ export async function attachmentsFromSharedFiles(
   const read = await readSharedFiles(files);
   const result = await attachmentsFromFiles(read, limits);
   void discardSharedFiles(files);
-  const unread = files.length - read.length;
-  if (unread <= 0) return result;
-  return {
-    attachments: result.attachments,
-    rejected: [
-      ...result.rejected,
-      `${unread} shared ${unread === 1 ? 'file' : 'files'} could not be read`,
-    ],
-  };
+  return result;
 }

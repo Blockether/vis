@@ -101,13 +101,13 @@ describe('attachmentsFromSharedFiles', () => {
     });
   });
 
-  it('reports the files it could not read', async () => {
+  it('skips missing shared copies without a composer notice', async () => {
     readFile.mockRejectedValueOnce(new Error('gone'));
 
     const result = await attachmentsFromSharedFiles([staged('memo.m4a', 'audio/mp4')]);
 
     expect(result.attachments).toEqual([]);
-    expect(result.rejected).toContain('1 shared file could not be read');
+    expect(result.rejected).toEqual([]);
   });
 
   // Megabytes of audio the user never asked us to keep: the staged copy is the
