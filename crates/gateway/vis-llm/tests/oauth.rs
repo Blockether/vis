@@ -1107,13 +1107,18 @@ async fn rejected_refresh_during_limits_requests_reconnect() {
         .await;
 }
 
-
 /// Start and finish an Anthropic sign-in through `base`; answers `auth/complete`.
 async fn anthropic_sign_in(g: &Gateway, base: &str) -> (Value, Value) {
     let flow = send(g, "POST", format!("{base}/auth/start"), Value::Null, 200).await;
     let url = flow["url"].as_str().unwrap();
-    let state = url.split('&').find_map(|pair| pair.strip_prefix("state=")).unwrap();
-    let redirect = format!("{}?code=code&state={state}", flow["redirect_uri"].as_str().unwrap());
+    let state = url
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("state="))
+        .unwrap();
+    let redirect = format!(
+        "{}?code=code&state={state}",
+        flow["redirect_uri"].as_str().unwrap()
+    );
     let body = json!({"flow_id":flow["flow_id"],"redirect_url":redirect});
     let done = send(g, "POST", format!("{base}/auth/complete"), body, 200).await;
     assert_schema("gateway", "provider_auth", &done);
@@ -1175,6 +1180,84 @@ async fn a_shared_organization_id_asks_the_person_before_it_saves() {
         assert_eq!(send(&g, "POST", format!("{account}/auth/complete"), same, 200).await["status"], "ok");
         assert_eq!(token(&primary)["access_token"], "sk-ant-oat-three");
         assert_eq!(token(&second)["access_token"], "sk-ant-oat-two");
+        assert!(!file(&third).exists());
+        server.await.unwrap();
+    })).await.unwrap();
+}
+
+/// Start a Codex device sign-in through `base` and wait for the worker's verdict.
+async fn codex_device_sign_in(g: &Gateway, base: &str) -> (Value, Value) {
+    let flow = send(g, "POST", format!("{base}/auth/start"), Value::Null, 200).await;
+    assert_eq!(flow["kind"], "device");
+    let id = json!({"flow_id":flow["flow_id"]});
+    loop {
+        let polled = send(g, "POST", format!("{base}/auth/poll"), id.clone(), 200).await;
+        if polled["status"] != "pending" {
+            assert_schema("gateway", "provider_auth", &polled);
+            return (flow, polled);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_shared_codex_workspace_asks_the_person_before_a_device_sign_in_saves() {
+    LocalSet::new().run_until(timeout(Duration::from_secs(20), async {
+        let home = tempfile::tempdir().unwrap();
+        let round = |refresh: &str| [
+            (CODEX_START, 200, json!({"user_code":"FIXTURE","device_auth_id":"internal-device","interval":1})),
+            (CODEX_POLL, 200, json!({"authorization_code":"internal-code","code_verifier":"internal-verifier"})),
+            // Every token names the same workspace: `chatgpt_account_id` "sample".
+            (CODEX_TOKEN, 200, json!({"access_token":JWT,"refresh_token":refresh,"expires_in":3600})),
+        ];
+        let (script, server) = scripted([round("r-one"), round("r-two"), round("r-three")].concat()).await;
+        struct Saves;
+        impl HostHooks for Saves {
+            fn change(&self, _: vis_llm::native::ConfigChange) -> ApiFuture<'_, ()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let mut options = NativeOptions::new(home.path().into());
+        options.hooks = Rc::new(Saves);
+        options.oauth_clients.insert(CODEX.into(), OAuthClient { id: "fixture-client".into(), secret: None });
+        let g = provider_gateway(options, script.clone());
+        let base = format!("/v1/providers/{CODEX}");
+        assert_eq!(codex_device_sign_in(&g, &base).await.1["status"], "ok");
+        let primary = vis_llm::native::accounts::legacy_id(CODEX);
+        let file = |id: &str| vis_llm::native::accounts::file(home.path(), CODEX, id);
+        let refresh = |id: &str| -> Value { serde_json::from_slice::<Value>(&std::fs::read(file(id)).unwrap()).unwrap()["refresh_token"].clone() };
+        assert_eq!(refresh(&primary), "r-one");
+
+        let added = send(&g, "POST", format!("{base}/accounts"), json!({"label":"second"}), 200).await;
+        let second = added["account"].as_str().unwrap().to_owned();
+        let account = format!("{base}/accounts/{second}");
+        let (flow, asked) = codex_device_sign_in(&g, &account).await;
+        assert_eq!(asked["status"], "confirm-account");
+        assert_eq!(asked["account"], primary.as_str());
+        assert!(asked["label"].is_string());
+        // Asked, nothing saved: polling again asks again.
+        let id = json!({"flow_id":flow["flow_id"]});
+        assert_eq!(send(&g, "POST", format!("{account}/auth/poll"), id.clone(), 200).await, asked);
+        assert!(!file(&second).exists());
+        assert_eq!(refresh(&primary), "r-one");
+        send(&g, "POST", format!("{account}/auth/complete"), id.clone(), 400).await;
+        let new = json!({"flow_id":flow["flow_id"],"confirm":"new"});
+        assert_eq!(send(&g, "POST", format!("{account}/auth/complete"), new, 200).await["status"], "ok");
+        assert_eq!(send(&g, "POST", format!("{account}/auth/poll"), id, 200).await["status"], "ok");
+        assert_eq!(refresh(&second), "r-two");
+        assert_eq!(refresh(&primary), "r-one");
+
+        let added = send(&g, "POST", format!("{base}/accounts"), json!({"label":"third"}), 200).await;
+        let third = added["account"].as_str().unwrap().to_owned();
+        let account = format!("{base}/accounts/{third}");
+        let (flow, asked) = codex_device_sign_in(&g, &account).await;
+        assert_eq!(asked["status"], "confirm-account");
+        assert_eq!(asked["account"], primary.as_str());
+        assert!(!file(&third).exists());
+        let same = json!({"flow_id":flow["flow_id"],"confirm":"same"});
+        assert_eq!(send(&g, "POST", format!("{account}/auth/complete"), same, 200).await["status"], "ok");
+        assert_eq!(refresh(&primary), "r-three");
+        assert_eq!(refresh(&second), "r-two");
         assert!(!file(&third).exists());
         server.await.unwrap();
     })).await.unwrap();
