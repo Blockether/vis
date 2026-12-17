@@ -717,7 +717,7 @@ fn sync_projects_retained_turns_and_never_rereads_before_a_page_finishes() {
     assert_eq!(assistant.time.as_deref(), Some("01/01/1970, 00:00:00"));
     assert_eq!(
         assistant.meta,
-        "lab-example  ·  11.5k→35 (cached 4.1k)  ·  12.5 tok/s  ·  ~$0.0070  ·  1.3s"
+        "test/lab-example  ·  11.5k→35 (cached 4.1k)  ·  12.5 tok/s  ·  ~$0.0070  ·  1.3s"
     );
     assert_eq!(
         update(&mut state, TranscriptMsg::ScrollUp(100)),
