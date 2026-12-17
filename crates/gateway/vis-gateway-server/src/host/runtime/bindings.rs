@@ -69,8 +69,8 @@ pub(in crate::host) fn session_services(subagents: bool) -> Vec<ToolBinding> {
                     binding(
                         "session.task_wait",
                         &["handles", "mode"],
-                        &["timeout_ms"],
-                        "Wait for Council handles: mode `one` for one or `first` for several. `done` and `pending` are zero-based indices; `outcomes` follows `done`. A timeout or user steering can return empty `done`. Leave the block to read new input; pending tasks keep running.",
+                        &["timeout"],
+                        "Wait for Council handles: mode `one` for one, `first` for the first of several or `all` for all of them. `timeout` is in seconds. `done` and `pending` are zero-based indices; `outcomes` follows `done`. An open child question returns at once. A timeout or user steering can return empty `done`. Leave the block to read new input; pending tasks keep running.",
                     ),
                     binding(
                         "session.task_operation",

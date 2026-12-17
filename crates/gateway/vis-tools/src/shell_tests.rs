@@ -232,7 +232,13 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
             Some(HostResult::Error { .. })
         ));
         let before = processes.snapshots.get();
-        let v = call(&mut tools, &owner, "wait", json!([start, 10]), Value::Null);
+        let v = call(
+            &mut tools,
+            &owner,
+            "wait",
+            json!([start, 0.01]),
+            Value::Null,
+        );
         assert_eq!(v, json!({"state":"running"}));
         // A wait polls the state and reads the logs once, not on every poll.
         assert_eq!(processes.snapshots.get() - before, 1);
@@ -246,13 +252,7 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
         );
         assert_eq!(again["snapshot"]["already_running"], true);
         assert_eq!(again["id"], start["id"]);
-        let v = call(
-            &mut tools,
-            &owner,
-            "wait",
-            json!([start, 2000]),
-            Value::Null,
-        );
+        let v = call(&mut tools, &owner, "wait", json!([start, 2]), Value::Null);
         assert_schema("shell-result", "shell_result", &v["snapshot"]);
         assert_eq!(v["state"], expect);
         assert_eq!(v["snapshot"]["timed_out"], expect == "cancelled");

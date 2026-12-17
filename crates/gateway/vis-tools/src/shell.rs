@@ -1188,16 +1188,12 @@ fn wait_millis(value: &Value, shim: bool) -> Result<u64, Error> {
             "wait needs a timeout for a shell handle: wait(sh, timeout=seconds)",
         ));
     }
-    if shim {
-        return seconds(
-            value,
-            "wait: timeout must be a finite nonnegative number of seconds or None",
-        )
-        .map_err(|e| Error::file("ValueError", e.message));
-    }
-    value
-        .as_u64()
-        .ok_or_else(|| Error::file("ValueError", "Give a time limit in milliseconds or nil."))
+    let message = if shim {
+        "wait: timeout must be a finite nonnegative number of seconds or None"
+    } else {
+        "Give a time limit in seconds or nil."
+    };
+    seconds(value, message).map_err(|e| Error::file("ValueError", e.message))
 }
 
 fn wait_first(tools: &crate::Tools<'_>, caller: &Caller, request: &Replay) -> Result<Value, Error> {
@@ -1820,10 +1816,9 @@ pub(crate) fn invoke(
                 return logs(tools, caller, &task, opts);
             }
             if matches!(name, "wait" | "result") {
-                if let Some(n) = request.arg(1).as_u64() {
-                    opts.insert("timeout_ms".into(), json!(n));
-                } else if !request.arg(1).is_null() {
-                    return Err(Error::tool("Give a time limit in milliseconds or nil."));
+                if !request.arg(1).is_null() {
+                    let millis = seconds(request.arg(1), "Give a time limit in seconds or nil.")?;
+                    opts.insert("timeout_ms".into(), json!(millis));
                 }
             }
             handle_operation(tools, caller, &task, name, &opts)?

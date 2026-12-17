@@ -536,6 +536,14 @@ fn mode_fault(args: &Value) -> Option<ApiError> {
     })
 }
 
+/// A time limit under an old unit name; the wait takes `timeout` in seconds.
+fn unit_fault(args: &Value) -> Option<ApiError> {
+    let field = ["timeout_ms", "timeout_s"]
+        .into_iter()
+        .find(|key| args.get(*key).is_some())?;
+    Some(refuse(field, "unknown argument", "Use timeout=<seconds>."))
+}
+
 fn failed() -> ApiError {
     ApiError::new(500, "tool-failed", "The session service did not complete.")
 }
@@ -545,6 +553,11 @@ fn wait_seconds(timeout: &Value) -> Result<Duration, ApiError> {
     if timeout.is_null() {
         return Ok(Duration::ZERO);
     }
+    seconds(timeout, "Leave timeout out to observe the shells once.")
+}
+
+/// `timeout` in seconds from 0 to the wait bound.
+fn seconds(timeout: &Value, fix: &str) -> Result<Duration, ApiError> {
     let seconds = timeout
         .as_f64()
         .filter(|n| (0.0..=WAIT_MAX.as_secs_f64()).contains(n))
@@ -552,7 +565,7 @@ fn wait_seconds(timeout: &Value) -> Result<Duration, ApiError> {
             refuse(
                 "timeout",
                 "expected a number of seconds from 0 to 1800",
-                "Leave timeout out to observe the shells once.",
+                fix,
             )
         })?;
     Ok(Duration::from_secs_f64(seconds))
@@ -566,7 +579,7 @@ async fn wait_tasks(
     args: Object,
 ) -> Answer {
     let args = Value::Object(args);
-    if let Some(fault) = mode_fault(&args) {
+    if let Some(fault) = mode_fault(&args).or_else(|| unit_fault(&args)) {
         return Err(fault);
     }
     require_shape("task_wait_request", &args)?;
@@ -574,40 +587,78 @@ async fn wait_tasks(
         .get("handles")
         .and_then(Value::as_array)
         .ok_or_else(invalid)?;
-    let timeout = match args.get("timeout_ms") {
+    let timeout = match args.get("timeout") {
         None | Some(Value::Null) => WAIT_MAX,
-        Some(value) => value
-            .as_u64()
-            .map(Duration::from_millis)
-            .filter(|time| *time <= WAIT_MAX)
-            .ok_or_else(invalid)?,
+        Some(value) => seconds(value, "Leave timeout out to wait up to 1800 seconds.")?,
     };
+    let all = args.get("mode").and_then(Value::as_str) == Some("all");
     let end = Instant::now().checked_add(timeout).ok_or_else(invalid)?;
     let rows = owned
         .iter()
         .map(|handle| handles.resolve(handle))
         .collect::<Vec<_>>();
-    let ids = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            row.as_ref()
-                .and_then(|row| row.get("id").and_then(task))
-                .ok_or_else(|| task_not_owned(index))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let result = crate::turns::task_wait::wait(
-        request.gw,
-        sid,
-        activation,
-        &ids,
-        end,
-        &|waiting| request.reply.waiting(waiting),
-        request.cancel.wait(),
+    let mut ids = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        match row.as_ref().and_then(|row| row.get("id").and_then(task)) {
+            Some(id) => ids.push(id),
+            None => return Err(lost_handle(request.gw, sid, &owned[index], index).await),
+        }
+    }
+    let request = &request;
+    let ids = &ids;
+    let wait = |pick: Vec<usize>| async move {
+        let ids: Vec<&str> = pick.iter().map(|i| ids[*i]).collect();
+        crate::turns::task_wait::wait(
+            request.gw,
+            sid,
+            activation,
+            &ids,
+            end,
+            &|waiting| request.reply.waiting(waiting),
+            request.cancel.wait(),
+        )
+        .await?
+        .ok_or_else(stale)
+    };
+    if !all {
+        return response_shape("task_wait_reply", wait((0..ids.len()).collect()).await?);
+    }
+    response_shape("task_wait_reply", wait_all(ids.len(), wait).await?)
+}
+
+/// Wait until every task ends. An open child question, a timeout or new
+/// input returns at once with what has ended so far, in handle order.
+async fn wait_all<F, Fut>(count: usize, wait: F) -> Result<Value, ApiError>
+where
+    F: Fn(Vec<usize>) -> Fut,
+    Fut: Future<Output = Result<Value, ApiError>>,
+{
+    let mut outcomes: Vec<Option<Value>> = vec![None; count];
+    loop {
+        let pending: Vec<usize> = (0..count).filter(|i| outcomes[*i].is_none()).collect();
+        if pending.is_empty() {
+            break;
+        }
+        let reply = wait(pending.clone()).await?;
+        let done = reply["done"].as_array().cloned().unwrap_or_default();
+        let ended = reply["outcomes"].as_array().cloned().unwrap_or_default();
+        let mut asking = false;
+        for (at, outcome) in done.iter().zip(ended) {
+            let Some(index) = at.as_u64().and_then(|at| pending.get(at as usize)) else {
+                return Err(failed());
+            };
+            asking |= outcome["state"] == "detached";
+            outcomes[*index] = Some(outcome);
+        }
+        if done.is_empty() || asking {
+            break;
+        }
+    }
+    let (done, pending): (Vec<usize>, Vec<usize>) =
+        (0..count).partition(|i| outcomes[*i].is_some());
+    Ok(
+        json!({"done": done, "pending": pending, "outcomes": outcomes.into_iter().flatten().collect::<Vec<_>>()}),
     )
-    .await?
-    .ok_or_else(stale)?;
-    response_shape("task_wait_reply", result)
 }
 
 async fn task_operation(
@@ -622,9 +673,13 @@ async fn task_operation(
         return Err(fault);
     }
     require_shape("task_operation_request", &body)?;
-    let saved = handles
-        .resolve(body.get("handle").ok_or_else(invalid)?)
-        .ok_or_else(task_not_found)?;
+    let handle = body.get("handle").ok_or_else(invalid)?;
+    let Some(saved) = handles.resolve(handle) else {
+        return Err(match ended_turn(request.gw, sid, handle).await {
+            Some(turn) => task_ended_with(&turn),
+            None => task_not_found(),
+        });
+    };
     let id = saved.get("id").and_then(task).ok_or_else(task_not_found)?;
     let gw = request.gw;
     let result = if body.get("operation").and_then(Value::as_str) == Some("cancel") {
@@ -637,6 +692,27 @@ async fn task_operation(
 
 fn task_not_found() -> ApiError {
     ApiError::new(404, "task-not-found", "This session does not own the Task.")
+}
+
+/// The cancelled leader turn that took this handle with it, if any.
+async fn ended_turn(gw: &Gateway, sid: &str, handle: &Value) -> Option<String> {
+    let id = handle.get("id").and_then(task)?;
+    agents::cancelled_turn(gw, sid, id).await.ok().flatten()
+}
+
+async fn lost_handle(gw: &Gateway, sid: &str, handle: &Value, index: usize) -> ApiError {
+    match ended_turn(gw, sid, handle).await {
+        Some(turn) => task_ended_with(&turn),
+        None => task_not_owned(index),
+    }
+}
+
+fn task_ended_with(turn: &str) -> ApiError {
+    ApiError::new(
+        404,
+        "task-not-found",
+        format!("This task ended with the cancelled turn {turn}."),
+    )
 }
 
 fn task_not_owned(index: usize) -> ApiError {
@@ -743,6 +819,62 @@ mod tests {
         );
     }
 
+    /// A wait that answers each call with the next scripted reply.
+    fn scripted(
+        replies: Vec<Value>,
+    ) -> (
+        Rc<RefCell<Vec<Vec<usize>>>>,
+        impl Fn(Vec<usize>) -> std::future::Ready<Result<Value, ApiError>>,
+    ) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let replies = RefCell::new(replies.into_iter());
+        let log = seen.clone();
+        let wait = move |pick: Vec<usize>| {
+            log.borrow_mut().push(pick);
+            std::future::ready(Ok(replies.borrow_mut().next().unwrap()))
+        };
+        (seen, wait)
+    }
+
+    fn block_on<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn mode_all_waits_for_every_task_and_keeps_handle_order() {
+        let (seen, wait) = scripted(vec![
+            json!({"done":[1],"pending":[0,2],"outcomes":[{"state":"done","value":"b"}]}),
+            json!({"done":[0,1],"pending":[],"outcomes":[{"state":"done","value":"a"},{"state":"cancelled"}]}),
+        ]);
+        let reply = block_on(wait_all(3, wait)).unwrap();
+        assert_eq!(*seen.borrow(), vec![vec![0, 1, 2], vec![0, 2]]);
+        assert_eq!(reply["done"], json!([0, 1, 2]));
+        assert_eq!(reply["pending"], json!([]));
+        assert_eq!(
+            reply["outcomes"],
+            json!([{"state":"done","value":"a"},{"state":"done","value":"b"},{"state":"cancelled"}])
+        );
+        assert!(shape("task_wait_reply", &reply).unwrap());
+    }
+
+    #[test]
+    fn mode_all_returns_at_once_on_a_question_or_a_timeout() {
+        let (seen, wait) = scripted(vec![
+            json!({"done":[0],"pending":[1],"outcomes":[{"state":"detached"}]}),
+        ]);
+        let reply = block_on(wait_all(2, wait)).unwrap();
+        assert_eq!(seen.borrow().len(), 1);
+        assert_eq!(reply["done"], json!([0]));
+        assert_eq!(reply["pending"], json!([1]));
+        let (_, wait) = scripted(vec![json!({"done":[],"pending":[0,1],"outcomes":[]})]);
+        let reply = block_on(wait_all(2, wait)).unwrap();
+        assert_eq!(reply["pending"], json!([0, 1]));
+        assert_eq!(reply["outcomes"], json!([]));
+    }
+
     #[test]
     fn a_handle_this_session_does_not_own_names_its_index() {
         let text = message(task_not_owned(2));
@@ -764,13 +896,21 @@ mod tests {
     #[test]
     fn a_refused_task_wait_names_the_field_and_its_bound() {
         let one = json!({"id": "a18", "token": "t"});
-        let ok = json!({"handles": [one], "mode": "one", "timeout_ms": 1_800_000});
+        let ok = json!({"handles": [one], "mode": "one", "timeout": 1_800});
         assert!(require_shape("task_wait_request", &ok).is_ok());
-        let long = refusal(json!({"handles": [one], "mode": "one", "timeout_ms": 3_600_000}));
-        assert!(
-            long.contains("/timeout_ms") && long.contains("1800000"),
-            "{long}"
-        );
+        let all = json!({"handles": [one, handle("a19")], "mode": "all", "timeout": 2.5});
+        assert!(require_shape("task_wait_request", &all).is_ok());
+        let long = refusal(json!({"handles": [one], "mode": "one", "timeout": 3_600}));
+        assert!(long.contains("/timeout") && long.contains("1800"), "{long}");
+        for old in ["timeout_ms", "timeout_s"] {
+            let text =
+                message(unit_fault(&json!({"handles": [one], "mode": "one", old: 1})).unwrap());
+            assert!(
+                text.contains(old) && text.contains("timeout=<seconds>"),
+                "{text}"
+            );
+        }
+        assert!(unit_fault(&json!({"handles": [one], "mode": "one", "timeout": 1})).is_none());
         let bare = refusal(json!({"handles": ["a18"], "mode": "one"}));
         assert!(bare.contains("/handles/0"), "{bare}");
         // The contract holds the count of a one-handle wait, under the gate of its mode.

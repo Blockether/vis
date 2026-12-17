@@ -432,6 +432,26 @@ class ToolSummaryTest(unittest.TestCase):
             repr(session_bindings.result("session.task_wait", value)).splitlines(),
         )
 
+    def test_task_wait_takes_seconds_and_waits_for_all(self):
+        def param(name, required=True):
+            kind = "positional_or_keyword"
+            return {"name": name, "kind": kind, "required": required}
+
+        tool = {
+            "id": "session.task_wait",
+            "path": ["session", "task_wait"],
+            "params": [param("handles"), param("mode"), param("timeout", False)],
+        }
+        calls = []
+        wait = session_bindings.stub(tool, 1, lambda *call: calls.append(call), {})
+        kids = [{"id": "a1", "token": "x"}, {"id": "a2", "token": "y"}]
+        wait(kids, timeout=30, mode="all")
+        args = {"handles": kids, "mode": "all", "timeout": 30}
+        self.assertEqual([(1, "session.task_wait", args)], calls)
+        for old in ("timeout_ms", "timeout_s"):
+            with self.assertRaisesRegex(TypeError, f"'{old}'; use timeout=<seconds>"):
+                wait(kids, mode="all", **{old: 1})
+
     def test_an_attachment_names_its_id_name_and_size(self):
         value = [dict(ATTACHMENT), dict(ATTACHMENT, id="a2", filename="b.bin", size=2048)]
         self.assertEqual(
