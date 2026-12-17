@@ -60,7 +60,11 @@ pub(super) struct Answer {
 impl FileGrant {
     pub(super) fn open_content(&self, path: &str, exact: bool) -> Result<(File, Stat), ApiError> {
         let resolved = self.path(path, Access::Read, false)?;
-        if exact && resolved.as_os_str() != OsStr::new(path) {
+        // A ticket names a plain absolute path; a symlinked folder in it may resolve.
+        if exact
+            && (!Path::new(path).is_absolute()
+                || lexical(Path::new(path)).as_os_str() != OsStr::new(path))
+        {
             return Err(ApiError::new(
                 401,
                 "invalid-ticket",

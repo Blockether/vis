@@ -208,15 +208,15 @@ impl FileGrant {
             |_| self.scope.root.join(path),
             |tail| self.scope.home.join(tail),
         );
-        let normalized = lexical(&absolute);
+        let normalized = real_folders(&lexical(&absolute));
         if sdk
             && (!normalized.starts_with(&self.scope.root)
                 || mode == Access::Write && normalized == self.scope.root)
         {
             return Err(denied());
         }
-        // Every subsequent directory and final open rejects symlinks. Do not
-        // replace a caller's name with a different canonical target here.
+        // Every subsequent directory and final open rejects symlinks, so the
+        // policy judges the real folder the open will walk.
         self.authorize(&normalized, mode, None)?;
         Ok(normalized)
     }
@@ -877,6 +877,21 @@ fn kind(s: &Stat) -> FileType {
 fn io_error(error: io::Error) -> ApiError {
     Errno::from_io_error(&error).map_or_else(failed, sys)
 }
+/// Resolve symlinked folders, such as macOS `/tmp`, but keep a final file name:
+/// a symlinked file stays refused.
+fn real_folders(path: &Path) -> PathBuf {
+    if let Ok(real) = canonical(path)
+        && real.is_dir()
+    {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => {
+            canonical(dir).map_or_else(|_| path.to_owned(), |dir| dir.join(name))
+        }
+        _ => path.to_owned(),
+    }
+}
 fn lexical(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for component in path.components() {
@@ -970,6 +985,54 @@ mod preview_tests {
         assert!(resolve("~").is_err());
         assert!(resolve("~/repo/../other").is_err());
         assert!(grant.path("~/repo", Access::Write, true).is_err());
+    }
+
+    /// Allow only paths under one real folder, as a session rule for `/private/tmp` does.
+    struct Only(PathBuf);
+    impl Authority for Only {
+        fn policy(&self) -> Policy {
+            Policy::default()
+        }
+        fn held(&self, _: &Path, _: Option<Identity>) -> bool {
+            false
+        }
+        fn gate(&self, _: Access, path: &Path) -> Result<(), String> {
+            if path.starts_with(&self.0) {
+                Ok(())
+            } else {
+                Err("outside".into())
+            }
+        }
+    }
+
+    // Regression: on macOS the file panel refused /tmp/x although the session
+    // may read /private/tmp, because /tmp is a symlink.
+    #[test]
+    fn a_symlinked_folder_reads_under_its_real_rule() {
+        let temp = std::env::temp_dir().join(format!("vis-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("real")).unwrap();
+        let temp = temp.canonicalize().unwrap();
+        let real = temp.join("real");
+        std::fs::write(real.join("file.py"), "print(1)\n").unwrap();
+        std::os::unix::fs::symlink(&real, temp.join("alias")).unwrap();
+        std::os::unix::fs::symlink(real.join("file.py"), real.join("link.py")).unwrap();
+        let grant = FileGrant {
+            scope: Scope {
+                session: "s".into(),
+                namespace: vis_guest::Namespace("s".into()),
+                root: temp.clone(),
+                scratch: None,
+                home: temp.clone(),
+            },
+            live: Arc::new(Only(real.clone())),
+        };
+        let at = |name: &str| temp.join(name).to_string_lossy().into_owned();
+        let preview = grant.preview(&at("alias/file.py"), 1).unwrap();
+        assert_eq!(preview["lines"][0], "print(1)");
+        assert!(grant.open_content(&at("alias/file.py"), true).is_ok());
+        assert!(grant.preview(&at("alias/link.py"), 1).is_err());
+        std::fs::remove_dir_all(&temp).unwrap();
     }
 
     fn numbered(count: u64) -> String {
