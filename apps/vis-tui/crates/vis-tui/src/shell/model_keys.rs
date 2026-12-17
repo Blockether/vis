@@ -94,14 +94,18 @@ fn project_route(route: &mut Value, fleet: &Value) {
     if let Some(limits) = provider.get("limits") {
         route["limits"] = limits.clone();
     }
+    if let Some(label) = crate::settings::provider::route_account_label(fleet, route) {
+        route["account_label"] = json!(label);
+    }
 }
 
 pub(crate) async fn select_model(
     client: &Client,
     sid: &str,
     choice: Option<(&str, &str)>,
+    account: Option<&str>,
 ) -> Result<Value, Error> {
-    let mut answer = client.change_session_model(sid, choice).await?;
+    let mut answer = client.change_session_model(sid, choice, account).await?;
     let mut route = if pair(&answer["model"]).is_some() {
         answer["model"].take()
     } else {
@@ -193,7 +197,7 @@ impl ModelKey {
                 .position(|&entry| Some(entry) == current)
                 .map_or(0, |i| (i + 1) % entries.len());
             let mut answer = client
-                .change_session_model(sid, Some(entries[next]))
+                .change_session_model(sid, Some(entries[next]), None)
                 .await?;
             let mut route = answer["model"].take();
             if pair(&route).is_none() {

@@ -680,6 +680,7 @@ pub fn draw(
             }),
             provider,
             model: model_name,
+            account: model_text("account_label"),
             reasoning: supports("reasoning", !previewing).then(|| {
                 setting_text("reasoning_effort")
                     .or_else(|| setting_text("reasoning_level"))

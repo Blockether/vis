@@ -63,6 +63,32 @@ export function providerAccounts(provider: RouterProvider): ProviderAccount[] {
   return [...rows.filter((a) => a.is_primary), ...rows.filter((a) => !a.is_primary)];
 }
 
+/**
+ * The accounts a person can pin: the signed-in accounts of a provider that has
+ * several. A provider with one account offers no account pin.
+ */
+export function pinnableAccounts(provider: RouterProvider): ProviderAccount[] {
+  const rows = providerAccounts(provider);
+  return rows.length > 1 ? rows.filter((a) => a.status?.is_authenticated !== false) : [];
+}
+
+/**
+ * The route a session runs on as text. For a provider with several accounts it
+ * names the account; a route without one runs on the primary.
+ */
+export function routeText(
+  route: { provider?: string; model?: string; account?: string | null } | null,
+  providers: RouterProvider[] | null,
+): string | null {
+  if (!route?.model) return null;
+  if (!route.provider) return route.model;
+  if (route.account) return pinText(route, providers);
+  const row = providers?.find((p) => p.id === route.provider);
+  const rows = row ? providerAccounts(row) : [];
+  const label = rows.length > 1 ? rows[0].label || null : null;
+  return formatPin({ provider: route.provider, label, model: route.model });
+}
+
 /** True when the gateway does not serve the account routes yet. */
 export function isNotAvailableYet(error: unknown): boolean {
   return error instanceof GatewayError && error.status === 501;

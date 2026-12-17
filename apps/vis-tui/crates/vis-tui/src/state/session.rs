@@ -1216,6 +1216,14 @@ impl SessionState {
                     .filter(|_| status == TurnStatus::Completed)
                     .map(str::to_owned);
                 self.prove_turn(&data, status, data["content"].is_array());
+                // A provider with several accounts may have moved the session to another.
+                if self
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.get("account_label").is_some())
+                {
+                    self.refresh_model(out);
+                }
                 self.terminal(Turn::from_wire(&data, status), now, out)
             }
             EventAction::PromptSuggested { turn_id, text } => {
@@ -1307,7 +1315,9 @@ impl SessionState {
             EventAction::Model(model) => {
                 let current = self.model.as_ref();
                 if current.is_none_or(|current| {
-                    current["provider"] != model["provider"] || current["model"] != model["model"]
+                    current["provider"] != model["provider"]
+                        || current["model"] != model["model"]
+                        || current["account"] != model["account"]
                 }) {
                     self.model_revision = self.model_revision.wrapping_add(1);
                     self.model = model["provider"]

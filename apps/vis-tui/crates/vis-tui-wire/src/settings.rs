@@ -361,11 +361,16 @@ impl Client {
         &self,
         session: &str,
         pair: Option<(&str, &str)>,
+        account: Option<&str>,
     ) -> Result<Value, Error> {
-        let body = pair.map_or_else(
+        // `account` only where the person chose one; without it the gateway router picks.
+        let mut body = pair.map_or_else(
             || json!({"provider":null,"model":null}),
             |(p, m)| json!({"provider":p,"model":m}),
         );
+        if let (Some(account), Some(_)) = (account, pair) {
+            body["account"] = json!(account);
+        }
         let req = self
             .request(
                 Method::PATCH,

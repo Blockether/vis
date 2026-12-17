@@ -3028,3 +3028,36 @@ fn stored_secrets_stay_out_of_notices() {
     assert!(session(&app).notice.is_none());
     assert!(app.notices.is_empty());
 }
+
+// A provider with several accounts can move an unpinned session to another account
+// during a turn; the footer reads the route again when the turn ends.
+#[test]
+fn a_turn_end_reads_the_account_the_session_runs_on() {
+    let mut app = open();
+    scoped(
+        &mut app,
+        SessionMsg::Model(json!({"provider":"codex","model":"gpt","account_label":"work"})),
+    );
+    let ended = push(
+        &mut app,
+        json!({"type":"turn.completed","turn_id":"t","content":[]}),
+        1,
+    );
+    assert!(ended.effects.iter().any(|e| matches!(
+        e,
+        Effect::Session {
+            request: SessionRequest::RefreshModel { .. },
+            ..
+        }
+    )));
+    let pinned = push(
+        &mut app,
+        json!({"type":"session.model_updated","provider":"codex","model":"gpt","account":"b"}),
+        2,
+    );
+    assert!(matches!(
+        request(&pinned),
+        SessionRequest::RefreshModel { .. }
+    ));
+    assert_eq!(session(&app).model.as_ref().unwrap()["account"], "b");
+}

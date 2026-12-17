@@ -21,14 +21,15 @@ import {
 } from '../components/ProviderAuth';
 import { providerQuotaMark } from '../components/provider-limits';
 import { useClock } from '../lib/clock';
-import { pinText } from '../lib/provider-accounts';
+import { formatPin, pinText, pinnableAccounts } from '../lib/provider-accounts';
 
 interface Props {
   client: GatewayClient;
   /** Session whose model preference a pick writes. */
   sid?: string;
   onClose: () => void;
-  onPicked?: (pref: ModelPref) => void;
+  /** A pick, or null for Auto. */
+  onPicked?: (pref: ModelPref | null) => void;
   /**
    * Choose mode, for a models setting: a pick goes here instead of the session pin.
    * Resolves true when the choice is saved.
@@ -129,12 +130,14 @@ export function ProviderRouterDialog({
     });
   }
 
-  async function pick(provider: RouterProvider, model: string) {
+  // `account` only when the person picked one; the gateway router picks otherwise.
+  // A refused pick shows its error; the picker never tries another account.
+  async function pick(provider: RouterProvider, model: string, account?: string) {
     if (onChoose) return choose({ provider: provider.id, model }, `${provider.id}:${model}`);
     if (!sid) return;
-    setPicking(`${provider.id}:${model}`);
+    setPicking(rowKey(provider.id, model, account));
     try {
-      const next = await client.setSessionModel(sid, provider.id, model);
+      const next = await client.setSessionModel(sid, provider.id, model, account);
       setPref(next);
       if (next) {
         if (onPicked) onPicked(next);
@@ -145,6 +148,22 @@ export function ProviderRouterDialog({
     }
     setPicking(null);
   }
+
+  async function pickAuto() {
+    if (!sid) return;
+    setPicking(AUTO);
+    try {
+      setPref(await client.clearSessionModel(sid));
+      onPicked?.(null);
+      onClose();
+    } catch (e) {
+      fleet.setErr((e as Error).message);
+    }
+    setPicking(null);
+  }
+
+  const isPinned = (provider: RouterProvider, model: string, account?: string) =>
+    pref?.provider === provider.id && pref?.model === model && (pref?.account ?? undefined) === account;
 
   // A signed-out account has nothing to pick; machine settings signs it in.
   const rows = defaultFirstProviders(providers ?? []).filter(isProviderAuthed);
@@ -236,8 +255,8 @@ export function ProviderRouterDialog({
                   <ModelRow
                     model={model}
                     aside={provider.label}
-                    isActive={pref?.provider === provider.id && pref?.model === model}
-                    isBusy={picking === `${provider.id}:${model}`}
+                    isActive={isPinned(provider, model)}
+                    isBusy={picking === rowKey(provider.id, model)}
                     onPick={() => void pick(provider, model)}
                   />
                 </li>
@@ -250,6 +269,15 @@ export function ProviderRouterDialog({
           )
         ) : (
           <div className="divide-y divide-edge">
+            {sid && !onChoose && hasModels && (
+              <ModelRow
+                model="Auto"
+                aside="Router picks"
+                isActive={!pref}
+                isBusy={picking === AUTO}
+                onPick={() => void pickAuto()}
+              />
+            )}
             {rows.map((provider) => {
               const open = expanded === provider.id;
               const detail = pickerDetail(provider);
@@ -278,16 +306,27 @@ export function ProviderRouterDialog({
                     />
                     {canPick && provider.models.length > 0 && (
                       <ul aria-label={`${provider.label} models`} className="divide-y divide-edge">
-                        {preferredModelFirst(provider.models, provider.default_model).map((model) => (
+                        {preferredModelFirst(provider.models, provider.default_model).flatMap((model) => [
                           <li key={model}>
                             <ModelRow
                               model={model}
-                              isActive={pref?.provider === provider.id && pref?.model === model}
-                              isBusy={picking === `${provider.id}:${model}`}
+                              isActive={isPinned(provider, model)}
+                              isBusy={picking === rowKey(provider.id, model)}
                               onPick={() => void pick(provider, model)}
                             />
-                          </li>
-                        ))}
+                          </li>,
+                          // A provider with several accounts also pins one account.
+                          ...(onChoose ? [] : pinnableAccounts(provider)).map((account) => (
+                            <li key={`${model}@${account.account}`}>
+                              <ModelRow
+                                model={formatPin({ provider: provider.id, label: account.label, model })}
+                                isActive={isPinned(provider, model, account.account)}
+                                isBusy={picking === rowKey(provider.id, model, account.account)}
+                                onPick={() => void pick(provider, model, account.account)}
+                              />
+                            </li>
+                          )),
+                        ])}
                       </ul>
                     )}
                   </CollapsibleContent>
@@ -299,6 +338,12 @@ export function ProviderRouterDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+const AUTO = 'auto';
+
+function rowKey(provider: string, model: string, account?: string): string {
+  return account ? `${provider}:${model}@${account}` : `${provider}:${model}`;
 }
 
 /** One model to pick: its whole name, its rank or provider, and a tick when pinned. */

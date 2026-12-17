@@ -4005,7 +4005,8 @@ export class GatewayClient {
   noteSessionModel(sid: string, pref: ModelPref | null): ModelPref | null {
     const provider = pref?.provider?.trim() || undefined;
     const model = pref?.model?.trim() || undefined;
-    const next = provider || model ? { provider, model } : null;
+    const account = pref?.account?.trim() || undefined;
+    const next = provider || model ? { provider, model, ...(account ? { account } : {}) } : null;
     writeSnapshot(this.snapshotKey('model', sid), next);
     return next;
   }
@@ -4062,6 +4063,13 @@ export class GatewayClient {
     const pref = response.model ?? null;
     writeSnapshot(this.snapshotKey('model', sid), pref);
     return pref;
+  }
+
+  /** Auto: drop the pin, so the gateway router picks the model and the account. */
+  async clearSessionModel(sid: string): Promise<null> {
+    await this.request('PATCH', `/v1/sessions/${encodeURIComponent(sid)}/model`, { provider: null, model: null });
+    writeSnapshot(this.snapshotKey('model', sid), null);
+    return null;
   }
 
   /**

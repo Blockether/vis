@@ -20,6 +20,8 @@ pub struct Footer {
     pub provider: Option<String>,
     pub configure_provider: Option<String>,
     pub model: Option<String>,
+    /// The label of the account the session runs on, for a provider with several.
+    pub account: Option<String>,
     pub cycle: Option<[usize; 2]>,
     pub reasoning: Option<String>,
     pub verbosity: Option<String>,
@@ -152,7 +154,14 @@ fn model(s: &Footer) -> Option<Span> {
         .map(str::trim)
         .filter(|p| !p.is_empty())
     {
-        Some(provider) => format!(" {provider}/{model} "),
+        Some(provider) => {
+            let pin = vis_tui_wire::settings::Pin {
+                provider: provider.into(),
+                label: s.account.clone().filter(|a| !a.trim().is_empty()),
+                model: model.into(),
+            };
+            format!(" {pin} ")
+        }
         None => format!(" {model} "),
     };
     Some(Span::new(label, Lane::Left, Rank::Name).chip(Action::Model))
@@ -828,6 +837,19 @@ mod tests {
             provider.starts_with("fixt") && model.starts_with("fam"),
             "{narrow}"
         );
+    }
+
+    #[test]
+    fn the_model_chip_names_the_account_the_session_runs_on() {
+        let footer = Footer {
+            provider: Some("openai-codex".into()),
+            model: Some("gpt-5".into()),
+            account: Some("work".into()),
+            ..assessed()
+        };
+        let theme = Theme::by_id("vis-dark").unwrap();
+        let [wide, _] = paint(&footer, 80, theme);
+        assert!(wide.contains("openai-codex@work/gpt-5"), "{wide}");
     }
 
     #[test]

@@ -330,6 +330,19 @@ fn a_second_account_takes_over_and_the_session_stays_on_it() {
         );
         // Rule 3: the next turn stays on B.
         assert_eq!(turn(&h, &fake, &sid, "two").await, [B]);
+        // Clients show the account the session runs on: the default names B.
+        let (code, row) = h
+            .call(
+                "GET",
+                &format!("/v1/sessions/{sid}?include=model"),
+                json!(null),
+            )
+            .await;
+        assert_eq!(code, 200, "{row}");
+        assert_eq!(
+            row["model_settings"]["default"],
+            json!({"provider":"test","model":"first","account":B})
+        );
         // A resets; the session still stays on B.
         fake.spent.borrow_mut().clear();
         fake.now.set(fake.now.get() + 120_000);

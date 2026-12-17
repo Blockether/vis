@@ -102,3 +102,13 @@ it('pins a chosen account with the session model', async () => {
   expect(pref?.account).toBe(ACCOUNT);
   expect(calls[0].body).toEqual({ provider: 'openai-codex', model: 'gpt-5', account: ACCOUNT });
 });
+
+it('clears the pin for Auto and keeps the account of a pin another client wrote', async () => {
+  answerWith(200, { model: null });
+  const client = new GatewayClient(CONN);
+  expect(await client.clearSessionModel('s1')).toBeNull();
+  expect(calls[0]).toMatchObject({ method: 'PATCH', body: { provider: null, model: null } });
+  const pref = client.noteSessionModel('s1', { provider: 'openai-codex', model: 'gpt-5', account: ACCOUNT });
+  expect(pref).toEqual({ provider: 'openai-codex', model: 'gpt-5', account: ACCOUNT });
+  expect(client.cachedSessionModel('s1')).toEqual(pref);
+});

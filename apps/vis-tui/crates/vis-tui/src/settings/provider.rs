@@ -431,6 +431,8 @@ pub fn model_options<'a>(
 pub struct ModelPick {
     pub provider: String,
     pub model: String,
+    /// The account the person chose; `None` lets the gateway router pick it.
+    pub account: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -441,11 +443,45 @@ pub struct ModelEntry {
     pub current: bool,
 }
 
+/// The accounts of a provider in router order, primary first.
+fn ordered_accounts(provider: &Value) -> Vec<&Value> {
+    let rows = accounts(provider);
+    let primary = rows.iter().filter(|a| a["is_primary"] == true);
+    primary
+        .chain(rows.iter().filter(|a| a["is_primary"] != true))
+        .collect()
+}
+
+/// The label of the account a route runs on, only for a provider with several accounts.
+/// No account means the primary. An account that the fleet does not list shows its id.
+pub fn route_account_label(fleet: &Value, route: &Value) -> Option<String> {
+    let provider = list(fleet, "providers")
+        .iter()
+        .find(|p| text(p, "id") == text(route, "provider"))?;
+    let rows = ordered_accounts(provider);
+    if rows.len() < 2 {
+        return None;
+    }
+    let account = text(route, "account");
+    if account.is_empty() {
+        return rows.first().map(|a| text(a, "label").to_owned());
+    }
+    Some(
+        rows.iter()
+            .find(|a| text(a, "account") == account)
+            .map_or(account, |a| text(a, "label"))
+            .to_owned(),
+    )
+}
+
 /// Use the pin, not the effective router default, to mark the current row.
+/// A provider with several accounts also lists `provider@label/model` for each
+/// signed-in account; the plain row lets the router pick the account.
 pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
     let pinned = &answer["model"];
     let current_provider = text(pinned, "provider");
     let current_model = text(pinned, "model");
+    let current_account = text(pinned, "account");
     let pin_label = pin_text(fleet, pinned);
     let mut items = vec![ModelEntry {
         label: "* router default".into(),
@@ -463,14 +499,26 @@ pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
         } else {
             list(provider, "models")
         };
+        let all = ordered_accounts(provider);
+        let signed_in: Vec<_> = all
+            .iter()
+            .filter(|a| a["status"]["is_authenticated"] != false)
+            .collect();
+        let listed = |account: &str| signed_in.iter().any(|a| text(a, "account") == account);
         for model in models
             .iter()
             .map(model_name)
             .filter(|name| !name.is_empty())
         {
-            let current = current_provider == id && current_model == model;
+            let same = current_provider == id && current_model == model;
+            let current = same && (current_account.is_empty() || all.len() < 2);
             let mut label = format!("{} / {model}", display(provider));
-            if current && let Some(pin) = pin_label.as_deref().filter(|p| p.contains('@')) {
+            // A pin on an account that the menu does not list still shows on its model.
+            if same
+                && !current_account.is_empty()
+                && (all.len() < 2 || !listed(current_account))
+                && let Some(pin) = pin_label.as_deref().filter(|p| p.contains('@'))
+            {
                 label.push_str(&format!(" · {pin}"));
             }
             items.push(ModelEntry {
@@ -478,10 +526,32 @@ pub fn session_model_entries(fleet: &Value, answer: &Value) -> Vec<ModelEntry> {
                 choice: Some(ModelPick {
                     provider: id.into(),
                     model: model.into(),
+                    account: None,
                 }),
                 router_default: None,
-                current,
+                current: current || (same && all.len() >= 2 && !listed(current_account)),
             });
+            if all.len() < 2 {
+                continue;
+            }
+            for account in &signed_in {
+                let account_id = text(account, "account");
+                let pin = vis_tui_wire::settings::Pin {
+                    provider: id.into(),
+                    label: Some(text(account, "label").into()).filter(|l: &String| !l.is_empty()),
+                    model: model.into(),
+                };
+                items.push(ModelEntry {
+                    label: format!("{} / {model} · {pin}", display(provider)),
+                    choice: Some(ModelPick {
+                        provider: id.into(),
+                        model: model.into(),
+                        account: Some(account_id.into()),
+                    }),
+                    router_default: None,
+                    current: same && current_account == account_id,
+                });
+            }
         }
     }
     items
@@ -530,6 +600,9 @@ fn model_pick(value: &Value) -> Option<ModelPick> {
     (!model.is_empty()).then(|| ModelPick {
         provider: text(value, "provider").into(),
         model: model.into(),
+        account: Some(text(value, "account"))
+            .filter(|a| !a.is_empty())
+            .map(Into::into),
     })
 }
 
@@ -818,6 +891,65 @@ mod tests {
             current[0].label,
             "openai-codex / gpt-5 · openai-codex@work/gpt-5"
         );
+    }
+
+    #[test]
+    fn a_provider_with_two_accounts_lists_a_pin_per_signed_in_account() {
+        let fixture = accounts_fixture();
+        let mut row = fixture["row"].clone();
+        row["models"] = json!(["gpt-5"]);
+        row["accounts"][1]["status"]["is_authenticated"] = json!(true);
+        let fleet = json!({"providers":[row]});
+        let (work, private) = (
+            "5f1c2a3e-8d4b-4c6a-9e1f-0a2b3c4d5e6f",
+            "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        );
+        let rows = session_model_entries(&fleet, &json!({"model":null}));
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|e| {
+                (
+                    e.label.as_str(),
+                    e.choice.as_ref().and_then(|p| p.account.as_deref()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("* router default", None),
+                ("openai-codex / gpt-5", None),
+                ("openai-codex / gpt-5 · openai-codex@work/gpt-5", Some(work)),
+                (
+                    "openai-codex / gpt-5 · openai-codex@private/gpt-5",
+                    Some(private)
+                ),
+            ]
+        );
+        assert!(rows[0].current);
+        let pinned = json!({"model":{"provider":"openai-codex","model":"gpt-5","account":private}});
+        let rows = session_model_entries(&fleet, &pinned);
+        let current: Vec<_> = rows.iter().map(|e| e.current).collect();
+        assert_eq!(current, [false, false, false, true]);
+        // The picker returns the chosen account, and Auto clears the pin.
+        let modal = crate::settings::dialog::session_model("s", rows, None);
+        let crate::dialogs::Dialog::Picker(picker) = &modal.dialog else {
+            panic!("a picker");
+        };
+        let value = &picker.items[3].value;
+        assert_eq!(value["account"], private);
+        assert_eq!(
+            route_account_label(&fleet, &json!({"provider":"openai-codex","model":"gpt-5"}))
+                .as_deref(),
+            Some("work")
+        );
+        assert_eq!(
+            route_account_label(&fleet, &pinned["model"]).as_deref(),
+            Some("private")
+        );
+        let single =
+            json!({"providers":[{"id":"openai-codex","accounts":[fixture["row"]["accounts"][0]]}]});
+        assert_eq!(route_account_label(&single, &pinned["model"]), None);
     }
 
     #[test]

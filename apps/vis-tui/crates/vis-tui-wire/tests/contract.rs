@@ -896,3 +896,49 @@ async fn account_routes_name_the_chosen_account_and_never_retry_on_another() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_model_pin_names_the_chosen_account_and_auto_clears_it() {
+    let fixture: Value = serde_json::from_str(ACCOUNTS).unwrap();
+    let account = fixture["row"]["accounts"][1]["account"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pin = json!({"provider":"openai-codex","model":"gpt-5","account":account});
+    let mut unknown = Exchange::json(
+        "PATCH /v1/sessions/s/model",
+        json!({"provider":"openai-codex","model":"gpt-5","account":"gone"}),
+        &json!({"error":{"code":"unknown-account","message":"The provider has no account with this id."}}),
+    );
+    unknown.status = 404;
+    let steps = vec![
+        Exchange::json(
+            "PATCH /v1/sessions/s/model",
+            pin.clone(),
+            &json!({"model":pin}),
+        ),
+        Exchange::json(
+            "PATCH /v1/sessions/s/model",
+            json!({"provider":null,"model":null}),
+            &json!({"model":null}),
+        ),
+        unknown,
+    ];
+    mock_calls(steps, async move |client| {
+        let answer = client
+            .change_session_model("s", Some(("openai-codex", "gpt-5")), Some(&account))
+            .await
+            .unwrap();
+        assert_eq!(answer["model"]["account"], account.as_str());
+        let auto = client.change_session_model("s", None, None).await.unwrap();
+        assert!(auto["model"].is_null());
+        // A refused account is an error for the person; the client never tries another.
+        assert!(
+            client
+                .change_session_model("s", Some(("openai-codex", "gpt-5")), Some("gone"))
+                .await
+                .is_err()
+        );
+    })
+    .await;
+}

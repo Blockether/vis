@@ -122,6 +122,7 @@ import { eventString, sessionEventBatch } from '../lib/session-stream';
 import { speechOutput } from '../lib/speech';
 import { splitScreen } from '../lib/split-screen';
 import { ProviderRouterDialog } from './RouterScreen';
+import { routeText } from '../lib/provider-accounts';
 import {
   ATTACHMENTS_UNAVAILABLE,
   attachmentLimits,
@@ -3731,6 +3732,7 @@ export function SessionScreen({
               client.noteSessionModel(sid, {
                 provider: eventString(event, 'provider'),
                 model: eventString(event, 'model'),
+                account: eventString(event, 'account') || null,
               }),
             );
             break;
@@ -3970,6 +3972,12 @@ export function SessionScreen({
             setPrefixRead(prefix);
           }
         }
+      }
+      // A turn may have moved an unpinned session to another account of its provider.
+      if (event.type === 'turn.completed' || event.type === 'turn.failed') {
+        void client.defaultModel(undefined, sid).then((pref) => {
+          if (!disposed && pref?.model) setDefaultPref(pref);
+        }).catch(() => undefined);
       }
       if (event.type === 'turn.started') {
         const tid = eventString(event, 'turn_id');
@@ -5539,7 +5547,8 @@ export function SessionScreen({
     })),
   ];
   const shelvedAttachments = attachments.filter((attachment) => !isChip(attachment));
-  const modelLabel = activeProvider && selectedModel ? `${activeProvider}/${selectedModel}` : selectedModel;
+  // provider@label/model when the provider has several accounts: the account the session runs on.
+  const modelLabel = routeText(modelPref?.model ? modelPref : defaultPref, modelFleet) ?? selectedModel;
   const responseControls: ComposerResponseControlsModel = {
     model: {
       value: modelLabel ?? 'model',

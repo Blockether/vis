@@ -782,6 +782,7 @@ impl Feature {
                     choice
                         .as_ref()
                         .map(|p| (p.provider.as_str(), p.model.as_str())),
+                    choice.as_ref().and_then(|p| p.account.as_deref()),
                 )
                 .await
                 .map_err(error);

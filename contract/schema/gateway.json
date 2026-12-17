@@ -23295,7 +23295,7 @@
             "account": {
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-              "description": "The pinned account. Absent: the router picks the account of the provider."
+              "description": "In `model`, the pinned account; absent, the router picks it. In `default`, the account the session stays on; absent, the primary account."
             }
           },
           "required": [

@@ -72,12 +72,21 @@ fn patch<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
     })
 }
 
+/// The route the next turn takes. It names the account when the session stays on one,
+/// so clients show the account the session runs on.
 async fn preview_default(
     g: &Gateway,
     facts: &crate::store::SessionFacts,
-) -> Result<Option<ModelPin>, ApiError> {
+) -> Result<Value, ApiError> {
     if let Some(sticky) = crate::agents::session_routes(g, &facts.session.id).await? {
-        return Ok(sticky.routes.into_iter().next());
+        let Some(first) = sticky.routes.into_iter().next() else {
+            return Ok(Value::Null);
+        };
+        let mut route = json!(first);
+        if let Some(account) = sticky.account {
+            route["account"] = json!(account);
+        }
+        return Ok(route);
     }
     let configured = g.services().providers.session_default(facts).await?;
     if let Some(next) = g.services().routing.preview_fallback(configured.as_ref())
@@ -85,9 +94,9 @@ async fn preview_default(
             .await?
             != Some(Value::Bool(false))
     {
-        return Ok(Some(next));
+        return Ok(json!(next));
     }
-    Ok(configured)
+    Ok(json!(configured))
 }
 
 /// Use the same cached project catalog to choose the route and describe its controls.

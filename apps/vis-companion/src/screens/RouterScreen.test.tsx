@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The picker opens in `Modal`, which PORTALS into the document — there is no document
 // in the `node` environment. Each case renders the dialog and reads where it landed.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -153,5 +153,50 @@ describe('the subtitle shows the pin as pin text', () => {
     const pin = { provider: 'openai-codex', model: 'gpt-5', account: accountsFixture.row.accounts[0].account };
     render(<ProviderRouterDialog client={client} sid="s1" pin={pin} onClose={noop} />);
     expect(await screen.findByText('openai-codex@work/gpt-5')).toBeTruthy();
+  });
+});
+
+// A provider with several accounts lists one pin per signed-in account; Auto clears the pin.
+describe('the picker pins a model on a chosen account', () => {
+  const codex = {
+    ...(accountsFixture.row as unknown as RouterProvider),
+    label: 'Codex',
+    models: ['gpt-5'],
+    status: { is_authenticated: true },
+    accounts: accountsFixture.row.accounts.map((a) => ({ ...a, status: { ...a.status, is_authenticated: true } })),
+  } as unknown as RouterProvider;
+  const [work, priv] = accountsFixture.row.accounts.map((a) => a.account);
+
+  const openCodex = async (pin: { provider: string; model: string; account?: string } | null) => {
+    cleanup();
+    const client = new GatewayClient({ id: 'pin-accounts', url: 'https://gw.example', token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([codex]);
+    const set = vi.spyOn(client, 'setSessionModel').mockImplementation(async (_s, provider, model, account) => ({ provider, model, account }));
+    const clear = vi.spyOn(client, 'clearSessionModel').mockResolvedValue(null);
+    const onPicked = vi.fn();
+    render(<ProviderRouterDialog client={client} sid="s1" pin={pin} onClose={noop} onPicked={onPicked} />);
+    fireEvent.click(await screen.findByText('Codex'));
+    return { set, clear, onPicked };
+  };
+
+  it('sends the account of the row the person picked', async () => {
+    const { set } = await openCodex(null);
+    expect(screen.getByText('openai-codex@work/gpt-5')).toBeTruthy();
+    fireEvent.click(screen.getByText('openai-codex@private/gpt-5'));
+    expect(set).toHaveBeenCalledWith('s1', 'openai-codex', 'gpt-5', priv);
+    fireEvent.click(screen.getByText('gpt-5'));
+    expect(set).toHaveBeenLastCalledWith('s1', 'openai-codex', 'gpt-5', undefined);
+  });
+
+  it('marks the pinned account and offers Auto', async () => {
+    const { clear, onPicked } = await openCodex({ provider: 'openai-codex', model: 'gpt-5', account: work });
+    const list = within(screen.getByRole('list', { name: 'Codex models' }));
+    const pressed = (text: string) => list.getByText(text).closest('[aria-pressed]')?.getAttribute('aria-pressed');
+    expect(pressed('openai-codex@work/gpt-5')).toBe('true');
+    expect(pressed('openai-codex@private/gpt-5')).toBe('false');
+    expect(pressed('gpt-5')).toBe('false');
+    fireEvent.click(screen.getByText('Auto'));
+    await vi.waitFor(() => expect(onPicked).toHaveBeenCalledWith(null));
+    expect(clear).toHaveBeenCalledWith('s1');
   });
 });

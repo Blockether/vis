@@ -10,7 +10,9 @@ import {
   isNotAvailableYet,
   parsePin,
   pinText,
+  pinnableAccounts,
   providerAccounts,
+  routeText,
 } from './provider-accounts';
 
 it.each(fixture.pins)('parses pin text $text as the contract says', ({ text, pin }) => {
@@ -36,6 +38,23 @@ it('shows a session pin with the label of its account', () => {
     'openai-codex@gone/gpt-5',
   );
   expect(pinText({}, rows)).toBeNull();
+});
+
+it('offers a pin per signed-in account only when a provider has several', () => {
+  const row = fixture.row as unknown as RouterProvider;
+  expect(pinnableAccounts(row).map((a) => a.label)).toEqual(['work']);
+  const both = { ...row, accounts: row.accounts!.map((a) => ({ ...a, status: { ...a.status, is_authenticated: true } })) };
+  expect(pinnableAccounts(both).map((a) => a.label)).toEqual(['work', 'private']);
+  expect(pinnableAccounts({ ...row, accounts: [row.accounts![0]] })).toEqual([]);
+});
+
+it('names the account a session runs on, the primary when the route names none', () => {
+  const rows = [fixture.row as unknown as RouterProvider];
+  const route = { provider: 'openai-codex', model: 'gpt-5' };
+  expect(routeText(route, rows)).toBe('openai-codex@work/gpt-5');
+  expect(routeText({ ...route, account: fixture.row.accounts[1].account }, rows)).toBe('openai-codex@private/gpt-5');
+  expect(routeText({ provider: 'other', model: 'm' }, rows)).toBe('other/m');
+  expect(routeText(null, rows)).toBeNull();
 });
 
 it('names a 501 as not available yet and keeps other errors', () => {

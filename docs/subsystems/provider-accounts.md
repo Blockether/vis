@@ -8,7 +8,11 @@ the SDK routes (`83b004e24`), the TUI and Companion screens (accounts per provid
 status and limits, add with a label, sign in and out per account, pin text
 `provider@label/model`), the gateway handlers for the account paths (`eb6394806`) and the
 pinned account (store generation 45), the account on the turn row and stickiness to it,
-rule 4 and the driver honouring a pinned account. A gateway test over HTTP covers rules 2,
+rule 4 and the driver honouring a pinned account. The TUI and Companion model menus list
+`provider@label/model` per signed-in account when a provider has two or more, send `account`
+on the pin, mark the pinned one and offer Auto. Their status bar and session header show
+`provider@label/model` for the account the session runs on, read from `default.account` in
+`GET /v1/sessions/:sid?include=model`. A gateway test over HTTP covers rules 2,
 3 and 5 with two accounts. The turn row keeps its account from the first step, and the
 Alibaba console sign-ins moved to `auth/`. Rule 6 for projects: one health map per project. Step 5: per-model
 blocks, one trial request after a reset, and stale usage rows ignored. Not built: asking the

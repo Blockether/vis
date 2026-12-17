@@ -193,7 +193,11 @@ fn action(raw: &Value, now_ms: u64) -> EventAction {
         "provider.limits_changed" => EventAction::ProviderLimits(string(&raw["provider_id"])),
         "extensions.reloaded" => EventAction::Reload(string(&raw["reload_id"])),
         "session.model_updated" => {
-            EventAction::Model(json!({"provider":raw["provider"],"model":raw["model"]}))
+            let mut model = json!({"provider":raw["provider"],"model":raw["model"]});
+            if let Some(account) = raw["account"].as_str() {
+                model["account"] = json!(account);
+            }
+            EventAction::Model(model)
         }
         "session.agent_name_updated" => EventAction::AgentName(string(&raw["agent_name"])),
         "session.vc" => EventAction::Vc(raw.clone()),

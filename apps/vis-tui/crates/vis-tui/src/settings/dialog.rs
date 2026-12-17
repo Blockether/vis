@@ -112,7 +112,13 @@ pub fn session_model(
                     }
                     value
                 },
-                |p| json!({"provider":p.provider,"model":p.model}),
+                |p| {
+                    let mut value = json!({"provider":p.provider,"model":p.model});
+                    if let Some(account) = p.account {
+                        value["account"] = json!(account);
+                    }
+                    value
+                },
             );
             Item {
                 id: value.clone(),
@@ -164,6 +170,7 @@ pub fn session_model_result(effect: &Effect) -> Option<ModelSelection<'_>> {
         Some(provider::ModelPick {
             provider: item.value["provider"].as_str()?.into(),
             model: item.value["model"].as_str()?.into(),
+            account: item.value["account"].as_str().map(Into::into),
         })
     };
     let (choice, router_default) = if item.value["reset"] == true {
