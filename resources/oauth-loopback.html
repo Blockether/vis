@@ -74,9 +74,8 @@ button, a {
 button::after { content: '×'; font-size: 1rem }
 :is(button, a):focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent) }
 @media (prefers-reduced-motion: no-preference) {
-  button, a, button::after { transition: transform 150ms }
+  button, a { transition: transform 150ms }
   :is(button, a):active { transform: scale(.98) }
-  button:hover::after { transform: rotate(90deg) }
   body:not(.error) .trail { animation: climb 2.2s .95s cubic-bezier(.45,0,.25,1) both }
   body:not(.error) .impulse { animation: pulse .85s .35s both }
   @supports (offset-path: url(#route)) {
