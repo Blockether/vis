@@ -98,9 +98,18 @@ pub(crate) struct Registry {
     media: RefCell<JoinSet<()>>,
     port: RefCell<Option<Rc<vis_inference::NativeInference>>>,
     store: OnceCell<Rc<NativeStore>>,
+    /// Dev builds only: where each live voice session keeps its audio, cuts and timings.
+    record: OnceCell<std::path::PathBuf>,
 }
 
 impl Registry {
+    pub(super) fn record_to(&self, dir: std::path::PathBuf) {
+        assert!(
+            self.record.set(dir).is_ok(),
+            "set the voice record directory once"
+        );
+    }
+
     pub(super) fn bind_store(&self, store: Rc<NativeStore>) {
         assert!(self.store.set(store).is_ok(), "bind the voice store once");
     }
@@ -158,10 +167,11 @@ impl Registry {
         if !lease.admission.is_claimed() || lease.active.replace(true) {
             return;
         }
+        let record = self.record.get().cloned();
         self.media.borrow_mut().spawn_local(async move {
             let guard = Attachment(lease.clone());
             if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
-                media::run(TokioIo::new(socket), lease, port, gateway, store).await;
+                media::run(TokioIo::new(socket), lease, port, gateway, store, record).await;
             }
             drop(guard);
         });

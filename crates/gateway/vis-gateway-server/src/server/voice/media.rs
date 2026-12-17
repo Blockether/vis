@@ -2,6 +2,7 @@
 
 mod endpoint;
 mod output;
+mod record;
 
 use super::{
     Lease,
@@ -11,6 +12,7 @@ use crate::store::NativeStore;
 use endpoint::{Endpoint, Event};
 use output::Output;
 pub(crate) use output::speech_text;
+use record::Record;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -120,6 +122,7 @@ struct Media {
     output: Output,
     turns: BTreeMap<String, Turn>,
     views: BTreeMap<String, String>,
+    record: Record,
 }
 
 struct Turn {
@@ -175,6 +178,10 @@ impl Media {
     }
 
     async fn abort_output(&mut self, reason: &str, events: &mut Events) {
+        self.record.event(
+            "tts.aborted",
+            json!({"reason": reason, "output_epoch": self.output.epoch()}),
+        );
         for fields in self.output.playback(&self.lease.id, reason) {
             self.publish(Kind::VoicePlayback, fields).await;
         }
@@ -312,11 +319,17 @@ impl Media {
             self.input.audible_until = now.saturating_add(PLAYBACK_TAIL_MS);
         }
         let playback = now < self.input.audible_until;
+        self.record.input(&pcm, playback);
         for event in self.input.endpoint.push(pcm, &probabilities, playback) {
             match event {
                 Event::Start => self.open_utterance(events).await?,
                 Event::Frame(pcm) => self.feed(pcm)?,
-                Event::End => self.input.end()?,
+                Event::End => {
+                    if let Some((id, _)) = self.input.current {
+                        self.record.cut_end(id);
+                    }
+                    self.input.end()?
+                }
             }
         }
         Ok(())
@@ -326,6 +339,7 @@ impl Media {
         let id = self.input.previous.map_or(1, |last| last.wrapping_add(1));
         self.input.previous = Some(id);
         if self.input.current.is_some() || self.input.pending.len() >= MAX_INPUTS {
+            self.record.cut_open(id, false);
             // Its frames find no open utterance and drop.
             events.push(
                 json!({"type": "utterance.rejected", "utterance_id": id, "reason": "input_overflow"}),
@@ -337,6 +351,7 @@ impl Media {
         }
         self.input.epoch = Some(self.output.epoch());
         self.input.current = Some((id, 0));
+        self.record.cut_open(id, true);
         self.input.pending.insert(
             id,
             Pending {
@@ -369,6 +384,7 @@ impl Media {
             ));
         }
         let id = *id;
+        self.record.cut_frame(id, &pcm);
         self.input.enqueue(id, LiveWork::FeedAsr { offset, pcm })
     }
 
@@ -381,13 +397,18 @@ impl Media {
         let Some(row) = self.input.pending.get_mut(&id) else {
             return Ok(());
         };
-        match update? {
+        let update = update.inspect_err(|Fault(code, _)| {
+            self.record
+                .event("asr.failed", json!({"utterance_id": id, "code": code}));
+        })?;
+        match update {
             LiveUpdate::Partial { text, revision } => {
                 if revision > row.revision
                     && !text.trim().is_empty()
                     && text.encode_utf16().count() <= MAX_TEXT
                 {
                     row.revision = revision;
+                    self.record.partial(id, revision, &text);
                     self.state("utterance", "provisional");
                     events.push(json!({"type": "transcript", "utterance_id": id, "revision": revision, "text": text, "final": false}));
                     events.push(state_event(&self.lease));
@@ -395,6 +416,7 @@ impl Media {
             }
             LiveUpdate::Final { text } => {
                 // The get_mut above found this utterance.
+                self.record.final_text(id, text.trim());
                 if let Some(row) = self.input.pending.remove(&id) {
                     self.admit(id, &row, text.trim(), events).await?;
                 }
@@ -528,25 +550,46 @@ impl Media {
         events: &mut Events,
     ) -> Result<()> {
         let Some(task) = self.turns.get_mut(turn) else {
+            self.record
+                .speech(turn, source, text, Some("turn_not_owned"));
             return Ok(());
         };
-        if task.epoch != self.output.epoch()
-            || task.status == "terminal"
-            || iteration.is_some_and(|iteration| iteration < task.min_iteration)
-            || self.output.muted
-            || source.trim().is_empty()
-            || source.encode_utf16().count() > 128
-            || task.sources.contains(source)
-            || !output::speech_text(text)
-        {
-            return Ok(());
-        }
-        if task.sources.len() >= 256 {
-            self.output_overflow(events).await;
-            return Ok(());
+        let skipped = if task.epoch != self.output.epoch() {
+            Some("stale_epoch")
+        } else if task.status == "terminal" {
+            Some("turn_terminal")
+        } else if iteration.is_some_and(|iteration| iteration < task.min_iteration) {
+            Some("stale_iteration")
+        } else if self.output.muted {
+            Some("output_muted")
+        } else if source.trim().is_empty() || source.encode_utf16().count() > 128 {
+            Some("bad_source")
+        } else if task.sources.contains(source) {
+            Some("duplicate_source")
+        } else if !output::speech_text(text) {
+            Some("not_speakable_text")
+        } else if task.sources.len() >= 256 {
+            Some("output_overflow")
+        } else {
+            None
+        };
+        self.record.speech(turn, source, text, skipped);
+        match skipped {
+            Some("output_overflow") => {
+                self.output_overflow(events).await;
+                return Ok(());
+            }
+            Some(_) => return Ok(()),
+            None => (),
         }
         let Some(fields) = self.output.commit(turn, text, source) else {
+            self.record
+                .speech(turn, source, text, Some("segment_overflow"));
             self.output_overflow(events).await;
+            return Ok(());
+        };
+        self.record.segment_committed(&fields, text);
+        let Some(task) = self.turns.get_mut(turn) else {
             return Ok(());
         };
         task.sources.insert(source.into());
@@ -599,6 +642,15 @@ impl Media {
                 if !task_steered(&mut self.turns, turn, &event) {
                     return Ok(());
                 }
+            }
+            "speech.committed" | "turn.completed" if !owned => {
+                self.record.speech(
+                    turn,
+                    kind,
+                    event["text"].as_str().unwrap_or_default(),
+                    Some("turn_not_owned"),
+                );
+                return Ok(());
             }
             _ if !owned => return Ok(()),
             "turn.queued.deleted" => {
@@ -845,6 +897,7 @@ pub(super) async fn run(
     port: Rc<vis_inference::NativeInference>,
     gateway: Rc<Gateway>,
     store: Rc<NativeStore>,
+    record: Option<std::path::PathBuf>,
 ) {
     if !gateway
         .services()
@@ -878,6 +931,12 @@ pub(super) async fn run(
         output: Output::new(lease.language.clone()),
         turns: BTreeMap::new(),
         views: BTreeMap::new(),
+        record: Record::open(
+            record.as_deref(),
+            &lease.sid,
+            &lease.id,
+            &lease.capabilities,
+        ),
     };
     let mut events = Events::new();
     let prepare = port.prepare_live();
@@ -889,6 +948,7 @@ pub(super) async fn run(
             result = &mut prepare => {
                 let result = result.and_then(|()| port.speech_detector()).map(|detector| media.input.detector = Some(detector));
                 if result.is_err() {
+                    media.record.event("preparation_failed", json!({}));
                     let _ = send(&mut write, &error_event("preparation_failed", "Local speech is not ready", true)).await;
                     lease.close("preparation_failed");
                 }
@@ -951,15 +1011,20 @@ pub(super) async fn run(
                 update = media.output.next(&port, &lease) => {
                     match update {
                         Ok(output::Update::Aborted(event)) => {
+                            media.record.event("tts.abort_acknowledged", event.clone());
                             events.push(event);
                             Ok(())
                         }
                         Ok(output::Update::Pcm(pcm)) => {
+                            if let Some((epoch, segment, _, samples)) = decode_pcm(&pcm) {
+                                media.record.segment_pcm(epoch, segment, &samples);
+                            }
                             media.state("output", "synthesizing");
                             if socket::send(&mut write, 2, &pcm).await.is_err() { break }
                             Ok(())
                         }
                         Ok(output::Update::Finished(event, receipt)) => {
+                            media.record.segment_finished(&event, receipt.as_ref());
                             events.push(event);
                             if let Some(fields) = receipt {
                                 media.publish(Kind::VoicePlayback, fields).await;
@@ -973,6 +1038,9 @@ pub(super) async fn run(
                 },
             };
             if let Err(Fault(code, message)) = io {
+                media
+                    .record
+                    .event("fault", json!({"code": code, "message": message}));
                 let _ = send(&mut write, &error_event(code, message, true)).await;
                 lease.close(code);
                 break;
@@ -991,6 +1059,7 @@ pub(super) async fn run(
         media.publish(Kind::VoicePlayback, fields).await;
     }
     media.output.interrupt();
+    media.record.close(reason);
     let _ = send(
         &mut write,
         &json!({"type": "session.closed", "reason": reason}),

@@ -793,6 +793,9 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
         addresses,
     };
     let voice = Rc::new(voice::Registry::default());
+    if config.kind == BuildKind::Dev {
+        voice.record_to(options.home.join("voice-debug"));
+    }
     let (gateway, events, startup_store) =
         build_gateway(config, &options, store, clock, false, Some(voice.clone())).await?;
     #[cfg(unix)]
@@ -915,7 +918,7 @@ pub(crate) async fn serve(mut options: Options) -> io::Result<()> {
                         let gateway = gateway.clone();
                         event_tasks.spawn_local(async move {
                             if gateway.services().extensions.automation_runner().is_some() {
-                                let _ = gateway.services().extensions.reload(vis_gateway_core::extensions::ReloadTarget::Catalog(None)).await;
+                                let _ = gateway.services().extensions.reload(vis_gateway_core::extensions::ReloadTarget::Startup).await;
                             }
                             let mut scheduler = vis_gateway_core::automation::Scheduler::default();
                             loop {
