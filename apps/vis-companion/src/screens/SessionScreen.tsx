@@ -6893,6 +6893,8 @@ export function SessionScreen({
       isOpen: artifactsOpen,
     },
     goal: sessionGoal,
+    // Only a route on one of several accounts names one (`provider@label/model`).
+    route: modelLabel?.includes('@') ? modelLabel : null,
     agentPath: isSubagent && session?.agent ? agentPath(sid, session.agent, team.agents, title) : undefined,
   };
   // The export formats hang under `anchor`: the header menu gives its own control. The key and

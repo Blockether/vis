@@ -19,6 +19,11 @@ describe('SessionHeader', () => {
     expect(screen.getByRole('heading').parentElement).toHaveClass('py-1', 'mouse:py-0');
   });
 
+  it('names the account the session runs on under the title', () => {
+    render(<SessionHeader model={{ ...model, route: 'openai-codex@work/gpt-5' }} commands={{ toggleArtifacts: vi.fn() }} />);
+    expect(screen.getByRole('heading', { name: model.title }).nextElementSibling).toHaveTextContent('openai-codex@work/gpt-5');
+  });
+
   it('shows only the title when connected without a goal', () => {
     render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
     expect(screen.getByRole('heading', { name: model.title }).nextElementSibling).toBeNull();

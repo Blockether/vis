@@ -61,6 +61,8 @@ export type SessionHeaderModel = Readonly<{
   agentPath?: AgentPath;
   sessionId: string;
   connected: boolean;
+  /** `provider@label/model`, when the session runs on one of several accounts of a provider. */
+  route?: string | null;
   goal?: SessionGoal | null;
   artifacts: Readonly<{ count: number; hasHistory?: boolean; isOpen: boolean }>;
 }>;
@@ -215,6 +217,11 @@ export function SessionHeader({
           )}
           {goal && <GoalMark key={goal.id} goal={goal} />}
         </h1>
+        {model.route && (
+          <div className="truncate font-mono text-ui text-dialog-hint mouse:text-meta" title="The account this session runs on">
+            {model.route}
+          </div>
+        )}
         {!model.connected && (
           <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui text-dialog-hint mouse:text-meta">
             <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
