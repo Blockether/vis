@@ -213,18 +213,22 @@ fn unchanged(dir: &File, name: &CString, blob: &Blob) -> bool {
         clippy::useless_conversion,
         reason = "stat field widths differ between Unix targets"
     )]
-    let stamp = (
-        u64::try_from(stat.st_dev).unwrap_or(u64::MAX),
-        u64::from(stat.st_ino),
-        u64::try_from(stat.st_size).unwrap_or(u64::MAX),
-        i64::from(stat.st_ctime),
-        i64::from(stat.st_ctime_nsec),
-        i64::from(stat.st_mtime),
-        i64::from(stat.st_mtime_nsec),
+    let (mode, links, stamp) = (
+        u32::from(stat.st_mode),
+        u64::from(stat.st_nlink),
+        (
+            u64::try_from(stat.st_dev).unwrap_or(u64::MAX),
+            u64::from(stat.st_ino),
+            u64::try_from(stat.st_size).unwrap_or(u64::MAX),
+            i64::from(stat.st_ctime),
+            i64::from(stat.st_ctime_nsec),
+            i64::from(stat.st_mtime),
+            i64::from(stat.st_mtime_nsec),
+        ),
     );
     (stat.st_mode & libc::S_IFMT) == libc::S_IFREG
-        && u64::from(stat.st_nlink) == 1
-        && u32::from(stat.st_mode) & 0o777 == blob.mode
+        && links == 1
+        && mode & 0o777 == blob.mode
         && stamp == blob.stamp
 }
 

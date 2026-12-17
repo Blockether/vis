@@ -829,11 +829,14 @@ mod tests {
         );
     }
 
+    /// The tasks that each wait call asked for.
+    type Picks = Rc<RefCell<Vec<Vec<usize>>>>;
+
     /// A wait that answers each call with the next scripted reply.
     fn scripted(
         replies: Vec<Value>,
     ) -> (
-        Rc<RefCell<Vec<Vec<usize>>>>,
+        Picks,
         impl Fn(Vec<usize>) -> std::future::Ready<Result<Value, ApiError>>,
     ) {
         let seen = Rc::new(RefCell::new(Vec::new()));
