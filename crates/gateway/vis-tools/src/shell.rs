@@ -598,16 +598,19 @@ fn observe(
         if tools.cancelled() {
             return Err(cancel_error());
         }
-        let snapshots = tasks
-            .iter()
-            .map(|t| processes.snapshot(&t.started.process))
-            .collect::<Result<Vec<_>, _>>()?;
-        if snapshots
-            .iter()
-            .any(|snap| !matches!(snap.state, ProcessState::Running))
-            || clock.monotonic_ms() >= end
-        {
-            return Ok(snapshots);
+        // Poll the state alone. A snapshot reads whole logs, so take it once.
+        let mut done = false;
+        for task in tasks {
+            done |= !matches!(
+                processes.process_state(&task.started.process)?,
+                ProcessState::Running
+            );
+        }
+        if done || clock.monotonic_ms() >= end {
+            return tasks
+                .iter()
+                .map(|t| processes.snapshot(&t.started.process))
+                .collect();
         }
         processes.pause(end.saturating_sub(clock.monotonic_ms()).min(250));
     }

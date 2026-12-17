@@ -35,6 +35,7 @@ struct Fake<'a> {
     input: RefCell<Vec<u8>>,
     has_bridge: bool,
     request: RefCell<Option<ShellRequest>>,
+    snapshots: Cell<usize>,
 }
 impl Processes for Fake<'_> {
     fn detach(&self, _: &Caller, r: &ShellRequest) -> Result<(), Error> {
@@ -74,6 +75,7 @@ impl Processes for Fake<'_> {
         Ok(state)
     }
     fn snapshot(&self, process: &str) -> Result<ProcessSnapshot, Error> {
+        self.snapshots.set(self.snapshots.get() + 1);
         if self.unreadable_log.get() {
             return Err(Error::tool("Log unavailable or too large."));
         }
@@ -126,6 +128,7 @@ fn rig(clock: &Time, log: Vec<u8>) -> Fake<'_> {
         input: RefCell::new(Vec::new()),
         has_bridge: false,
         request: RefCell::new(None),
+        snapshots: Cell::new(0),
     }
 }
 
@@ -228,8 +231,11 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
             tools.call(&other, "snapshot", args(json!([start]), Value::Null)),
             Some(HostResult::Error { .. })
         ));
+        let before = processes.snapshots.get();
         let v = call(&mut tools, &owner, "wait", json!([start, 10]), Value::Null);
         assert_eq!(v, json!({"state":"running"}));
+        // A wait polls the state and reads the logs once, not on every poll.
+        assert_eq!(processes.snapshots.get() - before, 1);
         assert!(!processes.stop.get());
         let again = call(
             &mut tools,
