@@ -33,8 +33,14 @@ impl fmt::Debug for ControlPipes {
 }
 
 impl ControlPipes {
-    pub fn new(write: impl io::Write + Send + 'static, read: impl io::Read + Send + 'static) -> Self {
-        Self { write: Box::new(write), read: Box::new(read) }
+    pub fn new(
+        write: impl io::Write + Send + 'static,
+        read: impl io::Read + Send + 'static,
+    ) -> Self {
+        Self {
+            write: Box::new(write),
+            read: Box::new(read),
+        }
     }
 }
 
@@ -74,6 +80,12 @@ impl LaunchStdio {
 /// preserve explicit stderr and supply control pipes for sessions and extensions.
 /// Each spawn runs off the calling thread, including artifact checks.
 pub trait Launcher: Send + Sync + 'static {
+    /// Wrap the extension input so the host can fence the actual write on
+    /// the pump thread, not just the earlier request submission.
+    fn extension_input(&self, pipe: Box<dyn io::Write + Send>) -> Box<dyn io::Write + Send> {
+        pipe
+    }
+
     fn spawn(
         &self,
         command: Command,

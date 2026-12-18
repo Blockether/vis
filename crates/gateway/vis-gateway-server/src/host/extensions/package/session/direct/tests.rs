@@ -1,4 +1,7 @@
+use super::approval::{Authority, Cache, Current, Resource, Review};
 use super::*;
+use vis_gateway_core::membership::Actor;
+pub(super) mod approval;
 use vis_gateway_core::extensions::{
     capabilities::{Effects, Helper, Limits, Manifest, Provider, Target},
     packages::{Key, Scope},
@@ -147,6 +150,33 @@ fn snapshot(probe: &Path) -> Snapshot {
 }
 
 #[cfg(target_os = "macos")]
+fn stalled_reader(resources: &Path, probe: &Path) {
+    use std::io::Write;
+    let snapshot = snapshot(probe);
+    let run = snapshot.scratch.0.join("stall");
+    fs::create_dir(&run).unwrap();
+    let jail = Jail::load(resources, &run).unwrap();
+    let mut worker = jail
+        .spawn_leaf(snapshot.native_entry.as_ref().unwrap(), &run, || Ok(()))
+        .unwrap();
+    let mut cache = Cache::default();
+    let review = approval::valid(10);
+    cache.approve(review().unwrap(), 50, &review).unwrap();
+    let mut input = Input {
+        pipe: worker.take_control().unwrap().write,
+        queued: Arc::new(cache.queue(review).unwrap()),
+    };
+    input.write_all(b"hello stall\n").unwrap();
+    let err = input.write_all(&vec![0; 2 * 1024 * 1024]).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+    cache.revoke();
+    assert_eq!(
+        input.write(b"late").unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+}
+
+#[cfg(target_os = "macos")]
 #[tokio::test]
 #[ignore = "requires pinned VIS_JAIL_TEST_RESOURCES and macOS cc"]
 async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
@@ -165,6 +195,7 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             .unwrap()
             .success()
     );
+    stalled_reader(&resources, &probe);
     let mut sibling = Command::new(&probe)
         .arg("wait")
         .env_clear()
@@ -182,9 +213,11 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             .success()
     );
     for (case, revoke) in [
-        ("admit", 0),
-        ("spawn", 1),
-        ("dispatch", 4),
+        ("admit", 3),
+        ("spawn", 4),
+        ("dispatch", 7),
+        ("queued", usize::MAX),
+        ("delivery", usize::MAX),
         ("scope", usize::MAX),
         ("limits", usize::MAX),
         ("tamper", usize::MAX),
@@ -198,7 +231,7 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
         }
         let hash = vis_codec::etag::sha256(&fs::read(&snapshot.installed).unwrap());
         let count = AtomicUsize::new(0);
-        let review = Arc::new(move || {
+        let review: Review = Arc::new(move || {
             let step = count.fetch_add(1, Ordering::SeqCst);
             let mut current = permit(
                 Context {
@@ -211,15 +244,28 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
                 hash,
                 &tree,
             )?;
-            if step > 0 {
+            if step > 3 {
                 match case {
                     "scope" => current.package.scope = Scope::Project("other".into()),
                     "limits" => current.limits.calls = 2.try_into().unwrap(),
                     _ => {}
                 }
             }
-            Ok(current)
+            let mut authority = approval::authority();
+            authority.origin = "remote";
+            if case == "queued" && step >= 3 {
+                authority.grants = std::num::NonZeroU64::new(2);
+            }
+            // Hello, bind, call and six rejected reverse requests precede delivery.
+            if case == "delivery" && step >= 14 {
+                authority.policy = None;
+            }
+            Current::new(current, authority, 10)
         });
+        let mut cache = Cache::default();
+        cache.approve(review().unwrap(), 50, &review).unwrap();
+        let queued = cache.queue(review).unwrap();
+        let mut delivered = None;
         let result = invoke(
             &snapshot,
             if case == "missing" {
@@ -227,9 +273,13 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             } else {
                 &resources
             },
-            review,
+            queued,
             CallId("probe".into()),
             Object::from_iter([("pid".into(), json!(sibling.id()))]),
+            |value| {
+                delivered = Some(value);
+                Ok(())
+            },
         )
         .await;
         let run = snapshot.scratch.0.join("direct");
@@ -243,8 +293,8 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             "../outside",
         ] {
             let expected = match name {
-                "started" | "confined" => matches!(case, "dispatch" | "success"),
-                "called" | "private" => case == "success",
+                "started" | "confined" => matches!(case, "dispatch" | "delivery" | "success"),
+                "called" | "private" => matches!(case, "delivery" | "success"),
                 _ => false,
             };
             assert_eq!(
@@ -254,9 +304,11 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             );
         }
         if case == "success" {
-            assert_eq!(result.unwrap(), json!("done"));
+            result.unwrap();
+            assert_eq!(delivered, Some(json!("done")));
         } else {
             assert!(result.is_err());
+            assert!(delivered.is_none());
         }
     }
     assert!(sibling.wait().unwrap().success());

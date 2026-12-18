@@ -1,0 +1,235 @@
+//! One host-owned consent slot per approval. Installation receipts and delegated
+//! grants cannot populate it. Never serialize it or keep it alive from a job.
+use super::{Boundary, Permit, denied};
+use std::{
+    io,
+    num::NonZeroU64,
+    sync::{Arc, Mutex, MutexGuard},
+};
+use vis_gateway_core::membership::Actor;
+
+#[derive(PartialEq, Eq)]
+pub(in super::super) enum Resource {
+    Session(String),
+    Space(String),
+}
+
+/// Resolve from trusted rows in one snapshot. Revisions must advance on every
+/// change, including revoke/regrant. None means denied or not known to be live.
+pub(in super::super) struct Authority<'a> {
+    pub actor: Actor<'a>,
+    pub origin: &'a str,
+    pub target: &'a str,
+    pub resource: Resource,
+    pub policy: Option<NonZeroU64>,
+    pub grants: Option<NonZeroU64>,
+    /// Earliest credential, policy or grant deadline, in Unix milliseconds.
+    pub expires_at: u64,
+}
+
+#[derive(PartialEq, Eq)]
+struct Binding {
+    permit: Permit,
+    origin: String,
+    subject: String,
+    resource: Resource,
+    policy: NonZeroU64,
+    grants: NonZeroU64,
+    expires_at: u64,
+}
+
+pub(in super::super) struct Current {
+    binding: Binding,
+    now_at: u64,
+}
+
+impl Current {
+    pub(in super::super) fn new(
+        permit: Permit,
+        authority: Authority<'_>,
+        now_at: u64,
+    ) -> io::Result<Self> {
+        let Actor::User { audience, subject } = authority.actor else {
+            return Err(denied());
+        };
+        let (Resource::Session(id) | Resource::Space(id)) = &authority.resource;
+        let boundary = if authority.origin != authority.target {
+            Boundary::Federated
+        } else if subject == permit.provider.1 {
+            Boundary::SameUserLocal
+        } else {
+            Boundary::OtherUserLocal
+        };
+        if [subject, authority.origin, authority.target, id]
+            .iter()
+            .any(|id| id.is_empty() || id.trim() != *id)
+            || audience != authority.target
+            || authority.target != permit.provider.0
+            || permit.boundary != boundary
+            || now_at >= authority.expires_at
+        {
+            return Err(denied());
+        }
+        Ok(Self {
+            now_at,
+            binding: Binding {
+                permit,
+                origin: authority.origin.into(),
+                subject: subject.into(),
+                resource: authority.resource,
+                policy: authority.policy.ok_or_else(denied)?,
+                grants: authority.grants.ok_or_else(denied)?,
+                expires_at: authority.expires_at,
+            },
+        })
+    }
+}
+
+/// Read the live principal, grant intersection, policy, export and clock again.
+/// Reads run under the decision lock. They must not call back into the cache.
+/// Serialize changes with dispatch; never revoke while holding a row lock.
+pub(in super::super) type Review = Arc<dyn Fn() -> io::Result<Current> + Send + Sync>;
+
+struct Decision {
+    binding: Binding,
+    expires_at: u64,
+    last_at: Mutex<Option<u64>>,
+}
+
+impl Decision {
+    fn guard(&self, review: &Review) -> io::Result<MutexGuard<'_, Option<u64>>> {
+        let mut last = self.last_at.lock().map_err(|_| denied())?;
+        // Consume the prior timestamp first. A failed live read (including
+        // expired credentials) must not leave the old decision reusable.
+        let previous = last.take().ok_or_else(denied)?;
+        let current = review()?;
+        if current.now_at >= self.expires_at
+            || current.now_at < previous
+            || current.binding != self.binding
+        {
+            return Err(denied());
+        }
+        *last = Some(current.now_at);
+        Ok(last)
+    }
+}
+
+/// Dropping or replacing the slot invalidates all outstanding queue tickets,
+/// even when a new approval covers exactly the same operation.
+#[derive(Default)]
+pub(in super::super) struct Cache(Option<Arc<Decision>>);
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        self.revoke();
+    }
+}
+
+impl Cache {
+    /// Only after explicit local consent to the displayed binding and deadline.
+    pub(in super::super) fn approve(
+        &mut self,
+        displayed: Current,
+        expires_at: u64,
+        review: &Review,
+    ) -> io::Result<()> {
+        self.revoke();
+        let decision = Decision {
+            expires_at: expires_at.min(displayed.binding.expires_at),
+            binding: displayed.binding,
+            last_at: Mutex::new(Some(displayed.now_at)),
+        };
+        drop(decision.guard(review)?);
+        self.0 = Some(Arc::new(decision));
+        Ok(())
+    }
+
+    pub(in super::super) fn revoke(&mut self) {
+        // Wait for any committed spawn, write or delivery, never its response.
+        if let Some(decision) = self.0.take() {
+            *decision
+                .last_at
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+    }
+
+    pub(in super::super) fn queue(&self, review: Review) -> io::Result<Queued> {
+        let decision = self.0.as_ref().ok_or_else(denied)?;
+        drop(decision.guard(&review)?);
+        Ok(Queued {
+            decision: decision.clone(),
+            review,
+        })
+    }
+}
+
+pub(in super::super) struct Queued {
+    decision: Arc<Decision>,
+    review: Review,
+}
+
+impl Queued {
+    pub(super) fn permit(&self) -> &Permit {
+        &self.decision.binding.permit
+    }
+    pub(super) fn check(&self) -> io::Result<()> {
+        self.guard().map(drop)
+    }
+
+    pub(super) fn guard(&self) -> io::Result<impl Drop + '_> {
+        self.decision.guard(&self.review)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::extensions::package::session::direct::tests::approval::valid;
+
+    #[test]
+    fn the_decision_stays_locked_through_the_actual_pipe_write() {
+        use std::io::Write;
+        struct Probe(Arc<Decision>);
+        impl Write for Probe {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                assert!(matches!(
+                    self.0.last_at.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ));
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut cache = Cache::default();
+        cache.approve(valid(10)().unwrap(), 50, &valid(10)).unwrap();
+        let queued = Arc::new(cache.queue(valid(11)).unwrap());
+        let mut input = super::super::Input {
+            pipe: Box::new(Probe(queued.decision.clone())),
+            queued,
+        };
+        input.write_all(b"first").unwrap();
+        cache.revoke();
+        assert!(input.write_all(b"second").is_err());
+    }
+
+    #[test]
+    fn revocation_fences_tickets_even_while_another_check_holds_the_decision() {
+        for replace in [false, true] {
+            let mut cache = Cache::default();
+            cache.approve(valid(10)().unwrap(), 50, &valid(10)).unwrap();
+            let queued = cache.queue(valid(11)).unwrap();
+            let in_flight = queued.decision.clone();
+            if replace {
+                cache.approve(valid(12)().unwrap(), 50, &valid(12)).unwrap();
+                assert!(cache.queue(valid(13)).is_ok());
+            } else {
+                drop(cache);
+            }
+            assert!(queued.check().is_err());
+            assert!(in_flight.guard(&valid(14)).is_err());
+        }
+    }
+}

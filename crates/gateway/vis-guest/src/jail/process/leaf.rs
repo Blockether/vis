@@ -5,11 +5,11 @@ use std::path::Path;
 impl Jail {
     /// Both paths belong to a fresh, private host snapshot. The entry must be
     /// the reviewed binary, outside the writable run directory.
-    pub fn spawn_leaf(
+    pub fn spawn_leaf<G>(
         &self,
         entry: &Path,
         run: &Path,
-        authorize: impl FnOnce() -> io::Result<()>,
+        authorize: impl FnOnce() -> io::Result<G>,
     ) -> io::Result<Box<dyn WorkerProcess>> {
         if entry.canonicalize()? != entry
             || run.canonicalize()? != run
@@ -35,13 +35,16 @@ impl Jail {
             jail: self.clone(),
             retired: Mutex::new(Vec::new()),
         });
-        authorize()?;
-        let started = self.spawn(&command, policy, false)?;
+        let started = {
+            let _guard = authorize()?;
+            self.spawn(&command, policy, false)?
+        };
         let (mut child, streams) = child_streams(started, false, Some((owned, owner)))?;
         let write = streams.stdin.ok_or_else(|| invalid("Missing leaf input"))?;
         let read = streams
             .stdout
             .ok_or_else(|| invalid("Missing leaf output"))?;
+        nonblocking(&write)?;
         child.control = Some(ControlPipes::new(write, read));
         if let Some(stderr) = streams.stderr {
             child

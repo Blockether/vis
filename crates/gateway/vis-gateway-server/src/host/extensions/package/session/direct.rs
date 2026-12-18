@@ -2,6 +2,9 @@
 //! service is delegable here: the pump checks NoCalls on every frame, including
 //! bind. This also excludes shell, host programs, MCP, jobs and nested tools.
 use super::*;
+
+pub(super) mod approval;
+use approval::Queued;
 use std::process::Command;
 use vis_gateway_core::extensions::capabilities::{
     Boundary, Context, Delegation, Descriptor, Effects, Installation, Isolation, Limits,
@@ -38,6 +41,7 @@ pub(super) struct Permit {
     idempotent: bool,
     require_jail: bool,
     version: String,
+    host_permissions: BTreeSet<String>,
 }
 
 impl Permit {
@@ -82,17 +86,8 @@ impl Permit {
             idempotent: active.idempotent,
             require_jail: delegation.require_jail,
             version: manifest.version.into(),
+            host_permissions: installation.approved_host_permissions.clone(),
         })
-    }
-}
-
-type Review = Arc<dyn Fn() -> io::Result<Permit> + Send + Sync>;
-
-fn recheck(review: &Review, permit: &Permit) -> io::Result<()> {
-    if review()? == *permit {
-        Ok(())
-    } else {
-        Err(denied())
     }
 }
 
@@ -101,11 +96,35 @@ struct Leaf {
     run: PathBuf,
     root: PathBuf,
     jail: Jail,
-    permit: Arc<Permit>,
-    review: Review,
+    queued: Arc<Queued>,
+}
+
+struct Input {
+    pipe: Box<dyn io::Write + Send>,
+    queued: Arc<Queued>,
+}
+
+impl io::Write for Input {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let _guard = self.queued.guard()?;
+        // The pipe is nonblocking. WouldBlock ends this frame and the pump
+        // drops its writer. Never resume a partial frame after a timeout.
+        self.pipe.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.pipe.flush()
+    }
 }
 
 impl NativeLauncher for Leaf {
+    fn extension_input(&self, pipe: Box<dyn io::Write + Send>) -> Box<dyn io::Write + Send> {
+        Box::new(Input {
+            pipe,
+            queued: self.queued.clone(),
+        })
+    }
+
     fn spawn(
         &self,
         command: Command,
@@ -122,19 +141,20 @@ impl NativeLauncher for Leaf {
             })
             || stdio.stdout.is_some()
             || stdio.stderr.is_some()
-            || tree_digest(&self.root)? != self.permit.tree
+            || tree_digest(&self.root)? != self.queued.permit().tree
         {
             return Err(denied());
         }
-        let authorize = || recheck(&self.review, &self.permit);
-        match self.permit.isolation {
+        let authorize = || self.queued.guard();
+        match self.queued.permit().isolation {
             #[cfg(target_os = "macos")]
             Isolation::Jailed => self.jail.spawn_leaf(&self.entry, &self.run, authorize),
             #[cfg(not(target_os = "macos"))]
             Isolation::Jailed => Err(denied()),
             Isolation::LocalUnjailed => {
-                authorize()?;
+                let _guard = authorize()?;
                 Launcher::unconfined(self.jail.clone(), self.run.clone(), self.run.clone())
+                    .with_nonblocking_input()
                     .spawn(command, purpose, stdio)
             }
         }
@@ -144,14 +164,18 @@ impl NativeLauncher for Leaf {
 /// Only for the host dispatcher. Keep the approved private snapshot alive for
 /// the entire call. The review callback must check the same principal, grant,
 /// boundary and active package at each use, including on the spawn thread.
+/// Deliver synchronously under the decision lock; never reenter the cache.
 pub(super) async fn invoke(
     snapshot: &Snapshot,
     resources: &Path,
-    review: Review,
+    queued: Queued,
     call: CallId,
     arguments: Object,
-) -> io::Result<Value> {
-    let permit = Arc::new(review()?);
+    deliver: impl FnOnce(Value) -> io::Result<()>,
+) -> io::Result<()> {
+    let queued = Arc::new(queued);
+    queued.check()?;
+    let permit = queued.permit();
     let entry = snapshot.native_entry.as_ref().ok_or_else(denied)?;
     let bytes = fs::read(snapshot.root.join("vis-extension.json"))?;
     if snapshot
@@ -184,8 +208,7 @@ pub(super) async fn invoke(
         root: snapshot.root.clone(),
         run: run.clone(),
         jail,
-        permit: permit.clone(),
-        review: review.clone(),
+        queued: queued.clone(),
     };
     let worker = PackageRuntime::native(
         entry.clone(),
@@ -197,8 +220,6 @@ pub(super) async fn invoke(
     .start_native()
     .await
     .map_err(|_| denied())?;
-    let check = || recheck(&review, &permit);
-    check()?;
     worker
         .hello(Hello {
             protocol_version: PROTOCOL_VERSION,
@@ -207,7 +228,6 @@ pub(super) async fn invoke(
         })
         .await
         .map_err(|_| denied())?;
-    check()?;
     let bound = worker
         .bind(Bind {
             package: None,
@@ -226,7 +246,6 @@ pub(super) async fn invoke(
     {
         return Err(denied());
     }
-    check()?;
     let result = worker
         .call(Call {
             package: None,
@@ -238,8 +257,8 @@ pub(super) async fn invoke(
         })
         .await
         .map_err(|_| denied())?;
-    check()?;
-    Ok(result)
+    let _guard = queued.guard()?;
+    deliver(result)
 }
 
 #[cfg(test)]

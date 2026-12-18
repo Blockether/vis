@@ -54,6 +54,7 @@ pub struct Launcher {
     home: PathBuf,
     temp: PathBuf,
     confined: bool,
+    nonblocking_input: bool,
     /// The runtime end of the session descriptor socket.
     channel: Option<Arc<std::os::fd::OwnedFd>>,
 }
@@ -83,8 +84,16 @@ impl Launcher {
             home,
             temp,
             confined: true,
+            nonblocking_input: false,
             channel: None,
         }
+    }
+
+    /// Direct calls must not hold an approval lock while waiting for capacity.
+    #[must_use]
+    pub fn with_nonblocking_input(mut self) -> Self {
+        self.nonblocking_input = true;
+        self
     }
 
     /// Give each session worker this socket as descriptor
@@ -417,6 +426,9 @@ impl crate::native::Launcher for Launcher {
         let read = streams
             .stdout
             .ok_or_else(|| io::Error::other("Missing child output"))?;
+        if self.nonblocking_input {
+            nonblocking(&write)?;
+        }
         child.control = Some(ControlPipes::new(write, read));
         if let Some(stderr) = streams.stderr {
             child.pumps.push(

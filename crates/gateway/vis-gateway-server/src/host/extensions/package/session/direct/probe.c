@@ -45,6 +45,11 @@ int main(int argc, char **argv, char **env) {
     if (errno != EPERM && errno != EACCES) return 10;
     mark("confined");
     receive("hello");
+    if (strstr(line, "stall")) {
+        sleep(1);
+        while (getchar() != EOF) {}
+        return 0;
+    }
     puts("{\"id\":1,\"value\":{\"protocol_version\":1,\"capabilities\":[]}}");
     receive("bind");
     puts("{\"id\":2,\"value\":{\"bound\":[\"echo\"]}}");

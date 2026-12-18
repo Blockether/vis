@@ -171,17 +171,20 @@ impl PackageRuntime {
             .logs
             .as_deref()
             .map_or_else(LaunchStdio::default, LaunchStdio::worker_logs);
-        let mut process = Process::spawn_package(self.launcher, command, purpose, stdio, deadline)
-            .map_err(|error| {
-                crate::log::line(
-                    None,
-                    format_args!("Cannot launch the runtime package: {error}"),
-                );
-                start_process_fault(error, "Cannot launch the confined runtime package.")
-            })?;
+        let mut process =
+            Process::spawn_package(self.launcher.clone(), command, purpose, stdio, deadline)
+                .map_err(|error| {
+                    crate::log::line(
+                        None,
+                        format_args!("Cannot launch the runtime package: {error}"),
+                    );
+                    start_process_fault(error, "Cannot launch the confined runtime package.")
+                })?;
         let pipes = process.take_control().map_err(io_fault)?;
         let live = Arc::new(Live {
-            writer: Arc::new(Mutex::new(Writer::new(pipes.write))),
+            writer: Arc::new(Mutex::new(Writer::new(
+                self.launcher.extension_input(pipes.write),
+            ))),
             seq: Arc::default(),
             sharing,
             state: Mutex::new(State::default()),
