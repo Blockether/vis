@@ -751,6 +751,8 @@ export type ProjectGroupReading = {
    * step reads that project's page and wall again, and leaves the other projects alone.
    */
   nudges?: ReadonlyMap<string, number>;
+  /** The last "collapse all" or "expand all": every project takes it once. */
+  foldAll?: { open: boolean; at: number };
 };
 
 /** One project-creation lifecycle, shared so headers report the request they started. */
@@ -973,6 +975,12 @@ export const ProjectGroup = memo(function ProjectGroup({
     writeProjectFold(foldKey, open);
     setIsOpen(open);
   };
+  const foldAll = reading.foldAll;
+  useEffect(() => {
+    if (!foldAll) return;
+    writeProjectFold(foldKey, foldAll.open);
+    setIsOpen(foldAll.open);
+  }, [foldAll, foldKey]);
   // THE WALL THIS READER WAS SHOWN LAST TIME, held by the client beside the project's head:
   // a cold start names its bands from it on the first frame instead of after a round trip,
   // and the read below confirms or replaces it (`heldSessionGroups`).

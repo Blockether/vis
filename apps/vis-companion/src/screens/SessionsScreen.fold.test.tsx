@@ -77,6 +77,26 @@ describe('folding a project', () => {
     }
   });
 
+  // Reported (paraphrased: projects like Codex, with the list's options by Projects):
+  // the Projects header folds and opens every project at once, and the fold is kept.
+  it('folds and opens every project from the Projects header', async () => {
+    const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
+    try {
+      await waitFor(() => expect(view.getByText('alpha 0')).toBeVisible());
+      fireEvent.click(view.getByRole('button', { name: 'Project list options' }));
+      fireEvent.click(await view.findByText('Expand all projects'));
+      await waitFor(() => expect(view.getByLabelText('Collapse beta')).toBeVisible());
+      expect(view.getByLabelText('Collapse alpha')).toBeVisible();
+      fireEvent.click(view.getByRole('button', { name: 'Project list options' }));
+      fireEvent.click(await view.findByText('Collapse all projects'));
+      await waitFor(() => expect(view.getByLabelText('Expand alpha')).toBeVisible());
+      expect(view.getByLabelText('Expand beta')).toBeVisible();
+      expect(view.queryAllByText(/(alpha|beta) \d/)).toHaveLength(0);
+    } finally {
+      view.restore();
+    }
+  });
+
   it('shows what a query matched, fold or no fold', async () => {
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     try {

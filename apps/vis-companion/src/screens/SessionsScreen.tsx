@@ -16,6 +16,7 @@ import {
   MachineProjectsButton,
   MachineSwitcher,
   MachineTab,
+  ProjectsHeader,
   PullToSearchHint,
 } from '../components/SessionNavigator';
 import {
@@ -2031,6 +2032,8 @@ export function SessionsScreen({
   );
 
   const pageSize = useSessionsPerPage();
+  // The last "collapse all" or "expand all" from the Projects header.
+  const [foldAll, setFoldAll] = useState<{ open: boolean; at: number }>();
 
   // The list builds its groups from the gateway's project overviews, and the search dialog
   // builds them from the complete local match set. Both stay inside their own machine.
@@ -2045,6 +2048,7 @@ export function SessionsScreen({
           reads: machineReads.get(machineKey(entry.machine.conn)) ?? 0,
           pageCheck,
           nudges: projectNudges.get(machineKey(entry.machine.conn)),
+          foldAll,
         },
         // Keep canonical gateway paths for identity and creation; shorten only for paint.
         groups: projectGroups(
@@ -2055,7 +2059,7 @@ export function SessionsScreen({
           stoppedReadSinceCounted(entry.machine, (session) => isRowSeen(entry.machine.conn, session)),
         ),
       })),
-    [listed, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges],
+    [listed, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges, foldAll],
   );
   const foundSections = useMemo(
     () =>
@@ -2214,8 +2218,8 @@ export function SessionsScreen({
 
   const showStrip = machines.length > 0;
 
-  // ONE VERB, ONE PLACE: the strip beside the switch, on the row that names the
-  // machine it adds a project to (`ui.test.tsx` counts the call site).
+  // ONE VERB, ONE PLACE: the Projects header over the list it adds to. It adds to the
+  // machine the switch has picked.
   const projectsVerb =
     scopeMachine && !scopeMachine.error ? (
       <MachineProjectsButton
@@ -2478,6 +2482,12 @@ export function SessionsScreen({
           ref={listRef}
           className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-3' : 'pb-[calc(0.75rem+env(safe-area-inset-bottom))]'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
         >
+          {/* The caption over every project, with the plus that adds one. */}
+          <div className="sticky top-0 z-20">
+            <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
+              {projectsVerb}
+            </ProjectsHeader>
+          </div>
           {sessions === null ? (
             <NavigatorSkeleton />
           ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
@@ -2524,8 +2534,6 @@ export function SessionsScreen({
                 {creating.label}
               </span>
             )}
-            {/* Open the selected machine's projects from the named action beside it. */}
-            {projectsVerb}
             {machineActions}
           </div>
         </div>

@@ -132,6 +132,7 @@ import {
   Reply,
   Search,
   Settings,
+  SlidersHorizontal,
   Share2,
   Square,
   SquarePen,
@@ -561,6 +562,11 @@ export function RefreshIcon({ isBusy = false, className }: { isBusy?: boolean; c
 }
 export function SettingsIcon({ className }: { className?: string }) {
   return <Mark icon={Settings} className={className} />;
+}
+
+/** How a list is shown: its sort, filter and fold. */
+export function ViewOptionsIcon({ className }: { className?: string }) {
+  return <Mark icon={SlidersHorizontal} className={className} />;
 }
 
 /** The desk's sidebar, as the one glyph every desktop app uses for putting it away. */

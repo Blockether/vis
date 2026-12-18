@@ -102,13 +102,20 @@ describe('the app bar', () => {
     return view;
   };
 
-  it('keeps search and preferences beside the project button in the machine bar', async () => {
+  // Reported (paraphrased: the plus for projects belongs up by Projects, not at the
+  // bottom): the project plus stands in the Projects header; search and preferences stay below.
+  it('puts the project plus in the Projects header and keeps search and preferences in the machine bar', async () => {
     const view = await mount();
     const bar = screen.getByRole('group', { name: 'Machine bar' });
-    for (const name of ['New project on laptop', 'Search sessions', 'Open preferences']) {
+    const projects = screen.getByRole('group', { name: 'Projects' });
+    const plus = screen.getByRole('button', { name: 'New project on laptop' });
+    expect(projects).toContainElement(plus);
+    expect(bar).not.toContainElement(plus);
+    expect(within(projects).getByRole('button', { name: 'Project list options' })).toBeVisible();
+    for (const name of ['Search sessions', 'Open preferences']) {
       const button = screen.getByRole('button', { name });
       expect(bar).toContainElement(button);
-      expect(button.querySelector('svg')).toHaveClass(name === 'New project on laptop' ? 'size-5' : 'size-4');
+      expect(button.querySelector('svg')).toHaveClass('size-4');
     }
     view.unmount();
     view.restore();

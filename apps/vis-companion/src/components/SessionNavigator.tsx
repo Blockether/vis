@@ -18,7 +18,17 @@ import {
 import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
-import { ChevronIcon, FolderIcon, LoadingIcon, PlusIcon, SearchIcon } from './icons';
+import {
+  ChevronIcon,
+  CollapseAllIcon,
+  ExpandAllIcon,
+  FolderIcon,
+  LoadingIcon,
+  PlusIcon,
+  SearchIcon,
+  ViewOptionsIcon,
+} from './icons';
+import { DropdownMenu } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { cn } from '@/lib/utils';
@@ -870,7 +880,47 @@ export function MachineProjectsButton({
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      <PlusIcon className="size-5" />
+      <PlusIcon className="size-4" />
     </Button>
+  );
+}
+
+/**
+ * The caption over every project, with the list's own verbs beside it: its view options
+ * and the plus that adds a project. The plus lives here, over the list it adds to.
+ */
+export function ProjectsHeader({
+  onFoldAll,
+  children,
+}: {
+  /** Fold or open every project on the list. */
+  onFoldAll: (open: boolean) => void;
+  /** The add-project button, when a machine can take one. */
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Projects"
+      className="flex min-h-10 shrink-0 items-center gap-1 bg-panel pl-4 mouse:min-h-8"
+    >
+      <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium text-dialog-hint">
+        Projects
+      </span>
+      <span className={`flex shrink-0 items-center gap-1 ${ICON_END}`}>
+        <DropdownMenu
+          label="Project list options"
+          variant="band"
+          align="end"
+          icon={<ViewOptionsIcon className="size-4" />}
+          items={[
+            { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-3.5" /> },
+            { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-3.5" /> },
+          ]}
+          onSelect={(id) => onFoldAll(id === 'expand')}
+        />
+        {children}
+      </span>
+    </div>
   );
 }
