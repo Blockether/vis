@@ -1283,7 +1283,8 @@ describe('Activity follows the combined Python source', () => {
       for (const band of painted.container.querySelectorAll(
         '[data-execution-code], [data-code-result], [data-execution-activity]',
       )) {
-        expect(band.className).not.toMatch(/\bborder-l(?:-|\b)/);
+        // A step sits on the page: a thin left rule groups it, no fill.
+        expect(band.className).not.toMatch(/\bbg-(?:trace|code|result|thinking-surface)\b/);
       }
       fireEvent.click(painted.getByRole('button', { name: 'Expand result' }));
       expect(painted.container.textContent).toContain('result body');
@@ -1967,7 +1968,7 @@ describe('steps between progress notes', () => {
   ];
   // Each reasoning band, read as its paragraphs.
   const bands = (root: HTMLElement) =>
-    [...root.querySelectorAll('.bg-thinking-surface')].map((band) =>
+    [...root.querySelectorAll('[data-search-side="thinking"]')].map((band) =>
       [...band.querySelectorAll('p')].map((paragraph) => paragraph.textContent),
     );
   const follows = (before: Node, after: Node) =>
@@ -2175,7 +2176,7 @@ describe('steps between progress notes', () => {
       'Expand steps: 1 observation',
     );
     fireEvent.click(first);
-    const [band] = painted.container.querySelectorAll('.bg-thinking-surface');
+    const [band] = painted.container.querySelectorAll('[data-search-side="thinking"]');
     const [opened] = traces(painted.container);
     expect(band).toHaveTextContent('THINKING');
     expect(first).toHaveAttribute('aria-expanded', 'true');

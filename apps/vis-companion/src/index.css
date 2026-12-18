@@ -336,10 +336,10 @@
   --color-input: var(--input-field-bg);
   --color-button: var(--button-bg);
   --color-button-foreground: var(--button-fg);
-  /* One quiet surface for a step: thinking, code, result and Activity. Half way from the
-     code ground to the page, so the step reads as a group without a dark slab. */
-  --color-trace: color-mix(in oklab, var(--code-bg) 50%, var(--answer-bg));
-  --color-thinking-surface: var(--color-trace);
+  /* A step (thinking, code, result, Activity) sits on the page itself; a thin left rule
+     groups it. Quiet fills such as media placeholders keep their own ground. */
+  --color-trace: transparent;
+  --color-thinking-surface: color-mix(in oklab, var(--code-bg) 50%, var(--answer-bg));
   --color-you-message: var(--user-bubble-bg);
   --color-you-message-foreground: var(--user-bubble-fg);
   --color-you-role: var(--user-role-fg);

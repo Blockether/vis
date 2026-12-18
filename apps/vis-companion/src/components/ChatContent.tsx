@@ -1506,7 +1506,7 @@ const ToolCard = memo(function ToolCard({
       <div
         data-search-parts={searchPart}
         data-code-result
-        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-trace' : 'bg-result'} ${embedded ? '' : 'pb-1'}`}
+        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? '' : 'bg-result pb-1'}`}
       >
         <div className="flex min-h-8 items-center gap-2">
           <CollapsibleTrigger
@@ -1532,7 +1532,7 @@ const ToolCard = memo(function ToolCard({
     );
   if (embedded)
     return (
-      <div data-code-result className="min-w-0 bg-trace pb-1 text-meta text-code-result">
+      <div data-code-result className="min-w-0 pb-1 text-meta text-code-result">
         {interrupted ? (
           <Text variant="band-label" ink="hint">{stateLabel}</Text>
         ) : (
@@ -1641,7 +1641,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
         ))}
       <div
         data-code-result
-        className={`min-w-0 bg-trace px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
+        className={`min-w-0 border-l border-edge-strong px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
       >
         <div className="flex min-h-8 items-center gap-2">
           <CollapsibleTrigger
@@ -1713,7 +1713,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   const lineCount = value ? value.split('\n').length : 0;
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
-    <section className="relative z-0 min-w-0 bg-trace px-3" data-execution-code>
+    <section className="relative z-0 min-w-0 border-l border-edge-strong px-3" data-execution-code>
       <div className="flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7">
         {showCode ? (
           <CollapsibleTrigger
@@ -2032,7 +2032,7 @@ const FormTrace = memo(function FormTrace({
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
       {forms[0].comment?.trim() && (
-        <div className="mb-1 bg-thinking-surface px-3 py-1.5 text-ui text-vis-message mouse:text-title">
+        <div className="mb-1 border-l border-edge-strong px-3 py-1.5 text-ui text-vis-message mouse:text-title">
           <Markdown compact>{forms[0].comment}</Markdown>
         </div>
       )}
@@ -2050,7 +2050,7 @@ const FormTrace = memo(function FormTrace({
       )}
       {showCode && <FailedCards cards={failures} />}
       <div
-        className={hasActivity ? 'relative z-0 min-w-0 bg-trace px-3' : 'min-w-0'}
+        className={hasActivity ? 'relative z-0 min-w-0 border-l border-edge-strong px-3' : 'min-w-0'}
         data-execution-group={hasActivity || undefined}
       >
         <div
@@ -2285,7 +2285,7 @@ export const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 bg-thinking-surface px-3 py-2 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 border-l border-edge-strong px-3 py-2 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
