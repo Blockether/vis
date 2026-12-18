@@ -117,9 +117,45 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-// Match vis-inference-c's batch split: centre the cut on the quietest 300 ms
-// in the last 40% of a 20 s window. A brief hesitation is not an endpoint.
-function dictationCut(frames: Int16Array[], rate: number, previewSamples: number): number {
+// A phrase this long ends at its next pause. Its words then stay in the draft, and the
+// preview covers only the phrase still being spoken.
+const PHRASE_SECONDS = 6;
+
+// One preview at a time, at most this often. Each one decodes the whole unfinished phrase.
+const PREVIEW_EVERY_SECONDS = 2;
+
+// Match vis-inference-c's pause: 300 ms below a tenth of the buffer's RMS. Returns the
+// centre of the last pause at least two seconds in, or 0.
+function pauseCut(frames: Int16Array[], rate: number): number {
+  const step = Math.round(rate / 50);
+  const energy: number[] = [];
+  let sum = 0;
+  let count = 0;
+  for (const frame of frames) {
+    for (const value of frame) {
+      sum += value * value;
+      if (++count === step) {
+        energy.push(sum);
+        sum = 0;
+        count = 0;
+      }
+    }
+  }
+  if (!energy.length) return 0;
+  const quiet = (0.01 * energy.reduce((total, e) => total + e, 0)) / energy.length;
+  let cut = 0;
+  let run = 0;
+  for (let i = 0; i < energy.length; i++) {
+    run = energy[i] <= quiet ? run + 1 : 0;
+    const centre = i - Math.floor(run / 2);
+    if (run >= 15 && centre >= 100) cut = centre * step;
+  }
+  return cut;
+}
+
+// Without a pause, match vis-inference-c's batch split: centre the cut on the quietest
+// 300 ms in the last 40% of a 20 s window.
+function dictationCut(frames: Int16Array[], rate: number): number {
   const step = Math.round(rate / 50);
   const energy = new Float64Array(1000);
   let sample = 0;
@@ -131,13 +167,11 @@ function dictationCut(frames: Int16Array[], rate: number, previewSamples: number
     if (sample === step * energy.length) break;
   }
   let best = Infinity;
-  // A blank segment can use its preview only if none of those words spill
-  // into the next segment. Prefer a quiet cut after the preview.
-  let cut = previewSamples;
+  let cut = 0;
   let sum = 0;
   for (let i = 0; i < energy.length; i++) {
     sum += energy[i] - (energy[i - 15] ?? 0);
-    if (i >= 600 && (i - 7) * step >= previewSamples && sum <= best) {
+    if (i >= 600 && sum <= best) {
       best = sum;
       cut = (i - 7) * step;
     }
@@ -168,7 +202,6 @@ class DictationBuffer {
   private retryAt = 0;
   private samples = 0;
   private nextPreview = 1;
-  private previewSamples = 0;
   private freshAudio = false;
   private readonly rate: number;
   private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
@@ -193,8 +226,10 @@ class DictationBuffer {
 
   private drain() {
     if (this.paused || this.pending || this.samples < this.retryAt) return;
-    while (this.samples > 20 * this.rate) {
-      const count = dictationCut(this.frames, this.rate, this.previewSamples);
+    for (;;) {
+      let count = this.samples >= PHRASE_SECONDS * this.rate ? pauseCut(this.frames, this.rate) : 0;
+      if (!count && this.samples > 20 * this.rate) count = dictationCut(this.frames, this.rate);
+      if (!count) break;
       let left = count;
       const phrase: Int16Array[] = [];
       for (const frame of this.frames) {
@@ -220,8 +255,7 @@ class DictationBuffer {
     if (!this.show || this.preview || this.samples < this.nextPreview * this.rate) return;
     if (!this.freshAudio) return;
     this.freshAudio = false;
-    this.nextPreview = this.samples / this.rate + 0.75;
-    this.previewSamples = this.samples;
+    this.nextPreview = this.samples / this.rate + PREVIEW_EVERY_SECONDS;
     this.preview = new AbortController();
     void this.show(encodePcmWav(this.frames, this.rate), this.preview.signal)
       .catch(() => { /* The final decode still owns all the audio. */ })
@@ -235,7 +269,6 @@ class DictationBuffer {
   private consume(count: number) {
     this.preview?.abort();
     this.nextPreview = 1;
-    this.previewSamples = 0;
     this.retryAt = 0;
     this.samples -= count;
     this.frames = afterSamples(this.frames, count);

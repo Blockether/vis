@@ -138,7 +138,7 @@ it('keeps recording beyond fifteen minutes when segments are acknowledged', asyn
   await recording.cancel();
 });
 
-it('covers the preview in one segment so it can rescue a blank decode without repeating the tail', async () => {
+it('ends a phrase in its pause and returns every later sample on stop', async () => {
   const feed = dictationAudio();
   const onPreview = vi.fn(async (_wav: Blob) => {});
   const onSegment = vi.fn(async (_wav: Blob) => {});
@@ -152,7 +152,8 @@ it('covers the preview in one segment so it can rescue a blank decode without re
   feed(0.5);
   const rest = await tail;
   const bytes = onSegment.mock.calls[0][0].size - 44;
-  expect(bytes).toBeGreaterThanOrEqual(18.3 * 32000);
+  // The pause runs from frame 750 to 765 of 20 ms; the cut is its centre.
+  expect(bytes).toBe(757 * 640);
   expect(bytes + rest.size - 44).toBe(22.4 * 32000);
 });
 
@@ -212,15 +213,15 @@ it('starts previewing at one second and catches up without waiting for another f
   const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
   feed(1);
   expect(onPreview).toHaveBeenCalledTimes(1);
-  feed(0.75);
+  feed(2);
   expect(onPreview).toHaveBeenCalledTimes(1);
   done();
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
-  expect(onPreview.mock.calls[1][0].size).toBe(44 + 1.75 * 32000);
+  expect(onPreview.mock.calls[1][0].size).toBe(44 + 3 * 32000);
   feed(0.5);
   const tail = recording.stop();
   feed(0.5);
-  expect((await tail).size).toBe(44 + 3.35 * 32000);
+  expect((await tail).size).toBe(44 + 4.6 * 32000);
   done();
 });
 
@@ -364,4 +365,37 @@ it('keeps a dictation out of the iOS Now Playing card', async () => {
 
   expect(wired).not.toContain(speakers);
   expect(processor.connect).toHaveBeenCalledWith(sink);
+});
+
+// A preview every 0.75 s forced the 20 s cut after the newest preview: mid-word, and the
+// whole phrase was re-sent on every preview.
+it('ends a long phrase in its pause even after a newer preview', async () => {
+  const feed = dictationAudio();
+  const onPreview = vi.fn(async (_wav: Blob) => {});
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onPreview, onSegment });
+  feed(12);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(0.4, 0);
+  feed(6);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(2);
+  await vi.waitFor(() => expect(onSegment).toHaveBeenCalledTimes(1));
+  const samples = new Int16Array(await onSegment.mock.calls[0][0].arrayBuffer(), 44);
+  expect(samples.length).toBeGreaterThan(12 * 16000);
+  expect(samples.length).toBeLessThan(12.4 * 16000);
+  expect(samples[samples.length - 1]).toBe(0);
+  await recording.cancel();
+});
+
+it('previews at most every two seconds while speech goes on', async () => {
+  const feed = dictationAudio();
+  const onPreview = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
+  for (let i = 0; i < 8; i++) {
+    feed(0.5);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  expect(onPreview.mock.calls.map(([wav]) => (wav.size - 44) / 32000)).toEqual([1, 3]);
+  await recording.cancel();
 });
