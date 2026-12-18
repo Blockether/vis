@@ -3203,15 +3203,12 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
  */
 function StepDigest({
   chunks,
-  reasoning,
   live,
   isOpen,
   onToggle,
   children,
 }: {
   chunks: Chunk[];
-  /** The steps have reasoning; the row says so first. */
-  reasoning: boolean;
   live: boolean;
   isOpen: boolean;
   onToggle: () => void;
@@ -3246,8 +3243,7 @@ function StepDigest({
         : [],
     ),
   ];
-  if (!parts.length && forms.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
-  if (reasoning) parts.unshift({ text: 'reasoning', tone: 'text-thinking' });
+  // Thinking never names the row; a row with no counts says RAW EXECUTION.
   if (!parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
@@ -3700,7 +3696,6 @@ const TraceSegment = memo(function TraceSegment({
       {digest && (
         <StepDigest
           chunks={chunks}
-          reasoning={!!thinking}
           live={live}
           isOpen={open}
           onToggle={() => setOpen((value) => !value)}

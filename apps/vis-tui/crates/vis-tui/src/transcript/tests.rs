@@ -1096,10 +1096,7 @@ fn steps_between_two_notes_share_one_digest() {
         .filter(|line| line.trim_start().starts_with('▸'))
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
-    assert_eq!(
-        digests,
-        ["▸ reasoning · 3 observations 35ms", "▸ RAW EXECUTION 10ms"]
-    );
+    assert_eq!(digests, ["▸ 3 observations 35ms", "▸ RAW EXECUTION 10ms"]);
 
     let mut folds = Disclosure::default();
     folds.set("runs:1:digest".to_owned(), true);
@@ -1377,6 +1374,7 @@ fn java_digest_reference_frames() {
         .map(|i| format!("Reasoning paragraph {i}: inspect the code and verify the result."))
         .collect::<Vec<_>>()
         .join("\n\n");
+    let mut failures = Vec::new();
     for theme in ["vis-light", "vis-dark"] {
         let palette = Theme::by_id(theme).unwrap();
         for cols in [36, 96] {
@@ -1410,22 +1408,25 @@ fn java_digest_reference_frames() {
                     .unwrap(),
                 )
                 .unwrap();
-                let diff = vis_tui_grid::compare(&expected, &grid);
-                assert!(
-                    diff.is_empty(),
-                    "{name}: {:?}",
-                    &diff.cells[..diff.cells.len().min(5)]
-                );
+                // Write every frame before the check, so changed frames can be refreshed.
                 if let Some(out) = &out {
                     fs::write(
-                        Path::new(out).join(name),
+                        Path::new(out).join(&name),
                         serde_json::to_vec_pretty(&grid).unwrap(),
                     )
                     .unwrap();
                 }
+                let diff = vis_tui_grid::compare(&expected, &grid);
+                if !diff.is_empty() {
+                    failures.push(format!(
+                        "{name}: {:?}",
+                        &diff.cells[..diff.cells.len().min(5)]
+                    ));
+                }
             }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -1436,9 +1437,10 @@ fn thinking_fold_is_independent_and_preserves_heading_breaks() {
     ];
     let mut folds = Disclosure::default();
     // User report: thinking painted loose, then jumped into the digest once code came.
-    // Thinking always lives in a digest; closed, the row says `reasoning` and hides it.
+    // Thinking always lives in a digest; closed, the row says RAW EXECUTION and hides it.
     let closed = bubble::layout(&bubble, 80, &folds, false, false);
-    assert!(closed.iter().any(|r| r.text().contains("▸ reasoning")));
+    assert!(closed.iter().any(|r| r.text().contains("▸ RAW EXECUTION")));
+    assert!(!closed.iter().any(|r| r.text().contains("reasoning")));
     assert!(!closed.iter().any(|r| r.text().contains("THINKING")));
     folds.set("thought:1:digest", true);
     let rows = bubble::layout(&bubble, 80, &folds, false, false);

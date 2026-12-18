@@ -962,11 +962,9 @@ fn iteration(
     }
     let mut parts = activity::cost(&receipts);
     parts.extend(activity::summary(states));
-    if parts.is_empty() && !forms.is_empty() {
+    // Thinking never names the row; a row with no counts says RAW EXECUTION.
+    if parts.is_empty() && (!forms.is_empty() || !thinking.is_empty()) {
         parts.push("RAW EXECUTION".into());
-    }
-    if !thinking.is_empty() {
-        parts.insert(0, "reasoning".into());
     }
     let caption = parts.join(" · ");
     let stamp = forms
