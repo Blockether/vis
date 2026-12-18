@@ -1,0 +1,155 @@
+//! Opt-in host bootstrap for both direct and TUI-spawned gateway starts.
+//! VIS_BUILD_IDENTITY_ROOT is a build input, never a runtime override. It names
+//! the pre-provisioned gateway slot (0700), outside the gateway data home.
+//! A trusted installer writes host.json (0600) only after checking for prior
+//! ownership and remote enrollment. The host protects this state from rollback.
+//! Example for a signed Mac host (use a unique installation ID and private group):
+//! ```json
+//! {"home":"/Users/example/.vis","installation":"example-installation",
+//!  "group":"A123456789.org.example.vis","allow_first_use":true,
+//!  "mode":"local","owner":"/Users/example/.vis-owner"}
+//! ```
+//! The owner slot must also be pre-provisioned. Remote uses mode remote with
+//! no owner. No keys, tokens or passwords belong in this file.
+use super::{Custodian, Platform, Policy, Protection, Secrets, Slot, StoreError, Vault};
+use crate::{
+    IdentityMode, KeyStore,
+    identity_files::{
+        LocalFiles, READ,
+        bootstrap::{Slot as HostSlot, Startup},
+        open_at, private,
+    },
+};
+use StoreError::{Conflict, Corrupt, Unreadable};
+use serde::Deserialize;
+use std::{
+    fs::File,
+    io::Read,
+    os::fd::AsRawFd,
+    path::{Path, PathBuf},
+};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Grant {
+    home: PathBuf,
+    installation: String,
+    group: String,
+    allow_first_use: bool,
+    mode: Mode,
+    owner: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Local,
+    Remote,
+}
+
+impl Grant {
+    fn read(files: &LocalFiles) -> Result<Self, StoreError> {
+        let file = open_at(files.dir.as_raw_fd(), c"host.json", READ).map_err(|_| Unreadable)?;
+        private(&file, false)?;
+        let mut bytes = Vec::new();
+        file.take(8193)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Unreadable)?;
+        if bytes.len() > 8192 {
+            return Err(Corrupt);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| Corrupt)
+    }
+
+    fn check(&self, root: &Path, home: &Path) -> Result<(), StoreError> {
+        if self.home != home
+            || !home.is_absolute()
+            || self.installation.trim().is_empty()
+            || root.starts_with(home)
+            || home.starts_with(root)
+        {
+            return Err(Conflict);
+        }
+        match (&self.mode, &self.owner) {
+            (Mode::Remote, None) => Ok(()),
+            (Mode::Local, Some(path))
+                if !path.starts_with(root)
+                    && !root.starts_with(path)
+                    && !path.starts_with(home)
+                    && !home.starts_with(path) =>
+            {
+                Ok(())
+            }
+            _ => Err(Conflict),
+        }
+    }
+
+    fn slot(&self, root: &Path, owner: Custodian) -> Result<Slot, StoreError> {
+        use ring::digest::{Context, SHA256};
+        let mut hash = Context::new(&SHA256);
+        hash.update(b"vis:identity:host\0");
+        hash.update(owner.tag());
+        for path in [root, &self.home].into_iter().chain(self.owner.as_deref()) {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update(b"\0");
+        }
+        hash.update(self.installation.as_bytes());
+        let id = hash.finish().as_ref().try_into().map_err(|_| Corrupt)?;
+        Ok(Slot { owner, id })
+    }
+}
+
+type Lease = Option<(File, Option<File>)>;
+
+pub(crate) fn start(
+    root: &Path,
+    home: &Path,
+    mode: IdentityMode,
+    store: KeyStore,
+) -> Result<Lease, StoreError> {
+    launch(root, home, mode, store, Platform::private_group)
+}
+
+fn launch<V: Vault>(
+    root: &Path,
+    home: &Path,
+    mode: IdentityMode,
+    store: KeyStore,
+    platform: impl FnOnce(&str) -> Result<V, StoreError>,
+) -> Result<Lease, StoreError> {
+    let gateway = LocalFiles::open(root, Custodian::Gateway)?;
+    let grant = Grant::read(&gateway)?;
+    grant.check(root, home)?;
+    let vault = platform(&grant.group)?;
+    let bind = |owner| {
+        Secrets::bind(
+            grant.slot(root, owner)?,
+            Policy::both(Protection::Wrapped),
+            &vault,
+        )
+    };
+    let secrets = bind(Custodian::Gateway)?;
+    let local = grant
+        .owner
+        .as_deref()
+        .map(|path| {
+            let files = LocalFiles::open(path, Custodian::Human)?;
+            Ok::<_, StoreError>((files, bind(Custodian::Human)?))
+        })
+        .transpose()?;
+    Startup {
+        home: &grant.home,
+        gateway: HostSlot {
+            files: &gateway,
+            secrets: &secrets,
+        },
+        local: local
+            .as_ref()
+            .map(|(files, secrets)| HostSlot { files, secrets }),
+        allow_first_use: grant.allow_first_use,
+    }
+    .start(home, mode, store)
+}

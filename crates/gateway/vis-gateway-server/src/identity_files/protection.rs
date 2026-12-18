@@ -5,6 +5,8 @@ use StoreError::Locked;
 use vis_gateway_core::ports::identity::{IdentitySecrets, StoreError};
 use zeroize::Zeroizing;
 
+#[cfg(feature = "identity-bootstrap")]
+pub(crate) mod host;
 #[cfg(target_os = "macos")]
 mod keychain;
 #[cfg(test)]

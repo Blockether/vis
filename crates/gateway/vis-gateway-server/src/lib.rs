@@ -216,6 +216,37 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
+    if let Some(root) = option_env!("VIS_BUILD_IDENTITY_ROOT") {
+        #[cfg(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        {
+            let mut lease = None;
+            let result = main_with_startup(args, |home, mode, store| {
+                lease = identity_files::protection::host::start(
+                    std::path::Path::new(root),
+                    home,
+                    mode,
+                    store,
+                )
+                .map_err(|_| io::Error::other("identity startup failed"))?;
+                Ok(())
+            });
+            drop(lease);
+            return result;
+        }
+        #[cfg(not(all(
+            feature = "identity-bootstrap",
+            any(target_os = "macos", target_os = "linux")
+        )))]
+        {
+            let _ = root;
+            return main_with_startup(args, |_, _, _| {
+                Err(io::Error::other("identity startup unavailable"))
+            });
+        }
+    }
     main_with_startup(args, |_, mode, store| unconfigured(mode, store))
 }
 
