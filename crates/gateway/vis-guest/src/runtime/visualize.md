@@ -1,0 +1,84 @@
+Show an interactive chart, simulation or design in chat. Read doc("visualize") for examples, variants and settings.
+
+## When to show a visual
+
+Use this when a reader benefits from changing an input or comparing designs.
+Use a sentence for one number and a table for an exact lookup. For a requested
+project change, edit the project. A preview alone does not change the app.
+
+## Call
+
+In Python, pass HTML text directly to the built-in tool:
+
+    html = """<label>Hours <input type="range" min="1" max="8" value="3"
+      oninput="this.nextElementSibling.value=this.value*60+' min'">
+      <output>180 min</output></label>"""
+    await visualize(html, name="hours")
+
+The name is optional (default preview). Use up to 80 UTF-8 bytes of letters,
+digits, hyphens or underscores. Reuse it for a revision. Different visuals
+need different names. The result appears in chat. Do not write a file,
+call attach, paste the HTML into the answer or repeat a download link.
+Explain the takeaway or what to try in one short sentence.
+
+## Build the view
+
+- Send a fragment. Keep CSS, JS and data inline. No imports, remote fonts,
+  fetch, external images, storage or calls to the parent. Use native HTML,
+  inline SVG or canvas. Escape text from data with textContent.
+- Render useful initial values before any input. Bind events after the markup.
+  Use unique IDs, scoped CSS and local state. Test the main action mentally
+  against the initial state, limits and empty data.
+- Fit 320px and wider. Use fluid widths, flat surfaces, square corners and
+  light and dark colors via Canvas and CanvasText. Leave the top right free
+  for expand. Avoid viewport heights and nested scrolling.
+- Give controls labels and keyboard focus. Keep units beside values. Announce
+  changes with output or aria-live. Respect reduced motion and provide pause
+  for ongoing animations. Use both text and color to distinguish states.
+- Charts: label axes and units, start bar lengths at zero, identify estimates,
+  and use real data or mark samples clearly. Show details on focus or tap.
+- Simulations: show the effect beside its input. Recompute from state on each
+  change. Avoid decorative controls and repeated explanatory text.
+
+## Comparing designs
+
+Use two or more top-level sibling sections. No wrapper around the sections.
+
+    <section data-variant="Compact">...</section>
+    <section data-variant="Detailed">...</section>
+
+Give each a short, distinct name and a similar height. Change the layout or
+interaction meaningfully. Companion adds the arrows, counter and menu, and
+keeps local state while switching. Do not draw another picker.
+
+## Design settings
+
+For editable designs register the requested adjustments with Tweak. For a
+simulation keep its primary controls directly in the view. Do not duplicate
+controls. Settings only affect the current preview.
+
+    <div id="sample" aria-label="Sample">Preview</div>
+    <script>
+    const el = document.getElementById('sample');
+    const state = {size:16, color:'#168a86', bold:false, align:'left'};
+    function render() {
+      el.style.fontSize = state.size + 'px';
+      el.style.color = state.color;
+      el.style.fontWeight = state.bold ? 'bold' : 'normal';
+      el.style.textAlign = state.align;
+    }
+    render();
+    if (window.Tweak) {
+      const t = new Tweak({container:el, onChange:render});
+      t.addSlider(state,'size',{label:'Size',min:12,max:28,step:1,unit:'px'});
+      t.addColorPicker(state,'color',{label:'Ink'});
+      t.addToggle(state,'bold',{label:'Bold'});
+      t.addSelect(state,'align',{label:'Align',options:['left','center','right']});
+    }
+    </script>
+
+Use one group per component. Keep the container mounted. Inside a variant,
+bind to that section or a descendant. Outside the sections, controls apply
+across variants. Changes and reset update the object before calling onChange.
+Keep rendering free of side effects. Use at most 12 settings per group and
+12 choices per menu. Use the reader's language for labels and variant names.

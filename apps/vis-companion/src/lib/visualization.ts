@@ -1,3 +1,5 @@
+import { VISUALIZATION_SETTINGS } from './visualization-settings';
+
 // Put the policy before every byte of the fragment, even a malformed head.
 export const VISUALIZATION_SHELL = `<!doctype html>
 <meta charset="utf-8">
@@ -22,6 +24,14 @@ export const VISUALIZATION_SHELL = `<!doctype html>
   .vis-picker button { flex: 0 0 36px; font-size: 20px; }
   .vis-picker button:hover { background: color-mix(in srgb, CanvasText 9%, transparent); }
   .vis-picker output { white-space: nowrap; opacity: .7; font-variant-numeric: tabular-nums; }
+  .vis-settings { font: 13px ui-monospace, monospace; margin-top: 8px; }
+  .vis-settings[hidden], .vis-settings fieldset[hidden] { display: none !important; }
+  .vis-settings summary { cursor: pointer; text-align: right; padding: 8px; }
+  .vis-settings fieldset { min-width: 0; border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); }
+  .vis-settings label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center; gap: 8px; min-height: 36px; overflow-wrap: anywhere; }
+  .vis-settings :is(input, select) { min-width: 0; max-width: 100%; margin: 0; }
+  .vis-settings button { margin-top: 6px; padding: 4px 10px; cursor: pointer; }
   @media (pointer: coarse) {
     .vis-picker :is(select,button) { height: 44px; }
     .vis-picker button { flex-basis: 44px; }
@@ -42,6 +52,7 @@ export const VISUALIZATION_SHELL = `<!doctype html>
     function show(index) {
       menu.selectedIndex = (index + variants.length) % variants.length;
       variants.forEach((section, at) => { section.hidden = at !== menu.selectedIndex; });
+      document.dispatchEvent(new Event('vis-variant'));
       count.textContent = (menu.selectedIndex + 1) + ' / ' + variants.length;
     }
     prev.onclick = () => show(menu.selectedIndex - 1);
@@ -50,4 +61,4 @@ export const VISUALIZATION_SHELL = `<!doctype html>
     show(0);
     document.body.append(bar);
   });
-</script>`;
+${VISUALIZATION_SETTINGS}</script>`;
