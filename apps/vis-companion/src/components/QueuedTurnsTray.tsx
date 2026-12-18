@@ -86,10 +86,10 @@ export function QueuedTurnsTray({
 
   return (
     <>
-      {/* The queue sits flush on the composer: the footer's top line frames it, one rule parts it from the draft. */}
+      {/* The queue is the top of the composer card: same ground, same 12px inset, one rule above the draft. */}
       {queued.length > 0 && (
-        <div data-chip-frame className="@container overflow-clip rounded-none border-b border-edge bg-panel">
-          <div className="flex items-center gap-1.5 border-b border-edge px-3 py-1 font-mono text-meta font-bold text-dialog-hint">
+        <div data-chip-frame className="@container overflow-clip rounded-none border-b border-edge">
+          <div className="flex items-center gap-1.5 px-3 pt-2 pb-0.5 font-mono text-meta font-bold text-dialog-hint">
             QUEUED · {queued.length}
             {paused && (
               <Button
@@ -140,7 +140,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex items-center gap-2 border-t border-edge py-0.5 pr-2.5 first:border-t-0 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex items-center gap-2 border-t border-edge py-0.5 pr-3 first:border-t-0 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-3'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
@@ -234,7 +234,6 @@ export function QueuedTurnsTray({
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
                           variant={isMarked ? 'default' : 'outline'}
-                          className="-mr-1.5"
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -248,7 +247,7 @@ export function QueuedTurnsTray({
                           <SendIcon className="size-3.5" />
                         </Button>
                       ) : (
-                        running && <span aria-hidden="true" className="-mr-1.5 size-8 shrink-0 mouse:size-7" />
+                        running && <span aria-hidden="true" className="size-8 shrink-0 mouse:size-7" />
                       )}
                     </div>
                   </li>
