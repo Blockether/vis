@@ -146,6 +146,8 @@ describe('ImageViewer', () => {
     for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser']) expect(control(tool)).toBeVisible();
     expect(control('Move').getAttribute('aria-pressed')).toBe('true');
     expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
+    // Five inks and the custom swatch, no more.
+    expect(document.querySelectorAll('[aria-label="Pen colours"] button')).toHaveLength(5);
     expect(control('Trim to view')).toBeVisible();
     expect(control('Save changes')).toBeVisible();
     // The file verbs sit top right beside undo and redo, not in the bottom bar.

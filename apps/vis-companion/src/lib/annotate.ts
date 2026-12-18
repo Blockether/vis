@@ -29,21 +29,13 @@ export type Stroke = {
   text?: string;
 };
 
-/** The ink row of the editor, left to right. White is first and the default. */
+/** The ink row of the editor, left to right: five inks, the rest via the custom swatch. White is the default. */
 export const PEN_COLORS = [
   { value: '#ffffff', label: 'White' },
-  { value: '#6b7280', label: 'Grey' },
-  { value: '#7c3f1d', label: 'Brown' },
   { value: '#dc2626', label: 'Red' },
-  { value: '#ea6c1f', label: 'Orange' },
   { value: '#e9a31f', label: 'Yellow' },
   { value: '#4c9a46', label: 'Green' },
-  { value: '#3f8f86', label: 'Teal' },
-  { value: '#5ab4dc', label: 'Sky' },
   { value: '#3b5ff0', label: 'Blue' },
-  { value: '#4b45d9', label: 'Indigo' },
-  { value: '#8a3ff0', label: 'Purple' },
-  { value: '#cf2f78', label: 'Pink' },
 ] as const;
 
 /**
