@@ -96,7 +96,8 @@ it('copies a sent message with both closed pastes in reading order without a sel
   }
 });
 
-it('puts copy after the turn stamp and fork action in both message headers', async () => {
+// User request 2026-12-18: copy and fork crowded the header in bold capitals. They are icons under the message.
+it('keeps the header to who and when and puts copy and fork icons under both messages', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const view = render(<>
@@ -109,10 +110,10 @@ it('puts copy after the turn stamp and fork action in both message headers', asy
   try {
     for (const article of view.container.querySelectorAll('article[data-transcript-message]')) {
       const header = article.firstElementChild as HTMLElement;
-      const copy = within(header).getByRole('button', { name: 'Copy message' });
-      expect(header.lastElementChild?.lastElementChild).toBe(copy);
-      expect(copy).toHaveTextContent('Copy message');
-      expect(copy.previousElementSibling).toHaveTextContent('/');
+      expect(within(header).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
+      const actions = article.querySelector('[data-message-actions]') as HTMLElement;
+      expect(actions).toHaveTextContent(/^$/);
+      const copy = within(actions).getByRole('button', { name: 'Copy message' });
       fireEvent.click(copy);
     }
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
@@ -439,10 +440,10 @@ describe('turn header identity', () => {
   const createdAt = new Date(2026, 8, 16, 14, 35, 27).getTime();
 
   it.each([
-    [{ position: 42 }, 'T42 / Fork from this turn'],
-    [{ created_at: createdAt }, '16/09/2026, 14:35:27 / Fork from this turn'],
-    [{ position: 0, created_at: NaN }, 'VisFork from this turn'],
-  ])('omits separators for absent or invalid fields: %j', (metadata, expected) => {
+    [{ position: 42 }, /^VisT42$/],
+    [{ created_at: createdAt }, /^Vis16\/09\/2026, 14:35:27$/],
+    [{ position: 0, created_at: NaN }, /^Vis$/],
+  ])('shows only who and when, without separators for absent fields: %j', (metadata, expected) => {
     const view = render(
       <AssistantMessage turn={{ turn_id: 'persisted-id', ...metadata }} onFork={vi.fn()} />,
     );

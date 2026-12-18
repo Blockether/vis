@@ -80,10 +80,7 @@ describe('Council reply', () => {
       expect(sender).toHaveClass('max-sm:max-w-[16ch]', 'font-normal');
       const fork = screen.getByRole('button', { name: 'Fork from this turn' });
       expect(fork).toHaveTextContent(/^$/);
-      expect(screen.getByRole('button', { name: 'Copy message' })).toHaveClass(
-        'max-sm:-ml-5', 'max-sm:min-w-8', 'max-sm:justify-end', 'max-sm:pr-0',
-      );
-      expect(fork).toHaveClass('max-sm:min-w-8', 'max-sm:justify-end', 'max-sm:pr-0');
+      expect(fork.closest('[data-message-actions]')).toContainElement(screen.getByRole('button', { name: 'Copy message' }));
       expect(screen.getByRole('article')).toHaveTextContent('08:41 · T15');
       fireEvent.click(screen.getByText('08:41'));
       expect(screen.getByRole('dialog')).toHaveTextContent('16/12/2026, 08:41:04');

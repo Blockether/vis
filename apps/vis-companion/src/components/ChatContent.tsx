@@ -97,7 +97,6 @@ import {
 } from '@/components/ui/button';
 import { THINKING_LABEL } from '@/components/ui/classes';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import { buttonVariants } from '@/components/ui/button-variants';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
@@ -5325,22 +5324,32 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
-const phoneMessageAction = 'max-sm:-ml-5 max-sm:min-h-11 max-sm:min-w-8 max-sm:justify-end max-sm:pr-0';
+const messageAction = 'text-dialog-hint hover:text-accent-ink';
 
-function MessageCopy({ text, compact }: { text: string; compact: boolean }) {
-  if (!text) return null;
+/** Copy and fork as quiet icons under a message, so the header keeps only who and when. */
+function MessageActions({ text, onFork, isForking = false }: {
+  text: string;
+  onFork?: () => void;
+  isForking?: boolean;
+}) {
+  if (!text && !onFork) return null;
   return (
-    <>
-      <span className="font-normal text-dialog-hint first:hidden">{compact ? ' · ' : ' / '}</span>
-      <CopyButton
-        value={text}
-        label="Copy message"
-        size="sm"
-        className={buttonVariants({ variant: 'meta', size: 'inline', className: `border-0 px-0 ${phoneMessageAction}` })}
-      >
-        {compact ? undefined : 'Copy message'}
-      </CopyButton>
-    </>
+    <div className="flex shrink-0 items-center gap-1" data-message-actions>
+      {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
+      {onFork && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onFork}
+          disabled={isForking}
+          className={messageAction}
+          aria-label="Fork from this turn"
+          title={isForking ? 'Forking...' : 'Fork from this turn'}
+        >
+          <span className="fork-mark size-3" aria-hidden />
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -5626,26 +5635,6 @@ export const AssistantMessage = memo(function AssistantMessage({
         </span>
         <div className="ml-auto flex max-sm:shrink-0 sm:flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
           <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
-          {onFork && (
-            <span className="flex items-center gap-x-[1ch]">
-              {((turn.position != null && Number.isInteger(turn.position) && turn.position > 0) ||
-                Number.isFinite(new Date(turn.created_at ?? startedAt ?? NaN).getTime())) && (
-                <span className="font-normal text-dialog-hint">{compact ? ' · ' : ' / '}</span>
-              )}
-              <Button
-                variant="meta"
-                size="inline"
-                onClick={onFork}
-                disabled={isForking}
-                className={phoneMessageAction}
-                aria-label="Fork from this turn"
-              >
-                <span className="fork-mark size-3" aria-hidden />
-                {!compact && (isForking ? 'Forking...' : 'Fork from this turn')}
-              </Button>
-            </span>
-          )}
-          <MessageCopy text={copyText} compact={compact} />
         </div>
       </div>
       <div className="min-w-0 [&>:first-child]:mt-0">
@@ -5701,20 +5690,25 @@ export const AssistantMessage = memo(function AssistantMessage({
         ) : awaitingFooter && !meta ? (
           <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
-        {meta && (
-          <footer className="mt-5 min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
-            <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
-              {footerSummary(meta)}
-            </div>
-            {fallbackNote && (
-              <div
-                className="overflow-hidden text-ellipsis whitespace-nowrap italic text-footer-muted"
-                title={fallbackNote}
-              >
-                {fallbackNote}
-              </div>
+        {(meta || (!inFlight && (copyText || onFork))) && (
+          <div className="mt-5 flex min-w-0 items-center justify-end gap-2">
+            {meta && (
+              <footer className="min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
+                <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
+                  {footerSummary(meta)}
+                </div>
+                {fallbackNote && (
+                  <div
+                    className="overflow-hidden text-ellipsis whitespace-nowrap italic text-footer-muted"
+                    title={fallbackNote}
+                  >
+                    {fallbackNote}
+                  </div>
+                )}
+              </footer>
             )}
-          </footer>
+            {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
+          </div>
         )}
       </div>
     </article>
@@ -6693,25 +6687,37 @@ function UserMediaAttachments({
   );
 }
 
-function UserMessageHeading({ position, createdAt, parts }: {
+function UserMessageHeading({ position, createdAt }: {
   position?: number;
   createdAt?: number;
-  parts: UserMessagePart[];
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
-  const copyText = parts.map((part) => {
-    if (part.type === 'paste') return part.content;
-    return part.type === 'image' ? part.summary : part.text;
-  }).join('');
   return (
     <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
       <span>You</span>
       <div className="ml-auto flex items-center justify-end gap-x-[1ch]">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
-        <MessageCopy text={copyText} compact={compact} />
       </div>
     </div>
   );
+}
+
+/** The copy icon under a request, matching the actions under an answer. */
+function UserMessageActions({ parts }: { parts: UserMessagePart[] }) {
+  const copyText = userCopyText(parts);
+  if (!copyText) return null;
+  return (
+    <div className="mt-1 flex justify-end">
+      <MessageActions text={copyText} />
+    </div>
+  );
+}
+
+function userCopyText(parts: UserMessagePart[]): string {
+  return parts.map((part) => {
+    if (part.type === 'paste') return part.content;
+    return part.type === 'image' ? part.summary : part.text;
+  }).join('');
 }
 
 function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest; content: string }) {
@@ -6752,13 +6758,14 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
+      <UserMessageHeading position={position} createdAt={createdAt} />
       <div
         className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </div>
+      <UserMessageActions parts={parts} />
     </article>
   );
 });
@@ -6797,7 +6804,7 @@ function RichUserMessage({
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
+      <UserMessageHeading position={position} createdAt={createdAt} />
       {hasBody ? (
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
@@ -6809,6 +6816,7 @@ function RichUserMessage({
       {userAttachments.length > 0 && (
         <UserAttachments attachments={userAttachments} stored={stored} sid={sid} turnId={turnId} />
       )}
+      <UserMessageActions parts={parts} />
     </article>
   );
 }
