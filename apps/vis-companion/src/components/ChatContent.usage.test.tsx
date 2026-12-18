@@ -101,10 +101,11 @@ describe('goal usage footer', () => {
     expect(footer).toHaveClass('leading-4', 'min-w-0', 'ml-auto');
     expect(groups[0].parentElement).toHaveClass('flex', 'items-center');
     expect(groups[0].parentElement).not.toHaveClass('flex-col');
-    // User request 2026-12-18: bigger icons, a gap a tap cannot miss, and a hover fill.
-    expect(groups[0]).toHaveClass('gap-2');
+    // User request 2026-12-18: no box around the icons; the row gap spaces them.
+    expect(groups[0]).toHaveClass('gap-4');
     for (const button of groups[0].querySelectorAll('button')) {
-      expect(button).toHaveClass('size-6', 'mouse:size-6', 'hover:bg-hover', 'after:-inset-x-1');
+      expect(button).toHaveClass('size-auto', 'hover:bg-transparent', 'after:-inset-x-2');
+      expect(button).not.toHaveClass('size-6', 'hover:bg-hover');
     }
   });
 
