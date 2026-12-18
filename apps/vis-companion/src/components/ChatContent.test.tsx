@@ -113,9 +113,12 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     const [request, answer] = view.container.querySelectorAll('article[data-transcript-message]');
     const requestHeader = request.firstElementChild as HTMLElement;
     expect(request.querySelectorAll('[data-message-actions]')).toHaveLength(1);
-    expect(requestHeader).toHaveTextContent(/^You/);
+    // User request: no `You` or `Vis` labels. Requests stand right in a bubble, answers left.
+    expect(request).not.toHaveTextContent(/You/);
+    expect(answer.firstElementChild).not.toHaveTextContent(/Vis/);
+    expect(request.querySelector('[data-search-text]')).toHaveClass('ml-auto', 'bg-you-message');
     const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
-    expect(requestActions.previousElementSibling).toHaveTextContent(/^You$/);
+    expect(requestHeader).toHaveClass('justify-end');
     expect(requestActions.parentElement!.nextElementSibling).toHaveTextContent('T28');
     expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
     fireEvent.click(within(requestHeader).getByRole('button', { name: 'Copy message' }));
@@ -467,10 +470,10 @@ describe('turn header identity', () => {
   const createdAt = new Date(2026, 8, 16, 14, 35, 27).getTime();
 
   it.each([
-    [{ position: 42 }, /^VisT42$/],
-    [{ created_at: createdAt }, /^Vis16\/09\/2026, 14:35:27$/],
-    [{ position: 0, created_at: NaN }, /^Vis$/],
-  ])('shows only who and when, without separators for absent fields: %j', (metadata, expected) => {
+    [{ position: 42 }, /^T42$/],
+    [{ created_at: createdAt }, /^16\/09\/2026, 14:35:27$/],
+    [{ position: 0, created_at: NaN }, /^$/],
+  ])('shows only when, without separators for absent fields: %j', (metadata, expected) => {
     const view = render(
       <AssistantMessage turn={{ turn_id: 'persisted-id', ...metadata }} onFork={vi.fn()} />,
     );
@@ -512,7 +515,7 @@ describe('request speaker labels', () => {
       />,
     );
     const header = view.container.querySelector('article')!.firstElementChild!;
-    expect(header).toHaveTextContent('Vis in reply to Analiza padających…');
+    expect(header).toHaveTextContent(/^in reply to Analiza padających…/);
   });
 
   // User report 2026-10-31, Council thread #8805: the request showed raw backticks and

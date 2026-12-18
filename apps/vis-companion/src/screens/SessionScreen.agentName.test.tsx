@@ -24,10 +24,8 @@ describe('gateway-owned agent name', () => {
     await screen.findByText('Existing answer');
     act(() => hub.emit({ type: 'session.agent_name_updated', seq: 1, agent_name: 'Grace' }));
     await waitFor(() => expect(screen.getByLabelText('Message Grace')).toBeInTheDocument());
-    expect(screen.getByText('Grace', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Ada', { exact: true })).toBeNull();
     act(() => hub.emit({ type: 'session.detail', agent_name: '助手' }));
     await waitFor(() => expect(screen.getByLabelText('Message 助手')).toBeInTheDocument());
-    expect(screen.getByText('助手', { exact: true })).toBeInTheDocument();
   });
 });

@@ -3575,15 +3575,13 @@ function DeliveredUserInputBand({
 }) {
   return (
     <div className="mb-2.5 min-w-0" data-search-side="request" data-transcript-user-input>
-      {/* User report: `You` sat on its own row below `Queued`; it leads the one header row. */}
-      <div className="mb-1.5 font-mono text-meta font-bold">
-        <span className="text-you-role">You</span>
-        <span className="font-normal text-dialog-hint"> · </span>
+      {/* Like a request: no `You`, a bubble on the right under its header. */}
+      <div className="mb-1.5 text-right font-mono text-meta font-bold">
         <span className="text-accent-ink">Queued</span>
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div
-        className="text-ui text-you-message-foreground mouse:text-title"
+        className="ml-auto w-fit max-w-[85%] rounded-2xl border border-edge bg-you-message px-3.5 py-2 text-ui text-you-message-foreground mouse:text-title"
         data-search-text
       >
         {messages.map((message, index) => (
@@ -5712,7 +5710,6 @@ export const AssistantMessage = memo(function AssistantMessage({
         className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
-          <span className="max-sm:truncate max-sm:shrink-0 max-sm:max-w-1/3">{agentName}</span>
           {turn.request_kind === 'council' && <CouncilReply turn={turn} client={client} compact={compact} />}
         </span>
         <div className="ml-auto flex max-sm:shrink-0 sm:flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
@@ -6610,7 +6607,7 @@ function ImageChip({
   const [open, setOpen] = useStickyOverlay(overlayKey);
   useHoldChunk(open);
   return (
-    <>
+    <div className="ml-auto w-fit max-w-[85%] min-w-0">
       <InlineChip
         kind="image"
         label={label}
@@ -6626,7 +6623,7 @@ function ImageChip({
         </div>
       </InlineChip>
       {open && src && <ImageViewer src={src} name={alt} onClose={() => setOpen(false)} />}
-    </>
+    </div>
   );
 }
 
@@ -6795,7 +6792,7 @@ function UserMediaAttachments({
   );
 }
 
-/** Who, copy and when: a request is short, so a row of its own under it was mostly margin. Copy stands by `You`. */
+/** Copy and when, above the request bubble on the right. No `You`: the side says who wrote it. */
 function UserMessageHeading({ position, createdAt, parts }: {
   position?: number;
   createdAt?: number;
@@ -6803,12 +6800,11 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:text-ui">
+    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-end gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:text-ui">
       <div className="flex items-center gap-4">
-        <span>You</span>
         <MessageActions text={userCopyText(parts)} />
       </div>
-      <div className="ml-auto flex items-center justify-end gap-x-[1ch]">
+      <div className="flex items-center justify-end gap-x-[1ch]">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
       </div>
     </div>
@@ -6862,7 +6858,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
     <article className="w-full pt-6 mouse:pt-[2lh]" data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       <div
-        className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+        className={`ml-auto w-fit max-w-[85%] rounded-2xl border border-edge bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
@@ -6908,7 +6904,7 @@ function RichUserMessage({
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
         <div
-          className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+          className={`ml-auto w-fit max-w-[85%] rounded-2xl border border-edge bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
         >
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
