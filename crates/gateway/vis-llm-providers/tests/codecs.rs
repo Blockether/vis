@@ -34,6 +34,56 @@ fn thinking(text: &str, signature: &str) -> Part {
 }
 
 #[test]
+fn replay_drops_results_without_a_retained_call_but_keeps_user_content() {
+    let mut discarded = Message::new(
+        Role::Assistant,
+        vec![
+            Content::ToolCall(ToolCall {
+                id: "discarded".into(),
+                name: "read".into(),
+                input: json!({}),
+            })
+            .into(),
+        ],
+    );
+    discarded.finish = Some(FinishReason::Incomplete);
+    let request = CanonicalRequest {
+        model: "model".into(),
+        messages: vec![
+            discarded,
+            Message::new(
+                Role::User,
+                vec![
+                    Content::ToolResult {
+                        id: "discarded".into(),
+                        text: "discarded output".into(),
+                        is_error: false,
+                    }
+                    .into(),
+                    text("keep this"),
+                ],
+            ),
+        ],
+        ..CanonicalRequest::default()
+    };
+    let facts = ProviderFacts::default();
+    let actual = [
+        body(chat::build_request(&request, &facts)),
+        body(messages::build_request(&request, &facts)),
+        body(responses::build_request(&request, &facts)),
+        body(gemini::build_request(&request, &facts)),
+    ];
+    for (wire, (key, expected)) in actual.into_iter().zip([
+        ("messages", json!([{"role":"user","content":"keep this"}])),
+        ("messages", json!([{"role":"user","content":"keep this"}])),
+        ("input", json!([{"type":"message","role":"user","content":[{"type":"input_text","text":"keep this"}]}])),
+        ("contents", json!([{"role":"user","parts":[{"text":"keep this"}]}])),
+    ]) {
+        assert_eq!(wire[key], expected);
+    }
+}
+
+#[test]
 fn chat_preserves_content_and_emits_verbatim_fragments() {
     let request = CanonicalRequest {
         model: "model".into(),

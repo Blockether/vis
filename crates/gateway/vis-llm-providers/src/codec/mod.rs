@@ -573,12 +573,18 @@ fn replay_slice(
         {
             continue;
         }
-        for p in &mut m.parts {
-            if let Content::ToolResult { id, .. } = &mut p.content {
-                *id = ids.get(id).cloned().unwrap_or_else(|| wire_id(id, style));
-                results.insert(id.clone());
-            }
-        }
+        m.parts.retain_mut(|p| {
+            let Content::ToolResult { id, .. } = &mut p.content else {
+                return true;
+            };
+            // Replay may have dropped the assistant message that owned this result.
+            let Some(wire) = ids.get(id) else {
+                return false;
+            };
+            id.clone_from(wire);
+            results.insert(id.clone());
+            true
+        });
     }
     if style == Style::Gemini {
         return messages;

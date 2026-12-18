@@ -773,6 +773,106 @@ mod tests {
     }
 
     #[test]
+    fn folding_a_multi_call_step_keeps_the_next_step_intact_on_the_wire() {
+        use vis_llm_providers::{
+            canonical::CanonicalRequest,
+            codec::{ProviderFacts, chat, gemini, messages, responses},
+        };
+
+        let image = |data: &str| {
+            Message::new(
+                Role::User,
+                vec![
+                    Content::Image {
+                        url: format!("data:image/png;base64,{data}"),
+                        detail: None,
+                    }
+                    .into(),
+                ],
+            )
+        };
+        let route = Route {
+            provider: "test".into(),
+            model: "model".into(),
+        };
+        let mut folded = tool_step();
+        folded.assistant.origin = Some(route.clone());
+        folded.assistant.parts.insert(
+            0,
+            Content::Thinking {
+                text: "old reasoning".into(),
+                signature: Some("old signature".into()),
+                redacted: false,
+            }
+            .into(),
+        );
+        folded.input.push(image("b2xk"));
+        let mut retained = tool_step();
+        retained.position += 1;
+        retained.follow_up.push(image("bmV3"));
+        for (step, ids) in [
+            (&mut folded, ["old_first", "old_second"]),
+            (&mut retained, ["new_first", "new_second"]),
+        ] {
+            step.assistant
+                .parts
+                .retain(|p| !matches!(p.content, Content::ToolCall(_)));
+            for id in ids {
+                let mut form = step.forms[0].clone();
+                form.call.id = id.into();
+                step.assistant
+                    .parts
+                    .push(Content::ToolCall(form.call.clone()).into());
+                step.forms.push(form);
+            }
+            step.forms.remove(0);
+        }
+        let steps = [folded, retained];
+        let ledger: Vec<Intent> = serde_json::from_value(json!([{
+            "issued_turn": 3, "issued_iteration": 4, "scopes": ["t3/i2"], "gist": "old step settled"
+        }]))
+        .unwrap();
+        let project = |ledger| project_history(&[], &steps, 3, Some(&route), ledger);
+        let before = project(&[]);
+        let after = project(&ledger);
+        assert_eq!(after[1..], before[3..]);
+        assert_eq!(project(&[]), before);
+        let request = CanonicalRequest {
+            model: route.model,
+            messages: after,
+            ..Default::default()
+        };
+        let facts = ProviderFacts {
+            provider: route.provider,
+            ..Default::default()
+        };
+        for encode in [
+            chat::build_request,
+            messages::build_request,
+            responses::build_request,
+            gemini::build_request,
+        ] {
+            let wire = String::from_utf8(encode(&request, &facts).body).unwrap();
+            assert!(
+                wire.contains("old step settled") && wire.contains("bmV3"),
+                "{wire}"
+            );
+            for removed in [
+                "old_first",
+                "old_second",
+                "old reasoning",
+                "old signature",
+                "b2xk",
+            ] {
+                assert!(!wire.contains(removed), "{wire}");
+            }
+            for retained in ["new_first", "new_second"] {
+                assert_eq!(wire.matches(retained).count(), 2, "{wire}");
+            }
+        }
+    }
+
+    #[test]
     fn removing_one_pair_cannot_make_its_scope_safe_to_fold() {
         let step = tool_step();
         let mut other = step.clone();
