@@ -28,6 +28,7 @@ import {
   HeaderTally,
   HEADER_COUNTS,
   ICON_END,
+  HOVER_MARK,
   LIST_MARK,
   Pager,
   ProjectCrumb,
@@ -776,6 +777,9 @@ export type SessionRowsContext = {
   readFloors?: ReadonlyMap<string, number>;
 };
 
+/** Where this device keeps whether Pinned is folded. */
+const PINNED_FOLD_KEY = 'pinned';
+
 /** A starred session and the machine it lives on. */
 export type PinnedRow = { conn: GatewayConn; session: Session };
 
@@ -784,15 +788,33 @@ export type PinnedRow = { conn: GatewayConn; session: Session };
  * row stands here rather than in its project, where recency would move it.
  */
 export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: SessionRowsContext }) {
+  const [isOpen, setIsOpen] = useState(() => readProjectFold(PINNED_FOLD_KEY) ?? true);
   if (rows.length === 0) return null;
   const { drafts, actions, openRow, readFloors, getClient } = context;
   const target = actions.deletion.target;
+  const toggle = () => {
+    writeProjectFold(PINNED_FOLD_KEY, !isOpen);
+    setIsOpen(!isOpen);
+  };
   return (
-    <section aria-label="Pinned" className="pb-2">
-      <div className="flex min-h-10 items-center bg-panel pl-4 mouse:min-h-8">
-        <span className="font-mono text-meta font-medium text-dialog-hint">Pinned</span>
+    <section aria-label="Pinned" className={isOpen ? 'pb-2' : undefined}>
+      <div className="group/header relative flex min-h-10 items-center bg-panel pr-2 pl-4 mouse:min-h-8 mouse:pr-2.5 mouse:hover:bg-hover">
+        <Button
+          variant="plain"
+          nativeClick
+          type="button"
+          className="absolute inset-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
+          aria-expanded={isOpen}
+          aria-label={`${isOpen ? 'Collapse' : 'Expand'} pinned sessions`}
+          onClick={toggle}
+        />
+        <span className="pointer-events-none font-mono text-meta font-medium text-dialog-hint">Pinned</span>
+        <span className={`pointer-events-none ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
+          <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
+        </span>
+        <span className="pointer-events-none ml-auto font-mono text-chip text-dialog-hint">{rows.length}</span>
       </div>
-      {rows.map(({ conn, session }) => {
+      {isOpen && rows.map(({ conn, session }) => {
         const key = sessionRowKey(conn, session.id);
         const pending =
           target !== null && target.session.id === session.id && machineKey(target.conn) === machineKey(conn);

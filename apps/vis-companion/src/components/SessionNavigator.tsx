@@ -114,6 +114,10 @@ export const HEADER_TRAIL = `flex shrink-0 items-center gap-2 self-stretch mouse
 /** Machine and project headers align their identity and disclosure marks. */
 export const LIST_MARK = 'grid size-3.5 shrink-0 place-items-center';
 
+/** A mark a pointer sees only while it is over its header (`group/header`), or focused in it. */
+export const HOVER_MARK =
+  'mouse:opacity-0 mouse:group-hover/header:opacity-100 mouse:group-focus-within/header:opacity-100';
+
 /** Keep compact project and group counts on one line beside the name. */
 export const HEADER_COUNTS =
   'flex shrink-0 items-center justify-end gap-1 whitespace-nowrap font-mono text-chip text-dialog-hint mouse:gap-2';
@@ -163,7 +167,7 @@ export function SectionHeader({
   return (
     <header
       ref={headerRef}
-      className={`${HEADER_BAND} sticky top-0 flex ${
+      className={`${HEADER_BAND} group/header sticky top-0 flex ${
         isSelected
           ? 'bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-project-header))] [--hover:color-mix(in_srgb,var(--color-accent)_20%,var(--color-project-header))]'
           : 'bg-panel [--hover:color-mix(in_srgb,var(--fg)_5%,var(--color-panel))]'
@@ -391,16 +395,17 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span className={`pointer-events-none relative mr-2 ${LIST_MARK}`}>
-        {disclosure && (
-          <ChevronIcon open={disclosure.isOpen} className="size-3.5 text-dialog-hint" />
-        )}
-      </span>
       <span className="pointer-events-none relative min-w-0 flex-1" title={name}>
         <span className="block truncate text-body font-medium text-white">
           {name}
         </span>
       </span>
+      {/* The fold mark trails the name. A pointer sees it only over the header. */}
+      {disclosure && (
+        <span className={`pointer-events-none relative ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
+          <ChevronIcon open={disclosure.isOpen} className="size-3.5 text-dialog-hint" />
+        </span>
+      )}
       {counts && (
         <span className={`pointer-events-none relative ml-2 ${HEADER_COUNTS}`}>
           {counts}
