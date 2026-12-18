@@ -15,11 +15,13 @@ pub enum StoreError {
 /// confirmed missing slot is None. A zero-length or partial file is corrupt.
 pub trait IdentityFiles {
     type Envelope;
+    /// A newly protected record, distinct from untrusted input on disk.
+    type Prepared;
     fn load(&self) -> Result<Option<Self::Envelope>, StoreError>;
 
     /// Atomically install without replacement. A concurrent winner is Conflict.
     /// Report success only after durable publication.
-    fn create(&self, envelope: &Self::Envelope) -> Result<(), StoreError>;
+    fn create(&self, envelope: &Self::Prepared) -> Result<(), StoreError>;
 }
 
 /// Return an opaque handle bound to this custodian, never exported secrets.

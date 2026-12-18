@@ -2,6 +2,7 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
+| `zeroize` | Clear identity wrapping keys and plaintext buffers on drop | Existing locked crate; small buffer wipe routines on Unix |
 | `vis-python-runtime` | Check the system interpreter probe | Probe text and decoder only |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
 | `vis-codec` | Discovery record JSON and key digest | Shared with `vis-gateway-core` |

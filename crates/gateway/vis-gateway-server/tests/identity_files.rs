@@ -9,8 +9,9 @@ use vis_gateway_core::ports::identity::{
     StoreError::{Conflict, Corrupt, Unreadable},
 };
 use vis_gateway_server::identity_files::{
+    Custodian,
     Custodian::{Gateway, Human},
-    LocalFiles, Sealed,
+    LocalFiles, Prepared, WrappingKey,
 };
 
 struct Home(PathBuf);
@@ -32,8 +33,13 @@ impl Drop for Home {
 fn mkdir(path: &Path) {
     fs::DirBuilder::new().mode(0o700).create(path).unwrap();
 }
-fn sealed() -> Sealed {
-    Sealed::from_ciphertext(b"test ciphertext".to_vec()).unwrap()
+fn sealed(owner: Custodian) -> Prepared {
+    key(1)
+        .wrap(owner, &[2; 32], b"test ciphertext".to_vec())
+        .unwrap()
+}
+fn key(byte: u8) -> WrappingKey {
+    WrappingKey::import(vec![byte; 32]).unwrap()
 }
 fn mode(path: &Path, bits: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
@@ -44,11 +50,10 @@ fn no_replacement_or_implicit_human_owner() {
     let home = &Home::new("owners").0;
     let store = LocalFiles::open(home, Gateway).unwrap();
     assert!(store.load().unwrap().is_none());
-    store.create(&sealed()).unwrap();
-    assert_eq!(
-        store.create(&Sealed::from_ciphertext(vec![1]).unwrap()),
-        Err(Conflict)
-    );
+    assert_eq!(store.create(&sealed(Human)), Err(Corrupt));
+    let first = sealed(Gateway);
+    store.create(&first).unwrap();
+    assert_eq!(store.create(&sealed(Gateway)), Err(Conflict));
     assert_eq!(fs::read_dir(home).unwrap().count(), 1);
     assert_eq!(
         LocalFiles::open(home, Human).unwrap().load().unwrap_err(),
@@ -56,7 +61,7 @@ fn no_replacement_or_implicit_human_owner() {
     );
     let fresh = LocalFiles::open(home, Gateway).unwrap();
     let record = fresh.load().unwrap().unwrap();
-    assert_eq!(record.ciphertext(), sealed().ciphertext());
+    assert_eq!(record.ciphertext(), first.as_sealed().ciphertext());
     assert!(!format!("{record:?}").contains("ciphertext"));
 }
 
@@ -71,7 +76,7 @@ fn reject_aliases_and_pin_directory_during_replacement() {
     let pinned = LocalFiles::open(&slot, Human).unwrap();
     fs::rename(&slot, &old).unwrap();
     symlink(&foreign, &slot).unwrap();
-    pinned.create(&sealed()).unwrap();
+    pinned.create(&sealed(Human)).unwrap();
     assert!(old.join("identity.sealed").is_file());
     assert_eq!(fs::read_dir(&foreign).unwrap().count(), 0);
     mkdir(&foreign.join("nested"));
@@ -87,7 +92,7 @@ fn reject_aliases_and_pin_directory_during_replacement() {
     let file = foreign.join("identity.sealed");
     symlink(old.join("identity.sealed"), &file).unwrap();
     assert_eq!(store.load().unwrap_err(), Unreadable);
-    assert!(store.create(&sealed()).is_err());
+    assert!(store.create(&sealed(Human)).is_err());
     fs::remove_file(&file).unwrap();
     fs::hard_link(old.join("identity.sealed"), &file).unwrap();
     assert_eq!(store.load().unwrap_err(), Unreadable);
@@ -127,6 +132,48 @@ fn reject_ancestor_acl_grants_but_allow_home_delete_protection() {
 }
 
 #[test]
+fn authenticated_after_reopen_and_never_treated_as_plaintext() {
+    let home = &Home::new("wrapped").0;
+    let secret = b"synthetic-private-material-never-stored-as-is";
+    let k = key(1);
+    let slot = [2; 32];
+    let wrap = || k.wrap(Human, &slot, secret.to_vec()).unwrap();
+    let first = wrap();
+    assert_ne!(
+        first.as_sealed().ciphertext(),
+        wrap().as_sealed().ciphertext()
+    );
+    LocalFiles::open(home, Human)
+        .unwrap()
+        .create(&first)
+        .unwrap();
+    let path = home.join("identity.sealed");
+    let bytes = fs::read(&path).unwrap();
+    assert!(!bytes.windows(secret.len()).any(|s| s == secret));
+    let store = LocalFiles::open(home, Human).unwrap();
+    let record = store.load().unwrap().unwrap();
+    assert_eq!(k.unlock(Human, &slot, &record).unwrap().expose(), secret);
+    assert!(key(9).unlock(Human, &slot, &record).is_err());
+    assert!(k.unlock(Human, &[3; 32], &record).is_err());
+    assert!(k.unlock(Gateway, &slot, &record).is_err());
+    for i in 0..bytes.len() {
+        let mut changed = bytes.clone();
+        changed[i] ^= 1;
+        fs::write(&path, changed).unwrap();
+        match store.load() {
+            Err(Corrupt) => (),
+            Ok(Some(bad)) => assert!(k.unlock(Human, &slot, &bad).is_err()),
+            _ => panic!("modified file misclassified"),
+        }
+    }
+    // Even correctly framed plaintext must fail authentication.
+    let len = u32::try_from(secret.len()).unwrap().to_be_bytes();
+    fs::write(&path, [b"user".as_slice(), &len, secret].concat()).unwrap();
+    let raw = store.load().unwrap().unwrap();
+    assert!(k.unlock(Human, &slot, &raw).is_err());
+}
+
+#[test]
 fn permissions_and_truncation_are_not_absence() {
     let home = &Home::new("mode").0;
     let slot = home.join("private");
@@ -136,10 +183,10 @@ fn permissions_and_truncation_are_not_absence() {
     assert_eq!(LocalFiles::open(&slot, Gateway).unwrap_err(), Unreadable);
     mode(home, 0o700);
     mode(&slot, 0o750);
-    assert_eq!(store.create(&sealed()), Err(Unreadable));
+    assert_eq!(store.create(&sealed(Gateway)), Err(Unreadable));
     assert_eq!(store.load().unwrap_err(), Unreadable);
     mode(&slot, 0o700);
-    store.create(&sealed()).unwrap();
+    store.create(&sealed(Gateway)).unwrap();
     let file = slot.join("identity.sealed");
     mode(&file, 0o644);
     assert_eq!(store.load().unwrap_err(), Unreadable);
@@ -152,6 +199,6 @@ fn permissions_and_truncation_are_not_absence() {
             .set_len(len)
             .unwrap();
         assert_eq!(store.load().unwrap_err(), Corrupt);
-        assert_eq!(store.create(&sealed()), Err(Conflict));
+        assert_eq!(store.create(&sealed(Gateway)), Err(Conflict));
     }
 }

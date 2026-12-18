@@ -46,6 +46,7 @@ notify = { version = "=8.2.2", default-features = false, features = ["macos_fsev
 vis-testkit = { path = "../../testkit" }
 
 [target.'cfg(unix)'.dependencies]
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 libc = "=0.2.191"
 vis-guest = { path = "../vis-guest", features = ["native"] }
 vis-policy = { path = "../vis-policy" }

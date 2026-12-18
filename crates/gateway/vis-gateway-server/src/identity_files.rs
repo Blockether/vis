@@ -1,6 +1,7 @@
 //! One pre-provisioned private directory per custodian. The host chooses the
 //! absolute physical path; never derive a person's root from the gateway home.
-//! Only pass already protected envelopes. Framing is not authentication.
+//! Framing is not authentication. Authenticate with `WrappingKey::unlock`.
+mod wrapping;
 use StoreError::{Corrupt, Unreadable};
 use std::{
     ffi::{CStr, CString},
@@ -13,6 +14,7 @@ use std::{
     path::{Component, Path},
 };
 use vis_gateway_core::ports::identity::{IdentityFiles, StoreError};
+pub use wrapping::{Prepared, Unlocked, WrappingKey};
 
 const MAX: usize = 1024 * 1024;
 const FILE: &CStr = c"identity.sealed";
@@ -33,15 +35,14 @@ impl Custodian {
     }
 }
 
-/// Opaque ciphertext only. The secrets port must check authenticity and slot binding.
+/// Untrusted input. Only freshly wrapped data can be published.
+/// ```compile_fail,E0308
+/// use vis_gateway_core::ports::identity::IdentityFiles;
+/// use vis_gateway_server::identity_files::{LocalFiles, Sealed};
+/// fn copy(store: &LocalFiles, record: &Sealed) { let _ = store.create(record); }
+/// ```
 pub struct Sealed(Vec<u8>);
 impl Sealed {
-    pub fn from_ciphertext(bytes: Vec<u8>) -> Result<Self, StoreError> {
-        if !(1..=MAX).contains(&bytes.len()) {
-            return Err(Corrupt);
-        }
-        Ok(Self(bytes))
-    }
     pub fn ciphertext(&self) -> &[u8] {
         &self.0
     }
@@ -203,6 +204,7 @@ impl LocalFiles {
 
 impl IdentityFiles for LocalFiles {
     type Envelope = Sealed;
+    type Prepared = Prepared;
     fn load(&self) -> Result<Option<Sealed>, StoreError> {
         private(&self.dir, true)?;
         let file = match open_at(self.dir.as_raw_fd(), FILE, READ) {
@@ -226,7 +228,8 @@ impl IdentityFiles for LocalFiles {
         }
         Sealed::from_ciphertext(data.to_vec()).map(Some)
     }
-    fn create(&self, envelope: &Sealed) -> Result<(), StoreError> {
+    fn create(&self, envelope: &Prepared) -> Result<(), StoreError> {
+        let envelope = envelope.for_owner(self.owner)?;
         private(&self.dir, true)?;
         let fd = self.dir.as_raw_fd();
         let mut random = [0; 16];

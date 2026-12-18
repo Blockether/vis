@@ -12,6 +12,7 @@ type Slot = Result<Option<u8>, StoreError>;
 struct Files(Cell<Slot>);
 impl IdentityFiles for Files {
     type Envelope = u8;
+    type Prepared = u8;
     fn load(&self) -> Slot {
         self.0.get()
     }
