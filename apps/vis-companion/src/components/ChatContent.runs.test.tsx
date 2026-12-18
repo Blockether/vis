@@ -37,16 +37,35 @@ describe('gateway runs', () => {
     );
     const first = '**Checking the SDK**\n\nRead the package file.';
     const view = render(trace('Plain prose stays folded.'));
-    expect(view.getByRole('button', { name: /git status.*1 external action/ })).toBeVisible();
+    expect(view.getByRole('button', { name: /Checking Git status.*1 external action/ })).toBeVisible();
     view.rerender(trace(first + '\n\n**Bumping'));
     const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 external action/ });
     expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
     expect(digest.parentElement).toHaveTextContent('49ms');
+    expect(digest.nextElementSibling).toHaveClass('border-l');
+    expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
     view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
     expect(digest).toHaveTextContent('Bumping the SDK version');
     expect(view.container).not.toHaveTextContent('Check the release.');
     fireEvent.click(digest);
     expect(view.container).toHaveTextContent('Check the release.');
+  });
+
+  it.each(['#', '//'])('uses a public %s Step title even without a summary heading', (prefix) => {
+    const source = `${prefix} Step: Sprawdzanie stanu repozytorium\nrun()`;
+    const step: TranscriptIteration = {
+      id: 'check', thinking: 'Plain text stays folded.', forms: [{ source, activity: {
+        state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+        rows: [{ id: 's', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
+          state: 'succeeded', summary: 'git status', resources: [], evidence: [],
+          presentation: { headline: 'cd ~/vis && git status --short && git log -1', summary: '', content: [] } }],
+      } }],
+    };
+    const view = render(<IterationTrace whole iterations={[step]} />);
+    const digest = view.getByRole('button', { name: /Sprawdzanie stanu repozytorium.*1 external action/ });
+    expect(digest).not.toHaveTextContent('git status');
+    view.rerender(<IterationTrace whole iterations={[{ ...step, forms: [{ ...step.forms![0], source: 'run()' }] }]} />);
+    expect(view.getByRole('button', { name: /Checking Git status/ })).not.toHaveTextContent('cd ~/vis');
   });
 
   it('uses the gateway edit label without a model heading and switches to the attached image', () => {

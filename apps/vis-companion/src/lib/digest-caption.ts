@@ -14,11 +14,32 @@ function summaryHeading(text: string): string {
   return heading;
 }
 
+// The public label travels with the source in both live events and history.
+function blockTitle(form: TranscriptForm | undefined): string {
+  const source = form?.code ?? form?.source ?? form?.src ?? form?.display_code;
+  if (typeof source !== 'string') return '';
+  const line = source.trimStart().split(/\r?\n/, 1)[0];
+  return /^(?:#|\/\/|--|;+)\s*Step:\s*(.+)$/.exec(line)?.[1].trim() ?? '';
+}
+
+// Older shell receipts use the command line as their headline. Keep arguments
+// in the expanded terminal, even when the provider supplied no heading.
+function shellTitle(command: string): string {
+  const start = command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
+  if (/^git\s+status\b/.test(start)) return 'Checking Git status';
+  if (/^git\s+log\b/.test(start)) return 'Reading commit history';
+  if (/^git\s+diff\b/.test(start)) return 'Reviewing changes';
+  if (/^(?:rg|grep|find)\b/.test(start)) return 'Searching files';
+  if (/^(?:cargo test|npm test|pytest|vitest)\b/.test(start)) return 'Running tests';
+  return 'Running a command';
+}
+
 function activityTitle(row: ActivityRow | undefined): string {
   if (!row) return '';
+  if (row.presenter === 'shell') return shellTitle(row.presentation?.headline || row.summary);
   const fallback = row.fallback;
   const action = [fallback?.headline, fallback?.object].filter(Boolean).join(' ');
-  return row.presentation?.headline.trim() || action || (row.presenter === 'shell' ? row.summary : '');
+  return row.presentation?.headline.trim() || action;
 }
 
 export function digestCaption(
@@ -27,7 +48,7 @@ export function digestCaption(
   forms: TranscriptForm[],
   attachments: IterationAttachment[],
 ) {
-  const title = summaryHeading(thinking);
+  const title = blockTitle(forms.at(-1)) || summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
   const operation = row?.operation ?? forms.at(-1)?.op;

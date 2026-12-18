@@ -3318,7 +3318,7 @@ function StepDigest({
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
     // The row looks as tall on touch as with a mouse; only its hit area grows to 44px.
-    <div className="isolate flex min-w-0 items-center" data-digest-row>
+    <div className="isolate flex min-w-0 items-center gap-x-2" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         size="lg"
@@ -3347,7 +3347,10 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <span className="ml-auto shrink-0 pl-2 font-mono text-meta text-code-duration mouse:text-ui">{duration}</span>
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 border-l border-code-duration/40 pl-2 font-mono text-meta tabular-nums text-code-duration mouse:text-ui">
+          <AppIcon name="clock" className="size-3" />
+          {duration}
+        </span>
       )}
     </div>
   );
