@@ -26,7 +26,7 @@ describe('SessionHeader', () => {
     const heading = screen.getByRole('heading', { name: model.title });
     const trigger = screen.getByRole('button', { name: /^Session actions/ });
     expect(heading.nextElementSibling).toBe(trigger);
-    expect(trigger.querySelector('svg')).toHaveClass('lucide-chevron-right', '[&>path]:rotate-90');
+    expect(trigger.querySelector('svg')).toHaveClass('lucide-chevron-down');
     expect(document.querySelector('.lucide-ellipsis-vertical')).toBeNull();
     fireEvent.click(heading);
     expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();

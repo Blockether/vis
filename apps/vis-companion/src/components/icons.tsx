@@ -129,6 +129,7 @@ import {
   ClipboardPaste,
   Pause,
   Pencil,
+  Pin,
   Play,
   ListFilter,
   Plus,
@@ -518,6 +519,17 @@ export function StarIcon({ filled = false, className }: { filled?: boolean; clas
   return (
     <Mark
       icon={Star}
+      fill={filled ? 'currentColor' : 'none'}
+      className={classes(filled ? 'text-accent stroke-accent-edge' : 'stroke-current', className)}
+    />
+  );
+}
+
+/** A pinned session: the pin is filled; the verb to pin is an outline. */
+export function PinIcon({ filled = false, className }: { filled?: boolean; className?: string }) {
+  return (
+    <Mark
+      icon={Pin}
       fill={filled ? 'currentColor' : 'none'}
       className={classes(filled ? 'text-accent stroke-accent-edge' : 'stroke-current', className)}
     />

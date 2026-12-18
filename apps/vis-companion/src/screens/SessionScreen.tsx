@@ -157,6 +157,7 @@ import {
 } from '../lib/prompt-history';
 import { isLayerUp } from '../lib/edge-back';
 import { shellHost } from '../lib/host';
+import { isFavorite } from '../lib/favorites';
 import {
   cachedTerminalTurn,
   FIRST_PAINT_TURNS,
@@ -7004,6 +7005,24 @@ export function SessionScreen({
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
     promptAudit: devGateway ? () => setPromptAuditSid(sid) : undefined,
     settings: () => setSettingsOpen(true),
+    // The verbs of the session row, in the title menu too. Each gateway answer is the new row.
+    pin: session && !isSubagent ? {
+      isPinned: isFavorite(session),
+      toggle: () => void client.setSessionFavorite(sid, !isFavorite(session)).then(setSession, (cause: Error) => setError(cause.message)),
+    } : undefined,
+    rename: isSubagent ? undefined : (next: string) =>
+      void client.renameSession(sid, next).then(setSession, (cause: Error) => setError(cause.message)),
+    fork: canExport && !isSubagent ? () =>
+      void client.forkSession(sid).then((forked) => onOpenSession(forked.id, true), (cause: Error) => setError(cause.message)) : undefined,
+    archive: session && !isSubagent ? {
+      isArchived,
+      toggle: () => void client.setSessionArchived(sid, !isArchived).then((row) => {
+        archiveRevisionRef.current += 1;
+        setSession(row);
+      }, (cause: Error) => setError(cause.message)),
+    } : undefined,
+    remove: isSubagent ? undefined : () =>
+      void client.deleteSession(sid).then(() => onBack(), (cause: Error) => setError(cause.message)),
     toggleArtifacts: () => {
       setLinkedAttachmentId(null);
       setArtifactsOpen((was) => !was);

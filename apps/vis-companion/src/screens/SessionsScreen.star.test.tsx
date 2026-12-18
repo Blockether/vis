@@ -46,7 +46,7 @@ describe('starring a session', () => {
     await userEvent.click(
       screen
         .getByRole('group', { name: `${title} actions` })
-        .querySelector('button[aria-label="Star"]')!,
+        .querySelector('button[aria-label="Pin"]')!,
     );
 
     // The row leaves its project for Pinned, which stands over the projects.
@@ -88,7 +88,7 @@ describe('starring a session', () => {
     await userEvent.click(
       screen
         .getByRole('group', { name: `${title} actions` })
-        .querySelector('button[aria-label="Star"]')!,
+        .querySelector('button[aria-label="Pin"]')!,
     );
 
     await waitFor(() => expect(rowOrder()).toEqual([second, first]));
@@ -105,22 +105,22 @@ describe('starring a session', () => {
     const cell = () => screen.getByRole('group', { name: 'Older session actions' });
     const patched = () => view.requests.filter((request) => request.method === 'PATCH');
 
-    await userEvent.click(cell().querySelector('button[aria-label="Star"]')!);
+    await userEvent.click(cell().querySelector('button[aria-label="Pin"]')!);
 
     expect(patched().map((request) => [request.path, request.body])).toEqual([
       ['/v1/sessions/older', { is_favorite: true }],
     ]);
     // The mark the row wears is the rank that came BACK — there is no local copy of
     // the tap left over to disagree with it.
-    expect(await screen.findByRole('button', { name: 'Unstar' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Unpin' })).toBeVisible();
 
-    await userEvent.click(cell().querySelector('button[aria-label="Unstar"]')!);
+    await userEvent.click(cell().querySelector('button[aria-label="Unpin"]')!);
 
     expect(patched().map((request) => request.body)).toEqual([
       { is_favorite: true },
       { is_favorite: false },
     ]);
-    expect(cell().querySelector('button[aria-label="Star"]')).toBeInTheDocument();
+    expect(cell().querySelector('button[aria-label="Pin"]')).toBeInTheDocument();
   });
   // Regression, user report on iOS ("when I click the star on some other row, first I
   // don't see the star automatically, only after I do slide once again ... there is
@@ -142,7 +142,7 @@ describe('starring a session', () => {
     const panel = track.firstElementChild as HTMLElement;
     const star = screen
       .getByRole('group', { name: `${title} actions` })
-      .querySelector<HTMLElement>('button[aria-label="Star"]')!;
+      .querySelector<HTMLElement>('button[aria-label="Pin"]')!;
 
     // jsdom lays nothing out: the strip gets a phone's width for its verbs.
     const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
@@ -189,7 +189,7 @@ describe('starring a session', () => {
     await userEvent.click(
       screen
         .getByRole('group', { name: 'Session 17 actions' })
-        .querySelector('button[aria-label="Star"]')!,
+        .querySelector('button[aria-label="Pin"]')!,
     );
 
     await waitFor(() => expect(rowOrder()[0]).toBe('s17'));
@@ -219,7 +219,7 @@ describe('starring a session', () => {
       await userEvent.click(
         screen
           .getByRole('group', { name: `${title} actions` })
-          .querySelector('button[aria-label="Star"]')!,
+          .querySelector('button[aria-label="Pin"]')!,
       );
     } finally {
       Element.prototype.scrollIntoView = scrollIntoView;

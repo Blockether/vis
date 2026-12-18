@@ -637,7 +637,7 @@ export const PICTURE_SUMMARY = '3 images · 1.5MB';
  * here: a story hands the mark, this says what the verbs ARE and what they mean.
  */
 export const SESSION_VERBS = [
-  { key: 'star', label: 'Star', name: 'Star this session', tone: 'accent' },
+  { key: 'star', label: 'Pin', name: 'Pin this session', tone: 'accent' },
   { key: 'rename', label: 'Rename', name: 'Rename this session', tone: 'neutral' },
   { key: 'delete', label: 'Delete', name: 'Delete this session', tone: 'danger' },
 ] as const;

@@ -35,7 +35,7 @@ import {
   ForkIcon,
   PencilIcon,
   ProjectsIcon,
-  StarIcon,
+  PinIcon,
   TrashIcon,
 } from './icons';
 import { GatewayClient, GatewayError } from '../lib/gateway';
@@ -682,8 +682,8 @@ export const SessionRow = memo(function SessionRow({
           actions={onPick ? [] : [
               {
                 key: 'favorite',
-                label: isStarred ? 'Unstar' : 'Star',
-                icon: <StarIcon filled={isStarred} className="size-4" />,
+                label: isStarred ? 'Unpin' : 'Pin',
+                icon: <PinIcon filled={isStarred} className="size-4" />,
                 // The favorite keeps its accent fill; the caption uses readable ink.
                 tone: 'accent',
                 onSelect: toggleFavorite,
@@ -884,8 +884,8 @@ export const SessionRow = memo(function SessionRow({
                   >
                     {isStarred && (
                       <>
-                        <StarIcon filled className="size-3" />
-                        <span className="sr-only">Favorite</span>
+                        <PinIcon filled className="size-3" />
+                        <span className="sr-only">Pinned</span>
                       </>
                     )}
                   </span>

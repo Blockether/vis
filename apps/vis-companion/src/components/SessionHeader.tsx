@@ -7,20 +7,25 @@ import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
 import { isIosNativeApp } from '../lib/host';
 import { copiedSessionId } from '../lib/session-id';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   AlertIcon,
   AppIcon,
   CheckIcon,
   ClipIcon,
-  ChevronIcon,
   CopyIcon,
   DownloadIcon,
   GoalIcon,
   LivePanelIcon,
   LogIcon,
   SettingsIcon,
+  PinIcon,
+  PencilIcon,
+  ForkIcon,
+  ArchiveIcon,
+  TrashIcon,
+  DropdownChevronIcon,
 } from './icons';
 import { Button } from '@/components/ui/button';
 
@@ -70,7 +75,17 @@ export type SessionHeaderCommands = Readonly<{
   onMenuOpen?: () => void;
   promptAudit?: () => void;
   settings?: () => void;
+  /** Pin or unpin: a pinned session leads the list. */
+  pin?: Readonly<{ isPinned: boolean; toggle: () => void }>;
+  rename?: (title: string) => void;
+  fork?: () => void;
+  archive?: Readonly<{ isArchived: boolean; toggle: () => void }>;
+  /** Delete for good. The row asks twice. */
+  remove?: () => void;
 }>;
+
+/** The session menu is narrow, like the menu it copies: verbs, not sentences. */
+const SESSION_MENU_WIDTH = 240;
 
 /**
  * The row that lists what the session keeps in secret. It stands as its own component so
@@ -134,10 +149,18 @@ export function SessionHeader({
   const copyReset = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyReset.current), []);
   // The menu hangs from the chevron, also when the title opened it.
+  const titleRow = useRef<HTMLDivElement>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  // The menu drops under the title, from its left edge.
   const openMenu = () => {
     if (!kebab.current) return;
     commands.onMenuOpen?.();
-    setMenu(menuPosition(kebab.current.getBoundingClientRect(), MENU_WIDTH));
+    const box = kebab.current.getBoundingClientRect();
+    const left = titleRow.current?.getBoundingClientRect().left ?? box.right - SESSION_MENU_WIDTH;
+    const at = menuPosition({ top: box.top, bottom: box.bottom, right: left + SESSION_MENU_WIDTH }, SESSION_MENU_WIDTH);
+    setDeleteArmed(false);
+    setMenu(at && { ...at, width: SESSION_MENU_WIDTH });
   };
   const closeMenu = useCallback(() => {
     window.clearTimeout(copyReset.current);
@@ -150,6 +173,19 @@ export function SessionHeader({
   useEffect(() => {
     if (!menu) return;
     const onKey = (event: KeyboardEvent) => {
+      // A letter runs its row, as the menu shows beside it.
+      const key = event.key.toLowerCase();
+      const run = event.metaKey || event.ctrlKey || event.altKey ? undefined
+        : key === 'p' ? commands.pin?.toggle
+        : key === 'r' && commands.rename ? () => setRenaming(true)
+        : key === 'a' ? commands.archive?.toggle
+        : undefined;
+      if (run) {
+        event.preventDefault();
+        closeMenu();
+        run();
+        return;
+      }
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
@@ -157,7 +193,7 @@ export function SessionHeader({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [menu, closeMenu]);
+  }, [menu, closeMenu, commands.pin, commands.rename, commands.archive]);
   // ONE DOOR, not a row of chips: the count the artifacts chip used to paint out loud
   // rides the trigger's own NAME, so a session that produced something still says so
   // to a reader who never sees the band.
@@ -189,13 +225,14 @@ export function SessionHeader({
        visible status-bar inset. */
     <header
       data-session-header
-      className={`z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
+      data-tauri-drag-region
+      className={`z-10 min-h-11 gap-0 mouse:min-h-9 window-top:min-h-12 ${sessionBarClass()}`}
     >
       {navigation}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-3 py-1 mouse:py-0">
         {/* Like Codex, the session menu hangs from a down chevron beside the title, always
             shown. A press on the title opens it too; a path step keeps its own press. */}
-        <div className="flex min-w-0 items-center gap-1" data-session-title>
+        <div ref={titleRow} className="flex min-w-0 items-center gap-1" data-session-title>
         <h1
           className="flex min-w-0 cursor-pointer items-center text-body font-semibold text-white"
           onClick={(event) => {
@@ -212,6 +249,23 @@ export function SessionHeader({
               {' → '}
               <PathStep step={path.self} />
             </span>
+          ) : renaming && commands.rename ? (
+            <input
+              autoFocus
+              aria-label="Session title"
+              defaultValue={model.title}
+              className="min-w-0 rounded-md border border-edge bg-input px-1.5 font-semibold text-white outline-none focus:border-dialog-hint"
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={() => setRenaming(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenaming(false); }
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                const next = event.currentTarget.value.trim();
+                setRenaming(false);
+                if (next && next !== model.title) commands.rename?.(next);
+              }}
+            />
           ) : (
             <span className="truncate">{model.title}</span>
           )}
@@ -227,7 +281,7 @@ export function SessionHeader({
           className="shrink-0"
           onClick={openMenu}
         >
-          <ChevronIcon open className="size-3.5" />
+          <DropdownChevronIcon className="size-3" />
         </Button>
         </div>
         {model.route && (
@@ -252,12 +306,24 @@ export function SessionHeader({
       </div>
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
+          <div className="p-1">
+          {commands.pin && (
+            <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
+              icon={<PinIcon filled={commands.pin.isPinned} className="size-3.5" />}
+              onSelect={() => { closeMenu(); commands.pin?.toggle(); }} />
+          )}
+          {commands.rename && (
+            <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-3.5" />}
+              onSelect={() => { closeMenu(); setRenaming(true); }} />
+          )}
+          {(commands.pin || commands.rename) && <DropdownMenuSeparator />}
           {apps?.items.map((app) => {
             const isOpen = app.id === apps.openId;
             // An open app can always close. A closed row opens only an app that can open.
             const isRefused = !isOpen && !canOpenApp(app);
             return (
               <DropdownMenuItem
+                size="sm"
                 key={app.id}
                 title={app.title}
                 badge={isOpen ? 'open' : isRefused ? appStateWord(app) : undefined}
@@ -274,6 +340,7 @@ export function SessionHeader({
           })}
           {(model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
             <DropdownMenuItem
+              size="sm"
               // The row NAMES what pressing it does, and the count rides that name
               // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
               // screen reader would have read out as one token.
@@ -289,6 +356,7 @@ export function SessionHeader({
               this menu is a mark and then the thing pressing it does, one under the
               other; the id itself rides this row's own line as the fact it copies. */}
           <DropdownMenuItem
+            size="sm"
             title="Copy session id"
             meta={shortId}
             icon={
@@ -310,6 +378,7 @@ export function SessionHeader({
           </span>
           {commands.exportSession && (
             <DropdownMenuItem
+              size="sm"
               title="Export"
               icon={<DownloadIcon className="size-3.5" />}
               isNavigation
@@ -321,8 +390,17 @@ export function SessionHeader({
               }}
             />
           )}
+          {commands.fork && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-3.5" />}
+                onSelect={() => { closeMenu(); commands.fork?.(); }} />
+            </>
+          )}
+          {(commands.promptAudit || commands.settings) && <DropdownMenuSeparator />}
           {commands.promptAudit && (
             <DropdownMenuItem
+              size="sm"
               title="Prompt audit"
               icon={<LogIcon className="size-3.5" />}
               onSelect={() => {
@@ -332,8 +410,26 @@ export function SessionHeader({
             />
           )}
           {commands.settings && (
-            <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
+            <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
           )}
+          {(commands.archive || commands.remove) && <DropdownMenuSeparator />}
+          {commands.archive && (
+            <DropdownMenuItem size="sm" title={commands.archive.isArchived ? 'Unarchive' : 'Archive'} meta="A"
+              icon={<ArchiveIcon className="size-3.5" />}
+              onSelect={() => { closeMenu(); commands.archive?.toggle(); }} />
+          )}
+          {/* Delete asks twice in place: the first press arms it, the second deletes. */}
+          {commands.remove && (
+            <DropdownMenuItem size="sm" variant="destructive"
+              title={deleteArmed ? 'Delete for good?' : 'Delete'}
+              icon={<TrashIcon className="size-3.5" />}
+              onSelect={() => {
+                if (!deleteArmed) { setDeleteArmed(true); return; }
+                closeMenu();
+                commands.remove?.();
+              }} />
+          )}
+          </div>
         </DropdownMenuContent></DropdownMenu>
       )}
     </header>
