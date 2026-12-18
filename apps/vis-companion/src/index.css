@@ -215,15 +215,14 @@
   --text-display--line-height: 30px;
 }
 
-/* Light rounding (user decision): controls and fields take `rounded-md`, cards and
-   floating layers `rounded-lg`. Bars, sheets and full-screen panes stay square.
-   Three steps only, so no corner ladder grows. */
+/* Square corners (user decision, trial): every radius step is 0. The steps stay, so
+   the classes keep naming control, card and float, and rounding comes back here alone. */
 @theme {
   --radius-*: initial;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-2xl: 20px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-2xl: 0px;
 }
 
 /* Tailwind utilities resolve directly to the shared TUI palette generated above. */

@@ -165,7 +165,7 @@ export const buttonVariants = cva('', {
       // A 44px-tall target fits the strip. Its width reaches halfway into each gap.
       class: [
         iconControlClass,
-        'grid size-8 shrink-0 place-items-center rounded-full bg-transparent transition-[background-color,color] duration-150 enabled:hover:bg-hover active:scale-[0.94] motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-9 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none',
+        'grid size-8 shrink-0 place-items-center rounded-none bg-transparent transition-[background-color,color] duration-150 enabled:hover:bg-hover active:scale-[0.94] motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-9 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none',
       ],
     },
     { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current mouse:w-9'] },
