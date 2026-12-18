@@ -53,6 +53,9 @@ describe('composer response controls', () => {
     expect(model).toHaveAttribute('title', 'anthropic-coding-plan/claude-opus-5-5');
     expect(within(model).getByTestId('mark')).toBeInTheDocument();
     expect(model).toHaveClass('min-w-0', 'shrink');
+    // User report: the model reads as a pill, with a rule between name and level.
+    expect(model).toHaveClass('border');
+    expect(model.querySelector('[data-model-rule]')).toBeInTheDocument();
   });
 
   it.each([

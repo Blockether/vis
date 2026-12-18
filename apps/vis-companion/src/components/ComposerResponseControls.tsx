@@ -77,8 +77,8 @@ export function ComposerResponseControls({
     'toggle-thinking-summary': controls.thinking && !controls.thinking.busy && controls.thinking.toggle,
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
-  // The logo names the provider, so the chip shows only the model. No right padding:
-  // the words end on the right edge of the send button above.
+  // The logo names the provider, so the pill shows only the model. A thin rule parts
+  // the name from the level.
   const name = modelName(model.value.slice(model.value.lastIndexOf('/') + 1));
   const level = reasoning && reasoning.value[0]!.toUpperCase() + reasoning.value.slice(1);
   return (
@@ -91,11 +91,14 @@ export function ComposerResponseControls({
       onClick={(event) => model.choose(event.currentTarget)}
       aria-label="Change provider and model"
       title={model.title}
-      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 pr-0 pl-1.5 text-ui text-dialog-foreground transition-colors hover:text-white mouse:h-7"
+      className="app-focus-ring inline-flex h-7 min-w-0 shrink items-center gap-1.5 border border-dialog-edge bg-panel-2 px-2 text-ui text-dialog-foreground transition-colors hover:border-dialog-hint hover:text-white mouse:h-6"
     >
       {model.mark}
       <span className="truncate font-medium">{name}</span>
-      {level && <span className="shrink-0 text-dialog-hint">{level}</span>}
+      {level && <>
+        <span data-model-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-edge" />
+        <span className="shrink-0 text-dialog-hint">{level}</span>
+      </>}
     </ButtonBase>
   );
 }
