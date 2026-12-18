@@ -1261,7 +1261,14 @@ const MIN_DETAILS_WIDTH = 160;
 /** On a phone, model, cost and time stay on the line; the icon opens only the stats it leaves out. */
 function PhoneFooterStats({ meta }: { meta: string }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const { line, rest } = splitFooterSummary(meta);
+  // The panel is as wide as its one line, so it right-aligns to the icon from its measured width.
+  useLayoutEffect(() => {
+    const width = panel.current?.offsetWidth;
+    if (anchor && width) setAt(menuPosition(anchor, width));
+  }, [anchor]);
   return (
     <div className="flex min-w-0 items-center justify-end gap-1 sm:hidden">
       <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{line}</span>
@@ -1275,18 +1282,15 @@ function PhoneFooterStats({ meta }: { meta: string }) {
         onClick={(event) => {
           // The panel spans the footer line it explains, right-aligned to the icon.
           const box = event.currentTarget.getBoundingClientRect();
-          const column = (event.currentTarget.closest('article') ?? event.currentTarget.parentElement)?.getBoundingClientRect();
-          const right = column?.right ?? box.right;
-          const width = Math.round(Math.max(column?.width ?? 0, MIN_DETAILS_WIDTH));
-          const place = menuPosition({ top: box.top, bottom: box.bottom, right }, width);
-          setAt(place && { ...place, width });
+          setAnchor(box);
+          setAt(menuPosition(box, MIN_DETAILS_WIDTH));
         }}
       >
         <MoreIcon />
       </Button>}
       {at && rest.length > 0 && (
-        <Popover open onOpenChange={(open) => !open && setAt(null)}>
-          <PopoverContent size="menu" label="Usage details" at={at} className="max-w-[calc(100vw-1.5rem)] rounded-md px-3 py-2 font-mono text-meta leading-5 text-footer-muted">
+        <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
+          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-3 py-2 font-mono text-meta leading-5 text-footer-muted">
             <div className="overflow-hidden text-ellipsis whitespace-nowrap">{rest.join(META_SEPARATOR)}</div>
           </PopoverContent>
         </Popover>

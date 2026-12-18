@@ -49,20 +49,19 @@ describe('goal usage footer', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  // User request 2026-12-18: the details hugged their text on a phone, then stopped at the
-  // footer text. They span the whole message column.
-  it('spans the usage details across the message column', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const icon = this.getAttribute('aria-label') === 'Usage details';
-      const column = this.tagName === 'ARTICLE';
-      const box = icon ? { left: 340, right: 356, width: 16 } : column ? { left: 14, right: 356, width: 342 } : { left: 116, right: 356, width: 240 };
-      return { ...box, top: 400, bottom: 416, height: 16, x: box.left, y: 400, toJSON: () => ({}) } as DOMRect;
-    });
+  // User request 2026-12-18: the details spanned the whole message and read too long.
+  // The panel is as wide as its one line and ends at the icon.
+  it('sizes the usage details to their line and right-aligns them to the icon', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      { top: 400, bottom: 416, left: 340, right: 356, width: 16, height: 16, x: 340, y: 400, toJSON: () => ({}) } as DOMRect,
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200);
     const view = render(<AssistantMessage turn={goalTurn} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
     const dialog = view.getByRole('dialog');
-    expect(dialog.style.getPropertyValue('--menu-width')).toBe('342px');
-    expect(dialog.style.getPropertyValue('--menu-left')).toBe('14px');
+    expect(dialog).toHaveClass('w-max');
+    expect(dialog.style.getPropertyValue('--menu-width')).toBe('');
+    expect(dialog.style.getPropertyValue('--menu-left')).toBe('156px');
   });
 
   it('lists only the stats the phone line leaves out', () => {
