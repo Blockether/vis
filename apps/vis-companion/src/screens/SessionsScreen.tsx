@@ -16,6 +16,7 @@ import {
   MachineProjectsButton,
   MachineSwitcher,
   MachineTab,
+  NewSessionRow,
   ProjectsHeader,
   PullToSearchHint,
 } from '../components/SessionNavigator';
@@ -2227,6 +2228,9 @@ export function SessionsScreen({
         onPress={(anchor) => openProjectFolder(scopeMachine, anchor)}
       />
     ) : null;
+  // A new session starts in the project the picked machine moved in last.
+  const newSessionRoot =
+    scopeMachine && !scopeMachine.error ? (machineProject(scopeMachine)?.path ?? null) : null;
   // The folder browser's machine, read from the fleet on each render, so its known
   // roots follow the list.
   const folderMachine = projectFolder
@@ -2482,8 +2486,17 @@ export function SessionsScreen({
           ref={listRef}
           className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-3' : 'pb-[calc(0.75rem+env(safe-area-inset-bottom))]'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
         >
-          {/* The caption over every project, with the plus that adds one. */}
+          {/* The caption over every project, with the plus that adds one. Above it, the
+              one verb a person opens this list for: start a session, no menu in the way. */}
           <div className="sticky top-0 z-20">
+            {newSessionRoot && scopeMachine && (
+              <NewSessionRow
+                where={newSessionRoot.split('/').filter(Boolean).pop() ?? newSessionRoot}
+                isBusy={creating?.at === creationKey(clientFor(scopeMachine.conn).base, newSessionRoot)}
+                disabled={creating !== null}
+                onPress={() => void createSession(scopeMachine.conn, newSessionRoot)}
+              />
+            )}
             <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
               {projectsVerb}
             </ProjectsHeader>

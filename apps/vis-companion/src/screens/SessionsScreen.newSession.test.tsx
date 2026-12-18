@@ -33,6 +33,20 @@ const startSession = async () => {
 // Regression, user report (new sessions belong to a project, not a machine): the create
 // action must use the project's canonical root, never a home-shortened display path.
 describe('where "New session" lives', () => {
+  // Reported (paraphrased: on a phone, starting a session through the ⋮ menu is awful):
+  // the list opens with a New session row, and each project carries its own plus.
+  it('starts a session from the top row and from the project plus, with no menu', async () => {
+    const opened: string[] = [];
+    const view = renderSessionsScreen({ machines: alpha(), onOpen: (_conn, sid) => opened.push(sid) });
+    restore = view.restore;
+    await screen.findByText('First');
+    await userEvent.click(screen.getByRole('button', { name: 'New session' }));
+    await waitFor(() => expect(opened).toHaveLength(1));
+    await userEvent.click(await screen.findByRole('button', { name: 'New session in project' }));
+    await waitFor(() => expect(opened).toHaveLength(2));
+    expect(opened.every((sid) => sid.startsWith('created-'))).toBe(true);
+  });
+
   // Regression, user report (paraphrased: creating a new session from the app took
   // several seconds): the screen used to await its own full fleet re-read — one
   // request per 100-row window, serially, per machine — before opening the session

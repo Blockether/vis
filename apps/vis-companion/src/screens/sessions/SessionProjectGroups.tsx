@@ -45,8 +45,9 @@ import {
   ChevronIcon,
   CopyIcon,
   DotsIcon,
-  FolderIcon,
   FolderPlusIcon,
+  LoadingIcon,
+  PlusIcon,
   NewGroupIcon,
   NewSessionIcon,
   PaletteIcon,
@@ -2584,8 +2585,8 @@ export const ProjectGroup = memo(function ProjectGroup({
         >
           {isRenamingProject && projectActions ? (
             <span className="flex min-w-0 flex-1 items-center pl-4 pr-2 mouse:pr-2.5">
-              <span aria-hidden className="mr-2 grid size-4 shrink-0 place-items-center">
-                <FolderIcon open={isShowing} />
+              <span aria-hidden className={`mr-2 ${LIST_MARK}`}>
+                <ChevronIcon open={isShowing} className="size-3.5 text-dialog-hint" />
               </span>
               <NameField
                 name={project}
@@ -2609,6 +2610,19 @@ export const ProjectGroup = memo(function ProjectGroup({
             />
           )}
           <HeaderActions align="center">
+            {/* The plus is on the project itself: starting work is never behind a menu. */}
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={`New session in ${project}`}
+              disabled={creating?.at === creationKey(base, root)}
+              aria-busy={creating?.at === creationKey(base, root) || undefined}
+              onClick={() => void onNewSession(conn, root)}
+            >
+              {creating?.at === creationKey(base, root)
+                ? <LoadingIcon className="size-3.5" />
+                : <PlusIcon className="size-3.5" />}
+            </Button>
             <Button
               size="icon"
               aria-label={`Actions for ${project}`}

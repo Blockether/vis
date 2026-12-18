@@ -22,8 +22,8 @@ import {
   ChevronIcon,
   CollapseAllIcon,
   ExpandAllIcon,
-  FolderIcon,
   LoadingIcon,
+  NewSessionIcon,
   PlusIcon,
   SearchIcon,
   ViewOptionsIcon,
@@ -392,9 +392,10 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      {/* A folder, open or shut, says both "project" and its fold. */}
-      <span className="pointer-events-none relative mr-2 grid size-4 shrink-0 place-items-center">
-        {disclosure && <FolderIcon open={disclosure.isOpen} />}
+      <span className={`pointer-events-none relative mr-2 ${LIST_MARK}`}>
+        {disclosure && (
+          <ChevronIcon open={disclosure.isOpen} className="size-3.5 text-dialog-hint" />
+        )}
       </span>
       <span className="pointer-events-none relative min-w-0 flex-1" title={name}>
         <span className="block truncate text-body font-medium text-white">
@@ -881,6 +882,41 @@ export function MachineProjectsButton({
       onClick={(event) => onPress(event.currentTarget)}
     >
       <PlusIcon className="size-4" />
+    </Button>
+  );
+}
+
+/**
+ * START A SESSION, the first row of the list, as in every chat sidebar. A thumb finds
+ * it without opening a menu. It starts in the project that moved last.
+ */
+export function NewSessionRow({
+  where,
+  isBusy = false,
+  disabled = false,
+  onPress,
+}: {
+  /** The project it starts in, said in its tooltip. */
+  where: string | null;
+  isBusy?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      variant="plain"
+      nativeClick
+      type="button"
+      disabled={disabled || isBusy}
+      aria-busy={isBusy || undefined}
+      title={where ? `New session in ${where}` : 'New session'}
+      onClick={onPress}
+      className="flex min-h-11 w-full items-center gap-2.5 bg-panel pl-4 pr-4 text-left text-body font-medium text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+    >
+      <span className={LIST_MARK}>
+        {isBusy ? <LoadingIcon className="size-4" /> : <NewSessionIcon className="size-4" />}
+      </span>
+      New session
     </Button>
   );
 }

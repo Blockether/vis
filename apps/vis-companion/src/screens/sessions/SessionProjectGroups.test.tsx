@@ -530,23 +530,22 @@ describe('ProjectGroup groups', () => {
     );
   });
 
-  // Regression: renaming replaced the project's mark with an empty slot.
-  it.each([true, false])('keeps the project folder while renaming with expanded=%s', async (expanded) => {
+  // Regression: renaming replaced the project's chevron with an empty slot.
+  it.each([true, false])('keeps the project chevron while renaming with expanded=%s', async (expanded) => {
     const name = STORY_NEWER_PROJECT.name;
     const actions = { rename: vi.fn(async () => {}), move: vi.fn(), remove: vi.fn(async () => {}) };
     const { user } = mount(machine(), undefined, '', ROWS, actions);
     const dots = await screen.findByRole('button', { name: `Actions for ${name}` });
     if (!expanded) await user.click(screen.getByRole('button', { name: `Collapse ${name}` }));
     const header = dots.closest('header')!;
-    const folder = expanded ? 'svg.lucide-folder-open' : 'svg.lucide-folder';
-    const chevron = header.querySelector(folder)!;
+    const chevron = header.querySelector('svg.lucide-chevron-right')!;
     expect(chevron).toBeVisible();
     const mark = chevron.outerHTML;
 
     await user.click(dots);
     await user.click(within(sheet(name)).getByText('Rename project'));
     const field = screen.getByRole('textbox', { name: `Rename ${name}` });
-    const editingChevron = header.querySelector(folder);
+    const editingChevron = header.querySelector('svg.lucide-chevron-right');
     expect(editingChevron).toBeVisible();
     expect(editingChevron?.outerHTML).toBe(mark);
     expect(field).toHaveFocus();
