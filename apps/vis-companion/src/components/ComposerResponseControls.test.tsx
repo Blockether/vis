@@ -44,7 +44,9 @@ describe('composer response controls', () => {
       />,
     );
     const model = screen.getByRole('button', { name: 'Change provider and model' });
-    expect(model).toHaveTextContent('claude-opus-5-5balanced');
+    // The level reads as an aside: in brackets and italic.
+    expect(model).toHaveTextContent('claude-opus-5-5(balanced)');
+    expect(within(model).getByText('(balanced)')).toHaveClass('italic');
     expect(model).not.toHaveTextContent('anthropic-coding-plan');
     expect(model).toHaveAttribute('title', 'anthropic-coding-plan/claude-opus-5-5');
     expect(within(model).getByTestId('mark')).toBeInTheDocument();

@@ -79,7 +79,7 @@ export function ComposerResponseControls({
     >
       {model.mark}
       <span className="truncate">{name}</span>
-      {reasoning && <span className="shrink-0 text-dialog-hint">{reasoning.value}</span>}
+      {reasoning && <span className="shrink-0 italic text-dialog-hint">({reasoning.value})</span>}
     </ButtonBase>
   );
 }
