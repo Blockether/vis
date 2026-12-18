@@ -461,6 +461,16 @@ print(*result)
                 "doc": doc,
             }
         )
+        tools.append(
+            {
+                "id": "session.apropos",
+                "path": ["session", "apropos"],
+                "params": [
+                    {"name": n, "kind": "positional_or_keyword", "required": True}
+                    for n in ("facts", "pattern")
+                ],
+            }
+        )
         configure = dict(self.valid["configure"], id=4, revision=2, tools=tools)
         self.assertGreater(len(json.dumps(configure)), 64 << 10)
         host.send(configure)
@@ -473,6 +483,13 @@ print(*result)
         host.send({"id": request["id"], "value": "ok"})
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "ok\n", result)
+        self.evaluate(host, 6, "await apropos('messages')", revision=2)
+        request = host.read()
+        self.assertEqual(request["tool"], "session.apropos")
+        facts = json.loads(host.read_bulk(request["id"]))["facts"]
+        self.assertIn("imcp.messages_fetch", facts["names"])
+        self.assertTrue(facts["docs"]["imcp.messages_fetch"].startswith("Fetch messages."))
+        self.assertEqual(facts["sigs"]["imcp.messages_fetch"], "(chat, *, limit=None, **extra)")
 
     def test_prompt_teaches_public_file_shell_and_async_calls(self):
         descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
