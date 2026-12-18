@@ -97,7 +97,8 @@ it('copies a sent message with both closed pastes in reading order without a sel
 });
 
 // User request 2026-12-18: copy and fork crowded the header in bold capitals. They are icons under the answer.
-// User report 2026-12-18: a lone copy row under a short request was mostly margin. It ends the request header.
+// User report 2026-12-18: a lone copy row under a short request was mostly margin. It sits in the request header.
+// User report 2026-12-18: copy by the time stamp sat far from the message. It stands right after `You`.
 it('puts copy in the request header and copy and fork icons under the answer', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -113,7 +114,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     const requestHeader = request.firstElementChild as HTMLElement;
     expect(request.querySelectorAll('[data-message-actions]')).toHaveLength(1);
     expect(requestHeader).toHaveTextContent(/^You/);
-    expect(requestHeader.querySelector('[data-message-actions]')).not.toBeNull();
+    const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
+    expect(requestActions.previousElementSibling).toHaveTextContent(/^You$/);
+    expect(requestActions.parentElement!.nextElementSibling).toHaveTextContent('T28');
     expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
     fireEvent.click(within(requestHeader).getByRole('button', { name: 'Copy message' }));
 

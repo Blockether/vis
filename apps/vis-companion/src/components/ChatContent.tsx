@@ -6773,7 +6773,7 @@ function UserMediaAttachments({
   );
 }
 
-/** Who and when, with copy at the end: a request is short, so a row of its own under it was mostly margin. */
+/** Who, copy and when: a request is short, so a row of its own under it was mostly margin. Copy stands by `You`. */
 function UserMessageHeading({ position, createdAt, parts }: {
   position?: number;
   createdAt?: number;
@@ -6782,10 +6782,12 @@ function UserMessageHeading({ position, createdAt, parts }: {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
     <div className="mb-1 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-      <span>You</span>
-      <div className="ml-auto flex items-center justify-end gap-x-[2ch]">
-        <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+      <div className="flex items-center gap-x-[2ch]">
+        <span>You</span>
         <MessageActions text={userCopyText(parts)} />
+      </div>
+      <div className="ml-auto flex items-center justify-end gap-x-[1ch]">
+        <TurnStamp compact={compact} position={position} createdAt={createdAt} />
       </div>
     </div>
   );
