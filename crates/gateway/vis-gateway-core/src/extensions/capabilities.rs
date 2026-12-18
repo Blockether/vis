@@ -1,6 +1,8 @@
 //! Provider-side export policy, not a wire format or an invocation grant.
 //! Use current host records only. Caller grants are a separate gate.
 
+pub mod arguments;
+
 use super::packages::Key;
 use serde_json::Map;
 use serde_json::Value;
@@ -45,6 +47,7 @@ pub struct Descriptor<'a> {
     pub export_id: &'a str,
     pub manifest: Manifest<'a>,
     pub operation: &'a str,
+    pub arguments: &'a arguments::Fields,
     pub input_schema: &'a Map<String, Value>,
     pub output_schema: &'a Map<String, Value>,
     pub limits: Limits,
@@ -146,6 +149,7 @@ impl Descriptor<'_> {
         delegation: Option<&Delegation<'_>>,
         context: Context,
     ) -> Option<Isolation> {
+        self.check_arguments()?;
         let tool = tool?;
         if !tool.exportable || tool.target != Target::OwnedOperation || tool.reviewed != *self {
             return None;

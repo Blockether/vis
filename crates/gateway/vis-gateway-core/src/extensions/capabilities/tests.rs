@@ -1,7 +1,7 @@
 use super::*;
 use crate::extensions::packages::Scope;
 
-fn fixture(test: impl FnOnce(Descriptor<'_>, Installation<'_>, Delegation<'_>)) {
+pub(super) fn fixture(test: impl FnOnce(Descriptor<'_>, Installation<'_>, Delegation<'_>)) {
     let package = Key {
         scope: Scope::Global,
         runtime: "python".into(),
@@ -20,11 +20,13 @@ fn fixture(test: impl FnOnce(Descriptor<'_>, Installation<'_>, Delegation<'_>)) 
     };
     let schema = Map::from_iter([("type".into(), Value::from("string"))]);
     let one = NonZeroU64::MIN;
+    let input = Map::from_iter([("type".into(), Value::from("object"))]);
     let descriptor = Descriptor {
         export_id: "notes",
         manifest,
         operation: "append",
-        input_schema: &schema,
+        arguments: &arguments::Fields::new(),
+        input_schema: &input,
         output_schema: &schema,
         limits: Limits {
             input_bytes: one,
