@@ -132,7 +132,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(within(answerHeader).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
     const actions = answer.querySelector('[data-message-actions]') as HTMLElement;
     expect(actions).toHaveTextContent(/^$/);
-    expect(actions.parentElement).toHaveClass('mt-4');
+    // User request 2026-12-18 (variant E): the footer hugs its answer and the next request stands apart.
+    expect(actions.parentElement).toHaveClass('mt-2');
+    expect(request).toHaveClass('pt-[2lh]');
     fireEvent.click(within(actions).getByRole('button', { name: 'Copy message' }));
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {
