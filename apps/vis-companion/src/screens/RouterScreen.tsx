@@ -10,7 +10,7 @@ import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, FastIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, FastIcon, ReasoningIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
@@ -42,7 +42,7 @@ interface Props {
   pin?: ModelPref | null;
   /** The model button. With it the picker opens as a panel standing on that button. */
   anchor?: HTMLElement | null;
-  /** The levels of the current model, shown beside the models. */
+  /** The levels of the current model, first in the panel's foot. */
   reasoning?: ReasoningLevels;
   /** The other knobs of the next turn; each shows only when the model has it. */
   knobs?: PickerKnob[];
@@ -248,6 +248,11 @@ export function ProviderRouterDialog({
         {mark}
       </ButtonBase>
     );
+    // Reasoning leads the foot; the other next-turn knobs follow it.
+    const footKnobs = [
+      ...(reasoning && reasoning.choices.length > 0 ? [{ key: 'reasoning', Icon: ReasoningIcon, knob: reasoning }] : []),
+      ...(knobs ?? []).map((knob) => ({ key: knob.id, Icon: KNOB_ICONS[knob.id], knob })),
+    ];
     return (
       <Popover open onOpenChange={(open) => !open && onClose()}>
         <PopoverContent
@@ -334,53 +339,29 @@ export function ProviderRouterDialog({
                 )}
               </div>
             </div>
-
-            {reasoning && reasoning.choices.length > 0 && (
-              <aside aria-label={reasoning.label} className="hidden w-48 shrink-0 flex-col border-l border-edge sm:flex">
-                <p className="flex h-12 shrink-0 items-center border-b border-edge px-4 text-meta text-muted">{reasoning.label}</p>
-                <ul className="min-h-0 flex-1 overflow-y-auto">
-                  {reasoning.choices.map((choice) => (
-                    <li key={choice}>
-                      <ButtonBase
-                        type="button"
-                        disabled={reasoning.busy}
-                        aria-pressed={choice === reasoning.value}
-                        onClick={() => void reasoning.choose(choice)}
-                        className="app-focus-ring flex min-h-9 w-full items-center px-4 text-left capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
-                      >
-                        <span className="min-w-0 flex-1 truncate">{choice}</span>
-                      </ButtonBase>
-                    </li>
-                  ))}
-                </ul>
-              </aside>
-            )}
           </div>
-          {knobs && knobs.length > 0 && (
+          {footKnobs.length > 0 && (
             <div className="flex h-11 shrink-0 items-center gap-6 overflow-x-auto border-t border-edge px-3">
-              {knobs.map((knob) => {
-                const Icon = KNOB_ICONS[knob.id];
-                return (
-                  <div key={knob.id} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-2">
-                    <Icon className="size-3.5 text-muted" />
-                    <span className="text-muted">{knob.label}</span>
-                    <div className="flex">
-                      {knob.choices.map((choice) => (
-                        <ButtonBase
-                          key={choice}
-                          type="button"
-                          disabled={knob.busy}
-                          aria-pressed={choice === knob.value}
-                          onClick={() => void knob.choose(choice)}
-                          className="app-focus-ring h-7 px-2.5 capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
-                        >
-                          {choice}
-                        </ButtonBase>
-                      ))}
-                    </div>
+              {footKnobs.map(({ key, Icon, knob }) => (
+                <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-2">
+                  <Icon className="size-3.5 text-muted" />
+                  <span className="text-muted">{knob.label}</span>
+                  <div className="flex">
+                    {knob.choices.map((choice) => (
+                      <ButtonBase
+                        key={choice}
+                        type="button"
+                        disabled={knob.busy}
+                        aria-pressed={choice === knob.value}
+                        onClick={() => void knob.choose(choice)}
+                        className="app-focus-ring h-7 px-2.5 capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+                      >
+                        {choice}
+                      </ButtonBase>
+                    ))}
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           )}
         </PopoverContent>
