@@ -5387,7 +5387,7 @@ function TapTime({ date }: { date: Date }) {
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:absolute after:-inset-x-2 after:-inset-y-2 after:content-[""] hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-3 mouse:[&_svg]:size-3.5';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:absolute after:-inset-x-2 after:-inset-y-2 after:content-[""] hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-[11px] mouse:[&_svg]:size-3 [&_.fork-mark]:size-[11px] mouse:[&_.fork-mark]:size-3';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, onFork, isForking = false }: {
@@ -5409,7 +5409,7 @@ function MessageActions({ text, onFork, isForking = false }: {
           aria-label="Fork from this turn"
           title={isForking ? 'Forking...' : 'Fork from this turn'}
         >
-          <span className="fork-mark size-3.5" aria-hidden />
+          <span className="fork-mark" aria-hidden />
         </Button>
       )}
     </div>
