@@ -192,21 +192,31 @@ describe('spoken transcript', () => {
   });
 });
 
-// User report (screenshot): THINKING read as a brown italic quote with a blank line
-// between every sentence. It now reads like CODE and RESULT: upright, body ink, tight gaps.
+// User report (screenshot): THINKING had a blank line between every sentence and a loud label.
+// The label reads like CODE and RESULT; the prose stays an italic aside in quiet ink.
 describe('thinking band look', () => {
-  it('sets the label and the prose upright, in quiet ink, with tight paragraph gaps', () => {
+  it('sets an upright label over italic prose in quiet ink, with tight paragraph gaps', () => {
     const view = render(<ThinkingBand>{'First thought.\n\nSecond thought.'}</ThinkingBand>);
     const band = view.container.querySelector('section') as HTMLElement;
     const label = view.getByText('THINKING');
     expect(label).not.toHaveClass('italic');
     expect(label).toHaveClass('font-semibold', 'text-dialog-hint');
     const body = band.querySelector('[data-search-peek], section > div:last-child') as HTMLElement;
-    expect(body).not.toHaveClass('italic');
+    expect(body).toHaveClass('italic');
     expect(body).toHaveClass('[&>div>p]:my-1');
     // Thinking is an aside: quiet ink, quieter than the answer.
     expect(band).toHaveClass('text-dialog-hint');
     expect(band).not.toHaveClass('text-dialog-foreground');
+  });
+});
+
+// User report (screenshot): a result inside a step painted a darker slab under RESULT.
+// A code block nested in a card takes the card's ground, not its own.
+describe('nested code ground', () => {
+  it('draws no ground of its own inside a card', () => {
+    const view = render(<Markdown compact nested>{'```\nline\n```'}</Markdown>);
+    const block = view.container.querySelector('pre')?.parentElement as HTMLElement;
+    expect(block).not.toHaveClass('bg-code');
   });
 });
 

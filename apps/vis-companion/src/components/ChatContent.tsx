@@ -460,7 +460,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   return (
     <div
       data-view-code={hasLineDetail || undefined}
-      className={`relative overflow-hidden ${bare ? '' : `bg-code ${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong'}`}`}
+      className={`relative overflow-hidden ${bare ? '' : `${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong bg-code'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}
@@ -2312,7 +2312,7 @@ export const ThinkingBand = memo(function ThinkingBand({
       <div
         ref={bodyRef}
         data-search-peek={collapsible && !expanded ? '' : undefined}
-        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 [&>div>p]:my-1`}
+        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 italic [&>div>p]:my-1`}
       >
         <Markdown compact hardBreaks justifyHardBreaks>
           {normalized}

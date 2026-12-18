@@ -45,7 +45,7 @@ export const SCENES: Record<string, Scene> = {
     load: async () => (await import('./council-reply')).CouncilReplyScene,
   },
   RunCases: {
-    states: ['closed', 'open', 'live'],
+    states: ['closed', 'open', 'expanded', 'live'],
     load: async () => (await import('./run-cases')).RunCasesScene,
   },
 };

@@ -4,13 +4,22 @@ import { IterationTrace } from '../components/ChatContent';
 import type { TranscriptIteration } from '../lib/types';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-/** Every run case of one turn, as the gateway puts the steps into runs. States: closed, open, live. */
+/** Every run case of one turn, as the gateway puts the steps into runs. States: closed, open, expanded, live. */
 export function RunCasesScene({ state, ready }: { state: string; ready: () => void }) {
   useEffect(() => {
     void (async () => {
       await frame();
-      if (state === 'open') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
+      if (state === 'open' || state === 'expanded') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
       await frame();
+      if (state === 'expanded') {
+        const named = /^Expand (code|result|Activity)$/;
+        for (let round = 0; round < 3; round += 1) {
+          document.querySelectorAll<HTMLElement>('button[aria-label]').forEach((b) => {
+            if (named.test(b.getAttribute('aria-label') ?? '')) b.click();
+          });
+          await frame();
+        }
+      }
       ready();
     })();
   }, [ready, state]);
