@@ -64,9 +64,9 @@ export function UsageBar({ client, sessionId, onManage }: {
     onManage(id);
   };
   return (
-    <footer className="flex h-7 shrink-0 items-center border-t border-edge bg-panel-2 px-2 text-meta text-fg tabular-nums">
+    <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-edge bg-panel-2 px-3 text-meta text-fg tabular-nums">
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
-        className="app-focus-ring flex h-full min-w-0 items-center gap-3 overflow-hidden px-2 hover:bg-hover aria-expanded:bg-hover"
+        className="app-focus-ring flex h-full min-w-0 items-center gap-3 overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
         onClick={() => setOpen(true)}>
         {rows.map(({ provider, lowest, stale }) => lowest && (
           <span key={provider.id} title={`${provider.label}: ${lowest.left}% left`} className="inline-flex items-center gap-1">

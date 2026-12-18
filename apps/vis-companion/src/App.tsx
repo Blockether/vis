@@ -1498,9 +1498,9 @@ export function App({ launch = null }: AppProps = {}) {
   // The pane under the open one: its parent, or until that is known, the session that opened it.
   const isScreenUp = shellView === 'session' && !!openTarget && !!client && !!subscriptions;
   const navigation = (
-    <div className={`flex shrink-0 items-center mouse:gap-2 ${canSplit ? 'pl-2.5' : ''}`}>
+    <div className={`flex shrink-0 items-center gap-4 ${canSplit ? '' : 'pl-3'}`}>
       {canSplit ? (
-        <SidebarToggle className="mouse:w-7" open={isSidebarShown} onOpenChange={toggleSidebar} />
+        <SidebarToggle className="w-auto! pl-3 mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
       ) : (
         <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
           <SidebarIcon className="size-4" aria-hidden />

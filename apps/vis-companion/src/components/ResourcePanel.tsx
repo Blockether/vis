@@ -287,7 +287,7 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
   }, [client, open, refresh]);
   return <>
     <ButtonBase type="button" aria-label="Memory and CPU utilization" title="Memory and CPU utilization" aria-haspopup="dialog" aria-expanded={open}
-      className="app-focus-ring ml-auto flex h-full shrink-0 items-center px-2 hover:bg-hover aria-expanded:bg-hover"
+      className="app-focus-ring ml-auto flex h-full shrink-0 items-center text-dialog-hint transition-colors hover:text-white aria-expanded:text-white"
       onClick={() => { setSnapshot(undefined); setFailed(false); setOpen(true); }}>
       <AppIcon name="activity" className="size-4" />
     </ButtonBase>

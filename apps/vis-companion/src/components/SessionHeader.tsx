@@ -213,14 +213,13 @@ export function SessionHeader({
           </div>
         )}
       </div>
-      <div className="flex min-w-0 shrink items-center mouse:gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
+      <div className="flex min-w-0 shrink items-center gap-4 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
         <Button
           size="icon"
           ref={kebab}
           aria-label={menuLabel}
           variant="ghost"
-          className={panel ? undefined : '-mr-2 mouse:-mr-1.5'}
-          aria-haspopup="dialog"
+                    aria-haspopup="dialog"
           aria-expanded={menu !== null}
           onClick={(event) => {
             commands.onMenuOpen?.();
@@ -230,7 +229,7 @@ export function SessionHeader({
           <DotsIcon className="size-3.5" />
         </Button>
         {panel && (
-          <Button size="icon" variant="ghost" className="-mr-2 mouse:-mr-1.5"
+          <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
             <LivePanelIcon className="size-4" />
           </Button>
