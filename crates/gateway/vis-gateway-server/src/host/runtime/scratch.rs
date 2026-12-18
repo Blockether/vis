@@ -10,7 +10,7 @@ use std::{
 };
 use vis_gateway_core::ports::Random;
 
-use crate::server::NativeRandom;
+use crate::server::{Canonical, NativeRandom};
 
 /// The scratch families that this sweep owns.
 const FAMILIES: [&str; 2] = ["vis-turn-", "vis-ext-"];
@@ -21,7 +21,8 @@ pub(crate) fn create(family: &str) -> io::Result<(String, PathBuf)> {
         .uuid()
         .ok_or_else(|| io::Error::other("Cannot generate a worker directory ID."))?;
     let name = format!("{family}p{}-{id}", std::process::id());
-    let path = env::temp_dir().canonicalize()?.join(name);
+    // A plain drive path on Windows: snapshot checks compare it with `canonical`.
+    let path = env::temp_dir().canonical()?.join(name);
     let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
@@ -117,6 +118,16 @@ pub(crate) fn sweep_at_startup() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // User report: on Windows no native extension loaded. The scratch was a
+    // verbatim `\\?\` path, which the snapshot check saw as changed.
+    #[test]
+    fn scratch_is_its_own_canonical_path() {
+        let (_, path) = create("vis-ext-").unwrap();
+        let canonical = path.canonical();
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(canonical.unwrap(), path);
+    }
 
     #[test]
     fn a_killed_gateway_leaves_no_scratch_for_the_next_one() {
