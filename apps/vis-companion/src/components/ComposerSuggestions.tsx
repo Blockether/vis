@@ -29,9 +29,9 @@ export function composerSuggestionListId(kind: ComposerSuggestionsProps['kind'])
 const FRAME =
   'absolute -inset-x-px bottom-full z-10 max-h-[min(20rem,55dvh)] overflow-y-auto rounded-t-2xl border border-b-0 border-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
-/** Show `option` inside `list`, below its sticky `header`. Move no other scroller and keep the caret. */
-function revealOption(list: HTMLElement, header: HTMLElement | null, option: HTMLElement) {
-  const top = option.offsetTop - (header?.offsetHeight ?? 0);
+/** Show `option` inside `list`. Move no other scroller and keep the caret. */
+function revealOption(list: HTMLElement, option: HTMLElement) {
+  const top = option.offsetTop;
   const bottom = option.offsetTop + option.offsetHeight - list.clientHeight;
   if (top < list.scrollTop) list.scrollTop = top;
   else if (bottom > list.scrollTop) list.scrollTop = bottom;
@@ -40,16 +40,14 @@ function revealOption(list: HTMLElement, header: HTMLElement | null, option: HTM
 /** The one completion list used by both `@file` and `/command`. */
 export function ComposerSuggestions(props: ComposerSuggestionsProps) {
   const listRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
   const selectedIndex = Math.min(props.selectedIndex, Math.max(0, props.items.length - 1));
   const files = props.kind === 'files';
 
   // The arrow keys move the selection; the list follows it.
   useLayoutEffect(() => {
     const list = listRef.current;
-    const header = headerRef.current;
     const option = list?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
-    if (list && option) revealOption(list, header, option);
+    if (list && option) revealOption(list, option);
   }, [selectedIndex, props.items]);
 
   if (props.items.length === 0) return null;
@@ -62,11 +60,6 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
       className={FRAME}
       ref={listRef}
     >
-      {files && (
-        <div ref={headerRef} className="sticky top-0 z-10 bg-panel px-3 pt-2 pb-1 font-mono text-meta font-bold uppercase text-dialog-foreground">
-          Attach a file
-        </div>
-      )}
       {files
         ? props.items.map((file, index) => (
             <ItemOption

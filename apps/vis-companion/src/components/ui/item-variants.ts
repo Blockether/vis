@@ -43,7 +43,7 @@ export const itemChoiceVariants = cva(
 
 // OptionRow: the active keyboard option uses the selected face. A mouse gets a dense row; touch keeps 36px.
 export const itemOptionVariants = cva(
-  'grid min-h-9 w-full gap-3 border-t border-edge px-3 py-1.5 mouse:min-h-6 mouse:py-0.5 text-left transition-colors duration-150 motion-reduce:transition-none',
+  'grid min-h-9 w-full gap-3 border-t border-edge first:border-t-0 px-3 py-1.5 mouse:min-h-6 mouse:py-0.5 text-left transition-colors duration-150 motion-reduce:transition-none',
   {
     variants: {
       selected: {
