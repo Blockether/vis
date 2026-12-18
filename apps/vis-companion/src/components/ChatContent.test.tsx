@@ -120,6 +120,14 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
     fireEvent.click(within(requestHeader).getByRole('button', { name: 'Copy message' }));
 
+    // User report 2026-12-18: `You` and `Vis` were a size off the footer. Both headers take its size and line height.
+    const footer = answer.querySelector('footer');
+    for (const header of [requestHeader, answer.firstElementChild as HTMLElement]) {
+      expect(header).toHaveClass('font-mono', 'text-meta', 'leading-4', 'mouse:text-ui');
+      if (footer) expect(footer).toHaveClass('font-mono', 'text-meta', 'leading-4', 'mouse:text-ui');
+    }
+    expect(requestActions.parentElement).toHaveClass('gap-4');
+
     const answerHeader = answer.firstElementChild as HTMLElement;
     expect(within(answerHeader).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
     const actions = answer.querySelector('[data-message-actions]') as HTMLElement;

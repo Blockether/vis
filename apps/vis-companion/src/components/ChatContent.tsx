@@ -5384,7 +5384,7 @@ function TapTime({ date }: { date: Date }) {
 // No box: the button is its icon and the row gap spaces them. The invisible reach
 // stays inside half the 16px gap, so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:absolute after:-inset-x-2 after:-inset-y-2 after:content-[""] hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-3.5';
+  'relative size-auto min-h-0 min-w-0 rounded-none p-0 text-dialog-hint after:absolute after:-inset-x-2 after:-inset-y-2 after:content-[""] hover:bg-transparent hover:text-accent-ink mouse:size-auto [&_svg]:size-3 mouse:[&_svg]:size-3.5';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, onFork, isForking = false }: {
@@ -5687,7 +5687,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
-        className={`mb-2 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-11 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold mouse:min-h-7 ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-2 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-11 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:min-h-7 mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
           <span className="max-sm:truncate max-sm:shrink-0 max-sm:max-w-1/3">{agentName}</span>
@@ -6781,8 +6781,8 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-1 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
-      <div className="flex items-center gap-x-[2ch]">
+    <div className="mb-1 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:min-h-7 mouse:text-ui">
+      <div className="flex items-center gap-4">
         <span>You</span>
         <MessageActions text={userCopyText(parts)} />
       </div>
