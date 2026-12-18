@@ -7500,7 +7500,6 @@ export function SessionScreen({
                         {prediction}
                       </JustifiedProse>
                     </span>
-                    <kbd aria-hidden="true" className="hidden border border-edge px-1 text-chip mouse:inline">Tab</kbd>
                   </ButtonBase>
                 )}
 

@@ -42,7 +42,8 @@ describe('native composer input', () => {
     expect(hint.querySelector('svg')).toBeNull();
     expect(hint).toHaveClass('pr-5');
     expect(screen.getByText(suggestion)).toHaveClass('text-justify', 'italic', 'line-clamp-2', 'mouse:line-clamp-1');
-    expect(screen.getByText('Tab')).toHaveClass('hidden', 'mouse:inline');
+    // User report: the Tab badge cluttered the suggestion. Tab still accepts it.
+    expect(screen.queryByText('Tab')).toBeNull();
     expect(composer.value).toBe('');
     if (method === 'Tab') fireEvent.keyDown(composer, { key: 'Tab' });
     else fireEvent.click(hint);
