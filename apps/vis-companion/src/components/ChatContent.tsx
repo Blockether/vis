@@ -3298,10 +3298,10 @@ function StepDigest({
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`relative ${title ? 'flex-1' : 'w-auto!'} min-h-5 after:absolute after:inset-x-0 after:-inset-y-3 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative flex-1 min-h-5 after:absolute after:inset-x-0 after:-inset-y-3 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
-          <span className={title ? 'ml-auto shrink-0 pl-2' : 'min-w-0'}>
+          <span className="ml-auto max-w-[65%] shrink-0 pl-2 text-right [&>span>span]:whitespace-nowrap">
             <ActivityTally parts={parts} />
           </span>
         )}
@@ -3532,6 +3532,10 @@ function DeliveredMessage({
   );
 }
 
+const requestBand = '-mx-2 min-w-0 rounded-none bg-code px-2 py-2 text-you-message-foreground';
+const requestArticle = `${requestBand} mt-6 mouse:mt-[2lh]`;
+const requestText = `block whitespace-pre-wrap break-words text-ui mouse:text-title ${PROSE}`;
+
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
  * start of `step`, so they paint above that step's reasoning. They look like the
@@ -3549,16 +3553,13 @@ function DeliveredUserInputBand({
   sid?: string;
 }) {
   return (
-    <div className="mb-2.5 min-w-0" data-search-side="request" data-transcript-user-input>
-      {/* Like a request: no `You`, a bubble on the right under its header. */}
-      <div className="mb-1.5 text-right font-mono text-meta font-bold">
+    <div className={`${requestBand} mb-2.5`} data-search-side="request" data-transcript-user-input>
+      <div className="mb-0.5 flex min-h-6 items-center gap-2 font-mono text-meta font-bold mouse:text-ui">
+        <span className="text-code-syntax-number">You</span>
         <span className="text-accent-ink">Queued</span>
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
-      <div
-        className="ml-auto w-fit max-w-[85%] rounded-2xl bg-you-message px-3.5 py-2 text-ui text-you-message-foreground mouse:text-title"
-        data-search-text
-      >
+      <div className="text-ui mouse:text-title" data-search-text>
         {messages.map((message, index) => (
           <DeliveredMessage
             key={message.queued_turn_id ?? index}
@@ -5329,6 +5330,7 @@ const turnStampFormat = new Intl.DateTimeFormat('en-GB', {
   hour: 'numeric', minute: 'numeric', second: 'numeric',
 });
 
+const desktopClock = new Intl.DateTimeFormat('en-GB', { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const clockFormat = new Intl.DateTimeFormat('en-GB', { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
 
 function TapTime({ date }: { date: Date }) {
@@ -5337,7 +5339,7 @@ function TapTime({ date }: { date: Date }) {
     <>
       <Button variant="plain" nativeClick
         type="button"
-        className="min-h-11"
+        className="relative min-h-6 after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-['']"
         aria-haspopup="dialog"
         aria-expanded={!!at}
         onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
@@ -5394,13 +5396,13 @@ function TurnStamp({ position, createdAt, compact }: { position?: number; create
   const hasPosition = position != null && Number.isInteger(position) && position > 0;
   if (!hasPosition && !hasDate) return null;
   return (
-    <span className="font-normal text-dialog-hint tabular-nums">
+    <span className="shrink-0 font-normal text-dialog-hint tabular-nums">
       {hasDate && (compact ? <TapTime date={date} /> : (
-        <time dateTime={date.toISOString()}>
-          {turnStampFormat.format(date)}
+        <time dateTime={date.toISOString()} title={turnStampFormat.format(date)}>
+          {desktopClock.format(date)}
         </time>
       ))}
-      {hasPosition && hasDate && (compact ? ' · ' : ' / ')}
+      {hasPosition && hasDate && ' · '}
       {hasPosition && `T${position}`}
     </span>
   );
@@ -5663,14 +5665,13 @@ export const AssistantMessage = memo(function AssistantMessage({
       <div
         className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-2 font-mono text-meta leading-4 font-bold mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
+        {turn.request_kind !== 'council' && <span className="min-w-0 truncate">{agentName}</span>}
         {turn.request_kind === 'council' && (
           <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
             <CouncilReply turn={turn} client={client} compact={compact} />
           </span>
         )}
-        <div className="flex max-sm:shrink-0 sm:flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
-          <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
-        </div>
+        <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
       </div>
       <div className="min-w-0 [&>:first-child]:mt-0">
         <TurnTrace
@@ -6563,7 +6564,7 @@ function ImageChip({
   const [open, setOpen] = useStickyOverlay(overlayKey);
   useHoldChunk(open);
   return (
-    <div className="ml-auto w-fit max-w-[85%] min-w-0">
+    <>
       <InlineChip
         kind="image"
         label={label}
@@ -6579,7 +6580,7 @@ function ImageChip({
         </div>
       </InlineChip>
       {open && src && <ImageViewer src={src} name={alt} onClose={() => setOpen(false)} />}
-    </div>
+    </>
   );
 }
 
@@ -6748,7 +6749,6 @@ function UserMediaAttachments({
   );
 }
 
-/** Copy and when, above the request bubble on the right. No `You`: the side says who wrote it. */
 function UserMessageHeading({ position, createdAt, parts }: {
   position?: number;
   createdAt?: number;
@@ -6756,13 +6756,10 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-end gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:text-ui">
-      <div className="flex items-center gap-4">
-        <MessageActions text={userCopyText(parts)} />
-      </div>
-      <div className="flex items-center justify-end gap-x-[1ch]">
-        <TurnStamp compact={compact} position={position} createdAt={createdAt} />
-      </div>
+    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-start gap-2 font-mono text-meta leading-4 font-bold text-code-syntax-number mouse:text-ui">
+      <span>You</span>
+      <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+      <MessageActions text={userCopyText(parts)} />
     </div>
   );
 }
@@ -6811,12 +6808,9 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
-    <article className="w-full pt-6 mouse:pt-[2lh]" data-transcript-message data-search-side="request">
+    <article className={requestArticle} data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
-      <div
-        className={`ml-auto w-fit max-w-[85%] rounded-2xl bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
-        data-search-text
-      >
+      <div className={requestText} data-search-text>
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </div>
     </article>
@@ -6856,13 +6850,10 @@ function RichUserMessage({
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
-    <article className="w-full pt-6 mouse:pt-[2lh]" data-transcript-message data-search-side="request">
+    <article className={requestArticle} data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
-        <div
-          className={`ml-auto w-fit max-w-[85%] rounded-2xl bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
-        data-search-text
-        >
+        <div className={requestText} data-search-text>
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
         </div>
       ) : null}

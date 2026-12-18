@@ -112,17 +112,16 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     const [request, answer] = view.container.querySelectorAll('article[data-transcript-message]');
     const requestHeader = request.firstElementChild as HTMLElement;
     expect(request.querySelectorAll('[data-message-actions]')).toHaveLength(1);
-    // User request: no `You` or `Vis` labels. Requests stand right in a bubble, answers left.
-    expect(request).not.toHaveTextContent(/You/);
-    expect(answer.firstElementChild).not.toHaveTextContent(/Vis/);
-    // Follow-up: the bubble has no border, and the answer's date and turn stand left.
-    expect(request.querySelector('[data-search-text]')).not.toHaveClass('border');
+    expect(requestHeader).toHaveTextContent(/^YouT28/);
+    expect(answer.firstElementChild).toHaveTextContent(/^VisT28/);
+    expect(request).toHaveClass('bg-code', 'rounded-none');
+    expect(request).not.toHaveClass('border');
+    expect(request.querySelector('[data-search-text]')!.className).not.toMatch(/ml-auto|rounded-2xl|max-w-\[85%/);
     expect(answer.firstElementChild).toHaveClass('justify-start');
     expect(answer.firstElementChild!.querySelector('.ml-auto')).toBeNull();
-    expect(request.querySelector('[data-search-text]')).toHaveClass('ml-auto', 'bg-you-message');
     const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
-    expect(requestHeader).toHaveClass('justify-end');
-    expect(requestActions.parentElement!.nextElementSibling).toHaveTextContent('T28');
+    expect(requestHeader).toHaveClass('justify-start');
+    expect(requestActions.previousElementSibling).toHaveTextContent('T28');
     expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
     fireEvent.click(within(requestHeader).getByRole('button', { name: 'Copy message' }));
 
@@ -132,7 +131,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
       expect(header).toHaveClass('font-mono', 'text-meta', 'leading-4', 'mouse:text-ui');
       if (footer) expect(footer).toHaveClass('font-mono', 'text-meta', 'leading-4', 'mouse:text-ui');
     }
-    expect(requestActions.parentElement).toHaveClass('gap-4');
+    expect(requestActions).toHaveClass('gap-4');
 
     const answerHeader = answer.firstElementChild as HTMLElement;
     expect(within(answerHeader).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
@@ -141,7 +140,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     // User request 2026-12-18 (variant E): the footer hugs its answer and the next request stands apart.
     expect(actions.parentElement).toHaveClass('mt-2');
     // User report: on a phone the headers, their gaps and the text were too big.
-    expect(request).toHaveClass('pt-6', 'mouse:pt-[2lh]');
+    expect(request).toHaveClass('mt-6', 'mouse:mt-[2lh]');
     // Follow-up: the gap between a header and its text was still too big, also with a mouse.
     expect(requestHeader).toHaveClass('min-h-6', 'mb-0.5');
     expect(answerHeader).toHaveClass('min-h-6', 'mb-0.5');
@@ -469,14 +468,27 @@ describe('compact diff blocks', () => {
   });
 });
 
+it('keeps a request with an image in the same square column as a named reply', () => {
+  const view = render(<>
+    <UserMessage attachments={[{ filename: 'shot.png', media_type: 'image/png' }]}>Check [IMAGE #1]</UserMessage>
+    <AssistantMessage agentName="Ada" turn={{ turn_id: 'reply' }} />
+  </>);
+  const [request, reply] = view.container.querySelectorAll('article[data-transcript-message]');
+  expect(request).toHaveClass('bg-code', 'rounded-none');
+  expect(request.firstElementChild).toHaveTextContent('You');
+  expect(request.querySelector('.ml-auto, .rounded-2xl')).toBeNull();
+  expect(request.querySelector('[data-image]')).toBeTruthy();
+  expect(reply.firstElementChild).toHaveTextContent('Ada');
+});
+
 describe('turn header identity', () => {
   const createdAt = new Date(2026, 8, 16, 14, 35, 27).getTime();
 
   it.each([
-    [{ position: 42 }, /^T42$/],
-    [{ created_at: createdAt }, /^16\/09\/2026, 14:35:27$/],
-    [{ position: 0, created_at: NaN }, /^$/],
-  ])('shows only when, without separators for absent fields: %j', (metadata, expected) => {
+    [{ position: 42 }, /^VisT42$/],
+    [{ created_at: createdAt }, /^Vis14:35:27$/],
+    [{ position: 0, created_at: NaN }, /^Vis$/],
+  ])('keeps the agent name without separators for absent fields: %j', (metadata, expected) => {
     const view = render(
       <AssistantMessage turn={{ turn_id: 'persisted-id', ...metadata }} onFork={vi.fn()} />,
     );
@@ -2302,6 +2314,7 @@ describe('steps between progress notes', () => {
     );
     expect(digest.querySelector('.text-err-ink')).toHaveTextContent(count);
     expect(digest.parentElement).toHaveTextContent('722ms');
+    expect(digest.lastElementChild).toHaveClass('ml-auto', 'text-right');
     expect(painted.queryByRole('button', { name: 'Expand error details' })).toBeNull();
   });
 
