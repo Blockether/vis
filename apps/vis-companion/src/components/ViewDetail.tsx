@@ -83,8 +83,11 @@ export function BadgeRow({ badges }: { badges: Array<Omit<LiveBadge, 'tone'> & {
   );
 }
 
-/** The track shows the whole count, including work that has not started. */
-export function TallyBar({ segments, total }: TallyDetail) {
+/**
+ * The track shows the whole count, including work that has not started.
+ * `isBare` drops the count words when the head line already says them.
+ */
+export function TallyBar({ segments, total, isBare = false }: TallyDetail & { isBare?: boolean }) {
   const counts = visibleTallySegments(segments);
   const sum = tallySum(segments);
   const remainder = (total ?? sum) - sum;
@@ -106,14 +109,17 @@ export function TallyBar({ segments, total }: TallyDetail) {
         ))}
         {remainder > 0 && <span data-tally-remainder />}
       </div>
-      <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-meta text-dialog-hint tabular-nums">
-        {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
-        {counts.map(({ label, count, tone }, index) => (
-          <span key={index} className="min-w-0 [overflow-wrap:anywhere]">
-            <span className={MARK_INK[tone]}>{count}</span> {label}
-          </span>
-        ))}
-      </p>
+      {(!isBare || total !== undefined) && (
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-meta text-dialog-hint tabular-nums">
+          {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
+          {!isBare &&
+            counts.map(({ label, count, tone }, index) => (
+              <span key={index} className="min-w-0 [overflow-wrap:anywhere]">
+                <span className={MARK_INK[tone]}>{count}</span> {label}
+              </span>
+            ))}
+        </p>
+      )}
     </div>
   );
 }

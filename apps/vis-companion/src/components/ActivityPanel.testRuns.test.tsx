@@ -61,6 +61,8 @@ it('shows one test run as a Tests (JS) group with its counts, no framed card', (
   fireEvent.click(screen.getByRole('button', { name: /js\.run_tests/ }));
   expect(row.querySelector('[data-tally-track]')).not.toBeNull();
   expect(row.textContent).not.toContain('54 / 54');
+  // The head already says the counts; the open bar does not say them again.
+  expect(row.textContent!.split('31 failed')).toHaveLength(2);
 });
 
 it('joins runs of several languages into one Tests group', () => {

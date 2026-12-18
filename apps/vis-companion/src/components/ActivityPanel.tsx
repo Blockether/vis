@@ -1194,8 +1194,8 @@ function ActivityStep({
             )}
             {testRun && firstTally && (
               <div className={`py-1 ${ACTIVITY_TEXT_INSET}`}>
-                {/* A finished run has no remainder, so its sum / total says nothing. */}
-                <TallyBar {...firstTally} total={running ? firstTally.total : undefined} />
+                {/* The head says the counts. A finished run has no remainder, so its sum / total says nothing. */}
+                <TallyBar {...firstTally} total={running ? firstTally.total : undefined} isBare />
               </div>
             )}
             {content && content.length > 0 && (
