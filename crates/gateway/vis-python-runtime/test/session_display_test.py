@@ -1,5 +1,6 @@
 """One tool result prints as a summary and reads as every field it holds."""
 
+import base64
 import contextlib
 import io
 import json
@@ -15,6 +16,18 @@ import session_bindings  # noqa: E402
 import session_display  # noqa: E402
 import session_processes  # noqa: E402
 import session_state  # noqa: E402
+
+
+def wire_bytes(value):
+    """Show decoded bytes as the fixture writes them."""
+    if isinstance(value, bytes):
+        return {"__vis_bytes__": base64.b64encode(value).decode()}
+    if isinstance(value, list):
+        return [wire_bytes(item) for item in value]
+    if isinstance(value, dict):
+        return {key: wire_bytes(item) for key, item in value.items()}
+    return value
+
 
 PASSED = {
     "language": "python",
@@ -246,15 +259,23 @@ class PrintedTest(unittest.TestCase):
         headless = {"passed": "many"}
         self.assertIs(headless, session_display.result("py.run_tests", headless))
 
-    def test_a_print_envelope_prints_its_text_and_answers_its_value(self):
-        # An edit answers {"__vis_print__", "value"}; the model sees the diffstat only.
-        diffstat = "src/a.py | 2 +-"
-        envelope = {"__vis_print__": None, "value": diffstat}
-        self.assertEqual(diffstat, session_bindings.result("session.edit", envelope))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            value = session_bindings.result("session.edit", {"__vis_print__": "note", "value": 1})
-        self.assertEqual((1, "note\n"), (value, out.getvalue()))
+    def test_every_contract_envelope_decodes_at_any_depth(self):
+        # The same fixture checks every runtime, so no reserved key reaches the model.
+        fixture = ROOT.parents[2] / "contract/fixtures/guest-envelopes.json"
+        for case in json.loads(fixture.read_text())["cases"]:
+            with self.subTest(case["name"]):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    if "error" in case:
+                        with self.assertRaises(OSError) as raised:
+                            session_bindings.checked(case["reply"])
+                        error = raised.exception
+                        self.assertEqual(case["error"]["kind"], type(error).__name__)
+                        self.assertEqual(case["error"]["message"], str(error))
+                        continue
+                    value = session_bindings.checked(case["reply"])
+                self.assertEqual(case["value"], wire_bytes(value))
+                self.assertEqual(case["printed"], out.getvalue())
 
     def test_a_gathered_list_prints_each_summary(self):
         # `gather` answers a list, so each slot prints through its own summary.
@@ -465,7 +486,10 @@ class ToolSummaryTest(unittest.TestCase):
                 wait(kids, mode="all", **{old: 1})
 
     def test_an_attachment_names_its_id_name_and_size(self):
-        value = [dict(ATTACHMENT), dict(ATTACHMENT, id="a2", filename="b.bin", size=2048)]
+        value = [
+            dict(ATTACHMENT),
+            dict(ATTACHMENT, id="a2", filename="b.bin", size=2048),
+        ]
         self.assertEqual(
             ["a1 · demo.txt · 12 B", "a2 · b.bin · 2 KB"],
             repr(session_display.result("list_attachments", value)).splitlines(),
@@ -568,7 +592,9 @@ class ShellSummaryTest(unittest.TestCase):
                 "stderr": "",
             }
         )
-        self.assertEqual(["✓ exit 0 · 342ms", "hello", "world"], repr(task).splitlines())
+        self.assertEqual(
+            ["✓ exit 0 · 342ms", "hello", "world"], repr(task).splitlines()
+        )
         self.assertEqual(0, task.returncode)
 
     def test_a_failed_command_shows_the_reason_first(self):
@@ -621,7 +647,9 @@ class ShellSummaryTest(unittest.TestCase):
         self.assertEqual("… 22 more lines in .stdout", lines[-1])
 
     def test_a_wait_counts_the_tasks_and_still_unpacks(self):
-        done = [shell_task({"status": "exited", "exit": 0, "pid": 1, "duration_ms": 1240})]
+        done = [
+            shell_task({"status": "exited", "exit": 0, "pid": 1, "duration_ms": 1240})
+        ]
         pending = [shell_task({"status": "running", "pid": 2, "uptime_ms": 900})]
         waited = session_processes.Waited((done, pending))
         self.assertEqual(

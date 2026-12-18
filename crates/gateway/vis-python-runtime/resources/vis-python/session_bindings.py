@@ -95,7 +95,14 @@ def public_path(tool):
 
 
 def checked(value):
-    if isinstance(value, dict) and "__vis_file_error__" in value:
+    """Decode the contract envelopes at any depth; keep a plain value as it is."""
+    if isinstance(value, list):
+        items = [checked(item) for item in value]
+        same = all(new is old for new, old in zip(items, value))
+        return value if same else items
+    if not isinstance(value, dict):
+        return value
+    if "__vis_file_error__" in value:
         fault = value["__vis_file_error__"]
         kinds = {
             cls.__name__: cls
@@ -110,23 +117,26 @@ def checked(value):
             )
         }
         raise kinds.get(fault["kind"], OSError)(fault["message"])
-    return value
+    if "__vis_bytes__" in value:
+        return base64.b64decode(value["__vis_bytes__"])
+    if "__vis_page__" in value:
+        return value["__vis_page__"]["text"]
+    if "__vis_print__" in value:
+        if value["__vis_print__"] is not None:
+            print(value["__vis_print__"])
+        return checked(value["value"])
+    if "__vis_display__" in value:
+        return checked(value["value"])
+    items = {key: checked(item) for key, item in value.items()}
+    same = all(items[key] is item for key, item in value.items())
+    return value if same else items
 
 
 def result(tool, value):
+    value = checked(value)
     if not tool.startswith("session."):
         # Keep language fields on the mapping and use the SDK text for display.
         return session_display.result(tool, value)
-    value = checked(value)
-    if isinstance(value, dict) and value.keys() == {"__vis_print__", "value"}:
-        # The contract print envelope: print the text if any, answer the value.
-        if value["__vis_print__"] is not None:
-            print(value["__vis_print__"])
-        value = value["value"]
-    if isinstance(value, dict) and "__vis_page__" in value:
-        return value["__vis_page__"]["text"]
-    if tool == "session.apropos" and isinstance(value, dict):
-        value = value.get("value", value)
     # A session tool answers a summary too, so a page of members or attachments
     # prints as rows and still reads as the list it is.
     return session_display.result(tool, value)
@@ -138,6 +148,8 @@ async def read_attachment(invoke, revision, args):
         value = await invoke(revision, "session.read_attachment", args)
         if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
             encoded = "".join([*parts, value]) if parts else value
+            if isinstance(encoded, bytes):
+                return session_display.Data(encoded)
             if not isinstance(encoded, str):
                 return encoded
             return session_display.Data(base64.b64decode(encoded))

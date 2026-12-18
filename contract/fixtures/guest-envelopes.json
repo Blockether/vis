@@ -1,0 +1,151 @@
+{
+  "about": "A session tool reply after decoding. A runtime decodes envelopes at any depth: in lists and in maps. value is the result; bytes compare as {\"__vis_bytes__\": base64}. printed is the exact stdout. error is the raised file error.",
+  "cases": [
+    {
+      "name": "plain value",
+      "reply": {
+        "a": [
+          1,
+          "x",
+          null
+        ]
+      },
+      "value": {
+        "a": [
+          1,
+          "x",
+          null
+        ]
+      },
+      "printed": ""
+    },
+    {
+      "name": "print null",
+      "reply": {
+        "__vis_print__": null,
+        "value": "a.py | 2 +-\n@@ -1 +1 @@"
+      },
+      "value": "a.py | 2 +-\n@@ -1 +1 @@",
+      "printed": ""
+    },
+    {
+      "name": "print text",
+      "reply": {
+        "__vis_print__": "attached a.png",
+        "value": {
+          "id": "att-1"
+        }
+      },
+      "value": {
+        "id": "att-1"
+      },
+      "printed": "attached a.png\n"
+    },
+    {
+      "name": "page",
+      "reply": {
+        "__vis_page__": {
+          "text": "a.py  1-1 of 1\n1│ x",
+          "next_offset": null,
+          "next": null,
+          "all": {
+            "token": "t"
+          },
+          "data": {}
+        }
+      },
+      "value": "a.py  1-1 of 1\n1│ x",
+      "printed": ""
+    },
+    {
+      "name": "display",
+      "reply": {
+        "__vis_display__": "tool grep",
+        "value": [
+          {
+            "name": "grep"
+          }
+        ]
+      },
+      "value": [
+        {
+          "name": "grep"
+        }
+      ],
+      "printed": ""
+    },
+    {
+      "name": "bytes",
+      "reply": {
+        "__vis_bytes__": "aGk="
+      },
+      "value": {
+        "__vis_bytes__": "aGk="
+      },
+      "printed": ""
+    },
+    {
+      "name": "nested in a list",
+      "reply": [
+        {
+          "__vis_print__": null,
+          "value": "one"
+        },
+        {
+          "__vis_print__": "two",
+          "value": 2
+        }
+      ],
+      "value": [
+        "one",
+        2
+      ],
+      "printed": "two\n"
+    },
+    {
+      "name": "nested in a map",
+      "reply": {
+        "edit": {
+          "__vis_print__": null,
+          "value": "a.py | 1 +"
+        },
+        "data": {
+          "__vis_bytes__": "AA=="
+        }
+      },
+      "value": {
+        "edit": "a.py | 1 +",
+        "data": {
+          "__vis_bytes__": "AA=="
+        }
+      },
+      "printed": ""
+    },
+    {
+      "name": "print wraps an envelope",
+      "reply": {
+        "__vis_print__": null,
+        "value": {
+          "__vis_bytes__": "aGk="
+        }
+      },
+      "value": {
+        "__vis_bytes__": "aGk="
+      },
+      "printed": ""
+    },
+    {
+      "name": "file error",
+      "reply": {
+        "__vis_file_error__": {
+          "kind": "FileNotFoundError",
+          "message": "a.py: no such file"
+        }
+      },
+      "error": {
+        "kind": "FileNotFoundError",
+        "message": "a.py: no such file"
+      }
+    }
+  ]
+}

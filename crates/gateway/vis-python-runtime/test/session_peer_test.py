@@ -1363,7 +1363,7 @@ print(a,b,c,d,sep=chr(10))""",
                 {"__vis_page__": {"text": "file", "all": {"token": "opaque"}}},
                 "history",
                 "opened",
-                {"value": ["show"]},
+                {"value": ["show"], "row_displays": ["show"], "__vis_display__": "show"},
             ],
             strict=True,
         ):
