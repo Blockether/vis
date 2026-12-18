@@ -3,6 +3,8 @@ mod activity;
 mod agents;
 mod aggregates;
 mod attachments;
+#[cfg(feature = "authority")]
+pub mod authority;
 mod automation;
 mod checkpoints;
 mod cipher;

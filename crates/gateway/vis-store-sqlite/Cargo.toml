@@ -6,7 +6,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+authority = ["dep:vis-crypto"]
+
 [dependencies]
+vis-crypto = { path = "../../wire/vis-crypto", optional = true }
 base64 = "=0.22.1"
 memchr = "=2.8.3"
 vis-schema = { path = "../../wire/vis-schema" }
@@ -20,6 +24,10 @@ vis-store = { path = "../vis-store" }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "authority"
+required-features = ["authority"]
 
 [dev-dependencies]
 vis-store = { path = "../vis-store", features = ["conformance"] }

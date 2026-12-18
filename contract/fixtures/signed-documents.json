@@ -37,6 +37,7 @@
     "vis-rotation+jws",
     "vis-recovery+jws",
     "vis-grant+jws",
-    "vis-revocation+jws"
+    "vis-revocation+jws",
+    "vis-grant-status+jws"
   ]
 }

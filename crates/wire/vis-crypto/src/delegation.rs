@@ -68,6 +68,79 @@ impl Checked<'_> {
     }
 }
 
+/// Permanent issuer denial or a single admission challenge answered by the gateway.
+/// The trusted gateway must synchronize revocations and key state before signing
+/// a live response. This type does not establish that trust or transport.
+#[derive(Clone, Copy, Debug)]
+pub enum Status {
+    Revoked,
+    Live {
+        challenge: [u8; 32],
+        observed_at: u64,
+    },
+}
+
+impl Checked<'_> {
+    fn authority(&self, status: Status) -> &Genesis {
+        match status {
+            Status::Revoked => self.grant.issuer,
+            Status::Live { .. } => self.grant.audience,
+        }
+    }
+
+    fn status_document(&self, status: Status) -> Result<(Context, Vec<u8>), Invalid> {
+        let grant = Url::encode_string(&self.id);
+        let (purpose, body) = match status {
+            Status::Revoked => (Purpose::Revocation, serde_json::json!({"grant":grant})),
+            Status::Live {
+                challenge,
+                observed_at,
+            } => {
+                if !(self.grant.issued_at..self.grant.expires_at).contains(&observed_at) {
+                    return Err(Invalid);
+                }
+                (
+                    Purpose::GrantStatus,
+                    serde_json::json!({"challenge":Url::encode_string(&challenge),"grant":grant,"observed_at":observed_at}),
+                )
+            }
+        };
+        let context = Context {
+            purpose,
+            signer: self.authority(status).id(),
+            epoch: 0,
+        };
+        Ok((context, serde_json::to_vec(&body).map_err(|_| Invalid)?))
+    }
+
+    /// Encoding for a synchronized gateway signer. Not evidence of liveness.
+    pub fn live_document(
+        &self,
+        challenge: [u8; 32],
+        observed_at: u64,
+    ) -> Result<(Context, Vec<u8>), Invalid> {
+        self.status_document(Status::Live {
+            challenge,
+            observed_at,
+        })
+    }
+
+    pub fn sign_revocation(&self, keys: &SigningPair) -> Result<Vec<u8>, Invalid> {
+        let status = Status::Revoked;
+        let (context, body) = self.status_document(status)?;
+        let wire = keys.sign(context, &body)?;
+        self.verify_status(status, &wire)?;
+        Ok(wire)
+    }
+
+    pub fn verify_status(&self, status: Status, wire: &[u8]) -> Result<(), Invalid> {
+        let (context, body) = self.status_document(status)?;
+        self.authority(status)
+            .identity()
+            .verify(context, &body, wire)
+    }
+}
+
 // Keep fields in canonical order. Strings are restricted to ASCII tokens.
 #[derive(Serialize)]
 struct Body<'a> {
@@ -207,6 +280,15 @@ pub struct Chain<'a> {
 }
 
 impl<'a> Chain<'a> {
+    /// Time validity only; neither freshness nor authorization.
+    pub fn valid_at(&self, now: u64) -> bool {
+        !self.links.is_empty()
+            && self
+                .links
+                .iter()
+                .all(|link| (link.grant.issued_at..link.grant.expires_at).contains(&now))
+    }
+
     /// Intersect the verified path with a trusted local ceiling in the same
     /// sorted, unique format as grant rights. A delegable request asks for
     /// one further hop. This checks scope only, not revocation or key status.
@@ -216,7 +298,7 @@ impl<'a> Chain<'a> {
                 .iter()
                 .any(|r| r.key() == request.key() && (!delegate || r.delegable))
         };
-        !self.links.is_empty()
+        self.valid_at(now)
             && validate_rights(local).is_ok()
             && allows(local, request.delegable)
             && self
@@ -226,9 +308,7 @@ impl<'a> Chain<'a> {
                 .enumerate()
                 .all(|(remaining, link)| {
                     let grant = link.grant;
-                    grant.issued_at <= now
-                        && now < grant.expires_at
-                        && usize::from(grant.depth) >= remaining
+                    usize::from(grant.depth) >= remaining
                         && (!request.delegable || usize::from(grant.depth) > remaining)
                         && allows(grant.rights, remaining > 0 || request.delegable)
                 })

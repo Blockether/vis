@@ -18,6 +18,7 @@ pub enum Purpose {
     Recovery,
     Delegation,
     Revocation,
+    GrantStatus,
 }
 
 impl Purpose {
@@ -29,6 +30,7 @@ impl Purpose {
             Self::Recovery => "vis-recovery+jws",
             Self::Delegation => "vis-grant+jws",
             Self::Revocation => "vis-revocation+jws",
+            Self::GrantStatus => "vis-grant-status+jws",
         }
     }
 }
