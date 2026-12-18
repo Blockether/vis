@@ -22,6 +22,9 @@ import {
   Crosshair,
   ListTree,
   ScanSearch,
+  ScanQrCode,
+  Monitor,
+  Link2,
   Minimize2,
   FolderOpen,
   GitPullRequest,
@@ -214,6 +217,22 @@ export const MARK_NUDGE = 'translate-y-[2px]';
 
 export function KeepAwakeIcon() {
   return <Mark icon={Coffee} className="size-4" />;
+}
+
+export function ScanPairingIcon({ className }: { className?: string }) {
+  return <Mark icon={ScanQrCode} className={className} />;
+}
+
+export function MachineIcon({ className }: { className?: string }) {
+  return <Mark icon={Monitor} className={className} />;
+}
+
+export function PairLinkIcon({ className }: { className?: string }) {
+  return <Mark icon={Link2} className={className} />;
+}
+
+export function PairIcon({ className }: { className?: string }) {
+  return <Mark icon={ArrowRight} className={className} />;
 }
 
 /** Opens an explanation. A ringed question mark, not a `?` set in the body font. */

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { GatewayConn } from '../lib/types';
 import { Alert } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { CloseButton } from '@/components/ui/button';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
 import {
@@ -33,19 +33,12 @@ interface Props {
   onClose?: () => void;
 }
 
-/**
- * The one heading this page has, twice: a name, a rule that runs to the frame's far
- * edge, and — for the list that can be left — the way out standing on that rule. The
- * machines used to wear a dialog's title band and drop shadow here, on a page, one
- * hairline above a section that wore this; one page, one kind of heading.
- */
 function PageHeading({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-center gap-3">
+    <div className="mb-2 flex min-h-8 items-center justify-between gap-3">
       <h2 className="font-mono text-body font-black uppercase tracking-[0.12em] text-white">
         {title}
       </h2>
-      <span className="h-px flex-1 bg-edge-strong" />
       {children}
     </div>
   );
@@ -81,7 +74,7 @@ export function ConnectScreen({
     engine !== null && !(engine.kind === 'running' && isLocalPaired(conns, gatewayId));
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-8 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-4 transition-[opacity,translate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-1.5 starting:opacity-0 motion-reduce:transition-none sm:px-6 sm:py-12">
+    <div className="mx-auto w-full max-w-2xl space-y-5 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-4 transition-[opacity,translate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-1.5 starting:opacity-0 motion-reduce:transition-none sm:px-6 sm:py-12">
       {notice && (
         <Alert
           variant="destructive"
@@ -93,9 +86,9 @@ export function ConnectScreen({
       {conns.length > 0 && (
         <section>
           <PageHeading title="Machines">
-            {onClose && <Button variant="link" onClick={onClose}>Back to sessions</Button>}
+            {onClose && <CloseButton aria-label="Back to sessions" onClick={onClose} />}
           </PageHeading>
-          <div className="border border-edge-strong bg-panel">
+          <div className="bg-input">
             <MachineRows
               conns={conns}
               selectedUrl={active?.url}
@@ -113,7 +106,7 @@ export function ConnectScreen({
       {engine && isLocalShown && (
         <section>
           <PageHeading title="This computer" />
-          <div className="border border-edge-strong bg-panel p-4 sm:p-5">
+          <div className="bg-input p-4">
             <ThisComputer
               engine={engine}
               isUpdateShown={false}

@@ -66,7 +66,7 @@ afterEach(() => {
 /** Paste the scanned payload and press Pair, the way the QR path lands. */
 async function pair(onAdd = vi.fn(async () => {})) {
   const view = render(<AddMachine onAdd={onAdd} />);
-  fireEvent.change(screen.getByPlaceholderText(/vis:\/\/gateway/), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Pairing link or machine address' }), {
     target: { value: PAYLOAD },
   });
   await act(async () => {

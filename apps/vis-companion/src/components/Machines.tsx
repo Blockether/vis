@@ -30,7 +30,7 @@ import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { CollapsibleContent } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
 import { ItemConfirm, Item } from '@/components/ui/item';
@@ -38,6 +38,13 @@ import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import {
   AddressIcon,
+  HelpIcon,
+  MachineIcon,
+  PairIcon,
+  PairLinkIcon,
+  ScanPairingIcon,
+  SettingsIcon,
+  StopIcon,
   ChevronIcon,
   PencilIcon,
   RefreshIcon,
@@ -538,7 +545,7 @@ export function MachineRows({
   onPick: (conn: GatewayConn) => void;
   /** Recheck only this machine without selecting it or opening settings. */
   onRetry?: (conn: GatewayConn) => void | Promise<void>;
-  /** The word on the trailing edge when the row LEAVES for somewhere else. */
+  /** Accessible name for the settings icon on the connection screen. */
   actionLabel?: string;
   /** Settings rows align the menu mark with the section action above. */
   alignMenuWithHeader?: boolean;
@@ -629,7 +636,7 @@ export function MachineRows({
   if (kept.size !== keptPanels.size || [...kept].some((key) => !keptPanels.has(key)))
     setKeptPanels(kept);
   return (
-    <div className="divide-y divide-edge">
+    <div className={actionLabel ? 'space-y-1' : 'divide-y divide-edge'}>
       {conns.map((conn, index) => {
         const hv = healthView(health[conn.url]);
         const name = machineLabel(conn);
@@ -679,7 +686,7 @@ export function MachineRows({
         const Row = isStatic ? 'div' : Item;
         // The open row and the "you are here" row wear one paper: a list does one of
         // the two, and a machine standing out of it looks the same either way.
-        const isMarked = isOpen || conn.url === selectedUrl;
+        const isMarked = isOpen || (!actionLabel && conn.url === selectedUrl);
         const isPrimaryMark = isFleet && conn.url === primaryUrl;
         const panelId = `${listId}-machine-${index}`;
         // Is there a route to CHOOSE? One address and no pin is simply "the address".
@@ -741,7 +748,9 @@ export function MachineRows({
                   className={
                     isStatic
                       ? 'flex min-h-12 min-w-0 items-center gap-3 px-3 py-2 sm:px-4'
-                      : 'min-w-0 gap-3'
+                      : actionLabel
+                        ? 'min-w-0 gap-3 enabled:active:bg-input focus-visible:bg-input focus-visible:underline'
+                        : 'min-w-0 gap-3'
                   }
                   aria-label={
                     !isOnline
@@ -753,6 +762,7 @@ export function MachineRows({
                   aria-expanded={isOnline && renderPanel && isFleet ? isOpen : undefined}
                   aria-controls={isOpen && isFleet ? panelId : undefined}
                 >
+                  {actionLabel && <MachineIcon className="size-4 shrink-0 text-dialog-hint" />}
                   {/* A machine that does not answer says so in its own name: the name takes
                       the state ink, and the state follows it in brackets, as a rank does. */}
                   <span
@@ -793,18 +803,16 @@ export function MachineRows({
                       </Text>
                     </span>
                   )}
-                  {isOnline && actionLabel && (
-                    <Text variant="meta" className="shrink-0" aria-hidden="true">
-                      {actionLabel}
-                    </Text>
-                  )}
                   {!isOnline ? (
                     <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
-                  ) : (
-                    ((renderPanel && isFleet) || actionLabel) && (
-                      <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
-                    )
-                  )}
+                  ) : actionLabel ? (
+                    <span title={actionLabel} className="shrink-0 text-dialog-hint">
+                      <SettingsIcon className="size-4" />
+                      <span className="sr-only">{actionLabel}</span>
+                    </span>
+                  ) : renderPanel && isFleet ? (
+                    <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
+                  ) : null}
                 </Row>
               </div>
             </SwipeActions>
@@ -1040,11 +1048,11 @@ function PairingProgress({
   const plural = run.candidates.length === 1 ? 'address' : 'addresses';
   return (
     <div
-      className="mt-3 overflow-hidden border border-edge-strong bg-panel"
+      className="mt-3 overflow-hidden bg-panel"
       role="status"
       aria-live="polite"
     >
-      <header className="flex items-center gap-2 border-b border-edge-strong bg-panel-2 px-3 py-2.5">
+      <header className="flex items-center gap-2 bg-panel-2 px-3 py-2.5">
         <span className={PROBE_MARK}>
           <Spinner variant="accent" />
         </span>
@@ -1057,11 +1065,11 @@ function PairingProgress({
             · up to {secondsLeft}s left
           </Text>
         </span>
-        <Button variant="outline" onClick={onStop}>
-          Stop
+        <Button variant="ghost" size="icon" aria-label="Stop" title="Stop" onClick={onStop}>
+          <StopIcon className="size-4" />
         </Button>
       </header>
-      <ul className="divide-y divide-edge">
+      <ul>
         {run.candidates.map((probe) => {
           const view = candidateView(probe);
           return (
@@ -1085,34 +1093,27 @@ function PairingProgress({
   );
 }
 
-function PairHelp() {
-  const [open, setOpen] = useState(false);
-  const id = useId();
+function PairHelp({ id, open }: { id: string; open: boolean }) {
   return (
-    <div className="mt-2">
-      <CollapsibleTrigger open={open} onOpenChange={setOpen} aria-controls={id} variant="muted" size="lg">
-        How to get a pairing link
-      </CollapsibleTrigger>
-      <CollapsibleContent id={id} open={open}>
-        {() => (
-          <div className="space-y-2 pt-2">
-            <Text as="p" variant="description">On the other machine, run this in the terminal.</Text>
-            <PairCommand value="vis-agent gateway pair" />
-            <Text as="p" variant="description">If the gateway is stopped, start it with pairing enabled.</Text>
-            <PairCommand value="vis-agent gateway start --host 0.0.0.0 --require-token --pair" />
-            <Text as="p" variant="description">
-              Copy the full vis://gateway link below the QR code. Keep it private.
-            </Text>
-          </div>
-        )}
-      </CollapsibleContent>
-    </div>
+    <CollapsibleContent id={id} open={open}>
+      {() => (
+        <div className="space-y-2 pt-4">
+          <Text as="p" variant="description">On the other machine, run this in the terminal.</Text>
+          <PairCommand value="vis-agent gateway pair" />
+          <Text as="p" variant="description">If the gateway is stopped, start it with pairing enabled.</Text>
+          <PairCommand value="vis-agent gateway start --host 0.0.0.0 --require-token --pair" />
+          <Text as="p" variant="description">
+            Copy the full vis://gateway link below the QR code. Keep it private.
+          </Text>
+        </div>
+      )}
+    </CollapsibleContent>
   );
 }
 
 function PairCommand({ value }: { value: string }) {
   return (
-    <div className="flex items-center gap-2 border border-field-edge bg-input py-1 pl-3 pr-1">
+    <div className="flex items-center gap-3 bg-input px-3 py-2">
       {/* A narrow column wraps the command, and a browser will break a word at the
           hyphen inside `--require-token`; a flag torn in two is a different flag. Each
           word is one unbreakable box, so the line only ever wraps between words. */}
@@ -1124,9 +1125,7 @@ function PairCommand({ value }: { value: string }) {
           </Fragment>
         ))}
       </code>
-      <CopyButton value={value} label="Copy command" size="sm">
-        Copy
-      </CopyButton>
+      <CopyButton value={value} label="Copy command" size="sm" />
     </div>
   );
 }
@@ -1154,6 +1153,8 @@ export function AddMachine({
   const [token, setToken] = useState('');
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const helpId = useId();
+  const [helpOpen, setHelpOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [run, setRun] = useState<PairRun | null>(null);
   // The countdown's clock. A stated deadline that does not move is a label, not
@@ -1294,42 +1295,6 @@ export function AddMachine({
       )
     : 0;
 
-  const field = (
-    <div className="flex items-start gap-2">
-      <div className="min-w-0 flex-1 space-y-2">
-        <Input
-          aria-label="Pairing link or machine address"
-          placeholder="vis://gateway… or 10.0.0.5:7890"
-          value={payload}
-          onChange={(event) => setPayload(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && payload && !busy) void add();
-          }}
-          autoCapitalize="none"
-          autoCorrect="off"
-        />
-        {asksToken && (
-          <Input
-            aria-label="Bearer token"
-            placeholder="Bearer token (optional on loopback)"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            autoCapitalize="none"
-            autoCorrect="off"
-          />
-        )}
-      </div>
-      <Button
-        variant={canScan ? 'outline' : 'default'}
-        className="shrink-0"
-        onClick={add}
-        disabled={busy || !payload}
-      >
-        {busy ? 'Pairing…' : 'Pair'}
-      </Button>
-    </div>
-  );
-
   return (
     <div className="@container min-w-0">
       {scanning && (
@@ -1349,12 +1314,73 @@ export function AddMachine({
         </Suspense>
       )}
 
-      {canScan && (
-        <Button className="mb-3 w-full" onClick={() => setScanning(true)} disabled={busy}>
-          Scan QR
-        </Button>
+      <div className="flex items-center gap-3 bg-input px-3">
+        {canScan ? (
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="Scan QR"
+            title="Scan QR"
+            onClick={() => setScanning(true)}
+            disabled={busy}
+          >
+            <ScanPairingIcon className="size-5" />
+          </Button>
+        ) : (
+          <PairLinkIcon className="size-4 shrink-0 text-dialog-hint" />
+        )}
+        <Input
+          size="none"
+          inputClassName="h-12 w-full bg-transparent font-mono text-body text-white placeholder:text-dialog-hint focus:outline-none"
+          aria-label="Pairing link or machine address"
+          placeholder="Pairing link or address"
+          value={payload}
+          onChange={(event) => setPayload(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && payload.trim() && !busy) void add();
+          }}
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
+        <div className="flex items-center gap-7">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="How to get a pairing link"
+            title="How to get a pairing link"
+            aria-expanded={helpOpen}
+            aria-controls={helpId}
+            onClick={() => setHelpOpen(!helpOpen)}
+          >
+            <HelpIcon className="size-4" />
+          </Button>
+          <Button
+            size="icon"
+            aria-label={busy ? 'Pairing…' : 'Pair'}
+            title="Pair"
+            onClick={add}
+            disabled={busy || !payload.trim()}
+          >
+            {busy ? <Spinner variant="accent" /> : <PairIcon className="size-5" />}
+          </Button>
+        </div>
+      </div>
+      {asksToken && (
+        <Input
+          className="mt-2"
+          size="none"
+          inputClassName="h-12 w-full bg-input px-3 font-mono text-body text-white placeholder:text-dialog-hint focus:outline-none"
+          aria-label="Bearer token"
+          placeholder="Bearer token (optional on loopback)"
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !busy) void add();
+          }}
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
       )}
-      {field}
 
       {run && (
         <PairingProgress
@@ -1369,7 +1395,7 @@ export function AddMachine({
           <Alert variant={({ ok: 'success', warn: 'warning', err: 'destructive' } as const)[msg.kind]}>{msg.text}</Alert>
         </div>
       )}
-      <PairHelp />
+      <PairHelp id={helpId} open={helpOpen} />
     </div>
   );
 }
