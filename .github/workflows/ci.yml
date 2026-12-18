@@ -9,10 +9,12 @@ on:
     - cron: '21 3 * * *'
 permissions:
   contents: read
-# Supersede stale branch checks, never a release or a manual run.
+# Supersede stale pull request and branch checks, never a release or a manual run.
+# On main a run always ends: a newer push replaces only the queued run, so the
+# next run takes every commit pushed meanwhile.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch' && github.ref != 'refs/heads/main') }}
 env:
   CARGO_TERM_COLOR: never
 jobs:
