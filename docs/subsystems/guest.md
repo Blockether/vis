@@ -70,7 +70,7 @@ Windows x64 and arm64 use [vis-jail v0.3.2][windows-jail] on Windows 11 or Serve
 
 `WindowsJail::load` verifies `visjail.dll` and `visjail-ui.exe` against pinned hashes and sidecars. It loads a private copy with restricted DLL lookup and requires ABI 1, copy-in fields and `host_grant`. `WindowsJail<Preparing>` accepts `stage` and grants. `seal` returns `WindowsJail<Sealed>` for `spawn`, which returns `WorkerProcess` with Windows streams. The loader refuses Wine before any AppContainer call. A failed jail blocks launch.
 
-`vis-tools` with `native` uses a fresh context for each session peer, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles reach the session proxy through the relay. Python in the model shell gets a `sitecustomize` shim: `os.devnull` names a scratch file, because no AppContainer can open NUL, and `os.mkdir(mode=0o700)` keeps the inherited ACL.
+`vis-tools` with `native` uses a fresh context for each session peer, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles reach the session proxy through the relay. The model shell supplies a `sitecustomize` shim: `os.devnull` names a scratch file, because no AppContainer can open NUL, and `os.mkdir(mode=0o700)` keeps the inherited ACL.
 
 Before seal, call `WindowsJail::grant_project_root` per approved absolute root. It grants a writable ACL and low-integrity label. Overlaps, drive roots and the Windows directory fail and prevent seal. Grant individual project roots and close the jail to revoke them. Unix held-inode rules use a different API.
 

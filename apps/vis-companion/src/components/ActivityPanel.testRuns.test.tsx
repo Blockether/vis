@@ -91,7 +91,7 @@ it('groups language checks and formats by language, as plain rows', () => {
     check('rs', 'rs.check', 'lint', 'no findings in 9 files', true, 2),
     check('fmt', 'js.format', 'format', '1 file reformatted', true, 3),
   ]);
-  const checks = screen.getByRole('button', { name: /^Checks \(PYTHON, RUST\) ×2/ });
+  const checks = screen.getByRole('button', { name: /^Checks \(PY, RUST\) ×2/ });
   expect(checks).toHaveTextContent('1 failed');
   const format = screen.getByRole('button', { name: /^Format \(JS\)/ });
   expect(format).toHaveTextContent('1 file reformatted');

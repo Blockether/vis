@@ -69,7 +69,6 @@ export type LanguageKind = keyof typeof LANGUAGE_GROUPS;
 /** The language word of a test operation: rs.run_tests -> RUST. */
 const TEST_LANGUAGES: Readonly<Record<string, string>> = {
   rs: 'RUST',
-  py: 'PYTHON',
   js: 'JS',
   clj: 'CLOJURE',
 };

@@ -233,10 +233,9 @@ pub(super) fn policy(
             }
             path
         } else {
-            // A host folder that does not exist yet, such as the user site of a
-            // Python that never installed there, resolves through its parent and
-            // is created below, since Landlock grants only existing paths. Without
-            // the parent there is nothing to grant, and the package still loads.
+            // Landlock grants only existing paths. Resolve a missing folder through
+            // its parent and create it below. If the parent is missing, skip the
+            // grant so the package can still load.
             let requested = expand(requested, user);
             match requested.canonical() {
                 Ok(path) => path,
@@ -424,8 +423,6 @@ mod tests {
         super::policy(rows, Some(root_dir), None, user, home).unwrap()
     }
 
-    // User report: a Python user site grant must not stop the package from
-    // loading on a host that has no such folder yet.
     #[cfg(unix)]
     #[test]
     fn a_missing_user_folder_grant_still_loads() {
@@ -436,7 +433,7 @@ mod tests {
         let _scratch = super::super::super::Scratch(base);
         let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
         let grant = |path: &str| json!({"path":path,"mode":"read_write","reason":"Install tools."});
-        let rows = [grant("~/.local"), grant("~/Library/Python")];
+        let rows = [grant("~/.local"), grant("~/Library/UserSite")];
         let policy = super::policy(&rows, None, None, &user, &home).unwrap();
         // Landlock grants only existing paths, so the approved folder is created.
         assert_eq!(policy.read_write, [user.join(".local")]);

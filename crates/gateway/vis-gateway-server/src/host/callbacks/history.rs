@@ -10,7 +10,7 @@ use vis_gateway_core::{ApiError, Gateway, history::Query};
 use vis_guest::{HostArguments, runtime::ToolBinding};
 
 pub(super) const TOOL: &str = "session.read_session";
-/// Hidden: the Python `Text.read()` and a large reply call it, never a model.
+/// Hidden: `Text.read()` and large replies use it internally.
 pub(super) const TEXT_TOOL: &str = "session.read_text";
 const SELECTORS: &[&str] = &["session_id", "turn", "from_turn", "to_turn", "search"];
 const USAGE: &str = "read_session takes id, turn, from_turn, to_turn and search.";

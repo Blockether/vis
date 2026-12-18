@@ -1,4 +1,4 @@
-"""Run from the Vis root: python3 tools/testenv/mutation_gate.py [review.json]
+"""Run this script from the repo root, with an optional review.json path.
 
 Test the committed policy on Unix, not the launcher or kernel. Each target
 names a denial and the assertion that must fail when that denial is removed.

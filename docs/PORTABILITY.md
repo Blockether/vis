@@ -19,7 +19,7 @@ The journal uses Windows locks for sequence ranges and live markers. Cross-proce
 
 ## Windows jail
 
-The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job Object cleanup. The CI text turn runs without confinement. No AppContainer can open the NUL device. Python in the jailed shell gets a `sitecustomize` shim: `os.devnull` names a scratch file, and `os.mkdir(mode=0o700)` keeps the inherited ACL. [Windows copy-in policy](subsystems/guest.md#windows-x64-copy-in-and-project-grants)
+The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job Object cleanup. The CI text turn runs without confinement. No AppContainer can open the NUL device. The jailed shell supplies a `sitecustomize` shim: `os.devnull` names a scratch file, and `os.mkdir(mode=0o700)` keeps the inherited ACL. [Windows copy-in policy](subsystems/guest.md#windows-x64-copy-in-and-project-grants)
 
 ## Linux jail
 

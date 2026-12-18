@@ -1,4 +1,4 @@
-"""Run from the root: python3 -B tools/testenv/guard_mutations.py [review.json]
+"""Run this script from the repo root, with -B and an optional review.json path.
 
 Local gate on a disposable copy of HEAD. One guard and one exact Rust test
 per trial. Use mutation_gate.py's revision-bound review format. These tests

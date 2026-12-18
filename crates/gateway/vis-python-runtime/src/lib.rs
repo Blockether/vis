@@ -1,5 +1,8 @@
 //! Decode the host's isolated interpreter probe. The host resolves paths on disk.
 
+#[cfg(any(windows, test))]
+pub mod windows;
+
 use serde_json::Value;
 use std::{io, path::PathBuf};
 

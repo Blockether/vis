@@ -25,8 +25,8 @@ Status: built.
   stop.
 
 One tool reads a session: `read_session`. It returns an index. Long texts
-come as handles that Python reads on demand. Printing the result shows a
-short index; the object itself holds every field for Python to walk.
+come as handles you read on demand. Printing the result shows a short
+index. The object itself holds every field.
 
 ## Rules
 
@@ -47,7 +47,7 @@ short index; the object itself holds every field for Python to walk.
 
 ## Model API
 
-```python
+```text
 s = await read_session()                          # this session, every turn, no blocks
 s = await read_session(id)                        # another session: UUID, prefix or vis_session_id#
 s = await read_session(turn=3)                    # one turn with its blocks
@@ -113,7 +113,7 @@ the content of a `Text` still arrives in the first reply: about 100 to 200 bytes
 per block. Reading `iterations` on a turn without blocks raises
 `This index has no blocks. Use read_session(turn=N).`
 
-```python
+```text
 s = await read_session()
 bad = [t.position for t in s.turns if t.failed_block_count]
 t = (await read_session(turn=bad[-1])).turns[0]
@@ -163,8 +163,8 @@ with no call. A handle is plain data, so it survives a checkpoint.
 
 ## Prompt
 
-The guide `history` in `vis-python-runtime/package/session/vis-runtime.json`
-and the binding description say how to read. The guide is:
+The runtime manifest and the binding describe how to read a session.
+The `history` guide says:
 
 ```text
 History: `s = await read_session()` lists turns: status, counts, request, answer and error. `turn=N`, or `from_turn=A, to_turn=B` up to 10 turns, adds s.turns[i].iterations[j].blocks[k]. `id` reads another session, `search="words"` gives matches. code, stdout, error, answer and request are handles: `await x.read()` gives the whole text. A block's shells[n].output is its process log; iteration.routing lists model fallbacks. Raw events and logs: ~/.vis/gateway/events, ~/.vis/logs.
@@ -182,7 +182,7 @@ Matches (a list)
     source: Text                       # handle to the whole source text
 ```
 
-```python
+```text
 m = await read_session(search="SUN_LEN")
 whole = await m[0].source.read()
 ```
@@ -197,13 +197,13 @@ limit and no next offset. A session of more than 10 000 turns needs a range:
 >>> print(await read_session())
 session 13c8f949 "Fix /tmp grant" · tui · glm-5.3 · 7 turns · 1.2M tok · $3.41
 t1 done      21 it  19 b      "Fix the /tmp grant for py3…"  → "Pushed 042e58f8b…"
-t3 error      3 it   2 b 1 ✗  "Release vis-lang-python"      ✗ "uv: not found"
+t3 error      3 it   2 b 1 ✗  "Release the runtime"      ✗ "uv: not found"
 …
 t7 running    4 it   3 b      "Show the read_session interface…"
 Blocks: read_session(turn=N). Read a text: await s.turns[i].answer.read()
 
 >>> print(await read_session(turn=3))
-t3 error · 3 it · 41 s · "Release vis-lang-python"
+t3 error · 3 it · 41 s · "Release the runtime"
  i1 glm-5.3  b1 ok     print(await show(...))       stdout 1.2k
              b2 ok     r = await bash("cargo …")    stdout 48k
  i2 glm-5.3  ⚠ provider-fallback glm-5.3 → kimi-k2 rate-limit 429
@@ -237,10 +237,10 @@ flowchart LR
 | `vis-gateway-server/src/host/callbacks/history.rs` | Arguments `id, turn, from_turn, to_turn, search`; binding `session.read_text`. Delete `window`, `slice`, limit halving and `text_offset`. |
 | `vis-gateway-server/src/host/runtime/sdk_shell.rs` | Name the process log by the block's lease id. `processes.rs` writes `<log>.exit`. |
 | `vis-gateway-server/src/session_logs.rs` | Routing failures by iteration; runtime and shell files by block. |
-| `vis-python-runtime/resources/vis-python/session_history.py` | `Session`, `Turn`, `Iteration`, `Block`, `Text`, `Matches`: dot access, `read()`, renderers. |
+| Runtime `session_history.py` | `Session`, `Turn`, `Iteration`, `Block`, `Text`, `Matches`: dot access, `read()`, renderers. |
 | `contract/schema/gateway.json`, `sdk.json`, `runtime-session.json`, fixtures | Drop `/inspect`; add the reply shape and `read_text`; run `cargo run --bin vis-gen`. |
 | SDK `_entities/history.py`, `_entities/session.py`, `_routes.py`, generated types | `Session.history`; private op `Session._history_text` reads a handle. |
-| guide `history` in `vis-python-runtime/package/session/vis-runtime.json` | The calls, when blocks come, `await x.read()`, `search`. |
+| `history` guide in the runtime manifest | The calls, when blocks come, `await x.read()`, `search`. |
 
 ## What goes away without a replacement
 
@@ -255,7 +255,7 @@ The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 
 1. A session with 7 MB of stdout: the index is under 64 KiB, and its print is at
    most 20 lines and about 4 KiB. `read_session()` has no blocks; `turn=N` has them.
-2. `await block.stdout.read()` returns all 7 MB through a real Python runtime,
+2. `await block.stdout.read()` returns all 7 MB through a real session runtime,
    over the 1 MiB wire limit.
 3. Emoji and other multi-byte characters survive, also at a part boundary.
 4. Ranges: `turn`; `from_turn` and `to_turn`; a turn out of range; `turn` with a

@@ -4,7 +4,7 @@ use crate::extensions::packages::Scope;
 pub(super) fn fixture(test: impl FnOnce(Descriptor<'_>, Installation<'_>, Delegation<'_>)) {
     let package = Key {
         scope: Scope::Global,
-        runtime: "python".into(),
+        runtime: "test-runtime".into(),
         name: "example".into(),
     };
     let permissions = BTreeSet::from(["read".to_owned()]);

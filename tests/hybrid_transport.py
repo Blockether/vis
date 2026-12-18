@@ -1,4 +1,4 @@
-"""Run OPENSSL=/path/to/openssl python3 tests/hybrid_transport.py with OpenSSL 3.5.10.
+"""Run `OPENSSL=/path/to/openssl uv run --no-project tests/hybrid_transport.py` with OpenSSL 3.5.10.
 
 Test only. No Vis credentials, host trust store or external network needed.
 """

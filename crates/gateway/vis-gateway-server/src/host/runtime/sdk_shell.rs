@@ -628,6 +628,7 @@ mod native {
                     scope: scope.clone(),
                     authority: authority.clone(),
                     environment: Box::new(environment),
+                    prepare_shell: super::super::interpreter::prepare_shell,
                     descriptors: None,
                     egress,
                 },

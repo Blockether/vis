@@ -13,6 +13,8 @@ use std::{
 };
 use vis_guest::native::{Package, PythonInterpreter, SystemInterpreter};
 use vis_guest::runtime::package::Interpreter;
+#[cfg(windows)]
+pub(super) use vis_python_runtime::windows::prepare_shell;
 
 // A first interpreter start on a fresh Windows machine took 4 s in CI. Only a hung interpreter waits this long.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -493,9 +495,10 @@ fn probe_python(candidate: &Candidate) -> io::Result<PythonInterpreter> {
     if candidate.launcher {
         command.arg("-3");
     }
-    command.args(["-I", "-S", "-c", vis_python_runtime::PROBE]);
+    use vis_python_runtime::{PROBE, decode};
+    command.args(["-I", "-S", "-c", PROBE]);
     let probe_json = probe_output(&mut command)?;
-    let info = vis_python_runtime::decode(&probe_json, IMPLEMENTATION)?;
+    let info = decode(&probe_json, IMPLEMENTATION)?;
     Ok(PythonInterpreter {
         executable: real_path(&info.executable, Path::is_file)?,
         prefix: real_path(&info.prefix, Path::is_dir)?,

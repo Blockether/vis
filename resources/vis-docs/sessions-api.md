@@ -85,7 +85,7 @@ Complete records arrive in `content.block.started` then `content.block.completed
 
 ## Operations
 
-`Session.create()` uses the gateway runtime by default. Choose `runtime_id` at creation. For direct HTTP with a runtime other than `python`, first check `client.routes.get_capabilities()` for `session_runtime_selection: true`. The catalog returns `types.RuntimeList`.
+`Session.create()` uses the gateway runtime by default. Choose `runtime_id` at creation. Before sending `runtime_id` over HTTP, check `client.routes.get_capabilities()` for `session_runtime_selection: true`. The catalog returns `types.RuntimeList`.
 
 | Task | Typed call | Generated method |
 |---|---|---|

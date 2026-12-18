@@ -2564,8 +2564,7 @@ mod tests {
         }
     }
 
-    // E2E report: on a host without ~/Library, the vis-lang-python grant
-    // ~/Library/Python stopped every jailed extension command.
+    // A grant whose parent is missing must not stop jailed extension commands.
     #[test]
     fn an_extension_shell_gets_the_declared_grants_without_the_session_root() {
         let base = std::env::temp_dir().join(format!("vis-ext-shell-{}", std::process::id()));
@@ -2574,7 +2573,7 @@ mod tests {
         fs::create_dir_all(&jdk).unwrap();
         let declaration = json!({"permissions":{"files":[
             {"path":"~/cache","mode":"read_write","reason":"Cache."},
-            {"path":"~/Library/Python","mode":"read_write","reason":"User site."},
+            {"path":"~/Library/UserSite","mode":"read_write","reason":"User site."},
             {"path":jdk,"mode":"read","reason":"Toolchain."},
             {"path":"${root}","mode":"read_write","reason":"Edit files."}
         ]}});
