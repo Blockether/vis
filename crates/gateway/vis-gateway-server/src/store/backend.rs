@@ -1,6 +1,15 @@
 //! The gateway chooses its store backend once, at start. Each other part of the
 //! gateway sees only `dyn vis_store::Store`.
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "artifact access stays private until publication and read grants are enforced"
+    )
+)]
+pub(super) mod artifacts;
+
 use std::io;
 use vis_store as db;
 

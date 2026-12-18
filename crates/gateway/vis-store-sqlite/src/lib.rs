@@ -2,6 +2,7 @@
 mod activity;
 mod agents;
 mod aggregates;
+pub mod artifacts;
 mod attachments;
 #[cfg(feature = "authority")]
 pub mod authority;
