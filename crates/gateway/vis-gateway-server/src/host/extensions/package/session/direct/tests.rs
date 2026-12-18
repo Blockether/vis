@@ -292,6 +292,12 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
         let queued = cache.queue(review).unwrap();
         let result = async {
             let pending = dispatch::Pending::prepare(
+                audit::Attempt::begin(&dispatch::Target {
+                    caller: queued.caller(),
+                    gateway: "gateway",
+                    owner: "provider",
+                    export: "sample",
+                })?,
                 queued,
                 &snapshot,
                 if case == "missing" {

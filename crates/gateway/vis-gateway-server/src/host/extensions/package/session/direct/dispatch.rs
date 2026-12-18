@@ -3,6 +3,7 @@
 use super::{
     Snapshot,
     approval::{Cache, Queued, Review},
+    audit::{Attempt, Outcome},
     denied, execute,
     quota::Reservation,
 };
@@ -15,6 +16,8 @@ use vis_gateway_core::extensions::{
 use vis_guest::CallId;
 
 pub(in super::super) struct Target<'a> {
+    /// Verified host principal, never a request field.
+    pub caller: vis_gateway_core::membership::Actor<'a>,
     pub gateway: &'a str,
     pub owner: &'a str,
     pub export: &'a str,
@@ -22,6 +25,7 @@ pub(in super::super) struct Target<'a> {
 
 pub(in super::super) struct Pending<'a> {
     queued: Arc<Queued>,
+    attempt: Attempt,
     reservation: Arc<Reservation>,
     snapshot: &'a Snapshot,
     resources: &'a Path,
@@ -31,6 +35,7 @@ pub(in super::super) struct Pending<'a> {
 /// The value cannot leave this module until the final authority check.
 pub(in super::super) struct Completion {
     queued: Arc<Queued>,
+    attempt: Attempt,
     value: Value,
 }
 
@@ -42,9 +47,15 @@ pub(in super::super) fn queue<'a>(
     resources: &'a Path,
     raw: &[u8],
 ) -> io::Result<Pending<'a>> {
+    let attempt = Attempt::begin(&target)?;
     let queued = cache.queue(review).map_err(|_| denied())?;
     let permit = queued.permit();
-    if permit.boundary == Boundary::Federated
+    if !matches!(target.caller,vis_gateway_core::membership::Actor::User{audience,subject} if audience.len()<=1024 && subject.len()<=1024)
+        || [target.gateway, target.owner, target.export]
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 1024)
+        || queued.caller() != target.caller
+        || permit.boundary == Boundary::Federated
         || permit.provider.0 != target.gateway
         || permit.provider.1 != target.owner
         || permit.export != target.export
@@ -59,11 +70,12 @@ pub(in super::super) fn queue<'a>(
     {
         return Err(denied());
     }
-    Pending::prepare(queued, snapshot, resources, raw)
+    Pending::prepare(attempt, queued, snapshot, resources, raw)
 }
 
 impl<'a> Pending<'a> {
     pub(super) fn prepare(
+        attempt: Attempt,
         queued: Queued,
         snapshot: &'a Snapshot,
         resources: &'a Path,
@@ -102,13 +114,21 @@ impl<'a> Pending<'a> {
             queued.token(),
         )
         .ok_or_else(denied)?;
+        let reservation = Arc::new(queued.reserve()?);
+        attempt.admit(queued.deadline);
         Ok(Self {
-            reservation: Arc::new(queued.reserve()?),
+            attempt,
+            reservation,
             queued: Arc::new(queued),
             snapshot,
             resources,
             arguments,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn invocation_id(&self) -> &str {
+        self.attempt.id()
     }
 
     pub(in super::super) async fn dispatch(self) -> io::Result<Completion> {
@@ -136,8 +156,15 @@ impl<'a> Pending<'a> {
             ),
         )
         .await
-        .map_err(|_| denied())??;
+        .map_err(|_| {
+            self.attempt.end(Outcome::TimedOut);
+            denied()
+        })?
+        .inspect_err(|_| {
+            self.attempt.end(Outcome::Failed);
+        })?;
         Ok(Completion {
+            attempt: self.attempt,
             queued: self.queued,
             value,
         })
@@ -148,7 +175,40 @@ impl Completion {
     /// Transfer to the host by a single move. Never run a caller callback
     /// between the deadline check and handoff.
     pub(in super::super) fn finish(self) -> io::Result<Value> {
-        let _guard = self.queued.delivery().map_err(|_| denied())?;
+        let _guard = self.queued.delivery().map_err(|_| {
+            self.attempt.end(Outcome::Withheld);
+            denied()
+        })?;
+        if self.attempt.end(Outcome::Delivered) != Outcome::Delivered {
+            return Err(denied());
+        }
         Ok(self.value)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_held_completion_cannot_deliver_after_audit_expiry() {
+    let review = super::tests::approval::valid(10);
+    let mut cache = Cache::isolated();
+    cache.approve(review().unwrap(), 50, &review).unwrap();
+    let mut queued = cache.queue(review).unwrap();
+    let permit = queued.permit();
+    let attempt = Attempt::begin(&Target {
+        caller: queued.caller(),
+        gateway: &permit.provider.0,
+        owner: &permit.provider.1,
+        export: &permit.export,
+    })
+    .unwrap();
+    queued.deadline = std::time::Instant::now();
+    attempt.admit(queued.deadline);
+    let done = Completion {
+        queued: Arc::new(queued),
+        attempt,
+        value: Value::Null,
+    };
+    // Inspecting the journal finalizes expired entries before handoff.
+    let _rows = super::audit::records().unwrap();
+    assert!(done.finish().is_err());
 }

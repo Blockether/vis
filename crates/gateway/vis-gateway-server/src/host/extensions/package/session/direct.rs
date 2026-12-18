@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) mod approval;
+pub(super) mod audit;
 pub(super) mod dispatch;
 pub(super) mod quota;
 use approval::Queued;

@@ -333,6 +333,14 @@ pub(in super::super) struct Queued {
 }
 
 impl Queued {
+    pub(super) fn caller(&self) -> Actor<'_> {
+        let binding = &self.decision.binding;
+        Actor::User {
+            audience: &binding.origin,
+            subject: &binding.subject,
+        }
+    }
+
     /// Wake immediately on consent withdrawal. Recheck other live rows even
     /// when a silent worker never sends a frame. This is not a delivery fence.
     pub(super) async fn revoked(&self) {

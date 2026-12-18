@@ -5,6 +5,10 @@ use vis_testkit::schedules::{Outcome, REVOCATION, Step};
 
 fn target() -> dispatch::Target<'static> {
     dispatch::Target {
+        caller: Actor::User {
+            audience: "gateway",
+            subject: "caller",
+        },
         gateway: "gateway",
         owner: "provider",
         export: "sample",
@@ -112,6 +116,7 @@ async fn revoke_completed(resources: &Path, probe: &Path, raw: &[u8]) {
     let run = frozen.scratch.0.join("direct");
     let (mut cache, review) = approved(&frozen, Boundary::OtherUserLocal);
     let pending = dispatch::queue(target(), &cache, review, &frozen, resources, raw).unwrap();
+    let id = pending.invocation_id().to_owned();
     let work = pending.dispatch();
     tokio::pin!(work);
     let done = tokio::select! {
@@ -123,6 +128,7 @@ async fn revoke_completed(resources: &Path, probe: &Path, raw: &[u8]) {
     };
     cache.revoke();
     assert!(done.finish().is_err());
+    audit::check(&id, audit::Outcome::Withheld);
 }
 
 async fn drained(cache: &Cache, spent: u64) {
@@ -173,7 +179,15 @@ async fn cancellation(resources: &Path, probe: &Path, raw: &[u8]) {
         if timeout {
             queued.deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
         }
-        let pending = dispatch::Pending::prepare(queued, &frozen, resources, raw).unwrap();
+        let pending = dispatch::Pending::prepare(
+            audit::Attempt::begin(&target()).unwrap(),
+            queued,
+            &frozen,
+            resources,
+            raw,
+        )
+        .unwrap();
+        let id = pending.invocation_id().to_owned();
         let mut work = Box::pin(pending.dispatch());
         tokio::select! {
             _ = &mut work => panic!("completed before release"),
@@ -182,6 +196,14 @@ async fn cancellation(resources: &Path, probe: &Path, raw: &[u8]) {
             }
         }
         drained(&cache, 1).await;
+        audit::check(
+            &id,
+            if timeout {
+                audit::Outcome::TimedOut
+            } else {
+                audit::Outcome::Cancelled
+            },
+        );
         fs::File::open(run.join("running"))
             .unwrap()
             .try_lock()
@@ -204,6 +226,17 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
             dispatch::queue(target, &cache, review.clone(), &frozen, resources, &raw).is_err()
         };
         assert_eq!(rejects(target()), boundary == Boundary::Federated);
+        assert!(rejects(dispatch::Target {
+            caller: Actor::User {
+                audience: "gateway",
+                subject: "wrong-caller"
+            },
+            ..target()
+        }));
+        assert!(rejects(dispatch::Target {
+            caller: Actor::Unidentified,
+            ..target()
+        }));
         assert!(rejects(dispatch::Target {
             gateway: "other",
             ..target()
@@ -279,6 +312,7 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
             }
             let mut delivered = Vec::new();
             if let Ok(pending) = pending {
+                let id = pending.invocation_id().to_owned();
                 let work = pending.dispatch();
                 tokio::pin!(work);
                 let completion = tokio::select! {
@@ -309,6 +343,9 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
                 };
                 if let Ok(done) = completion {
                     delivered.push(done.finish().unwrap());
+                    audit::check(&id, audit::Outcome::Delivered);
+                } else {
+                    audit::check(&id, audit::Outcome::Failed);
                 }
             }
             if revoke == 3 {
