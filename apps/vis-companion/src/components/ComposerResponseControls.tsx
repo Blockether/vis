@@ -91,12 +91,12 @@ export function ComposerResponseControls({
       onClick={(event) => model.choose(event.currentTarget)}
       aria-label="Change provider and model"
       title={model.title}
-      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 border border-dialog-edge bg-panel-2 px-2 text-ui text-dialog-foreground transition-colors hover:border-dialog-hint hover:text-white mouse:h-7"
+      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 border border-edge bg-panel-2 px-2 text-ui text-dialog-foreground transition-colors hover:border-dialog-hint hover:text-white mouse:h-7"
     >
       {model.mark}
       <span className="truncate font-medium">{name}</span>
       {level && <>
-        <span data-model-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-dialog-edge" />
+        <span data-model-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-edge" />
         <span className="shrink-0 text-dialog-hint">{level}</span>
       </>}
     </ButtonBase>

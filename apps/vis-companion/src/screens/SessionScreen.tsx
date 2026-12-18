@@ -7453,8 +7453,9 @@ export function SessionScreen({
                 )}
 
                 {/* The draft on top; attach and voice on the left under it, then the
-                  model, stop and send on the right. 12px at the sides, 8px above and below. */}
-                <div className="flex flex-col gap-1 px-3 py-2 mouse:gap-0.5">
+                  model, stop and send on the right. 12px at the sides, 8px above and below.
+                  A full-width rule parts the draft from the controls. */}
+                <div className="flex flex-col gap-2 px-3 py-2">
                   <div className="min-w-0">
                   <ComposerEditor
                     editorRef={composerRef}
@@ -7672,6 +7673,7 @@ export function SessionScreen({
                   />
                   </div>
 
+                  <div data-composer-rule aria-hidden="true" className="-mx-3 border-t border-edge" />
                   <div className="flex items-center gap-1.5">
                   {/* Each control is a framed box like the model pill; its edge meets the text's. */}
                   <div className="flex">
@@ -7725,7 +7727,7 @@ export function SessionScreen({
                     )}
                     {/* Idle, the stop stays as a grey mark, so the row has no hole. */}
                     {!(activeWork && !runningTurn?.cancelling) && (
-                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center border border-dialog-edge bg-panel-2 text-muted">
+                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center border border-edge bg-panel-2 text-muted">
                         <StopIcon className="size-3" />
                       </span>
                     )}
@@ -7733,7 +7735,7 @@ export function SessionScreen({
                   <Button
                     variant="composer-send"
                     // The one filled control in the card: send is the main action.
-                    className="border-accent bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:border-dialog-edge disabled:bg-panel-2 disabled:text-muted"
+                    className="border-accent bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:border-edge disabled:bg-panel-2 disabled:text-muted"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and
