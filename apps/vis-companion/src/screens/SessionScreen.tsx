@@ -7673,8 +7673,8 @@ export function SessionScreen({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                  {/* The + glyph sits 9px (7px) inside its box; pull it onto the text's edge. */}
-                  <div className="-ml-[9px] flex mouse:-ml-[7px]">
+                  {/* Each control is a framed box like the model pill; its edge meets the text's. */}
+                  <div className="flex">
                   <ComposerAttachmentPicker
                     accept={attachmentIntake.accept}
                     disabled={attachmentIntake.disabled}
@@ -7725,7 +7725,7 @@ export function SessionScreen({
                     )}
                     {/* Idle, the stop stays as a grey mark, so the row has no hole. */}
                     {!(activeWork && !runningTurn?.cancelling) && (
-                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center text-muted">
+                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center border border-dialog-edge bg-panel-2 text-muted">
                         <StopIcon className="size-3" />
                       </span>
                     )}
@@ -7733,7 +7733,7 @@ export function SessionScreen({
                   <Button
                     variant="composer-send"
                     // The one filled control in the card: send is the main action.
-                    className="bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:bg-transparent disabled:text-muted"
+                    className="border-accent bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:border-dialog-edge disabled:bg-panel-2 disabled:text-muted"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and
