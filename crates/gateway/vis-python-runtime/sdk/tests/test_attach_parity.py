@@ -1,19 +1,16 @@
 """Check SDK attachment publication against the shared engine payloads."""
 
 import json
-from runpy import run_path
 
 import pytest
 from blockether.vis import Attachment, View, ui
 from blockether.vis.testing import LocalBackend
-from sdk_paths import CONTRACT, RUNTIME
+from sdk_paths import CONTRACT
 from test_attachments import attachment_gateway as attachment_gateway
 from test_attachments import invoke
 
 TABLE = json.loads(
-    (
-        CONTRACT / "fixtures/attachment-verbs.json"
-    ).read_text(encoding="utf-8")
+    (CONTRACT / "fixtures/attachment-verbs.json").read_text(encoding="utf-8")
 )
 _CASES = {case["name"]: case for case in TABLE["cases"]}
 
@@ -259,75 +256,3 @@ def test_an_app_names_the_arguments_that_it_refuses():
     with LocalBackend() as backend, backend.bind(session_id="review"):
         with pytest.raises(TypeError, match="filename"):
             View.attach(ui.app("Review"), filename="review.json")
-
-
-def test_sandbox_attach_sends_unknown_options_to_the_host():
-    shim = RUNTIME / "resources/vis-host-python/attach.py"
-    calls = []
-
-    def reply(request):
-        calls.append(request)
-        return json.dumps(
-            {"error": {"kind": "TypeError", "message": "host refused option"}}
-        )
-
-    attach = run_path(str(shim), init_globals={"__vis_attach_page__": reply})["attach"]
-    with pytest.raises(TypeError, match="host refused option"):
-        attach("rows.txt", nonsense=1)
-    assert len(calls) == 1
-    assert calls[0]["path"] == "rows.txt"
-    assert calls[0]["options"]["nonsense"] == 1
-
-
-@pytest.mark.parametrize("hook", ["on_event", "on_reload"])
-def test_sandbox_attach_refuses_app_callbacks(hook):
-    shim = RUNTIME / "resources/vis-host-python/attach.py"
-    calls = []
-
-    def reply(request):
-        calls.append(request)
-        return json.dumps(
-            {"error": {"kind": "TypeError", "message": "host refused hook"}}
-        )
-
-    attach = run_path(str(shim), init_globals={"__vis_attach_page__": reply})["attach"]
-    with pytest.raises(TypeError, match="host refused hook"):
-        attach(ui.app("Review"), **{hook: print})
-    assert len(calls) == 1
-    assert calls[0]["hooks"] == [hook]
-    assert calls[0]["app"]["op"] == "open"
-
-
-@pytest.mark.parametrize(
-    "error, exception, message",
-    [
-        (
-            {"version_error": "ValueError"},
-            ValueError,
-            "get_attachment: version must be an integer, got 'first'",
-        ),
-        (
-            {"version_error": "TypeError"},
-            TypeError,
-            "get_attachment: version must be an integer, got 'first'",
-        ),
-        (
-            {"version_error": "ValueError", "message": "Gateway refusal."},
-            ValueError,
-            "Gateway refusal.",
-        ),
-    ],
-)
-def test_sandbox_attachment_version_error_replies(error, exception, message):
-    shim = RUNTIME / "resources/vis-host-python/attach.py"
-    calls = []
-
-    def reply(*args):
-        calls.append(args)
-        return error
-
-    scope = run_path(str(shim), init_globals={"__vis_get_attachment__": reply})
-    with pytest.raises(exception) as raised:
-        scope["get_attachment"]("chart.png", "first")
-    assert str(raised.value) == message
-    assert calls == [("chart.png", "first", True)]

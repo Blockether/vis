@@ -19,12 +19,6 @@ ignore = [
   "B904", "B905", "F841", "UP", "C4",
 ]
 
-# These shims run in the host context and use its injected names.
-"**/vis-host-python/{attach,ls}.py" = [
-  "F401", "F811", "F821", "E402", "E741", "B904", "B905", "UP004",
-  "E401", "E731", "I001", "B007", "B023", "F841", "UP", "C4",
-]
-
 [format]
 quote-style = "double"
 indent-style = "space"
