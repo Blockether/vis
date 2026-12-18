@@ -1,7 +1,7 @@
 //! Price both ledger views of the same replay. Only a later provider sample measures net change.
 use super::*;
 use crate::store::{ImageReplay, folds::Prior};
-use std::{ops::Range, sync::Arc};
+use std::{cmp::Ordering, ops::Range, sync::Arc};
 use vis_engine::{
     fold::{FoldSnapshot, Scope},
     request_health::estimate_input,
@@ -149,12 +149,10 @@ impl FoldAudit {
             .and_then(|r| Some((r.price(before, &images)?, r.price(after, &images)?)));
         self.record("manual", "applied", after, prices);
         if let Some((old, new)) = prices {
-            let delta = if old > new {
-                format!("reduction {}", old - new)
-            } else if new > old {
-                format!("growth {}", new - old)
-            } else {
-                "no reduction".into()
+            let delta = match old.cmp(&new) {
+                Ordering::Greater => format!("reduction {}", old - new),
+                Ordering::Less => format!("growth {}", new - old),
+                Ordering::Equal => "no reduction".into(),
             };
             receipt.push_str(&format!(
                 " · estimated {delta} tokens ({old} → {new}, before receipt)"
