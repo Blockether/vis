@@ -197,6 +197,7 @@ mod tests {
             turn_position: 2,
             stable_count: 1,
             history_end: 2,
+            summaries: Vec::new(),
             base: CanonicalRequest {
                 messages: messages[..2].to_vec(),
                 ..CanonicalRequest::default()
@@ -265,8 +266,24 @@ mod tests {
         call.request_mut().cache_key = Some("other-root".into());
         assert_eq!(prepare(&call, &facts, Some(key)), call.request.messages);
         call.request_mut().cache_key = Some("fixture-cache".into());
+        let tools = call.request.tools.clone();
         call.request_mut().tools[0].description = Some("Different instructions.".into());
         assert_eq!(prepare(&call, &facts, Some(key)), call.request.messages);
+        call.request_mut().tools = tools;
+        let mut changed_runtime = call.clone();
+        changed_runtime.request_mut().messages[0] =
+            text_message(Role::System, "Different runtime.");
+        assert!(
+            super::super::prepare(
+                &changed_runtime,
+                &changed_runtime.request,
+                &facts,
+                ApiStyle::Messages,
+                1500,
+                Some(key)
+            )
+            .is_none()
+        );
         call.request_mut().messages[1] = text_message(Role::User, "Replaced history.");
         assert!(
             super::super::prepare(

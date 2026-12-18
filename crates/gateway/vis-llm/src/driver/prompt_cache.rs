@@ -176,7 +176,7 @@ impl Prepared<'_> {
             completed_turn: Completion {
                 turn_position: self.pending.turn_position,
                 stable_message_count: self.pending.stable_count,
-                summaries: vec![],
+                summaries: self.pending.summaries.clone(),
                 canonical_tail: vec![Message {
                     role: Role::Assistant,
                     parts: reply.parts.clone().into(),
@@ -186,5 +186,65 @@ impl Prepared<'_> {
             },
             standing_ctx: self.pending.standing.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vis_engine::{cache::Standing, fold::Intent, transcript::text_message};
+    use vis_llm_providers::canonical::Usage;
+
+    #[test]
+    fn confirmed_checkpoint_keeps_the_projection_ledger() {
+        let base = CanonicalRequest {
+            messages: vec![
+                text_message(Role::System, "runtime"),
+                text_message(Role::User, "gist"),
+            ],
+            ..Default::default()
+        };
+        let pending = Pending {
+            prior: None,
+            turn_position: 2,
+            stable_count: 1,
+            history_end: 2,
+            base: base.clone().into(),
+            summaries: vec![Intent {
+                issued_turn: 2,
+                issued_iteration: Some(1),
+                gist: Some("gist".into()),
+                scopes: Default::default(),
+                turns: [1].into(),
+            }],
+            standing: Standing {
+                block: String::new(),
+                baseline: Default::default(),
+            },
+        };
+        let route = Route {
+            provider: "anthropic".into(),
+            model: "selected".into(),
+        };
+        let prepared = Prepared {
+            request: Cow::Borrowed(&base),
+            pending: &pending,
+            route: route.clone(),
+            context: Namespace::from_material("route", "tools"),
+            at_ms: 1000,
+        };
+        let reply = FinalResponse {
+            parts: text_message(Role::Assistant, "accepted").parts.to_vec(),
+            usage: Some(Usage {
+                input: 20,
+                ..Default::default()
+            }),
+            finish: Some(FinishReason::Stop),
+            route: Some(route),
+            ..Default::default()
+        };
+        let checkpoint = prepared.confirm(&reply).unwrap();
+        let stored = Checkpoint::from_stored(&checkpoint.to_stored().unwrap()).unwrap();
+        assert_eq!(stored.completed_turn.summaries, pending.summaries);
     }
 }

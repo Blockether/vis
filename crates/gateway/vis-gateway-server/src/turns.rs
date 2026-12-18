@@ -739,6 +739,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     turn_position: position,
                     stable_count,
                     history_end,
+                    summaries: Vec::new(),
                     base: std::sync::Arc::clone(&base),
                     standing: Standing {block: standing.clone().unwrap_or_default(), baseline},
                 });
@@ -2501,16 +2502,42 @@ fn unchanged(messages: &[Message], original: &[Message]) -> bool {
         })
 }
 
-fn project_cache(
+fn project_fold_history(
     call: &mut driver::CallRequest,
     prior: Option<&crate::store::folds::Prior>,
     pending: Option<&vis_engine::cache::Pending>,
+    folds: &vis_engine::fold::FoldSnapshot,
+) -> Option<vis_engine::cache::Pending> {
+    if folds.is_empty() {
+        return pending.cloned();
+    }
+    let prior = prior?;
+    // Prove the raw history boundary before replacing it with the folded one.
+    let suffix = pending.and_then(|cache| {
+        let messages = &call.request.messages;
+        let end = cache.history_end;
+        (prior.start.checked_add(prior.count)? <= end
+            && unchanged(messages.get(..end)?, cache.base.messages.get(..end)?))
+        .then(|| messages.len() - end)
+    });
+    prior.project(&mut call.request_mut().messages, &folds.visibility());
+    let mut pending = pending?.clone();
+    pending.history_end = call.request.messages.len().checked_sub(suffix?)?;
+    pending.base = call.request.clone();
+    pending.summaries = folds.intents().to_vec();
+    Some(pending)
+}
+
+fn project_cache(
+    call: &mut driver::CallRequest,
+    prior: Option<&crate::store::folds::Prior>,
+    pending: Option<vis_engine::cache::Pending>,
 ) {
     let messages = &call.request.messages;
     call.cache = pending.and_then(|cache| {
         let prefix = messages.get(..cache.history_end)?;
         let base = cache.base.messages.get(..cache.history_end)?;
-        unchanged(prefix, base).then(|| Box::new(cache.clone()))
+        unchanged(prefix, base).then(|| Box::new(cache))
     });
     call.history = prior.and_then(|prior| {
         // Turn rules can replace a system message or insert one before replay.
@@ -2716,12 +2743,13 @@ impl driver::Policy for TurnPolicy {
     }
 
     fn project(&self, request: &mut driver::CallRequest) {
-        let folds = self.folds.as_ref().map(|folds| folds.snapshot());
-        if let (Some(prior), Some(ledger)) = (&self.prior, &folds)
-            && !ledger.is_empty()
-        {
-            prior.project(&mut request.request_mut().messages, &ledger.visibility());
-        }
+        let folds = self
+            .folds
+            .as_ref()
+            .map(|folds| folds.snapshot())
+            .unwrap_or_default();
+        let pending =
+            project_fold_history(request, self.prior.as_ref(), self.cache.as_ref(), &folds);
         goals::project(self, request);
         let notice = self
             .budget
@@ -2730,12 +2758,6 @@ impl driver::Policy for TurnPolicy {
         if let Some(notice) = &notice {
             budget_notice(&mut request.request_mut().messages, notice);
         }
-        // Provider checkpoints record no fold summaries. A later turn could
-        // otherwise resume a gist after its fold was removed.
-        let pending = self
-            .cache
-            .as_ref()
-            .filter(|_| folds.as_ref().is_none_or(|ledger| ledger.is_empty()));
         project_cache(request, self.prior.as_ref(), pending);
     }
 

@@ -140,6 +140,7 @@ pub struct Pending {
     pub turn_position: u64,
     pub stable_count: usize,
     pub history_end: usize,
+    pub summaries: Vec<Intent>,
     pub base: Arc<CanonicalRequest>,
     pub standing: Standing,
 }
@@ -193,7 +194,7 @@ impl Verified<'_> {
                 now_ms,
                 ttl_ms,
                 turn_position: self.pending.turn_position,
-                summaries: &[],
+                summaries: &self.pending.summaries,
                 stable,
                 turn_input: self.input,
             })

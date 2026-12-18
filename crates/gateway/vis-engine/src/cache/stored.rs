@@ -227,6 +227,85 @@ mod tests {
     use vis_llm_providers::canonical::CanonicalRequest;
 
     #[test]
+    fn resumes_only_an_equal_nonempty_fold_ledger() {
+        let summaries = vec![crate::fold::Intent {
+            issued_turn: 2,
+            issued_iteration: Some(1),
+            gist: Some("old work".into()),
+            scopes: Default::default(),
+            turns: [1].into(),
+        }];
+        let stable = text_message(Role::System, "rules");
+        let gist = text_message(Role::User, "folded old work");
+        let tail = text_message(Role::Assistant, "accepted");
+        let next = text_message(Role::User, "next");
+        let route = Route {
+            provider: "anthropic".into(),
+            model: "model".into(),
+        };
+        let namespace = Namespace::from_material("routing", "tools");
+        let standing = Standing {
+            block: "context".into(),
+            baseline: Default::default(),
+        };
+        let old = Checkpoint {
+            route: route.clone(),
+            prompt_cache_context: namespace.clone(),
+            messages: vec![stable.clone(), gist.clone()],
+            weights: vec![1, 1],
+            input_tokens: 2,
+            at_ms: 1000,
+            completed_turn: Completion {
+                turn_position: 2,
+                stable_message_count: 1,
+                summaries: summaries.clone(),
+                canonical_tail: vec![tail.clone()],
+            },
+            standing_ctx: standing.clone(),
+        };
+        let old = Rc::new(Checkpoint::from_stored(&old.to_stored().unwrap()).unwrap());
+        let canonical = vec![stable, gist, tail, next.clone()];
+        let mut pending = Pending {
+            prior: Some(old.clone()),
+            turn_position: 3,
+            stable_count: 1,
+            history_end: 3,
+            base: CanonicalRequest {
+                messages: canonical[..3].to_vec(),
+                ..Default::default()
+            }
+            .into(),
+            standing,
+            summaries,
+        };
+        let carry = |pending: &Pending| {
+            pending
+                .verify(&canonical)
+                .unwrap()
+                .carry(&route, &namespace, 1001, 200)
+        };
+        let mut carried = old.messages.clone();
+        carried.extend(old.completed_turn.canonical_tail.clone());
+        carried.push(next);
+        assert_eq!(carry(&pending), Some(carried));
+        let fallback = Route {
+            model: "other".into(),
+            ..route.clone()
+        };
+        assert!(
+            pending
+                .verify(&canonical)
+                .unwrap()
+                .carry(&fallback, &namespace, 1001, 200)
+                .is_none()
+        );
+        pending.summaries[0].gist = Some("different gist".into());
+        assert!(carry(&pending).is_none());
+        pending.summaries.clear();
+        assert!(carry(&pending).is_none());
+    }
+
+    #[test]
     fn resumes_a_source_shaped_row_only_after_namespace_and_stable_checks() {
         let row = json!({
             "route":["anthropic", "claude-opus-4-7"],
@@ -251,6 +330,7 @@ mod tests {
             turn_position: 2,
             stable_count: 1,
             history_end: 2,
+            summaries: Vec::new(),
             base: CanonicalRequest {
                 messages: canonical[..2].to_vec(),
                 ..Default::default()
