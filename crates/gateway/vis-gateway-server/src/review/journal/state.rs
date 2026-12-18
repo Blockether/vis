@@ -101,7 +101,19 @@ pub(super) struct Store {
     journals: File,
 }
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A fork can keep the descriptor open past the end of this step.
+        let _ = self.objects.unlock();
+    }
+}
+
 impl Store {
+    #[cfg(test)]
+    pub(super) fn clone_objects(&self) -> io::Result<File> {
+        self.objects.try_clone()
+    }
+
     pub(super) fn open(home: &Path, root: &Path) -> Result<Self, String> {
         let open = || {
             let root = root.canonicalize()?;

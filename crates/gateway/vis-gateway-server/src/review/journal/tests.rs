@@ -55,6 +55,8 @@ fn collection_protects_active_steps_history_and_unreadable_journals() {
     step.finish().unwrap();
     let step = ws.step("s", None, "");
     ws.write("a", "latest");
+    // A concurrent fork can retain this descriptor until exec.
+    let _inherited = step.store.clone_objects().unwrap();
     step.finish().unwrap();
     let invalid = ws.home.join("review/journals").join("b".repeat(64));
     fs::write(&invalid, "bad").unwrap();
