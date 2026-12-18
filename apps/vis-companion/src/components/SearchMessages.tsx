@@ -72,7 +72,7 @@ export function SearchMessages({
         <h2 className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <Text variant="label"><Highlighted text={title} terms={terms} /></Text>
         </h2>
-        <Button variant="meta-picker" onClick={() => onOpen()}>
+        <Button variant="meta" onClick={() => onOpen()}>
           Open
         </Button>
       </div>

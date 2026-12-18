@@ -93,7 +93,7 @@ import { CommandSurface } from './components/CommandSurface';
 import { CommandProvider, CommandRegistry, CommandScope, useCommands, type CommandHandlers } from './lib/commands';
 import { SessionActive } from './lib/session-active';
 import { UsageBar } from './components/UsageBar';
-import { AppIcon, KeyArrowIcon, SearchIcon, SettingsIcon, SidebarIcon } from './components/icons';
+import { AppIcon, KeyArrowIcon, SettingsIcon, SidebarIcon } from './components/icons';
 import { GlobalApps } from './components/GlobalApps';
 import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
@@ -1469,8 +1469,8 @@ export function App({ launch = null }: AppProps = {}) {
   });
 
   const machineActions = useMemo(() => (
-    <SessionActions onSearch={openSearch} onAppSettings={openSettings} />
-  ), [openSearch, openSettings]);
+    <SessionActions onAppSettings={openSettings} />
+  ), [openSettings]);
   // Cmd/Ctrl+F opens the one search; the open session's hits stand first in it.
   useFindKey(ready && routeApplied && conns.length > 0 && !!active ? openSearch : null);
   if (!ready) return <Splash />;
@@ -1728,20 +1728,9 @@ interface HeaderProps {
   globalApps?: { apps: readonly LiveView[]; openId: string | null; onOpen: (view: LiveView) => void };
 }
 
-function SessionActions({ onSearch, onAppSettings }: { onSearch: () => void; onAppSettings: () => void }) {
+function SessionActions({ onAppSettings }: { onAppSettings: () => void }) {
   return (
     <>
-      <Button
-        size="icon"
-        variant="ghost"
-        type="button"
-        aria-label="Search sessions"
-        title="Search sessions (/ or C-x s s)"
-        aria-keyshortcuts="/"
-        onClick={onSearch}
-      >
-        <SearchIcon className="size-4" />
-      </Button>
       <Button
         size="icon"
         variant="ghost"

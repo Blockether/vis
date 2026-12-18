@@ -86,7 +86,7 @@ export function OpenSessionHits({
       )}
       {hits.length > shown.length && (
         <div className="px-4 pb-2">
-          <Button variant="meta-picker" onClick={() => setAll(key)}>
+          <Button variant="meta" onClick={() => setAll(key)}>
             Show {hits.length - shown.length} more
           </Button>
         </div>

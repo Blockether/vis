@@ -17,6 +17,7 @@ import {
   MachineSwitcher,
   MachineTab,
   NewSessionRow,
+  SearchRow,
   ProjectsHeader,
   PullToSearchHint,
 } from '../components/SessionNavigator';
@@ -2348,7 +2349,7 @@ export function SessionsScreen({
           and before the first one there is nothing filtered to count. While the gateway
           holds more pages, it says how many of the scope's total those rows are. */}
       {searched && (
-        <span className="whitespace-nowrap font-mono text-chip font-bold text-accent-ink">
+        <span className="whitespace-nowrap font-mono text-chip text-dialog-hint">
           {searchHasMore && searchTotal > searchCounts.matches
             ? `${searchCounts.matches} of ${searchTotal} matches`
             : `${searchCounts.matches} ${searchCounts.matches === 1 ? 'match' : 'matches'}`}
@@ -2516,6 +2517,7 @@ export function SessionsScreen({
           {/* The caption over every project, with the plus that adds one. Above it, the
               one verb a person opens this list for: start a session, no menu in the way. */}
           {newSessionAtTop && newSessionRow}
+          <SearchRow onPress={onSearch} />
           {/* Starred sessions stand over every project, under the verb that starts one. */}
           {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
           <div className="sticky top-0 z-20">

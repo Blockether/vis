@@ -926,6 +926,31 @@ export function NewSessionRow({
 }
 
 /**
+ * THE ONE SEARCH, at the top of the list beside New session. It opens the search
+ * dialog, which lists the open session's hits first.
+ */
+export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
+  return (
+    <Button
+      variant="plain"
+      nativeClick
+      type="button"
+      disabled={!onPress}
+      aria-label="Search sessions"
+      aria-keyshortcuts="/"
+      title="Search sessions (/ or Cmd+F)"
+      onClick={() => onPress?.()}
+      className="flex min-h-11 w-full items-center gap-2.5 bg-panel pl-4 pr-4 text-left text-body font-medium text-white active:bg-hover mouse:min-h-8 mouse:hover:bg-hover"
+    >
+      <span className={LIST_MARK}>
+        <SearchIcon className="size-4" />
+      </span>
+      Search
+    </Button>
+  );
+}
+
+/**
  * The caption over every project, with the list's own verbs beside it: its view options
  * and the plus that adds a project. The plus lives here, over the list it adds to.
  */

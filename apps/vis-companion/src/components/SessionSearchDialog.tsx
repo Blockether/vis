@@ -93,11 +93,18 @@ export function SessionSearchDialog({
   };
   return (
     <Dialog onOpenChange={onClose} variant="split">
-      <DialogContent title="Search sessions" onClose={onClose} closeLabel="Close search">
-        <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
-          <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
-          {scope && <div className="mt-3">{scope}</div>}
-        </div>
+      {/* The field is the dialog's top bar: no dark title band above it. */}
+      <DialogContent
+        title="Search sessions"
+        onClose={onClose}
+        closeLabel="Close search"
+        band={<SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />}
+      >
+        {scope && (
+          <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
+            {scope}
+          </div>
+        )}
         <div className="@container/search flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col @min-[40rem]/search:flex-row">
             {/* Rows answer their width to the pane they stand in (`@container`), exactly as
