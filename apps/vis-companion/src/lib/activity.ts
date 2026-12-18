@@ -58,7 +58,34 @@ export type OperationGroup = {
   id: string;
   label: string;
   rows: ActivityRow[];
+  /** Test runs of every language share one group. */
+  tests?: boolean;
 };
+
+/** The language word of a test operation: rs.run_tests -> RUST. */
+const TEST_LANGUAGES: Readonly<Record<string, string>> = {
+  rs: 'RUST',
+  py: 'PYTHON',
+  js: 'JS',
+  clj: 'CLOJURE',
+};
+
+/** A language test tool run, such as js.run_tests. Its rows join one Tests group. */
+export function isTestRun(row: ActivityRow): boolean {
+  return row.presenter === 'tests' && /^[a-z0-9]+\.run_tests$/.test(row.operation);
+}
+
+function testsLabel(rows: readonly ActivityRow[]): string {
+  const languages = [
+    ...new Set(
+      rows.map((row) => {
+        const prefix = row.operation.split('.')[0];
+        return TEST_LANGUAGES[prefix] ?? prefix.toUpperCase();
+      }),
+    ),
+  ];
+  return `Tests (${languages.join(', ')})`;
+}
 
 export type ArgumentGroup = Pick<OperationGroup, 'id' | 'rows'>;
 
@@ -98,12 +125,18 @@ export function operationGroups(rows: readonly ActivityRow[]): OperationGroup[] 
     activitySchema.$defs.row.properties.operation['x-vis-group-labels'];
   const byOperation = new Map<string, ActivityRow[]>();
   for (const row of [...rows].sort((a, b) => a.sequence - b.sequence)) {
-    const operation = row.presenter === 'shell' ? 'shell' : row.operation;
+    const operation =
+      row.presenter === 'shell' ? 'shell' : isTestRun(row) ? 'tests' : row.operation;
     const members = byOperation.get(operation);
     if (members) members.push(row);
     else byOperation.set(operation, [row]);
   }
-  return [...byOperation].map(([operation, members]) => ({
+  return [...byOperation].map(([operation, members]) => operation === 'tests' ? {
+    id: firstInvocationId(members[0]),
+    label: testsLabel(members),
+    rows: members,
+    tests: true,
+  } : ({
     id: firstInvocationId(members[0]),
     label: Object.hasOwn(labels, operation)
       ? labels[operation]

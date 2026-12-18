@@ -23,6 +23,7 @@ import {
   activityHistoryCopyText,
   argumentGroups,
   failedVerdicts,
+  isTestRun,
   operationGroups,
   mergeActivity,
   type OperationGroup,
@@ -902,6 +903,34 @@ function CommandError({ reason }: { reason: string }) {
   );
 }
 
+/** The first tally block of a row's own content. */
+function rowTally(row: ActivityRow): Extract<ActivityContent, { type: 'tally' }> | undefined {
+  return row.presentation?.content.find(
+    (block): block is Extract<ActivityContent, { type: 'tally' }> => block.type === 'tally',
+  );
+}
+
+/** A test run's counts as words, failures first: `31 failed · 23 passed`. */
+function TestCounts({ row }: { row: ActivityRow }) {
+  const tally = rowTally(row);
+  if (!tally) return null;
+  const segments = [...tally.segments]
+    .filter((segment) => segment.count > 0)
+    .sort((a, b) => Number(b.tone === 'error') - Number(a.tone === 'error'));
+  return (
+    <span data-activity-tally className="ml-auto shrink-0 font-normal text-dialog-hint tabular-nums">
+      {segments.map((segment, index) => (
+        <Fragment key={segment.label}>
+          {index ? ' · ' : null}
+          <span className={segment.tone === 'error' ? 'text-err-ink' : undefined}>
+            {segment.count} {segment.label}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 function ActivityStep({
   row,
   depth = 0,
@@ -928,7 +957,9 @@ function ActivityStep({
   // The team rows of the turn show what its subagents did. Their answers stay in their own
   // sessions, so a team call does not open into them here.
   const sections = TEAM_CALLS.has(row.operation) ? [] : (presentation?.sections ?? []);
-  const rich = Boolean(firstTally || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
+  // A test run is a plain row: its counts stand in the head, its bar opens with the row.
+  const testRun = isTestRun(row) && Boolean(firstTally);
+  const rich = Boolean((firstTally && !testRun) || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
   const tone = stepTone(row);
   const summary = presentation ? '' : activityStepObject(row);
   // The head says WHAT the step was about — the authored summary, failed or not. WHY it
@@ -977,6 +1008,7 @@ function ActivityStep({
   // with no content, no outcome, no paths, no patch, no error and no grouped
   // changes wears none and answers no press.
   const openable =
+    testRun ||
     Boolean(content?.length) ||
     sections.length > 0 ||
     showsOutcome ||
@@ -1060,7 +1092,7 @@ function ActivityStep({
     </span>
   );
   // A command row draws no mark in any state: the terminal box shows how it ended.
-  const marked = row.presenter !== 'shell' && (rich || cancelled);
+  const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   const label = marked ? (
     <span className="flex min-w-0 max-w-full items-center gap-2">
       <StepMark tone={tone} />
@@ -1090,6 +1122,7 @@ function ActivityStep({
         </>
       )}
       {!rich && !linkedSummary && !commandError && captionLabel}
+      {testRun && <TestCounts row={row} />}
       {(rich || !linkedSummary) && metadata}
     </span>
   );
@@ -1142,7 +1175,7 @@ function ActivityStep({
             )}
           </div>
         )}
-        {firstTally && (
+        {firstTally && !testRun && (
           <div className="pb-2">
             <TallyBar {...firstTally} />
           </div>
@@ -1162,6 +1195,12 @@ function ActivityStep({
               >
                 {aside}
               </p>
+            )}
+            {testRun && firstTally && (
+              <div className={`py-1 ${ACTIVITY_TEXT_INSET}`}>
+                {/* A finished run has no remainder, so its sum / total says nothing. */}
+                <TallyBar {...firstTally} total={running ? firstTally.total : undefined} />
+              </div>
             )}
             {content && content.length > 0 && (
               <ActivityBody content={content} running={running} isRich={rich} />
@@ -1221,7 +1260,11 @@ function groupFacts(rows: readonly ActivityRow[]): string {
       : '',
     additions + deletions ? `+${additions} −${deletions}` : '',
     ...(['running', 'failed', 'cancelled'] as const).flatMap((state) => {
-      const count = rows.filter((row) => row.state === state).length;
+      const count = rows.filter(
+        (row) =>
+          row.state === state ||
+          (state === 'failed' && row.state === 'succeeded' && row.presentation?.verdict === 'failed'),
+      ).length;
       return count ? [`${count} ${state}`] : [];
     }),
   ]
@@ -1372,7 +1415,7 @@ function ActivityGroup({
   repeated?: boolean;
   onStepToggle?: (open: boolean) => void;
 }) {
-  const singleton = group.rows.length === 1;
+  const singleton = group.rows.length === 1 && !group.tests;
   // EVERY GROUP OPENS SHUT. A panel that opens half unfolded — these rows showing, their
   // neighbours counted — hands the reader a shape nobody chose; it is only the order the rows
   // happened to arrive in. A lone row has no head of its own to press, so it carries the press
@@ -1385,11 +1428,13 @@ function ActivityGroup({
       }
     : undefined;
   const expanded = singleton || open;
-  const title = `${group.label} ×${group.rows.length}`;
-  const facts = groupFacts(group.rows);
+  const title = group.tests && group.rows.length === 1 ? group.label : `${group.label} ×${group.rows.length}`;
+  const facts = group.tests && group.rows.length === 1 ? '' : groupFacts(group.rows);
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
-  const factsTally = facts && (
+  const factsTally = group.tests && group.rows.length === 1 ? (
+    <TestCounts row={group.rows[0]} />
+  ) : facts && (
     <span className="ml-auto min-w-0 break-words text-right text-meta text-dialog-hint">
       {facts}
     </span>
@@ -1418,7 +1463,7 @@ function ActivityGroup({
           className={singleton ? 'min-w-0' : 'min-w-0 pl-3'}
           aria-label={singleton ? undefined : `${title} operations`}
         >
-          {repeated
+          {repeated || group.tests
             ? group.rows.map((row) => <ActivityStep key={row.id} row={row} onToggle={remember} />)
             : argumentGroups(mergePatchRows(mergeReadRows(group.rows))).map((argumentsGroup) => (
                 <ActivityGroup
