@@ -45,6 +45,15 @@ describe('goal usage footer', () => {
     expect(dialog).toHaveTextContent('~$0.0123');
   });
 
+  // Regression: the gateway joins its summary with two spaces around the dot, and the phone
+  // line split on one, so it showed the model alone.
+  it('keeps cost and time on the phone line for a gateway summary', () => {
+    const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
+    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
+    const phone = view.getByRole('button', { name: 'Usage details' }).parentElement!;
+    expect(phone).toHaveTextContent(/^claude-opus-5-5 · ~\$0\.7816 · 3m 46s$/);
+  });
+
   // Regression: on phones the stats wrapped onto a second line.
   it('keeps the stats on one line at every width', () => {
     const view = render(<AssistantMessage turn={goalTurn} />);

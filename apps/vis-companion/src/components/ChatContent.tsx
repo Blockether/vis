@@ -1241,7 +1241,8 @@ function footerSummary(meta: string) {
 
 /** The phone line: the model without its provider, then the cost and the duration when the line has them. */
 function shortFooterSummary(meta: string): string {
-  const parts = meta.split(META_SEPARATOR);
+  // The gateway joins with two spaces around the dot, this side with one.
+  const parts = meta.split(/\s+·\s+/).map((part) => part.trim());
   const model = parts[0].replace(/^[^/\s]+\//, '');
   const rest = parts.slice(1);
   const cost = rest.find((part) => /^~?\$/.test(part));
@@ -1270,7 +1271,7 @@ function PhoneFooterStats({ meta }: { meta: string }) {
       {at && (
         <Popover open onOpenChange={(open) => !open && setAt(null)}>
           <PopoverContent size="menu" label="Usage details" at={at} className="p-3 font-mono text-meta">
-            {meta.split(META_SEPARATOR).map((part, index) => <div key={index}>{part}</div>)}
+            {meta.split(/\s+·\s+/).map((part, index) => <div key={index}>{part.trim()}</div>)}
           </PopoverContent>
         </Popover>
       )}
