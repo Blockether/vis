@@ -7234,9 +7234,10 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 pb-[calc(0.375rem+var(--safe-bottom,env(safe-area-inset-bottom)))] ${isSubagent ? '' : 'pt-1.5 sm:pt-2'} ${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 pb-[var(--safe-bottom,env(safe-area-inset-bottom))] ${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${artifactsOpen ? 'hidden' : ''}`}
           >
-            {/* The composer runs edge to edge on every screen. */}
+            {/* The composer fills the footer edge to edge and top to bottom. The footer's
+              top line is its one border; focus shows as an accent line inside it. */}
             {/* Anchored to the footer's top edge, so it always clears the queue
               tray and composer no matter how tall they grow. Hidden while a
               completion list occupies the same strip. */}
@@ -7334,7 +7335,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-none border border-field-edge bg-input transition-colors border-x-0 focus-within:border-accent ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-none border-0 bg-input transition-colors focus-within:shadow-[inset_0_2px_0_var(--color-accent)] ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}
