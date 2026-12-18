@@ -201,11 +201,17 @@ impl Worker {
         Ok(spoken)
     }
 
-    pub(crate) fn prepare_live(&self) -> Result<(), String> {
-        self.asr.prepare(&self.assets)?;
+    /// Load what a live session uses. A provider engine replaces its local model.
+    pub(crate) fn prepare_live(&self, local_asr: bool, local_tts: bool) -> Result<(), String> {
+        if local_asr {
+            self.asr.prepare(&self.assets)?;
+        }
         self.speech_detector()?;
-        // Load the model now and keep it for the first sentence.
-        self.live_tts().map(|_| ())
+        if local_tts {
+            // Load the model now and keep it for the first sentence.
+            self.live_tts()?;
+        }
+        Ok(())
     }
 
     /// Loads the detector weights on the first call.

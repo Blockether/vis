@@ -23,7 +23,8 @@ Use Companion in a desktop browser with local GigaAM streaming ASR and Supertoni
 
 The browser must report echo cancellation on. Capture stops if it reports off or unknown. The check cannot measure sound quality.
 
-Use dictation or text in the TUI or when local speech is unavailable. Hands-free voice uses local speech only.
+Use dictation or text in the TUI or when speech is unavailable. Hands-free voice uses the transcription and speech engines
+chosen in Companion. A [provider engine](speech.md#provider-engines) sends audio to that provider; the FireRedVAD detector still runs locally.
 
 ### Test voice on a phone
 

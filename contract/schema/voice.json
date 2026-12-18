@@ -66,7 +66,23 @@
           "description": "Spoken language as a lowercase BCP 47 tag, or auto. A language outside engines.asr.languages decodes with detection."
         },
         "privacy": {
-          "const": "local_speech"
+          "enum": [
+            "local_speech",
+            "provider_speech"
+          ],
+          "description": "local_speech keeps audio on the gateway. provider_speech allows a provider engine in asr_engine or tts_engine to receive it."
+        },
+        "asr_engine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "A transcription engine id from the speech catalog. A provider engine needs provider_speech. Absent or a local id uses local recognition. A failed provider utterance falls back to local recognition."
+        },
+        "tts_engine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "A speech engine id from the speech catalog. A provider engine needs provider_speech. Absent or a local id uses local speech. A failed provider segment falls back to local speech."
         },
         "muted": {
           "type": "boolean"
@@ -474,7 +490,8 @@
         "reason": {
           "enum": [
             "input_overflow",
-            "no_speech"
+            "no_speech",
+            "transcription_failed"
           ]
         }
       },

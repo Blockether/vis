@@ -2440,16 +2440,32 @@ export class GatewayClient {
   }
 
   async startLiveVoice(sid: string, clientId: string, muted: boolean): Promise<LiveVoiceStart> {
-    const { ttsEngine, gatewayVoice } = await getSpeechPrefs();
+    const { asrEngine, ttsEngine, gatewayVoice } = await getSpeechPrefs();
+    const providers = await this.liveVoiceProviders(asrEngine, ttsEngine);
     return this.request('POST', `/v1/sessions/${encodeURIComponent(sid)}/voice/live`, {
       ...(ttsEngine === 'supertonic-local' && gatewayVoice ? { voice_id: gatewayVoice } : {}),
+      ...providers,
       schema: 1,
       client_id: clientId,
       // Device locale need not match the microphone. Detect speech as for files.
       language: 'auto',
-      privacy: 'local_speech',
+      privacy: Object.keys(providers).length ? 'provider_speech' : 'local_speech',
       muted,
     });
+  }
+
+  /** The chosen provider engines that live voice offers now. A stale choice falls back to local speech. */
+  private async liveVoiceProviders(
+    asrEngine: string | null,
+    ttsEngine: string | null,
+  ): Promise<{ asr_engine?: string; tts_engine?: string }> {
+    if (!asrEngine?.includes('/') && !ttsEngine?.includes('/')) return {};
+    const engines = (await this.liveVoiceCapabilities().catch(() => null))?.engines;
+    const offered = (list: unknown, engine: string | null) =>
+      engine?.includes('/') && Array.isArray(list) && list.includes(engine) ? engine : undefined;
+    const asr = offered(engines?.asr?.providers, asrEngine);
+    const tts = offered(engines?.tts?.providers, ttsEngine);
+    return { ...(asr ? { asr_engine: asr } : {}), ...(tts ? { tts_engine: tts } : {}) };
   }
 
   liveVoiceSnapshot(sid: string, vid: string): Promise<LiveVoiceSnapshot> {

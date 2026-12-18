@@ -28,7 +28,9 @@ request, so no client sees the key.
 | `alibaba-token-plan/qwen-audio-3.0-asr-flash` | Transcription | Alibaba Token Plan |
 | `alibaba-token-plan/qwen-audio-3.0-tts-plus` | Speech | Alibaba Token Plan |
 
-Provider engines have no added voices. Live voice still uses local engines.
+Provider engines have no added voices. Hands-free voice uses the chosen provider engines too. It still finds
+speech locally and sends each finished utterance. If the provider fails, Vis uses the local engine when it is
+installed, or asks you to say it again.
 
 ## Memory use
 

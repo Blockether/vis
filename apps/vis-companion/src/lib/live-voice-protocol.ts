@@ -24,6 +24,8 @@ export type LiveVoiceCapabilities = {
     playback_precision: string;
   };
   limits?: Record<string, number>;
+  /** Provider engine ids that live voice can use, beside local speech. */
+  engines?: { asr?: { providers?: string[] }; tts?: { providers?: string[] } };
 };
 export type LiveVoiceStart = {
   voice_session_id: string;
@@ -60,7 +62,7 @@ export type LiveVoiceEvent =
       turn_id?: string;
     }
   | { type: 'utterance.started'; utterance_id: number }
-  | { type: 'utterance.rejected'; utterance_id: number; reason: 'input_overflow' | 'no_speech' }
+  | { type: 'utterance.rejected'; utterance_id: number; reason: 'input_overflow' | 'no_speech' | 'transcription_failed' }
   | { type: 'transcript'; utterance_id: number; revision: number; text: string; final: boolean }
   | {
       type: 'utterance.admitted';

@@ -41,6 +41,14 @@ fn asr_language(tag: &str) -> Option<String> {
     ASR_LANGUAGES.contains(&primary).then(|| primary.to_owned())
 }
 
+/// A provider engine named in the start body; local engine ids stay `None`.
+fn provider_engine(body: &Value, key: &str) -> Option<String> {
+    body[key]
+        .as_str()
+        .filter(|id| vis_gateway_core::ports::remote_engine(id))
+        .map(str::to_owned)
+}
+
 struct Lease {
     sid: String,
     id: String,
@@ -59,6 +67,9 @@ struct Lease {
     voice: Option<String>,
     /// Recognizer language; `None` detects it.
     language: Option<String>,
+    /// Provider engines the client chose; `None` uses the local one.
+    asr_engine: Option<String>,
+    tts_engine: Option<String>,
 }
 
 impl Lease {
@@ -231,6 +242,8 @@ impl VoiceMedia for Registry {
                 capabilities: request.readiness.capabilities(),
                 limits: LiveReadiness::limits(),
                 voice: request.body["voice_id"].as_str().map(str::to_owned),
+                asr_engine: provider_engine(&request.body, "asr_engine"),
+                tts_engine: provider_engine(&request.body, "tts_engine"),
                 language: asr_language(
                     request
                         .body
@@ -378,6 +391,8 @@ mod tests {
             readiness: LiveReadiness {
                 asr: true,
                 tts: Some("supertonic-local"),
+                detector: true,
+                ..LiveReadiness::default()
             },
         };
         let row = registry.start(start()).await.unwrap();

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient } from './gateway';
-import { setSpeechGatewayVoice, setSpeechTtsEngine } from './storage';
+import { setSpeechAsrEngine, setSpeechGatewayVoice, setSpeechTtsEngine } from './storage';
 import type { LiveVoiceCapabilities } from './live-voice-protocol';
 
 afterEach(() => {
@@ -70,6 +70,31 @@ it.each([
     expect(fetcher).toHaveBeenCalledOnce();
   } finally {
     await setSpeechGatewayVoice(null);
+    await setSpeechTtsEngine(null);
+  }
+});
+
+it('uses offered provider engines and falls back to local speech for stale ones', async () => {
+  await setSpeechAsrEngine('openai-codex/transcribe');
+  await setSpeechTtsEngine('openai/gpt-4o-mini-tts');
+  const bodies: Record<string, unknown>[] = [];
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/v1/voice/live/capabilities'))
+      return new Response(
+        JSON.stringify({ enabled: true, available: true,
+          engines: { asr: { providers: ['openai-codex/transcribe'] }, tts: { providers: [] } } }),
+        { headers: { 'Content-Type': 'application/json' } },
+      );
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await new GatewayClient({ url: 'https://gateway.example.com' }).startLiveVoice('s', 'c', false);
+    expect(bodies).toEqual([{ schema: 1, client_id: 'c', language: 'auto',
+      privacy: 'provider_speech', muted: false, asr_engine: 'openai-codex/transcribe' }]);
+  } finally {
+    await setSpeechAsrEngine(null);
     await setSpeechTtsEngine(null);
   }
 });

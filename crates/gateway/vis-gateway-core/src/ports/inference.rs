@@ -210,8 +210,14 @@ pub type DecisionFuture<'a, T> = super::LocalBoxFuture<'a, Result<T, DecisionRef
 
 #[derive(Clone, Debug, Default)]
 pub struct LiveReadiness {
+    /// Local recognition: GigaAM with FireRedVAD.
     pub asr: bool,
     pub tts: Option<&'static str>,
+    /// FireRedVAD alone. A provider recognizer still needs it to cut utterances.
+    pub detector: bool,
+    /// Provider engine ids a session can name.
+    pub asr_providers: Vec<String>,
+    pub tts_providers: Vec<String>,
 }
 
 impl LiveReadiness {
@@ -227,24 +233,27 @@ impl LiveReadiness {
 
     /// Use the same capabilities in the capability reply, admission and media stream.
     pub fn capabilities(&self) -> Value {
-        let Self { asr, tts } = *self;
+        let tts = self.tts;
         let limits: Value = Self::limits();
         let rate = limits["sample_rate"].as_u64().unwrap_or_default();
         let max_samples = rate * limits["max_utterance_ms"].as_u64().unwrap_or_default() / 1000;
-        let available = asr && tts.is_some();
-        let reason = match (asr, tts) {
-            (true, Some(_)) => None,
-            (false, Some(_)) => Some("Install GigaAM with FireRedVAD for live speech recognition."),
-            (true, None) => Some("Install Supertonic or ZONOS3-Mini for live speech output."),
-            (false, None) => {
+        let asr = self.asr || (self.detector && !self.asr_providers.is_empty());
+        let speaks = tts.is_some() || !self.tts_providers.is_empty();
+        let available = asr && speaks;
+        let reason = match (asr, speaks) {
+            (true, true) => None,
+            (false, true) => Some("Install GigaAM with FireRedVAD for live speech recognition."),
+            (true, false) => Some("Install Supertonic or ZONOS3-Mini for live speech output."),
+            (false, false) => {
                 Some("Install GigaAM with FireRedVAD and either Supertonic or ZONOS3-Mini.")
             }
         };
         let mut engines = json!({"available": available,
             "asr": {"available": asr, "engine": "gigaam-local", "sample_rate": rate,
-                "max_samples": max_samples, "concurrency": 1,
+                "max_samples": max_samples, "concurrency": 1, "providers": self.asr_providers,
                 "languages": ASR_LANGUAGES, "abort_bound_ms": null},
-            "tts": {"available": tts.is_some(), "engine": tts.unwrap_or("supertonic-local"), "sample_rate": rate,
+            "tts": {"available": speaks, "engine": tts.unwrap_or("supertonic-local"), "sample_rate": rate,
+                "providers": self.tts_providers,
                 "max_characters": 600, "concurrency": 1, "abort_bound_ms": null}});
         if let Some(reason) = reason {
             engines["reason"] = json!(reason);
@@ -257,6 +266,22 @@ impl LiveReadiness {
     }
 }
 
+impl LiveReadiness {
+    /// Whether a session with these engines can run. A local or absent engine
+    /// needs the local model; a provider engine must be one this gateway offers.
+    pub fn admits(&self, asr_engine: Option<&str>, tts_engine: Option<&str>) -> bool {
+        let asr = match asr_engine.filter(|e| remote_engine(e)) {
+            Some(engine) => self.detector && self.asr_providers.iter().any(|e| e == engine),
+            None => self.asr,
+        };
+        let tts = match tts_engine.filter(|e| remote_engine(e)) {
+            Some(engine) => self.tts_providers.iter().any(|e| e == engine),
+            None => self.tts.is_some(),
+        };
+        asr && tts
+    }
+}
+
 /// Languages the live recognizer can be told to expect. Any other start language decodes with detection.
 pub const ASR_LANGUAGES: [&str; 21] = [
     "az", "ba", "be", "de", "en", "es", "fr", "hy", "it", "ka", "kk", "ky", "nl", "pl", "pt", "ro",
@@ -266,9 +291,11 @@ pub const ASR_LANGUAGES: [&str; 21] = [
 /// These facts cross the port when the live coordinator sends audio to a worker.
 #[derive(Clone, Debug)]
 pub enum LiveWork {
-    /// `language` is one of `ASR_LANGUAGES`; `None` detects it.
+    /// `language` is one of `ASR_LANGUAGES`; `None` detects it. `engine` names
+    /// a provider recognizer; the utterance then goes to it whole at `FinishAsr`.
     OpenAsr {
         language: Option<String>,
+        engine: Option<String>,
     },
     FeedAsr {
         offset: u32,
@@ -285,11 +312,20 @@ pub enum LiveWork {
 #[derive(Clone, Debug)]
 pub enum LiveUpdate {
     Opened,
-    Partial { text: String, revision: u32 },
-    Final { text: String },
-    Pcm { pcm: Vec<i16> },
+    Partial {
+        text: String,
+        revision: u32,
+    },
+    Final {
+        text: String,
+    },
+    Pcm {
+        pcm: Vec<i16>,
+    },
     Done,
     Aborted,
+    /// The utterance could not be transcribed. The session goes on.
+    Unheard,
 }
 
 pub type LiveUpdates = Pin<Box<dyn Stream<Item = Result<LiveUpdate, ApiError>>>>;

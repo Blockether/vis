@@ -389,6 +389,24 @@ fn live_missing_assets_preserve_protocol_auth_lease_and_readiness_order() {
         400,
         "invalid_request",
     );
+    // A provider engine needs the provider privacy, and the gateway must offer it.
+    let mut provider = live_start();
+    provider["asr_engine"] = json!("openai-codex/transcribe");
+    refusal(
+        &g,
+        auth(body(request("POST", &start), &provider)),
+        400,
+        "invalid_request",
+    );
+    provider["privacy"] = json!("provider_speech");
+    assert_schema("voice", "start", &provider);
+    provider["tts_engine"] = json!("openai/unknown");
+    refusal(
+        &g,
+        auth(body(request("POST", &start), &provider)),
+        425,
+        "engines_not_ready",
+    );
     for language in ["EN", "pl_PL", "english", "pl-pl-x"] {
         let mut wrong = live_start();
         wrong["language"] = json!(language);
@@ -904,6 +922,9 @@ impl Inference for Models {
             Ok(LiveReadiness {
                 asr: true,
                 tts: Some("supertonic-local"),
+                detector: true,
+                asr_providers: vec!["openai-codex/transcribe".into()],
+                ..LiveReadiness::default()
             })
         })
     }

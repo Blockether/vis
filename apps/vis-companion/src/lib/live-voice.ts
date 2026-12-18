@@ -330,6 +330,8 @@ export class LiveVoiceSession {
           this.update({
             message: 'Speech was not admitted while earlier speech is still being processed.',
           });
+        else if (event.reason === 'transcription_failed')
+          this.update({ message: 'The speech provider did not answer. Say that again.' });
         break;
       case 'utterance.admitted':
         this.uncertainAdmissions.delete(event.utterance_id);

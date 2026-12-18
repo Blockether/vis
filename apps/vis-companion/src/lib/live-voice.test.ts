@@ -417,6 +417,15 @@ describe('hands-free live session', () => {
     await h.session.stop();
     expect(h.views.at(-1)).toMatchObject({ phase: 'closed', reconciled: true, message: null });
   });
+  it('asks again when the speech provider fails, and keeps the session', async () => {
+    const h = harness();
+    await h.session.start();
+    h.ready();
+    h.heard(1);
+    h.emit({ type: 'utterance.rejected', utterance_id: 1, reason: 'transcription_failed' });
+    expect(h.views.at(-1)?.message).toBe('The speech provider did not answer. Say that again.');
+    expect(h.views.at(-1)?.phase).not.toBe('closed');
+  });
   it('keeps a missing ended utterance uncertain when only an older receipt survives', async () => {
     const h = harness();
     await h.session.start();

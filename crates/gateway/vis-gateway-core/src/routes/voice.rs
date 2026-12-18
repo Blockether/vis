@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ApiError, Gateway, Method, Params, Request, Response,
-    ports::LiveReadiness,
+    ports::{LiveReadiness, remote_engine},
     services::{ApiFuture, LiveStart, VoiceTicket},
 };
 use serde_json::{Value, json};
@@ -128,20 +128,39 @@ pub(crate) fn speech_tag(tag: &str) -> bool {
 
 fn valid_start(body: &Value) -> bool {
     body.as_object().is_some_and(|obj| {
-        obj.keys().all(|k| {
+        let known = obj.keys().all(|k| {
             matches!(
                 k.as_str(),
-                "schema" | "client_id" | "language" | "privacy" | "muted" | "voice_id"
+                "schema"
+                    | "client_id"
+                    | "language"
+                    | "privacy"
+                    | "muted"
+                    | "voice_id"
+                    | "asr_engine"
+                    | "tts_engine"
             )
-        }) && body["schema"].as_f64() == Some(1.0)
-            && body["client_id"].as_str().is_some_and(valid_uuid)
-            && body["language"].as_str().is_some_and(speech_tag)
-            && body["privacy"] == "local_speech"
-            && body["muted"].is_boolean()
-            && obj.get("voice_id").is_none_or(|v| {
+        });
+        let short = |key: &str| {
+            obj.get(key).is_none_or(|v| {
                 v.as_str()
                     .is_some_and(|s| (1..=128).contains(&s.chars().count()))
             })
+        };
+        let provider = [body["asr_engine"].as_str(), body["tts_engine"].as_str()]
+            .into_iter()
+            .flatten()
+            .any(remote_engine);
+        known
+            && body["schema"].as_f64() == Some(1.0)
+            && body["client_id"].as_str().is_some_and(valid_uuid)
+            && body["language"].as_str().is_some_and(speech_tag)
+            && (body["privacy"] == "provider_speech"
+                || (body["privacy"] == "local_speech" && !provider))
+            && body["muted"].is_boolean()
+            && short("voice_id")
+            && short("asr_engine")
+            && short("tts_engine")
     })
 }
 
@@ -156,11 +175,10 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         if !valid_start(&body) {
             return Err(refusal(400, "invalid_request"));
         }
-        let Some(host) = g
-            .services()
-            .voice_media
-            .as_deref()
-            .filter(|_| readiness.asr && readiness.tts.is_some())
+        let Some(host) =
+            g.services().voice_media.as_deref().filter(|_| {
+                readiness.admits(body["asr_engine"].as_str(), body["tts_engine"].as_str())
+            })
         else {
             return Err(refusal(425, "engines_not_ready"));
         };

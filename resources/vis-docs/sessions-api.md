@@ -42,6 +42,8 @@ if capabilities["available"]:
     voice_id = voice["voice_session_id"]
 ```
 
+To use provider engines, pick ids from `capabilities["engines"]["asr"]["providers"]` and `["tts"]["providers"]`, send them as `asr_engine` and `tts_engine`, and set `privacy` to `provider_speech`. A failed provider transcription falls back to local recognition, or ends the utterance with `utterance.rejected` and reason `transcription_failed`; the session stays open.
+
 Readiness checks gateway engines only. Test the microphone and echo cancellation on device. The profile lists `companion_ios_test` and `companion_android_test` with `mobile_qualified` false. [Native test requirements](sessions.md#test-voice-on-a-phone).
 
 ### Read receipts and end the lease

@@ -120,7 +120,7 @@ impl Decoder {
 
     fn run(&self, worker: &Worker, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
-        if let LiveWork::OpenAsr { language } = &work {
+        if let LiveWork::OpenAsr { language, .. } = &work {
             if state.active.is_some() {
                 return Err("Local ASR stream is busy".into());
             }
@@ -183,6 +183,8 @@ fn readiness(ready: impl Fn(&str) -> bool) -> LiveReadiness {
         } else {
             None
         },
+        detector: ready(crate::vad::ASSET),
+        ..LiveReadiness::default()
     }
 }
 
@@ -194,7 +196,7 @@ fn offline_zonos_learns_a_new_name_only_while_idle() {
     let home = crate::env_path("VIS_INFERENCE_TEST_HOME").unwrap();
     let port = crate::NativeInference::open(&home);
     let worker = &port.work;
-    worker.prepare_live().unwrap();
+    worker.prepare_live(true, true).unwrap();
     let speak = |text: &str| {
         worker
             .zonos_synthesize(&vis_gateway_core::ports::SpeechWork {

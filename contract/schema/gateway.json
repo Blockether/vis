@@ -23014,6 +23014,14 @@
                   "type": "integer",
                   "minimum": 1
                 },
+                "providers": {
+                  "type": "array",
+                  "description": "Provider engine ids that a session can name in the start body.",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
                 "languages": {
                   "type": "array",
                   "items": {
@@ -23049,6 +23057,14 @@
                 "sample_rate": {
                   "type": "integer",
                   "minimum": 1
+                },
+                "providers": {
+                  "type": "array",
+                  "description": "Provider engine ids that a session can name in the start body.",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 },
                 "max_characters": {
                   "type": "integer",

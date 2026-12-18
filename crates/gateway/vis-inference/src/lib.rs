@@ -51,7 +51,7 @@ use std::{
 use vis_gateway_core::{
     ApiError,
     ports::{
-        Audio, Direction, Inference, JobUpdates, LiveReadiness, LiveUpdates, LiveWork,
+        Audio, Direction, Inference, JobUpdates, LiveReadiness, LiveUpdate, LiveUpdates, LiveWork,
         RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
         remote_engine,
     },
@@ -70,7 +70,57 @@ pub struct NativeInference {
 
 /// Speech engines of the configured providers, bound once by the host.
 #[derive(Default)]
-struct Remote(OnceCell<Rc<dyn RemoteSpeech>>);
+struct Remote(
+    OnceCell<Rc<dyn RemoteSpeech>>,
+    std::cell::RefCell<std::collections::BTreeMap<String, Utterance>>,
+);
+
+/// Live audio of one utterance for a provider recognizer, which takes whole recordings.
+struct Utterance {
+    engine: String,
+    language: Option<String>,
+    pcm: Vec<i16>,
+}
+
+type Sender = tokio::sync::mpsc::Sender<Result<LiveUpdate, ApiError>>;
+type Complete = tokio::sync::oneshot::Sender<()>;
+
+/// Stream local speech in live frames. Runs on a blocking thread.
+fn speak_local(
+    worker: &speech::Worker,
+    voice: Option<String>,
+    language: &LiveLanguage,
+    text: &str,
+    tx: Sender,
+    complete: Complete,
+) {
+    let done = worker.tts_stream(
+        voice.as_deref(),
+        language,
+        text,
+        LIVE_RATE,
+        &|| tx.is_closed(),
+        &mut |samples| {
+            live_frames(samples).all(|pcm| tx.blocking_send(Ok(LiveUpdate::Pcm { pcm })).is_ok())
+        },
+    );
+    let _ = complete.send(());
+    let _ = tx.blocking_send(done.map(|()| LiveUpdate::Done).map_err(failure));
+}
+
+/// Live input is mono 24 kHz PCM16.
+const LIVE_RATE: u32 = 24_000;
+const LIVE_FRAME: usize = 480;
+const MAX_LIVE_SAMPLES: usize = 720_000;
+
+fn live_frames(samples: &[f32]) -> impl Iterator<Item = Vec<i16>> + '_ {
+    samples.chunks(LIVE_FRAME).map(|frame| {
+        frame
+            .iter()
+            .map(|n| (n.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .collect()
+    })
+}
 
 impl std::fmt::Debug for Remote {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -94,10 +144,38 @@ impl NativeInference {
         })
     }
 
+    /// The provider's transcript of one live utterance, or the local one when the provider fails.
+    async fn transcribe_utterance(&self, utterance: Utterance) -> Result<String, ApiError> {
+        let samples: Vec<f32> = utterance
+            .pcm
+            .iter()
+            .map(|n| f32::from(*n) / 32768.0)
+            .collect();
+        let wav = speech::wav(LIVE_RATE, &samples).map_err(failure)?.bytes;
+        let remote = match self.remote_for(&utterance.engine) {
+            Some(remote) => remote?.clone(),
+            None => return Err(failure("Select a provider speech engine")),
+        };
+        match remote
+            .transcribe(utterance.engine, wav.clone(), utterance.language)
+            .await
+        {
+            Ok(text) => Ok(text),
+            Err(_) if self.work.live_readiness().asr => {
+                let worker = self.work.clone();
+                let row =
+                    blocking(move || worker.transcribe(asr::ENGINE, &wav, false, |_| {})).await?;
+                Ok(row["text"].as_str().unwrap_or_default().to_owned())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Check the installed graphs before the host announces media readiness.
-    pub async fn prepare_live(&self) -> Result<(), ApiError> {
+    /// Provider engines skip loading their local counterpart. The detector always loads.
+    pub async fn prepare_live(&self, local_asr: bool, local_tts: bool) -> Result<(), ApiError> {
         let worker = self.work.clone();
-        blocking(move || worker.prepare_live()).await
+        blocking(move || worker.prepare_live(local_asr, local_tts)).await
     }
 
     /// One detector for each live session. `prepare_live` loads the shared weights.
@@ -112,6 +190,7 @@ impl NativeInference {
         text: String,
         voice: Option<String>,
         language: LiveLanguage,
+        engine: Option<String>,
     ) -> Result<(LiveUpdates, tokio::sync::oneshot::Receiver<()>), ApiError> {
         if text.trim().is_empty() || text.encode_utf16().count() > 600 {
             return Err(failure("Invalid live speech text length"));
@@ -119,30 +198,44 @@ impl NativeInference {
         let worker = self.work.clone();
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         let (complete, completion) = tokio::sync::oneshot::channel();
-        tokio::task::spawn_blocking(move || {
-            let done = worker.tts_stream(
-                voice.as_deref(),
-                &language,
-                &text,
-                24_000,
-                &|| tx.is_closed(),
-                &mut |samples| {
-                    samples.chunks(480).all(|frame| {
-                        let pcm = frame
-                            .iter()
-                            .map(|n| (n.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-                            .collect();
-                        tx.blocking_send(Ok(vis_gateway_core::ports::LiveUpdate::Pcm { pcm }))
-                            .is_ok()
-                    })
-                },
-            );
-            let _ = complete.send(());
-            let _ = tx.blocking_send(
-                done.map(|()| vis_gateway_core::ports::LiveUpdate::Done)
-                    .map_err(failure),
-            );
-        });
+        let remote_text = text.clone();
+        let local = move |worker: Arc<speech::Worker>, tx: Sender, complete: Complete| {
+            tokio::task::spawn_blocking(move || {
+                speak_local(&worker, voice, &language, &text, tx, complete)
+            });
+        };
+        match engine.as_deref().and_then(|engine| self.remote_for(engine)) {
+            Some(remote) => {
+                let remote = remote?.clone();
+                let work = SpeechWork {
+                    engine: engine.unwrap_or_default(),
+                    voice: None,
+                    text: remote_text,
+                    seed: None,
+                    language: None,
+                };
+                tokio::task::spawn_local(async move {
+                    let spoken = remote
+                        .synthesize(work)
+                        .await
+                        .ok()
+                        .and_then(|audio| speech::mono(&audio.bytes));
+                    let Some((rate, samples)) = spoken else {
+                        // The provider failed: speak the same text locally.
+                        return local(worker, tx, complete);
+                    };
+                    let samples = asr::resample_borrowed(&samples, rate, LIVE_RATE);
+                    for pcm in live_frames(&samples) {
+                        if tx.send(Ok(LiveUpdate::Pcm { pcm })).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = complete.send(());
+                    let _ = tx.send(Ok(LiveUpdate::Done)).await;
+                });
+            }
+            None => local(worker, tx, complete),
+        }
         let updates = Box::pin(futures_util::stream::unfold(rx, |mut rx| async move {
             rx.recv().await.map(|row| (row, rx))
         }));
@@ -482,18 +575,80 @@ impl Inference for NativeInference {
     }
 
     fn live_readiness(&self) -> ApiFuture<'_, LiveReadiness> {
-        Box::pin(async { Ok(self.work.live_readiness()) })
+        Box::pin(async {
+            let mut readiness = self.work.live_readiness();
+            if let Some(remote) = self.remote.0.get() {
+                let ids = |direction| {
+                    remote
+                        .engines(direction)
+                        .into_iter()
+                        .map(|e| e.id)
+                        .collect()
+                };
+                readiness.asr_providers = ids(Direction::Transcribe);
+                readiness.tts_providers = ids(Direction::Synthesize);
+            }
+            Ok(readiness)
+        })
     }
 
     fn live(&self, id: String, work: LiveWork) -> ApiFuture<'_, LiveUpdates> {
         let worker = self.work.clone();
         Box::pin(async move {
-            if let LiveWork::Synthesize { text, voice } = work {
-                return self
-                    .start_live_speech(text, voice, LiveLanguage::default())
-                    .map(|(updates, _)| updates);
-            }
-            let updates = blocking(move || worker.live_asr(id, work)).await?;
+            let held = self.remote.1.borrow().contains_key(&id);
+            let updates = match work {
+                LiveWork::Synthesize { text, voice } => {
+                    return self
+                        .start_live_speech(text, voice, LiveLanguage::default(), None)
+                        .map(|(updates, _)| updates);
+                }
+                LiveWork::OpenAsr {
+                    language,
+                    engine: Some(engine),
+                } if remote_engine(&engine) => {
+                    if let Some(Err(error)) = self.remote_for(&engine) {
+                        return Err(error);
+                    }
+                    let utterance = Utterance {
+                        engine,
+                        language,
+                        pcm: Vec::new(),
+                    };
+                    self.remote.1.borrow_mut().insert(id, utterance);
+                    vec![LiveUpdate::Opened]
+                }
+                LiveWork::FeedAsr { offset, pcm } if held => {
+                    let start = offset as usize;
+                    let end = start.saturating_add(pcm.len());
+                    if end > MAX_LIVE_SAMPLES {
+                        self.remote.1.borrow_mut().remove(&id);
+                        return Err(failure("Invalid speech offset or sample limit"));
+                    }
+                    if let Some(utterance) = self.remote.1.borrow_mut().get_mut(&id) {
+                        if utterance.pcm.len() < end {
+                            utterance.pcm.resize(end, 0);
+                        }
+                        utterance.pcm[start..end].copy_from_slice(&pcm);
+                    }
+                    Vec::new()
+                }
+                LiveWork::FinishAsr if held => {
+                    let utterance = self.remote.1.borrow_mut().remove(&id);
+                    match utterance {
+                        // A provider outage loses this utterance, not the session.
+                        Some(utterance) => match self.transcribe_utterance(utterance).await {
+                            Ok(text) => vec![LiveUpdate::Final { text }],
+                            Err(_) => vec![LiveUpdate::Unheard],
+                        },
+                        None => vec![LiveUpdate::Aborted],
+                    }
+                }
+                LiveWork::Abort if held => {
+                    self.remote.1.borrow_mut().remove(&id);
+                    vec![LiveUpdate::Aborted]
+                }
+                work => blocking(move || worker.live_asr(id, work)).await?,
+            };
             Ok(Box::pin(futures_util::stream::iter(updates.into_iter().map(Ok))) as LiveUpdates)
         })
     }
@@ -625,6 +780,91 @@ mod tests {
     }
 
     #[test]
+    fn live_voice_sends_whole_utterances_and_frames_provider_speech() {
+        use futures_util::StreamExt;
+        use std::cell::RefCell;
+        struct Live(RefCell<Vec<(usize, Option<String>)>>);
+        impl RemoteSpeech for Live {
+            fn engines(&self, _: Direction) -> Vec<SpeechEngine> {
+                Vec::new()
+            }
+            fn transcribe(
+                &self,
+                _: String,
+                wav: Vec<u8>,
+                language: Option<String>,
+            ) -> ApiFuture<'_, String> {
+                let samples = speech::mono(&wav).map_or(0, |(_, pcm)| pcm.len());
+                self.0.borrow_mut().push((samples, language));
+                Box::pin(async { Ok("cześć".into()) })
+            }
+            fn synthesize(&self, _: SpeechWork) -> ApiFuture<'_, Audio> {
+                // 0.1 s at 16 kHz must come out as 0.1 s at 24 kHz.
+                Box::pin(async { speech::wav(16_000, &[0.25; 1_600]).map_err(failure) })
+            }
+        }
+        let home = std::env::temp_dir().join(format!("vis-remote-live-{}", std::process::id()));
+        let port = NativeInference::open(&home);
+        let live = Rc::new(Live(RefCell::default()));
+        port.bind_remote(live.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        let (opened, empty_feed, finals, frames) = local.block_on(&runtime, async {
+            let collect = |updates: LiveUpdates| updates.map(Result::unwrap).collect::<Vec<_>>();
+            let id = || "voice/1".to_owned();
+            let opened = collect(
+                port.live(
+                    id(),
+                    LiveWork::OpenAsr {
+                        language: Some("pl".into()),
+                        engine: Some("openai-codex/transcribe".into()),
+                    },
+                )
+                .await
+                .unwrap(),
+            )
+            .await;
+            let mut empty_feed = 0;
+            for offset in [0u32, 480] {
+                let feed = LiveWork::FeedAsr {
+                    offset,
+                    pcm: vec![1_000; 480],
+                };
+                empty_feed += collect(port.live(id(), feed).await.unwrap()).await.len();
+            }
+            let finals = collect(port.live(id(), LiveWork::FinishAsr).await.unwrap()).await;
+            let (speech, _done) = port
+                .start_live_speech(
+                    "Dzień dobry".into(),
+                    None,
+                    LiveLanguage::default(),
+                    Some("openai/gpt-4o-mini-tts".into()),
+                )
+                .unwrap();
+            (opened, empty_feed, finals, collect(speech).await)
+        });
+        assert!(matches!(opened[..], [LiveUpdate::Opened]));
+        assert_eq!(empty_feed, 0);
+        assert!(matches!(&finals[..], [LiveUpdate::Final { text }] if text == "cześć"));
+        assert_eq!(*live.0.borrow(), [(960, Some("pl".to_owned()))]);
+        let pcm: usize = frames
+            .iter()
+            .map(|update| match update {
+                LiveUpdate::Pcm { pcm } => {
+                    assert!(pcm.len() <= 480);
+                    pcm.len()
+                }
+                _ => 0,
+            })
+            .sum();
+        assert!(matches!(frames.last(), Some(LiveUpdate::Done)));
+        assert!((2_350..=2_450).contains(&pcm), "{pcm} samples");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn provider_engines_join_the_catalog_and_take_their_own_work() {
         use std::cell::RefCell;
         struct Fake(RefCell<Vec<String>>);
@@ -717,7 +957,9 @@ mod tests {
         let caps = port.work.live_readiness().capabilities();
         assert_eq!(caps["available"], true);
         assert_eq!(caps["engines"]["tts"]["engine"], zonos::ENGINE);
-        port.work.prepare_live().expect("prepare local voice");
+        port.work
+            .prepare_live(true, true)
+            .expect("prepare local voice");
         let mut audio = Vec::new();
         port.work
             .tts_stream(

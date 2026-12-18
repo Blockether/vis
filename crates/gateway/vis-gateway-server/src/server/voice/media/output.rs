@@ -182,6 +182,7 @@ impl Output {
                     segment.text.clone(),
                     lease.voice.clone(),
                     self.language.clone(),
+                    lease.tts_engine.clone(),
                 )
                 .map_err(|_| ENGINE_FAILED)?;
             self.stream = Some(updates);

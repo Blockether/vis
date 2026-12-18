@@ -363,6 +363,7 @@ impl Media {
             id,
             LiveWork::OpenAsr {
                 language: self.lease.language.clone(),
+                engine: self.lease.asr_engine.clone(),
             },
         )?;
         self.state("utterance", "open");
@@ -420,6 +421,14 @@ impl Media {
                 if let Some(row) = self.input.pending.remove(&id) {
                     self.admit(id, &row, text.trim(), events).await?;
                 }
+            }
+            LiveUpdate::Unheard => {
+                self.input.pending.remove(&id);
+                self.record
+                    .event("asr.unheard", json!({"utterance_id": id}));
+                self.state("utterance", "rejected");
+                events.push(json!({"type": "utterance.rejected", "utterance_id": id, "reason": "transcription_failed"}));
+                events.push(state_event(&self.lease));
             }
             _ => (),
         }
@@ -949,7 +958,7 @@ pub(super) async fn run(
         ),
     };
     let mut events = Events::new();
-    let prepare = port.prepare_live();
+    let prepare = port.prepare_live(lease.asr_engine.is_none(), lease.tts_engine.is_none());
     tokio::pin!(prepare);
     let prepared = loop {
         let result = tokio::select! {
