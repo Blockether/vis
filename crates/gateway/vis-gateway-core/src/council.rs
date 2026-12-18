@@ -1,5 +1,7 @@
 //! Council entries are stored before they can wake or notify a session.
 
+pub mod artifact;
+
 use crate::{ApiError, Gateway, secrets::Origin, services::ApiFuture, store::SessionFacts};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
