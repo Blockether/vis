@@ -27,7 +27,7 @@ export function composerSuggestionListId(kind: ComposerSuggestionsProps['kind'])
 // The list stands inside the composer card and joins its top edge: as wide as the card,
 // no gap, the card's top corners carried up to the list.
 const FRAME =
-  'absolute -inset-x-px bottom-full z-10 max-h-[min(20rem,55dvh)] overflow-y-auto rounded-t-2xl border border-b-0 border-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
+  'absolute -inset-x-px bottom-full z-10 max-h-[min(20rem,55dvh)] overflow-y-auto rounded-t-2xl border border-b-0 border-edge bg-panel p-1.5 transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
 /** Show `option` inside `list`. Move no other scroller and keep the caret. */
 function revealOption(list: HTMLElement, option: HTMLElement) {
@@ -69,16 +69,12 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
               onClick={() => props.onSelect(file)}
             >
               <code
-                className={`truncate font-mono text-meta font-semibold ${
-                  index === selectedIndex ? 'text-accent-foreground' : 'text-accent-ink'
-                }`}
+                className="truncate font-mono text-meta text-dialog-foreground"
               >
                 {file.name}
               </code>
               <span
-                className={`shrink-0 font-mono text-meta ${
-                  index === selectedIndex ? 'text-accent-foreground' : 'text-dialog-hint'
-                }`}
+                className="shrink-0 font-mono text-meta text-dialog-hint"
               >
                 {[file.size, file.age, file.status !== 'clean' ? file.status : '']
                   .filter(Boolean)
@@ -95,9 +91,7 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
             >
               <CommandChip command={command} suggestion />
               <span
-                className={`line-clamp-2 text-meta ${
-                  index === selectedIndex ? 'text-accent-foreground' : 'text-dialog-hint'
-                }`}
+                className="line-clamp-2 text-meta text-dialog-hint"
               >
                 {command.doc}
               </span>
