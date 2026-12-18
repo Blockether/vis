@@ -124,6 +124,10 @@ fn data_and_persistent_reference_are_required_together() {
 }
 
 impl Vault for Platform {
+    #[cfg(feature = "identity-bootstrap")]
+    fn namespace(&self) -> &str {
+        &self.group
+    }
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError> {
         let mut result: CFTypeRef = std::ptr::null();
         let attrs = query(self, slot, None);

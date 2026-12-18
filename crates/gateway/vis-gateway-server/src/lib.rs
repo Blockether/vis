@@ -216,12 +216,39 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
-    main_with_startup(args, |_, mode| match mode {
-        IdentityMode::Auto | IdentityMode::Disabled => Ok(()),
-        IdentityMode::Local | IdentityMode::Remote => Err(io::Error::other(
+    main_with_startup(args, |_, mode, store| unconfigured(mode, store))
+}
+
+fn unconfigured(mode: IdentityMode, store: KeyStore) -> io::Result<()> {
+    match (mode, store) {
+        (IdentityMode::Auto | IdentityMode::Disabled, KeyStore::Auto) => Ok(()),
+        _ => Err(io::Error::other(
             "Identity mode requires a protected host store",
         )),
-    })
+    }
+}
+
+/// A protection requirement, not a credential or permission to enroll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyStore {
+    Auto,
+    Platform,
+    Hardware,
+    Passphrase,
+    External,
+}
+
+impl KeyStore {
+    fn parse(args: &vis_cli::Arguments) -> Result<Self, &'static str> {
+        match args.value("key-store") {
+            None | Some("auto") => Ok(Self::Auto),
+            Some("platform") => Ok(Self::Platform),
+            Some("hardware") => Ok(Self::Hardware),
+            Some("passphrase") => Ok(Self::Passphrase),
+            Some("external") => Ok(Self::External),
+            _ => Err("Expected --key-store auto, platform, hardware, passphrase or external"),
+        }
+    }
 }
 
 /// A request, never proof of installation ownership.
@@ -245,11 +272,44 @@ impl IdentityMode {
     }
 }
 
+#[test]
+fn unconfigured_start_never_grants_explicit_requests_or_echoes_values() {
+    use IdentityMode::{Auto, Disabled, Local, Remote};
+    for mode in [Auto, Disabled, Local, Remote] {
+        assert_eq!(
+            unconfigured(mode, KeyStore::Auto).is_ok(),
+            matches!(mode, Auto | Disabled)
+        );
+        for store in [
+            KeyStore::Platform,
+            KeyStore::Hardware,
+            KeyStore::Passphrase,
+            KeyStore::External,
+        ] {
+            assert!(unconfigured(mode, store).is_err());
+        }
+    }
+    assert_eq!(
+        KeyStore::parse(&vis_cli::Arguments::default()),
+        Ok(KeyStore::Auto)
+    );
+    let (_, cmd) =
+        vis_cli::parse(["gateway", "start", "--key-store=private-value"].map(str::to_owned));
+    let vis_cli::Command::Local(_, args) = cmd else {
+        panic!("expected gateway start")
+    };
+    assert!(
+        !KeyStore::parse(&args)
+            .unwrap_err()
+            .contains("private-value")
+    );
+}
+
 /// The trusted launcher supplies protected storage for the selected home.
 /// Without a backend the legacy entry point never enrolls an identity.
 pub fn main_with_startup(
     args: Vec<String>,
-    startup: impl FnMut(&std::path::Path, IdentityMode) -> io::Result<()>,
+    startup: impl FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>,
 ) -> io::Result<()> {
     #[cfg(any(
         all(
@@ -388,7 +448,9 @@ fn runtime_ids() -> Vec<(String, String)> {
 fn runtime_ids() -> Vec<(String, String)> {
     Vec::new()
 }
-impl<F: FnMut(&std::path::Path, IdentityMode) -> io::Result<()>> vis_cli::Local for NativeLocal<F> {
+impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_cli::Local
+    for NativeLocal<F>
+{
     fn execute(
         &mut self,
         globals: &vis_cli::Globals,
@@ -477,7 +539,11 @@ impl<F: FnMut(&std::path::Path, IdentityMode) -> io::Result<()>> vis_cli::Local 
             Ok(mode) => mode,
             Err(message) => return vis_cli::Output::user_error(message),
         };
-        match serve(options, |home| (self.0)(home, mode)) {
+        let store = match KeyStore::parse(&args) {
+            Ok(store) => store,
+            Err(message) => return vis_cli::Output::user_error(message),
+        };
+        match serve(options, |home| (self.0)(home, mode, store)) {
             Ok(()) => vis_cli::Output::default(),
             Err(err) => vis_cli::Output {
                 code: 1,

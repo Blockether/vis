@@ -1,8 +1,8 @@
 //! The host supplies private, installation-specific directories. A missing
 //! registry is not permission to adopt an existing slot or remote enrollment.
-use super::{Custodian, Installation, Kind, Slot, StoreError};
-use crate::IdentityMode;
+use super::{Custodian, Installation, ProtectionPins, Slot, StoreError};
 use crate::identity_files::{READ, open_at, private};
+use crate::{IdentityMode, KeyStore};
 use StoreError::{Conflict, Corrupt, Unreadable};
 use std::{
     ffi::CStr,
@@ -13,6 +13,7 @@ use std::{
 };
 use vis_gateway_core::ports::identity::IdentityFiles;
 
+const INTENT: &CStr = c"installation.intent";
 const PINS: &CStr = c"installation.pins";
 
 /// Bind to the trusted launcher home, never to an HTTP request or a bearer.
@@ -34,18 +35,38 @@ fn lock(slot: &Slot<'_>) -> Result<File, StoreError> {
     Ok(dir)
 }
 
-fn pins(dir: &File) -> Result<Option<Vec<u8>>, StoreError> {
-    let file = match open_at(dir.as_raw_fd(), PINS, READ) {
+fn read_record(dir: &File, name: &CStr) -> Result<Option<Vec<u8>>, StoreError> {
+    let file = match open_at(dir.as_raw_fd(), name, READ) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(Unreadable),
     };
     private(&file, false)?;
     let mut bytes = Vec::new();
-    file.take(66)
+    // Mode, up to two provider pins and two IDs, plus one byte to detect trailing data.
+    file.take(130)
         .read_to_end(&mut bytes)
         .map_err(|_| Unreadable)?;
     Ok(Some(bytes))
+}
+
+impl Slot<'_> {
+    // Persist the choice before creating any key. An interrupted attempt is
+    // never a blank slot, even if the sealed file and final pins are lost.
+    pub(super) fn reserve(&self, pin: &[u8; 32], enrolled: bool) -> Result<(), StoreError> {
+        if enrolled {
+            if read_record(&self.files.dir, INTENT)?.as_deref() != Some(pin.as_slice()) {
+                return Err(Conflict);
+            }
+            Ok(())
+        } else {
+            self.files.install(INTENT, &[pin])
+        }
+    }
+
+    pub(super) fn vacant(&self) -> Result<bool, StoreError> {
+        Ok(read_record(&self.files.dir, INTENT)?.is_none() && self.files.load()?.is_none())
+    }
 }
 
 impl Startup<'_> {
@@ -53,9 +74,9 @@ impl Startup<'_> {
     pub fn run(&self, args: Vec<String>) -> io::Result<()> {
         // Keep both directory locks until a disabled server has stopped.
         let mut lease = None;
-        let result = crate::main_with_startup(args, |home, mode| {
+        let result = crate::main_with_startup(args, |home, mode, store| {
             lease = self
-                .start(home, mode)
+                .start(home, mode, store)
                 .map_err(|_| io::Error::other("identity startup failed"))?;
             Ok(())
         });
@@ -69,20 +90,25 @@ impl Startup<'_> {
         &self,
         home: &Path,
         mode: IdentityMode,
+        store: KeyStore,
     ) -> Result<Option<(File, Option<File>)>, StoreError> {
         match mode {
             IdentityMode::Local if self.local.is_none() => return Err(Conflict),
             IdentityMode::Remote if self.local.is_some() => return Err(Conflict),
             IdentityMode::Disabled => {
-                if !self.allow_first_use || home != self.home || !home.is_absolute() {
+                if store != KeyStore::Auto
+                    || !self.allow_first_use
+                    || home != self.home
+                    || !home.is_absolute()
+                {
                     return Err(Conflict);
                 }
                 let locks = self.lock_slots()?;
-                if pins(&locks.0)?.is_some() || self.gateway.files.load()?.is_some() {
+                if read_record(&locks.0, PINS)?.is_some() || !self.gateway.vacant()? {
                     return Err(Conflict);
                 }
                 if let Some(owner) = &self.local
-                    && owner.files.load()?.is_some()
+                    && !owner.vacant()?
                 {
                     return Err(Conflict);
                 }
@@ -90,7 +116,7 @@ impl Startup<'_> {
             }
             IdentityMode::Local | IdentityMode::Remote | IdentityMode::Auto => {}
         }
-        self.open(home).map(|_| None)
+        self.open(home, store).map(|_| None)
     }
 
     fn lock_slots(&self) -> Result<(File, Option<File>), StoreError> {
@@ -113,38 +139,29 @@ impl Startup<'_> {
         })
     }
 
-    pub fn open(&self, home: &Path) -> Result<Installation, StoreError> {
+    pub fn open(&self, home: &Path, store: KeyStore) -> Result<Installation, StoreError> {
         if !home.is_absolute() || home != self.home {
             return Err(Conflict);
         }
         let (gateway, _owner) = self.lock_slots()?;
-        let prior = pins(&gateway)?;
-        let mode = u8::from(self.local.is_some());
-        if let Some(bytes) = &prior {
-            if bytes.first() != Some(&mode)
-                || bytes.len() != if self.local.is_some() { 65 } else { 33 }
-            {
-                return Err(Conflict);
-            }
-        } else if !self.allow_first_use {
+        let prior = read_record(&gateway, PINS)?;
+        if prior.is_none() && !self.allow_first_use {
             return Err(Corrupt);
         }
-        for slot in std::iter::once(&self.gateway).chain(self.local.iter()) {
-            if slot.files.load()?.is_some() != prior.is_some() {
-                return Err(Corrupt);
-            }
+        let local = self.local.as_ref();
+        let protection = ProtectionPins::select(&self.gateway, local, store)?;
+        let mut bytes = vec![u8::from(local.is_some())];
+        bytes.extend_from_slice(&protection.gateway);
+        if let Some(owner) = protection.owner {
+            bytes.extend_from_slice(&owner);
         }
-        let installation = Installation {
-            gateway: self
-                .gateway
-                .open_checked(Kind::Gateway, None, Some(prior.is_some()))?,
-            owner: self
-                .local
-                .as_ref()
-                .map(|s| s.open_checked(Kind::Human, None, Some(prior.is_some())))
-                .transpose()?,
-        };
-        let mut bytes = vec![mode];
+        // Never infer the provider for a legacy record or try another on error.
+        if let Some(saved) = &prior
+            && (!saved.starts_with(&bytes) || saved.len() != if local.is_some() { 129 } else { 65 })
+        {
+            return Err(Conflict);
+        }
+        let installation = protection.open(&self.gateway, local, prior.is_some())?;
         bytes.extend_from_slice(installation.gateway.as_bytes());
         if let Some(owner) = installation.owner {
             bytes.extend_from_slice(owner.as_bytes());

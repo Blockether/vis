@@ -1,5 +1,6 @@
 use super::{Gateway, Home, Human, LocalFiles, fs, key};
 use vis_gateway_core::ports::identity::StoreError;
+use vis_gateway_server::KeyStore;
 use vis_gateway_server::identity_files::{
     bootstrap::{Enrollment, Installation, Slot, Startup, initialize},
     protection::{Policy, Protection, Secrets},
@@ -8,17 +9,28 @@ use vis_gateway_server::identity_files::{
 #[derive(Default)]
 struct Pins {
     current: Option<Installation>,
+    pending: Option<Installation>,
     fail: bool,
 }
 impl Enrollment for Pins {
     fn current(&self) -> Result<Option<Installation>, StoreError> {
         Ok(self.current)
     }
-    fn publish(&mut self, installation: Installation) -> Result<(), StoreError> {
-        if self.fail || self.current.is_some() {
+    fn pending(&self) -> Result<Option<Installation>, StoreError> {
+        Ok(self.pending)
+    }
+    fn stage(&mut self, installation: Installation) -> Result<(), StoreError> {
+        if self.pending.is_some() || self.current.is_some() {
             return Err(StoreError::Conflict);
         }
-        self.current = Some(installation);
+        self.pending = Some(installation);
+        Ok(())
+    }
+    fn publish(&mut self, installation: Installation) -> Result<(), StoreError> {
+        if self.fail || self.current.is_some() || self.pending != Some(installation) {
+            return Err(StoreError::Conflict);
+        }
+        self.current = self.pending.take();
         Ok(())
     }
 }
@@ -40,7 +52,7 @@ fn launch(pins: &mut Pins, g: &Home, h: Option<&Home>) -> Result<Installation, S
         initialize(
             pins,
             &gateway,
-            Some(Slot {
+            Some(&Slot {
                 files: &human,
                 secrets: &hs,
             }),
@@ -75,6 +87,25 @@ fn retry_publication_then_reopen_without_replacing_either_identity() {
     assert_eq!(pins.current, Some(first));
 }
 #[test]
+fn a_failed_publication_never_authorizes_a_new_pair() {
+    let g = Home::new("pending-g");
+    let h = Home::new("pending-h");
+    let mut pins = Pins {
+        fail: true,
+        ..Pins::default()
+    };
+    assert!(launch(&mut pins, &g, Some(&h)).is_err());
+    let file = g.0.join("identity.sealed");
+    let before = fs::read(h.0.join("identity.sealed")).unwrap();
+    fs::remove_file(&file).unwrap();
+    pins.fail = false;
+    assert!(launch(&mut pins, &g, Some(&h)).is_err());
+    assert!(!file.exists());
+    assert_eq!(fs::read(h.0.join("identity.sealed")).unwrap(), before);
+    assert!(pins.current.is_none());
+}
+
+#[test]
 fn remote_installation_never_acquires_local_owner() {
     let g = Home::new("remote-g");
     let h = Home::new("remote-h");
@@ -87,7 +118,7 @@ fn remote_installation_never_acquires_local_owner() {
 }
 
 fn disk(g: &Home, h: Option<&Home>, first: bool) -> Result<Installation, StoreError> {
-    with_host(g, h, first, |host| host.open(&g.0))
+    with_host(g, h, first, |host| host.open(&g.0, KeyStore::Auto))
 }
 
 fn with_host<T>(
@@ -120,6 +151,46 @@ fn with_host<T>(
 }
 
 #[test]
+fn key_store_is_an_independent_request() {
+    for value in ["auto", "platform", "hardware", "passphrase", "external"] {
+        let (_, cmd) = vis_cli::parse(
+            [
+                "gateway",
+                "start",
+                "--identity=local",
+                &format!("--key-store={value}"),
+            ]
+            .map(str::to_owned),
+        );
+        assert!(
+            matches!(cmd, vis_cli::Command::Local(vis_cli::LocalCommand::Start, args) if args.value("key-store") == Some(value))
+        );
+    }
+}
+
+#[test]
+fn malformed_store_arguments_do_not_echo_extra_values() {
+    let output = vis_cli::completion_command("vis-agent", &["--key-store=private-value".into()]);
+    assert!(!output.stderr.contains("private-value"));
+    for text in [
+        "completion --key-store=private-value",
+        "gateway start -- --key-store=private-value",
+        "gateway --key-store=private-value start",
+        "--key-store private-value gateway start",
+        "gateway start --key-store=passphrase private-value",
+        "gateway start --key-store=passphrase --secret=private-value",
+    ] {
+        let (_, cmd) = vis_cli::parse(text.split_whitespace().map(str::to_owned));
+        let vis_cli::Command::Display(out) = cmd else {
+            panic!("expected a usage error")
+        };
+        assert_ne!(out.code, 0);
+        assert!(!out.stdout.contains("private-value"));
+        assert!(!out.stderr.contains("private-value"));
+    }
+}
+
+#[test]
 fn malformed_flags_never_hide_a_requested_identity() {
     for tail in [
         "--gateway --identity=local",
@@ -129,6 +200,11 @@ fn malformed_flags_never_hide_a_requested_identity() {
         "--host --identity=remote",
         "--identity",
         "--identity local --identity disabled",
+        "--key-store hardware --key-store=auto",
+        "--key-store --identity=local",
+        "--identity --key-store hardware",
+        "--token-file --key-store=external",
+        "--key-store",
     ] {
         let (_, cmd) = vis_cli::parse(
             format!("gateway start {tail}")
@@ -143,13 +219,62 @@ fn malformed_flags_never_hide_a_requested_identity() {
 }
 
 #[test]
+fn only_the_approved_store_may_enroll_or_reopen() {
+    use vis_gateway_server::IdentityMode;
+    let g = Home::new("store-g");
+    let h = Home::new("store-h");
+    let open = |first, store| with_host(&g, Some(&h), first, |host| host.open(&g.0, store));
+    let mismatch = || {
+        for store in [KeyStore::Platform, KeyStore::Hardware, KeyStore::Passphrase] {
+            assert_eq!(open(true, store), Err(StoreError::Locked));
+        }
+    };
+    mismatch();
+    assert!(
+        with_host(&g, Some(&h), true, |host| host.start(
+            &g.0,
+            IdentityMode::Disabled,
+            KeyStore::External
+        ))
+        .is_err()
+    );
+    assert!(open(false, KeyStore::External).is_err());
+    for dir in [&g, &h] {
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    }
+    let first = open(true, KeyStore::External).unwrap();
+    let pins = g.0.join("installation.pins");
+    let saved = fs::read(&pins).unwrap();
+    assert_eq!(saved.len(), 129);
+    mismatch();
+    assert_eq!(open(false, KeyStore::Auto), Ok(first));
+    assert_eq!(fs::read(&pins).unwrap(), saved);
+    for index in [1, 33, 65, 97] {
+        let mut changed = saved.clone();
+        changed[index] ^= 1;
+        fs::write(&pins, &changed).unwrap();
+        assert!(open(true, KeyStore::Auto).is_err());
+        assert_eq!(fs::read(&pins).unwrap(), changed);
+    }
+    fs::write(&pins, &saved).unwrap();
+    assert_eq!(open(false, KeyStore::External), Ok(first));
+    let intent = h.0.join("installation.intent");
+    fs::write(&intent, [0; 32]).unwrap();
+    assert!(open(true, KeyStore::Auto).is_err());
+    fs::remove_file(&intent).unwrap();
+    assert!(open(true, KeyStore::Auto).is_err());
+    assert!(!intent.exists());
+    assert_eq!(fs::read(&pins).unwrap(), saved);
+}
+
+#[test]
 fn startup_mode_never_overrides_the_host_or_pins() {
     use vis_gateway_server::IdentityMode::{Auto, Disabled, Local, Remote};
     let g = Home::new("mode-g");
     let h = Home::new("mode-h");
     let run = |local, mode| {
         with_host(&g, if local { Some(&h) } else { None }, true, |host| {
-            host.start(&g.0, mode)
+            host.start(&g.0, mode, KeyStore::Auto)
         })
     };
     let guard = run(true, Disabled);
@@ -196,6 +321,27 @@ fn simultaneous_upgrade_publishes_one_pair_and_restart_requires_both() {
 }
 
 #[test]
+fn a_lost_remote_slot_and_publication_cannot_restart_first_use() {
+    let g = Home::new("pending-remote");
+    disk(&g, None, true).unwrap();
+    // Model the state after losing the slot before pins were published.
+    let pins = g.0.join("installation.pins");
+    let sealed = g.0.join("identity.sealed");
+    fs::remove_file(&pins).unwrap();
+    fs::remove_file(&sealed).unwrap();
+    assert!(disk(&g, None, true).is_err());
+    assert!(
+        with_host(&g, None, true, |host| host.start(
+            &g.0,
+            vis_gateway_server::IdentityMode::Disabled,
+            KeyStore::Auto
+        ))
+        .is_err()
+    );
+    assert!(!pins.exists() && !sealed.exists());
+}
+
+#[test]
 fn remote_or_unpinned_slot_cannot_be_claimed() {
     let g = Home::new("pin-g");
     let h = Home::new("pin-h");
@@ -231,18 +377,24 @@ fn gateway_start_initializes_before_runtime() {
             "--port",
             "0",
             "--identity=local",
+            "--key-store",
+            "external",
         ];
-        vis_gateway_server::main_with_startup(args.map(str::to_owned).into(), |home, mode| {
-            assert_eq!(mode, vis_gateway_server::IdentityMode::Local);
-            assert_eq!(
-                home,
-                std::path::Path::new(&std::env::var_os("VIS_HOME").unwrap())
-            );
-            let first = disk(&g, Some(&h), true).unwrap();
-            assert_eq!(disk(&g, Some(&h), false).unwrap(), first);
-            fs::write(home.join("ready"), b"ok").unwrap();
-            Err(std::io::Error::other("stop after bootstrap"))
-        })
+        vis_gateway_server::main_with_startup(
+            args.map(str::to_owned).into(),
+            |home, mode, store| {
+                assert_eq!(store, KeyStore::External);
+                assert_eq!(mode, vis_gateway_server::IdentityMode::Local);
+                assert_eq!(
+                    home,
+                    std::path::Path::new(&std::env::var_os("VIS_HOME").unwrap())
+                );
+                let first = disk(&g, Some(&h), true).unwrap();
+                assert_eq!(disk(&g, Some(&h), false).unwrap(), first);
+                fs::write(home.join("ready"), b"ok").unwrap();
+                Err(std::io::Error::other("stop after bootstrap"))
+            },
+        )
         .unwrap();
         panic!("start bypassed the hook");
     }

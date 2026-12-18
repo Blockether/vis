@@ -40,6 +40,8 @@ struct Item {
     reference: Zeroizing<Vec<u8>>,
 }
 trait Vault {
+    #[cfg(feature = "identity-bootstrap")]
+    fn namespace(&self) -> &str;
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError>;
     fn insert(&self, slot: Slot, key: &[u8]) -> Result<(), StoreError>;
 }
@@ -48,7 +50,7 @@ trait Vault {
 /// trusted configuration, not a shared group or a value from the record.
 #[derive(Debug)]
 pub struct Platform {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "identity-bootstrap"))]
     group: String,
 }
 impl Platform {
@@ -65,7 +67,7 @@ impl Platform {
             return Err(Locked);
         }
         Ok(Self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "identity-bootstrap"))]
             group: group.to_owned(),
         })
     }
@@ -73,6 +75,10 @@ impl Platform {
 
 #[cfg(not(target_os = "macos"))]
 impl Vault for Platform {
+    #[cfg(feature = "identity-bootstrap")]
+    fn namespace(&self) -> &str {
+        &self.group
+    }
     fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
         Err(Locked)
     }
@@ -85,6 +91,8 @@ impl Vault for Platform {
 /// Pin slot, policy and generation together until completion or fail closed.
 /// A hardware adapter keeps the non-exportable key inside the device.
 trait Provider {
+    #[cfg(feature = "identity-bootstrap")]
+    fn store(&self) -> (crate::KeyStore, &str);
     fn policy(&self) -> Policy;
     fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError>;
     fn provision(&self, _: Slot) -> Result<(), StoreError> {
@@ -118,6 +126,10 @@ impl<K: std::borrow::Borrow<WrappingKey>> Operation for Envelope<K> {
 }
 
 impl Provider for WrappingKey {
+    #[cfg(feature = "identity-bootstrap")]
+    fn store(&self) -> (crate::KeyStore, &str) {
+        (crate::KeyStore::External, "headless")
+    }
     fn policy(&self) -> Policy {
         Policy::both(Protection::Software)
     }
@@ -132,6 +144,10 @@ impl Provider for WrappingKey {
 }
 
 impl<V: Vault> Provider for V {
+    #[cfg(feature = "identity-bootstrap")]
+    fn store(&self) -> (crate::KeyStore, &str) {
+        (crate::KeyStore::Platform, self.namespace())
+    }
     fn policy(&self) -> Policy {
         Policy::both(Protection::Wrapped)
     }
@@ -144,6 +160,18 @@ impl<V: Vault> Provider for V {
         let mut bytes = Zeroizing::new([0u8; 32]);
         getrandom::fill(bytes.as_mut()).map_err(|_| StoreError::EntropyUnavailable)?;
         self.insert(slot, bytes.as_ref())
+    }
+}
+
+#[cfg(feature = "identity-bootstrap")]
+impl Protection {
+    fn tag(self) -> u8 {
+        match self {
+            Self::Software => 1,
+            Self::Wrapped => 2,
+            Self::HardwareWrapped => 3,
+            Self::Hardware => 4,
+        }
     }
 }
 
@@ -175,6 +203,56 @@ impl<'a> Secrets<'a> {
     pub(super) fn owner(&self) -> Custodian {
         self.slot.owner
     }
+    /// The host approves one provider per slot. Auto never tries a substitute.
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn pin(&self, requested: crate::KeyStore) -> Result<[u8; 32], StoreError> {
+        use crate::KeyStore;
+        use ring::digest::{Context, SHA256};
+        self.check()?;
+        let (store, namespace) = self.provider.store();
+        if requested != KeyStore::Auto && requested != store {
+            return Err(Locked);
+        }
+        let (tag, level) = match store {
+            KeyStore::Auto => return Err(Locked),
+            KeyStore::External => (b"external".as_slice(), Protection::Software),
+            KeyStore::Passphrase => (b"passphrase".as_slice(), Protection::Software),
+            KeyStore::Hardware => (b"hardware".as_slice(), Protection::HardwareWrapped),
+            KeyStore::Platform => (b"platform".as_slice(), Protection::Wrapped),
+        };
+        if self.policy != Policy::both(level) || namespace.is_empty() {
+            return Err(Locked);
+        }
+        let mut hash = Context::new(&SHA256);
+        hash.update(b"vis:identity:protection\0");
+        hash.update(self.slot.owner.tag());
+        hash.update(&self.slot.id);
+        hash.update(&[self.policy.ml_dsa65.tag(), self.policy.ed25519.tag()]);
+        hash.update(tag);
+        hash.update(b"\0");
+        hash.update(namespace.as_bytes());
+        hash.finish().as_ref().try_into().map_err(|_| Locked)
+    }
+
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn probe(&self, enrolled: bool) -> Result<(), StoreError> {
+        let found = self.lookup()?.is_some();
+        // External material is supplied by the host. A pre-existing platform
+        // item is not authority to adopt it into a new installation.
+        if found != (enrolled || self.provider.store().0 == crate::KeyStore::External) {
+            return Err(Locked);
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn create_key(&self) -> Result<(), StoreError> {
+        if self.provider.store().0 != crate::KeyStore::External {
+            self.provision()?;
+        }
+        Ok(())
+    }
+
     pub fn platform(
         platform: &'a Platform,
         owner: Custodian,
@@ -242,6 +320,14 @@ impl Handle<'_> {
             return Err(Locked);
         }
         Ok(op)
+    }
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn commitment(&self, pin: &[u8; 32]) -> ring::digest::Digest {
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+        hash.update(b"vis:identity:enrollment\0");
+        hash.update(pin);
+        hash.update(self.generation.as_ref());
+        hash.finish()
     }
     pub fn protection(&self) -> Result<Policy, StoreError> {
         self.operation()?;

@@ -250,8 +250,22 @@ fn globals(args: Vec<String>) -> Result<(Globals, Vec<String>, Vec<String>), Str
     Ok((globals, out, run))
 }
 
+fn store_flag(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| a == "--key-store" || a.starts_with("--key-store="))
+}
+
+fn store_usage() -> Output {
+    Output::user_error(
+        "Invalid gateway start arguments. Use --key-store once after gateway start. Never pass secrets on the command line.",
+    )
+}
+
 /// The output of `completion ARGS` for the command `program`.
 pub fn completion_command(program: &str, args: &[String]) -> Output {
+    if store_flag(args) {
+        return store_usage();
+    }
     match args {
         [shell] if help_flag(shell) => Output::stdout(completion::usage(program)),
         [shell] => completion::Shell::parse(shell).map_or_else(
@@ -301,6 +315,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
     } else {
         parse_command(&args, run)
     };
+    // A misplaced flag may fail before the start command is recognized.
+    let options = args.split(|a| a == "--").next().unwrap_or_default();
+    let redact = if matches!(&command, Command::Display(_)) {
+        &args[..]
+    } else {
+        options
+    };
+    if store_flag(redact)
+        && !matches!(
+            &command,
+            Command::Local(LocalCommand::Start, _) | Command::Display(Output { code: 0, .. })
+        )
+    {
+        return (globals, Command::Display(store_usage()));
+    }
     (globals, command)
 }
 
@@ -461,8 +490,12 @@ enum LeafError {
     Value(String),
 }
 
+fn strict_flag(path: &[&str], name: &str) -> bool {
+    path == ["infer"] || (path == ["gateway", "start"] && matches!(name, "identity" | "key-store"))
+}
+
 fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
-    let mut result = Arguments {
+    let result = Arguments {
         raw: args.to_vec(),
         ..Arguments::default()
     };
@@ -479,12 +512,10 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
     let mut input = args.iter().peekable();
     while let Some(word) = input.next() {
         if let Some(name) = word.strip_prefix("--") {
-            let (name, inline) = if infer || (start && name.starts_with("identity=")) {
-                name.split_once('=')
-                    .map_or((name, None), |(n, v)| (n, Some(v)))
-            } else {
-                (name, None)
-            };
+            let (name, inline) = name
+                .split_once('=')
+                .filter(|(flag, _)| strict_flag(spec.path, flag))
+                .map_or((name, None), |(n, v)| (n, Some(v)));
             if let Some(arg) = flags.iter().copied().find(|a| a.name == name) {
                 let value = if arg.kind == Kind::Bool {
                     Some("true")
@@ -513,6 +544,11 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
             extra.push(word.as_str());
         }
     }
+    check_leftovers(&flags, &unknown, &extra)?;
+    collect_arguments(spec, result, pairs)
+}
+
+fn check_leftovers(flags: &[&Arg], unknown: &[&str], extra: &[&str]) -> Result<(), LeafError> {
     if !unknown.is_empty() {
         let head = if unknown.len() == 1 {
             "Unknown flag"
@@ -544,6 +580,14 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
         };
         return Err(LeafError::Usage(format!("{head}: {}", extra.join(" "))));
     }
+    Ok(())
+}
+
+fn collect_arguments(
+    spec: &Spec,
+    mut result: Arguments,
+    pairs: Vec<(&Arg, Option<&str>)>,
+) -> Result<Arguments, LeafError> {
     for (arg, value) in pairs {
         if arg.kind == Kind::Int && value.is_none_or(|v| v.parse::<i64>().is_err()) {
             let prefix = if arg.flag { "--" } else { "" };
@@ -568,7 +612,7 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
             .values
             .insert(arg.name, value.map(str::to_owned))
             .is_some()
-            && (infer || (start && arg.name == "identity"))
+            && strict_flag(spec.path, arg.name)
         {
             return Err(LeafError::Usage(format!("Use --{} once", arg.name)));
         }

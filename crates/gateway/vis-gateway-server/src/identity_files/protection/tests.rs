@@ -54,6 +54,10 @@ struct Fake {
     item: RefCell<Option<Zeroizing<Vec<u8>>>>,
 }
 impl Vault for Fake {
+    #[cfg(feature = "identity-bootstrap")]
+    fn namespace(&self) -> &'static str {
+        "test-vault"
+    }
     fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
         if self.locked.get() {
             return Err(Locked);
@@ -163,6 +167,127 @@ fn locking_or_removing_the_item_invalidates_existing_handles() {
     assert!(s.lookup().unwrap().unwrap().wrap(vec![9]).is_ok());
 }
 
+#[cfg(feature = "identity-bootstrap")]
+struct MutablePlatform<'a> {
+    vault: &'a Fake,
+    policy: Cell<Policy>,
+}
+#[cfg(feature = "identity-bootstrap")]
+impl Provider for MutablePlatform<'_> {
+    fn store(&self) -> (crate::KeyStore, &str) {
+        self.vault.store()
+    }
+    fn policy(&self) -> Policy {
+        self.policy.get()
+    }
+    fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError> {
+        Ok(self.vault.find(slot)?.map(|item| -> Box<dyn Operation> {
+            Box::new(Envelope(slot, item.key, self.policy(), item.reference))
+        }))
+    }
+    fn provision(&self, slot: Slot) -> Result<(), StoreError> {
+        self.vault.provision(slot)
+    }
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn platform_restart_never_replaces_or_adopts_an_item() {
+    use crate::{
+        KeyStore,
+        identity_files::{
+            LocalFiles,
+            bootstrap::{Slot as HostSlot, Startup},
+        },
+    };
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("vis-test-platform-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    let slot = Slot {
+        owner: Custodian::Gateway,
+        ..SLOT
+    };
+    let vault = Fake::default();
+    let files = LocalFiles::open(&home, slot.owner).unwrap();
+    let open = |first, request, provider: &dyn Provider, policy| {
+        let secrets = Secrets::bind(slot, policy, provider)?;
+        Startup {
+            home: &home,
+            gateway: HostSlot {
+                files: &files,
+                secrets: &secrets,
+            },
+            local: None,
+            allow_first_use: first,
+        }
+        .open(&home, request)
+    };
+    let backend = MutablePlatform {
+        vault: &vault,
+        policy: Cell::new(OS),
+    };
+    let platform = |first| open(first, KeyStore::Auto, &backend, backend.policy());
+    assert!(platform(false).is_err());
+    vault.locked.set(true);
+    assert_eq!(platform(true), Err(Locked));
+    vault.locked.set(false);
+    vault.insert(slot, &[5; 32]).unwrap();
+    assert_eq!(platform(true), Err(Locked));
+    vault.item.take();
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    let first = open(true, KeyStore::Platform, &backend, OS).unwrap();
+    let snapshot =
+        || ["identity.sealed", "installation.pins"].map(|name| fs::read(home.join(name)).unwrap());
+    let before = snapshot();
+    // Fix the two policy bytes independently of provider selection.
+    let encoded = [
+        b"vis:identity:protection\0gate".as_slice(),
+        &slot.id,
+        &[2, 2],
+        b"platform\0test-vault",
+    ]
+    .concat();
+    assert_eq!(
+        first.protection.gateway.as_slice(),
+        ring::digest::digest(&ring::digest::SHA256, &encoded).as_ref()
+    );
+    for policy in [
+        Policy::both(Software),
+        Policy::both(Protection::HardwareWrapped),
+    ] {
+        backend.policy.set(policy);
+        assert!(Secrets::bind(slot, policy, &backend).is_ok());
+        assert_eq!(platform(true), Err(Locked));
+        assert_eq!(vault.revision.get(), 2);
+        assert_eq!(snapshot(), before);
+    }
+    backend.policy.set(OS);
+    assert_eq!(platform(false), Ok(first));
+    vault.locked.set(true);
+    assert_eq!(platform(true), Err(Locked));
+    vault.locked.set(false);
+    let saved = vault.item.take().unwrap();
+    assert_eq!(platform(true), Err(Locked));
+    assert!(vault.item.borrow().is_none());
+    vault.item.replace(Some(Zeroizing::new(vec![1])));
+    assert!(platform(false).is_err());
+    vault.item.replace(Some(saved.clone()));
+    assert_eq!(platform(false), Ok(first));
+    let key = WrappingKey::import(saved.to_vec()).unwrap();
+    assert_eq!(
+        open(true, KeyStore::Auto, &key, Policy::both(Software)),
+        Err(StoreError::Conflict)
+    );
+    vault.item.take();
+    vault.insert(slot, &saved).unwrap();
+    assert_eq!(platform(true), Err(StoreError::Conflict));
+    assert_eq!(before, snapshot());
+    fs::remove_dir_all(&home).unwrap();
+}
+
 // Model the operation boundary, not a hardware security guarantee.
 struct Device {
     policy: Cell<Policy>,
@@ -205,6 +330,10 @@ impl Operation for Session<'_> {
     }
 }
 impl Provider for Device {
+    #[cfg(feature = "identity-bootstrap")]
+    fn store(&self) -> (crate::KeyStore, &str) {
+        (crate::KeyStore::Hardware, "device")
+    }
     fn policy(&self) -> Policy {
         self.policy.get()
     }
