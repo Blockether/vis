@@ -24,14 +24,10 @@ export function composerSuggestionListId(kind: ComposerSuggestionsProps['kind'])
   return kind === 'files' ? 'file-mention-list' : 'slash-command-list';
 }
 
-// This list is absolutely positioned inside the composer footer, so it is laid out against
-// that footer's PADDING box and the footer's own gutters do not inset it. To stand exactly
-// as wide as the input box it repeats those gutters at every breakpoint: safe areas, the
-// 46rem reading column at `sm`, the 6xl container on a pointer device. Keeping only the `sm`
-// rule left it narrower than a composer widened to `mouse:max-w-6xl`; dropping the gutters
-// made it overhang the input. Its test pins the mirror against `SessionScreen`.
+// The list stands inside the composer card and joins its top edge: as wide as the card,
+// no gap, the card's top corners carried up to the list.
 const FRAME =
-  'absolute bottom-full left-[max(0.875rem,env(safe-area-inset-left))] right-[max(0.875rem,env(safe-area-inset-right))] mb-1.5 max-h-[min(20rem,55dvh)] overflow-y-auto rounded-lg border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none sm:left-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:right-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:left-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:right-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))]';
+  'absolute -inset-x-px bottom-full z-10 max-h-[min(20rem,55dvh)] overflow-y-auto rounded-t-2xl border border-b-0 border-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none';
 
 /** Show `option` inside `list`, below its sticky `header`. Move no other scroller and keep the caret. */
 function revealOption(list: HTMLElement, header: HTMLElement | null, option: HTMLElement) {

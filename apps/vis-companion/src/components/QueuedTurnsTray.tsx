@@ -86,9 +86,9 @@ export function QueuedTurnsTray({
 
   return (
     <>
-      {/* The queue is its own card above the composer, framed like the @file list: dark title band, ruled rows. */}
+      {/* The queue joins the composer card's top edge, framed like the @file list: dark title band, ruled rows. */}
       {queued.length > 0 && (
-        <div data-chip-frame className="@container mb-1.5 overflow-clip rounded-lg border border-dialog-edge bg-panel">
+        <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
           <div className="flex items-center gap-1.5 bg-dialog-title px-3 py-2 font-mono text-meta font-bold text-dialog-title-foreground">
             QUEUED · {queued.length}
             {paused && (

@@ -7366,18 +7366,6 @@ export function SessionScreen({
             {/* A subagent session takes no input: its leader gives it work. */}
             {!isSubagent && (
               <>
-              <ComposerSuggestions
-                kind="files"
-                items={fileMatches}
-                selectedIndex={fileIndex}
-                onSelect={(file) => completeFile(file.name)}
-              />
-              <ComposerSuggestions
-                kind="slashes"
-                items={slashMatches}
-                selectedIndex={slashIndex}
-                onSelect={completeSlash}
-              />
 
               {isVoicePanelShown && (
                 <div className="mb-1.5 empty:hidden">
@@ -7422,8 +7410,22 @@ export function SessionScreen({
                 onError={setError}
               />
               {/* The composer card: the draft and its controls. Its own ground and frame set
-                it apart from the transcript; focus lights the frame. */}
-              <div data-composer-card className="rounded-2xl border border-edge bg-input transition-colors focus-within:border-accent">
+                it apart from the transcript; focus lights the frame. The queue and the
+                completion lists join its top edge, so its top corners go square under them. */}
+              <div data-composer-card className={`relative rounded-2xl border border-edge bg-input transition-colors focus-within:border-accent ${visibleQueue.length || fileMatches.length || slashMatches.length ? 'rounded-t-none' : ''}`}
+              >
+                <ComposerSuggestions
+                  kind="files"
+                  items={fileMatches}
+                  selectedIndex={fileIndex}
+                  onSelect={(file) => completeFile(file.name)}
+                />
+                <ComposerSuggestions
+                  kind="slashes"
+                  items={slashMatches}
+                  selectedIndex={slashIndex}
+                  onSelect={completeSlash}
+                />
 
               {isArchived && (
                 <SessionArchivedBar isUnarchiving={isUnarchiving} error={unarchiveError} onUnarchive={() => void unarchive()} />
