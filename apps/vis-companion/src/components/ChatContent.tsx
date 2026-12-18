@@ -860,7 +860,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           start={start}
           role="list"
           style={{ '--marker-column': `${String(last).length + 2}ch` } as CSSProperties}
-          className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 pl-[2ch]`}
+          className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 mouse:pl-[2ch]`}
         >
           {list}
         </ol>
@@ -1007,7 +1007,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {/* The scroll viewport owns the frame; separate cell borders stay inside
             it in WebKit, including the bottom edge and partly visible columns. */}
         <table
-          className={`w-full border-separate border-spacing-0 ${compact ? 'text-meta' : 'text-ui mouse:text-title'} [&_a]:[word-break:normal] [&_code]:[word-break:normal]`}
+          className={`w-full border-separate border-spacing-0 ${compact ? 'text-meta' : 'text-body mouse:text-title'} [&_a]:[word-break:normal] [&_code]:[word-break:normal]`}
         >
           {table}
         </table>
@@ -1033,7 +1033,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     ul: ({ children: list }) => (
       <ul
         role="list"
-        className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 pl-[2ch]`}
+        className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 mouse:pl-[2ch]`}
       >
         {list}
       </ul>
@@ -5710,11 +5710,11 @@ export const AssistantMessage = memo(function AssistantMessage({
           beforeCard={team != null}
         />
         {team}
-        {/* Desktop messages share the reading scale with the composer and session title.
-            Controls and tool payloads stay compact; touch keeps its existing density. */}
+        {/* Messages share the reading scale with the composer and session title: 12px on
+            touch, 13px with a mouse. Controls and tool payloads stay compact. */}
         {(shownBlocks.length > 0 || fallback || emptyStatus) && (
           <div
-            className={`space-y-2.5 bg-answer text-ui mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
+            className={`space-y-2.5 bg-answer text-body mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
             data-transcript-part
           >
             {shownBlocks.map((block) => (
@@ -6838,7 +6838,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       <div
-        className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+        className={`block whitespace-pre-wrap break-words text-body mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
@@ -6884,7 +6884,7 @@ function RichUserMessage({
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
         <div
-          className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+          className={`block whitespace-pre-wrap break-words text-body mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
         >
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />

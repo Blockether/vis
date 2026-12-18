@@ -837,7 +837,8 @@
    in-flow `::before` drops onto its own line inside a loose item (`<li><p>`), so the
    marker is positioned out of flow and the item pays for it in padding. The columns
    follow the TUI: every marker sits on the block's left
-   edge and the text starts one marker width in. `role="list"` on the list element keeps
+   edge and the text starts one marker width in. A phone puts the marker on the text
+   column itself; a mouse layout indents the list by one more marker width. `role="list"` on the list element keeps
    the semantics WebKit drops together with `list-style: none`. */
 .markdown-list {
   list-style: none;
