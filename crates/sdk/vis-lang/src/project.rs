@@ -28,11 +28,32 @@ pub const IGNORED_DIRECTORIES: &[&str] = &[
     "venv",
 ];
 
+/// `path` with links resolved, absolute. Inside a Windows AppContainer the
+/// final-path query is denied even for a granted file, so a path that exists
+/// is then made absolute without resolving links.
+///
+/// # Errors
+/// The path does not exist or cannot be read.
+pub fn real_path(path: &Path) -> io::Result<PathBuf> {
+    resolve(path, |path| fs::canonicalize(path))
+}
+
+fn resolve(path: &Path, canonical: impl Fn(&Path) -> io::Result<PathBuf>) -> io::Result<PathBuf> {
+    match canonical(path) {
+        Err(error)
+            if error.kind() == io::ErrorKind::PermissionDenied && fs::metadata(path).is_ok() =>
+        {
+            std::path::absolute(path)
+        }
+        resolved => resolved,
+    }
+}
+
 /// The nearest directory at or above `start` that holds one of `markers`,
 /// such as `package.json`; `start` itself, or its directory, when none does.
 #[must_use]
 pub fn project_root(start: &Path, markers: &[&str]) -> PathBuf {
-    let here = fs::canonicalize(start).unwrap_or_else(|_| start.to_owned());
+    let here = real_path(start).unwrap_or_else(|_| start.to_owned());
     let here = if here.is_file() {
         here.parent().map_or_else(|| here.clone(), Path::to_owned)
     } else {
@@ -57,7 +78,7 @@ pub fn source_files(
 ) -> io::Result<Vec<PathBuf>> {
     let mut found = BTreeSet::new();
     for path in paths {
-        let start = fs::canonicalize(path.as_ref())?;
+        let start = real_path(path.as_ref())?;
         if start.is_file() {
             found.insert(start);
             continue;
@@ -202,6 +223,18 @@ mod tests {
         assert_eq!(source_files(&[&dir.0], &[".js"], 1).unwrap().len(), 1);
         assert!(source_files(&[Path::new("/")], &[".js"], 10).is_err());
         assert!(source_files(&[dir.0.join("gone")], &[".js"], 10).is_err());
+    }
+
+    // User report: on Windows every jailed py.check said "Access is denied":
+    // the AppContainer may open the file but not ask for its final path.
+    #[test]
+    fn a_denied_final_path_query_still_finds_the_file() {
+        let dir = scratch("denied");
+        let file = dir.0.join("a.py");
+        fs::write(&file, "").unwrap();
+        let deny = |_: &Path| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(resolve(&file, deny).unwrap(), file);
+        assert!(resolve(&dir.0.join("gone.py"), deny).is_err());
     }
 
     #[test]
