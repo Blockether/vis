@@ -40,12 +40,14 @@ m = await read_session(search="sccache tmp")      # matches; works with id and a
 Session
   id, title, channel, model, created_at, turn_count, usage
   turns: [Turn]                    # the selected turns only
+  events: Events                   # the gateway event journal of the session
 
 Turn
   position, id, status, duration_ms, usage
   request: Text                    # a Council turn also has author
   answer:  Text | None
   iterations: [Iteration]
+  events: Events                   # journal rows with this turn_id
 
 Iteration
   position, id, status, model, duration_ms
@@ -63,6 +65,12 @@ Log
   name, bytes, lines
   block: int | None                # the block that started the process
   text: Text
+
+Events                             # a handle
+  await events.read() -> [Event]   # rows in seq order
+
+Event
+  type, seq, ts, turn_id?, fields  # fields: the rest of the journal row
 
 Text                               # a handle
   chars                            # length in characters
@@ -101,6 +109,18 @@ The parts are internal; the caller gets one `str`. The wire limit stays as it is
 A text of at most 160 characters is whole in `preview`, and `read()` returns it
 with no call. A handle is plain data, so it survives a checkpoint.
 
+## Events
+
+The gateway keeps one event journal per session (`vis-events`, `FileJournal`).
+A row has `type`, `seq`, `ts`, `session_id` and, for turn events, `turn_id`.
+`Session.events` reads every retained row; `Turn.events` reads the rows of that
+turn. The journal is bounded (`MAX_JOURNAL_BYTES`, 16 MiB) and drops old rows,
+so `read()` returns what is retained. `Events.first_seq` names the oldest
+retained row; `Events.complete` is false when rows before it are gone.
+
+`read()` uses the same internal binding as `Text.read()`, with an events
+address, and the same parts on the wire.
+
 ## Logs on iterations
 
 - Routing: each line of `logs/<date>/routing/<session>.jsonl` has `turn_id`
@@ -115,6 +135,20 @@ with no call. A handle is plain data, so it survives a checkpoint.
 - A background process that lives across several iterations belongs to the
   iteration that started it.
 - An expired log file (`tool-output` retention) is left out of the list.
+
+## Prompt
+
+The guide `history` in `vis-python-runtime/package/session/vis-runtime.json`
+and the binding description say how to read. The guide is:
+
+```text
+History: `s = await read_session()` prints an index of turns; `turn=N` or
+`from_turn=A, to_turn=B` selects, `id` reads another session, `search="words"`
+gives matches. Walk it in Python: s.turns[i].iterations[j].blocks[k].
+code, stdout, error, answer and request are handles: `await x.read()` gives the
+whole text. Logs: iteration.logs[n].text. Events: s.events or turn.events,
+`await x.read()`.
+```
 
 ## search
 
@@ -196,7 +230,7 @@ The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 - Usage stays as the `usage` field on `Session` and `Turn`.
 - Council input stays on `Turn.request`, with the author.
 - Errors stay on `Block.error`, so `diagnosis` is a list comprehension.
-- The event journal (`events`) is not part of history.
+- The event journal is `Session.events` and `Turn.events`.
 
 ## Tests
 
@@ -208,7 +242,10 @@ The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 4. Ranges: `turn`; `from_turn` and `to_turn`; a turn out of range; `turn` with a
    range; old arguments fail with the new call.
 5. `search`: coordinates are right, and `source.read()` holds the matching line.
-6. Logs: routing lines go to their iteration; a shell log goes to the block and
+6. Events: `Turn.events.read()` gives only that turn's rows; a rotated
+   journal sets `complete` to false.
+7. Logs: routing lines go to their iteration; a shell log goes to the block and
    iteration that started it; a background shell stays on its first iteration.
-7. A `Text` handle still reads after a checkpoint and restore.
-8. `/inspect` answers 404.
+8. A `Text` handle still reads after a checkpoint and restore.
+9. `/inspect` answers 404.
+10. The prompt guide names `await x.read()`.
