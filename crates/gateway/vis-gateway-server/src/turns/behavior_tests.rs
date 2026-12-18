@@ -1157,8 +1157,13 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
                 assert_eq!(hints.len(), 1);
                 assert!(hints[0].starts_with(expected), "{hints:?}");
                 let prior = calls.len() - 1;
+                let key = if prior == 1 {
+                    "t1".into()
+                } else {
+                    format!("t1-t{prior}")
+                };
                 assert!(
-                    hints[0].contains(&format!("session.fold(\"-t{prior}\")")),
+                    hints[0].contains(&format!("session.fold({key:?})")),
                     "{hints:?}"
                 );
             } else {

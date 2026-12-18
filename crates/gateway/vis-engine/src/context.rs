@@ -352,9 +352,7 @@ pub fn utilization(
     can_fold: bool,
     fold_call: impl FnOnce() -> Option<String>,
 ) -> Utilization {
-    let hint = measured
-        .filter(|_| can_fold)
-        .and_then(|used| hint(used, budget.auto_compress_above, fold_call));
+    let hint = measured.and_then(|used| hint(used, budget, || can_fold.then(fold_call).flatten()));
     Utilization {
         auto_compress_above: budget.auto_compress_above,
         model_input_limit: budget.model_input_limit,
@@ -365,11 +363,13 @@ pub fn utilization(
     }
 }
 
-fn hint(used: u64, cap: u64, fold_call: impl FnOnce() -> Option<String>) -> Option<String> {
-    if cap == 0 || (used as u128) * 4 < (cap as u128) * 3 {
+fn hint(used: u64, budget: Budget, fold_call: impl FnOnce() -> Option<String>) -> Option<String> {
+    let cap = budget.auto_compress_above;
+    let at_limit = budget.model_input_limit > 0 && used >= budget.model_input_limit;
+    let required = at_limit || (cap > 0 && used >= cap);
+    if !required && (cap == 0 || used < cap - cap / 4) {
         return None;
     }
-    let required = used > cap;
     let urgent = (used as u128) * 10 >= (cap as u128) * 9;
     let action = if required {
         "ACTION REQUIRED"
@@ -392,11 +392,19 @@ fn hint(used: u64, cap: u64, fold_call: impl FnOnce() -> Option<String>) -> Opti
     );
     let Some(call) = fold_call() else {
         return required.then(|| {
-            format!(
-                "Context over budget: {} of {}. Keep tool output small.",
-                fmt(used),
-                fmt(cap)
-            )
+            if at_limit {
+                format!(
+                    "ACTION REQUIRED: Input limit reached: {} of {}. Keep tool output small.",
+                    fmt(used),
+                    fmt(budget.model_input_limit)
+                )
+            } else {
+                format!(
+                    "ACTION REQUIRED: Context at or over budget: {} of {}. Keep tool output small.",
+                    fmt(used),
+                    fmt(cap)
+                )
+            }
         });
     };
     if urgent {

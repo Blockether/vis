@@ -567,6 +567,13 @@ fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
     );
     let idle = context::utilization(budget, Some(229999), true, || None);
     assert_eq!(idle.hint, None);
+    for (used, can_fold) in [(230000, true), (230000, false), (400000, false)] {
+        let critical = context::utilization(budget, Some(used), can_fold, || None);
+        assert!(
+            critical.hint.is_some(),
+            "missed critical pressure at {used}"
+        );
+    }
     let over = context::utilization(budget, Some(300000), true, || None);
     let warning = over.hint.unwrap();
     assert!(warning.contains("300k of 230k"));
