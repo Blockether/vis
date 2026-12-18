@@ -247,6 +247,7 @@ pub(super) use tasks::Handles as TaskHandles;
 pub(super) struct FoldBinding {
     pub store: crate::store::NativeStore,
     pub active: crate::store::guest_files::Active,
+    pub audit: Rc<crate::turns::FoldAudit>,
     pub ledger: Rc<vis_engine::fold::Ledger>,
     /// Folds that blocks completed since the session tool last read this count.
     pub count: Rc<std::cell::Cell<u64>>,
@@ -589,13 +590,22 @@ async fn dispatch(
         let key = fields.remove("key").ok_or_else(invalid)?;
         let store = binding.store.clone();
         let gist = fields.remove("gist");
+        let audit = binding.audit.clone();
+        let before = binding.ledger.snapshot();
         return guard
             .publish(Some(binding.count.clone()), async move {
                 store
                     .fold_session(run, iteration, key, gist)
                     .await
                     .map_err(|_| fold_failed())?
-                    .map_err(fold_refusal)
+                    .map(|(mut receipt, after)| {
+                        audit.manual(&before, &after, &mut receipt);
+                        (receipt, after)
+                    })
+                    .map_err(|error| {
+                        audit.rejected(&before);
+                        fold_refusal(error)
+                    })
             })
             .await
             .map_err(|_| fold_failed())?

@@ -244,6 +244,21 @@ fn fold_key(
             }
         })
     };
+    // A single new result should not starve a broad, settled prefix.
+    let next = vis_engine::fold::folded_turn_prefix(ledger).saturating_add(1);
+    if steps
+        .iter()
+        .rev()
+        .take_while(|s| s.turn == turn)
+        .take(2)
+        .count()
+        < 2
+        && let Some((first, last)) = widest_range(prior.difference(&blocked_turns).copied())
+        && first == next
+        && last > first
+    {
+        return Some(format!("t{first}-t{last}"));
+    }
     if let Some(key) = step_key(turn) {
         return Some(key);
     }
@@ -328,6 +343,18 @@ mod tests {
             fold_key(12, [1, 2, 3, 10].into_iter(), scopes(12, [1, 2, 4, 5]), &[]).as_deref(),
             Some("t12/i4-i5"),
             "prefer settled current work, keeping the longest reusable prefix on ties"
+        );
+    }
+
+    #[test]
+    fn prefer_a_whole_unfolded_prefix_over_one_recent_step() {
+        let saved: Intent = serde_json::from_value(json!({
+            "issued_turn":4,"issued_iteration":1,"turns":[1],"scopes":[]
+        }))
+        .unwrap();
+        assert_eq!(
+            fold_key(5, 1..5, scopes(5, [1]), &[saved]).as_deref(),
+            Some("t2-t3")
         );
     }
 

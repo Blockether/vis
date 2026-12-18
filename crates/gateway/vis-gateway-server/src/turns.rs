@@ -14,10 +14,12 @@ pub(crate) use delegation::project_agent_checkpoint;
 use delegation::{DelegationCheckpoint, StoredCheckpoint, delegation_history};
 #[cfg(feature = "turn-fixture")]
 pub(crate) mod fixture;
+mod fold_audit;
 pub(crate) mod goals;
 mod host_commands;
 mod injection;
 mod media;
+pub(crate) use fold_audit::FoldAudit;
 mod pressure;
 mod rescue;
 mod restart;
@@ -100,6 +102,7 @@ pub(crate) struct RuntimePrompt {
     pub(crate) runtime: vis_engine::prompt::Runtime,
     pub(crate) input: vis_engine::prompt::PromptInput,
     pub(crate) live: Rc<LiveCapabilities>,
+    pub(crate) audit: Rc<FoldAudit>,
     pub(crate) folds: Rc<vis_engine::fold::Ledger>,
 }
 
@@ -210,7 +213,7 @@ impl Observation {
         &mut self,
         record: &Record,
     ) -> (Option<usage::RequestHealth>, Vec<rescue::usage::SideCall>) {
-        let health = matches!(record, Record::Step(step) if step.usage.is_some())
+        let health = matches!(record, Record::Step(step) if step.usage.is_some() || self.request_health.as_ref().is_some_and(|h|h.fields.get("fold_events").is_some()))
             .then(|| self.request_health.take())
             .flatten();
         (health, core::mem::take(&mut self.side_calls))
@@ -639,6 +642,7 @@ impl NativeTurns {
             }
             let mut prior = None;
             let prompt = execution.runtime_prompt;
+            let audit = prompt.as_ref().map(|p|p.audit.clone()).unwrap_or_default();
             let mut sections = Vec::new();
             if let Some(prompt) = &prompt {
                 standing = prompt.input.standing_context.clone();
@@ -755,10 +759,12 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                     None
                 }
             };
+            audit.start(measured.as_ref());
             let policy = TurnPolicy {
                 accepts_audio: execution.accepts_audio,
                 turn_position: turn.position.unwrap_or(1),
                 measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
+                audit,
                 failed_compaction: Cell::new(None),
                 host: this.clone(),
                 state: state.clone(),
@@ -2384,6 +2390,7 @@ struct TurnPolicy {
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
     measured: Cell<pressure::Measurement>,
+    audit: Rc<FoldAudit>,
     failed_compaction: Cell<Option<u64>>,
     host: NativeTurns,
     state: Rc<Mutex<Session>>,
@@ -2456,6 +2463,8 @@ impl TurnPolicy {
                         .record(route, tokens, self.sent_at.get().unwrap_or(now), now);
                 usage::observe_cache(&mut slot.cache, request, route, tokens, now)
             });
+            self.audit
+                .settle(&mut fields, Some(tokens), budget.auto_compress_above, cache);
             let tier = route.and_then(|route| {
                 vis_llm_providers::presets::CodexTier::requested(
                     &route.provider,
@@ -2471,6 +2480,25 @@ impl TurnPolicy {
                 cache,
                 tier,
             });
+        } else {
+            // Do not attribute this batch to a later, unrelated provider sample.
+            let mut fields = json!({});
+            let budget =
+                self.context_budget(request, reply.route.as_ref().or(request.route.as_ref()));
+            self.audit
+                .settle(&mut fields, None, budget.auto_compress_above, None);
+            if fields.get("fold_events").is_some() {
+                self.state
+                    .lock()
+                    .await
+                    .observations
+                    .entry(request.run.turn_id.clone())
+                    .or_default()
+                    .request_health = Some(usage::RequestHealth {
+                    fields,
+                    ..Default::default()
+                });
+            }
         }
     }
 
@@ -2742,6 +2770,14 @@ impl driver::Policy for TurnPolicy {
         (snapshot, shown)
     }
 
+    fn replay_spans(
+        &self,
+        request: &driver::CallRequest,
+        spans: Vec<(u64, std::ops::Range<usize>)>,
+    ) {
+        self.audit.capture(self, request, spans);
+    }
+
     fn project(&self, request: &mut driver::CallRequest) {
         let folds = self
             .folds
@@ -2832,7 +2868,9 @@ impl driver::Policy for TurnPolicy {
         mut request: driver::CallRequest,
     ) -> Result<driver::CallRequest, RunError> {
         // Reminders are for this send, not for delegation or replay after overflow.
+        let count = request.request.messages.len();
         self.project_pressure(&mut request);
+        self.audit.hint.set(request.request.messages.len() > count);
         self.images.borrow().project(&mut request);
         if !request
             .request
@@ -3016,11 +3054,12 @@ impl driver::Policy for TurnPolicy {
     }
 
     async fn iteration_settled(&self, _run: &Run) {
+        self.audit.clear_replay();
         self.shell_update(true).await;
     }
 
     fn confirmed(&self, iteration: u64, _: usize, wire: &canonical::CanonicalRequest) {
-        self.images.take();
+        self.audit.images.replace(self.images.take());
         let sent = self.context_sync.borrow_mut().confirm(iteration, |note| {
             includes_context(&wire.messages, iteration, note)
         });
@@ -3513,6 +3552,7 @@ mod tests {
             },
             input: PromptInput::default(),
             live: live.clone(),
+            audit: Rc::default(),
             folds: Rc::default(),
         };
         let initial = prompt.render(Audience::Leader, true);

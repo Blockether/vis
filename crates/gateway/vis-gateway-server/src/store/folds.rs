@@ -25,6 +25,7 @@ pub(crate) struct History {
     pub fingerprints: Arc<Vec<vis_engine::cache::Fingerprint>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Prior {
     pub start: usize,
     pub count: usize,

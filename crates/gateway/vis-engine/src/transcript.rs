@@ -526,8 +526,10 @@ pub(crate) fn finish_replay(
     position: u64,
     target: Option<&Route>,
     visible: &Visibility<'_>,
-) {
+) -> Vec<(u64, std::ops::Range<usize>)> {
+    let mut spans = Vec::with_capacity(steps.len());
     for step in steps {
+        let start = messages.len();
         if let Some(owner) = visible.owner_index(
             position,
             Some(Scope {
@@ -539,6 +541,7 @@ pub(crate) fn finish_replay(
         } else {
             messages.extend(step.replay(target, None));
         }
+        spans.push((step.position, start..messages.len()));
     }
 
     // A retry can drop just one pair. Mark every result sharing its scope
@@ -558,6 +561,7 @@ pub(crate) fn finish_replay(
             }
         }
     }
+    spans
 }
 
 fn push_gist(

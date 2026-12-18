@@ -401,9 +401,12 @@ impl TurnPolicy {
             {
                 prompt::mark_cache(&mut messages, ttl, request.standing_context.as_deref());
             }
+            self.audit_compaction(request, &messages, "proactive", "applied");
             request.request_mut().messages = messages;
             request.cache = None;
             request.history = None;
+        } else {
+            self.audit_compaction(request, &request.request.messages, "proactive", "unchanged");
         }
         Ok(())
     }
@@ -422,6 +425,16 @@ impl TurnPolicy {
             Some(Compaction::Excerpts(messages)) => retry.messages = messages,
             None => (),
         }
+        self.audit_compaction(
+            request,
+            &retry.messages,
+            "emergency",
+            if retry.committed {
+                "applied"
+            } else {
+                "transport-only"
+            },
+        );
         protect_survivors(&request.request.messages, &mut retry.messages);
         Ok(())
     }

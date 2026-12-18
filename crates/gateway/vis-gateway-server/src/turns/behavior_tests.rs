@@ -288,6 +288,7 @@ impl Factories for Scripted {
                     },
                     input: Default::default(),
                     live: Rc::default(),
+                    audit: Rc::default(),
                     folds: Rc::default(),
                 }),
                 limits: vis_engine::limits::TurnLimits::default(),
@@ -2444,6 +2445,17 @@ fn image_rescue(compact: Option<&'static str>) {
                 health["before_fold_input_tokens"].as_u64(),
                 hold.then_some(810)
             );
+            if index == 0 {
+                let event = &health["fold_events"][0];
+                assert_eq!(event["fold_kind"], "emergency");
+                assert_eq!(event["before_input_tokens"], 810);
+                assert_eq!(event["after_input_tokens"], 500);
+                assert_eq!(event["hint_emitted"], false);
+                assert_eq!(
+                    event["outcome"],
+                    if hold { "applied" } else { "transport-only" }
+                );
+            }
             assert_eq!(health["stale"], false);
         }
         {

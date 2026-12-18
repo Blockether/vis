@@ -622,6 +622,7 @@ impl Installed {
         }
         let live = Rc::new(RefCell::new(None));
         let folds = Rc::default();
+        let audit = Rc::default();
         let lazy = LazyWorker {
             host: Rc::downgrade(self),
             sources,
@@ -645,6 +646,7 @@ impl Installed {
             session_context: Default::default(),
             shell_context: self.shell_context.clone(),
             live: live.clone(),
+            audit: Rc::clone(&audit),
             folds: Rc::clone(&folds),
             fold_count: Rc::default(),
             sampling,
@@ -682,6 +684,7 @@ impl Installed {
                 runtime: prompt,
                 input,
                 live,
+                audit,
                 folds,
             },
         )))
@@ -1053,6 +1056,7 @@ pub(super) struct LazyWorker {
     session_context: RefCell<SessionContext>,
     shell_context: vis_tools::native::ShellContext,
     live: Rc<crate::turns::LiveCapabilities>,
+    audit: Rc<crate::turns::FoldAudit>,
     folds: Rc<vis_engine::fold::Ledger>,
     fold_count: Rc<Cell<u64>>,
     /// The model of the turn, for an MCP sampling request.
@@ -2082,6 +2086,7 @@ impl LazyWorker {
             bindings.fold = Some(super::callbacks::FoldBinding {
                 store: self.store.clone(),
                 active: scope.owner.clone(),
+                audit: Rc::clone(&self.audit),
                 ledger: Rc::clone(&self.folds),
                 count: Rc::clone(&self.fold_count),
             });

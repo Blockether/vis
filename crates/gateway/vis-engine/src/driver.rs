@@ -303,6 +303,9 @@ pub trait Policy {
     async fn input(&self, _run: &Run, _iteration: u64) -> Vec<Message> {
         Vec::new()
     }
+    /// Current step boundaries before projection, including hidden steps.
+    fn replay_spans(&self, _request: &CallRequest, _spans: Vec<(u64, std::ops::Range<usize>)>) {}
+
     /// Refresh route, change the stable prompt, or compact the model projection before send.
     fn project(&self, _request: &mut CallRequest) {}
     /// Committed folds and one flag per gist already anchored in prior history.
@@ -813,7 +816,7 @@ impl<P: Policy> Driver<'_, P> {
                 crate::cache::root_key(self.plan.root.as_deref(), self.plan.leader_id.as_deref());
         }
         let (ledger, mut shown) = self.ports.policy.folds();
-        finish_replay(
+        let spans = finish_replay(
             &mut request.messages,
             &mut shown,
             &self.plan.steps,
@@ -835,6 +838,7 @@ impl<P: Policy> Driver<'_, P> {
             cache: None,
             history: None,
         };
+        self.ports.policy.replay_spans(&call, spans);
         self.ports.policy.project(&mut call);
         if !self.plan.attachment_descriptors.is_empty() {
             call.history = None;
