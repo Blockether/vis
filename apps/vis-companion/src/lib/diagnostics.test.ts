@@ -39,6 +39,11 @@ vi.mock('./wake', () => ({
   },
 }));
 
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { getPlatform: () => 'ios', isNativePlatform: () => true },
+}));
+vi.mock('@capacitor/app', () => ({ App: { getInfo: async () => ({ version: 'test' }) } }));
+
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { LibraryNoCloud: 'LIBRARY_NO_CLOUD' },
   Encoding: { UTF8: 'utf8' },

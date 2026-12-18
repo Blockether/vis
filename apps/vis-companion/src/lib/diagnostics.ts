@@ -5,6 +5,7 @@ import { Directory, Encoding, Filesystem, type FileInfo } from '@capacitor/files
 import { shareArtifact } from './artifact-share';
 import { APP_BUILD_COMMIT, APP_BUILD_NUMBER } from './build-info';
 import { APP_MIN_GATEWAY_PROTOCOL, APP_PROTOCOL, APP_VERSION } from './compat';
+import { createWebLog, type WebLogEntry } from './diagnostics-web';
 import { onAway, onWake, type WakeInfo } from './wake';
 
 export type DiagnosticLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -79,6 +80,8 @@ const RETAIN_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const LOG_STORAGE = Directory.LibraryNoCloud;
 const SECRET_KEY = /authorization|cookie|credential|password|passcode|secret|token|api[-_]?key/iu;
 const encoder = new TextEncoder();
+const webLog = createWebLog(MAX_RETAINED_BYTES, RETAIN_FOR_MS);
+let webLogReady: Promise<void> | undefined;
 const runStamp = new Date().toISOString().replace(/[-:.TZ]/gu, '');
 const runNonce =
   globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Math.random().toString(16).slice(2, 10);
@@ -214,6 +217,47 @@ async function pruneRetainedLogs(reserveBytes = 0): Promise<void> {
   }
 }
 
+async function readLogFile(file: FileInfo): Promise<string> {
+  const result = await Filesystem.readFile({
+    path: `${LOG_DIRECTORY}/${file.name}`,
+    directory: LOG_STORAGE,
+    encoding: Encoding.UTF8,
+  });
+  const text = typeof result.data === 'string' ? result.data : await result.data.text();
+  return text.endsWith('\n') ? text : `${text}\n`;
+}
+
+async function importWebLogs(): Promise<void> {
+  const files = (await retainedFiles()).sort((left, right) => left.name.localeCompare(right.name));
+  if (!(await webLog.hasImportedLegacy())) await copyLegacyLogs(files);
+  for (const file of files) {
+    try {
+      await Filesystem.deleteFile({ path: `${LOG_DIRECTORY}/${file.name}`, directory: LOG_STORAGE });
+    } catch (cause) {
+      // A concurrent import may have already removed the same file.
+      if ((await retainedFiles()).some(({ name }) => name === file.name)) throw cause;
+    }
+  }
+}
+
+async function copyLegacyLogs(files: FileInfo[]): Promise<void> {
+  const entries: WebLogEntry[] = [];
+  const now = Date.now();
+  for (const file of files) {
+    const at = file.mtime ?? file.ctime ?? now;
+    if (now - at > RETAIN_FOR_MS) continue;
+    try {
+      const text = await readLogFile(file);
+      entries.push({ at, text, bytes: encoder.encode(text).byteLength });
+    } catch (cause) {
+      // Another tab may already have imported and removed the file.
+      if (await webLog.hasImportedLegacy()) return;
+      throw cause;
+    }
+  }
+  await webLog.importLegacy(entries);
+}
+
 function enqueue(work: () => Promise<void>): void {
   writeQueue = writeQueue.then(work).catch((cause) => {
     storageFailure = errorOf(cause);
@@ -221,8 +265,16 @@ function enqueue(work: () => Promise<void>): void {
 }
 
 async function appendRecord(line: string): Promise<void> {
-  await ensureDirectory();
   const bytes = encoder.encode(line).byteLength;
+  if (!Capacitor.isNativePlatform()) {
+    webLogReady ??= importWebLogs().catch((cause) => {
+      storageFailure = errorOf(cause);
+    });
+    await webLogReady;
+    await webLog.append({ at: Date.now(), text: line, bytes });
+    return;
+  }
+  await ensureDirectory();
   let rotated = false;
   if (segmentBytes > 0 && segmentBytes + bytes > MAX_FILE_BYTES) {
     segment += 1;
@@ -542,25 +594,24 @@ async function maybeGzip(blob: Blob): Promise<{ blob: Blob; suffix: string; medi
   }
 }
 
-/** Flush, bundle and hand retained app logs to the platform share sheet or browser download. */
-export async function exportDiagnostics(): Promise<string> {
-  recordDiagnostic('info', 'diagnostics', 'export_requested');
-  await flushDiagnostics();
+async function readRetainedLogs(): Promise<string[]> {
+  if (!Capacitor.isNativePlatform()) {
+    try {
+      return await webLog.retainedText();
+    } catch (cause) {
+      storageFailure = errorOf(cause);
+      return [];
+    }
+  }
   const files = (await retainedFiles()).sort(
     (left, right) =>
       (left.mtime ?? left.ctime ?? 0) - (right.mtime ?? right.ctime ?? 0) ||
       left.name.localeCompare(right.name),
   );
-  const chunks = [`${JSON.stringify(exportManifest())}\n`];
+  const chunks: string[] = [];
   for (const file of files) {
     try {
-      const result = await Filesystem.readFile({
-        path: `${LOG_DIRECTORY}/${file.name}`,
-        directory: LOG_STORAGE,
-        encoding: Encoding.UTF8,
-      });
-      const text = typeof result.data === 'string' ? result.data : await result.data.text();
-      chunks.push(text.endsWith('\n') ? text : `${text}\n`);
+      chunks.push(await readLogFile(file));
     } catch (cause) {
       chunks.push(
         `${JSON.stringify({
@@ -573,7 +624,17 @@ export async function exportDiagnostics(): Promise<string> {
       );
     }
   }
-  const plain = new Blob(chunks, { type: 'application/x-ndjson' });
+  return chunks;
+}
+
+/** Flush, bundle and hand retained app logs to the platform share sheet or browser download. */
+export async function exportDiagnostics(): Promise<string> {
+  recordDiagnostic('info', 'diagnostics', 'export_requested');
+  await flushDiagnostics();
+  const chunks = await readRetainedLogs();
+  const plain = new Blob([`${JSON.stringify(exportManifest())}\n`, ...chunks], {
+    type: 'application/x-ndjson',
+  });
   const exported = await maybeGzip(plain);
   const stamp = new Date()
     .toISOString()
@@ -595,7 +656,7 @@ export async function exportDiagnostics(): Promise<string> {
 export function installDiagnostics(): void {
   if (installed) return;
   installed = true;
-  enqueue(() => pruneRetainedLogs(MAX_FILE_BYTES));
+  if (Capacitor.isNativePlatform()) enqueue(() => pruneRetainedLogs(MAX_FILE_BYTES));
   recordDiagnostic('info', 'app', 'started', {
     version: APP_VERSION,
     build: APP_BUILD_NUMBER,

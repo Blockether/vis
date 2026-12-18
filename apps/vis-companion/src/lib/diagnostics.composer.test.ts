@@ -4,6 +4,10 @@ import { act, createEvent, fireEvent, screen } from '@testing-library/react';
 
 const appendFile = vi.hoisted(() => vi.fn(async (_options: { data: string }) => {}));
 const awayListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@capacitor/core')>();
+  return { ...actual, Capacitor: { ...actual.Capacitor, isNativePlatform: () => true } };
+});
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { LibraryNoCloud: 'LIBRARY_NO_CLOUD' },
   Encoding: { UTF8: 'utf8' },
