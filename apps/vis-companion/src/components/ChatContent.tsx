@@ -6423,6 +6423,17 @@ function InlineChip({
     if (at && pinned) panelRef.current?.focus({ preventScroll: true });
   }, [at, pinned]);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
+  // A chip inside the page selection paints as selected, like the composer's chips.
+  const [selected, setSelected] = useState(false);
+  useEffect(() => {
+    const moved = () => {
+      const chip = chipRef.current;
+      const selection = document.getSelection();
+      setSelected(!!chip && !!selection && !selection.isCollapsed && selection.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(chip));
+    };
+    document.addEventListener('selectionchange', moved);
+    return () => document.removeEventListener('selectionchange', moved);
+  }, []);
   const later = (ms: number, act: () => void) => {
     window.clearTimeout(hoverTimer.current);
     hoverTimer.current = window.setTimeout(act, ms);
@@ -6452,6 +6463,7 @@ function InlineChip({
         ref={chipRef}
         aria-haspopup="dialog"
         aria-expanded={at !== null}
+        data-selected={selected || undefined}
         onPointerEnter={(event) => {
           if (event.pointerType !== 'mouse' || pinned) return;
           const chip = event.currentTarget;
@@ -6476,7 +6488,7 @@ function InlineChip({
         }}
         className={kind === 'council'
           ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
-          : inlineChip({ className: 'mr-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent' })}
+          : inlineChip({ className: `mr-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent ${SELECTED_CHIP}` })}
       >
         {icon}
         {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
@@ -6519,6 +6531,18 @@ const HOVER_OPEN_MS = 250;
 const HOVER_CLOSE_MS = 150;
 
 const CHIP_ICON = 'size-3';
+
+// A selected chip paints one band with the words: the selection colour on its box and
+// on its right margin, no rounded gap, no second band on its own label. iOS paints its
+// own band, so it only drops the chip background there.
+const SELECTED_CHIP = [
+  'data-[selected]:selection:bg-transparent',
+  'not-supports-[-webkit-touch-callout:none]:data-[selected]:rounded-none',
+  'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
+  'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
+  'not-supports-[-webkit-touch-callout:none]:data-[selected]:shadow-[2px_0_0_var(--primary)]',
+  'supports-[-webkit-touch-callout:none]:data-[selected]:bg-transparent',
+].join(' ');
 
 /**
  * One folded paste, as a chip in the line where it was pasted. The panel shows the text
