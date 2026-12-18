@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { TranscriptTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
@@ -29,6 +29,21 @@ describe('goal usage footer', () => {
       expect(prefix?.nextSibling?.textContent).toMatch(/^gpt-test · /);
     },
   );
+
+  // User request 2026-12-18: on a phone the line shows model and time; an icon opens every stat.
+  it('shows only model and time on a phone and opens every stat from the icon', () => {
+    const view = render(<AssistantMessage turn={goalTurn} />);
+    const desktop = view.container.querySelector('footer > div');
+    expect(desktop).toHaveClass('max-sm:hidden');
+    const button = view.getByRole('button', { name: 'Usage details' });
+    const phone = button.parentElement!;
+    expect(phone).toHaveClass('sm:hidden');
+    expect(phone).toHaveTextContent(/^gpt-test · 1\.2s$/);
+    fireEvent.click(button);
+    const dialog = view.getByRole('dialog');
+    expect(dialog).toHaveTextContent('openai/gpt-test');
+    expect(dialog).toHaveTextContent('~$0.0123');
+  });
 
   // Regression: on phones the stats wrapped onto a second line.
   it('keeps the stats on one line at every width', () => {

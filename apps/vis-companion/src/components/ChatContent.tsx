@@ -67,7 +67,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -1236,6 +1236,43 @@ function footerSummary(meta: string) {
       <span className="hidden sm:inline">{prefix}</span>
       {meta.slice(prefix.length)}
     </>
+  );
+}
+
+/** The phone line: the model without its provider, and the duration when the line ends with one. */
+function shortFooterSummary(meta: string): string {
+  const parts = meta.split(META_SEPARATOR);
+  const model = parts[0].replace(/^[^/\s]+\//, '');
+  const last = parts.length > 1 ? parts[parts.length - 1] : '';
+  const duration = /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(last) ? last : '';
+  return duration ? `${model}${META_SEPARATOR}${duration}` : model;
+}
+
+/** On a phone, the model and time stay on the line; the icon on the right opens every stat. */
+function PhoneFooterStats({ meta }: { meta: string }) {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  return (
+    <div className="flex min-w-0 items-center justify-end gap-1 sm:hidden">
+      <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{shortFooterSummary(meta)}</span>
+      <Button
+        variant="ghost"
+        size="icon"
+        className={messageAction}
+        aria-label="Usage details"
+        aria-haspopup="dialog"
+        aria-expanded={!!at}
+        onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
+      >
+        <MoreIcon className="size-2.5" />
+      </Button>
+      {at && (
+        <Popover open onOpenChange={(open) => !open && setAt(null)}>
+          <PopoverContent size="menu" label="Usage details" at={at} className="p-3 font-mono text-meta">
+            {meta.split(META_SEPARATOR).map((part, index) => <div key={index}>{part}</div>)}
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
   );
 }
 
@@ -5697,9 +5734,10 @@ export const AssistantMessage = memo(function AssistantMessage({
             {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
               <footer className="ml-auto min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
-                <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
+                <div className="overflow-hidden text-ellipsis whitespace-nowrap max-sm:hidden" title={meta}>
                   {footerSummary(meta)}
                 </div>
+                <PhoneFooterStats meta={meta} />
                 {fallbackNote && (
                   <div
                     className="overflow-hidden text-ellipsis whitespace-nowrap italic text-footer-muted"
