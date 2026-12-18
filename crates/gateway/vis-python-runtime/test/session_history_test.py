@@ -49,6 +49,14 @@ def turn(position, blocks=2):
     }
 
 
+def summary(position):
+    """A turn of an index without a range: counts, no blocks."""
+    row = {k: v for k, v in turn(position).items() if k != "iterations"}
+    row.update(iteration_count=12, block_count=11, failed_block_count=2,
+               error=text("ans", "uv: not found"))
+    return row
+
+
 def index(turns):
     return {"session": {"id": "13c8f949-37e1", "title": "Fix /tmp", "channel": "tui",
                         "model": "glm-5.3", "turn_count": len(turns),
@@ -87,17 +95,20 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(out.chars, 3003)
         self.assertEqual(asyncio.run(out.read()), BODIES["out"])
         self.assertEqual([c["from"] for c in self.calls], [0, 1000, 2000, 3000])
+        # The reply names its session once; each read sends it with the short ref.
+        self.assertEqual({c["session_id"] for c in self.calls}, {"13c8f949-37e1"})
         # Still plain data underneath.
         self.assertEqual(json.loads(json.dumps(s))["turns"][0]["position"], 1)
         self.assertEqual(pickle.loads(pickle.dumps(s)).turns[0].id, "t1")
 
     def test_print_is_a_short_index(self):
-        s = asyncio.run(history.read(done(index([turn(n) for n in range(1, 60)]))))
+        s = asyncio.run(history.read(done(index([summary(n) for n in range(1, 60)]))))
         lines = str(s).splitlines()
         self.assertLessEqual(len(lines), history.LINES)
         self.assertTrue(all(len(line) <= history.WIDTH for line in lines))
         self.assertIn("turns: s.turns", str(s))
-        self.assertIn("await", lines[-1])
+        self.assertIn("read_session(turn=N)", lines[-1])
+        self.assertIn("12 it  11 b 2 ✗", lines[1])
         self.assertNotIn("x" * 200, str(s))
         one = asyncio.run(history.read(done(index([turn(3, blocks=40)]))))
         self.assertLessEqual(len(str(one).splitlines()), history.LINES + 1)
@@ -106,6 +117,13 @@ class HistoryTest(unittest.TestCase):
         self.assertIn("$ bash-1 → 101", str(one))
         shell = one.turns[0].iterations[0].blocks[0].shells[0]
         self.assertEqual(asyncio.run(shell.output.read()), BODIES["ans"])
+
+    def test_a_summary_turn_points_to_its_blocks(self):
+        s = asyncio.run(history.read(done(index([summary(4), summary(5)]))))
+        with self.assertRaisesRegex(AttributeError, r"read_session\(turn=4\)"):
+            s.turns[0].iterations
+        self.assertIn("Blocks: read_session(turn=5)", str(s.turns[1]))
+        self.assertEqual(asyncio.run(s.turns[0].error.read()), BODIES["ans"])
 
     def test_a_large_reply_comes_by_parts(self):
         whole = json.dumps(index([turn(1)]))

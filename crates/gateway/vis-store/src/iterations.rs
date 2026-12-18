@@ -117,6 +117,25 @@ pub struct IterationUsage {
     pub llm_routing: Option<Routing>,
 }
 
+/// One step as `read_session` shows it: its forms, no answer or trace.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct HistoryStep {
+    pub id: String,
+    pub position: i64,
+    pub status: TurnStatus,
+    pub duration_ms: Option<i64>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub forms: Vec<serde_json::Value>,
+}
+
+/// Blocks of a turn's latest attempt, counted without reading them.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BlockCounts {
+    pub blocks: i64,
+    pub failed: i64,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct IterationMeta {
     pub id: String,

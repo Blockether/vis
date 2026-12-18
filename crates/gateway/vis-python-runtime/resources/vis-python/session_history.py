@@ -18,12 +18,15 @@ def install(read_text):
     _read_text = read_text
 
 
-async def _whole(ref):
+async def _whole(ref, session_id=None):
     if _read_text is None:
         raise RuntimeError("read_session texts can be read only inside a session block.")
     parts, start = [], 0
     while True:
-        part = await _read_text({"ref": ref, "from": start})
+        args = {"ref": ref, "from": start}
+        if session_id:
+            args["session_id"] = session_id
+        part = await _read_text(args)
         parts.append(part["text"])
         if part.get("next") is None:
             return "".join(parts)
@@ -60,8 +63,11 @@ class Node(dict):
 class Text(Node):
     """A long text: `chars`, `preview`, and `await text.read()` for all of it."""
 
+    # The session the handle belongs to; the reply names it once, not each ref.
+    session_id = None
+
     async def read(self):
-        return await _whole(self["ref"])
+        return await _whole(self["ref"], self.session_id)
 
     def __str__(self):
         more = "…" if self.get("chars", 0) > len(self.get("preview", "")) else ""
@@ -86,17 +92,28 @@ class Iteration(Node):
 
 
 class Turn(Node):
+    def __getattr__(self, key):
+        if key == "iterations" and key not in self:
+            raise AttributeError(
+                f"This index has no blocks. Use read_session(turn={self.get('position')})."
+            )
+        return super().__getattr__(key)
+
     def line(self):
-        its = self.get("iterations") or []
-        head = f't{self.get("position")} {str(self.get("status", "")):<8} {len(its):>3} it  {_preview(self.get("request"))}'
-        failed = [b for i in its for b in i.get("blocks") or [] if b.get("error")]
+        its = self.get("iteration_count", len(self.get("iterations") or []))
+        blocks = self.get("block_count") or 0
+        failed = self.get("failed_block_count") or 0
+        counts = f"{its:>3} it {blocks:>3} b" + (f" {failed} ✗" if failed else "")
+        head = f't{self.get("position")} {str(self.get("status", "")):<8} {counts}  {_preview(self.get("request"))}'
         if self.get("answer"):
             head += f"  → {_preview(self['answer'])}"
-        elif failed:
-            head += f"  ✗ {_preview(failed[-1]['error'])}"
+        elif self.get("error"):
+            head += f"  ✗ {_preview(self['error'])}"
         return _clip(head)
 
     def detail(self):
+        if "iterations" not in self:
+            return f"{self.line()}\nBlocks: read_session(turn={self.get('position')})"
         its = self.get("iterations") or []
         secs = f' · {self["duration_ms"] / 1000:.0f} s' if self.get("duration_ms") else ""
         lines = [f't{self.get("position")} {self.get("status")} · {len(its)} it{secs} · {_preview(self.get("request"), 60)}']
@@ -119,6 +136,8 @@ class Turn(Node):
                     rest += f'  $ {shell.get("name")} → {end}'
                 lines.append(_clip(f'{tag} b{block.get("position")} {rest}'))
                 tag = " " * len(tag)
+        if self.get("error"):
+            lines.append(_clip(f'✗ {_preview(self["error"], 120)}'))
         if self.get("answer"):
             lines.append(f'answer {self["answer"]["chars"]} chars')
         if len(lines) > LINES:
@@ -150,7 +169,10 @@ class Session(Node):
         if len(rows) > room:
             half = (room - 1) // 2
             rows = rows[:half] + [f"… {len(rows) - 2 * half} turns: s.turns"] + rows[-half:]
-        hint = "Read a text: await s.turns[i].iterations[j].blocks[k].stdout.read()"
+        if any("iterations" in t for t in turns):
+            hint = "Read a text: await s.turns[i].iterations[j].blocks[k].stdout.read()"
+        else:
+            hint = "Blocks: read_session(turn=N). Read a text: await s.turns[i].answer.read()"
         return "\n".join([_cut(" · ".join(facts), WIDTH), *rows, hint])
 
     __repr__ = __str__
@@ -164,7 +186,8 @@ class Matches(list):
     """Search matches: a list of Match, with words, matched_words, turns_scanned and count."""
 
     def __init__(self, value):
-        super().__init__(_wrap(m, Match) for m in value.get("matches") or [])
+        sid = value.get("session_id")
+        super().__init__(_wrap(m, Match, sid) for m in value.get("matches") or [])
         for key in ("words", "matched_words", "turns_scanned", "count"):
             setattr(self, key, value.get(key))
 
@@ -186,14 +209,18 @@ class Matches(list):
 _KINDS = {"turns": Turn, "iterations": Iteration, "blocks": Block}
 
 
-def _wrap(value, kind=Node):
+def _wrap(value, kind=Node, session_id=None):
     if isinstance(value, list):
-        return [_wrap(item, kind) for item in value]
+        return [_wrap(item, kind, session_id) for item in value]
     if not isinstance(value, dict):
         return value
     if set(value) == {"$text"}:
-        return Text(value["$text"])
-    return kind({key: _wrap(item, _KINDS.get(key, Node)) for key, item in value.items()})
+        text = Text(value["$text"])
+        text.session_id = session_id
+        return text
+    return kind(
+        {key: _wrap(item, _KINDS.get(key, Node), session_id) for key, item in value.items()}
+    )
 
 
 def convert(value):
@@ -201,7 +228,8 @@ def convert(value):
     if isinstance(value, dict) and "matches" in value:
         return Matches(value)
     if isinstance(value, dict) and "session" in value:
-        return Session(_wrap({**value["session"], "turns": value.get("turns") or []}))
+        sid = (value["session"] or {}).get("id")
+        return Session(_wrap({**value["session"], "turns": value.get("turns") or []}, session_id=sid))
     return _wrap(value)
 
 

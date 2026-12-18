@@ -343,6 +343,7 @@ pub trait Store {
         session_read_marks(reader: String) -> BTreeMap<String, i64>;
         session_seed_read_marks(reader: String, marks: BTreeMap<String, i64>) -> Vec<String>;
         transcript(id: String, query: TranscriptQuery) -> TranscriptPage;
+        history(id: String, offset: i64, limit: i64, steps: bool) -> TranscriptPage;
         session_artifacts(id: String) -> Vec<Value>;
         activity_page(id: String, activity: String, query: ActivityQuery) -> Option<ActivityPage>;
         session_child_ids(id: String) -> Vec<String>;

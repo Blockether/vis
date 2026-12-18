@@ -9,7 +9,7 @@ from blockether.vis import Client, Session, errors, testing
 from test_client import compatible, endpoint
 
 SID = "6fccb4a2-bf20-448c-ac4f-9d170983c0f3"
-REF = json.dumps(["turn", SID, 1, "t1", "answer"])
+REF = "t:1:answer"
 ANSWER = "a" * 1500 + "END"
 
 
@@ -58,8 +58,16 @@ def test_history_reads_the_index_and_whole_texts():
     route = f"/v1/sessions/{SID}/history"
     assert requests[0] == (route, {"turn": ["1"]})
     assert [r[1]["from"] for r in requests[1:-1]] == [["0"], ["1000"]]
-    assert all(r[1]["ref"] == [REF] for r in requests[1:-1])
+    assert all(r[0] == f"{route}/text" and r[1]["ref"] == [REF] for r in requests[1:-1])
     assert requests[-1] == (route, {"from_turn": ["1"], "to_turn": ["2"], "search": ["typo"]})
+
+
+def test_a_summary_turn_points_to_its_blocks():
+    from blockether.vis._entities import history
+
+    found = history.convert({"session": {"id": SID}, "turns": [{"position": 1}]}, None, None, "sync")
+    with pytest.raises(AttributeError, match=r"history\(turn=N\)"):
+        found.turns[0].iterations
 
 
 def test_history_takes_no_old_views():

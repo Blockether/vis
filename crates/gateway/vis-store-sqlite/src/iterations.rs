@@ -544,6 +544,74 @@ impl IterationStore for SqliteStore {
         })
     }
 
+    fn turns_block_counts(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, BlockCounts>> {
+        self.read(|db| {
+            let mut found: BTreeMap<String, BlockCounts> =
+                ids.iter().map(|id| (id.clone(), BlockCounts::default())).collect();
+            for batch in ids.chunks(500) {
+                let counted = rows(
+                    db,
+                    "SELECT s.session_turn_soul_id,
+                        coalesce(sum(CASE WHEN i.tool_calls IS NULL THEN 0 ELSE max(i.tool_call_count,1) END),0),
+                        coalesce(sum(i.tool_failure_count),0)
+                     FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
+                     WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
+                     GROUP BY s.session_turn_soul_id",
+                    [serde_json::to_string(batch)?],
+                    |r| Ok((r.get::<_, String>(0)?, BlockCounts { blocks: r.get(1)?, failed: r.get(2)? })),
+                )?;
+                found.extend(counted);
+            }
+            Ok(found)
+        })
+    }
+
+    fn turns_history_steps(
+        &self,
+        ids: &[String],
+    ) -> vis_store::Result<BTreeMap<String, Vec<HistoryStep>>> {
+        self.read(|db| {
+            let mut found: BTreeMap<String, Vec<HistoryStep>> =
+                ids.iter().map(|id| (id.clone(), Vec::new())).collect();
+            for batch in ids.chunks(500) {
+                let steps = rows(
+                    db,
+                    "SELECT s.session_turn_soul_id,i.id,i.position,i.status,i.eval_duration_ms,
+                        i.llm_actual_provider,i.llm_actual_model,i.code,i.tool_calls
+                     FROM session_turn_state s JOIN session_turn_iteration i ON i.session_turn_state_id=s.id
+                     WHERE s.session_turn_soul_id IN (SELECT value FROM json_each(?1)) AND s.version=(SELECT max(x.version) FROM session_turn_state x WHERE x.session_turn_soul_id=s.session_turn_soul_id)
+                     ORDER BY i.position",
+                    [serde_json::to_string(batch)?],
+                    |r| {
+                        let code: String = r.get("code")?;
+                        Ok((
+                            r.get::<_, String>("session_turn_soul_id")?,
+                            HistoryStep {
+                                id: r.get("id")?,
+                                position: r.get("position")?,
+                                status: crate::turn_status(r, "status")?,
+                                duration_ms: r.get("eval_duration_ms")?,
+                                provider: r.get("llm_actual_provider")?,
+                                model: r.get("llm_actual_model")?,
+                                forms: iteration_forms(r, &code)?.unwrap_or_default(),
+                            },
+                        ))
+                    },
+                )?;
+                for (turn, step) in steps {
+                    let group = found.entry(turn).or_default();
+                    if group.last().is_none_or(|prev| prev.position < step.position) {
+                        group.push(step);
+                    }
+                }
+            }
+            Ok(found)
+        })
+    }
+
     fn iterations_meta(
         &self,
         ids: &[String],

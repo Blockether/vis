@@ -24,8 +24,9 @@ pub(super) fn binding() -> ToolBinding {
         &[],
         SELECTORS,
         "Read the history of this session, or of another by UUID or vis_session_id# marker.\n\
-         read_session() is the index: turns, iterations and blocks. turn=N or from_turn and\n\
-         to_turn select turns; positions start at 1. search=\"words\" lists matching lines.\n\
+         read_session() lists turns with counts, request, answer and error. turn=N, or from_turn\n\
+         and to_turn up to 10 turns, adds iterations and blocks; positions start at 1.\n\
+         search=\"words\" lists matching lines.\n\
          Long texts are handles: print shows a preview, `await x.read()` gives the whole text.\n\
          A block lists its shells with their output; an iteration lists routing failures.",
     )
@@ -35,7 +36,7 @@ pub(super) fn text_binding() -> ToolBinding {
     vis_guest::runtime::services::binding(
         TEXT_TOOL,
         &["ref"],
-        &["from"],
+        &["from", "session_id"],
         "Read one part of a read_session text handle.",
     )
 }
@@ -155,7 +156,7 @@ fn keep(gw: &Gateway, actor: &str, reply: Value, bytes: usize) -> Result<Value, 
         at: Instant::now(),
         json,
     });
-    let reference = json!(["reply", token]).to_string();
+    let reference = format!("r:{token}");
     Ok(json!({"$reply": {"ref": reference, "chars": chars}}))
 }
 
@@ -184,7 +185,7 @@ pub(super) async fn read_text(
     active(gw, actor, activation, manual)?;
     let mut fields = args.kwargs.unwrap_or_default();
     let mut positional = args.args.into_iter();
-    for key in ["ref", "from"] {
+    for key in ["ref", "from", "session_id"] {
         if let Some(value) = positional.next() {
             fields.insert(key.into(), value);
         }
@@ -200,10 +201,7 @@ pub(super) async fn read_text(
         .map_or(Some(0), Value::as_u64)
         .and_then(|v| usize::try_from(v).ok())
         .ok_or_else(|| bad("from must be a whole number."))?;
-    if let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(&reference)
-        && parts.first().and_then(Value::as_str) == Some("reply")
-    {
-        let token = parts.get(1).and_then(Value::as_str).unwrap_or_default();
+    if let Some(token) = reference.strip_prefix("r:") {
         let kept = replies();
         let row = kept
             .iter()
@@ -217,7 +215,13 @@ pub(super) async fn read_text(
             })?;
         return Ok(vis_gateway_core::history::part(&row.json, from));
     }
-    vis_gateway_core::history::read_text(gw, actor, &reference, from).await
+    // A handle names no session; the reply it came from does.
+    let target = fields
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or(actor)
+        .to_owned();
+    vis_gateway_core::history::read_text(gw, actor, &target, &reference, from).await
 }
 
 #[cfg(test)]

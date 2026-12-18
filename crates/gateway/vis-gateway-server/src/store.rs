@@ -1226,6 +1226,15 @@ impl Store for NativeStore {
     fn transcript(&self, id: String, query: TranscriptQuery) -> StoreFuture<'_, TranscriptPage> {
         self.call(move |w| transcript::load(&*w.db, &crate::runtime_dir::logs(&w.home), &id, query))
     }
+    fn history(
+        &self,
+        id: String,
+        offset: i64,
+        limit: i64,
+        steps: bool,
+    ) -> StoreFuture<'_, TranscriptPage> {
+        self.call(move |w| transcript::history(&*w.db, &id, offset, limit, steps))
+    }
     fn activity_page(
         &self,
         id: String,

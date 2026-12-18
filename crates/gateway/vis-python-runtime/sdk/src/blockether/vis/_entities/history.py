@@ -22,6 +22,15 @@ class Node(dict):
             raise AttributeError(key) from None
 
 
+class Turn(Node):
+    """One turn. Its blocks come only with `history(turn=N)` or a short range."""
+
+    def __getattr__(self, key: str) -> Any:
+        if key == "iterations" and key not in self:
+            raise AttributeError("This index has no blocks. Use history(turn=N).")
+        return super().__getattr__(key)
+
+
 class Text(Node):
     """A long text: `chars`, `preview`, and `read()` for all of it."""
 
@@ -77,37 +86,40 @@ def _async_reader(call: Callable[[dict], Any]) -> Callable[[str], Any]:
     return read
 
 
-def _wrap(value: Any, read: Callable[[str], Any]) -> Any:
+def _wrap(value: Any, read: Callable[[str], Any], kind: type = Node) -> Any:
     if isinstance(value, list):
-        return [_wrap(item, read) for item in value]
+        return [_wrap(item, read, kind) for item in value]
     if not isinstance(value, dict):
         return value
     if set(value) == {"$text"}:
         text = Text(value["$text"])
         text._read = read
         return text
-    return Node({key: _wrap(item, read) for key, item in value.items()})
-
-
-def _args(more: dict) -> dict:
-    # A text ref is a JSON array whose second item is its session id.
-    return {"sid": json.loads(more["ref"])[1], **more}
+    return kind({key: _wrap(item, read, Turn if key == "turns" else Node) for key, item in value.items()})
 
 
 def convert(raw: Any, backend: Any, binding: Any, flavor: str) -> Any:
     """The history objects of one reply, reading texts through `backend`."""
 
-    if flavor == "async":
-        read = _async_reader(lambda more: backend.acall(PRIVATE_OP, _args(more), binding))
-    else:
-        read = _sync_reader(lambda more: backend.call(PRIVATE_OP, _args(more), binding))
     if isinstance(raw, str):
         raw = json.loads(raw)
+    # A ref names a text within its session; the reply names the session.
+    session = raw.get("session") if isinstance(raw, dict) else None
+    sid = (session or {}).get("id") or (raw.get("session_id") if isinstance(raw, dict) else None)
+
+    def args(more: dict) -> dict:
+        return {"sid": sid, **more}
+
+    if flavor == "async":
+        read = _async_reader(lambda more: backend.acall(PRIVATE_OP, args(more), binding))
+    else:
+        read = _sync_reader(lambda more: backend.call(PRIVATE_OP, args(more), binding))
     if isinstance(raw, dict) and "matches" in raw:
         found = Matches(_wrap(m, read) for m in raw["matches"])
         for key in ("words", "matched_words", "turns_scanned", "count"):
             setattr(found, key, raw.get(key))
         return found
     if isinstance(raw, dict) and "session" in raw:
-        return _wrap({**raw["session"], "turns": raw.get("turns") or []}, read)
+        turns = [_wrap(turn, read, Turn) for turn in raw.get("turns") or []]
+        return Node({**_wrap(raw["session"], read), "turns": turns})
     return _wrap(raw, read)

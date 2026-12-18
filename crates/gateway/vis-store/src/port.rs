@@ -227,6 +227,11 @@ pub trait IterationStore {
         ids: &[String],
     ) -> Result<BTreeMap<String, Vec<IterationUsage>>>;
     fn iterations_meta(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<IterationMeta>>>;
+    /// Latest-attempt block counts per turn. Reads no code or output.
+    fn turns_block_counts(&self, ids: &[String]) -> Result<BTreeMap<String, BlockCounts>>;
+    /// Latest-attempt steps with their forms, for `read_session`.
+    /// Reads no thinking, answer prose, user input or request health.
+    fn turns_history_steps(&self, ids: &[String]) -> Result<BTreeMap<String, Vec<HistoryStep>>>;
     fn turn_trace(
         &self,
         id: &str,

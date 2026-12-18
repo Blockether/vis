@@ -1291,7 +1291,6 @@
       "turns": [
         {
           "position": 1,
-          "id": "9f929638-65bf-474e-a4a3-3ccc3e5d969d",
           "status": "done",
           "duration_ms": 0,
           "usage": {
@@ -1302,19 +1301,22 @@
           },
           "request": {
             "$text": {
-              "ref": "[\"turn\", \"31281929-dafe-41c3-8e33-afc924c6b806\", 1, \"9f929638-65bf-474e-a4a3-3ccc3e5d969d\", \"request\"]",
+              "ref": "t:1:request",
               "chars": 5,
               "preview": "Probe"
             }
           },
           "answer": {
             "$text": {
-              "ref": "[\"turn\", \"31281929-dafe-41c3-8e33-afc924c6b806\", 1, \"9f929638-65bf-474e-a4a3-3ccc3e5d969d\", \"answer\"]",
+              "ref": "t:1:answer",
               "chars": 5,
               "preview": "Ready"
             }
           },
-          "iterations": []
+          "iteration_count": 0,
+          "block_count": 0,
+          "failed_block_count": 0,
+          "error": null
         }
       ]
     },

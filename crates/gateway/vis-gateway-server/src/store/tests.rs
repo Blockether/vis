@@ -1945,6 +1945,11 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
         index["turns"][0]["answer"]["$text"]["preview"],
         "The answer."
     );
+    // A whole-session index counts blocks; turn=N lists them.
+    assert!(index["turns"][0].get("iterations").is_none());
+    assert_eq!(index["turns"][0]["block_count"], 1);
+    assert_eq!(index["turns"][0]["failed_block_count"], 1);
+    assert_eq!(index["turns"][0]["answer"]["$text"]["ref"], "t:1:answer");
     let sid = created["id"].as_str().unwrap();
     assert_eq!(
         vis_gateway_core::session_setting(&g, sid, "introspection")
@@ -1977,6 +1982,7 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     let error = &turn["turns"][0]["iterations"][1]["blocks"][0]["error"]["$text"];
     assert_eq!(error["preview"], "Test refusal");
     let reference = error["ref"].as_str().unwrap();
+    assert_eq!(reference, "b:1:2:1:error");
     let text = |reference: &str| {
         let mut encoded = String::new();
         for byte in reference.bytes() {
@@ -1998,9 +2004,11 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     )
     .await;
     assert_eq!(whole, json!({"text": "Test refusal", "next": null}));
-    // A handle reads only in its own session.
-    let other = reference.replace(sid, "00000000-0000-4000-8000-000000000000");
-    call(&g, "GET", &text(&other), Value::Null, 400, None).await;
+    // A handle names a place in the session of the path.
+    let missing =
+        format!("/v1/sessions/00000000-0000-4000-8000-000000000000/history/text?ref={reference}");
+    call(&g, "GET", &missing, Value::Null, 404, None).await;
+    call(&g, "GET", &text("b:9:1:1:code"), Value::Null, 400, None).await;
     for bad in [
         "view=blocks",
         "offset=4",

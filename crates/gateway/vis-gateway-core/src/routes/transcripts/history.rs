@@ -1,7 +1,7 @@
 //! Session history over HTTP: the same index and text handles as `read_session`,
 //! and the trajectory export.
 use super::*;
-use crate::history::{Address, Query};
+use crate::history::Query;
 
 fn bad(message: impl Into<String>) -> ApiError {
     ApiError::new(400, "invalid-request", message)
@@ -76,13 +76,10 @@ pub(super) fn text<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFu
             }
         }
         let reference = reference.ok_or_else(|| bad("Pass the ref of a text handle."))?;
-        // A handle of another session is read through that session's route.
-        if Address::decode(&reference)?.sid() != sid {
-            return Err(bad("This text handle belongs to another session."));
-        }
+        // A handle names no session: the path does.
         answer(
             200,
-            crate::history::read_text(g, &sid, &reference, from).await?,
+            crate::history::read_text(g, &sid, &sid, &reference, from).await?,
         )
     })
 }

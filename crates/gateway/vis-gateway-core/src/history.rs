@@ -7,7 +7,7 @@
 use crate::{
     ApiError, Gateway,
     services::HistoryLog,
-    store::{SessionFacts, TranscriptAttachments, TranscriptQuery, TranscriptTurn},
+    store::{SessionFacts, TranscriptTurn},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ops::Range};
@@ -50,7 +50,11 @@ pub async fn read(
     let turns = range(query, facts.turn_count)?;
     match query.search.as_deref() {
         Some(words) => search(g, &facts, turns, words).await,
-        None => index(g, &facts, turns).await,
+        None => {
+            let selected =
+                query.turn.is_some() || query.from_turn.is_some() || query.to_turn.is_some();
+            index(g, &facts, turns, selected).await
+        }
     }
 }
 
@@ -87,77 +91,65 @@ fn range(query: &Query, count: i64) -> Result<Range<i64>, ApiError> {
     }
 }
 
-async fn load(g: &Gateway, sid: &str, turns: Range<i64>) -> Result<Vec<TranscriptTurn>, ApiError> {
+/// Turns read from the store at a time when only their summaries are needed.
+const SUMMARIES: i64 = 500;
+/// At most this many turns come with their iterations and blocks.
+pub const DETAIL: i64 = 10;
+
+/// The turns in `turns`, with their iterations and blocks when `steps` is set.
+async fn load(
+    g: &Gateway,
+    sid: &str,
+    turns: Range<i64>,
+    steps: bool,
+) -> Result<Vec<TranscriptTurn>, ApiError> {
+    let page = if steps { LOAD } else { SUMMARIES };
     let mut rows = Vec::new();
     let mut at = turns.start;
     while at < turns.end {
-        let size = (turns.end - at).min(LOAD);
-        let page = g
+        let size = (turns.end - at).min(page);
+        let found = g
             .services()
             .store
-            .transcript(
-                sid.to_owned(),
-                TranscriptQuery {
-                    offset: Some(at),
-                    limit: Some(size),
-                    attachments: TranscriptAttachments::Descriptors,
-                },
-            )
+            .history(sid.to_owned(), at, size, steps)
             .await?;
-        if page.rows.is_empty() {
+        if found.rows.is_empty() {
             break;
         }
-        rows.extend(page.rows);
+        rows.extend(found.rows);
         at += size;
     }
     Ok(rows)
 }
 
-/// Where the text behind a handle lives.
+/// Where the text behind a handle lives, inside the session the reply names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
-    Turn {
-        sid: String,
-        turn: i64,
-        id: String,
-        part: String,
-    },
+    /// `t:<turn>:<part>`: request, answer or error of a turn.
+    Turn { turn: i64, part: String },
+    /// `b:<turn>:<iteration>:<block>:<part>`: code, stdout or error of a block.
     Block {
-        sid: String,
         turn: i64,
-        id: String,
         iteration: i64,
         block: i64,
         part: String,
     },
-    Log {
-        sid: String,
-        name: String,
-    },
+    /// `l:<name>`: a retained log file.
+    Log { name: String },
 }
 
 impl Address {
     fn encode(&self) -> String {
-        let value = match self {
-            Self::Turn {
-                sid,
-                turn,
-                id,
-                part,
-            } => json!(["turn", sid, turn, id, part]),
+        match self {
+            Self::Turn { turn, part } => format!("t:{turn}:{part}"),
             Self::Block {
-                sid,
                 turn,
-                id,
                 iteration,
                 block,
                 part,
-            } => {
-                json!(["block", sid, turn, id, iteration, block, part])
-            }
-            Self::Log { sid, name } => json!(["log", sid, name]),
-        };
-        value.to_string()
+            } => format!("b:{turn}:{iteration}:{block}:{part}"),
+            Self::Log { name } => format!("l:{name}"),
+        }
     }
 
     /// Read an address from a handle.
@@ -166,41 +158,40 @@ impl Address {
     /// The text is not an address this gateway made.
     pub fn decode(text: &str) -> Result<Self, ApiError> {
         let invalid = || bad("This text handle is not valid. Read the session again.");
-        let value: Value = serde_json::from_str(text).map_err(|_| invalid())?;
-        let item = |n: usize| value.get(n).and_then(Value::as_str).map(str::to_owned);
-        let number = |n: usize| value.get(n).and_then(Value::as_i64);
-        let address = match value.get(0).and_then(Value::as_str) {
-            Some("turn") => Self::Turn {
-                sid: item(1).ok_or_else(invalid)?,
-                turn: number(2).ok_or_else(invalid)?,
-                id: item(3).ok_or_else(invalid)?,
-                part: item(4)
-                    .filter(|p| ["request", "answer"].contains(&p.as_str()))
-                    .ok_or_else(invalid)?,
+        if let Some(name) = text.strip_prefix("l:") {
+            return (!name.is_empty())
+                .then(|| Self::Log {
+                    name: name.to_owned(),
+                })
+                .ok_or_else(invalid);
+        }
+        let parts: Vec<&str> = text.split(':').collect();
+        let number = |n: usize| {
+            parts
+                .get(n)
+                .and_then(|p| p.parse::<i64>().ok())
+                .filter(|n| *n > 0)
+        };
+        let part = |n: usize, allowed: &[&str]| {
+            parts
+                .get(n)
+                .filter(|p| allowed.contains(p))
+                .map(|p| (*p).to_owned())
+        };
+        let address = match (parts.first().copied(), parts.len()) {
+            (Some("t"), 3) => Self::Turn {
+                turn: number(1).ok_or_else(invalid)?,
+                part: part(2, &["request", "answer", "error"]).ok_or_else(invalid)?,
             },
-            Some("block") => Self::Block {
-                sid: item(1).ok_or_else(invalid)?,
-                turn: number(2).ok_or_else(invalid)?,
-                id: item(3).ok_or_else(invalid)?,
-                iteration: number(4).ok_or_else(invalid)?,
-                block: number(5).ok_or_else(invalid)?,
-                part: item(6)
-                    .filter(|p| ["code", "stdout", "error"].contains(&p.as_str()))
-                    .ok_or_else(invalid)?,
-            },
-            Some("log") => Self::Log {
-                sid: item(1).ok_or_else(invalid)?,
-                name: item(2).ok_or_else(invalid)?,
+            (Some("b"), 5) => Self::Block {
+                turn: number(1).ok_or_else(invalid)?,
+                iteration: number(2).ok_or_else(invalid)?,
+                block: number(3).ok_or_else(invalid)?,
+                part: part(4, &["code", "stdout", "error"]).ok_or_else(invalid)?,
             },
             _ => return Err(invalid()),
         };
         Ok(address)
-    }
-
-    pub fn sid(&self) -> &str {
-        match self {
-            Self::Turn { sid, .. } | Self::Block { sid, .. } | Self::Log { sid, .. } => sid,
-        }
     }
 }
 
@@ -250,17 +241,32 @@ fn code(form: &Value) -> Option<&str> {
     form["src"].as_str().or_else(|| form["code"].as_str())
 }
 
-fn error(form: &Value) -> Option<&str> {
-    form["error"]
+/// The message of an error value: a string, or its `message`.
+fn error(value: &Value) -> Option<&str> {
+    value["error"]
         .as_str()
-        .or_else(|| form["error"]["message"].as_str())
+        .or_else(|| value["error"]["message"].as_str())
+}
+
+fn count(row: &Value, key: &str) -> i64 {
+    row[key].as_i64().unwrap_or_default()
 }
 
 fn usage(turn: &Value) -> Value {
-    let count = |key: &str| turn[key].as_i64().unwrap_or_default();
-    json!({"input_tokens": count("input_tokens"), "output_tokens": count("output_tokens"),
-        "cache_read_tokens": count("input_cache_read_tokens"),
+    json!({"input_tokens": count(turn, "input_tokens"), "output_tokens": count(turn, "output_tokens"),
+        "cache_read_tokens": count(turn, "input_cache_read_tokens"),
         "cost": turn["total_cost"].as_f64().unwrap_or_default()})
+}
+
+/// The usage of the turns in `rows`, added up.
+fn total_usage(rows: &[TranscriptTurn]) -> Value {
+    let sum = |key: &str| rows.iter().map(|row| count(&row.fields, key)).sum::<i64>();
+    let cost: f64 = rows
+        .iter()
+        .map(|row| row.fields["total_cost"].as_f64().unwrap_or_default())
+        .sum();
+    json!({"input_tokens": sum("input_tokens"), "output_tokens": sum("output_tokens"),
+        "cache_read_tokens": sum("input_cache_read_tokens"), "cost": cost})
 }
 
 fn model(iteration: &Value) -> Option<String> {
@@ -294,119 +300,131 @@ async fn logs(
 }
 
 /// A process a block started: its alias, how it ended and its output.
-fn shell_row(sid: &str, log: &HistoryLog) -> Value {
+fn shell_row(log: &HistoryLog) -> Value {
     let address = Address::Log {
-        sid: sid.to_owned(),
         name: log.name.clone(),
     };
     json!({"name": log.label, "state": log.facts["state"], "exit": log.facts["exit"],
         "output": handle(&address, &log.preview, Some(log.chars))})
 }
 
-fn turn_row(sid: &str, row: &TranscriptTurn, logs: &[HistoryLog]) -> Value {
+fn iteration_row(turn: i64, it: &Value, logs: &[HistoryLog]) -> Value {
+    let step = it["position"].as_i64().unwrap_or_default();
+    let iteration_id = it["id"].as_str().unwrap_or_default();
+    let mine: Vec<&HistoryLog> = logs
+        .iter()
+        .filter(|log| match log.kind.as_str() {
+            "routing" => log.iteration_id.as_deref() == Some(iteration_id),
+            _ => log.step == Some(step),
+        })
+        .collect();
+    let blocks: Vec<Value> = it["forms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, form)| {
+            let block = index as i64 + 1;
+            let at = |part: &str| Address::Block {
+                turn,
+                iteration: step,
+                block,
+                part: part.to_owned(),
+            };
+            // A clipped stdout reads its whole text from the retained log.
+            let full = mine
+                .iter()
+                .find(|log| log.kind == "runtime" && log.block == Some(block));
+            let stdout = form["stdout"].as_str().map(|text| match full {
+                Some(log) => handle(
+                    &Address::Log {
+                        name: log.name.clone(),
+                    },
+                    text,
+                    Some(log.chars),
+                ),
+                None => handle(&at("stdout"), text, None),
+            });
+            let shells: Vec<Value> = mine
+                .iter()
+                .filter(|log| log.kind == "shell" && log.block == Some(block))
+                .map(|log| shell_row(log))
+                .collect();
+            json!({"position": block, "duration_ms": form["duration_ms"],
+                "code": handle(&at("code"), code(form).unwrap_or_default(), None),
+                "stdout": stdout,
+                "error": error(form).map(|text| handle(&at("error"), text, None)),
+                "shells": shells})
+        })
+        .collect();
+    json!({"position": step, "status": status(it), "model": model(it),
+        "duration_ms": it["duration_ms"], "blocks": blocks,
+        "routing": mine.iter().filter(|log| log.kind == "routing")
+            .map(|log| log.facts.clone()).collect::<Vec<_>>()})
+}
+
+/// One turn. With `logs`, its iterations and blocks come too.
+fn turn_row(row: &TranscriptTurn, logs: Option<&[HistoryLog]>) -> Value {
     let x = &row.fields;
     let position = x["position"].as_i64().unwrap_or_default();
     let at = |part: &str| Address::Turn {
-        sid: sid.to_owned(),
         turn: position,
-        id: row.id.clone(),
         part: part.to_owned(),
     };
     let saved = answer(x);
-    let iterations: Vec<Value> = row
-        .iterations
-        .iter()
-        .map(|it| {
-            let step = it["position"].as_i64().unwrap_or_default();
-            let iteration_id = it["id"].as_str().unwrap_or_default();
-            let mine: Vec<&HistoryLog> = logs
-                .iter()
-                .filter(|log| match log.kind.as_str() {
-                    "routing" => log.iteration_id.as_deref() == Some(iteration_id),
-                    _ => log.step == Some(step),
-                })
-                .collect();
-            let blocks: Vec<Value> = it["forms"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .map(|(index, form)| {
-                    let block = index as i64 + 1;
-                    let at = |part: &str| Address::Block {
-                        sid: sid.to_owned(),
-                        turn: position,
-                        id: row.id.clone(),
-                        iteration: step,
-                        block,
-                        part: part.to_owned(),
-                    };
-                    // A clipped stdout reads its whole text from the retained log.
-                    let full = mine
-                        .iter()
-                        .find(|log| log.kind == "runtime" && log.block == Some(block));
-                    let stdout = form["stdout"].as_str().map(|text| match full {
-                        Some(log) => handle(
-                            &Address::Log {
-                                sid: sid.to_owned(),
-                                name: log.name.clone(),
-                            },
-                            text,
-                            Some(log.chars),
-                        ),
-                        None => handle(&at("stdout"), text, None),
-                    });
-                    let shells: Vec<Value> = mine
-                        .iter()
-                        .filter(|log| log.kind == "shell" && log.block == Some(block))
-                        .map(|log| shell_row(sid, log))
-                        .collect();
-                    json!({"position": block, "id": form["svar_tool_call_id"],
-                        "duration_ms": form["duration_ms"],
-                        "code": handle(&at("code"), code(form).unwrap_or_default(), None),
-                        "stdout": stdout,
-                        "error": error(form).map(|text| handle(&at("error"), text, None)),
-                        "shells": shells})
-                })
-                .collect();
-            json!({"position": step, "id": it["id"], "status": status(it), "model": model(it),
-                "duration_ms": it["duration_ms"], "blocks": blocks,
-                "routing": mine.iter().filter(|log| log.kind == "routing")
-                    .map(|log| log.facts.clone()).collect::<Vec<_>>()})
-        })
-        .collect();
-    let mut turn = json!({"position": position, "id": row.id, "status": status(x),
+    let mut turn = json!({"position": position, "status": status(x),
         "duration_ms": x["duration_ms"], "usage": usage(x),
+        "iteration_count": count(x, "iteration_count"), "block_count": count(x, "block_count"),
+        "failed_block_count": count(x, "failed_block_count"),
         "request": handle(&at("request"), &request(x), None),
         "answer": (!saved.trim().is_empty()).then(|| handle(&at("answer"), &saved, None)),
-        "iterations": iterations});
+        "error": error(x).map(|text| handle(&at("error"), text, None))});
+    if let Some(logs) = logs {
+        turn["iterations"] = row
+            .iterations
+            .iter()
+            .map(|it| iteration_row(position, it, logs))
+            .collect();
+    }
     if x["request_kind"] == "council" {
         turn["author"] = x["council"]["author"].clone();
     }
     turn
 }
 
-async fn index(g: &Gateway, facts: &SessionFacts, turns: Range<i64>) -> Result<Value, ApiError> {
+/// The session and its turns in `turns`. A selected range of at most `DETAIL`
+/// turns comes with iterations and blocks; the whole session lists turns only.
+async fn index(
+    g: &Gateway,
+    facts: &SessionFacts,
+    turns: Range<i64>,
+    selected: bool,
+) -> Result<Value, ApiError> {
     let s = &facts.session;
-    let rows = load(g, &s.id, turns).await?;
-    let logs = logs(g, &s.id, &rows).await;
-    let usage = g
-        .services()
-        .store
-        .session_usage(s.id.clone())
-        .await?
-        .map_or(Value::Null, |usage| {
-            let count = |key: &str| usage[key].as_i64().unwrap_or_default();
-            json!({"input_tokens": count("input_tokens"), "output_tokens": count("output_tokens"),
-                "cache_read_tokens": count("input_cache_read_tokens"),
-                "cost": usage["total_cost"].as_f64().unwrap_or_default()})
-        });
-    let none = Vec::new();
+    // Every turn's summary is small, and their usage adds up to the session's.
+    let all = load(g, &s.id, 0..facts.turn_count, false).await?;
+    let usage = total_usage(&all);
+    let rows: Vec<Value> = if selected && turns.end - turns.start <= DETAIL {
+        let detail = load(g, &s.id, turns, true).await?;
+        let logs = logs(g, &s.id, &detail).await;
+        let none = Vec::new();
+        detail
+            .iter()
+            .map(|row| turn_row(row, Some(logs.get(&row.id).unwrap_or(&none))))
+            .collect()
+    } else {
+        all.iter()
+            .filter(|row| {
+                let at = row.fields["position"].as_i64().unwrap_or_default() - 1;
+                turns.contains(&at)
+            })
+            .map(|row| turn_row(row, None))
+            .collect()
+    };
     Ok(
         json!({"session": {"id": s.id, "title": s.title, "channel": s.channel, "model": s.model,
         "created_at": s.created_at, "turn_count": facts.turn_count, "usage": usage},
-        "turns": rows.iter().map(|row| turn_row(&s.id, row, logs.get(&row.id).unwrap_or(&none)))
-            .collect::<Vec<_>>()}),
+        "turns": rows}),
     )
 }
 
@@ -491,19 +509,18 @@ async fn search(
     let mut at = turns.start;
     while at < turns.end {
         let end = (at + LOAD).min(turns.end);
-        for row in load(g, sid, at..end).await? {
+        for row in load(g, sid, at..end, true).await? {
             let turn = row.fields["position"].as_i64().unwrap_or_default();
-            let at_turn = |part: &str| Address::Turn {
-                sid: sid.clone(),
-                turn,
-                id: row.id.clone(),
-                part: part.to_owned(),
-            };
             for (part, text) in [
                 ("request", request(&row.fields)),
                 ("answer", answer(&row.fields)),
+                ("error", error(&row.fields).unwrap_or_default().to_owned()),
             ] {
-                hits.text(json!({"turn": turn, "part": part}), &at_turn(part), &text);
+                let address = Address::Turn {
+                    turn,
+                    part: part.to_owned(),
+                };
+                hits.text(json!({"turn": turn, "part": part}), &address, &text);
             }
             for it in &row.iterations {
                 let iteration = it["position"].as_i64().unwrap_or_default();
@@ -516,9 +533,7 @@ async fn search(
                     ] {
                         let Some(text) = text else { continue };
                         let address = Address::Block {
-                            sid: sid.clone(),
                             turn,
-                            id: row.id.clone(),
                             iteration,
                             block,
                             part: part.to_owned(),
@@ -532,60 +547,60 @@ async fn search(
         at = end;
     }
     Ok(
-        json!({"words": hits.words, "matched_words": hits.score, "turns_scanned": scanned,
-        "count": hits.count, "matches": hits.rows}),
+        json!({"session_id": sid, "words": hits.words, "matched_words": hits.score,
+        "turns_scanned": scanned, "count": hits.count, "matches": hits.rows}),
     )
 }
 
-/// One part of the text behind `reference`, from character `from`. `next` names
-/// the character where the following part starts, or is null at the end.
+/// One part of the text behind `reference` in the session `target` names, from
+/// character `from`. `next` names the character where the following part
+/// starts, or is null at the end.
 ///
 /// # Errors
 /// The handle is not valid, or its text is gone.
 pub async fn read_text(
     g: &Gateway,
     actor: &str,
+    target: &str,
     reference: &str,
     from: usize,
 ) -> Result<Value, ApiError> {
     let address = Address::decode(reference)?;
-    // A handle names its session; reading it takes the same access as read().
-    let sid = crate::agents::resolve(g, actor, address.sid()).await?;
-    if sid != address.sid() {
-        return Err(bad("This text handle is not valid."));
-    }
-    session(g, &sid).await?;
+    // Reading a handle takes the same access as read().
+    let sid = crate::agents::resolve(g, actor, target).await?;
+    let facts = session(g, &sid).await?;
     let gone = || ApiError::new(404, "not-found", "This text is no longer kept.");
+    let turn_of = |turn: i64| {
+        if (1..=facts.turn_count).contains(&turn) {
+            Ok(turn - 1..turn)
+        } else {
+            Err(bad(format!(
+                "Turn {turn} does not exist. This session has {} turns.",
+                facts.turn_count
+            )))
+        }
+    };
     let text = match &address {
-        Address::Turn {
-            sid,
-            turn,
-            id,
-            part,
-        } => {
-            let row = load(g, sid, turn - 1..*turn)
+        Address::Turn { turn, part } => {
+            let row = load(g, &sid, turn_of(*turn)?, false)
                 .await?
-                .into_iter()
-                .find(|row| &row.id == id)
+                .pop()
                 .ok_or_else(gone)?;
-            if part == "answer" {
-                answer(&row.fields)
-            } else {
-                request(&row.fields)
+            match part.as_str() {
+                "answer" => answer(&row.fields),
+                "error" => error(&row.fields).unwrap_or_default().to_owned(),
+                _ => request(&row.fields),
             }
         }
         Address::Block {
-            sid,
             turn,
-            id,
             iteration,
             block,
             part,
         } => {
-            let row = load(g, sid, turn - 1..*turn)
+            let row = load(g, &sid, turn_of(*turn)?, true)
                 .await?
-                .into_iter()
-                .find(|row| &row.id == id)
+                .pop()
                 .ok_or_else(gone)?;
             let form = row
                 .iterations
@@ -601,7 +616,7 @@ pub async fn read_text(
             .unwrap_or_default()
             .to_owned()
         }
-        Address::Log { sid, name } => g
+        Address::Log { name } => g
             .services()
             .sessions
             .history_log_text(sid.clone(), name.clone())
@@ -683,24 +698,37 @@ mod tests {
     #[test]
     fn addresses_round_trip_and_refuse_other_text() {
         let address = Address::Block {
-            sid: "s".into(),
             turn: 2,
-            id: "t".into(),
             iteration: 3,
             block: 1,
             part: "stdout".into(),
         };
-        assert_eq!(Address::decode(&address.encode()).unwrap(), address);
-        assert!(Address::decode(r#"["block","s",2,"t",3,1,"secret"]"#).is_err());
-        assert!(Address::decode("/etc/passwd").is_err());
+        assert_eq!(address.encode(), "b:2:3:1:stdout");
+        assert_eq!(Address::decode("b:2:3:1:stdout").unwrap(), address);
+        let turn = Address::Turn {
+            turn: 4,
+            part: "error".into(),
+        };
+        assert_eq!(Address::decode(&turn.encode()).unwrap(), turn);
+        let log = Address::Log {
+            name: "tool-output/a:b.log".into(),
+        };
+        assert_eq!(Address::decode(&log.encode()).unwrap(), log);
+        for wrong in [
+            "b:2:3:1:secret",
+            "b:0:1:1:code",
+            "t:1:code",
+            "l:",
+            "/etc/passwd",
+            "b:2:3:stdout",
+        ] {
+            assert!(Address::decode(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
     fn short_texts_are_whole_in_the_preview() {
-        let address = Address::Log {
-            sid: "s".into(),
-            name: "n".into(),
-        };
+        let address = Address::Log { name: "n".into() };
         let short = handle(&address, "héllo", None);
         assert_eq!(short["$text"]["chars"], 5);
         assert_eq!(short["$text"]["preview"], "héllo");

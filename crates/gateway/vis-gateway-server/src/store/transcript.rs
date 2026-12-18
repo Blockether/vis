@@ -145,6 +145,62 @@ pub(super) fn load(
     })
 }
 
+/// Turns for `read_session`: each turn's own row with its block counts, and with
+/// `steps` the iterations it ran, without attachments, activity or agents. Only
+/// the columns the index shows are read.
+pub(super) fn history(
+    db: &dyn db::Store,
+    sid: &str,
+    offset: i64,
+    limit: i64,
+    steps: bool,
+) -> db::Result<TranscriptPage> {
+    let page = db.session_turn_window(sid, limit, Some(offset))?;
+    let ids = page.turns.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    let mut turns = db.session_read_turns(sid, &ids)?;
+    let mut counts = db.turns_block_counts(&ids)?;
+    let mut iterations = if steps {
+        db.turns_history_steps(&ids)?
+    } else {
+        BTreeMap::new()
+    };
+    let rows = ids
+        .into_iter()
+        .filter_map(|id| {
+            let turn = turns.remove(&id)?;
+            let count = counts.remove(&id).unwrap_or_default();
+            let mut fields = json!(turn);
+            fields["request"] = json!(turn_request(&turn));
+            fields["block_count"] = json!(count.blocks);
+            fields["failed_block_count"] = json!(count.failed);
+            let mut rows: Vec<Value> = iterations
+                .remove(&id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|step| {
+                    let mut forms = step.forms;
+                    forms.iter_mut().for_each(display_stdout);
+                    json!({"id": step.id, "position": step.position, "status": step.status,
+                        "duration_ms": step.duration_ms,
+                        "llm_actual": {"provider": step.provider, "model": step.model},
+                        "forms": forms})
+                })
+                .collect();
+            vis_gateway_core::trace_run::stamp_turn_error(&mut rows, fields.get("error"));
+            Some(TranscriptTurn {
+                id,
+                fields,
+                iterations: rows,
+            })
+        })
+        .collect();
+    Ok(TranscriptPage {
+        total: page.total,
+        offset: page.offset,
+        rows,
+    })
+}
+
 fn activity_pages<'a>(
     db: &dyn db::Store,
     sid: &str,
