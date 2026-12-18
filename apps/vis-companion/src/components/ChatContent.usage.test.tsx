@@ -42,22 +42,26 @@ describe('goal usage footer', () => {
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
     // User request 2026-12-18: the details read at footer size, with room around their text.
-    expect(dialog).toHaveClass('w-max', 'min-w-40', 'text-meta', 'leading-5', 'px-3', 'py-2');
+    expect(dialog).toHaveClass('text-meta', 'leading-5', 'px-3', 'py-2');
     // User request 2026-12-18: the details add only what the line leaves out.
     expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
   });
 
   afterEach(() => vi.restoreAllMocks());
 
-  // Regression: the panel was placed for the 320px menu width, so it opened far left of the icon.
-  it('right-aligns the usage details to their icon', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
-      { top: 400, bottom: 416, left: 284, right: 300, width: 16, height: 16, x: 284, y: 400, toJSON: () => ({}) } as DOMRect,
-    );
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+  // User request 2026-12-18: the details hugged their text on a phone. They span the
+  // footer line they explain and end at its icon.
+  it('spans the usage details across the footer line, right-aligned to the icon', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const icon = this.getAttribute('aria-label') === 'Usage details';
+      const box = icon ? { left: 340, right: 356, width: 16 } : { left: 116, right: 356, width: 240 };
+      return { ...box, top: 400, bottom: 416, height: 16, x: box.left, y: 400, toJSON: () => ({}) } as DOMRect;
+    });
     const view = render(<AssistantMessage turn={goalTurn} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
-    expect(view.getByRole('dialog').style.getPropertyValue('--menu-left')).toBe('180px');
+    const dialog = view.getByRole('dialog');
+    expect(dialog.style.getPropertyValue('--menu-width')).toBe('240px');
+    expect(dialog.style.getPropertyValue('--menu-left')).toBe('116px');
   });
 
   it('lists only the stats the phone line leaves out', () => {
