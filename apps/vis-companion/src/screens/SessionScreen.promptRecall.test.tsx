@@ -100,6 +100,29 @@ describe('prompt recall in the composer', () => {
     expect(composer.value).toBe('line one\nline two');
   });
 
+  // Reported: ↑ after a cancelled turn brought back `[IMAGE #1]` with no picture behind it.
+  it('brings back the images of a recalled prompt, and the draft keeps its own', async () => {
+    const image = { id: 'a1', filename: 'shot.png', media_type: 'image/png', size: 4, reference: '[IMAGE #1]' };
+    const rows = [{ ...row('t1', 'look [IMAGE #1]'), attachments: [image] }];
+    const fetchTurnAttachments = vi.fn(async () => [{ ...image, base64: 'iVBORw==' }]);
+    renderSessionScreen({
+      client: { cachedTranscript: () => rows, transcript: () => Promise.resolve(rows), fetchTurnAttachments },
+    });
+    const composer = (await screen.findByLabelText('Message Vis')) as HTMLTextAreaElement;
+    await screen.findByText('Answer to look [IMAGE #1]');
+    // An earlier test leaves its draft stored for this session.
+    fireEvent.change(composer, { target: { value: '' } });
+
+    press(composer, 'ArrowUp');
+    expect(composer.value).toBe('look [IMAGE #1]');
+    expect(fetchTurnAttachments).toHaveBeenCalledWith('s1', 't1');
+    expect(await screen.findByRole('button', { name: 'Remove shot.png' })).toBeInTheDocument();
+
+    press(composer, 'ArrowDown');
+    expect(composer.value).toBe('');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove shot.png' })).toBeNull());
+  });
+
   it('recalls a prompt sent in this visit while its turn runs', async () => {
     mount(() => new Promise(() => {}));
     const composer = (await screen.findByLabelText('Message Vis')) as HTMLTextAreaElement;

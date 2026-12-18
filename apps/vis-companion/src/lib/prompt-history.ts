@@ -10,8 +10,15 @@
 export const PROMPT_HISTORY_LIMIT = 20;
 
 export interface PromptHistorySource {
+  turn_id?: string;
   request?: string;
   request_kind?: string;
+}
+
+/** A recallable prompt and the turn that sent it, whose attachments come back with it. */
+export interface PromptHistoryEntry {
+  text: string;
+  turnId?: string;
 }
 
 /** The position in the history, and the draft that the first ↑ put aside. */
@@ -35,15 +42,18 @@ function isRemembered(text: string, saveable: ReadonlySet<string>): boolean {
 export function promptHistory(
   turns: readonly PromptHistorySource[],
   saveable: ReadonlySet<string> = new Set(),
-): string[] {
-  const texts: string[] = [];
+): PromptHistoryEntry[] {
+  const entries: PromptHistoryEntry[] = [];
   for (const turn of turns) {
     if (turn.request_kind === 'council') continue;
     const text = (turn.request ?? '').trim();
     if (!text || !isRemembered(text, saveable)) continue;
-    if (texts[texts.length - 1] !== text) texts.push(text);
+    const entry = { text, ...(turn.turn_id ? { turnId: turn.turn_id } : {}) };
+    // An immediate repeat keeps the newest turn, so its attachments come back.
+    if (entries[entries.length - 1]?.text === text) entries[entries.length - 1] = entry;
+    else entries.push(entry);
   }
-  return texts.slice(-PROMPT_HISTORY_LIMIT);
+  return entries.slice(-PROMPT_HISTORY_LIMIT);
 }
 
 /** True when the caret has no line above it, so ↑ cannot move it. */

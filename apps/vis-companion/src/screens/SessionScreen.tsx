@@ -1599,10 +1599,12 @@ export function SessionScreen({
     );
     const sources: PromptHistorySource[] = [...turns];
     if (runningTurn && !turns.some((turn) => turn.turn_id === runningTurn.id))
-      sources.push({ request: runningTurn.request, request_kind: runningTurn.requestKind });
+      sources.push({ turn_id: runningTurn.id, request: runningTurn.request, request_kind: runningTurn.requestKind });
     return promptHistory(sources, saveable);
   }, [slashCommands, turns, runningTurn]);
   const promptRecallRef = useRef<PromptRecall | null>(null);
+  // The draft's attachments that the first ↑ put aside, given back with its text.
+  const recallDraftRef = useRef<{ attachments: PendingAttachment[]; counter: number } | null>(null);
   const [caret, setCaret] = useState(0);
   const [fileSuggestions, setFileSuggestions] = useState<FileSuggestion[]>([]);
   const [fileIndex, setFileIndex] = useState(0);
@@ -1840,6 +1842,41 @@ export function SessionScreen({
     },
     [setPrompt, setAttachments],
   );
+
+  // A recalled prompt comes back with the images it was sent with; leaving the
+  // recall gives the draft its own attachments back.
+  const recallAttachments = (recall: PromptRecall | null, text: string) => {
+    const draft = recallDraftRef.current;
+    if (!recall) {
+      recallDraftRef.current = null;
+      setAttachments(draft?.attachments ?? []);
+      imageCounterRef.current = draft?.counter ?? 0;
+      return;
+    }
+    const aside = draft?.attachments ?? [];
+    const apply = (rows: TranscriptAttachment[]) => {
+      const incoming = rows.filter(hasAttachmentBytes).map(pendingFromGateway);
+      const restored = restoreImageReferences('', [], text, incoming, 0);
+      imageCounterRef.current = restored.counter;
+      setAttachments(restored.attachments, aside);
+    };
+    const turnId = recallHistory[recall.index]?.turnId;
+    const cached = turnId ? client.cachedSentAttachments(sid, turnId) : undefined;
+    const rows = cached?.length
+      ? cached
+      : (turnsRef.current.find((turn) => turn.turn_id === turnId)?.attachments ?? []);
+    apply(rows);
+    if (!turnId || !rows.length || rows.every(hasAttachmentBytes)) return;
+    // The transcript holds descriptors only; the bytes come from the gateway.
+    void client
+      .fetchTurnAttachments(sid, turnId)
+      .then((read) => {
+        const still = promptRecallRef.current;
+        if (still?.index !== recall.index || composerRef.current?.value !== text) return;
+        apply(read);
+      })
+      .catch(() => undefined);
+  };
 
   const restoreCancelledQueued = useCallback((
     turnId: string | undefined,
@@ -7657,16 +7694,23 @@ export function SessionScreen({
                         // the recalled prompt.
                         const recall =
                           promptRecallRef.current &&
-                          recallHistory[promptRecallRef.current.index] === value
+                          recallHistory[promptRecallRef.current.index]?.text === value
                             ? promptRecallRef.current
                             : null;
                         const step = atEdge
-                          ? stepPromptRecall(recallHistory, recall, up ? -1 : 1, value)
+                          ? stepPromptRecall(recallHistory.map((entry) => entry.text), recall, up ? -1 : 1, value)
                           : null;
                         if (step) {
                           event.preventDefault();
+                          if (!recall) {
+                            recallDraftRef.current = {
+                              attachments: attachmentsRef.current,
+                              counter: imageCounterRef.current,
+                            };
+                          }
                           promptRecallRef.current = step.recall;
                           setPrompt(step.text);
+                          recallAttachments(step.recall, step.text);
                           editor.setSelectionRange(step.text.length, step.text.length);
                           recordComposerDraft(step.text);
                           // A recalled command does not open the menus; the draft does.

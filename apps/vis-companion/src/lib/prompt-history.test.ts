@@ -16,14 +16,23 @@ describe('promptHistory', () => {
         { request: '  ' },
         { request: 'from a peer', request_kind: 'council' },
         { request: ' second ', request_kind: 'user' },
-      ]),
+      ]).map((entry) => entry.text),
     ).toEqual(['first', 'second']);
   });
 
   it('keeps an immediate repeat once, but a later repeat again', () => {
     expect(
-      promptHistory([{ request: 'a' }, { request: 'a' }, { request: 'b' }, { request: 'a' }]),
-    ).toEqual(['a', 'b', 'a']);
+      promptHistory([
+        { turn_id: 't1', request: 'a' },
+        { turn_id: 't2', request: 'a' },
+        { turn_id: 't3', request: 'b' },
+        { turn_id: 't4', request: 'a' },
+      ]),
+    ).toEqual([
+      { text: 'a', turnId: 't2' },
+      { text: 'b', turnId: 't3' },
+      { text: 'a', turnId: 't4' },
+    ]);
   });
 
   it('leaves commands out, except saveable ones and absolute paths', () => {
@@ -36,7 +45,7 @@ describe('promptHistory', () => {
           { request: '/tmp/log.txt explains the crash' },
         ],
         new Set(['goal']),
-      ),
+      ).map((entry) => entry.text),
     ).toEqual(['/goal ship it', '/GOAL again', '/tmp/log.txt explains the crash']);
   });
 
@@ -44,8 +53,8 @@ describe('promptHistory', () => {
     const turns = Array.from({ length: PROMPT_HISTORY_LIMIT + 5 }, (_, i) => ({ request: `p${i}` }));
     const history = promptHistory(turns);
     expect(history).toHaveLength(PROMPT_HISTORY_LIMIT);
-    expect(history[0]).toBe('p5');
-    expect(history.at(-1)).toBe(`p${PROMPT_HISTORY_LIMIT + 4}`);
+    expect(history[0].text).toBe('p5');
+    expect(history.at(-1)?.text).toBe(`p${PROMPT_HISTORY_LIMIT + 4}`);
   });
 });
 
