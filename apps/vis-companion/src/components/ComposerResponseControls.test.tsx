@@ -27,6 +27,20 @@ describe('composer response controls', () => {
     expect(choose).toHaveBeenCalledWith(model);
   });
 
+  // User report: after a refresh the open picker jumped to the corner of the window.
+  // The button had been mounted again, and the picker still stood on the old one.
+  it('names each button it mounts, so an open picker follows it', () => {
+    const follow = vi.fn();
+    const controls = { model: { title: 'Model', value: 'model', choose: vi.fn(), follow } };
+    const { rerender } = render(<ComposerResponseControls key="a" controls={controls} />);
+    const first = screen.getByRole('button');
+    expect(follow).toHaveBeenLastCalledWith(first);
+    rerender(<ComposerResponseControls key="b" controls={controls} />);
+    const second = screen.getByRole('button');
+    expect(second).not.toBe(first);
+    expect(follow).toHaveBeenLastCalledWith(second);
+  });
+
   // User report: the chip read ANTHROPIC-CODING-PLAN/CLAUDE-OPUS-5-5. The logo names
   // the provider, so the chip shows the model and its reasoning level.
   it('shows the model and reasoning level, with the full route in the title', () => {

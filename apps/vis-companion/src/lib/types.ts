@@ -865,6 +865,8 @@ export interface RouterModelDetails {
    * thinking modes are off. Empty when the model has none; an older gateway omits it.
    */
   reasoning_effort_options?: string[];
+  /** What the model reads and writes: text, image, pdf, audio, video. An older gateway omits it. */
+  modalities?: { input: string[]; output: string[] };
 }
 
 export interface RouterProvider {

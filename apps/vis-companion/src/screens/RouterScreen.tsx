@@ -11,7 +11,7 @@ import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, FastIcon, ReasoningIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
@@ -19,7 +19,6 @@ import {
   ProviderSummary,
   defaultFirstProviders,
   isProviderAuthed,
-  preferredModelFirst,
   providerAuthState,
   providerStatusLine,
   useProviderFleet,
@@ -78,6 +77,8 @@ function useAnchorPosition(anchor: HTMLElement | null | undefined): MenuPosition
   useLayoutEffect(() => {
     if (!anchor) return;
     const place = () => {
+      // A button that left the page has an empty box: keep the last place.
+      if (!anchor.isConnected) return;
       const box = anchor.getBoundingClientRect();
       setAt(menuPosition({ top: box.top, bottom: box.bottom, right: box.left + ANCHORED_WIDTH }, ANCHORED_WIDTH));
     };
@@ -100,6 +101,26 @@ function pickerDetail(provider: RouterProvider): { text: string; isAlarm: boolea
   const count = `${provider.models.length} ${provider.models.length === 1 ? 'model' : 'models'}`;
   const limitsError = provider.limits?.error?.message;
   return { text: limitsError ? `${count} · ${limitsError}` : count, isAlarm: false };
+}
+
+/** The order the input marks of a row stand in. */
+const INPUT_KINDS = ['text', 'image', 'pdf', 'audio', 'video'];
+
+/** What a model reads, in mark order. Empty when the gateway does not say. */
+function modelInputs(provider: RouterProvider, model: string): string[] {
+  const input = provider.model_details?.find((detail) => detail.name === model)?.modalities?.input ?? [];
+  return INPUT_KINDS.filter((kind) => input.includes(kind));
+}
+
+/** The inputs of a model as marks, at the right edge of its row. */
+function InputMarks({ inputs, className }: { inputs?: string[]; className: string }) {
+  if (!inputs || inputs.length === 0) return null;
+  const label = `Reads ${inputs.join(', ')}`;
+  return (
+    <span role="img" aria-label={label} title={label} className={`flex shrink-0 items-center gap-2 ${className}`}>
+      {inputs.map((kind) => <ModalityIcon key={kind} kind={kind} className="size-3.5" />)}
+    </span>
+  );
 }
 
 /** Every word of the query is in the model or the provider name. */
@@ -300,6 +321,7 @@ export function ProviderRouterDialog({
                             mark={<ProviderMark provider={provider} />}
                             model={model}
                             aside={provider.label}
+                            inputs={modelInputs(provider, model)}
                             isActive={isPinned(provider, model)}
                             isBusy={picking === rowKey(provider.id, model)}
                             onPick={() => void pick(provider, model)}
@@ -314,10 +336,11 @@ export function ProviderRouterDialog({
                   <>
                     {detail?.isAlarm && <p className="px-4 pt-2 pb-1 text-meta text-warn">{detail.text}</p>}
                     <ul aria-label={`${current.label} models`}>
-                      {preferredModelFirst(current.models, current.default_model).flatMap((model) => [
+                      {current.models.flatMap((model) => [
                         <li key={model}>
                           <PanelRow
                             model={model}
+                            inputs={modelInputs(current, model)}
                             isActive={isPinned(current, model)}
                             isBusy={picking === rowKey(current.id, model)}
                             onPick={() => void pick(current, model)}
@@ -327,6 +350,7 @@ export function ProviderRouterDialog({
                           <li key={`${model}@${account.account}`}>
                             <PanelRow
                               model={formatPin({ provider: current.id, label: account.label, model })}
+                              inputs={modelInputs(current, model)}
                               isActive={isPinned(current, model, account.account)}
                               isBusy={picking === rowKey(current.id, model, account.account)}
                               onPick={() => void pick(current, model, account.account)}
@@ -439,6 +463,7 @@ export function ProviderRouterDialog({
                   <ModelRow
                     model={model}
                     aside={provider.label}
+                    inputs={modelInputs(provider, model)}
                     isActive={isPinned(provider, model)}
                     isBusy={picking === rowKey(provider.id, model)}
                     onPick={() => void pick(provider, model)}
@@ -481,10 +506,11 @@ export function ProviderRouterDialog({
                     />
                     {canPick && provider.models.length > 0 && (
                       <ul aria-label={`${provider.label} models`} className="divide-y divide-edge">
-                        {preferredModelFirst(provider.models, provider.default_model).flatMap((model) => [
+                        {provider.models.flatMap((model) => [
                           <li key={model}>
                             <ModelRow
                               model={model}
+                              inputs={modelInputs(provider, model)}
                               isActive={isPinned(provider, model)}
                               isBusy={picking === rowKey(provider.id, model)}
                               onPick={() => void pick(provider, model)}
@@ -495,6 +521,7 @@ export function ProviderRouterDialog({
                             <li key={`${model}@${account.account}`}>
                               <ModelRow
                                 model={formatPin({ provider: provider.id, label: account.label, model })}
+                                inputs={modelInputs(provider, model)}
                                 isActive={isPinned(provider, model, account.account)}
                                 isBusy={picking === rowKey(provider.id, model, account.account)}
                                 onPick={() => void pick(provider, model, account.account)}
@@ -519,11 +546,12 @@ function rowKey(provider: string, model: string, account?: string): string {
   return account ? `${provider}:${model}@${account}` : `${provider}:${model}`;
 }
 
-/** One model row of the anchored panel: logo, name, provider or rank, and a tick. */
+/** One model row of the anchored panel: logo, name, provider, and what the model reads. */
 function PanelRow({
   mark,
   model,
   aside,
+  inputs,
   isActive,
   isBusy,
   onPick,
@@ -531,6 +559,7 @@ function PanelRow({
   mark?: ReactNode;
   model: string;
   aside?: string | null;
+  inputs?: string[];
   isActive: boolean;
   isBusy: boolean;
   onPick: () => void;
@@ -546,6 +575,7 @@ function PanelRow({
       {mark}
       <span className="min-w-0 flex-1 truncate" title={model}>{model}</span>
       {aside && <span className="shrink-0 text-meta text-muted group-aria-pressed:text-current/70">{aside}</span>}
+      <InputMarks inputs={inputs} className="text-muted group-aria-pressed:text-current/70" />
     </ButtonBase>
   );
 }
@@ -554,12 +584,14 @@ function PanelRow({
 function ModelRow({
   model,
   aside,
+  inputs,
   isActive,
   isBusy,
   onPick,
 }: {
   model: string;
   aside?: string | null;
+  inputs?: string[];
   isActive: boolean;
   isBusy: boolean;
   onPick: () => void;
@@ -581,6 +613,7 @@ function ModelRow({
           {aside}
         </Text>
       )}
+      <InputMarks inputs={inputs} className="text-muted" />
       <span className="flex w-4 shrink-0 justify-center text-accent-ink" aria-hidden>
         {isActive && <CheckIcon className="size-4" />}
       </span>

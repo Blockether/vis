@@ -5649,6 +5649,7 @@ export function SessionScreen({
         setRouterAnchor(anchor);
         setRouterOpen(true);
       },
+      follow: setRouterAnchor,
     },
     reasoning: !reasoningPick
       ? undefined

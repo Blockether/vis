@@ -7,6 +7,7 @@
  */
 import {
   AudioLines,
+  Type,
   Brain,
   Coffee,
   Unplug,
@@ -856,6 +857,14 @@ export function ReviewFileIcon({ path, className }: { path: string; className?: 
 /** The type of a file in a link, a tab or a path. */
 export function FileTypeIcon({ path, className }: { path: string; className?: string }) {
   return <Mark icon={fileTypeMark(path)} className={className} />;
+}
+
+const MODALITY_MARKS: Record<string, LucideIcon> = { text: Type, image: Image, pdf: FileText, audio: AudioLines, video: Video };
+
+/** One kind of input a model reads: text, image, pdf, audio or video. Nothing for another kind. */
+export function ModalityIcon({ kind, className }: { kind: string; className?: string }) {
+  const icon = MODALITY_MARKS[kind];
+  return icon ? <Mark icon={icon} className={className} /> : null;
 }
 
 /** A link to a web page that is not on GitHub. */

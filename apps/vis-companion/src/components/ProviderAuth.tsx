@@ -83,15 +83,6 @@ export function defaultFirstProviders(providers: RouterProvider[]): RouterProvid
   ];
 }
 
-/** Present a provider's explicit default model first, preserving every other model's order. */
-export function preferredModelFirst(models: string[], preferred?: string | null): string[] {
-  if (!preferred) return [...models];
-  return [
-    ...models.filter((model) => model === preferred),
-    ...models.filter((model) => model !== preferred),
-  ];
-}
-
 /**
  * THE VERDICT AS A SHAPE. Four states used to leave here as one dot in four inks
  * — and two of them were the SAME dot: verified and rejected differed by colour

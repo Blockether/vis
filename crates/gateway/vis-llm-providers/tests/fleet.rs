@@ -584,6 +584,29 @@ fn recording_inputs_follow_the_model_and_transport() {
 }
 
 #[test]
+fn model_details_name_what_a_model_reads() {
+    let catalog = Catalog::default();
+    let codex = *preset("openai-codex").unwrap();
+    assert_eq!(
+        catalog.lookup(codex, "gpt-6.3-astra").detail(codex)["modalities"],
+        json!({"input":["audio","image","text"],"output":["text"]})
+    );
+    let plan = *preset("anthropic-coding-plan").unwrap();
+    assert_eq!(
+        catalog.lookup(plan, "claude-fable-5-2").detail(plan)["modalities"]["input"],
+        json!(["image", "pdf", "text"])
+    );
+    // A provider without a preset says them too.
+    let mut custom = provider("local", &["m"]);
+    custom.models[0].vision = Some(true);
+    let row = fleet_row(&custom, None, None, &json!({}), &json!({}));
+    assert_eq!(
+        row["model_details"][0]["modalities"]["input"],
+        json!(["image"])
+    );
+}
+
+#[test]
 fn codex_lists_only_its_three_chat_models() {
     let codex = *preset("openai-codex").unwrap();
     assert_eq!(codex.defaults, CODEX_MODELS);

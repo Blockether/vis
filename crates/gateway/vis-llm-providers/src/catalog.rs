@@ -239,10 +239,11 @@ impl Model {
                 .then_some(kind)
             })
             .collect();
-        json!({"name":self.name,"recording_inputs":recording_inputs,"is_reasoning_effort_configurable":configurable,"reasoning_effort_options":options,"verbosity_style":(style==ApiStyle::Responses).then_some("openai-text"),"thinking_display_style":display})
+        json!({"name":self.name,"recording_inputs":recording_inputs,"is_reasoning_effort_configurable":configurable,"reasoning_effort_options":options,"verbosity_style":(style==ApiStyle::Responses).then_some("openai-text"),"thinking_display_style":display,"modalities":{"input":self.inputs(),"output":self.output_modalities}})
     }
 
-    pub fn wire(&self, preset: Preset, available: bool, is_default: bool, limits: &Value) -> Value {
+    /// The inputs the model reads. A known `vision` settles the image input.
+    pub fn inputs(&self) -> BTreeSet<String> {
         let mut input = self.input_modalities.clone();
         if self.vision == Some(true) {
             input.insert("image".into());
@@ -250,6 +251,11 @@ impl Model {
         if self.vision == Some(false) {
             input.remove("image");
         }
+        input
+    }
+
+    pub fn wire(&self, preset: Preset, available: bool, is_default: bool, limits: &Value) -> Value {
+        let input = self.inputs();
         json!({"provider":preset.id,"name":self.name,"label":self.label.as_deref().unwrap_or(&self.name),"family":self.family,
             "pricing":self.pricing,"pricing_source":self.pricing_source,"billing":preset.auth.billing(),"context":self.context,"input_limit":self.input_limit,"output_limit":self.output_limit,
             "is_reasoning_supported":self.reasoning.unwrap_or_default(),"reasoning_options":self.effort_options,"is_tools_supported":self.tool_call.unwrap_or_default(),"is_vision_supported":input.contains("image"),

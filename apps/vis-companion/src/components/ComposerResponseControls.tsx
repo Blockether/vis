@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
@@ -35,6 +35,8 @@ export type ComposerResponseControlsModel = {
     mark?: ReactNode;
     /** Open the picker on this button. */
     choose: (anchor: HTMLElement | null) => void;
+    /** Each button this mounts. An open picker stands on the newest one. */
+    follow?: (anchor: HTMLElement | null) => void;
   };
   /** A cycle for the simplified modes, or a list of the exact levels of the model. */
   reasoning?: ChoiceControl | CycleControl;
@@ -65,6 +67,11 @@ export function ComposerResponseControls({
 }) {
   const modelButton = useRef<HTMLButtonElement>(null);
   const { model } = controls;
+  // A remount makes a new button. The picker must not stay on the one that left.
+  const follow = model.follow;
+  useEffect(() => {
+    follow?.(modelButton.current);
+  }, [follow]);
   // The C-x m keys still step the knobs without opening the picker.
   const reasoning = controls.reasoning;
   useCommands({

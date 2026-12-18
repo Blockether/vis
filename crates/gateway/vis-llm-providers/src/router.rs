@@ -311,7 +311,7 @@ pub fn fleet_row(
         status
     };
     let offered = offered_models(preset.copied(), &p.models);
-    let model_details: Vec<_>=offered.iter().map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null}),|preset|m.detail(*preset))).collect();
+    let model_details: Vec<_>=offered.iter().map(|m|preset.map_or_else(||json!({"name":m.name,"is_reasoning_effort_configurable":m.effort_configurable.unwrap_or_default(),"reasoning_effort_options":m.effort_options,"verbosity_style":null,"thinking_display_style":null,"modalities":{"input":m.inputs(),"output":m.output_modalities}}),|preset|m.detail(*preset))).collect();
     json!({"id":p.id,"label":p.label,"is_managed":managed,"auth_kind":auth_kind,"base_url":p.base_url.as_deref().or_else(||preset.map(|p|p.base_url)),
         "models":offered.iter().map(|m|&m.name).collect::<Vec<_>>(),"model_details":model_details,
         "is_default":root.is_some(),"default_model":root.map(|p|&p.model),"is_fallback":fallback.is_some(),"fallback_model":fallback.map(|p|&p.model),

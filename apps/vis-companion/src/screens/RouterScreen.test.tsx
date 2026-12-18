@@ -170,6 +170,53 @@ describe('the anchored model picker', () => {
     expect(screen.queryByText('Auto')).toBeNull();
     button.remove();
   });
+
+  // User report: after a refresh the open picker jumped to the corner of the window.
+  // Its button had left the page, and a button outside the page has an empty box.
+  it('keeps its place when its button leaves the page', async () => {
+    cleanup();
+    const button = document.createElement('button');
+    document.body.append(button);
+    const box = { top: 600, bottom: 630, left: 40, right: 200, width: 160, height: 30, x: 40, y: 600, toJSON: () => ({}) };
+    const none = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) };
+    button.getBoundingClientRect = () => (button.isConnected ? box : none);
+    render(<ProviderRouterDialog client={STORY_FLEET_CLIENT} sid={STORY_SESSION.id} onClose={noop} pin={null} anchor={button} />);
+    const panel = await screen.findByRole('dialog', { name: 'Model' });
+    expect(panel.style.getPropertyValue('--menu-left')).toBe('40px');
+    button.remove();
+    fireEvent(window, new Event('resize'));
+    expect(panel.style.getPropertyValue('--menu-left')).toBe('40px');
+  });
+
+  // User report: the strongest model was not first, and a row did not say what the model reads.
+  it('keeps the gateway order and shows the inputs of each model', async () => {
+    cleanup();
+    const codex = {
+      id: 'openai-codex',
+      label: 'Codex',
+      is_managed: false,
+      models: ['gpt-6.3-astra', 'gpt-6-luna'],
+      model_details: [
+        { name: 'gpt-6.3-astra', modalities: { input: ['audio', 'image', 'text'], output: ['text'] } },
+        { name: 'gpt-6-luna', modalities: { input: ['image', 'text'], output: ['text'] } },
+      ],
+      is_default: true,
+      default_model: 'gpt-6-luna',
+      is_fallback: false,
+      fallback_model: null,
+      status: { is_authenticated: true },
+    } as unknown as RouterProvider;
+    const client = new GatewayClient({ id: 'model-rows', url: 'https://gw.example', token: 't' } as GatewayConn);
+    vi.spyOn(client, 'router').mockResolvedValue([codex]);
+    const button = document.createElement('button');
+    document.body.append(button);
+    render(<ProviderRouterDialog client={client} sid="s1" pin={null} onClose={noop} anchor={button} />);
+    const rows = within(await screen.findByRole('list', { name: 'Codex models' })).getAllByRole('button');
+    expect(rows.map((row) => row.textContent)).toEqual(['gpt-6.3-astra', 'gpt-6-luna']);
+    expect(within(rows[0]!).getByRole('img', { name: 'Reads text, image, audio' })).toBeTruthy();
+    expect(within(rows[1]!).getByRole('img', { name: 'Reads text, image' })).toBeTruthy();
+    button.remove();
+  });
 });
 
 // A provider with several accounts lists one pin per signed-in account.
