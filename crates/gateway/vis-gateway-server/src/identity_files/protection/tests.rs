@@ -50,17 +50,23 @@ const OS: Policy = Policy {
 #[derive(Default)]
 struct Fake {
     locked: Cell<bool>,
+    revision: Cell<u8>,
     item: RefCell<Option<Zeroizing<Vec<u8>>>>,
 }
 impl Vault for Fake {
-    fn find(&self, _: Slot) -> Result<Option<WrappingKey>, StoreError> {
+    fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
         if self.locked.get() {
             return Err(Locked);
         }
         self.item
             .borrow()
             .as_ref()
-            .map(|b| WrappingKey::import(b.to_vec()))
+            .map(|b| {
+                Ok(Item {
+                    key: WrappingKey::import(b.to_vec())?,
+                    reference: Zeroizing::new(vec![self.revision.get()]),
+                })
+            })
             .transpose()
     }
     fn insert(&self, _: Slot, bytes: &[u8]) -> Result<(), StoreError> {
@@ -71,6 +77,7 @@ impl Vault for Fake {
         if item.is_some() {
             return Err(StoreError::Conflict);
         }
+        self.revision.set(self.revision.get().wrapping_add(1));
         *item = Some(Zeroizing::new(bytes.to_vec()));
         Ok(())
     }
@@ -127,7 +134,7 @@ fn headless_requires_the_explicit_key_and_exact_slot() {
 #[test]
 fn locking_or_removing_the_item_invalidates_existing_handles() {
     let vault = Fake::default();
-    let s = Secrets::bind(SLOT, OS, Source::Platform(&vault)).unwrap();
+    let s = Secrets::bind(SLOT, OS, &vault).unwrap();
     assert!(s.lookup().unwrap().is_none());
     s.provision().unwrap();
     assert_eq!(s.provision(), Err(StoreError::Conflict));
@@ -142,10 +149,154 @@ fn locking_or_removing_the_item_invalidates_existing_handles() {
     assert_eq!(handle.wrap(vec![1]).unwrap_err(), Locked);
     vault.locked.set(false);
     assert_eq!(handle.unlock(sealed).unwrap().expose(), [17; 64]);
+    let saved = vault.item.take().unwrap();
+    vault.insert(SLOT, &saved).unwrap();
+    assert_eq!(handle.protection(), Err(Locked));
+    assert_eq!(handle.unlock(sealed).unwrap_err(), Locked);
+    assert_eq!(handle.wrap(vec![9]).unwrap_err(), Locked);
+    assert!(s.lookup().unwrap().unwrap().unlock(sealed).is_ok());
     vault.item.take();
     assert_eq!(handle.unlock(sealed).unwrap_err(), Locked);
     assert!(s.lookup().unwrap().is_none());
     s.provision().unwrap();
     assert_eq!(handle.wrap(vec![9]).unwrap_err(), Locked);
     assert!(s.lookup().unwrap().unwrap().wrap(vec![9]).is_ok());
+}
+
+// Model the operation boundary, not a hardware security guarantee.
+struct Device {
+    policy: Cell<Policy>,
+    actual: Cell<Policy>,
+    generation: Cell<u8>,
+    saved: RefCell<Option<Sample>>,
+}
+struct Sample {
+    id: Vec<u8>,
+    plain: Zeroizing<Vec<u8>>,
+    generation: u8,
+}
+struct Session<'a> {
+    device: &'a Device,
+    policy: Policy,
+    generation: u8,
+}
+impl Operation for Session<'_> {
+    fn identity(&self) -> Result<(Policy, [u8; 32]), StoreError> {
+        Ok((self.policy, [self.generation; 32]))
+    }
+    fn seal(&self, plain: Zeroizing<Vec<u8>>) -> Result<Vec<u8>, StoreError> {
+        let mut id = vec![0; 32];
+        getrandom::fill(&mut id).map_err(|_| StoreError::EntropyUnavailable)?;
+        self.device.saved.replace(Some(Sample {
+            id: id.clone(),
+            plain,
+            generation: self.generation,
+        }));
+        Ok(id)
+    }
+    fn open(&self, record: &Sealed) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+        self.device
+            .saved
+            .borrow()
+            .as_ref()
+            .filter(|s| s.generation == self.generation && s.id == record.ciphertext())
+            .map(|s| s.plain.clone())
+            .ok_or(Locked)
+    }
+}
+impl Provider for Device {
+    fn policy(&self) -> Policy {
+        self.policy.get()
+    }
+    fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError> {
+        if slot.owner.tag() != SLOT.owner.tag() || slot.id != SLOT.id {
+            return Err(Locked);
+        }
+        Ok(Some(Box::new(Session {
+            device: self,
+            policy: self.actual.get(),
+            generation: self.generation.get(),
+        })))
+    }
+}
+
+#[test]
+fn device_wrapping_is_not_native_signing_and_cannot_downgrade() {
+    let level = Policy::both(Protection::HardwareWrapped);
+    let device = Device {
+        policy: Cell::new(level),
+        actual: Cell::new(level),
+        generation: Cell::new(11),
+        saved: RefCell::default(),
+    };
+    let store = Secrets::bind(SLOT, level, &device).unwrap();
+    let handle = store.lookup().unwrap().unwrap();
+    assert_eq!(handle.protection(), Ok(level));
+    assert_eq!(handle.wrap(vec![]).unwrap_err(), StoreError::Corrupt);
+    let record = handle.wrap(vec![9; 64]).unwrap();
+    let sealed = record.as_sealed();
+    store.validate(sealed, &handle).unwrap();
+    assert_eq!(handle.unlock(sealed).unwrap().expose(), [9; 64]);
+    for wrong in [
+        Slot {
+            owner: Custodian::Gateway,
+            ..SLOT
+        },
+        Slot {
+            id: [8; 32],
+            ..SLOT
+        },
+    ] {
+        assert_eq!(
+            Secrets::bind(wrong, level, &device)
+                .unwrap()
+                .lookup()
+                .unwrap_err(),
+            Locked
+        );
+    }
+    let other = Secrets::bind(SLOT, level, &device).unwrap();
+    assert_eq!(other.validate(sealed, &handle), Err(Locked));
+    for policy in [
+        OS,
+        Policy::both(Software),
+        Policy::both(Hardware),
+        Policy {
+            ml_dsa65: Hardware,
+            ed25519: Wrapped,
+        },
+        Policy {
+            ml_dsa65: level.ml_dsa65,
+            ed25519: Software,
+        },
+        Policy {
+            ml_dsa65: Software,
+            ed25519: level.ed25519,
+        },
+    ] {
+        device.policy.set(level);
+        device.actual.set(policy);
+        assert_eq!(store.lookup().unwrap_err(), Locked);
+        assert_eq!(handle.protection(), Err(Locked));
+        assert_eq!(handle.wrap(vec![1]).unwrap_err(), Locked);
+        assert_eq!(handle.unlock(sealed).unwrap_err(), Locked);
+        device.actual.set(level);
+        device.policy.set(policy);
+        assert_eq!(handle.protection(), Err(Locked));
+        assert_eq!(handle.wrap(vec![1]).unwrap_err(), Locked);
+        assert_eq!(handle.unlock(sealed).unwrap_err(), Locked);
+        assert_eq!(store.lookup().unwrap_err(), Locked);
+        assert_eq!(Secrets::bind(SLOT, level, &device).unwrap_err(), Locked);
+        if policy.ml_dsa65 == Hardware {
+            assert_eq!(Secrets::bind(SLOT, policy, &device).unwrap_err(), Locked);
+        }
+    }
+    device.policy.set(level);
+    device.generation.set(12);
+    assert_eq!(handle.protection(), Err(Locked));
+    assert_eq!(handle.wrap(vec![2]).unwrap_err(), Locked);
+    assert_eq!(handle.unlock(sealed).unwrap_err(), Locked);
+    let fresh = store.lookup().unwrap().unwrap();
+    assert!(fresh.unlock(sealed).is_err());
+    assert!(fresh.wrap(vec![2]).is_ok());
 }

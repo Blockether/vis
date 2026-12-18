@@ -14,6 +14,8 @@ mod tests;
 pub enum Protection {
     /// A non-exportable signing key. Neither file backend provides this.
     Hardware,
+    /// Device protects the wrapping key, not the signing operation.
+    HardwareWrapped,
     /// The OS protects the local key that wraps the signing material.
     Wrapped,
     /// Operator supplies a high-entropy unlock key, not a password.
@@ -32,8 +34,13 @@ struct Slot {
     id: [u8; 32],
 }
 
+struct Item {
+    key: WrappingKey,
+    // Stable for this item, distinct after deletion and recreation.
+    reference: Zeroizing<Vec<u8>>,
+}
 trait Vault {
-    fn find(&self, slot: Slot) -> Result<Option<WrappingKey>, StoreError>;
+    fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError>;
     fn insert(&self, slot: Slot, key: &[u8]) -> Result<(), StoreError>;
 }
 
@@ -66,7 +73,7 @@ impl Platform {
 
 #[cfg(not(target_os = "macos"))]
 impl Vault for Platform {
-    fn find(&self, _: Slot) -> Result<Option<WrappingKey>, StoreError> {
+    fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
         Err(Locked)
     }
     fn insert(&self, _: Slot, _: &[u8]) -> Result<(), StoreError> {
@@ -74,16 +81,88 @@ impl Vault for Platform {
     }
 }
 
-enum Source<'a> {
-    Platform(&'a dyn Vault),
-    Headless(&'a WrappingKey),
+/// A trusted adapter resolves a slot to an operation, never to raw key bytes.
+/// Pin slot, policy and generation together until completion or fail closed.
+/// A hardware adapter keeps the non-exportable key inside the device.
+trait Provider {
+    fn policy(&self) -> Policy;
+    fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError>;
+    fn provision(&self, _: Slot) -> Result<(), StoreError> {
+        Err(Locked)
+    }
+}
+
+// Only trusted operations may certify fresh ciphertext or authenticated plaintext.
+pub(super) struct Authenticated(());
+
+/// Authenticate both custodian and slot. Return only fresh ciphertext on seal
+/// and only verified plaintext on open. Never resolve a second key here.
+trait Operation {
+    fn identity(&self) -> Result<(Policy, [u8; 32]), StoreError>;
+    fn seal(&self, plain: Zeroizing<Vec<u8>>) -> Result<Vec<u8>, StoreError>;
+    fn open(&self, record: &Sealed) -> Result<Zeroizing<Vec<u8>>, StoreError>;
+}
+
+struct Envelope<K>(Slot, K, Policy, Zeroizing<Vec<u8>>);
+impl<K: std::borrow::Borrow<WrappingKey>> Operation for Envelope<K> {
+    fn identity(&self) -> Result<(Policy, [u8; 32]), StoreError> {
+        let digest = self.1.borrow().fingerprint(&self.3);
+        Ok((self.2, digest.as_ref().try_into().map_err(|_| Locked)?))
+    }
+    fn seal(&self, plain: Zeroizing<Vec<u8>>) -> Result<Vec<u8>, StoreError> {
+        self.1.borrow().seal(self.0.owner, &self.0.id, plain)
+    }
+    fn open(&self, record: &Sealed) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+        self.1.borrow().open(self.0.owner, &self.0.id, record)
+    }
+}
+
+impl Provider for WrappingKey {
+    fn policy(&self) -> Policy {
+        Policy::both(Protection::Software)
+    }
+    fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError> {
+        Ok(Some(Box::new(Envelope(
+            slot,
+            self,
+            self.policy(),
+            Zeroizing::default(),
+        ))))
+    }
+}
+
+impl<V: Vault> Provider for V {
+    fn policy(&self) -> Policy {
+        Policy::both(Protection::Wrapped)
+    }
+    fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError> {
+        Ok(self.find(slot)?.map(|item| -> Box<dyn Operation> {
+            Box::new(Envelope(slot, item.key, self.policy(), item.reference))
+        }))
+    }
+    fn provision(&self, slot: Slot) -> Result<(), StoreError> {
+        let mut bytes = Zeroizing::new([0u8; 32]);
+        getrandom::fill(bytes.as_mut()).map_err(|_| StoreError::EntropyUnavailable)?;
+        self.insert(slot, bytes.as_ref())
+    }
+}
+
+impl Policy {
+    fn both(level: Protection) -> Self {
+        Self {
+            ml_dsa65: level,
+            ed25519: level,
+        }
+    }
 }
 
 /// No implicit environment, disk or interactive fallback. Pin the policy and
 /// slot from trusted host state, never from an incoming record.
 pub struct Secrets<'a> {
     slot: Slot,
-    source: Source<'a>,
+    provider: &'a dyn Provider,
+    policy: Policy,
+    binding: std::sync::Arc<()>,
 }
 impl std::fmt::Debug for Secrets<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -102,7 +181,7 @@ impl<'a> Secrets<'a> {
         id: [u8; 32],
         policy: Policy,
     ) -> Result<Self, StoreError> {
-        Self::bind(Slot { owner, id }, policy, Source::Platform(platform))
+        Self::bind(Slot { owner, id }, policy, platform)
     }
     pub fn headless(
         owner: Custodian,
@@ -110,39 +189,44 @@ impl<'a> Secrets<'a> {
         policy: Policy,
         key: &'a WrappingKey,
     ) -> Result<Self, StoreError> {
-        Self::bind(Slot { owner, id }, policy, Source::Headless(key))
+        Self::bind(Slot { owner, id }, policy, key)
     }
-    fn bind(slot: Slot, policy: Policy, source: Source<'a>) -> Result<Self, StoreError> {
-        let actual = match source {
-            Source::Platform(_) => Protection::Wrapped,
-            Source::Headless(_) => Protection::Software,
-        };
-        if policy.ml_dsa65 != actual || policy.ed25519 != actual {
+    fn bind(slot: Slot, policy: Policy, provider: &'a dyn Provider) -> Result<Self, StoreError> {
+        // Both signing seeds share one envelope. Native signing cannot be
+        // provided by an operation that decrypts those seeds into memory.
+        if policy != provider.policy()
+            || policy.ml_dsa65 != policy.ed25519
+            || policy.ml_dsa65 == Protection::Hardware
+        {
             return Err(Locked);
         }
-        Ok(Self { slot, source })
+        Ok(Self {
+            slot,
+            provider,
+            policy,
+            binding: std::sync::Arc::new(()),
+        })
     }
-
-    /// Separate from lookup. Only for explicit enrollment under a slot lock.
-    /// Never replace an existing item or silently regenerate a missing key.
+    /// Only under the exclusive enrollment lock. Never overwrite an item.
     pub fn provision(&self) -> Result<(), StoreError> {
-        let Source::Platform(vault) = self.source else {
+        self.check()?;
+        self.provider.provision(self.slot)
+    }
+    fn check(&self) -> Result<(), StoreError> {
+        if self.policy != self.provider.policy() {
             return Err(Locked);
-        };
-        let mut bytes = Zeroizing::new([0u8; 32]);
-        getrandom::fill(bytes.as_mut()).map_err(|_| StoreError::EntropyUnavailable)?;
-        vault.insert(self.slot, bytes.as_ref())
+        }
+        Ok(())
     }
 }
 
 /// A handle cannot be redirected to another slot or export the wrapping key.
 pub struct Handle<'a> {
+    provider: &'a dyn Provider,
     slot: Slot,
-    key: Key<'a>,
-}
-enum Key<'a> {
-    Platform(&'a dyn Vault, ring::digest::Digest),
-    Borrowed(&'a WrappingKey),
+    policy: Policy,
+    generation: Zeroizing<[u8; 32]>,
+    binding: std::sync::Arc<()>,
 }
 impl std::fmt::Debug for Handle<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -150,52 +234,54 @@ impl std::fmt::Debug for Handle<'_> {
     }
 }
 impl Handle<'_> {
-    // Never cache a platform unlock. Reject a replacement even for writes.
-    fn with_key<T>(
-        &self,
-        use_key: impl FnOnce(&WrappingKey) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
-        match &self.key {
-            Key::Platform(vault, expected) => {
-                let key = vault.find(self.slot)?.ok_or(Locked)?;
-                if key.fingerprint().as_ref() != expected.as_ref() {
-                    return Err(Locked);
-                }
-                use_key(&key)
-            }
-            Key::Borrowed(k) => use_key(k),
+    fn operation(&self) -> Result<Box<dyn Operation + '_>, StoreError> {
+        let op = self.provider.resolve(self.slot)?.ok_or(Locked)?;
+        if self.provider.policy() != self.policy
+            || op.identity()? != (self.policy, *self.generation)
+        {
+            return Err(Locked);
         }
+        Ok(op)
+    }
+    pub fn protection(&self) -> Result<Policy, StoreError> {
+        self.operation()?;
+        Ok(self.policy)
     }
     pub fn wrap(&self, plain: Vec<u8>) -> Result<Prepared, StoreError> {
-        let mut plain = Zeroizing::new(plain);
-        self.with_key(|key| key.wrap(self.slot.owner, &self.slot.id, std::mem::take(&mut *plain)))
+        let plain = Zeroizing::new(plain);
+        super::wrapping::check_plain(&plain)?;
+        Prepared::authenticated(
+            Authenticated(()),
+            self.slot.owner,
+            self.operation()?.seal(plain)?,
+        )
     }
     pub fn unlock(&self, record: &Sealed) -> Result<Unlocked, StoreError> {
-        self.with_key(|key| key.unlock(self.slot.owner, &self.slot.id, record))
+        Unlocked::authenticated(Authenticated(()), self.operation()?.open(record)?)
     }
 }
 impl<'a> IdentitySecrets<Sealed> for Secrets<'a> {
     type Handle = Handle<'a>;
     fn lookup(&self) -> Result<Option<Self::Handle>, StoreError> {
-        let key = match self.source {
-            Source::Platform(v) => v
-                .find(self.slot)?
-                .map(|key| Key::Platform(v, key.fingerprint())),
-            Source::Headless(key) => Some(Key::Borrowed(key)),
-        };
-        Ok(key.map(|key| Handle {
+        self.check()?;
+        let op = self.provider.resolve(self.slot)?;
+        self.check()?;
+        let Some(op) = op else { return Ok(None) };
+        let (policy, generation) = op.identity()?;
+        if policy != self.policy {
+            return Err(Locked);
+        }
+        Ok(Some(Handle {
+            provider: self.provider,
             slot: self.slot,
-            key,
+            policy: self.policy,
+            generation: Zeroizing::new(generation),
+            binding: self.binding.clone(),
         }))
     }
     fn validate(&self, record: &Sealed, handle: &Self::Handle) -> Result<(), StoreError> {
-        if self.slot.id != handle.slot.id || self.slot.owner.tag() != handle.slot.owner.tag() {
+        if !std::sync::Arc::ptr_eq(&self.binding, &handle.binding) {
             return Err(Locked);
-        }
-        match (&self.source, &handle.key) {
-            (Source::Platform(a), Key::Platform(b, _)) if std::ptr::eq(*a, *b) => (),
-            (Source::Headless(a), Key::Borrowed(b)) if std::ptr::eq(*a, *b) => (),
-            _ => return Err(Locked),
         }
         handle.unlock(record).map(|_| ())
     }

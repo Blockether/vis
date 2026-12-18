@@ -1,5 +1,5 @@
 //! macOS Data Protection Keychain only. Requires a signed, entitled host.
-use super::{Platform, Slot, StoreError, Vault, WrappingKey};
+use super::{Item, Platform, Slot, StoreError, Vault, WrappingKey};
 use core_foundation::{
     base::{CFType, CFTypeRef, TCFType},
     boolean::CFBoolean,
@@ -16,6 +16,7 @@ use security_framework_sys::{
 
 unsafe extern "C" {
     static kSecUseAuthenticationUIFail: CFStringRef;
+    static kSecValuePersistentRef: CFStringRef;
     static kSecAttrAccessible: CFStringRef;
 }
 fn string(s: CFStringRef) -> CFString {
@@ -62,18 +63,68 @@ pub(super) fn query(
                 string(kSecUseAuthenticationUIFail).as_CFType(),
             ),
         ];
-        pairs.push(match material {
-            Some(bytes) => (
+        if let Some(bytes) = material {
+            pairs.push((
                 string(kSecValueData),
                 CFData::from_buffer(bytes).as_CFType(),
-            ),
-            None => (string(kSecReturnData), CFBoolean::true_value().as_CFType()),
-        });
+            ));
+        } else {
+            // Return both from a single snapshot, never two lookups.
+            for field in [kSecReturnData, kSecReturnPersistentRef] {
+                pairs.push((string(field), CFBoolean::true_value().as_CFType()));
+            }
+        }
         CFDictionary::from_CFType_pairs(&pairs)
     }
 }
+fn decode(item: &CFType) -> Result<Item, StoreError> {
+    let dictionary = item.downcast::<CFDictionary>().ok_or(StoreError::Corrupt)?;
+    let field = |key: CFStringRef| {
+        let value = dictionary
+            .find(string(key).as_CFTypeRef())
+            .ok_or(StoreError::Corrupt)?;
+        // SAFETY: Security returns a CF dictionary with retained CF values.
+        unsafe { CFType::wrap_under_get_rule(*value) }
+            .downcast::<CFData>()
+            .ok_or(StoreError::Corrupt)
+    };
+    // SAFETY: immutable Security.framework constants.
+    let (data, reference) = unsafe { (field(kSecValueData)?, field(kSecValuePersistentRef)?) };
+    if data.len() != 32 || reference.is_empty() {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(Item {
+        key: WrappingKey::import(data.bytes().to_vec())?,
+        reference: zeroize::Zeroizing::new(reference.bytes().to_vec()),
+    })
+}
+#[cfg(test)]
+#[test]
+fn data_and_persistent_reference_are_required_together() {
+    // SAFETY: immutable Security.framework constants. No Keychain calls.
+    let (data, reference) = unsafe { (string(kSecValueData), string(kSecValuePersistentRef)) };
+    let key = CFData::from_buffer(&[7; 32]);
+    let only_key = CFDictionary::from_CFType_pairs(&[(data.clone(), key.clone())]);
+    assert!(matches!(
+        decode(&only_key.as_CFType()),
+        Err(StoreError::Corrupt)
+    ));
+    for bytes in [b"".as_slice(), b"item"] {
+        let fields = CFDictionary::from_CFType_pairs(&[
+            (data.clone(), key.clone()),
+            (reference.clone(), CFData::from_buffer(bytes)),
+        ]);
+        let result = decode(&fields.as_CFType());
+        if bytes.is_empty() {
+            assert!(matches!(result, Err(StoreError::Corrupt)));
+        } else {
+            assert_eq!(result.unwrap().reference.as_slice(), bytes);
+        }
+    }
+}
+
 impl Vault for Platform {
-    fn find(&self, slot: Slot) -> Result<Option<WrappingKey>, StoreError> {
+    fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError> {
         let mut result: CFTypeRef = std::ptr::null();
         let attrs = query(self, slot, None);
         // SAFETY: valid query and writable out pointer for a retained object.
@@ -86,11 +137,7 @@ impl Vault for Platform {
         }
         // SAFETY: CopyMatching returned a non-null owned CF object on success.
         let item = unsafe { CFType::wrap_under_create_rule(result) };
-        let data = item.downcast::<CFData>().ok_or(StoreError::Corrupt)?;
-        if data.len() != 32 {
-            return Err(StoreError::Corrupt);
-        }
-        WrappingKey::import(data.bytes().to_vec()).map(Some)
+        decode(&item).map(Some)
     }
     fn insert(&self, slot: Slot, key: &[u8]) -> Result<(), StoreError> {
         let attrs = query(self, slot, Some(key));
