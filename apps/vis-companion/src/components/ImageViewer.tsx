@@ -431,7 +431,7 @@ export function ImageViewer({
     >
       {/* THE VIEWER IS THE EDITOR. One card, no mode to enter: the way out and the
           name top left, the tools in one strip top centre (Move is chosen, so the
-          picture pans until a pen is picked), undo and redo top right, the nib on
+          picture pans until a pen is picked), file verbs, undo and redo top right, the nib on
           the left edge, the inks along the bottom and the check that keeps the
           edit bottom right. Every corner is square, like the rest of the app. */}
       <div className="absolute inset-0 overflow-hidden bg-panel">
@@ -531,7 +531,26 @@ export function ImageViewer({
               <ToolPicker tool={tool} onTool={setTool} />
             </div>
           ) : null}
-          <div className="ml-auto flex items-center">
+          <div className="ml-auto flex items-center gap-5 mouse:gap-4">
+            {/* Copy and the file verbs share one row and one rhythm: the file cells are
+                band buttons, so their band box and padding are taken off here. */}
+            <div
+              data-slot="viewer-file-actions"
+              className="flex shrink-0 items-center gap-5 mouse:gap-4 [&>button]:w-auto [&>button]:self-center [&>button]:px-0"
+            >
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label="Copy image"
+                title="Copy image"
+                onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
+                disabled={busy !== null}
+              >
+                <CopyIcon />
+              </Button>
+              {file.cells}
+            </div>
             {editable ? (
               <HistoryButtons
                 canUndo={canUndo}
@@ -594,7 +613,7 @@ export function ImageViewer({
             </div>
           ) : null}
           {/* One row on a phone; on a wider screen the row dissolves so the inks sit
-              between its two ends: picture verbs left, file verbs and the check right. */}
+              between its two ends: picture verbs left, the check right. File verbs sit top right by undo. */}
           <div className="flex items-center justify-between gap-5 mouse:gap-4 sm:contents">
             <div className="flex items-center gap-5 mouse:gap-4 sm:order-1 sm:flex-1">
               {gallery ? (
@@ -630,25 +649,6 @@ export function ImageViewer({
               )}
             </div>
             <div className="flex shrink-0 items-center justify-end gap-5 mouse:gap-4 sm:order-3 sm:flex-1">
-              {/* Copy and the file verbs share one row and one rhythm: the file cells are
-                  band buttons, so their band box and padding are taken off here. */}
-              <div
-                data-slot="viewer-file-actions"
-                className="flex shrink-0 items-center gap-5 mouse:gap-4 [&>button]:w-auto [&>button]:self-center [&>button]:px-0"
-              >
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  aria-label="Copy image"
-                  title="Copy image"
-                  onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
-                  disabled={busy !== null}
-                >
-                  <CopyIcon />
-                </Button>
-                {file.cells}
-              </div>
             {editable ? (
               <Button
                 type="button"
