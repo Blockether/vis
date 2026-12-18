@@ -154,16 +154,7 @@ fn check(s: &Object, value: &Value, handle: Option<&str>) -> Option<()> {
         }
         "string" if s.contains_key("format") => {
             let id = handle?;
-            (id.len() == 36
-                && id.bytes().enumerate().all(|(i, c)| {
-                    if matches!(i, 8 | 13 | 18 | 23) {
-                        c == b'-'
-                    } else {
-                        c.is_ascii_hexdigit()
-                    }
-                })
-                && value.as_str()? == id)
-                .then_some(())
+            (vis_codec::id::is_uuid(id) && value.as_str()? == id).then_some(())
         }
         "string" => s.get("enum")?.as_array()?.contains(value).then_some(()),
         "integer" => value.as_i64().map(|_| ()),
