@@ -109,11 +109,9 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
     } catch (error) {
       if (current.current !== next) return;
       cancel();
-      if (error instanceof Error && ['NotAllowedError', 'SecurityError'].includes(error.name)) {
-        onError('Recording permission denied.');
-      } else {
-        onError(error instanceof Error ? error.message : 'Recording failed.');
-      }
+      // A denied prompt is the person's own answer: end quietly, with no notice.
+      if (error instanceof Error && ['NotAllowedError', 'SecurityError'].includes(error.name)) return;
+      onError(error instanceof Error ? error.message : 'Recording failed.');
     }
   }
 

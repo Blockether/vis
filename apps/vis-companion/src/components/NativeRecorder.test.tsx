@@ -181,8 +181,11 @@ it('checks MP4 support before prompting and releases the screen on microphone de
   await waitFor(() => expect(props.onError).toHaveBeenCalledWith(expect.stringContaining('MP4')));
   expect(getUserMedia).not.toHaveBeenCalled();
   getUserMedia.mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
+  props.onError.mockClear();
   act(() => props.trigger.current?.('screen'));
-  await waitFor(() => expect(props.onError).toHaveBeenCalledWith(expect.stringContaining('permission denied')));
-  expect(camera.stop).toHaveBeenCalledOnce();
+  await waitFor(() => expect(camera.stop).toHaveBeenCalledOnce());
   expect(props.onBusy).toHaveBeenLastCalledWith(false);
+  // User report: "Recording permission denied." stood over the composer. A denial is
+  // the person's own answer, so the recorder ends without a notice.
+  expect(props.onError).not.toHaveBeenCalled();
 });
