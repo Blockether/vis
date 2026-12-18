@@ -69,3 +69,31 @@ it('joins runs of several languages into one Tests group', () => {
   expect(group).toHaveTextContent('1 failed');
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
 });
+
+function check(id: string, operation: string, presenter: 'lint' | 'format', summary: string, passed: boolean, sequence: number): ActivityRow {
+  return {
+    ...run(id, operation, 0, 0, sequence),
+    presenter,
+    presentation: {
+      headline: operation,
+      summary,
+      verdict: passed ? 'passed' : 'failed',
+      content: [{ type: 'code', text: 'let x = 1;', start_line: 4, marks: [4] }],
+    },
+  } as ActivityRow;
+}
+
+it('groups language checks and formats by language, as plain rows', () => {
+  paint([
+    check('py', 'py.check', 'lint', '2 errors in 3 files', false, 1),
+    check('rs', 'rs.check', 'lint', 'no findings in 9 files', true, 2),
+    check('fmt', 'js.format', 'format', '1 file reformatted', true, 3),
+  ]);
+  const checks = screen.getByRole('button', { name: /^Checks \(PYTHON, RUST\) ×2/ });
+  expect(checks).toHaveTextContent('1 failed');
+  const format = screen.getByRole('button', { name: /^Format \(JS\)/ });
+  expect(format).toHaveTextContent('1 file reformatted');
+  fireEvent.click(checks);
+  expect(document.querySelector('[data-activity-rich]')).toBeNull();
+  expect(document.querySelector('[data-activity-row="0:py"]')).toHaveTextContent('2 errors in 3 files');
+});

@@ -24,6 +24,7 @@ import {
   argumentGroups,
   failedVerdicts,
   isTestRun,
+  languageKind,
   operationGroups,
   mergeActivity,
   type OperationGroup,
@@ -959,7 +960,9 @@ function ActivityStep({
   const sections = TEAM_CALLS.has(row.operation) ? [] : (presentation?.sections ?? []);
   // A test run is a plain row: its counts stand in the head, its bar opens with the row.
   const testRun = isTestRun(row) && Boolean(firstTally);
-  const rich = Boolean((firstTally && !testRun) || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
+  // A language tool row (check, format, REPL) stays a plain row; its detail opens with it.
+  const languageRow = Boolean(languageKind(row));
+  const rich = !languageRow && Boolean(firstTally || content?.some(hasSharedDetail) || sections.some((section) => section.content.some(hasSharedDetail)));
   const tone = stepTone(row);
   const summary = presentation ? '' : activityStepObject(row);
   // The head says WHAT the step was about — the authored summary, failed or not. WHY it
@@ -1415,7 +1418,8 @@ function ActivityGroup({
   repeated?: boolean;
   onStepToggle?: (open: boolean) => void;
 }) {
-  const singleton = group.rows.length === 1 && !group.tests;
+  const singleton = group.rows.length === 1 && !group.language;
+  const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
   // EVERY GROUP OPENS SHUT. A panel that opens half unfolded — these rows showing, their
   // neighbours counted — hands the reader a shape nobody chose; it is only the order the rows
   // happened to arrive in. A lone row has no head of its own to press, so it carries the press
@@ -1428,14 +1432,15 @@ function ActivityGroup({
       }
     : undefined;
   const expanded = singleton || open;
-  const title = group.tests && group.rows.length === 1 ? group.label : `${group.label} ×${group.rows.length}`;
-  const facts = group.tests && group.rows.length === 1 ? '' : groupFacts(group.rows);
+  const title = lone ? group.label : `${group.label} ×${group.rows.length}`;
+  const facts = lone ? (lone.presentation?.summary ?? '') : groupFacts(group.rows);
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
-  const factsTally = group.tests && group.rows.length === 1 ? (
-    <TestCounts row={group.rows[0]} />
+  const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
+  const factsTally = lone && rowTally(lone) ? (
+    <TestCounts row={lone} />
   ) : facts && (
-    <span className="ml-auto min-w-0 break-words text-right text-meta text-dialog-hint">
+    <span className={`ml-auto min-w-0 break-words text-right text-meta ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
       {facts}
     </span>
   );
@@ -1463,7 +1468,7 @@ function ActivityGroup({
           className={singleton ? 'min-w-0' : 'min-w-0 pl-3'}
           aria-label={singleton ? undefined : `${title} operations`}
         >
-          {repeated || group.tests
+          {repeated || group.language
             ? group.rows.map((row) => <ActivityStep key={row.id} row={row} onToggle={remember} />)
             : argumentGroups(mergePatchRows(mergeReadRows(group.rows))).map((argumentsGroup) => (
                 <ActivityGroup

@@ -58,9 +58,13 @@ export type OperationGroup = {
   id: string;
   label: string;
   rows: ActivityRow[];
-  /** Test runs of every language share one group. */
-  tests?: boolean;
+  /** Language tool rows of one kind share one group across languages. */
+  language?: LanguageKind;
 };
+
+/** The presenters of language tools (`rs.check`, `py.format`) that group across languages. */
+const LANGUAGE_GROUPS = { tests: 'Tests', lint: 'Checks', format: 'Format', repl: 'REPL' } as const;
+export type LanguageKind = keyof typeof LANGUAGE_GROUPS;
 
 /** The language word of a test operation: rs.run_tests -> RUST. */
 const TEST_LANGUAGES: Readonly<Record<string, string>> = {
@@ -70,12 +74,19 @@ const TEST_LANGUAGES: Readonly<Record<string, string>> = {
   clj: 'CLOJURE',
 };
 
-/** A language test tool run, such as js.run_tests. Its rows join one Tests group. */
-export function isTestRun(row: ActivityRow): boolean {
-  return row.presenter === 'tests' && /^[a-z0-9]+\.run_tests$/.test(row.operation);
+/** The group of a language tool row: `<language>.<tool>` with a language presenter. */
+export function languageKind(row: ActivityRow): LanguageKind | undefined {
+  return Object.hasOwn(LANGUAGE_GROUPS, row.presenter) && /^[a-z0-9]+\.[a-z_]+$/.test(row.operation)
+    ? (row.presenter as LanguageKind)
+    : undefined;
 }
 
-function testsLabel(rows: readonly ActivityRow[]): string {
+/** A language test tool run, such as js.run_tests. */
+export function isTestRun(row: ActivityRow): boolean {
+  return languageKind(row) === 'tests';
+}
+
+function languageLabel(kind: LanguageKind, rows: readonly ActivityRow[]): string {
   const languages = [
     ...new Set(
       rows.map((row) => {
@@ -84,7 +95,7 @@ function testsLabel(rows: readonly ActivityRow[]): string {
       }),
     ),
   ];
-  return `Tests (${languages.join(', ')})`;
+  return `${LANGUAGE_GROUPS[kind]} (${languages.join(', ')})`;
 }
 
 export type ArgumentGroup = Pick<OperationGroup, 'id' | 'rows'>;
@@ -126,16 +137,16 @@ export function operationGroups(rows: readonly ActivityRow[]): OperationGroup[] 
   const byOperation = new Map<string, ActivityRow[]>();
   for (const row of [...rows].sort((a, b) => a.sequence - b.sequence)) {
     const operation =
-      row.presenter === 'shell' ? 'shell' : isTestRun(row) ? 'tests' : row.operation;
+      row.presenter === 'shell' ? 'shell' : (languageKind(row) ?? row.operation);
     const members = byOperation.get(operation);
     if (members) members.push(row);
     else byOperation.set(operation, [row]);
   }
-  return [...byOperation].map(([operation, members]) => operation === 'tests' ? {
+  return [...byOperation].map(([operation, members]) => Object.hasOwn(LANGUAGE_GROUPS, operation) ? {
     id: firstInvocationId(members[0]),
-    label: testsLabel(members),
+    label: languageLabel(operation as LanguageKind, members),
     rows: members,
-    tests: true,
+    language: operation as LanguageKind,
   } : ({
     id: firstInvocationId(members[0]),
     label: Object.hasOwn(labels, operation)
