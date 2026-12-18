@@ -198,6 +198,8 @@ class ReleaseTest(unittest.TestCase):
             work = self.work.resolve() / name
             work.mkdir()
             def git(*args):
+                if "cygpath" in args:
+                    return str(args[-1])
                 return revision if "rev-parse" in args else ""
             with patch.dict(prepare.__globals__, {"runtime_git": git}), patch.object(subprocess, "run", build):
                 package, runtime, version = prepare(work, url, revision, target)

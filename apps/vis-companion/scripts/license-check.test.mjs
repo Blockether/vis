@@ -197,3 +197,15 @@ test('Pake npm CLI dependencies use the tool profile, not the distribution allow
   write('node_modules/cli/package.json', cli);
   assert.deepEqual(checkPake(root), []);
 });
+
+test('Pake npm tools may state the license as an old { type } object', () => {
+  const { root, write } = fixture();
+  const pake = pkg('MIT', { name: 'pake-cli', version: '3.15.7' });
+  const chain = pkg({ type: 'MIT', url: 'https://example.invalid/LICENCE' }, { name: 'config-chain' });
+  write('package-lock.json', { lockfileVersion: 3, packages: { 'node_modules/pake-cli': pake, 'node_modules/config-chain': { ...chain, license: 'MIT' } } });
+  write('node_modules/pake-cli/package.json', pake);
+  write('node_modules/config-chain/package.json', chain);
+  assert.deepEqual(checkPake(root), []);
+  write('node_modules/config-chain/package.json', pkg({ url: 'https://example.invalid/LICENCE' }, { name: 'config-chain' }));
+  assert.match(checkPake(root).join('\n'), /config-chain: missing license metadata for build tool/);
+});

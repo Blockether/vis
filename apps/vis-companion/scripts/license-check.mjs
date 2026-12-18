@@ -137,6 +137,11 @@ export function checkNpm(root) {
   return { issues, packages };
 }
 
+// Old npm packages, such as config-chain, state the license as { type, url }.
+function licenseName(license) {
+  return typeof license?.type === 'string' ? license.type : license;
+}
+
 function tool(issues, label, license, dir) {
   if (!text(license) || /^(UNLICENSED|NONE|NOASSERTION)$/i.test(license.trim())) {
     issues.push(`${label}: missing license metadata for build tool`);
@@ -418,8 +423,9 @@ export function checkPake(tools) {
       paths.add(rel);
       const pkg = readJson(join(path, 'package.json'));
       if (rel === 'node_modules/pake-cli' && (pkg.name !== 'pake-cli' || pkg.version !== PAKE_VERSION)) issues.push(`${rel}: expected pinned Pake version ${PAKE_VERSION}`);
-      tool(issues, rel, pkg.license, path);
-      if (!lock || !own(lock.packages ?? {}, rel) || !source(lock.packages[rel]) || lock.packages[rel].version !== pkg.version || lock.packages[rel].license !== pkg.license) issues.push(`${rel}: missing matching Pake lock metadata`);
+      const license = licenseName(pkg.license);
+      tool(issues, rel, license, path);
+      if (!lock || !own(lock.packages ?? {}, rel) || !source(lock.packages[rel]) || lock.packages[rel].version !== pkg.version || licenseName(lock.packages[rel].license) !== license) issues.push(`${rel}: missing matching Pake lock metadata`);
       scan(join(path, 'node_modules'));
       if (rel === 'node_modules/pake-cli') scan(join(path, 'src-tauri/node_modules'));
     }
