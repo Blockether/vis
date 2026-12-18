@@ -1480,14 +1480,16 @@ export function App({ launch = null }: AppProps = {}) {
   // the width is read here because a media query is a runtime fact. The sidebar
   // can be put away, and then whichever of the two is open takes the whole shell.
   const canSplit = isShellSplit(shellView, isDesk);
-  const isSplit = isShellSplit(shellView, isDesk, isSidebarShown);
+  // The search stands in the sidebar, so a hidden sidebar shows while it is open.
+  const isSidebarUp = isSidebarShown || searching;
+  const isSplit = isShellSplit(shellView, isDesk, isSidebarUp);
   const isChromeVisible = isShellChromeVisible(shellView, isDesk);
   // Keep the fleet list alive while Machines is open, not only while a session is open.
   // Changing tabs should change visibility, never the list's component identity: its cached
   // rows, scope, scroll position, and expanded projects are already the user's frame.
   const sessionsMounted = routeApplied && conns.length > 0 && !!active;
   const sessionsVisible = isSplit ||
-    (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarShown));
+    (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarUp));
   // Voice that runs in a session that is not on screen keeps a way back and a way out.
   const voiceConn = voice && conns.find((conn) => normalizeBase(conn.url) === voice.base);
   const isVoiceDocked =

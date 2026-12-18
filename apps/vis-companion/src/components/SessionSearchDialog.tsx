@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { SearchIcon } from './icons';
+import { useBackLayer } from '../lib/edge-back';
 import { CloseButton } from '@/components/ui/button';
-import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 
 /**
@@ -50,6 +50,8 @@ export function SessionSearchDialog({
   messages?: ReactNode;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // A layer while it is up: Escape and the phone's back close it, not the session under it.
+  useBackLayer(onClose);
   // The caret belongs to the dialog that just opened: a search a human still has to
   // tap into asks for the tap twice.
   useEffect(() => {
@@ -92,14 +94,20 @@ export function SessionSearchDialog({
     onPick();
   };
   return (
-    <Dialog onOpenChange={onClose} variant="split">
-      {/* The field is the dialog's top bar: no dark title band above it. */}
-      <DialogContent
-        title="Search sessions"
-        onClose={onClose}
-        closeLabel="Close search"
-        band={<SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />}
-      >
+    // It stands IN the sidebar, over the list it searches, not as a popup over the app.
+    // A non-modal dialog: the transcript beside it stays usable.
+    <section
+      role="dialog"
+      aria-label="Search sessions"
+      data-slot="sidebar-search"
+      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-panel"
+    >
+      <div className="flex shrink-0 items-center gap-1 border-b border-edge-strong bg-panel-2 py-2 pl-3 pr-1">
+        <div className="min-w-0 flex-1">
+          <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
+        </div>
+        <CloseButton aria-label="Close search" onClick={onClose} />
+      </div>
         {scope && (
           <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
             {scope}
@@ -127,8 +135,7 @@ export function SessionSearchDialog({
             </div>
           </div>
         </div>
-      </DialogContent>
-    </Dialog>
+    </section>
   );
 }
 
@@ -158,17 +165,6 @@ function SearchField({
       placeholder="Search titles and messages…"
       aria-label="Search session titles and messages"
       icon={<SearchIcon className="size-3" />}
-      action={
-        value ? (
-          <CloseButton
-            aria-label="Clear search"
-            onClick={() => {
-              onValue('');
-              inputRef.current?.focus();
-            }}
-          />
-        ) : null
-      }
     />
   );
 }
