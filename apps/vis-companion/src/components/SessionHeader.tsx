@@ -46,7 +46,7 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
 }
 
 export const PANE_BAR =
-  'flex shrink-0 items-stretch border-b border-field-edge bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
+  'flex shrink-0 items-stretch border-b border-edge bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
 
 export function sessionBarClass() {
   return `${PANE_BAR} ${isIosNativeApp() ? 'sm:pt-0' : 'mouse:pt-0'}`;

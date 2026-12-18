@@ -15,7 +15,7 @@ const model = {
 describe('SessionHeader', () => {
   it('keeps the title compact above a composer-strength divider on touch and mouse', () => {
     render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
-    expect(screen.getByRole('banner')).toHaveClass('box-content', 'min-h-11', 'mouse:min-h-9', 'border-b', 'border-field-edge');
+    expect(screen.getByRole('banner')).toHaveClass('box-content', 'min-h-11', 'mouse:min-h-9', 'border-b', 'border-edge');
     expect(screen.getByRole('heading').parentElement).toHaveClass('py-1', 'mouse:py-0');
   });
 
