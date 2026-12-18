@@ -1287,7 +1287,7 @@ function PhoneFooterStats({ meta }: { meta: string }) {
       {at && rest.length > 0 && (
         <Popover open onOpenChange={(open) => !open && setAt(null)}>
           <PopoverContent size="menu" label="Usage details" at={at} className="max-w-[calc(100vw-1.5rem)] rounded-md px-3 py-2 font-mono text-meta leading-5 text-footer-muted">
-            {rest.map((part, index) => <div key={index}>{part}</div>)}
+            <div className="overflow-hidden text-ellipsis whitespace-nowrap">{rest.join(META_SEPARATOR)}</div>
           </PopoverContent>
         </Popover>
       )}

@@ -69,8 +69,10 @@ describe('goal usage footer', () => {
     const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
     const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
+    // User request 2026-12-18: the details read as one line, not a list.
     const rows = [...view.getByRole('dialog').children].map((row) => row.textContent);
-    expect(rows).toEqual(['414.3k→5.2k ↺ 404k', '89.3 tok/s']);
+    expect(rows).toEqual(['414.3k→5.2k ↺ 404k · 89.3 tok/s']);
+    expect(view.getByRole('dialog').firstElementChild).toHaveClass('whitespace-nowrap');
   });
 
   it('drops the details icon when the phone line already shows every stat', () => {
