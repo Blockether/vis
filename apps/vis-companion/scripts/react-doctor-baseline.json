@@ -47,7 +47,7 @@
   "src/components/CanvasThreads.tsx react-doctor/no-high-complexity-react-function ec57af26718622902e0ff9cf1cf58a6306d06fd52074f5067cd6d770e59e7b35": 1,
   "src/components/ChatContent.tsx react-doctor/no-array-index-as-key 44b341caa8766e13e1590e2c1ead976a60dbf29dd161ee9c4e645193f44031e8": 1,
   "src/components/ChatContent.tsx react-doctor/no-array-index-as-key 79b4f71f6f56707730c8b22b0b00d9f4015206e71bd7c5a9342d00f806cf1118": 1,
-  "src/components/ChatContent.tsx react-doctor/no-array-index-as-key dca99bc28ef11c9d72caaa70356ae58b214263351a7c2c10bf2cc95ed6d5cb84": 5,
+  "src/components/ChatContent.tsx react-doctor/no-array-index-as-key dca99bc28ef11c9d72caaa70356ae58b214263351a7c2c10bf2cc95ed6d5cb84": 2,
   "src/components/ChatContent.tsx react-doctor/no-high-complexity-react-function 09556c5733e963b8429e344ae9e9bcda6d4d82dd42549a825093d374b88bb1d6": 1,
   "src/components/ChatContent.tsx react-doctor/no-high-complexity-react-function 29f4b1e8e652fb84685a50b01ffcf0376660fc51a46d86c2b52f0a359c0e5d6b": 1,
   "src/components/ChatContent.tsx react-doctor/no-high-complexity-react-function 4dc303f50ced6c9f36ece599889554408bca1c97c2217494532fae4e9128d452": 1,

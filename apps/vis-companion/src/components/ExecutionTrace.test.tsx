@@ -39,6 +39,41 @@ afterEach(() => {
 });
 
 describe('execution grouping', () => {
+  it('keeps failures out of code and shows each diagnostic directly in Failures', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={[{
+      id: 'one', thinking: 'Check the file.', forms: [{
+        source: 'print(42)\nfail()', stdout: '42', activity: activity('failed', 'Search'),
+        error: { message: 'File unavailable', trace: 'private' },
+      }],
+    }]} />);
+    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    expect(view.getAllByRole('tab')).toHaveLength(5);
+    const code = view.getByRole('tab', { name: 'Code' });
+    expect(code).toHaveTextContent('Code 2');
+    fireEvent.click(code);
+    expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('fail()');
+    expect(view.getByRole('tabpanel')).not.toHaveTextContent(/python|2 lines|File unavailable/i);
+    expect(view.queryByRole('button', { name: /error details/ })).toBeNull();
+    fireEvent.click(view.getByRole('tab', { name: 'Failures' }));
+    expect(view.getByText('File unavailable')).toBeVisible();
+    expect(view.getByRole('tabpanel')).not.toHaveTextContent(/private|fail\(\)|42/);
+    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    expect(view.getByText('42')).toBeVisible();
+    expect(view.queryByText('File unavailable')).toBeNull();
+  });
+
+  it('separates output from an error even if the operation has no source', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
+      op: 'bash', stdout: 'partial output', error: { message: 'Stopped early' },
+    }])} />);
+    expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
+    expect(view.getByRole('tab', { name: 'Raw results', selected: true })).toBeVisible();
+    expect(view.getByText('partial output')).toBeVisible();
+    fireEvent.click(view.getByRole('tab', { name: 'Failures' }));
+    expect(view.getByText('Stopped early')).toBeVisible();
+    expect(view.queryByText('partial output')).toBeNull();
+  });
+
   it('labels a running step until a public title arrives or the step fails', () => {
     const trace = (form: TranscriptForm) => <IterationTrace whole live iterations={iterations([form])} />;
     const view = renderOpenSteps(trace({ source: 'wait_for_runner()' }));
@@ -238,9 +273,9 @@ describe('execution grouping', () => {
         ])}
       />,
     );
-    // Regression #181: the Failed label stays visible while its message is collapsed.
-    const toggle = view.getByRole('button', { name: 'Expand error details' });
-    expect(toggle).toHaveTextContent('Failed');
+    // Regression #181: the failure count stays visible while reading output.
+    const toggle = view.getByRole('tab', { name: 'Failures' });
+    expect(toggle).toHaveTextContent('1');
     expect(view.queryByText('Operation failed')).toBeNull();
     expect(view.container.textContent).not.toContain('fail()');
     expect(view.getByRole('tab', { name: 'Raw results' })).toHaveTextContent('2');
@@ -250,7 +285,7 @@ describe('execution grouping', () => {
     expect(view.queryByText('Operation failed')).toBeNull();
     fireEvent.click(toggle);
     expect(view.getByText('Operation failed')).toBeVisible();
-    fireEvent.click(view.getByRole('button', { name: 'Collapse error details' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
     expect(view.queryByText('Operation failed')).toBeNull();
   });
 

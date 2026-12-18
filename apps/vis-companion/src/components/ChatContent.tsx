@@ -1523,13 +1523,11 @@ const CARD_BAND = 'flex min-h-8 items-center gap-1.5';
 const ToolCard = memo(function ToolCard({
   form,
   isCopyable = true,
-  embedded = false,
   searchPart,
 }: {
   searchPart?: string;
   form: TranscriptForm;
   isCopyable?: boolean;
-  embedded?: boolean;
 }) {
   const interrupted = interruptedPython(form);
   const resultText = resultBody(form);
@@ -1560,7 +1558,7 @@ const ToolCard = memo(function ToolCard({
       <div
         data-search-parts={searchPart}
         data-code-result
-        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? '' : 'bg-result pb-1'}`}
+        className="min-w-0 bg-result px-3 pb-1 text-meta text-code-error-result"
       >
         <div className="flex min-h-7 items-center gap-2 mouse:min-h-6">
           <CollapsibleTrigger
@@ -1577,18 +1575,11 @@ const ToolCard = memo(function ToolCard({
           {duration && (
             <span className="ml-auto font-mono text-ui text-code-duration">{duration}</span>
           )}
-          {resultOpen && !embedded && isCopyable && (
+          {resultOpen && isCopyable && (
             <CopyButton value={body} label="Copy result" size="sm" variant="edge" />
           )}
         </div>
-        <CollapsibleContent open={resultOpen} className={embedded ? 'pb-1' : ''}>{() => <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}</CollapsibleContent>
-      </div>
-    );
-  if (embedded)
-    return (
-      <div data-code-result className="min-w-0 pb-1 text-meta text-code-result">
-        <Text variant="band-label" ink="hint">{stateLabel}</Text>
-        <Markdown compact nested>{body}</Markdown>
+        <CollapsibleContent open={resultOpen}>{() => <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}</CollapsibleContent>
       </div>
     );
   const headline = (
@@ -1647,61 +1638,21 @@ const ToolCard = memo(function ToolCard({
   );
 });
 
-/** Adjacent failures share one collapsed label, revealing each diagnostic together. */
-const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm[] }) {
-  const [open, setOpen] = useState(false);
-  useHoldChunk(open);
-  const errored = cards.filter((card) => card.error != null);
-  // An interruption is not a failure and never joins the failure count.
-  const failures = errored.filter((card) => !interruptedPython(card));
-  if (errored.length === 0) return null;
-  if (failures.length < 2)
-    return (
-      <>
-        {errored.map((card, index) => (
-          <ToolCard key={index} form={card} embedded />
-        ))}
-      </>
-    );
+function isFailure(form: TranscriptForm) {
+  return form.error != null && !interruptedPython(form);
+}
+
+function FailureMessages({ failures }: { failures: TranscriptForm[] }) {
   return (
-    <>
-      {errored
-        .filter((card) => interruptedPython(card))
-        .map((card, index) => (
-          <ToolCard key={index} form={card} embedded />
-        ))}
-      <div
-        data-code-result
-        className={`min-w-0 border-l border-edge-strong px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
-      >
-        <div className="flex min-h-7 items-center gap-2 mouse:min-h-6">
-          <CollapsibleTrigger
-            open={open}
-            variant="execution"
-            inlineChevron
-            className="min-w-0"
-            aria-label={open ? 'Collapse all error details' : 'Expand all error details'}
-            onClick={() => setOpen((shown) => !shown)}
-          >
-            <Text variant="band-label" ink="error">Failed ×{failures.length}</Text>
-          </CollapsibleTrigger>
-        </div>
-        <CollapsibleContent open={open}>
-          {() => failures.map((card, index) => (
-            <pre
-              key={index}
-              className={`m-0 whitespace-pre-wrap break-words font-mono${
-                index > 0 ? ' mt-1 border-t border-edge pt-1' : ''
-              }`}
-            >
-              {resultBody(card)}
-            </pre>
-          ))}
-        </CollapsibleContent>
-      </div>
-    </>
+    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-3 text-meta text-code-error-result">
+      {failures.map((form, index) => (
+        <pre key={index} className="m-0 py-1.5 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {resultBody(form) || 'Execution failed'}
+        </pre>
+      ))}
+    </div>
   );
-});
+}
 
 function formCode(form: TranscriptForm): string {
   // The canonical formatted surface, falling back to whatever source the event
@@ -1724,33 +1675,24 @@ function FormCode({ value, language, interrupted, standalone }: {
 }) {
   const [expanded, setExpanded] = useState(false);
   useHoldChunk(standalone && expanded);
-  const lines = value.split('\n').length;
-  const meta = (
-    <span className="ml-auto min-w-0 truncate text-meta text-dialog-hint">
-      {language && `${language} · `}{lines} {lines === 1 ? 'line' : 'lines'}
-      {!standalone && interrupted && <Text variant="tally"> (interrupted)</Text>}
-    </span>
-  );
+  const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
     <section className="relative isolate min-w-0" data-execution-code>
-      <div className="flex min-h-6 min-w-0 items-center gap-2 mouse:min-h-5">
-        {standalone ? (
-          <CollapsibleTrigger
-            open={expanded}
-            variant="execution"
-            inlineChevron
-            tally={meta}
-            className="min-h-11 min-w-0 flex-1 after:inset-y-0 mouse:min-h-8"
-            data-search-toggle
-            aria-label={expanded ? 'Collapse code' : 'Expand code'}
-            onClick={() => setExpanded((open) => !open)}
-          >
-            <AppIcon name="code" className="size-3.5" />
-            <span>Code</span>
-            {interrupted && <Text variant="tally"> (interrupted)</Text>}
-          </CollapsibleTrigger>
-        ) : meta}
-      </div>
+      {standalone ? (
+        <CollapsibleTrigger
+          open={expanded}
+          variant="execution"
+          inlineChevron
+          className="min-h-11 w-full min-w-0 after:inset-y-0 mouse:min-h-8"
+          data-search-toggle
+          aria-label={expanded ? 'Collapse code' : 'Expand code'}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <AppIcon name="code" className="size-3.5" />
+          <span>Code</span>
+          {stop}
+        </CollapsibleTrigger>
+      ) : stop}
       <CollapsibleContent open={!standalone || expanded}>{() => (
         <div data-code-body className="mb-1 bg-code">
           <SyntaxCodeBlock value={value} language={language} compact bare frameless startLine={1} />
@@ -2002,12 +1944,7 @@ const FormTrace = memo(function FormTrace({
   sid?: string;
 }) {
   const form = executionGroup(forms, live);
-  // A failed call keeps its source under CODE, and Failed holds only its message (#181).
-  // Mirrors the TUI (`render/execution-group`).
   const code = panel === 'code' || panel === 'single' ? formCode(form) : '';
-  const cards = forms
-    .flatMap(toolCards)
-    .filter((member) => member.error != null || resultBody(member) !== '');
   const showInterruptionInCode =
     forms.some((member) => interruptedPython(member) && Boolean(formCode(member)));
   // Failed calls can emit stdout before the error.
@@ -2015,14 +1952,6 @@ const FormTrace = memo(function FormTrace({
   const { detected: detectedActivity, running, status } = formStep(form, live);
   const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
-  // A step shows no times inside its digest; the digest row says the time once.
-  const failures = (
-    showInterruptionInCode
-      ? cards.filter((card) => !interruptedPython(card) || !formCode(card))
-      : cards
-  ).map((card) =>
-    ({ ...card, duration_ms: undefined }),
-  );
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
       {forms[0].comment?.trim() && (
@@ -2037,7 +1966,6 @@ const FormTrace = memo(function FormTrace({
       {stdout && (
         <pre data-code-result className="min-w-0 bg-result px-3 py-2 font-mono text-meta whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">{stdout}</pre>
       )}
-      <FailedCards cards={failures} />
       <div
         hidden={panel !== 'activity' && panel !== 'single'}
         className="relative min-w-0"
@@ -3184,16 +3112,18 @@ function groupOutput(forms: TranscriptForm[]) {
   return forms.flatMap(toolCards).map((form) => form.stdout?.trimEnd()).filter(Boolean).join('\n');
 }
 
-type DigestPanel = 'activity' | 'thinking' | 'code' | 'results' | 'single';
+type DigestPanel = 'activity' | 'thinking' | 'code' | 'results' | 'failures' | 'single';
 
 function digestContent(chunks: Chunk[], hasRun: boolean) {
   let activity = hasRun;
   let code = 0;
   let results = 0;
+  const failures: TranscriptForm[] = [];
   for (const chunk of chunks) {
-    if (chunk.kind !== 'code') continue;
+    if (chunk.kind === 'cards') continue;
     let separator = 0;
     for (const form of chunk.forms) {
+      if (isFailure(form)) failures.push(form);
       activity ||= hasOperations(form.activity);
       const source = formCode(form);
       if (source) {
@@ -3204,7 +3134,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean) {
       if (output && !hiddenForm(form)) results += output.split('\n').length;
     }
   }
-  return { activity, code, results };
+  return { activity, code, results, failures };
 }
 
 function DigestPanels({ chunks, hasRun, thinking, children }: {
@@ -3214,15 +3144,16 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
   children: (panel: DigestPanel) => ReactNode;
 }) {
   const [selected, setSelected] = useState<string>();
-  const { activity, code, results } = digestContent(chunks, hasRun);
+  const { activity, code, results, failures } = digestContent(chunks, hasRun);
   const choices = [
     { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
-    { id: 'code', label: 'Code', available: code, count: code, icon: <AppIcon name="code" className="size-3.5" /> },
-    { id: 'results', label: 'Raw results', shortLabel: 'Results', available: results, count: results, icon: <AppIcon name="terminal" className="size-3.5" /> },
+    { id: 'code', label: 'Code', available: code, count: code, hint: code === 1 ? '1 line' : `${code} lines`, icon: <AppIcon name="code" className="size-3.5" /> },
+    { id: 'results', label: 'Raw results', shortLabel: 'Results', available: results, count: results, hint: results === 1 ? '1 line' : `${results} lines`, icon: <AppIcon name="terminal" className="size-3.5" /> },
+    { id: 'failures', label: 'Failures', shortLabel: 'Errors', available: failures.length, count: failures.length, icon: <AlertIcon className="size-3.5" /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
-  const tabbed = tabs.length > 1;
+  const tabbed = tabs.length > 1 || failures.length > 0;
   // Never select source implicitly, even before the first receipt arrives.
   const current = tabs.find((choice) => choice.id === selected) ?? tabs.find((choice) => choice.id !== 'code');
   const panel = tabbed && current ? current.id : 'single';
@@ -3236,6 +3167,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
       className={tabbed ? 'mt-1 space-y-2' : 'space-y-0'}
     >
       <div className="grid min-w-0 gap-1">
+        {panel === 'failures' && <FailureMessages failures={failures} />}
         {panel === 'thinking' && (
           <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-1 pl-3 text-ui text-dialog-hint italic">
             <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
@@ -3622,7 +3554,8 @@ const TraceSegment = memo(function TraceSegment({
         if (hiddenForm(form)) return;
         const key = `${entry.index}-${formIndex}-${form.scope ?? 'form'}`;
         const isRuntimeCode = isRuntimeCodeBlock(form);
-        if (showFormCode(form, formCode(form))) {
+        // A failed call can have stdout and a diagnostic even without source.
+        if (showFormCode(form, formCode(form)) || isFailure(form)) {
           const pool = built.at(-1);
           if (
             isRuntimeCode &&
@@ -3766,7 +3699,7 @@ const TraceSegment = memo(function TraceSegment({
         <DigestPanels chunks={chunks} hasRun={hasRun} thinking={thinking}>
           {(panel) => chunks.map((chunk) => {
             return (
-              <div key={chunk.key} className="relative min-w-0">
+              <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
                 {chunk.kind === 'code' ? (
                   <FormTrace
                     forms={chunk.forms}

@@ -25,7 +25,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
     <div role="tablist" aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
       bar ? 'flex-1' : 'gap-1 border-b border-edge-strong',
-      digest && 'gap-2 @lg:gap-4',
+      digest && 'gap-2 @xl:gap-4',
     )}>
       {choices.map((choice, index) => (
         <ButtonBase
@@ -49,8 +49,9 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
                 ? 'bg-accent font-bold text-accent-foreground'
                 : 'text-dialog-hint hover:bg-hover hover:text-white'
               : cn('border-b border-transparent py-2 text-dialog-hint hover:bg-hover', index === selectedAt && 'border-accent text-fg'),
-            digest && 'min-h-11 px-0 text-meta mouse:min-h-8 mouse:py-1 @lg:px-1',
-            digest && choice.id === 'activity' && 'relative mr-2 after:absolute after:top-1/4 after:-right-2 after:h-1/2 after:border-r after:border-edge-strong @lg:after:-right-3',
+            digest && 'min-h-11 px-0 text-meta mouse:min-h-8 mouse:py-1 @xl:px-1',
+            digest && choice.id === 'failures' && 'text-err-ink',
+            digest && choice.id === 'activity' && 'relative mr-2 after:absolute after:top-1/4 after:-right-2 after:h-1/2 after:border-r after:border-edge-strong @xl:after:-right-3',
           )}
           onClick={() => onSelect(choice.id)}
           onKeyDown={(event) => {
@@ -70,14 +71,14 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
         >
           {digest ? (
             <>
-              <span className="hidden @lg:contents">{choice.icon}</span>
+              <span className="hidden @xl:contents">{choice.icon}</span>
               {choice.shortLabel ? (
                 <>
-                  <span className="@lg:hidden">{choice.shortLabel}</span>
-                  <span className="hidden @lg:inline">{choice.label}</span>
+                  <span className="@xl:hidden">{choice.shortLabel}</span>
+                  <span className="hidden @xl:inline">{choice.label}</span>
                 </>
               ) : choice.label}
-              {choice.count != null && <span aria-hidden className="hidden text-dialog-hint tabular-nums @lg:inline">{choice.count}</span>}
+              {choice.count != null && <span aria-hidden className="hidden tabular-nums opacity-80 @xl:inline"> {choice.count}</span>}
             </>
           ) : <>{choice.icon}{choice.label}</>}
         </ButtonBase>
