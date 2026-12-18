@@ -290,7 +290,11 @@ class Box {
     const moved = () => {
       const live = this.live();
       const range = live && live.start !== live.end ? document.getSelection()?.getRangeAt(0) : null;
-      for (const host of this.hosts.values()) host.toggleAttribute('data-selected', !!range?.intersectsNode(host));
+      for (const host of this.hosts.values()) {
+        const selected = !!range?.intersectsNode(host);
+        host.toggleAttribute('data-selected', selected);
+        host.toggleAttribute('data-bare', selected && nativeBand && wrapStart(host));
+      }
       if (!live) return;
       this.saved = live;
       this.latest.current.onCaret(editor);
@@ -669,6 +673,21 @@ class Box {
   }
 }
 
+// iOS draws its own selection band from the first caret of each line. The caret before a chip
+// that opens a wrapped line sits at the end of the line above, so the band misses that chip.
+const nativeBand = typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-callout', 'none');
+
+/** True when the chip opens a line that wrapped, not one after a line break. */
+function wrapStart(host: HTMLElement): boolean {
+  const before = host.previousSibling;
+  if (!before || /\n$/.test(before.textContent ?? '')) return false;
+  const range = host.ownerDocument.createRange();
+  range.selectNode(before);
+  const rects = range.getClientRects();
+  const last = rects[rects.length - 1];
+  return !!last && last.bottom <= host.getBoundingClientRect().top + 1;
+}
+
 function chipHost(document: Document, token: string, key: string): HTMLElement {
   const host = document.createElement('span');
   host.contentEditable = 'false';
@@ -677,10 +696,11 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   // Inline, so a selected chip paints the band the selection paints behind text: the font's box,
   // or the line box when the line is taller (padding on an inline never moves the lines).
   // iOS ignores ::selection in an editor and draws its own band under the line: there a selected
-  // chip only drops its background, so that one band shows through.
+  // chip only drops its background, so that one band shows through, and paints the band itself
+  // where iOS leaves it out (data-bare).
   host.className = [
     'select-none py-[max(0px,calc((1lh_-_1.32em)/2))] data-[selected]:**:bg-transparent',
-    'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
+    'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary data-[bare]:bg-[rgb(10_132_255/0.2)]',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:**:text-inherit',
   ].join(' ');
