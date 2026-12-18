@@ -320,81 +320,66 @@ impl WindowsJail<Sealed> {
         handles: &[(BorrowedHandle<'_>, i32)],
     ) -> io::Result<WindowsProcess> {
         self.inner.require_open()?;
-        let spawn_v2 = if steps.is_empty() && handles.is_empty() {
+        let launch = if steps.is_empty() && handles.is_empty() {
             None
+        } else if self.inner.lib.symbols.spawn_v2.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "The Windows jail provider is ABI 1; launch_ops and pass_fds need ABI 2.",
+            ));
         } else {
-            Some(self.inner.lib.symbols.spawn_v2.ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "The Windows jail provider is ABI 1; launch_ops and pass_fds need ABI 2.",
-                )
-            })?)
+            Some(launch_arrays(steps, handles)?)
         };
-        let ops: Vec<ffi::LaunchOp> = steps
-            .iter()
-            .map(|&(kind, target, value, hard)| ffi::LaunchOp {
-                kind,
-                target,
-                value,
-                hard,
-            })
-            .collect();
-        let fds = handles
-            .iter()
-            .map(|(source, target)| {
-                let source = i32::try_from(source.as_raw_handle() as isize)
-                    .map_err(|_| invalid("A passed handle value does not fit the jail ABI"))?;
-                Ok(ffi::PassFd {
-                    source,
-                    target: *target,
-                })
-            })
-            .collect::<io::Result<Vec<_>>>()?;
         let program = Path::new(command.get_program());
         if !program.is_absolute() {
             return Err(invalid("Windows jail executable must be an absolute path"));
         }
         let program = local_path(program)?;
         let cwd = working_directory(self.work_directory(), command.get_current_dir())?;
-        let cwd = c_string(cwd.as_os_str())?;
-        let args = blob(std::iter::once(program.as_os_str()).chain(command.get_args()))?;
-        let env = environment(command)?;
-        let (mode, rows, columns) = match stdio {
-            WindowsStdio::Pipes => (0, 0, 0),
-            WindowsStdio::Merged => (2, 0, 0),
-            WindowsStdio::Terminal { rows, columns }
-                if (1..=32767).contains(&rows) && (1..=32767).contains(&columns) =>
-            {
-                (1, i32::from(rows), i32::from(columns))
-            }
-            WindowsStdio::Terminal { .. } => {
-                return Err(invalid(
-                    "ConPTY rows and columns must be between 1 and 32767",
-                ));
-            }
+        let (mode, rows, columns) = stdio_mode(stdio)?;
+        let request = SpawnRequest {
+            args: blob(std::iter::once(program.as_os_str()).chain(command.get_args()))?,
+            env: environment(command)?,
+            cwd: c_string(cwd.as_os_str())?,
+            profile: CString::new(format!("windows:{}", self.inner.context))
+                .map_err(io::Error::other)?,
+            mode,
+            rows,
+            columns,
         };
-        let args_len = i32::try_from(args.len()).map_err(io::Error::other)?;
-        let env_len = i32::try_from(env.len()).map_err(io::Error::other)?;
-        let profile =
-            CString::new(format!("windows:{}", self.inner.context)).map_err(io::Error::other)?;
+        let result = self.spawn_native(&request, launch.as_ref())?;
+        WindowsProcess::new(Arc::clone(&self.inner.lib), result)
+    }
+
+    /// Call `visjail_spawn`, or `visjail_spawn_v2` when there are launch steps
+    /// or handles, and return its four result integers.
+    fn spawn_native(
+        &self,
+        request: &SpawnRequest,
+        launch: Option<&(Vec<ffi::LaunchOp>, Vec<ffi::PassFd>)>,
+    ) -> io::Result<[i32; 4]> {
+        let args_len = i32::try_from(request.args.len()).map_err(io::Error::other)?;
+        let env_len = i32::try_from(request.env.len()).map_err(io::Error::other)?;
+        let error_cap = i32::try_from(ERROR_CAP).map_err(io::Error::other)?;
         let mut result = [-1; 4];
         let mut error = [0; ERROR_CAP];
-        let status = if let Some(spawn_v2) = spawn_v2 {
+        let v2 = launch.zip(self.inner.lib.symbols.spawn_v2);
+        let status = if let Some(((ops, fds), spawn_v2)) = v2 {
             let op_count = i32::try_from(ops.len()).map_err(io::Error::other)?;
             let fd_count = i32::try_from(fds.len()).map_err(io::Error::other)?;
             // SAFETY: as below; the step and handle arrays live through the
             // call and match the pinned visjail.h layouts.
             unsafe {
                 spawn_v2(
-                    args.as_ptr().cast(),
+                    request.args.as_ptr().cast(),
                     args_len,
-                    env.as_ptr().cast(),
+                    request.env.as_ptr().cast(),
                     env_len,
-                    cwd.as_ptr(),
-                    profile.as_ptr(),
-                    4 | mode,
-                    rows,
-                    columns,
+                    request.cwd.as_ptr(),
+                    request.profile.as_ptr(),
+                    4 | request.mode,
+                    request.rows,
+                    request.columns,
                     0,
                     0,
                     ops.as_ptr(),
@@ -403,7 +388,7 @@ impl WindowsJail<Sealed> {
                     fd_count,
                     result.as_mut_ptr(),
                     error.as_mut_ptr().cast(),
-                    ERROR_CAP as i32,
+                    error_cap,
                 )
             }
         } else {
@@ -411,27 +396,27 @@ impl WindowsJail<Sealed> {
             // result contains four integers. Require CONFINED and no network ports.
             unsafe {
                 (self.inner.lib.symbols.spawn)(
-                    args.as_ptr().cast(),
+                    request.args.as_ptr().cast(),
                     args_len,
-                    env.as_ptr().cast(),
+                    request.env.as_ptr().cast(),
                     env_len,
-                    cwd.as_ptr(),
-                    profile.as_ptr(),
-                    4 | mode,
-                    rows,
-                    columns,
+                    request.cwd.as_ptr(),
+                    request.profile.as_ptr(),
+                    4 | request.mode,
+                    request.rows,
+                    request.columns,
                     0,
                     0,
                     result.as_mut_ptr(),
                     error.as_mut_ptr().cast(),
-                    ERROR_CAP as i32,
+                    error_cap,
                 )
             }
         };
         if status != 0 {
             return Err(native_failure("Could not spawn confined process", &error));
         }
-        WindowsProcess::new(Arc::clone(&self.inner.lib), result)
+        Ok(result)
     }
 
     /// Run PowerShell 7 in this jail with no profiles or interactive prompts.
@@ -612,6 +597,62 @@ fn utf8(value: &OsStr) -> io::Result<&str> {
         .to_str()
         .filter(|value| !value.contains('\0'))
         .ok_or_else(|| invalid("Windows jail argument must be UTF-8 and contain no NUL"))
+}
+
+/// One spawn in the shape of `visjail_spawn`: NUL-delimited args and env, cwd,
+/// profile, stdio mode and terminal size.
+struct SpawnRequest {
+    args: Vec<u8>,
+    env: Vec<u8>,
+    cwd: CString,
+    profile: CString,
+    mode: i32,
+    rows: i32,
+    columns: i32,
+}
+
+/// Launch steps and handle maps in the `visjail.h` layouts.
+fn launch_arrays(
+    steps: &[(i32, i32, i64, i64)],
+    handles: &[(BorrowedHandle<'_>, i32)],
+) -> io::Result<(Vec<ffi::LaunchOp>, Vec<ffi::PassFd>)> {
+    let ops = steps
+        .iter()
+        .map(|&(kind, target, value, hard)| ffi::LaunchOp {
+            kind,
+            target,
+            value,
+            hard,
+        })
+        .collect();
+    let fds = handles
+        .iter()
+        .map(|(source, target)| {
+            let source = i32::try_from(source.as_raw_handle() as isize)
+                .map_err(|_| invalid("A passed handle value does not fit the jail ABI"))?;
+            Ok(ffi::PassFd {
+                source,
+                target: *target,
+            })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok((ops, fds))
+}
+
+/// The provider's stdio mode, rows and columns for `stdio`.
+fn stdio_mode(stdio: WindowsStdio) -> io::Result<(i32, i32, i32)> {
+    match stdio {
+        WindowsStdio::Pipes => Ok((0, 0, 0)),
+        WindowsStdio::Merged => Ok((2, 0, 0)),
+        WindowsStdio::Terminal { rows, columns }
+            if (1..=32767).contains(&rows) && (1..=32767).contains(&columns) =>
+        {
+            Ok((1, i32::from(rows), i32::from(columns)))
+        }
+        WindowsStdio::Terminal { .. } => Err(invalid(
+            "ConPTY rows and columns must be between 1 and 32767",
+        )),
+    }
 }
 
 fn c_string(value: &OsStr) -> io::Result<CString> {

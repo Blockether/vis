@@ -34,6 +34,10 @@ impl Worker {
     }
 
     #[cfg(not(unix))]
+    #[expect(
+        clippy::unused_self,
+        reason = "Unix and other targets share one Worker API; only Unix runs MLX"
+    )]
     pub(super) fn generate(
         &mut self,
         input: &LocalGeneration,

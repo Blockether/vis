@@ -1321,6 +1321,8 @@ impl SessionHandles {
             .iter()
             .map(|&value| {
                 let mut copy = std::ptr::null_mut();
+                // SAFETY: GetCurrentProcess takes no input and returns a pseudo handle.
+                let current = unsafe { GetCurrentProcess() };
                 // SAFETY: the source is our PROCESS_DUP_HANDLE handle of the
                 // session. The value is only read in that process; a stale or
                 // foreign value fails with an error and copies nothing.
@@ -1328,7 +1330,7 @@ impl SessionHandles {
                     DuplicateHandle(
                         self.0.as_raw_handle(),
                         value as isize as _,
-                        GetCurrentProcess(),
+                        current,
                         &mut copy,
                         0,
                         0,
@@ -1356,7 +1358,10 @@ fn check_handle_values(values: &[i32]) -> Result<(), Error> {
                 "pass_fds: {value} is not a Windows handle value."
             )));
         }
-        if values[..index].contains(&value) {
+        if values
+            .get(..index)
+            .is_some_and(|seen| seen.contains(&value))
+        {
             return Err(Error::tool(format!(
                 "pass_fds: handle {value} is named twice."
             )));
