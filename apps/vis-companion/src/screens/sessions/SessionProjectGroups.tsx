@@ -698,7 +698,7 @@ function GroupBand({
       >
         {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
         <span className={`mr-2 ${LIST_MARK}`}>
-          <ChevronIcon open={isOpen} className="size-3 justify-self-start text-dialog-hint" />
+          <ChevronIcon open={isOpen} className="size-3.5 justify-self-start text-dialog-hint" />
         </span>
         {!isRenaming && (
           <span className="flex min-w-0 flex-1 items-center gap-2">

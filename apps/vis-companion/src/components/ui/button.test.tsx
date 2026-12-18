@@ -40,3 +40,11 @@ it('keeps native and inline buttons in the shared button component', () => {
     .filter((file) => /<button\b|\srole=['"]button['"]|[?:] ['"]button['"](?=;| :)/.test(readFileSync(file, 'utf8')));
   expect(raw).toEqual([]);
 });
+
+it.each(['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const)(
+  'keeps %s on the same 16px grid as the status bar',
+  (variant) => {
+    const { getByRole } = render(<Button variant={variant} aria-label="Action"><svg /></Button>);
+    expect(getByRole('button')).toHaveClass('size-4', '[&>svg]:size-4', 'after:size-11', 'mouse:after:size-8');
+  },
+);

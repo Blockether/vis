@@ -5680,7 +5680,7 @@ export function SessionScreen({
     model: {
       value: modelLabel ?? 'model',
       title: modelLabel ?? 'Change provider and model',
-      mark: modelProvider ? <ProviderMark provider={modelProvider} className="size-3.5" /> : undefined,
+      mark: modelProvider ? <ProviderMark provider={modelProvider} /> : undefined,
       choose: (anchor) => {
         // iOS keeps a focused textarea's caret above the model sheet even though
         // the sheet covers the composer. Dismiss its keyboard before opening it.
@@ -7789,7 +7789,7 @@ export function SessionScreen({
                         onClick={cancel}
                         aria-label="Stop response"
                       >
-                        <StopIcon className="size-3 text-err" />
+                        <StopIcon className="text-err" />
                       </Button>
                   </div>
                   )}
@@ -7810,7 +7810,7 @@ export function SessionScreen({
                     aria-label={running ? 'Queue message' : 'Send message'}
                     title={running ? 'Queue behind the running turn' : 'Send'}
                   >
-                    <SendIcon className="size-3.5" />
+                    <SendIcon />
                   </Button>
                   </div>
                 </div>

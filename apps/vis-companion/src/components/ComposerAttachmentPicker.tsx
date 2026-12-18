@@ -156,7 +156,7 @@ export function ComposerAttachmentPicker({
           title={label}
         >
           <PlusIcon
-            className={`size-3.5 transition-transform duration-150 motion-reduce:transition-none ${menuOpen ? 'rotate-45' : ''}`}
+            className={`transition-transform duration-150 motion-reduce:transition-none ${menuOpen ? 'rotate-45' : ''}`}
           />
         </Button>
       </div>
