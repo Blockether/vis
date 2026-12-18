@@ -27,7 +27,7 @@ vi.mock('../lib/live-voice-audio', () => ({
 }));
 
 import { renderSessionScreen } from './session-screen-harness';
-import { readPendingVoice } from '../lib/pending-voice';
+import { readPendingVoice, savePendingVoice } from '../lib/pending-voice';
 import { startWavRecording } from '../lib/voice';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 
@@ -483,5 +483,40 @@ describe('a session opened by a Talk link', () => {
 
     expect(await screen.findByRole('button', { name: /dictate message/i })).toBeInTheDocument();
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
+  });
+});
+
+// Reported: words dictated after a dev reload never arrived and the mic went quiet with no
+// notice. Leaving the screen cancelled the recording and dropped the words already spoken.
+describe('a dictation whose screen goes away', () => {
+  const spoken = new Blob(['spoken'], { type: 'audio/wav' });
+  beforeEach(() => {
+    clearDraftMessage(draftMessageKey('http://gateway.example.com', 's1'));
+    voice.stop.mockReset().mockResolvedValue(spoken);
+    voice.cancel.mockReset().mockResolvedValue(undefined);
+    vi.mocked(savePendingVoice).mockClear();
+  });
+
+  it('keeps the audio in its own session outbox on a session switch', async () => {
+    const { rerenderSession } = await startDictation();
+    rerenderSession('s2');
+    await waitFor(() => expect(savePendingVoice).toHaveBeenCalledWith(
+      draftMessageKey('http://gateway.example.com', 's1'), spoken));
+    expect(voice.cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the audio when the screen unmounts', async () => {
+    const view = renderSessionScreen({ client: {
+      cachedCapabilities: () => capabilities,
+      capabilities: async () => capabilities,
+      voiceModel: async () => ({ status: 'ready' }),
+      transcribeVoice: vi.fn(),
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Dictate message/ }));
+    await screen.findByRole('button', { name: 'Finish dictation' });
+    view.unmount();
+    await waitFor(() => expect(savePendingVoice).toHaveBeenCalledWith(
+      draftMessageKey('http://gateway.example.com', 's1'), spoken));
+    expect(voice.cancel).not.toHaveBeenCalled();
   });
 });

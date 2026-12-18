@@ -6966,7 +6966,6 @@ export function SessionScreen({
   }, [isActive, loading, searchTarget]);
   const headerCommands: SessionHeaderCommands = {
     find,
-    openParent: onOpenParent ?? onOpenSession,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
     promptAudit: devGateway ? () => setPromptAuditSid(sid) : undefined,
@@ -7010,7 +7009,8 @@ export function SessionScreen({
     const target = agentHop(event.key, sid, parentId, agents);
     if (!target) return;
     event.preventDefault();
-    onOpenSession(target);
+    if (target === parentId) (onOpenParent ?? onOpenSession)(target);
+    else onOpenSession(target);
   });
   useEffect(() => {
     if (!isActive) return;
@@ -7291,7 +7291,7 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'pt-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.875rem)] pr-[calc(env(safe-area-inset-right)+0.875rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* The composer fills the footer edge to edge and top to bottom. The footer's
               top line is its one border; focus shows as an accent line inside it. It takes the
@@ -7490,7 +7490,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5 mouse:text-title"
+                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-title leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}
@@ -7732,7 +7732,7 @@ export function SessionScreen({
                     )}
                     {/* Idle, the stop stays as a grey mark, so the row has no hole. */}
                     {!(activeWork && !runningTurn?.cancelling) && (
-                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center border border-edge bg-panel-2 text-muted opacity-40">
+                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center text-muted opacity-40">
                         <StopIcon className="size-3" />
                       </span>
                     )}
