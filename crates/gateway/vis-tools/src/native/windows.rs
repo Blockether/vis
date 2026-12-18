@@ -1609,6 +1609,19 @@ mod tests {
         assert!(envs.contains(&(OsStr::new("USERDOMAIN"), Some(domain.as_os_str()))));
     }
 
+    #[test]
+    fn a_jailed_pipe_refuses_direct_network_access() {
+        let jail = Jail {
+            resources: PathBuf::new(),
+        };
+        let profile = Profile {
+            egress: Egress::Open,
+            ..Profile::default()
+        };
+        let result = spawn_pipe(&jail, Command::new("missing-program"), &profile);
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Unsupported));
+    }
+
     fn resources() -> PathBuf {
         std::env::var_os("VIS_WINDOWS_JAIL_TEST_RESOURCES")
             .map(PathBuf::from)
