@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import mistralColor from '@lobehub/icons-static-svg/icons/mistral-color.svg';
 import {
   act,
   cleanup,
@@ -380,13 +381,17 @@ describe('ProviderRows', () => {
     const { container } = render(
       <>
         <ProviderRows auth={state({ providers: rows })} />
-        <AddProviderPicker auth={auth([preset('zai'), preset('ollama')])} onClose={() => {}} />
+        <AddProviderPicker auth={auth([preset('zai'), preset('ollama'), preset('mistral')])} onClose={() => {}} />
       </>,
     );
-    const masks = Array.from(container.querySelectorAll<HTMLElement>('[style*="mask"]'), (mark) => mark.style.mask);
+    const masks = Array.from(container.querySelectorAll<HTMLElement>('[style*="mask"]'));
     expect(masks).toHaveLength(4);
-    expect(masks[0]).toBe(masks[2]);
-    expect(new Set(masks).size).toBe(3);
+    expect(masks[0].style.mask).toBe(masks[2].style.mask);
+    expect(new Set(masks.map((mark) => mark.style.mask)).size).toBe(3);
+    for (const mark of masks) {
+      expect(mark.style.backgroundColor).toMatch(/^light-dark/);
+    }
+    expect(container.querySelector('img')).toHaveAttribute('src', mistralColor);
   });
 
   it.each([null, 'auth:complete'])(
