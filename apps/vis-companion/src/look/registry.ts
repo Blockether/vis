@@ -44,6 +44,10 @@ export const SCENES: Record<string, Scene> = {
     states: ['running', 'completed', 'failed', 'hover', 'open'],
     load: async () => (await import('./council-reply')).CouncilReplyScene,
   },
+  TeamIdeas: {
+    states: ['all'],
+    load: async () => (await import('./team-ideas')).TeamIdeasScene,
+  },
   TeamBlock: {
     states: ['closed', 'open', 'timeline'],
     load: async () => (await import('./team-block')).TeamBlockScene,
