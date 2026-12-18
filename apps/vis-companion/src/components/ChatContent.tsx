@@ -1239,13 +1239,15 @@ function footerSummary(meta: string) {
   );
 }
 
-/** The phone line: the model without its provider, and the duration when the line ends with one. */
+/** The phone line: the model without its provider, then the cost and the duration when the line has them. */
 function shortFooterSummary(meta: string): string {
   const parts = meta.split(META_SEPARATOR);
   const model = parts[0].replace(/^[^/\s]+\//, '');
-  const last = parts.length > 1 ? parts[parts.length - 1] : '';
-  const duration = /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(last) ? last : '';
-  return duration ? `${model}${META_SEPARATOR}${duration}` : model;
+  const rest = parts.slice(1);
+  const cost = rest.find((part) => /^~?\$/.test(part));
+  const last = rest.at(-1);
+  const duration = last && /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(last) ? last : undefined;
+  return [model, cost, duration].filter(Boolean).join(META_SEPARATOR);
 }
 
 /** On a phone, the model and time stay on the line; the icon on the right opens every stat. */
@@ -6747,7 +6749,7 @@ function UserMessageActions({ parts }: { parts: UserMessagePart[] }) {
   const copyText = userCopyText(parts);
   if (!copyText) return null;
   return (
-    <div className="mt-1 flex">
+    <div className="mt-4 flex">
       <MessageActions text={copyText} />
     </div>
   );

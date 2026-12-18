@@ -38,7 +38,7 @@ describe('goal usage footer', () => {
     const button = view.getByRole('button', { name: 'Usage details' });
     const phone = button.parentElement!;
     expect(phone).toHaveClass('sm:hidden');
-    expect(phone).toHaveTextContent(/^gpt-test · 1\.2s$/);
+    expect(phone).toHaveTextContent(/^gpt-test · ~\$0\.0123 · 1\.2s$/);
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
     expect(dialog).toHaveTextContent('openai/gpt-test');

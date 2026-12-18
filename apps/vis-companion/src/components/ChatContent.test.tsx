@@ -116,8 +116,10 @@ it('keeps the header to who and when and puts copy and fork icons under both mes
       const copy = within(actions).getByRole('button', { name: 'Copy message' });
       fireEvent.click(copy);
     }
+    // User request 2026-12-18: the request and answer footers keep the same top margin.
     for (const article of view.container.querySelectorAll('article[data-transcript-message]')) {
       expect(article.querySelectorAll('[data-message-actions]')).toHaveLength(1);
+      expect(article.querySelector('[data-message-actions]')!.parentElement).toHaveClass('mt-4');
     }
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {
