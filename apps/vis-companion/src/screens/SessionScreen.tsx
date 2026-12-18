@@ -6711,6 +6711,9 @@ export function SessionScreen({
     }
     if (feedFocusRef.current === jumpTarget) {
       feedFocusRef.current = null;
+      // Only a feed key rings its row (`index.css`); a click or Tab must not.
+      row.dataset.feedFocus = '';
+      row.addEventListener('blur', () => delete row.dataset.feedFocus, { once: true });
       row.focus({ preventScroll: true });
     }
     setGlideTarget(jumpTarget);

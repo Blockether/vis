@@ -1375,6 +1375,12 @@ header .icon-control:focus-visible * {
   background: var(--diff-paper);
 }
 
+/* A turn row is focusable so PageUp and PageDown can move through the feed. A click focuses
+   it too, and WebKit then rings it on the next key, Tab included. Only feed keys ring a row. */
+[role='feed'] [data-turn-id]:focus:not([data-feed-focus]) {
+  outline: none;
+}
+
 /* Black and white rings keep one visible edge against every app surface. */
 .app-focus-ring:focus-visible,
 .app-focus-peer:focus-visible ~ .app-focus-ring {
