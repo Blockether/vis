@@ -676,10 +676,13 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.dataset.key = key;
   // Inline, so a selected chip paints the band the selection paints behind text: the font's box,
   // or the line box when the line is taller (padding on an inline never moves the lines).
+  // iOS ignores ::selection in an editor and draws its own band under the line: there a selected
+  // chip only drops its background, so that one band shows through.
   host.className = [
-    'select-none py-[max(0px,calc((1lh_-_1.32em)/2))]',
-    'data-[selected]:bg-primary data-[selected]:text-primary-foreground',
-    'data-[selected]:**:bg-transparent data-[selected]:**:text-inherit',
+    'select-none py-[max(0px,calc((1lh_-_1.32em)/2))] data-[selected]:**:bg-transparent',
+    'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
+    'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
+    'not-supports-[-webkit-touch-callout:none]:data-[selected]:**:text-inherit',
   ].join(' ');
   return host;
 }
