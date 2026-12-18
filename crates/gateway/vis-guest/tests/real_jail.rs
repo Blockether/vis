@@ -466,13 +466,21 @@ fn linux_shell(
     (child.wait().unwrap(), fs::read_to_string(log).unwrap())
 }
 
+// libtest reports an early return as success. Record only explicit skips and
+// completed assertions; CI rejects missing results, including filtered tests.
+#[cfg(target_os = "linux")]
+fn policy_result(policy: &str, result: &str) {
+    eprintln!("Linux jail policy {policy}: {result}");
+    if let Some(dir) = env::var_os("VIS_JAIL_TEST_REPORT") {
+        fs::write(PathBuf::from(dir).join(policy), result).unwrap();
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_jail_denies_network_and_writes_outside_scratch() {
-    if matches!(
-        vis_guest::jail::userns::probe(),
-        vis_guest::jail::userns::Namespaces::Available
-    ) {
+    if vis_guest::jail::userns::proxy_available() {
+        policy_result("landlock", "SKIP");
         return;
     }
     let temp = Temp::new();
@@ -490,6 +498,7 @@ fn linux_jail_denies_network_and_writes_outside_scratch() {
     let (status, error) = linux_shell(&jail, &work, Profile::default(), &script);
     assert!(status.success(), "{status}: {error}");
     assert!(!temp.0.join("outside").exists());
+    policy_result("landlock", "PASS");
 }
 
 #[cfg(target_os = "linux")]
@@ -503,11 +512,8 @@ fn linux_jail_host_feature() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_jail_enforces_path_masks_and_network() {
-    if !matches!(
-        vis_guest::jail::userns::probe(),
-        vis_guest::jail::userns::Namespaces::Available
-    ) {
-        eprintln!("Namespace-only policy cannot run on this host");
+    if !vis_guest::jail::userns::proxy_available() {
+        policy_result("userns", "SKIP");
         return;
     }
     use std::{
@@ -605,6 +611,7 @@ fn linux_jail_enforces_path_masks_and_network() {
     );
     assert!(status.success(), "{status}: {error}");
     server.join().unwrap();
+    policy_result("userns", "PASS");
 }
 
 #[cfg(target_os = "linux")]

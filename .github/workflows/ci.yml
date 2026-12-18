@@ -316,7 +316,16 @@ jobs:
       - name: Assert the kernel jail runs and enforces the policy
         run: |
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
+          VIS_JAIL_TEST_REPORT=$(mktemp -d)
+          export VIS_JAIL_TEST_REPORT
           cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture
+          userns=$(cat "$VIS_JAIL_TEST_REPORT/userns")
+          landlock=$(cat "$VIS_JAIL_TEST_REPORT/landlock")
+          echo "Linux jail policy tests ($(uname -mr), $GITHUB_SHA): userns=$userns, Landlock + seccomp=$landlock" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$userns:$landlock" in
+            PASS:SKIP|SKIP:PASS) ;;
+            *) echo "Expected exactly one completed Linux policy test" >&2; exit 1 ;;
+          esac
       - name: Check the installed runtime upgrade, fallback and jailed bundled session
         run: |
           export VIS_GATEWAY_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
