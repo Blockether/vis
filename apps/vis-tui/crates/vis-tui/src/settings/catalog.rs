@@ -349,29 +349,9 @@ fn section(rows: &[Row], id: &str) -> Option<(usize, usize)> {
 }
 
 fn prefs() -> Vec<Row> {
-    let mut rows = vec![Row::new(Kind::Subsection, "", "View")];
-    for (id, label, description) in [
-        (
-            "theme_name",
-            "Theme",
-            "Auto follows the color scheme of the terminal or the system.",
-        ),
-        (
-            "show_code",
-            "Code mode",
-            "Show code and raw results before Activity. Turn off to show only Activity.",
-        ),
-        (
-            "summarize_steps",
-            "Compact mode",
-            "Fold the steps between progress notes into one row with their state, live views and time. Open the row to see their thinking, code and Activity. Turn off to show Activity for each step.",
-        ),
-    ] {
-        let mut row = Row::new(Kind::Local, id, label);
-        row.description = description.into();
-        rows.push(row);
-    }
-    rows
+    let mut theme = Row::new(Kind::Local, "theme_name", "Theme");
+    theme.description = "Auto follows the color scheme of the terminal or the system.".into();
+    vec![Row::new(Kind::Subsection, "", "View"), theme]
 }
 
 pub fn assemble(
@@ -456,6 +436,19 @@ pub fn assemble(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // User request: Code mode and Compact mode are always on, so no switch names them.
+    #[test]
+    fn offers_no_code_or_compact_mode_switch() {
+        let ids: Vec<_> = prefs().into_iter().map(|row| row.id).collect();
+        assert!(
+            !ids.iter()
+                .any(|id| id == "show_code" || id == "summarize_steps")
+        );
+        assert!(!super::super::config::defaults().contains_key("show_code"));
+        assert!(!super::super::config::defaults().contains_key("summarize_steps"));
+    }
+
     #[test]
     fn hides_disabled_children_and_sanitizes_even_nested_secrets() {
         let groups = json!([{"id":"general","title":"General","toggles":[{"id":"parent","type":"boolean","enabled":false,"children":[{"id":"secret","label":"Token","type":"string","editor":"secret","is_set":true,"value":"test-value","own_value":"test-own","inherited_value":"test-inherited"}]}]}]);

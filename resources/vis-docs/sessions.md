@@ -165,7 +165,6 @@ Each progress note has a digest for the steps after it. A row like `1 mutation �
 |---|---|
 | Thinking, code, Activity, or the **Interrupted** message | Open the digest. Failures, files, and images also show when closed. |
 | A live view | Choose **live** at the end of a closed row, as in `1 mutation · 1 running · live`. It opens the newest running view or, if none runs, the newest recording. |
-| Each step as its own Activity | Turn off **Compact mode** in Settings. Each app and the terminal store the choice separately. |
 | Older steps in a large turn | Scroll up in the desktop or phone app. On error, choose **Try again**. |
 
 ### Find and cancel a Task

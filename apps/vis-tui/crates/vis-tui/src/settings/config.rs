@@ -13,14 +13,12 @@ use std::{
 
 pub type Preferences = Map<String, Value>;
 
-const LEGACY_CODE: &str = "show_python_code";
-const CODE: &str = "show_code";
 const GATEWAY_MIRROR: &str = "toggles";
 static LOCK: Mutex<()> = Mutex::new(());
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 pub fn defaults() -> Preferences {
-    serde_json::json!({"theme_name":"auto", "show_code":true, "summarize_steps":true})
+    serde_json::json!({"theme_name":"auto"})
         .as_object()
         .cloned()
         .unwrap_or_default()
@@ -39,14 +37,6 @@ fn read(path: &Path) -> Preferences {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
-}
-
-fn migrate(mut prefs: Preferences) -> (Preferences, bool) {
-    let Some(value) = prefs.remove(LEGACY_CODE) else {
-        return (prefs, false);
-    };
-    prefs.entry(CODE).or_insert(value);
-    (prefs, true)
 }
 
 fn write(path: &Path, prefs: &Preferences) -> io::Result<()> {
@@ -81,12 +71,7 @@ pub fn load_raw(vis_home: &Path) -> Preferences {
     let _guard = LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let path = file_path(vis_home);
-    let (prefs, changed) = migrate(read(&path));
-    if changed {
-        let _ = write(&path, &prefs);
-    }
-    prefs
+    read(&file_path(vis_home))
 }
 
 pub fn update(vis_home: &Path, change: impl FnOnce(&mut Preferences)) -> io::Result<Preferences> {
@@ -94,7 +79,7 @@ pub fn update(vis_home: &Path, change: impl FnOnce(&mut Preferences)) -> io::Res
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = file_path(vis_home);
-    let (mut prefs, _) = migrate(read(&path));
+    let mut prefs = read(&path);
     prefs.remove(GATEWAY_MIRROR);
     change(&mut prefs);
     prefs.remove(GATEWAY_MIRROR);
@@ -108,7 +93,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn migrates_the_old_key_without_overwriting_current_preferences() {
+    fn keeps_local_preferences_and_drops_the_gateway_mirror() {
         let home = std::env::temp_dir().join(format!(
             "vis-settings-{}-{}",
             std::process::id(),
@@ -121,32 +106,23 @@ mod tests {
         assert!(load_raw(&home).is_empty());
         fs::write(
             &path,
-            br#"{"show_python_code":false,"toggles":{"sample":false},"theme_name":"vis-light"}"#,
+            br#"{"toggles":{"sample":false},"theme_name":"vis-light"}"#,
         )
         .unwrap();
-        assert_eq!(load_raw(&home)[CODE], false);
-        let current: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert!(current.get(LEGACY_CODE).is_none());
+        assert_eq!(load_raw(&home)["theme_name"], "vis-light");
         let next = update(&home, |prefs| {
             assert!(!prefs.contains_key(GATEWAY_MIRROR));
-            prefs.insert(CODE.into(), json!(true));
+            prefs.insert("theme_name".into(), json!("vis-dark"));
             prefs.insert(GATEWAY_MIRROR.into(), json!({"sample":true}));
         })
         .unwrap();
         assert_eq!(
             next,
-            json!({"show_code":true,"theme_name":"vis-light"})
+            json!({"theme_name":"vis-dark"})
                 .as_object()
                 .unwrap()
                 .clone()
         );
-        let (both, _) = migrate(
-            json!({"show_code":true,"show_python_code":false})
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
-        assert_eq!(both[CODE], true);
         fs::remove_dir_all(home).unwrap();
     }
 }
