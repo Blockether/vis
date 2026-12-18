@@ -7234,9 +7234,9 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 pb-[calc(0.375rem+var(--safe-bottom,env(safe-area-inset-bottom)))] ${isSubagent ? '' : 'pt-1.5 sm:pt-2'} ${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] sm:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_46rem)/2))] sm:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_46rem)/2))] mouse:pl-[max(1.5rem,env(safe-area-inset-left),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] mouse:pr-[max(1.5rem,env(safe-area-inset-right),calc((100%_-_var(--container-6xl))/2_+_1.5rem))] ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 pb-[calc(0.375rem+var(--safe-bottom,env(safe-area-inset-bottom)))] ${isSubagent ? '' : 'pt-1.5 sm:pt-2'} ${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${artifactsOpen ? 'hidden' : ''}`}
           >
-            {/* On a phone the composer runs edge to edge; from sm up it sits in the column. */}
+            {/* The composer runs edge to edge on every screen. */}
             {/* Anchored to the footer's top edge, so it always clears the queue
               tray and composer no matter how tall they grow. Hidden while a
               completion list occupies the same strip. */}
@@ -7334,7 +7334,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-none border border-field-edge bg-input transition-colors max-sm:border-x-0 focus-within:border-accent ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-none border border-field-edge bg-input transition-colors border-x-0 focus-within:border-accent ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}
