@@ -224,3 +224,35 @@ fn app_bridge_preserves_live_view_contract() {
     let v: Value = serde_json::from_str(reply.as_str().unwrap()).unwrap();
     assert_eq!(&v["value"], view);
 }
+
+#[cfg(all(feature = "native", any(unix, windows)))]
+#[test]
+fn visualize_stores_user_only_versions_through_the_attachment_door() {
+    use vis_guest::native::{session_arguments, session_result};
+
+    let ids = Ids::default();
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let store = Store::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_attachments(&store);
+    let owner = caller("visualize");
+    for version in 1..=2 {
+        let html = format!("<p>Próba {version}</p>");
+        let input = json!({"html":html});
+        let (door, args, _) =
+            session_arguments("session.visualize", input.as_object().unwrap().clone()).unwrap();
+        let reply = call(
+            &mut tools,
+            &owner,
+            door.unwrap(),
+            Value::Array(args),
+            Value::Null,
+        );
+        let result = session_result(door, reply).unwrap();
+        let row = &result["value"];
+        assert_eq!(row["filename"], "preview.visualize.html");
+        assert_eq!(row["audience"], "user");
+        assert_eq!(row["media_type"], "text/html");
+        assert_eq!(row["version"], version);
+        assert_eq!(store.bytes(&owner, row).unwrap().unwrap(), html.as_bytes());
+    }
+}

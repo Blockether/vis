@@ -2,6 +2,38 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { VISUALIZATION_SHELL } from '../lib/visualization';
 
+import { Button } from '@/components/ui/button';
+import { Text } from '@/components/ui/text';
+import { FullScreenIcon } from './icons';
+
+export function VisualizationPreview({ url, failed, open }: {
+  url: string | null;
+  failed: boolean;
+  open: () => void;
+}) {
+  return (
+    <div className="relative min-w-0">
+      {failed || !url ? (
+        <Text as="p" variant="description" className="p-3">
+          {failed ? 'Cannot load visualization.' : 'Loading visualization…'}
+        </Text>
+      ) : (
+        <Visualization key={url} name="Visualization" url={url} />
+      )}
+      <Button
+        variant="ghost"
+        size="icon"
+        className="absolute right-0 top-0"
+        aria-label="Expand visualization"
+        title="Expand visualization"
+        onClick={open}
+      >
+        <FullScreenIcon className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
 /** Local controls only. The frame can ask for space but has no app bridge. */
 export function Visualization({ name, url, fill = false }: { name: string; url: string; fill?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);

@@ -16,6 +16,7 @@ import {
   docStackSummary,
   withDocLinkBridge,
 } from './DocArtifact';
+import { digestCaption } from '../lib/digest-caption';
 import { dismissTopLayer } from '../lib/edge-back';
 import { VIEW_AGENT_NOTE_MAX } from '../lib/view';
 
@@ -371,12 +372,27 @@ describe('DocPreview', () => {
     view.rerender(tile(name));
     await waitFor(() => expect(view.container.querySelector('iframe')).toBeTruthy());
     const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
-    expect(frame.title).toBe(name);
+    expect(frame.title).toBe('Visualization');
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     const page = frame.getAttribute('srcdoc') ?? '';
     expect(page).toContain("default-src 'none'");
     expect(page).toContain('<button>Next</button>');
-    expect(screen.getByRole('button', { name: 'Open ' + name })).toBeTruthy();
+    expect(view.container.textContent).not.toContain(name);
+    expect(view.container.textContent).not.toContain('HTML');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand visualization' }));
+    expect(screen.getByRole('heading', { name: 'Visualization' })).toBeTruthy();
+    expect(document.body.textContent).not.toContain(name);
+    expect(document.body.textContent).not.toContain('HTML');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Visualization' }));
+    expect(digestCaption('', [], [], [{ index: 0, filename: name, media_type: 'text/html' }]).title)
+      .toBe('Visualization');
+  });
+
+  it('names a collapsed visualization attempt before a file exists', () => {
+    const form = { code: 'await visualize(html)', error: 'invalid name' };
+    expect(digestCaption('', [], [form], []).title).toBe('Visualization');
+    expect(digestCaption('', [], [{ code: 'attach(data, filename="vis.visualize.html")' }], []).title)
+      .toBe('Visualization');
   });
 
   it('names the artifact without painting a byte of it', () => {

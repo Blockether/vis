@@ -3,20 +3,17 @@ export const VISUALIZATION_SHELL = `<!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
 <style>
-  :root { color-scheme: light dark; font: 14px/1.5 system-ui; }
-  body { margin: 0; padding: 12px; display: flow-root; }
+  :root { color-scheme: light dark; font: 14px/1.5 ui-monospace, monospace; }
+  :where(body, body *, body *::before, body *::after) { border-radius: 0px !important; }
+  body { margin: 0; padding: 8px; display: flow-root; }
   button, input, select { font: inherit; }
+  body > section[data-variant] { min-width: 0; }
   img, svg, canvas { max-width: 100%; }
-  body:has(> section[data-variant] ~ section[data-variant]) {
-    background-image: radial-gradient(color-mix(in srgb, CanvasText 16%, transparent) 1px, transparent 1px);
-    background-size: 16px 16px;
-  }
   body > section[data-variant][hidden] { display: none !important; }
   .vis-picker {
-    display: flex; align-items: center; max-width: 100%; width: fit-content;
-    margin: 16px auto 0; border-radius: 32px; background: Canvas; color: CanvasText;
-    box-shadow: 0 0 0 1px color-mix(in srgb, CanvasText 18%, transparent);
-    font: 13px system-ui; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    margin-top: 12px; border-top: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+    font: 12px ui-monospace, monospace;
   }
   .vis-picker :is(select,button) {
     background: transparent; color: inherit; border: 0; cursor: pointer;
@@ -24,7 +21,7 @@ export const VISUALIZATION_SHELL = `<!doctype html>
   }
   .vis-picker button { flex: 0 0 36px; font-size: 20px; }
   .vis-picker button:hover { background: color-mix(in srgb, CanvasText 9%, transparent); }
-  .vis-picker output { white-space: nowrap; opacity: .7; margin-right: 6px; }
+  .vis-picker output { white-space: nowrap; opacity: .7; font-variant-numeric: tabular-nums; }
   @media (pointer: coarse) {
     .vis-picker :is(select,button) { height: 44px; }
     .vis-picker button { flex-basis: 44px; }

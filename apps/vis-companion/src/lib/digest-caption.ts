@@ -1,5 +1,5 @@
 import type { ActivityRow } from './activity';
-import { attachmentIsArtifact } from './artifacts';
+import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { IterationAttachment, TranscriptForm } from './types';
 
 // Only a standalone heading can leave the folded summary. Keep the last
@@ -15,9 +15,12 @@ function summaryHeading(text: string): string {
 }
 
 // The public label travels with the source in both live events and history.
-function blockTitle(form: TranscriptForm | undefined): string {
+function blockSource(form: TranscriptForm | undefined): string {
   const source = form?.code ?? form?.source ?? form?.src ?? form?.display_code;
-  if (typeof source !== 'string') return '';
+  return typeof source === 'string' ? source : '';
+}
+
+function blockTitle(source: string): string {
   const line = source.trimStart().split(/\r?\n/, 1)[0];
   return /^(?:#|\/\/|--|;+)\s*Step:\s*(.+)$/.exec(line)?.[1].trim() ?? '';
 }
@@ -58,10 +61,19 @@ export function digestCaption(
   forms: TranscriptForm[],
   attachments: IterationAttachment[],
 ) {
-  const title = blockTitle(forms.at(-1)) || summaryHeading(thinking);
+  const source = blockSource(forms.at(-1));
+  const step = blockTitle(source);
+  const title = step || summaryHeading(thinking);
   const file = attachments.filter(attachmentIsArtifact).at(-1);
   const row = rows.find((item) => item.state === 'running') ?? rows.at(-1);
   const operation = row?.operation ?? forms.at(-1)?.op;
+  // A failed call has no attachment yet. Never put its markup in the caption.
+  const attempt = !file && !row && /^\s*(?:await\s+)?(visualize|attach)\s*\(/m.exec(source)?.[1];
+  if (isVisualization(file?.filename, file?.media_type) || operation === 'visualize' ||
+      attempt === 'visualize' || (attempt === 'attach' && source.includes('.visualize.html'))) {
+    return { icon: 'image', title: step || 'Visualization' };
+  }
+  if (attempt === 'attach') return { icon: 'image', title: step || 'Attaching file' };
   if (file || operation === 'attach') {
     return { icon: 'image', title: title || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
   }

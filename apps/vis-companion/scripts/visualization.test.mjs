@@ -17,6 +17,7 @@ it('switches named variants without losing local edits', async () => {
     const [first, second] = document.querySelectorAll('section');
     const [previous, next] = document.querySelectorAll('button');
     const menu = document.querySelector('select');
+    expect(dom.window.getComputedStyle(document.querySelector('nav')).borderRadius).toBe('0px');
     expect(second.hidden).toBe(true);
     first.querySelector('input').value = 'edited';
     next.click();

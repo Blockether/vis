@@ -56,6 +56,33 @@ pub fn arguments(
             ],
             Some(payload),
         ),
+        "__vis_attach_page__" if service == "session.visualize" => {
+            let html = payload.get("html")?.as_str()?;
+            let name = match payload.get("name") {
+                None | Some(Value::Null) => "preview",
+                Some(value) => value.as_str()?,
+            };
+            if html.trim().is_empty()
+                || name.is_empty()
+                || name.len() > 80
+                || !name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            {
+                return None;
+            }
+            // Use the attachment door so storage, versioning and access checks stay shared.
+            (
+                vec![json!({
+                    "base64": vis_codec::base64::base64_encode(html.as_bytes()),
+                    "options": {
+                        "filename": format!("{name}.visualize.html"),
+                        "kind": "doc", "media_type": "text/html", "audience": "user"
+                    }
+                })],
+                None,
+            )
+        }
         "__vis_attach_page__" => {
             let source = take(&mut payload, "source");
             let mut input = match source {
@@ -117,6 +144,30 @@ mod tests {
                 arguments("session.edit", input.as_object().unwrap().clone()).unwrap();
             assert_eq!(options.unwrap().get("verbose"), Some(&json!(true)));
         }
+    }
+
+    #[test]
+    fn visualize_attaches_html_without_a_file_or_server() {
+        let binding = file_bindings()
+            .into_iter()
+            .find(|b| b.tool == "session.visualize")
+            .unwrap();
+        assert_eq!(binding.contract["parameters"][0]["name"], "html");
+        assert!(binding.summary.contains("data-variant"));
+        let call =
+            |input: Value| arguments("session.visualize", input.as_object().unwrap().clone());
+        let (door, args, _) = call(json!({"html":"<p>ż</p>", "name":"demo"})).unwrap();
+        assert_eq!(door, Some("__vis_attach_page__"));
+        assert_eq!(args[0]["options"]["filename"], "demo.visualize.html");
+        assert_eq!(args[0]["options"]["media_type"], "text/html");
+        assert_eq!(args[0]["options"]["audience"], "user");
+        assert_eq!(
+            args[0]["base64"],
+            vis_codec::base64::base64_encode("<p>ż</p>".as_bytes())
+        );
+        assert!(call(json!({"html":"x","name":"../out"})).is_none());
+        assert!(call(json!({"html":" "})).is_none());
+        assert!(call(json!({"html":"x"})).is_some());
     }
 
     #[test]

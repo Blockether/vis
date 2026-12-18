@@ -171,6 +171,10 @@ export function isPdfMedia(mime: string | undefined): boolean {
   return baseMedia(mime) === 'application/pdf';
 }
 
+export function isVisualization(name: string | undefined, mime: string | undefined): boolean {
+  return !!name?.endsWith('.visualize.html') && baseMedia(mime) === 'text/html';
+}
+
 /** A page that the app frames as markup: HTML or XHTML, not a PDF. */
 export function isMarkupMedia(mime: string | undefined): boolean {
   const media = baseMedia(mime);

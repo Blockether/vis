@@ -9,6 +9,7 @@ import {
   isCodeMedia,
   isMarkdownMedia,
   isMarkupMedia,
+  isVisualization,
   isPdfMedia,
   isSubtitleMedia,
   isTextMedia,
@@ -21,7 +22,7 @@ import { type DocumentChrome, MarkdownArtifact } from './MarkdownArtifact';
 import { DiffArtifact } from './DiffArtifact';
 import { CodeArtifact } from './CodeArtifact';
 import { PdfReader } from './PdfArtifact';
-import { Visualization } from './Visualization';
+import { Visualization, VisualizationPreview } from './Visualization';
 import { TextFrame } from './TextArtifact';
 import { ChevronIcon } from './icons';
 import { useFileActions } from './Media';
@@ -32,6 +33,11 @@ import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { useStickyOverlay } from '../lib/sticky-overlay';
 import { useBackLayer } from '../lib/edge-back';
+
+function documentHeading(name: string, mime: string, note: string, size?: string) {
+  if (isVisualization(name, mime)) return { title: 'Visualization' };
+  return { title: name, subtitle: note || [docKindLabel(mime), size].filter(Boolean).join(', ') };
+}
 
 /**
  * AN OPENED DOCUMENT IS THE WHOLE SCREEN, and there is one of it.
@@ -423,10 +429,6 @@ export const DocFrame = memo(function DocFrame({
   );
 });
 
-function isVisualization(name: string, mime: string): boolean {
-  return name.endsWith('.visualize.html') && mime.split(';')[0].trim().toLowerCase() === 'text/html';
-}
-
 /** The artifact's own bytes: a note read by the app, anything else in a frame. */
 function DocBody({
   name,
@@ -447,7 +449,7 @@ function DocBody({
         {failed ? 'Cannot load this document.' : 'Loading…'}
       </Text>
     );
-  if (isVisualization(name, mime)) return <Visualization key={url} name={name} url={url} fill />;
+  if (isVisualization(name, mime)) return <Visualization key={url} name="Visualization" url={url} fill />;
   // Code reads with line numbers, colours and line comments, as in the file panel.
   if (isCodeMedia(mime, name)) return <CodeArtifact source={url} name={name} chrome={({ body }) => <>{body}</>} />;
   // Markdown and plain text are read by the APP: an iframe would paint
@@ -585,8 +587,7 @@ export const DocOverlay = memo(function DocOverlay({
 
   const chrome: DocumentChrome = ({ actions, note, body }) => (
     <OverlayScreen
-      title={name}
-      subtitle={note || [docKindLabel(mime), shownLabel].filter(Boolean).join(', ')}
+      {...documentHeading(name, mime, note, shownLabel)}
       actions={
         <>
           {versionCell}
@@ -728,29 +729,29 @@ export const DocPreview = memo(function DocPreview({
   const close = useCallback(() => setOpened(false), [setOpened]);
   const open = useCallback(() => setOpened(true), [setOpened]);
 
+  const visual = latest?.iteration_id && isVisualization(name, mime);
   const revisionLine = revision ? `v${revision}` : '';
 
   return (
     <>
-      {/* The row IS the control, so the whole line is the target a finger gets:
-          `ListRow` is the app's one pressable row and owns that box. */}
-      <Item onClick={open} title={name} aria-label={`Open ${name}`}>
-        <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-warn">
-          {docKindLabel(mime, name)}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate font-mono text-chip text-muted">{name}</span>
-          {revisionLine ? (
-            <span className="truncate font-mono text-chip text-footer-muted">{revisionLine}</span>
+      {visual ? (
+        <VisualizationPreview url={url} failed={failed} open={open} />
+      ) : (
+        <Item onClick={open} title={name} aria-label={`Open ${name}`}>
+          <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-warn">
+            {docKindLabel(mime, name)}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate font-mono text-chip text-muted">{name}</span>
+            {revisionLine ? (
+              <span className="truncate font-mono text-chip text-footer-muted">{revisionLine}</span>
+            ) : null}
+          </span>
+          {sizeLabel ? (
+            <span className="shrink-0 font-mono text-chip text-footer-muted">{sizeLabel}</span>
           ) : null}
-        </span>
-        {sizeLabel ? (
-          <span className="shrink-0 font-mono text-chip text-footer-muted">{sizeLabel}</span>
-        ) : null}
-        <ChevronIcon className="size-3 shrink-0 text-footer-muted opacity-70" />
-      </Item>
-      {latest?.iteration_id && url && !failed && isVisualization(name, mime) && (
-        <Visualization key={url} name={name} url={url} />
+          <ChevronIcon className="size-3 shrink-0 text-footer-muted opacity-70" />
+        </Item>
       )}
       {/* The opened document is a SCREEN, not a part of the transcript: it is
           portalled out of the turn, so the composer strip the session screen pins

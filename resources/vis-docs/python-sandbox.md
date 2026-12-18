@@ -261,19 +261,20 @@ For an app that stays open after the block, use `from blockether.vis import ui` 
 
 ### Visualize in Companion
 
-Companion shows an interactive HTML preview in the chat for an agent attachment
-named `*.visualize.html` with media type `text/html`.
+Use `await visualize(html, name="hours")` to show an interactive preview in chat.
+The gateway provides this tool to the session. It needs no MCP server.
 
-```py
+```python
 chart = """<label>Hours <input type="range" min="1" max="8" value="3"
   oninput="this.nextElementSibling.value = this.value * 60 + ' min'">
   <output>180 min</output></label>"""
-attach(chart.encode("utf-8"), filename="hours.visualize.html", kind="doc",
-       media_type="text/html")
+await visualize(chart, name="hours")
 ```
 
-Keep CSS, scripts and data in the fragment. The inline frame blocks external
-resources. Open the file row for a larger view. It starts with fresh state.
+Pass HTML as text. Keep CSS, scripts and data in the fragment. The frame blocks
+external resources. Use the expand icon for a larger view with fresh state.
+The optional name defaults to `preview`. Use letters, digits, hyphens or
+underscores, up to 80 UTF-8 bytes. Reuse a name to add a version.
 
 For a design comparison, put two or more named sections at the top level.
 Companion adds arrows, a counter and a menu. Switching keeps each section's state.

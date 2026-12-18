@@ -35,6 +35,12 @@ pub const FILES: &[FileService] = &[
         &["options"],
     ),
     (
+        "session.visualize",
+        "__vis_attach_page__",
+        &["html"],
+        &["name"],
+    ),
+    (
         "session.list_attachments",
         "list_attachments",
         &[],
@@ -129,6 +135,14 @@ fn file_summary(service: &str) -> &'static str {
         "session.doc" => "Read a tool, guide or skill by name.",
         "session.apropos" => "Search tools, guides and skills by regex.",
         "session.attach" => "Attach a file, bytes or a figure to the reply.",
+        "session.visualize" => concat!(
+            "Show interactive HTML in chat. Pass html as text and an optional short name without an extension.\n",
+            "Use for interactive charts, comparisons and mockups. Keep CSS, scripts and data inline. ",
+            "Use square corners, readable labels and local controls. Fit widths from 320px. ",
+            "For variants put sibling <section data-variant=\"Name\"> elements at the top level. ",
+            "Companion supplies the picker. Use a short slug for name (default: preview). ",
+            "Reuse it to revise the same visualization. No file or URL is needed."
+        ),
         "session.list_attachments" => "List the attachments of this session.",
         "session.get_attachment" => "Read the metadata of one attachment.",
         "session.read_attachment" => "Read the bytes of one attachment.",
