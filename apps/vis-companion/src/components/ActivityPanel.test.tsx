@@ -522,6 +522,8 @@ describe('joined Activity operation groups', () => {
     );
     expect(screen.getByText(/Permission denied/)).toBeVisible();
     expect(screen.getByText(', Cancelled')).toBeInTheDocument();
+    // A row says its state in words, never with a state ring.
+    expect(document.querySelector('[data-activity-row] svg[class*="lucide-circle"]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Collapse Activity/ }));
     expect(screen.getByRole('button', { name: /Expand Activity/ }).textContent).toContain(
       '1 failed',
