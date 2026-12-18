@@ -907,7 +907,13 @@ fn extension_shell(
         let Some(path) = row["path"].as_str().filter(|path| !grants::is_root(path)) else {
             continue;
         };
-        let path = expand(Path::new(path), user).to_string_lossy().into_owned();
+        let path = expand(Path::new(path), user);
+        // The jail resolves a grant through its parent. A host without that
+        // parent, such as Linux without ~/Library, has nothing to grant.
+        if !path.exists() && !path.parent().is_some_and(Path::is_dir) {
+            continue;
+        }
+        let path = path.to_string_lossy().into_owned();
         if row["mode"] == "read" {
             shell.read.push(path);
         } else {
@@ -2569,22 +2575,25 @@ mod tests {
         }
     }
 
+    // E2E report: on a host without ~/Library, the vis-lang-python grant
+    // ~/Library/Python stopped every jailed extension command.
     #[test]
     fn an_extension_shell_gets_the_declared_grants_without_the_session_root() {
+        let base = std::env::temp_dir().join(format!("vis-ext-shell-{}", std::process::id()));
+        let (user, jdk) = (base.join("u"), base.join("jdk"));
+        fs::create_dir_all(&user).unwrap();
+        fs::create_dir_all(&jdk).unwrap();
         let declaration = json!({"permissions":{"files":[
             {"path":"~/cache","mode":"read_write","reason":"Cache."},
-            {"path":"/opt/jdk","mode":"read","reason":"Toolchain."},
+            {"path":"~/Library/Python","mode":"read_write","reason":"User site."},
+            {"path":jdk,"mode":"read","reason":"Toolchain."},
             {"path":"${root}","mode":"read_write","reason":"Edit files."}
         ]}});
-        let shell = extension_shell(
-            "pack",
-            &declaration,
-            Path::new("/home/u"),
-            Path::new("/tmp/w"),
-        );
+        let shell = extension_shell("pack", &declaration, &user, Path::new("/tmp/w"));
+        let _ = fs::remove_dir_all(&base);
         assert_eq!(shell.name, "pack");
-        assert_eq!(shell.read, ["/opt/jdk"]);
-        assert_eq!(shell.read_write, ["/home/u/cache"]);
+        assert_eq!(shell.read, [jdk.to_string_lossy()]);
+        assert_eq!(shell.read_write, [user.join("cache").to_string_lossy()]);
         assert_eq!(shell.scratch, "/tmp/w");
     }
 
