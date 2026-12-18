@@ -121,7 +121,6 @@ describe('where "New session" lives', () => {
     expect(screen.queryByText(/~\/project|\/Users\/dev\/project/)).toBeNull();
     expect(screen.queryByTitle('/Users/dev/project')).toBeNull();
     expect(screen.getByRole('button', { name: 'Collapse project' })).toBeVisible();
-    expect(screen.getByText('1 session')).toBeVisible();
 
     view.requests.length = 0;
     await startSession();

@@ -360,15 +360,14 @@ describe('ProjectGroup groups', () => {
 
     // A live wall on one page needs no Groups header: the coloured bands name themselves.
     expect(within(list).queryByText('Groups')).toBeNull();
-    expect(within(wallet).queryByText('2 sessions')).toBeNull();
-    // The loose rows wear no caption; the project header owns the total.
+    // The loose rows wear no caption, and no header counts sessions.
     expect(within(list).queryByText('Sessions')).toBeNull();
     const ungrouped = within(list).getByRole('group', { name: 'Ungrouped sessions' });
     const sessionPaper = wallet.closest('.bg-set-sessions') as HTMLElement;
     expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
     expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
     const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;
-    expect(within(projectHeader).getByText('4 sessions')).toBeInTheDocument();
+    expect(within(projectHeader).queryByText(/sessions?$/)).toBeNull();
 
     // The ungrouped rows hold neither filed row.
     const loose = [...ungrouped.querySelectorAll('[data-session-id]')].map((row) => row.getAttribute('data-session-id'));

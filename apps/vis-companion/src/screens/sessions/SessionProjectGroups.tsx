@@ -25,14 +25,12 @@ import {
 import {
   EditableNameField,
   HeaderActions,
-  HeaderTally,
   HEADER_COUNTS,
   ICON_END,
   HOVER_MARK,
   LIST_MARK,
   Pager,
   ProjectCrumb,
-  ProjectStatusCounts,
   SectionHeader,
   sessionStatusTone,
 } from '../../components/SessionNavigator';
@@ -74,7 +72,6 @@ import {
   machineKey,
   sessionIsArchived,
   sessionIsLive,
-  sessionMillis,
   sessionNeedsInput,
   sessionRowKey,
   sessionWasStopped,
@@ -234,13 +231,6 @@ function settled(
 /** What a session is called in a list of choices. */
 function rowTitle(session: Session): string {
   return sessionTitle(session.title);
-}
-
-/** Running rows, newest first regardless of favorite or draft ordering. */
-function liveRuns(rows: Iterable<Session>): Session[] {
-  return Array.from(rows)
-    .filter((row) => sessionIsLive(row) && !sessionNeedsInput(row) && !sessionIsArchived(row))
-    .sort((a, b) => sessionMillis(b) - sessionMillis(a));
 }
 
 /**
@@ -1082,7 +1072,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   // not the page of it on screen, so the steps over the bands and the counts beside them
   // do not move while the reader walks it.
   const [groupTotal, setGroupTotal] = useState(heldWall?.total ?? 0);
-  const [groupSessionTotal, setGroupSessionTotal] = useState(heldWall?.session_total ?? 0);
+  const [, setGroupSessionTotal] = useState(heldWall?.session_total ?? 0);
   const [groupsRead, setGroupsRead] = useState(0);
   const [groupsReady, setGroupsReady] = useState<{
     view: ArchiveView;
@@ -1601,8 +1591,6 @@ export const ProjectGroup = memo(function ProjectGroup({
   // A deleted, archived or new group moves the bands and sessions below it. They slide to
   // their new places instead of jumping there.
   useListMotion(rowsRef, bands.map((band) => band.id));
-  // Both sides of the project header count the sets currently on display.
-  const visibleCount = total + groupSessionTotal;
   // A ROW WEARS ITS GROUP'S COLOUR, NEVER A COPY OF IT. The rail down a row and the band
   // over it read the SAME group, so a recolour lands on both in the same paint.
   // Reported in this Vis session with a screenshot (paraphrased: choosing a colour changed
@@ -2458,102 +2446,14 @@ export const ProjectGroup = memo(function ProjectGroup({
         label={`${project} groups`}
       />
     ) : null;
-  // Use the same open command as a row. The gateway's count covers the whole project,
-  // so a run outside the loaded window must remain reachable from a collapsed band.
-  const running = Math.max(0, tally.live - (tally.awaiting ?? 0));
-  const [isOpeningLive, setIsOpeningLive] = useState(false);
-  const [liveFailure, setLiveFailure] = useState<string | null>(null);
-  const liveRequest = useRef<AbortController | null>(null);
-  useEffect(
-    () => () => liveRequest.current?.abort(),
-    [conn, root, isVisible, isGroupRevealing, isSessionRevealing],
-  );
-  const openLive = async () => {
-    if (liveRequest.current) return;
-    setLiveFailure(null);
-    const held = liveRuns(sessions);
-    if (held.length >= running && held[0]) {
-      void rowActions.commands.open(conn, held[0].id);
-      return;
-    }
-
-    const control = new AbortController();
-    liveRequest.current = control;
-    setIsOpeningLive(true);
-    const findLive = async () => {
-      const api = getClient(conn);
-      const windows: ProjectWindows = new Map();
-      const found = new Map<string, Session>();
-      const visited = new Set<string>();
-      let after = '';
-      do {
-        visited.add(after);
-        const answer = await api.listProjectPage(root, 100, after, windows, control.signal);
-        if (control.signal.aborted) return;
-        // Without a band window, the sidecar includes every group's rows too.
-        for (const row of liveRuns([...answer.rows, ...answer.grouped])) found.set(row.id, row);
-        after = answer.nextCursor;
-      } while (found.size < running && after && !visited.has(after));
-      return liveRuns(found.values())[0];
-    };
-    await (async () => {
-      try {
-        const target = await findLive();
-        if (control.signal.aborted) return;
-        if (target) void rowActions.commands.open(conn, target.id);
-        else setLiveFailure('No sessions are running in this project now.');
-      } catch {
-        if (!control.signal.aborted) setLiveFailure('Could not open the live session. Try again.');
-      }
-    })().finally(() => {
-      if (liveRequest.current === control) {
-        liveRequest.current = null;
-        setIsOpeningLive(false);
-      }
-    });
-  };
-
-  const counts = (
-    <>
-      {/* Archive choices can differ; count the two sets currently in view. */}
-      <HeaderTally
-        count={isGroupRevealing || isSessionRevealing ? visibleCount : tally.count}
-        unit="session"
-      />
-      {isGroupRevealing || isSessionRevealing ? (
-        <span className="inline-flex items-center gap-1 whitespace-nowrap mouse:gap-2">
-          <span aria-hidden="true">·</span>
-          <span className="font-bold">
-            {isGroupRevealing && isSessionRevealing ? 'ARCHIVED' : 'MIXED VIEWS'}
-          </span>
-        </span>
-      ) : (
-        <ProjectStatusCounts
-          live={tally.live}
-          awaiting={tally.awaiting}
-          stopped={tally.stopped}
-          unread={tally.unread}
-          isAfterTotal
-          renderLive={(label) => (
-            <Button
-              variant="link-tally"
-              className="pointer-events-auto relative shrink-0 whitespace-nowrap"
-              aria-label={
-                running === 1
-                  ? 'Open the live session'
-                  : `Open the newest of ${running} live sessions`
-              }
-              disabled={isOpeningLive}
-              aria-busy={isOpeningLive}
-              onClick={() => void openLive()}
-            >
-              {label}
-            </Button>
-          )}
-        />
-      )}
-    </>
-  );
+  // A HEADER SAYS ONLY THAT SOMETHING IS NEW. Work running is the normal state and
+  // needs no word; how many sessions a project holds is not what a reader looks for.
+  // An answer to read, or a question waiting on the human, marks the project.
+  const hasNews = !isGroupRevealing && !isSessionRevealing
+    && ((tally.unread ?? 0) > 0 || (tally.awaiting ?? 0) > 0);
+  const counts = hasNews ? (
+    <span role="img" aria-label="New" title="New" className="block size-2 rounded-full bg-status-new" />
+  ) : null;
 
   // The project paints two sets: groups and loose sessions. A project without groups
   // hides the Groups set; its header menu then creates the first group. A query
@@ -2646,14 +2546,6 @@ export const ProjectGroup = memo(function ProjectGroup({
             </Button>
           </HeaderActions>
         </SectionHeader>
-        {liveFailure && !isGroupRevealing && !isSessionRevealing && (
-          <p
-            role="alert"
-            className="border-b border-edge px-4 py-3 font-mono text-meta text-dialog-hint"
-          >
-            {liveFailure}
-          </p>
-        )}
         {dropFailure && (
           <p role="alert" className="border-b border-edge px-4 py-3 font-mono text-meta text-danger">
             {dropFailure}

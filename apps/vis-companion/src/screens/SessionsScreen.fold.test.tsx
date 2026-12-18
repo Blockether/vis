@@ -134,7 +134,7 @@ describe('folding a project', () => {
       ],
     });
     try {
-      await waitFor(() => expect(view.getByText('0 sessions')).toBeVisible());
+      await waitFor(() => expect(view.getByLabelText('Collapse vis')).toBeVisible());
       expect(view.getByLabelText('Collapse vis')).toBeEnabled();
       expect(
         view.getByRole('group', { name: 'Ungrouped sessions' }),

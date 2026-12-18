@@ -140,7 +140,6 @@ describe('search asks the active gateway once per pause', () => {
     restore = view.restore;
     await settle();
     expect(screen.getByText('First')).toBeVisible();
-    expect(screen.getByText('1 session')).toBeVisible();
 
     const fetch = globalThis.fetch;
     let release = () => {};

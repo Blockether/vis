@@ -143,7 +143,7 @@ describe('the NEW badge', () => {
 // sessions that were new drop out of the project's count): the header counted NEW over
 // the head window this device holds. A wake lifts the sessions it runs above every
 // conversation still waiting to be read, and pushes those out of that window.
-describe("the project header's NEW count", () => {
+describe("the project header's new mark", () => {
   const woken = (count: number) =>
     Array.from({ length: count }, (_, index) =>
       listSession({
@@ -157,32 +157,24 @@ describe("the project header's NEW count", () => {
   const unread = (id: string) =>
     listSession({ id, title: id, answer_count: 2, is_unread: true, unread_answers: 1 });
 
-  it('counts every conversation the gateway calls new, not the window it served', async () => {
+  it('marks every conversation the gateway calls new, not the window it served', async () => {
     const view = renderSessionsScreen({
       machines: [{ sessions: [...woken(20), unread('n1'), unread('n2')] }],
     });
     restore = view.restore;
 
-    expect(await screen.findByText('2 NEW')).toBeVisible();
+    expect(await screen.findByRole('img', { name: 'New' })).toBeVisible();
+    expect(screen.queryByText('2 NEW')).toBeNull();
   });
 
-  it('takes a visit off the count once, before and after the read mark returns', async () => {
-    const rows = [unread('n1'), ...woken(19), unread('n2')];
+  it('drops the mark once every new conversation is visited', async () => {
+    const rows = [unread('n1'), ...woken(19)];
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     restore = view.restore;
-    expect(await screen.findByText('2 NEW')).toBeVisible();
+    expect(await screen.findByRole('img', { name: 'New' })).toBeVisible();
 
     view.holdList();
     act(() => view.setOpenSession({ conn: view.conns[0], sid: 'n1' }));
-    expect(screen.getByText('1 NEW')).toBeVisible();
-
-    // The gateway's next answer no longer counts n1: the visit is not taken off twice.
-    const read = { ...unread('n1'), title: 'Read loaded', is_unread: false, unread_answers: 0 };
-    view.setRows(0, [read, ...rows.slice(1)]);
-    act(() => view.setVisible(false));
-    act(() => view.setVisible(true));
-    act(() => view.releaseList());
-    expect(await screen.findByText('Read loaded')).toBeVisible();
-    expect(screen.getByText('1 NEW')).toBeVisible();
+    expect(screen.queryByRole('img', { name: 'New' })).toBeNull();
   });
 });

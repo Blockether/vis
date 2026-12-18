@@ -131,7 +131,6 @@ describe('gateway-backed project pages', () => {
         '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=60',
       );
       expect(shown(view)[0]).toBe('alpha 00');
-      expect(view.getAllByText('40 sessions').length).toBeGreaterThan(0);
 
       // Each step asks from the top again, one step deeper, with no cursor.
       fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
