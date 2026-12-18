@@ -14,7 +14,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type Ref,
-  type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from 'react';
 import {
@@ -80,7 +79,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { Alert } from '@/components/ui/alert';
 import { Button, ButtonBase, CloseButton, LoadMore } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { ArrowDownIcon, MicIcon, SendIcon, StopIcon } from '../components/icons';
+import { ArrowDownIcon, LiveVoiceIcon, MicIcon, SendIcon, StopIcon } from '../components/icons';
 import { useCommands } from '../lib/commands';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voice-owner';
 import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext } from '../components/AppAttachment';
@@ -1664,18 +1663,6 @@ export function SessionScreen({
   );
   // Native hides two distinct acts behind one composer control, so the plus has
   // to ask which one: the OS gallery sheet never opens a shutter.
-  // Dictation and hands-free voice are ONE control: a tap dictates, a press and
-  // hold starts hands-free voice. `voiceModeHolding` paints the hold while it
-  // fills; `voiceModeSwitchedRef` swallows the click that iOS still delivers
-  // when the finger comes off after a long press.
-  const [voiceModeHolding, setVoiceModeHolding] = useState(false);
-  const voiceModeHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const voiceModeSwitchedRef = useRef(false);
-  const voicePressRef = useRef<((tap: boolean) => void) | null>(null);
-  const settleVoicePress = (tap: boolean) => {
-    voicePressRef.current?.(tap);
-    voicePressRef.current = null;
-  };
   const [pastes, setPastes] = useState<Map<number, ComposerPaste>>(
     () => new Map(peekDraftMessage(draftMessageId).pastes.map((paste) => [paste.id, paste])),
   );
@@ -1698,6 +1685,14 @@ export function SessionScreen({
     () => client.cachedCapabilities()?.features.voice.enabled ?? false,
   );
   const voiceSupported = securePage && voiceEnabled;
+  // Dictation starts capture on press, so the first word is not lost. The click
+  // that follows the release must not stop it again.
+  const dictationPressRef = useRef<((tap: boolean) => void) | null>(null);
+  const dictationPressedRef = useRef(false);
+  const settleDictationPress = (tap: boolean) => {
+    dictationPressRef.current?.(tap);
+    dictationPressRef.current = null;
+  };
   const [voiceModel, setVoiceModel] = useState<VoiceModelState | null>(
     () => client.cachedCapabilities()?.features.voice.model ?? null,
   );
@@ -2013,7 +2008,6 @@ export function SessionScreen({
     dropOverlayHandovers();
     const cachedTranscript = client.cachedTranscript(sid);
     voiceVisitRef.current++;
-    settleVoicePress(false);
     if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
     voiceHandoffRef.current = null;
     if (recordingRef.current) trackDictationAudio(recordingRef.current.cancel());
@@ -2067,11 +2061,6 @@ export function SessionScreen({
     setVoicePhase('idle');
     setVoiceRequested(false);
     speechOutput.stop();
-    if (voiceModeHoldRef.current != null) {
-      clearTimeout(voiceModeHoldRef.current);
-      voiceModeHoldRef.current = null;
-    }
-    setVoiceModeHolding(false);
     const needsColdLoad = !fresh && cachedTranscript === null;
     // The mount run follows the opening layout effect, which can hold the sheet over a
     // long turn in view (see `revealWhenSettled`). Only a new visit may lower it here.
@@ -3455,8 +3444,6 @@ export function SessionScreen({
     voiceMountedRef.current = true;
     return () => {
       voiceMountedRef.current = false;
-      settleVoicePress(false);
-      if (voiceModeHoldRef.current != null) clearTimeout(voiceModeHoldRef.current);
       voiceVisitRef.current++;
       if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
       voiceHandoffRef.current = null;
@@ -6768,11 +6755,7 @@ export function SessionScreen({
     syncJump,
   ]);
 
-  // How long the finger stays down before the mode flips. Long enough that a tap
-  // is never a switch, short enough that the switch is not a wait.
-  const VOICE_MODE_HOLD_MS = 450;
-
-  // A hold starts hands-free voice. A tap keeps dictation.
+  // The live voice button starts hands-free voice.
   const requestHandsFreeVoice = async () => {
     if (liveVoiceActive) return;
     if (isVoiceElsewhere) {
@@ -6836,106 +6819,66 @@ export function SessionScreen({
     void requestHandsFreeVoiceRef.current();
   }, [talk, voiceSupported]);
 
-  const beginVoiceModeHold = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    // A right-click is the pointer's own switch (below); it must not also arm
-    // the hold that a left press arms.
-    if (event.button !== 0 || voicePressRef.current) return;
-    voiceModeSwitchedRef.current = false;
-    if (voiceModeHoldRef.current != null) {
-      clearTimeout(voiceModeHoldRef.current);
-    }
-    // During a recording, a long press is a slow tap: its click finishes the words.
-    if (recordingRef.current) {
-      voiceModeHoldRef.current = null;
-      setVoiceModeHolding(false);
-      return;
-    }
-    if (!nativeAudio) {
-      const press = new Promise<boolean>((resolve) => { voicePressRef.current = resolve; });
-      void toggleVoice(press);
-    }
-    setVoiceModeHolding(true);
-    voiceModeHoldRef.current = setTimeout(() => {
-      voiceModeHoldRef.current = null;
-      setVoiceModeHolding(false);
-      voiceModeSwitchedRef.current = true;
-      settleVoicePress(false);
-      void switchVoiceMode();
-    }, VOICE_MODE_HOLD_MS);
-  };
-
-  // A scroll, a drag off the button or a cancelled pointer is not a switch.
-  const cancelVoiceModeHold = () => {
-    settleVoicePress(false);
-    if (voiceModeHoldRef.current != null) {
-      clearTimeout(voiceModeHoldRef.current);
-      voiceModeHoldRef.current = null;
-    }
-    setVoiceModeHolding(false);
-  };
-
   const recordAudio = nativeAudio && voicePhase === 'idle';
   const tapMic = () => recordAudio ? startRecording.current?.('audio') : void toggleVoice();
-  const renderVoiceControl = () =>
-    voiceSupported || recordAudio ? (
-      <Button
-        variant={voicePhase === 'recording' ? 'composer-recording' : 'composer'}
-        holding={voiceModeHolding}
-        onMouseDown={keepKeyboard}
-        onPointerDown={voiceSupported ? beginVoiceModeHold : undefined}
-        onPointerUp={() => {
-          if (voicePressRef.current) {
-            settleVoicePress(true);
-            // The following click must not stop the recording we just started.
-            voiceModeSwitchedRef.current = true;
+  const renderVoiceControl = () => (
+    <>
+      {(voiceSupported || recordAudio) && (
+        <Button
+          variant={voicePhase === 'recording' ? 'composer-recording' : 'composer'}
+          onMouseDown={keepKeyboard}
+          onPointerDown={(event) => {
+            dictationPressedRef.current = false;
+            if (event.button !== 0 || nativeAudio || recordingRef.current || dictationPressRef.current || !voiceSupported) return;
+            const press = new Promise<boolean>((resolve) => { dictationPressRef.current = resolve; });
+            void toggleVoice(press);
+          }}
+          onPointerUp={() => {
+            if (!dictationPressRef.current) return;
+            settleDictationPress(true);
+            dictationPressedRef.current = true;
+          }}
+          onPointerLeave={() => settleDictationPress(false)}
+          onPointerCancel={() => settleDictationPress(false)}
+          onClick={() => {
+            if (dictationPressedRef.current) {
+              dictationPressedRef.current = false;
+              return;
+            }
+            tapMic();
+          }}
+          disabled={
+            liveVoiceActive ||
+            voicePhase === 'transcribing' ||
+            (recordAudio ? attachmentIntake.disabled || nativeBusy || isArchived : voiceModel?.status === 'downloading')
           }
-          cancelVoiceModeHold();
-        }}
-        onPointerLeave={cancelVoiceModeHold}
-        onPointerCancel={cancelVoiceModeHold}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          if (!voiceSupported || voiceModeSwitchedRef.current) return;
-          cancelVoiceModeHold();
-          // A touch long press can end in a click. Do not start dictation after the handoff.
-          voiceModeSwitchedRef.current = true;
-          void switchVoiceMode();
-        }}
-        onKeyDown={(event) => {
-          // A key press is a new gesture: no click from an earlier long press is left.
-          voiceModeSwitchedRef.current = false;
-          if (voiceSupported && event.key === 'Enter' && event.shiftKey) {
-            event.preventDefault();
-            void switchVoiceMode();
+          aria-label={
+            recordAudio ? 'Record audio' : voiceStarting
+              ? 'Starting microphone'
+              : voicePhase === 'recording'
+                ? 'Finish dictation'
+                : 'Dictate message'
           }
-        }}
-        onClick={() => {
-          // iOS still delivers the click that ended a long press, and acting on it
-          // would start dictation the moment hands-free voice was requested.
-          if (voiceModeSwitchedRef.current) {
-            voiceModeSwitchedRef.current = false;
-            return;
-          }
-          tapMic();
-        }}
-        disabled={
-          liveVoiceActive ||
-          voicePhase === 'transcribing' ||
-          (recordAudio ? attachmentIntake.disabled || nativeBusy || isArchived : voiceModel?.status === 'downloading')
-        }
-        aria-label={
-          recordAudio ? 'Record audio' : voiceStarting
-            ? 'Starting microphone — hold for hands-free voice'
-            : voicePhase === 'recording'
-              ? 'Finish dictation'
-              : 'Dictate message — hold for hands-free voice'
-        }
-        title={recordAudio ? (voiceSupported ? 'Record audio — hold for hands-free voice' : 'Record audio')
-          : 'Dictate message — hold for hands-free voice'}
-      >
-        <MicIcon />
-      </Button>
-    ) : null;
+          title={recordAudio ? 'Record audio' : 'Dictate message'}
+        >
+          <MicIcon />
+        </Button>
+      )}
+      {/* Hands-free voice has its own button; the microphone only dictates. */}
+      {voiceSupported && (
+        <Button
+          variant="composer"
+          onMouseDown={keepKeyboard}
+          onClick={() => void switchVoiceMode()}
+          disabled={liveVoiceActive || isArchived}
+          aria-label="Start hands-free voice"
+          title="Hands-free voice"
+        >
+          <LiveVoiceIcon />
+        </Button>
+      )}
+    </>
+  );
 
   // A subagent session takes no input. Its header names its path from the leader.
   const isSubagent = session?.agent?.role === 'subagent';
@@ -7683,7 +7626,7 @@ export function SessionScreen({
                     commands={attachmentCommands}
                   />
                   </div>
-                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
+                  {/* The microphone records native audio or dictates; live voice sits beside it. */}
                   {renderVoiceControl()}
                   {isActive && (nativeAudio || videoRoute) && (
                     <NativeRecorder
@@ -7727,7 +7670,7 @@ export function SessionScreen({
                     )}
                     {/* Idle, the stop stays as a grey mark, so the row has no hole. */}
                     {!(activeWork && !runningTurn?.cancelling) && (
-                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center border border-edge bg-panel-2 text-muted">
+                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center border border-edge bg-panel-2 text-muted opacity-40">
                         <StopIcon className="size-3" />
                       </span>
                     )}

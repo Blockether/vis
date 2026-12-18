@@ -74,7 +74,7 @@ describe('the composer under an open artifacts sheet', () => {
       },
     });
 
-    fireEvent.contextMenu(screen.getByRole('button', { name: /dictate message/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start hands-free voice' }));
     const voicePanel = await screen.findByRole('region', { name: 'Hands-free voice' });
     expect(within(voicePanel).getByRole('button', { name: 'Retry voice' })).toBeVisible();
 

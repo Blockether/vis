@@ -6,6 +6,7 @@
  * shared circular family. Terminal choice marks and the text spinner remain text.
  */
 import {
+  AudioLines,
   Brain,
   Coffee,
   Unplug,
@@ -406,6 +407,11 @@ export function MicIcon({ className }: { className?: string }) {
 /** A microphone that does not listen. */
 export function MicOffIcon({ className }: { className?: string }) {
   return <Mark icon={MicOff} className={className} />;
+}
+
+/** Hands-free voice: a live, two-way conversation. */
+export function LiveVoiceIcon({ className }: { className?: string }) {
+  return <Mark icon={AudioLines} className={className} />;
 }
 
 /** Speech that plays now. */

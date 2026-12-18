@@ -341,7 +341,7 @@ describe('dictation acquisition ownership', () => {
     const mic = await screen.findByRole('button', { name: /Dictate message/ });
     fireEvent.change(editor(), { target: { value: '' } });
     fireEvent.click(mic);
-    fireEvent.contextMenu(mic);
+    fireEvent.click(screen.getByRole('button', { name: 'Start hands-free voice' }));
     await act(async () => {});
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => acquisition.resolve({ stop: voice.stop, cancel, isCapturing: () => true }));
@@ -349,8 +349,6 @@ describe('dictation acquisition ownership', () => {
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
-    fireEvent.click(mic);
-    expect(startWavRecording).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
 
@@ -376,7 +374,7 @@ describe('dictation acquisition ownership', () => {
     fireEvent.click(mic);
     await waitFor(() => expect(voiceModel).toHaveBeenCalledWith({ start: true, engine: null }));
     expect(screen.getByText('Starting microphone…')).toBeInTheDocument();
-    fireEvent.contextMenu(mic);
+    fireEvent.click(screen.getByRole('button', { name: 'Start hands-free voice' }));
     await act(async () => {});
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => lookup.resolve({ status: 'ready' }));
@@ -427,37 +425,30 @@ describe('dictation acquisition ownership', () => {
   });
 });
 
-// Regression: a hold replaces the old tap-to-talk mode without starting dictation.
-describe('hands-free microphone gesture', () => {
-  it('starts once after a hold and ignores the trailing click', async () => {
+// User report: hands-free voice hid behind a hold on the microphone. It has its own button.
+describe('hands-free voice button', () => {
+  it('starts hands-free voice without dictation', async () => {
     const liveVoiceCapabilities = vi.fn(async () => ({ enabled: false, available: false }));
     renderSessionScreen({ client: {
       cachedCapabilities: () => capabilities,
       capabilities: async () => capabilities,
       liveVoiceCapabilities,
     } });
-    const mic = await screen.findByRole('button', { name: /Dictate message/ });
-    fireEvent.change(editor(), { target: { value: '' } });
-    expect(screen.queryByRole('region', { name: 'Hands-free voice' })).not.toBeInTheDocument();
-    fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
-    fireEvent.pointerUp(mic, { button: 0 });
-    fireEvent.click(mic);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start hands-free voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
-  it('does not start voice after a cancelled hold', async () => {
+  it('leaves a held microphone to dictation', async () => {
     const liveVoiceCapabilities = vi.fn();
     renderSessionScreen({ client: {
       cachedCapabilities: () => capabilities,
       capabilities: async () => capabilities,
       liveVoiceCapabilities,
     } });
-    const mic = await screen.findByRole('button', { name: /Dictate message/ });
-    fireEvent.change(editor(), { target: { value: '' } });
+    const mic = await screen.findByRole('button', { name: 'Dictate message' });
     fireEvent(mic, new MouseEvent('pointerdown', { button: 0, bubbles: true }));
-    fireEvent.pointerCancel(mic);
     await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    fireEvent.pointerUp(mic, { button: 0 });
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
   });
 });
