@@ -1257,7 +1257,15 @@ function splitFooterSummary(meta: string): { line: string; rest: string[] } {
 /** On a phone, model, cost and time stay on the line; the icon opens only the stats it leaves out. */
 function PhoneFooterStats({ meta }: { meta: string }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const { line, rest } = splitFooterSummary(meta);
+  // The panel is as wide as its text, so it right-aligns from its measured width;
+  // the 320px menu width put it far left of the icon.
+  useLayoutEffect(() => {
+    const width = panel.current?.offsetWidth;
+    if (anchor && width) setAt(menuPosition(anchor, width));
+  }, [anchor]);
   return (
     <div className="flex min-w-0 items-center justify-end gap-1 sm:hidden">
       <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{line}</span>
@@ -1268,13 +1276,17 @@ function PhoneFooterStats({ meta }: { meta: string }) {
         aria-label="Usage details"
         aria-haspopup="dialog"
         aria-expanded={!!at}
-        onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          setAnchor(box);
+          setAt(menuPosition(box, MENU_WIDTH));
+        }}
       >
-        <MoreIcon className="size-2.5" />
+        <MoreIcon />
       </Button>}
       {at && rest.length > 0 && (
-        <Popover open onOpenChange={(open) => !open && setAt(null)}>
-          <PopoverContent size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-2 py-1.5 font-mono text-[9px] leading-4 text-footer-muted">
+        <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
+          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-2 py-1.5 font-mono text-meta leading-4 text-footer-muted">
             {rest.map((part, index) => <div key={index}>{part}</div>)}
           </PopoverContent>
         </Popover>
@@ -5368,9 +5380,10 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
-// As tall as the stats line (16px); an invisible 40px reach keeps a tap landing.
+// 24px with a hover fill. The invisible reach stays inside half the 8px gap,
+// so a tap never lands on the neighbour.
 const messageAction =
-  'relative size-4 min-h-0 min-w-0 p-0 text-dialog-hint after:absolute after:-inset-3 after:content-[""] hover:text-accent-ink mouse:size-4 [&_svg]:size-2 sm:[&_svg]:size-2.5';
+  'relative size-6 min-h-0 min-w-0 rounded-md p-0 text-dialog-hint after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[""] hover:bg-hover hover:text-accent-ink mouse:size-6 [&_svg]:size-3';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, onFork, isForking = false }: {
@@ -5380,7 +5393,7 @@ function MessageActions({ text, onFork, isForking = false }: {
 }) {
   if (!text && !onFork) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1.5" data-message-actions>
+    <div className="flex shrink-0 items-center gap-2" data-message-actions>
       {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
       {onFork && (
         <Button
@@ -5392,7 +5405,7 @@ function MessageActions({ text, onFork, isForking = false }: {
           aria-label="Fork from this turn"
           title={isForking ? 'Forking...' : 'Fork from this turn'}
         >
-          <span className="fork-mark size-2 sm:size-2.5" aria-hidden />
+          <span className="fork-mark size-3" aria-hidden />
         </Button>
       )}
     </div>
@@ -5740,7 +5753,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-4 flex min-w-0 items-center gap-3">
             {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
-              <footer className="ml-auto min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
+              <footer className="ml-auto min-w-0 text-right font-mono text-meta leading-4 text-footer-muted mouse:text-ui">
                 <div className="overflow-hidden text-ellipsis whitespace-nowrap max-sm:hidden" title={meta}>
                   {footerSummary(meta)}
                 </div>

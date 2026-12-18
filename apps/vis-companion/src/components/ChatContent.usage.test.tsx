@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TranscriptTurn } from '../lib/types';
 import { AssistantMessage } from './ChatContent';
 
@@ -42,9 +42,22 @@ describe('goal usage footer', () => {
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
     // User request 2026-12-18: the details read at footer size, no wider than their text.
-    expect(dialog).toHaveClass('w-max', 'text-[9px]', 'leading-4', 'px-2', 'py-1.5');
+    expect(dialog).toHaveClass('w-max', 'text-meta', 'leading-4', 'px-2', 'py-1.5');
     // User request 2026-12-18: the details add only what the line leaves out.
     expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  // Regression: the panel was placed for the 320px menu width, so it opened far left of the icon.
+  it('right-aligns the usage details to their icon', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      { top: 400, bottom: 416, left: 284, right: 300, width: 16, height: 16, x: 284, y: 400, toJSON: () => ({}) } as DOMRect,
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    const view = render(<AssistantMessage turn={goalTurn} />);
+    fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
+    expect(view.getByRole('dialog').style.getPropertyValue('--menu-left')).toBe('180px');
   });
 
   it('lists only the stats the phone line leaves out', () => {
@@ -88,7 +101,11 @@ describe('goal usage footer', () => {
     expect(footer).toHaveClass('leading-4', 'min-w-0', 'ml-auto');
     expect(groups[0].parentElement).toHaveClass('flex', 'items-center');
     expect(groups[0].parentElement).not.toHaveClass('flex-col');
-    for (const button of groups[0].querySelectorAll('button')) expect(button).toHaveClass('size-4', 'mouse:size-4');
+    // User request 2026-12-18: bigger icons, a gap a tap cannot miss, and a hover fill.
+    expect(groups[0]).toHaveClass('gap-2');
+    for (const button of groups[0].querySelectorAll('button')) {
+      expect(button).toHaveClass('size-6', 'mouse:size-6', 'hover:bg-hover', 'after:-inset-x-1');
+    }
   });
 
   it('shows the measured generation rate before cost on a completed reply', () => {
@@ -127,7 +144,7 @@ describe('goal usage footer', () => {
         turn={{ ...goalTurn, meta_summary: meta, llm_actual: { provider: 'openai', model: 'gpt-actual' } }}
       />,
     );
-    expect(view.container.querySelector('footer')).toHaveClass('text-[9px]', 'mouse:text-meta');
+    expect(view.container.querySelector('footer')).toHaveClass('text-meta', 'mouse:text-ui');
     expect(view.container.querySelector('footer')).toHaveTextContent(
       'openai/gpt-actual · 100→20 ↺ 70 · 42.6 tok/s · ~$0.0123 · 1.2s',
     );
