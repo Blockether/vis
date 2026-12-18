@@ -375,6 +375,20 @@ describe('ProviderRows', () => {
     ...fields,
   });
 
+  it('uses the brand mark for configured providers and available presets', () => {
+    const rows = ['zai-coding-plan', 'openrouter'].map((id) => signedIn({ id, label: id }));
+    const { container } = render(
+      <>
+        <ProviderRows auth={state({ providers: rows })} />
+        <AddProviderPicker auth={auth([preset('zai'), preset('ollama')])} onClose={() => {}} />
+      </>,
+    );
+    const masks = Array.from(container.querySelectorAll<HTMLElement>('[style*="mask"]'), (mark) => mark.style.mask);
+    expect(masks).toHaveLength(4);
+    expect(masks[0]).toBe(masks[2]);
+    expect(new Set(masks).size).toBe(3);
+  });
+
   it.each([null, 'auth:complete'])(
     'can reconnect an OAuth account unless busy (%s)',
     (pending) => {

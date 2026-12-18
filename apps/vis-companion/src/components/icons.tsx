@@ -52,7 +52,6 @@ import {
   Rocket,
   Bot,
   Network,
-  Plug,
   LogIn,
   FlaskConical,
   Music,
@@ -462,10 +461,6 @@ export function AgentIcon({ className }: { className?: string }) {
 
 export function SubagentsIcon({ className }: { className?: string }) {
   return <Mark icon={Network} className={className} />;
-}
-
-export function ProviderIcon({ className }: { className?: string }) {
-  return <Mark icon={Plug} className={className} />;
 }
 
 export function SignInIcon({ className }: { className?: string }) {

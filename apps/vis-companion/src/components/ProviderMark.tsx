@@ -2,6 +2,9 @@ import alibaba from '@lobehub/icons-static-svg/icons/alibabacloud-color.svg';
 import antigravity from '@lobehub/icons-static-svg/icons/antigravity-color.svg';
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg';
 import copilot from '@lobehub/icons-static-svg/icons/githubcopilot.svg';
+import lmstudio from '@lobehub/icons-static-svg/icons/lmstudio.svg';
+import mistral from '@lobehub/icons-static-svg/icons/mistral.svg';
+import ollama from '@lobehub/icons-static-svg/icons/ollama.svg';
 import openai from '@lobehub/icons-static-svg/icons/openai.svg';
 import opencode from '@lobehub/icons-static-svg/icons/opencode.svg';
 import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg';
@@ -12,15 +15,16 @@ const logos = new Map([
   ['openai-codex', openai], ['openai', openai], ['codex', openai],
   ['github-copilot', copilot], ['copilot', copilot],
   ['anthropic-coding-plan', claude], ['anthropic', claude], ['claude', claude],
-  ['zai-coding-plan', zai], ['openrouter', openrouter], ['opencode-go', opencode],
-  ['alibaba-token-plan', alibaba], ['antigravity', antigravity],
+  ['zai', zai], ['zai-coding-plan', zai], ['openrouter', openrouter], ['opencode-go', opencode],
+  ['ollama', ollama], ['lmstudio', lmstudio], ['mistral', mistral],
+  ['alibaba-coding-plan', alibaba], ['alibaba-token-plan', alibaba], ['antigravity', antigravity],
 ]);
 
 /** The provider's logo, or its first letter. */
-export function ProviderMark({ provider, className = 'size-4' }: { provider: RouterProvider; className?: string }) {
+export function ProviderMark({ provider, className = 'size-4' }: { provider: Pick<RouterProvider, 'id' | 'label'>; className?: string }) {
   const logo = logos.get(provider.id);
-  if (!logo) return <span aria-hidden="true">{provider.label.slice(0, 1)}</span>;
   const size = `${className} shrink-0`;
+  if (!logo) return <span aria-hidden="true" className={`${size} grid place-items-center`}>{provider.label.slice(0, 1)}</span>;
   if (logo === claude || logo === alibaba || logo === antigravity) {
     return <img alt="" src={logo} className={size} />;
   }

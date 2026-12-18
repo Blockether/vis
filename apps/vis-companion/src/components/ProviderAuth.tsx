@@ -12,6 +12,7 @@ import type {
   RouterProvider,
 } from '../lib/types';
 import { ProviderLimitReset } from './ProviderLimitReset';
+import { ProviderMark } from './ProviderMark';
 import { ProviderAccounts } from './ProviderAccounts';
 import { accountErrorText } from '../lib/provider-accounts';
 import { humanMs, legacyQuotaValue, providerQuotaMark } from './provider-limits';
@@ -31,7 +32,6 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleXIcon,
-  ProviderIcon,
   SignInIcon,
   PlusIcon,
   RefreshIcon,
@@ -1427,7 +1427,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
           return (
             <Item
               key={preset.id}
-              className="min-h-9 py-0"
+              className="min-h-9 gap-2.5 py-0"
               disabled={adding}
               onClick={() => {
                 if (preset.is_local) {
@@ -1441,6 +1441,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
                 })();
               }}
             >
+              <ProviderMark provider={preset} />
               {/* The whole row is the press; a long provider name can wrap beside its hint. */}
               <span className="flex min-w-0 flex-1 items-baseline gap-3">
                 <Text variant="label" className="min-w-0 flex-1 [overflow-wrap:anywhere]" title={preset.label}>
@@ -1730,7 +1731,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     if (!isOpen) void auth.recheck(provider.id);
                   }}
                 >
-                  <ProviderIcon className="size-4 text-dialog-hint" />
+                  <ProviderMark provider={provider} />
                   <ProviderSummary
                     provider={plan && authed ? { ...provider, label: plan[1] } : provider}
                     detail={rejected ? providerStatusLine(provider) : undefined}
