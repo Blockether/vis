@@ -7,13 +7,18 @@ fn next_prompt_is_short_optional_and_not_a_command() {
     }
     assert!(!small_model("claude-opus-5-5"));
     assert_eq!(
-        suggestion(r#"{"text":" Dodaj testy "}"#).as_deref(),
+        suggestion(r#"{"suggestion":" Dodaj testy "}"#).as_deref(),
         Some("Dodaj testy")
     );
-    for text in ["", " /quit", "!echo", "a\nb", &"a".repeat(161)] {
-        assert_eq!(suggestion(&json!({"text":text}).to_string()), None);
+    let limit = "ę".repeat(240);
+    assert_eq!(
+        suggestion(&json!({"suggestion":limit}).to_string()),
+        Some(limit)
+    );
+    for text in ["", " /quit", "!echo", "a\nb", &"a".repeat(241)] {
+        assert_eq!(suggestion(&json!({"suggestion":text}).to_string()), None);
     }
-    assert_eq!(suggestion(r#"{"text":null}"#), None);
+    assert_eq!(suggestion(r#"{"suggestion":null}"#), None);
 }
 
 #[test]

@@ -187,6 +187,7 @@ struct Session {
     loaded: bool,
     queue: SessionQueue,
     live: Option<(String, Rc<Cancel>)>,
+    prediction: Option<tokio::task::AbortHandle>,
     goal: Option<Rc<RefCell<goals::Active>>>,
     settling: Option<Rc<Notify>>,
     changed: Rc<Notify>,
@@ -251,6 +252,7 @@ impl Session {
             loaded: false,
             queue: SessionQueue::new(sid.into()),
             live: None,
+            prediction: None,
             goal: None,
             settling: None,
             changed: Rc::new(Notify::new()),
@@ -617,6 +619,9 @@ impl NativeTurns {
                 {
                     cancel.stop();
                 }
+                if let Some(task) = slot.prediction.take() {
+                    task.abort();
+                }
                 slot.live = Some((id.clone(), cancel.clone()));
                 slot.goal = Some(goal.clone());
                 slot.observations.entry(id.clone()).or_default().selected = execution.route.clone();
@@ -761,6 +766,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             };
             audit.start(measured.as_ref());
             let policy = TurnPolicy {
+                sample: Cell::default(),
                 accepts_audio: execution.accepts_audio,
                 turn_position: turn.position.unwrap_or(1),
                 measured: Cell::new(pressure::Measurement::load(measured, folds.as_ref().map(|f| f.revision()))),
@@ -820,11 +826,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             let model_turn = turn.council_entry_id.is_none()
                 && execution.route.is_some()
                 && !queue::command_request(&turn.input.request);
-            let prediction_provider = execution
-                .route
-                .as_ref()
-                .filter(|_| model_turn && child.is_none() && replay.is_none())
-                .map(|route| route.provider.clone());
+            let predict = model_turn && child.is_none() && replay.is_none();
             let request = turn.input.request.clone();
             this.title_at_start(
                 &sid,
@@ -961,8 +963,10 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
                 if let Some(observation) = slot.observations.get_mut(&id) {
                     observation.terminal_content = None;
                 }
-                if slot.queue.running().is_none() && let (Some(provider), Some(answer)) = (prediction_provider, answer.as_ref()) {
-                    this.predict(&sid, &id, provider, request.clone(), answer.clone());
+                if predict && landing == Landing::Completed && slot.queue.running().is_none()
+                    && answer.is_some() && let Some(sample) = policy.sample.take()
+                {
+                    slot.prediction = this.predict(&sid, &id, sample);
                 }
             }
             slot.finish_settlement();
@@ -2397,6 +2401,7 @@ impl RuntimePrompt {
 }
 
 struct TurnPolicy {
+    sample: Cell<Option<vis_engine::title::ThreadSample>>,
     accepts_audio: Box<dyn Fn(&str) -> bool>,
     turn_position: u64,
     /// Token count and the fold revision the provider actually saw.
@@ -2818,6 +2823,8 @@ impl driver::Policy for TurnPolicy {
         request: &driver::CallRequest,
         reply: &canonical::FinalResponse,
     ) {
+        self.sample
+            .set(vis_engine::title::ThreadSample::from_reply(request, reply));
         self.record_measurement(request, reply).await;
         if let Err(error) = goals::account(self, |current, owner, now| {
             current.account_reply(owner, reply.usage.as_ref(), now)

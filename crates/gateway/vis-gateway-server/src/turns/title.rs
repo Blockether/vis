@@ -17,23 +17,16 @@ impl NativeTurns {
         &self,
         sid: &str,
         tid: &str,
-        provider: String,
-        request: String,
-        answer: String,
-    ) {
-        let (Some(gw), Some(mut titler)) = (self.gateway(), self.0.factories.titler()) else {
-            return;
-        };
+        sample: vis_engine::title::ThreadSample,
+    ) -> Option<tokio::task::AbortHandle> {
+        let gw = self.gateway()?;
+        let mut titler = self.0.factories.titler()?;
         titler.provider = super::guard::guarded(titler.provider, Rc::downgrade(&gw), sid);
         let events = self.0.events.clone();
         let sid = sid.to_owned();
         let tid = tid.to_owned();
-        self.0.tasks.borrow_mut().spawn_local(async move {
-            let work =
-                vis_engine::title::next_prompt(&gw, &titler, &provider, &tid, &request, &answer);
-            if let Ok(Some(text)) =
-                tokio::time::timeout(std::time::Duration::from_secs(8), work).await
-            {
+        Some(self.0.tasks.borrow_mut().spawn_local(async move {
+            if let Some(text) = sample.next_prompt(&titler, &tid).await {
                 let fields = vis_events::Fields::from_iter([
                     ("turn_id".into(), tid.into()),
                     ("text".into(), text.into()),
@@ -48,7 +41,7 @@ impl NativeTurns {
                     )
                     .await;
             }
-        });
+        }))
     }
 
     /// After a successful turn, ask a model for a better title. The turn does

@@ -53,6 +53,7 @@ pub(super) struct Script {
     pub(super) accepts_mp3: bool,
     pub(super) overflow_first: bool,
     pub(super) compact: Option<&'static str>,
+    pub(super) predictions: RefCell<Vec<CallRequest>>,
     pub(super) summaries: RefCell<Vec<CallRequest>>,
     /// What the provider says the summary call used, when a test charges one.
     pub(super) summary_usage: RefCell<Option<canonical::Usage>>,
@@ -119,6 +120,24 @@ impl Provider for Model {
         &self,
         call: CallRequest,
     ) -> LocalFuture<'_, Result<Pin<Box<dyn ProviderStream>>, StreamFailure>> {
+        if call.run.turn_id.starts_with("next-prompt-") {
+            self.0.predictions.borrow_mut().push(call);
+            return Box::pin(async {
+                let reply = FinalResponse {
+                    parts: vec![
+                        Content::Text {
+                            text: r#"{"suggestion":"Run the tests"}"#.into(),
+                        }
+                        .into(),
+                    ],
+                    ..Default::default()
+                };
+                Ok(
+                    Box::pin(Once(Some(ProviderFrame::Reply(Box::new(reply))), None))
+                        as Pin<Box<dyn ProviderStream>>,
+                )
+            });
+        }
         if self.0.overflow_first && call.request.background {
             self.0.summaries.borrow_mut().push(call);
             let summary = self.0.compact;
@@ -1318,6 +1337,66 @@ fn first_request_titles_the_session_locally() {
             .find(|row| row["id"] == sid.as_str())
             .unwrap();
         assert_eq!(row["title"], "hello");
+        h.stop().await;
+    });
+}
+
+#[test]
+fn prediction_samples_the_last_send_and_reply_without_changing_the_thread() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("Initial answer");
+        let answer = format!("{} final detail", "a".repeat(3100));
+        script.reply(&answer);
+        script.reply("Done");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: true,
+            },
+            "titling:\n  mode: first_words",
+        )
+        .await;
+        let sid = h.session(None).await;
+        for (index, request) in ["First request", "Continue", "Finish"]
+            .into_iter()
+            .enumerate()
+        {
+            h.submit(&sid, json!({"request":request})).await;
+            h.until(async || script.predictions.borrow().len() > index)
+                .await;
+        }
+        {
+            let calls = script.calls.borrow();
+            let predictions = script.predictions.borrow();
+            let sample = &predictions[1];
+            assert_eq!(sample.route, calls[1].route);
+            assert_eq!(sample.reasoning_default, "auto");
+            assert_eq!(sample.request.reasoning_effort.as_deref(), Some("auto"));
+            assert!(sample.request.background && sample.request.tools.is_empty());
+            let messages = &sample.request.messages;
+            let n = messages.len();
+            assert_eq!(messages[..n - 2], calls[1].request.messages);
+            assert!(
+                serde_json::to_string(messages)
+                    .unwrap()
+                    .contains("First request")
+            );
+            assert_eq!(
+                messages[n - 2].parts[0].content,
+                Content::Text { text: answer }
+            );
+            assert!(
+                matches!(&messages[n-1].parts[0].content, Content::Text { text } if text.contains("Predict the single message"))
+            );
+            let next = serde_json::to_string(&calls[2].request.messages).unwrap();
+            assert!(
+                !next.contains("Predict the single message") && !next.contains("Run the tests")
+            );
+        }
         h.stop().await;
     });
 }
