@@ -49,7 +49,12 @@ describe('execution grouping', () => {
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
     expect(view.getAllByRole('tab')).toHaveLength(5);
     const code = view.getByRole('tab', { name: 'Code' });
-    expect(code).toHaveTextContent('Code 2');
+    expect(code).toHaveTextContent(/^Code$/);
+    expect(code).not.toHaveAttribute('title');
+    const results = view.getByRole('tab', { name: 'Raw results' });
+    expect(results).not.toHaveTextContent(/\d/);
+    expect(results).not.toHaveAttribute('title');
+    expect(view.getByRole('tab', { name: 'Failures' })).toHaveTextContent('1');
     fireEvent.click(code);
     expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('fail()');
     expect(view.getByRole('tabpanel')).not.toHaveTextContent(/python|2 lines|File unavailable/i);
@@ -229,7 +234,7 @@ describe('execution grouping', () => {
           }
         />,
       );
-      expect(view.getByRole('tab', { name: 'Raw results', selected: true })).toHaveTextContent('3');
+      expect(view.getByRole('tab', { name: 'Raw results', selected: true })).not.toHaveTextContent(/\d/);
       const body = view.container.querySelector('[data-code-result]')!;
       expect(body.textContent).toContain('first output');
       expect(body.textContent).toContain('last output');
@@ -254,7 +259,7 @@ describe('execution grouping', () => {
         iterations={iterations([first, { ...second, stdout: 'last output\n', duration_ms: 20 }])}
       />,
     );
-    expect(view.getByRole('tab', { name: 'Raw results', selected: true })).toHaveTextContent('2');
+    expect(view.getByRole('tab', { name: 'Raw results', selected: true })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
     fireEvent.click(view.getByRole('tab', { name: 'Code' }));
@@ -278,7 +283,7 @@ describe('execution grouping', () => {
     expect(toggle).toHaveTextContent('1');
     expect(view.queryByText('Operation failed')).toBeNull();
     expect(view.container.textContent).not.toContain('fail()');
-    expect(view.getByRole('tab', { name: 'Raw results' })).toHaveTextContent('2');
+    expect(view.getByRole('tab', { name: 'Raw results' })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
     fireEvent.click(view.getByRole('tab', { name: 'Code' }));

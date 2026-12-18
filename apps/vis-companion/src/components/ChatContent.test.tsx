@@ -810,7 +810,7 @@ describe('command turns expose one canonical result', () => {
     expect(painted.container.textContent).not.toContain('PYTHON');
     fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
     expect(painted.container.textContent).toContain('!ls');
-    expect(painted.getByRole('tab', { name: 'Raw results' })).toHaveTextContent('2');
+    expect(painted.getByRole('tab', { name: 'Raw results' })).not.toHaveTextContent(/\d/);
     expect(painted.container.textContent).not.toContain('exit 0');
     fireEvent.click(painted.getByRole('tab', { name: 'Raw results' }));
     expect(painted.container.textContent).toContain('exit 0');

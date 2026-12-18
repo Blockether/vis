@@ -3116,22 +3116,16 @@ type DigestPanel = 'activity' | 'thinking' | 'code' | 'results' | 'failures' | '
 
 function digestContent(chunks: Chunk[], hasRun: boolean) {
   let activity = hasRun;
-  let code = 0;
-  let results = 0;
+  let code = false;
+  let results = false;
   const failures: TranscriptForm[] = [];
   for (const chunk of chunks) {
     if (chunk.kind === 'cards') continue;
-    let separator = 0;
     for (const form of chunk.forms) {
       if (isFailure(form)) failures.push(form);
       activity ||= hasOperations(form.activity);
-      const source = formCode(form);
-      if (source) {
-        code += separator + source.split('\n').length;
-        separator = 1;
-      }
-      const output = form.stdout?.trimEnd();
-      if (output && !hiddenForm(form)) results += output.split('\n').length;
+      code ||= Boolean(formCode(form));
+      results ||= Boolean(form.stdout?.trimEnd()) && !hiddenForm(form);
     }
   }
   return { activity, code, results, failures };
@@ -3148,8 +3142,8 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
   const choices = [
     { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
-    { id: 'code', label: 'Code', available: code, count: code, hint: code === 1 ? '1 line' : `${code} lines`, icon: <AppIcon name="code" className="size-3.5" /> },
-    { id: 'results', label: 'Raw results', shortLabel: 'Results', available: results, count: results, hint: results === 1 ? '1 line' : `${results} lines`, icon: <AppIcon name="terminal" className="size-3.5" /> },
+    { id: 'code', label: 'Code', available: code, icon: <AppIcon name="code" className="size-3.5" /> },
+    { id: 'results', label: 'Raw results', shortLabel: 'Results', available: results, icon: <AppIcon name="terminal" className="size-3.5" /> },
     { id: 'failures', label: 'Failures', shortLabel: 'Errors', available: failures.length, count: failures.length, icon: <AlertIcon className="size-3.5" /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
