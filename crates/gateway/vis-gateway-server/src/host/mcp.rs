@@ -103,14 +103,16 @@ pub(super) fn registry(
 pub(super) fn supervise(registry: &Rc<Registry>) {
     let registry = Rc::downgrade(registry);
     crate::server::spawn_local(Box::pin(async move {
+        // Connect at start, then check the pool every 30 seconds.
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            let Some(registry) = registry.upgrade() else {
+            let Some(live) = registry.upgrade() else {
                 break;
             };
-            if let Err(error) = registry.reconcile_global().await {
+            if let Err(error) = live.reconcile_global().await {
                 glog!("Cannot reconcile MCP servers (status {}).", error.status);
             }
+            drop(live);
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         }
     }));
 }

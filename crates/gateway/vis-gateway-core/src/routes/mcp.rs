@@ -245,6 +245,16 @@ fn manage<'a>(g: &'a Gateway, r: &'a Request, p: Params<'a>) -> ApiFuture<'a, Re
         registry
             .write(current.clone(), name, Some(def.spec.clone()))
             .await?;
+        if *current == SettingOwner::Global {
+            // Connect now; the supervisor would wait up to its next tick.
+            let registry = registry.clone();
+            let start = def.clone();
+            g.ports().spawner.spawn(Box::pin(async move {
+                if registry.enabled(&[SettingOwner::Global], &start) {
+                    registry.start(SettingOwner::Global, start).await;
+                }
+            }));
+        }
         if scope.kind == "session" {
             // Load ancestor toggles before opening this session's own transport.
             registry.effective(&scope.owners).await?;

@@ -315,7 +315,8 @@ fn inventory_save_preserves_credentials_and_lifecycle_holds_down_server() {
     };
     let first = write("POST", SERVERS, "Fígma DEV", true);
     assert_eq!(first["name"], "figma-dev");
-    assert_eq!(first["status"], "connecting");
+    // A save connects at once, not at the next supervisor tick.
+    assert_eq!(first["status"], "connected");
     let edited = write("POST", SERVERS, "figma-dev", false);
     assert_eq!(edited["env_names"], json!(["PRIVATE_KEY"]));
     assert!(!edited.to_string().contains("marker-value"));
