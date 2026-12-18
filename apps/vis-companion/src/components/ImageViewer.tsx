@@ -14,13 +14,14 @@ import { PEN_COLORS, flattenAnnotations, type Tool } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
 import { isAppForeground, isKeyboardInputElement } from '../lib/viewport';
-import { partPixels, visiblePart } from '../lib/zoom-pan';
+import { MAX_SCALE, MIN_SCALE, partPixels, visiblePart } from '../lib/zoom-pan';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface';
 import {
   AnnotationLayer,
   ColorPicker,
   HistoryButtons,
   ToolPicker,
+  VerticalSlider,
   WidthSlider,
   type AnnotationSurface,
 } from './AnnotationLayer';
@@ -250,8 +251,10 @@ export function ImageViewer({
 
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
-  const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy } = useZoomPan({
+  const [scale, setScale] = useState(1);
+  const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy, transformRef } = useZoomPan({
     resetKey: shown.src,
+    onChange: (transform) => setScale(transform.scale),
     pen: drawing ? annotationRef : null,
     swipe: gallery
       ? {
@@ -404,8 +407,12 @@ export function ImageViewer({
   const applyName =
     applyLabel === 'Save' ? (busy === 'apply' ? 'Saving changes' : 'Save changes') : applyLabel;
 
-  /** One quiet square control of the viewer's chrome. */
-  const chrome = 'grid size-8 shrink-0 place-items-center text-white/70 transition-colors duration-150 enabled:hover:bg-white/10 enabled:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-35 motion-reduce:transition-none';
+  /** The zoom slider is logarithmic: each step reads as the same change. */
+  const zoomShare = Math.log(scale / MIN_SCALE) / Math.log(MAX_SCALE / MIN_SCALE);
+  const zoomTo = (share: number) => {
+    const next = MIN_SCALE * (MAX_SCALE / MIN_SCALE) ** share;
+    zoomBy(next / transformRef.current.scale);
+  };
 
   const viewer = (
     <div
@@ -454,8 +461,8 @@ export function ImageViewer({
           className={cn(
             'absolute inset-0 grid cursor-grab place-items-center pt-[calc(3.5rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pb-16 sm:pt-16',
             editable
-              ? 'px-12 pb-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:10rem] [--side:6rem] sm:px-14 sm:[--chrome:9.5rem] sm:[--side:8.5rem]'
-              : 'px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:7.5rem] [--side:2rem] sm:[--chrome:9.5rem] sm:[--side:3.5rem]',
+              ? 'px-14 pb-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:10rem] [--side:7rem] sm:px-20 sm:[--chrome:9.5rem] sm:[--side:11rem]'
+              : 'px-14 pb-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:7.5rem] [--side:7rem] sm:px-20 sm:[--chrome:9.5rem] sm:[--side:11rem]',
             ZOOM_FRAME_CLASS,
           )}
           {...handlers}
@@ -493,9 +500,8 @@ export function ImageViewer({
         >
           <Button
             type="button"
-            variant="plain"
-            nativeClick
-            className={chrome}
+            size="icon"
+            variant="ghost"
             aria-label={`Close ${shown.name}`}
             title="Close"
             onClick={onClose}
@@ -534,6 +540,41 @@ export function ImageViewer({
           </div>
         ) : null}
 
+        {/* The two sliders frame the picture: what the pen leaves on the left,
+            how near the picture is on the right. Each is named above its track
+            and says its value below it. */}
+        <div className="absolute right-2 top-1/2 z-20 -translate-y-1/2 sm:right-4" role="group" aria-label="Zoom controls">
+          <VerticalSlider
+            label="Zoom"
+            share={zoomShare}
+            onShare={zoomTo}
+            valueText={`${Math.round(scale * 100)}%`}
+            top={
+              <Button type="button" size="icon" variant="ghost" onClick={() => zoomBy(1.35)} aria-label="Zoom in" title="Zoom in">
+                <PlusIcon className="size-3" />
+              </Button>
+            }
+            bottom={
+              <Button type="button" size="icon" variant="ghost" onClick={() => zoomBy(1 / 1.35)} aria-label="Zoom out" title="Zoom out">
+                <MinusIcon className="size-3" />
+              </Button>
+            }
+            value={
+              <Button
+                type="button"
+                variant="plain"
+                nativeClick
+                className="font-mono text-meta tabular-nums text-dialog-hint hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                onClick={reset}
+                aria-label="Reset zoom"
+                title="Fit"
+              >
+                <span ref={labelRef}>100%</span>
+              </Button>
+            }
+          />
+        </div>
+
         <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 sm:flex-row sm:items-center sm:gap-3 sm:px-4 sm:pb-3">
           {editable ? (
             <div className="flex min-w-0 justify-center sm:order-2 sm:flex-1">
@@ -541,37 +582,18 @@ export function ImageViewer({
             </div>
           ) : null}
           <div className="flex items-center gap-1 sm:order-1 sm:flex-1">
-            {/* One segmented control: the readout is the middle cell, not a field. */}
-            <div className="flex shrink-0 items-stretch" role="group" aria-label="Zoom controls">
-              <Button type="button" variant="plain" nativeClick className={chrome} onClick={() => zoomBy(1 / 1.35)} aria-label="Zoom out" title="Zoom out">
-                <MinusIcon className="size-3" />
-              </Button>
-              <Button
-                type="button"
-                variant="plain"
-                nativeClick
-                className="min-w-12 px-1 font-mono text-meta tabular-nums text-dialog-hint hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-                onClick={reset}
-                aria-label="Reset zoom"
-              >
-                <span ref={labelRef}>100%</span>
-              </Button>
-              <Button type="button" variant="plain" nativeClick className={chrome} onClick={() => zoomBy(1.35)} aria-label="Zoom in" title="Zoom in">
-                <PlusIcon className="size-3" />
-              </Button>
-            </div>
             {gallery ? (
               <div className="flex" role="group" aria-label="Pictures">
-                <Button type="button" variant="plain" nativeClick className={chrome} aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+                <Button type="button" size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
                   <ChevronIcon back />
                 </Button>
-                <Button type="button" variant="plain" nativeClick className={chrome} aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+                <Button type="button" size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
                   <ChevronIcon />
                 </Button>
               </div>
             ) : null}
             {editable ? (
-              <Button type="button" variant="plain" nativeClick className={chrome} aria-label="Trim to view" title="Trim to view" onClick={trimToView} disabled={busy !== null}>
+              <Button type="button" size="icon" variant="ghost" aria-label="Trim to view" title="Trim to view" onClick={trimToView} disabled={busy !== null}>
                 <TrimIcon />
               </Button>
             ) : null}
@@ -594,9 +616,8 @@ export function ImageViewer({
             <div className="ml-auto flex shrink-0 items-center gap-1 sm:order-3">
               <Button
                 type="button"
-                variant="plain"
-                nativeClick
-                className={chrome}
+                size="icon"
+                variant="ghost"
                 aria-label="Copy image"
                 title="Copy image"
                 onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
@@ -611,15 +632,15 @@ export function ImageViewer({
           {editable ? (
             <Button
               type="button"
-              variant="plain"
-              nativeClick
-              className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-3 grid size-9 place-items-center bg-white text-ink shadow-float hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-60 sm:static sm:order-4"
+              size="icon"
+              variant="default"
+              className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-3 sm:static sm:order-4"
               aria-label={applyName}
               title={applyName}
               onClick={() => void applyEdit()}
               disabled={busy !== null}
             >
-              {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-4" />}
+              {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
             </Button>
           ) : null}
         </div>

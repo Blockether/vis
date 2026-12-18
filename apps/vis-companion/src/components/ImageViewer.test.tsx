@@ -134,8 +134,17 @@ describe('ImageViewer', () => {
     expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
     expect(control('Trim to view')).toBeVisible();
     expect(control('Save changes')).toBeVisible();
-    expect(document.querySelector('[role="slider"][aria-label="Stroke width"]')).not.toBeNull();
-    expect(document.querySelector('[role="dialog"] [class*="rounded"]')).toBeNull();
+    // Both sliders say what they set.
+    expect(document.querySelector('[role="slider"][aria-label="Width"]')).not.toBeNull();
+    expect(document.querySelector('[role="slider"][aria-label="Zoom"]')).not.toBeNull();
+    // Icon controls are ink, not boxes: no border, no fill.
+    for (const tool of ['Move', 'Pen', 'Close chart.png', 'Undo']) {
+      expect(control(tool).className).not.toMatch(/\bborder\b(?!-0)|\bbg-white\/15\b/);
+    }
+    const rounded = [...document.querySelectorAll('[role="dialog"] [class*="rounded"]')].filter((node) =>
+      /\brounded(?!-none)/.test(node.getAttribute('class') ?? ''),
+    );
+    expect(rounded).toEqual([]);
   });
 
   // The footer has no text line: entering drawing mode leaves its hidden

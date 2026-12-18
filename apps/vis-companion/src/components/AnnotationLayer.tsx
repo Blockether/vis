@@ -470,24 +470,20 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
 ];
 
-const SQUARE =
-  'grid size-8 shrink-0 place-items-center text-white/70 transition-colors duration-150 enabled:hover:bg-white/10 enabled:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-35 motion-reduce:transition-none';
+/** The chosen tool, like the chosen colour, is shown by ink, not by a box. */
+const CHOSEN = 'aria-pressed:text-accent-ink';
 
-/** The hand: one strip of tools, the chosen one lit. */
+/** The hand: one row of tools, the chosen one in the accent ink. */
 export function ToolPicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
   return (
-    <div
-      role="group"
-      aria-label="Drawing tools"
-      className="flex items-center gap-0.5 border border-edge-strong bg-panel-2 p-0.5"
-    >
+    <div role="group" aria-label="Drawing tools" className="flex items-center gap-5 mouse:gap-4">
       {TOOLS.map((item) => (
         <Button
           key={item.tool}
           type="button"
-          variant="plain"
-          nativeClick
-          className={cn(SQUARE, tool === item.tool && 'bg-white/15 text-white')}
+          size="icon"
+          variant="ghost"
+          className={CHOSEN}
           aria-label={item.label}
           title={item.label}
           aria-pressed={tool === item.tool}
@@ -513,12 +509,11 @@ export function HistoryButtons({
   onRedo: () => void;
 }) {
   return (
-    <div className="flex items-center gap-1" role="group" aria-label="History">
+    <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="History">
       <Button
         type="button"
-        variant="plain"
-        nativeClick
-        className={SQUARE}
+        size="icon"
+        variant="ghost"
         aria-label="Undo"
         title="Undo (⌘Z / Ctrl+Z)"
         aria-keyshortcuts="Meta+Z Control+Z"
@@ -529,9 +524,8 @@ export function HistoryButtons({
       </Button>
       <Button
         type="button"
-        variant="plain"
-        nativeClick
-        className={SQUARE}
+        size="icon"
+        variant="ghost"
         aria-label="Redo"
         title="Redo (⇧⌘Z / Ctrl+Shift+Z / Ctrl+Y)"
         aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
@@ -547,7 +541,7 @@ export function HistoryButtons({
 /** The ink row: a free colour first, then the palette. Square swatches. */
 export function ColorPicker({ color, onColor }: { color: string; onColor: (color: string) => void }) {
   const custom = !PEN_COLORS.some((pen) => pen.value === color);
-  const ring = 'outline outline-2 outline-offset-2 outline-white';
+  const ring = 'outline outline-2 outline-offset-2 outline-accent';
   return (
     <div
       role="group"
@@ -590,69 +584,108 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
   );
 }
 
+/**
+ * A labelled vertical slider, drawn by hand: the native range drew as a lone
+ * pale pill with no track on the light theme. `share` is where the thumb sits,
+ * 0 at the bottom and 1 at the top; the owner maps it to its own value, so one
+ * slider serves a linear nib and a logarithmic zoom. The name sits above the
+ * track and the value below it; `top` and `bottom` take the end controls.
+ */
+export function VerticalSlider({
+  label,
+  share,
+  onShare,
+  valueText,
+  value,
+  top,
+  bottom,
+}: {
+  label: string;
+  share: number;
+  onShare: (share: number) => void;
+  /** What a screen reader hears, e.g. "135%". */
+  valueText: string;
+  /** What is shown under the track; the value text when not given. */
+  value?: ReactNode;
+  top?: ReactNode;
+  bottom?: ReactNode;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const at = Math.min(1, Math.max(0, share));
+  const set = (next: number) => onShare(Math.min(1, Math.max(0, next)));
+  const fromPointer = (clientY: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (rect?.height) set(1 - (clientY - rect.top) / rect.height);
+  };
+  return (
+    <div className="flex w-12 flex-col items-center gap-2 font-mono text-meta text-dialog-hint">
+      <span aria-hidden="true" className="uppercase tracking-[0.06em]">
+        {label}
+      </span>
+      {top}
+      <div
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        title={label}
+        aria-orientation="vertical"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(at * 100)}
+        aria-valuetext={valueText}
+        className="group grid w-8 cursor-ns-resize touch-none justify-items-center py-1.5 focus-visible:outline-none"
+        onKeyDown={(event) => {
+          const step = event.shiftKey ? 0.1 : 0.02;
+          const moves: Record<string, number> = {
+            ArrowUp: step,
+            ArrowRight: step,
+            ArrowDown: -step,
+            ArrowLeft: -step,
+          };
+          if (event.key in moves) {
+            event.preventDefault();
+            event.stopPropagation();
+            set(at + moves[event.key]);
+          } else if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            set(event.key === 'Home' ? 0 : 1);
+          }
+        }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          fromPointer(event.clientY);
+        }}
+        onPointerMove={(event) => {
+          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) fromPointer(event.clientY);
+        }}
+      >
+        <div ref={trackRef} className="relative h-36 w-px bg-edge-strong">
+          <div className="absolute inset-x-0 bottom-0 bg-white" style={{ height: `${at * 100}%` }} />
+          <div
+            className="absolute left-1/2 size-3 -translate-x-1/2 translate-y-1/2 border border-panel bg-white group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-accent"
+            style={{ bottom: `${at * 100}%` }}
+          />
+        </div>
+      </div>
+      {bottom}
+      <span className="tabular-nums">{value ?? valueText}</span>
+    </div>
+  );
+}
+
 const MIN_SIZE = 0.4;
 const MAX_SIZE = 4;
 
-/**
- * The nib, as a vertical slider: up is wider. Drawn by hand, because the
- * native range drew as a lone pale pill with no track on the light theme. The
- * track is the edge ink, the thumb the text ink, so both read on every palette.
- */
+/** The nib: up is wider. */
 export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const share = (size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE);
-  const set = (next: number) =>
-    onSize(Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, next)) * 10) / 10);
-  const fromPointer = (clientY: number) => {
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect?.height) return;
-    set(MIN_SIZE + (1 - (clientY - rect.top) / rect.height) * (MAX_SIZE - MIN_SIZE));
-  };
   return (
-    <div
-      role="slider"
-      tabIndex={0}
-      aria-label="Stroke width"
-      title="Stroke width"
-      aria-orientation="vertical"
-      aria-valuemin={MIN_SIZE}
-      aria-valuemax={MAX_SIZE}
-      aria-valuenow={size}
-      className="group grid w-8 cursor-ns-resize touch-none justify-items-center py-2 focus-visible:outline-none"
-      onKeyDown={(event) => {
-        const step = event.shiftKey ? 0.5 : 0.1;
-        const moves: Record<string, number> = {
-          ArrowUp: step,
-          ArrowRight: step,
-          ArrowDown: -step,
-          ArrowLeft: -step,
-        };
-        if (event.key in moves) {
-          event.preventDefault();
-          event.stopPropagation();
-          set(size + moves[event.key]);
-        } else if (event.key === 'Home' || event.key === 'End') {
-          event.preventDefault();
-          set(event.key === 'Home' ? MIN_SIZE : MAX_SIZE);
-        }
-      }}
-      onPointerDown={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        fromPointer(event.clientY);
-      }}
-      onPointerMove={(event) => {
-        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) fromPointer(event.clientY);
-      }}
-    >
-      <div ref={trackRef} className="relative h-40 w-px bg-edge-strong">
-        <div className="absolute inset-x-0 bottom-0 bg-white" style={{ height: `${share * 100}%` }} />
-        <div
-          className="absolute left-1/2 size-3 -translate-x-1/2 translate-y-1/2 border border-panel bg-white group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-accent"
-          style={{ bottom: `${share * 100}%` }}
-        />
-      </div>
-    </div>
+    <VerticalSlider
+      label="Width"
+      share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
+      onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
+      valueText={`${size.toFixed(1)}×`}
+    />
   );
 }
