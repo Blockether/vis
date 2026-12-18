@@ -34,6 +34,26 @@
    variant matches nothing outside a live view. */
 @custom-variant narrow-pane (@container live-view (width < 40rem));
 
+/* The field starts at the sidebar magnifier. The results follow it. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot='sidebar-search'] > [data-slot='search-input'] {
+    animation: search-unfold 200ms cubic-bezier(0.2, 0.75, 0.2, 1);
+  }
+  [data-slot='sidebar-search'] > [role='region'] {
+    animation: search-results-in 150ms ease-out 60ms backwards;
+  }
+}
+@keyframes search-unfold {
+  from { transform: translateX(var(--search-origin, 0)); clip-path: inset(0 calc(100% - 44px) 0 0); }
+  to { transform: translateX(0); clip-path: inset(0); }
+}
+@media (width >= 40rem) and (pointer: fine) {
+  [data-slot='sidebar-search'] { --search-origin: calc(100% - 40px); }
+}
+@keyframes search-results-in {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
 /* Keep the same viewport for short, loading and overflowing sidebar tabs. */
 .sidebar-scroll {
   overflow-y: scroll;
@@ -1771,13 +1791,6 @@ header .icon-control:focus-visible * {
   border: 1px solid var(--line2);
   font-size: 12px;
   line-height: 16px;
-}
-.diff-search input {
-  flex: 1;
-  min-width: 80px;
-  padding: 4px;
-  background: var(--input);
-  border: 1px solid var(--field-edge);
 }
 .diff-search button {
   min-height: 44px;

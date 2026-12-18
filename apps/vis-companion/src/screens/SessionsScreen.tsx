@@ -29,6 +29,7 @@ import {
   type SessionRowCommands,
 } from '../components/SessionList';
 import { SearchHeading, SearchResultRows } from '../components/SearchResultRows';
+import { searchSelection, useOpenSessionHits } from '../components/use-open-session-hits';
 import { OpenSessionHits } from '../components/OpenSessionHits';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { useSessionSearchScope } from './sessions/SessionSearchScopes';
@@ -2075,24 +2076,10 @@ export function SessionsScreen({
       ),
     [found],
   );
-  const picked = useMemo(
-    () =>
-      foundRows.find(({ key }) => key === pick) ??
-      foundRows.find(({ key }) => key === openRow) ??
-      foundRows[0] ??
-      null,
-    [foundRows, pick, openRow],
-  );
-  const pickedKey = picked?.key ?? null;
-  // Up and Down move the pick one row, as in the terminal switcher; it stops at either end.
-  const movePick = useCallback(
-    (step: 1 | -1) => {
-      const at = foundRows.findIndex(({ key }) => key === pickedKey);
-      const next = foundRows[Math.min(Math.max(at + step, 0), foundRows.length - 1)];
-      if (next) setPick(next.key);
-    },
-    [foundRows, pickedKey],
-  );
+  const current = isSearchOpen ? openSession : null;
+  const local = useOpenSessionHits(current ? clientFor(current.conn) : null, current?.sid ?? '', searchNeedle);
+  const selection = searchSelection(local.shown, foundRows, openRow, pick);
+  const { pickedKey } = selection;
   // A result opens at its first matching message, or as the session when only its title
   // matched or no query was typed.
   const openResult = useCallback(
@@ -2116,11 +2103,15 @@ export function SessionsScreen({
     (session: Session) => (searching ? (matches?.get(session.id) ?? null) : null),
     [searching, matches],
   );
-  const openPicked = useCallback(() => {
-    if (!picked) return;
-    const match = searchMatch(picked.session);
-    openResult(picked, match?.hits.find((hit) => hit.turnId) ?? null);
-  }, [picked, openResult, searchMatch]);
+  const openPicked = () => {
+    const result = selection.picked;
+    if (!result) return;
+    if ('hit' in result) {
+      if (current) void onOpen(current.conn, current.sid, false, local.targetAt(result.hit));
+    } else {
+      openResult(result, searchMatch(result.session)?.hits.find(hit => hit.turnId) ?? null);
+    }
+  };
   // The list's rows answer no query: the search has its own rows, in its own dialog.
   // Starred sessions of the machines in scope, by the order their stars were given.
   const pinned = useMemo<PinnedRow[]>(
@@ -2279,7 +2270,7 @@ export function SessionsScreen({
       <NavigatorSkeleton />
     ) : (
       <div>
-        <SearchHeading label={searching ? 'Sessions' : 'Recent'} notes={searchNotes} />
+        <SearchHeading label={searching ? selection.heading : 'Recent sessions'} notes={searchNotes} />
         {foundRows.length === 0 ? (
           <Text as="p" variant="description" aria-live="polite" className="px-4 py-6 text-center">
             {emptySearchStatus}
@@ -2489,15 +2480,15 @@ export function SessionsScreen({
           onQuery={onQuery}
           onClose={onCloseSearch}
           activeId={pickedKey}
-          onMove={movePick}
+          onMove={step => setPick(selection.move(step))}
           onPick={openPicked}
           results={
             <>
               {/* The open session's own hits stand first: the one search also finds in it. */}
               {openSession && searchNeedle && (
                 <OpenSessionHits
-                  client={clientFor(openSession.conn)}
-                  sid={openSession.sid}
+                  hits={local}
+                  activeKey={pickedKey}
                   needle={searchNeedle}
                   onOpen={(target) => void onOpen(openSession.conn, openSession.sid, false, target)}
                 />

@@ -5,7 +5,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { FileSuggestion } from '../lib/types';
 import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeIcon, FileTypeIcon, FolderIcon, RefreshIcon, VisibilityIcon } from './icons';
 import { Button } from './ui/button';
-import { Input } from './ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 
 const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
 const rowClass = 'flex min-h-8 w-full items-center gap-1.5 px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
@@ -231,7 +231,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         }}>
           <RefreshIcon isBusy={show && result?.revision !== revision} />
         </Button>
-        <Input type="search" aria-label="Find files" placeholder="Search files" value={query}
+        <SearchInput className="flex-1" onClear={() => search('')} aria-label="Find files" placeholder="Search files" value={query}
           onChange={(event) => search(event.target.value)} />
         <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
           aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"

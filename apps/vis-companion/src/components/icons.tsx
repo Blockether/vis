@@ -39,6 +39,8 @@ import {
   ChartGantt,
   Clock,
   Mail,
+  User,
+  Sparkle,
   Users,
   Database,
   Cloud,
@@ -290,6 +292,10 @@ export function ClearIcon({ className }: { className?: string }) {
  */
 export function SearchIcon({ className }: { className?: string }) {
   return <Mark icon={Search} className={className} />;
+}
+
+export function SearchResultIcon({ kind, className }: { kind: 'user' | 'vis'; className?: string }) {
+  return <Mark icon={kind === 'user' ? User : Sparkle} className={className} />;
 }
 
 export function GoalIcon({ className }: { className?: string }) {

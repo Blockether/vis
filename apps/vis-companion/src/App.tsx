@@ -1551,7 +1551,9 @@ export function App({ launch = null }: AppProps = {}) {
         {sidebarToggle}
         {arrows}
       </div>
-      <AppNameRow onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} onSearch={sessionsMounted ? openSearch : null} />
+      {!searching && (
+        <AppNameRow onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} onSearch={sessionsMounted ? openSearch : null} />
+      )}
     </div>
   );
   const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
@@ -1799,7 +1801,7 @@ function AppNameRow({ onSettings, onMachines, onSearch }: {
         className="ml-auto"
         aria-label="Search sessions"
         aria-keyshortcuts="/"
-        title="Search sessions (/ or Cmd+F)"
+        title="Search sessions"
         disabled={!onSearch}
         onClick={() => onSearch?.()}
       >

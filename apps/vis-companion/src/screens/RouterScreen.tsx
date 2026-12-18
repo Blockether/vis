@@ -3,15 +3,14 @@ import { useCallback, useEffect, useLayoutEffect, useState, type KeyboardEvent a
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
 import { Alert } from '@/components/ui/alert';
-import { CloseButton } from '@/components/ui/button';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import { ButtonBase } from '@/components/ui/button';
 import { CollapsibleContent } from '@/components/ui/collapsible';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, SearchIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
+import { CheckIcon, FastIcon, ModalityIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from '../components/icons';
 import { ProviderMark } from '../components/ProviderMark';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import {
@@ -265,7 +264,7 @@ export function ProviderRouterDialog({
           setQuery('');
           setExpanded(id);
         }}
-        className="app-focus-ring mx-auto my-0.5 flex size-9 shrink-0 items-center justify-center rounded-md text-fg hover:bg-hover/60 aria-pressed:bg-hover"
+        className="app-focus-ring mx-auto my-0.5 flex size-9 shrink-0 items-center justify-center text-fg hover:bg-hover/60 aria-pressed:bg-hover"
       >
         {mark}
       </ButtonBase>
@@ -291,18 +290,14 @@ export function ProviderRouterDialog({
 
             <div className="flex min-w-0 flex-1 flex-col">
               {/* Search stands over the models only: a bare field with one rule under it. */}
-              <div className="shrink-0 px-3 pt-2">
-                <Input
-                  type="search"
+              <div className="shrink-0">
+                <SearchInput
+                  clearLabel="Clear model search"
+                  onClear={() => setQuery('')}
                   // A touch screen would raise its keyboard over the list; a tap on
                   // the field still opens it.
                   autoFocus={hasHardwarePointer()}
                   enterKeyHint="go"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  icon={<SearchIcon className="size-4" />}
-                  inputClassName="rounded-none border-0 border-b border-edge bg-transparent focus:border-accent focus:ring-0"
                   aria-label="Search models"
                   placeholder="Search models"
                   value={query}
@@ -383,7 +378,7 @@ export function ProviderRouterDialog({
                         disabled={knob.busy}
                         aria-pressed={choice === knob.value}
                         onClick={() => void knob.choose(choice)}
-                        className="app-focus-ring h-7 rounded-md px-2.5 capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
+                        className="app-focus-ring h-7 px-2.5 capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
                       >
                         {choice}
                       </ButtonBase>
@@ -420,15 +415,11 @@ export function ProviderRouterDialog({
         onClose={onClose}
       >
         {hasModels && (
-          <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-2 sm:px-4">
-            <Input
-              type="search"
+          <div className="sticky top-0 z-10 shrink-0 bg-panel-2">
+            <SearchInput
+              clearLabel="Clear model search"
+              onClear={() => setQuery('')}
               enterKeyHint="go"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              icon={<SearchIcon className="size-4" />}
-              action={query && <CloseButton aria-label="Clear model search" onClick={() => setQuery('')} />}
               aria-label="Search models"
               placeholder="Search models"
               value={query}
@@ -572,7 +563,7 @@ function PanelRow({
       disabled={isBusy}
       aria-pressed={isActive}
       onClick={onPick}
-      className="app-focus-ring flex min-h-9 w-full items-center gap-3 rounded-md px-2.5 text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8"
+      className="app-focus-ring flex min-h-9 w-full items-center gap-3 px-2.5 text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8"
     >
       {mark}
       <span className="min-w-0 truncate" title={model}>{model}</span>

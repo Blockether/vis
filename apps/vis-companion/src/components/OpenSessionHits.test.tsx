@@ -3,7 +3,18 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFindKey } from '../lib/find-key';
+import { useOpenSessionHits } from './use-open-session-hits';
 import { OpenSessionHits } from './OpenSessionHits';
+
+function Hits({ client, sid, needle, onOpen }: {
+  client: Parameters<typeof useOpenSessionHits>[0];
+  sid: string;
+  needle: string;
+  onOpen: React.ComponentProps<typeof OpenSessionHits>['onOpen'];
+}) {
+  const hits = useOpenSessionHits(client, sid, needle);
+  return <OpenSessionHits hits={hits} needle={needle} activeKey={null} onOpen={onOpen} />;
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -21,7 +32,7 @@ it('lists the open session hits, one line each with its author, and opens one at
     total: 7, next_offset: null,
   }));
   const onOpen = vi.fn();
-  render(<OpenSessionHits client={{ transcriptSearch }} sid="s1" needle="sample" onOpen={onOpen} />);
+  render(<Hits client={{ transcriptSearch }} sid="s1" needle="sample" onOpen={onOpen} />);
   const first = await screen.findByRole('button', { name: /sample text 0\s*You/ });
   expect(transcriptSearch).toHaveBeenCalledWith('s1', 'sample', { matchCase: false, regex: false }, 0, expect.any(AbortSignal));
   expect(screen.getAllByRole('listitem')).toHaveLength(5);
@@ -36,9 +47,9 @@ it('lists the open session hits, one line each with its author, and opens one at
 
 it('says when the open session has no match, and asks nothing without a query', async () => {
   const transcriptSearch = vi.fn(async () => ({ hits: [], total: 0, next_offset: null }));
-  const { rerender } = render(<OpenSessionHits client={{ transcriptSearch }} sid="s1" needle="" onOpen={() => {}} />);
+  const { rerender } = render(<Hits client={{ transcriptSearch }} sid="s1" needle="" onOpen={() => {}} />);
   expect(transcriptSearch).not.toHaveBeenCalled();
-  rerender(<OpenSessionHits client={{ transcriptSearch }} sid="s1" needle="zzz" onOpen={() => {}} />);
+  rerender(<Hits client={{ transcriptSearch }} sid="s1" needle="zzz" onOpen={() => {}} />);
   expect(await screen.findByText('No matches in this session.')).toBeTruthy();
 });
 
@@ -57,4 +68,14 @@ it('opens the one search on Cmd/Ctrl+F and Alt+F, and refocuses its field when o
   fireEvent.keyDown(document.body, { key: 'f', code: 'KeyF', metaKey: true });
   expect(onFind).toHaveBeenCalledTimes(3);
   expect(document.activeElement).toBe(field);
+});
+
+it('keeps the matched word near the start of long snippets', async () => {
+  const transcriptSearch = vi.fn(async () => ({
+    hits: [{ ...hit(0, 'reply'), snippet: 'old context '.repeat(15) + 'sample text' }],
+    total: 1, next_offset: null,
+  }));
+  render(<Hits client={{ transcriptSearch }} sid="s1" needle="sample" onOpen={() => {}} />);
+  const row = await screen.findByRole('button', { name: /sample text/ });
+  expect(row.textContent!.indexOf('sample')).toBeLessThan(35);
 });

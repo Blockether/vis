@@ -1,3 +1,4 @@
+import { SearchInput } from '@/components/ui/search-input';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayClient } from '../lib/gateway';
@@ -370,7 +371,9 @@ function PromptParts({
           ]}
           onValueChange={(value) => onFilter({ ...filter, status: value as PromptAuditFilter['status'] })}
         />
-        <Input
+        <SearchInput
+          type="text"
+          onClear={() => onFilter({ ...filter, text: '' })}
           aria-label="Filter parts"
           placeholder="Filter by label, owner or path"
           className="min-w-0 flex-1"

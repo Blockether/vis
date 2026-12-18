@@ -490,6 +490,7 @@ describe('search lists each session as one flat row', () => {
     expect(rowOrder()).toEqual(['a1', 'a2']);
     expect(row('a1')).toHaveTextContent('First needle');
     expect(row('a1')).toHaveTextContent('Workbench');
+    expect(within(row('a1')).getByText('Workbench')).not.toHaveClass('sr-only');
     // The snippet is one line: its line breaks read as spaces.
     expect(row('a1')).toHaveTextContent('Where is the needle now?');
     expect(within(row('a1')).getAllByText('needle', { selector: 'mark' })).toHaveLength(2);
@@ -545,6 +546,8 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
     expect(searches(view.requests)).toEqual(['']);
     expect(current()).toBe('newer');
+    const recent = screen.getByRole('region', { name: 'Recent sessions' });
+    expect(recent.querySelector('svg, kbd, [aria-keyshortcuts]')).toBeNull();
   });
 
   // Regression, user report (paraphrased: in C-x s s I must move between the sessions with
@@ -786,4 +789,45 @@ describe('search results page as they scroll', () => {
     expect(titled(results, 'Needle 2')).not.toBeNull();
     expect(within(results).queryByRole('button', { name: 'Try loading more results again' })).not.toBeInTheDocument();
   });
+});
+
+it('moves across transcript and session results in one keyboard order', async () => {
+  const onOpen = vi.fn();
+  const view = renderSessionsScreen({ machines: [{
+    label: 'one', routes: {
+      '/v1/sessions/actions/search': { sessions: [{ ...first, title: 'First needle' }], total: 1 },
+      '/v1/sessions/current/transcript/search': {
+        hits: [{ turn_id: 't1', turn_position: 1, side: 'request', occurrence: 0, snippet: 'my needle', offsets: [] }],
+        total: 1, next_offset: null,
+      },
+    },
+  }], onOpen });
+  restore = view.restore;
+  view.setOpenSession({ conn: view.conns[0], sid: 'current' });
+  await settle();
+  await search(view, 'needle');
+  const field = screen.getByRole('searchbox');
+  const hit = screen.getByRole('button', { name: /my needle.*You/ });
+  expect(hit).toHaveAttribute('aria-current', 'true');
+  expect(hit).not.toHaveAttribute('aria-keyshortcuts');
+  fireEvent.keyDown(field, { key: 'ArrowDown' });
+  expect(hit).not.toHaveAttribute('aria-current');
+  fireEvent.keyDown(field, { key: 'ArrowUp' });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onOpen).toHaveBeenCalledWith(view.conns[0], 'current', false, expect.objectContaining({ turnId: 't1' }));
+});
+
+it('keeps touch back separate from clear and returns focus to the empty field', async () => {
+  const view = renderSessionsScreen({
+    machines: [{ label: 'one' }], isSearchOpen: true, onQuery: value => view.setQuery(value),
+  });
+  restore = view.restore;
+  await settle();
+  await search(view, 'needle');
+  const field = screen.getByRole('searchbox');
+  const back = screen.getByRole('button', { name: 'Close search' });
+  expect(back.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Clear query' }));
+  expect(field).toHaveValue('');
+  expect(field).toHaveFocus();
 });

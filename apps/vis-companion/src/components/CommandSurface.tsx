@@ -23,9 +23,8 @@ import {
   type ChordState,
   type KeymapVerb,
 } from '../lib/keymap';
-import { SearchIcon } from './icons';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Kbd } from '@/components/ui/kbd';
 
 /** Every command of the palette: the C-x verbs, then the commands without a key. */
@@ -265,21 +264,20 @@ export function CommandPalette({
   return (
     <Dialog onOpenChange={onClose} variant="split" within="session">
       <DialogContent title={mode === 'help' ? 'Keyboard shortcuts' : 'Command palette'} onClose={onClose}>
-        <div className="shrink-0 border-b border-edge-strong px-3 py-3 sm:px-4">
-          <Input
+        <div className="shrink-0">
+          <SearchInput
             ref={inputRef}
             value={query}
-            type="search"
+            onClear={() => { setQuery(''); setActive(0); }}
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder={mode === 'help' ? 'Type to find a key…' : 'Type to search commands…'}
+            placeholder={mode === 'help' ? 'Find a key…' : 'Search commands…'}
             aria-label={mode === 'help' ? 'Find a key' : 'Search commands'}
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
             aria-activedescendant={rows.length ? `${listId}-${at}` : undefined}
-            icon={<SearchIcon className="size-3" />}
             onChange={(event) => {
               setQuery(event.target.value);
               setActive(0);

@@ -31,7 +31,8 @@ import { Alert } from '@/components/ui/alert';
 import { DropdownMenuLabel, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent } from '@/components/ui/popover';
 import type { MenuPosition } from '../lib/anchored-menu';
-import { FolderPlusIcon, ProjectsIcon, SearchIcon } from './icons';
+import { SearchInput } from './ui/search-input';
+import { FolderPlusIcon, ProjectsIcon } from './icons';
 import type { GatewayClient } from '../lib/gateway';
 import { shellHost } from '../lib/host';
 import type { BrowseEntry, BrowseListing } from '../lib/types';
@@ -52,13 +53,6 @@ const PLACES_LIMIT = 4;
  * path and the folder it lists start at the same x.
  */
 const SHEET_EDGE = 'px-3';
-
-/**
- * The location field wears `Input`'s own frame and focus, because it IS the sheet's
- * input. The crumbs inside it cannot live in `Input`, so the frame moves to the row.
- */
-const LOCATION_FIELD =
-  'flex h-8 min-w-0 items-center gap-0.5 border border-field-edge bg-input pl-2.5 pr-1 font-mono text-ui transition-[border-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent/30 motion-reduce:transition-none sm:pl-3 mouse:h-7';
 
 /** Text that starts like a path is a path; anything else filters the folder on screen. */
 export function isPathQuery(query: string): boolean {
@@ -458,9 +452,16 @@ export function ProjectFolderSheet({
         className={`flex shrink-0 flex-col gap-2 border-b border-edge-strong bg-panel-2 py-2 ${SHEET_EDGE}`}
         onMouseDown={holdField}
       >
-        <div className={LOCATION_FIELD}>
-          <SearchIcon className="mr-1 size-4 text-dialog-hint" />
-          {!typedSplit && (
+        <SearchInput
+          ref={fieldRef}
+          type="text"
+          value={query}
+          aria-label="Filter folders or type a path"
+          placeholder={typedSplit ? undefined : 'Folder or path'}
+          onChange={(event) => setQuery(event.target.value)}
+          onClear={() => setQuery('')}
+          onKeyDown={onFieldKey}
+          breadcrumbs={!typedSplit && (
             <span className="flex min-w-0 shrink items-center overflow-hidden">
               {crumbs.length > shown.length && (
                 <span className="shrink-0 text-dialog-hint" aria-hidden>
@@ -493,18 +494,7 @@ export function ProjectFolderSheet({
               })}
             </span>
           )}
-          <input
-            ref={fieldRef}
-            value={query}
-            aria-label="Filter folders or type a path"
-            placeholder={typedSplit ? undefined : 'filter, ~/path or new name'}
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            className="h-full min-w-16 flex-1 bg-transparent px-0.5 text-white placeholder:text-dialog-hint focus:outline-none"
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onFieldKey}
-          />
+        >
           {/* The new folder is the field's own text, so its verb stands in the field. It
               wears the primary face when Enter creates too, and an exact name never
               offers a copy. */}
@@ -522,7 +512,7 @@ export function ProjectFolderSheet({
               Create
             </Button>
           )}
-        </div>
+        </SearchInput>
         <div className="flex items-center gap-2">
           <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
             Git only

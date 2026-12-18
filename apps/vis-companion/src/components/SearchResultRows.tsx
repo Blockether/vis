@@ -2,8 +2,9 @@ import { Fragment, type ReactNode } from 'react';
 import type { SessionMatch, SessionMatchHit } from '../lib/gateway';
 import { searchSegments, searchTerms } from '../lib/search-highlight';
 import { Button } from '@/components/ui/button';
+import { SearchResultIcon } from './icons';
 
-const MARK = 'bg-transparent font-bold text-white';
+const MARK = 'bg-transparent font-semibold text-accent-ink';
 
 /** One found session, as the search paints it. */
 export type SearchResult = {
@@ -11,19 +12,11 @@ export type SearchResult = {
   key: string;
   sessionId: string;
   title: string;
-  /** Always shown at the right, so a reader knows where the session lives. */
+  /** The project disambiguates sessions with the same title. */
   project: string;
   match: SessionMatch | null;
 };
 
-/**
- * THE SEARCH RESULTS, ONE FLAT LIST.
- *
- * Reported: the search wore the whole session list (stars, status squares, menus,
- * a project picker, a preview pane) and read as noise. Each result is now two lines:
- * the title with the words marked and its project at the right, and under it one line
- * of the first message that matched. A press opens the session at that message.
- */
 export function SearchResultRows({
   results,
   needle,
@@ -49,7 +42,7 @@ export function SearchResultRows({
               sessionId={result.sessionId}
               title={<Marked text={result.title} needle={needle} />}
               meta={result.project}
-              snippet={snippet ? <Marked text={oneLine(snippet)} needle={needle} /> : null}
+              snippet={snippet ? <Marked text={snippet} snippet needle={needle} /> : null}
               isActive={activeKey === result.key}
               onPress={() => onOpen(result, hit)}
             />
@@ -60,8 +53,9 @@ export function SearchResultRows({
   );
 }
 
-/** One result: a title line with a quiet note at its right, and an optional snippet line. */
+/** One result: a title, project and optional snippet. */
 export function SearchResultRow({
+  author,
   resultKey,
   sessionId,
   title,
@@ -72,6 +66,7 @@ export function SearchResultRow({
 }: {
   /** Marks the row for the dialog, which keeps the picked one in view. */
   resultKey?: string;
+  author?: 'You' | 'Vis' | 'Vis thinking';
   sessionId?: string;
   title: ReactNode;
   meta?: ReactNode;
@@ -87,14 +82,25 @@ export function SearchResultRow({
       data-result-key={resultKey}
       data-session-id={sessionId}
       aria-current={isActive || undefined}
-      className={`block w-full rounded-md px-2.5 py-1.5 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${isActive ? 'bg-hover' : ''}`}
+      className={`flex min-h-11 w-full items-center gap-2.5 rounded-none px-2.5 py-2 text-left font-mono text-body hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink mouse:min-h-9 ${isActive ? 'bg-machine-tab-hover' : ''}`}
       onClick={onPress}
     >
-      <span className="flex min-w-0 items-baseline gap-3">
-        <span data-slot="result-title" className="min-w-0 flex-1 truncate text-ui text-dialog-foreground">{title}</span>
-        {meta && <span className="max-w-[40%] shrink-0 truncate text-meta text-dialog-hint">{meta}</span>}
+      {author && (
+        <SearchResultIcon
+          kind={author === 'You' ? 'user' : 'vis'}
+          className={`size-4 shrink-0 ${isActive ? 'text-accent-ink' : 'text-dialog-hint'}`}
+        />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-3">
+          <span data-slot="result-title" className={`min-w-0 flex-1 text-dialog-foreground ${author ? 'line-clamp-2 wrap-anywhere' : 'truncate font-medium'}`}>
+            {title}
+          </span>
+          {meta && <span className="max-w-[40%] shrink-0 truncate text-ui text-dialog-hint">{meta}</span>}
+        </span>
+        {author && <span className="sr-only">{author}</span>}
+        {snippet && <span className="mt-0.5 line-clamp-2 wrap-anywhere text-ui text-dialog-hint">{snippet}</span>}
       </span>
-      {snippet && <span className="block truncate text-meta text-dialog-hint">{snippet}</span>}
     </Button>
   );
 }
@@ -102,8 +108,8 @@ export function SearchResultRow({
 /** A group's name over its rows, with quiet notes: a count, what it still waits for. */
 export function SearchHeading({ label, notes = [] }: { label: string; notes?: readonly string[] }) {
   return (
-    <div aria-live="polite" className="flex flex-wrap items-baseline gap-x-2 px-4 pt-2.5 pb-1 text-meta text-dialog-hint">
-      <span>{label}</span>
+    <div aria-live="polite" className="flex flex-wrap items-baseline gap-x-2 px-4 pt-4 pb-1.5 font-mono text-meta font-medium text-dialog-hint">
+      <span className="mr-auto">{label}</span>
       {notes.map((note) => (
         <span key={note} className="tabular-nums">
           {note}
@@ -114,9 +120,16 @@ export function SearchHeading({ label, notes = [] }: { label: string; notes?: re
 }
 
 /** The query's words in bold, as the rest of the line stays quiet. */
-export function Marked({ text, needle }: { text: string; needle: string }) {
+export function Marked({ text, needle, snippet }: { text: string; needle: string; snippet?: boolean }) {
   if (!needle) return text;
-  return searchSegments(text, searchTerms(needle)).map((segment, index) =>
+  const line = snippet ? text.replace(/\s+/g, ' ').trim() : text;
+  const segments = searchSegments(line, searchTerms(needle));
+  // Leave room for the first match in a two-line preview.
+  const prefix = segments[0];
+  if (snippet && segments.length > 1 && !prefix.isMatch && prefix.text.length > 32) {
+    prefix.text = '… ' + prefix.text.slice(-30).replace(/^\S*\s/, '');
+  }
+  return segments.map((segment, index) =>
     segment.isMatch ? (
       <mark key={index} className={MARK}>
         {segment.text}
@@ -125,11 +138,6 @@ export function Marked({ text, needle }: { text: string; needle: string }) {
       <Fragment key={index}>{segment.text}</Fragment>
     ),
   );
-}
-
-/** A snippet on one line: line breaks and runs of spaces read as one space. */
-export function oneLine(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
 }
 
 /** The first message hit, the one a press opens; a title-only match has none. */

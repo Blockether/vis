@@ -1,8 +1,6 @@
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { SearchIcon } from './icons';
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBackLayer } from '../lib/edge-back';
-import { CloseButton } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 
 /**
  * THE SESSION SEARCH IS A DIALOG OF ITS OWN.
@@ -91,15 +89,18 @@ export function SessionSearchDialog({
       role="dialog"
       aria-label="Search sessions"
       data-slot="sidebar-search"
-      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-panel"
+      className="absolute inset-0 z-30 flex min-h-0 flex-col overflow-hidden bg-panel font-mono"
     >
-      <div className="flex shrink-0 items-center gap-3 border-b border-edge-strong bg-panel-2 py-2 pl-3 pr-3">
-        <div className="min-w-0 flex-1">
-          <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
-        </div>
-        {/* With a mouse, Escape closes the search, so the X is only for touch, which has no Escape. */}
-        <CloseButton aria-label="Close search" onClick={onClose} className="mouse:hidden" />
-      </div>
+      <SearchInput
+        ref={inputRef}
+        value={query}
+        onChange={(event) => onQuery(event.target.value)}
+        onClear={() => onQuery('')}
+        onBack={onClose}
+        onKeyDown={onFieldKey}
+        placeholder="Search sessions…"
+        aria-label="Search session titles and messages"
+      />
       {/* One flat list under the field, as wide as the sidebar. */}
       <div
         ref={resultsRef}
@@ -111,37 +112,5 @@ export function SessionSearchDialog({
         {results}
       </div>
     </section>
-  );
-}
-
-/** The dialog's field owns its value, its clear action and the focus that clearing returns. */
-function SearchField({
-  inputRef,
-  value,
-  onValue,
-  onKeyDown,
-}: {
-  inputRef: RefObject<HTMLInputElement | null>;
-  value: string;
-  onValue: (value: string) => void;
-  onKeyDown: (event: ReactKeyboardEvent) => void;
-}) {
-  return (
-    <Input
-      ref={inputRef}
-      value={value}
-      onChange={(event) => onValue(event.target.value)}
-      onKeyDown={onKeyDown}
-      type="search"
-      enterKeyHint="search"
-      autoCorrect="off"
-      autoCapitalize="none"
-      spellCheck={false}
-      placeholder="Search titles and messages…"
-      aria-label="Search session titles and messages"
-      icon={<SearchIcon className="size-3" />}
-      // The caret already says where typing goes; the accent ring only shouted it.
-      inputClassName="focus:border-field-edge focus:ring-0"
-    />
   );
 }

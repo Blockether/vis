@@ -1,3 +1,4 @@
+import { SearchInput } from '@/components/ui/search-input';
 import {
   memo,
   startTransition,
@@ -871,9 +872,9 @@ function LogRows({
           void find(draft);
         }}
       >
-        <Input
+        <SearchInput
           ref={searchInput}
-          type="search"
+          onClear={clearSearch}
           className="min-w-40 flex-1"
           aria-label={`Search ${node.label || 'Output'}`}
           placeholder="Search log…"

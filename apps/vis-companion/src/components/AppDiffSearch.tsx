@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import {
   anchorKey,
   findDiffMatches,
@@ -140,10 +140,10 @@ export function DiffSearch({ search }: { search: ReturnType<typeof useDiffSearch
         }
       }}
     >
-      <Input
-        // The diff stylesheet sets the field size and border. Keep the input in the flex row.
-        size="none"
-        className="contents before:content-none after:content-none"
+      <SearchInput
+        type="text"
+        onClear={() => onQuery('')}
+        className="min-w-40 flex-1"
         autoFocus
         ref={input}
         aria-label="Find in diff"
