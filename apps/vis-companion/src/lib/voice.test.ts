@@ -149,11 +149,11 @@ it('covers the preview in one segment so it can rescue a blank decode without re
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
   feed(3);
   const tail = recording.stop();
-  feed(0.25);
+  feed(0.5);
   const rest = await tail;
   const bytes = onSegment.mock.calls[0][0].size - 44;
   expect(bytes).toBeGreaterThanOrEqual(18.3 * 32000);
-  expect(bytes + rest.size - 44).toBe(21.55 * 32000);
+  expect(bytes + rest.size - 44).toBe(22.4 * 32000);
 });
 
 it('retries the same unconfirmed segment after a temporary outage', async () => {
@@ -167,8 +167,8 @@ it('retries the same unconfirmed segment after a temporary outage', async () => 
   const bytes = onSegment.mock.calls[0][0].size - 44;
   expect(onSegment.mock.calls[1][0].size).toBe(44 + bytes);
   const tail = recording.stop();
-  feed(0.25);
-  expect((await tail).size).toBe(44 + 26.25 * 32000 - bytes);
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 27.1 * 32000 - bytes);
 });
 
 it('keeps the in-flight reading and drains more than one device buffer on stop', async () => {
@@ -178,11 +178,11 @@ it('keeps the in-flight reading and drains more than one device buffer on stop',
   const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
   feed(1);
   const tail = recording.stop();
-  feed(0.08);
+  feed(0.25);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  feed(0.08);
+  feed(0.25);
   done();
-  expect((await tail).size).toBe(44 + 1.16 * 32000);
+  expect((await tail).size).toBe(44 + 2.1 * 32000);
   expect(onPreview.mock.calls[0][1].aborted).toBe(false);
   expect(onPreview).toHaveBeenCalledTimes(1);
 });
@@ -199,9 +199,9 @@ it('skips superseded previews but not their audio when recognition falls behind'
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
   expect(onPreview.mock.calls.map(([wav]) => wav.size)).toEqual([44 + 32000, 44 + 7 * 32000]);
   const tail = recording.stop();
-  feed(0.25);
+  feed(0.5);
   done();
-  expect((await tail).size).toBe(44 + 7.25 * 32000);
+  expect((await tail).size).toBe(44 + 8.1 * 32000);
   expect(onPreview).toHaveBeenCalledTimes(2);
 });
 
@@ -219,8 +219,8 @@ it('starts previewing at one second and catches up without waiting for another f
   expect(onPreview.mock.calls[1][0].size).toBe(44 + 1.75 * 32000);
   feed(0.5);
   const tail = recording.stop();
-  feed(0.25);
-  expect((await tail).size).toBe(44 + 2.5 * 32000);
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 3.35 * 32000);
   done();
 });
 
@@ -236,8 +236,8 @@ it('previews speech across pauses but returns the whole utterance for final deco
   expect(onSegment).not.toHaveBeenCalled();
   expect(onPreview.mock.calls[0][0].size).toBe(44 + 3.5 * 32000);
   const tail = recording.stop();
-  feed(0.25);
-  expect((await tail).size).toBe(44 + 3.75 * 32000);
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 4.6 * 32000);
 });
 
 it('previews the whole unfinished phrase without losing samples', async () => {
@@ -251,8 +251,8 @@ it('previews the whole unfinished phrase without losing samples', async () => {
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
   expect(onPreview.mock.calls[1][0].size).toBe(44 + 8 * 32000);
   const tail = recording.stop();
-  feed(0.25);
-  expect((await tail).size).toBe(44 + 8.25 * 32000);
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 9.1 * 32000);
 });
 
 it('bounds uninterrupted speech and keeps failed audio for the outbox', async () => {
@@ -263,8 +263,8 @@ it('bounds uninterrupted speech and keeps failed audio for the outbox', async ()
   await vi.waitFor(() => expect(onSegment).toHaveBeenCalledTimes(1));
   expect(onSegment.mock.calls[0][0].size).toBeLessThanOrEqual(44 + 20 * 32000);
   const tail = recording.stop();
-  feed(0.25);
-  expect((await tail).size).toBe(44 + 24.25 * 32000);
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 25.1 * 32000);
 });
 
 it('does not send silent sections or retransmit a completed phrase on stop', async () => {
@@ -277,7 +277,7 @@ it('does not send silent sections or retransmit a completed phrase on stop', asy
   feed(12);
   feed(5, 0);
   const tail = recording.stop();
-  feed(0.25, 0);
+  feed(0.5, 0);
   expect((await tail).size).toBe(0);
   expect(onSegment).toHaveBeenCalledTimes(1);
 });
@@ -293,11 +293,35 @@ it('saves outstanding audio while a phrase is in flight and never overtakes it',
   feed(6);
   expect(onSegment).toHaveBeenCalledTimes(1);
   const tail = recording.stop();
-  feed(0.25);
+  feed(0.5);
   await vi.waitFor(() => expect(onPending).toHaveBeenCalledTimes(1));
-  expect(onPending.mock.calls[0][0].size).toBe(44 + 21.55 * 32000);
+  expect(onPending.mock.calls[0][0].size).toBe(44 + 21.8 * 32000);
   acknowledge();
-  expect((await tail).size).toBe(44 + 6.41 * 32000);
+  expect((await tail).size).toBe(44 + 7.26 * 32000);
+});
+
+// Words still spoken while the finger reaches the mic were cut off: stop waited 150 ms.
+it('keeps the words spoken just after the finish tap', async () => {
+  const feed = dictationAudio();
+  const recording = await startWavRecording({ onSegment: async () => {} });
+  feed(2);
+  const tail = recording.stop();
+  feed(0.25);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  feed(0.25);
+  expect((await tail).size).toBe(44 + 3.1 * 32000);
+});
+
+it('ends a final take in silence so the recogniser keeps its last word', async () => {
+  const feed = dictationAudio();
+  const recording = await startWavRecording({ onSegment: async () => {} });
+  feed(2);
+  const tail = recording.stop();
+  feed(0.5);
+  const samples = new Int16Array(await (await tail).arrayBuffer(), 44);
+  expect(samples.length).toBe(3.1 * 16000);
+  expect(samples[2.5 * 16000 - 1]).not.toBe(0);
+  expect(samples.subarray(2.5 * 16000).every((sample) => sample === 0)).toBe(true);
 });
 
 it('keeps the last microphone buffer delivered just after the finish tap', async () => {

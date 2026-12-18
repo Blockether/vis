@@ -713,6 +713,9 @@ pub(crate) async fn build_gateway(
         (services, turns)
     };
     let inference = Rc::new(vis_inference::NativeInference::open(home));
+    if config.kind == BuildKind::Dev {
+        inference.record_to(home.join("dictation-debug"));
+    }
     inference.bind_remote(speech);
     spawn_local(Box::pin(model_settings(
         Rc::downgrade(&inference),

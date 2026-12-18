@@ -253,6 +253,11 @@ impl NativeInference {
         }
     }
 
+    /// Dev builds: keep each transcription's audio and result under `dir`.
+    pub fn record_to(&self, dir: PathBuf) {
+        self.jobs.record_to(dir);
+    }
+
     /// Opening a port does not download weights or start a model.
     pub fn open(home: &Path) -> Self {
         let work = Arc::new(speech::Worker::new(home));

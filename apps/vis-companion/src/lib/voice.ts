@@ -65,6 +65,13 @@ export interface WavRecordingOptions {
 // Bound resident audio when offline, not the length of a working dictation.
 const MAX_BUFFERED_SECONDS = 900;
 
+// People tap stop while the last word still sounds, and iOS and Bluetooth inputs deliver it
+// late. A dictation keeps capturing this long after the tap.
+const STOP_TAIL_MS = 500;
+
+// The recogniser drops a word that ends on the last sample. Every final take ends in silence.
+const END_SILENCE_SECONDS = 0.6;
+
 // Speech transcription runs at 16 kHz, while the capture device hands us 44.1 or
 // 48 kHz. Downsampling AT CAPTURE is what makes a 15-minute dictation affordable
 // on a phone: 48 kHz Int16 pins ~5.5 MB per minute (~83 MB at the cap, doubled
@@ -252,8 +259,9 @@ class DictationBuffer {
       await Promise.all([this.pending, save?.(encodePcmWav(this.frames, this.rate))]);
     }
     if (!hasAudio(this.frames)) return new Blob();
-    // The local recogniser needs a full second, even for the last syllable.
-    if (this.samples < this.rate) this.frames.push(new Int16Array(Math.ceil(this.rate - this.samples)));
+    // The local recogniser also needs a full second, even for the last syllable.
+    const silence = Math.max(END_SILENCE_SECONDS * this.rate, this.rate - this.samples);
+    this.frames.push(new Int16Array(Math.ceil(silence)));
     return encodePcmWav(this.frames, this.rate);
   }
 }
@@ -510,7 +518,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
       if (!closed && !interrupted && context.state === 'running') {
         await new Promise<void>((resolve) => {
           // A queued callback can predate the tap. Drain the device pipeline too.
-          const tailMs = dictation ? 150 : 0;
+          const tailMs = dictation ? STOP_TAIL_MS : 0;
           const end = sampleCount + Math.ceil(outputRate * tailMs / 1000);
           const timeout = setTimeout(resolve, tailMs + Math.ceil(1000 * frameSize / context.sampleRate) + 50);
           finishFrame = () => {

@@ -3,7 +3,9 @@ use futures_util::stream;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::broadcast;
@@ -14,16 +16,21 @@ use vis_gateway_core::{
 
 const MAX_JOBS: usize = 64;
 const TTL_MS: u64 = 10 * 60 * 1000;
+/// Dev builds keep this many transcription jobs; previews make many per dictation.
+const KEEP_RECORDED: usize = 300;
 
 #[derive(Debug)]
 struct Job {
     row: Value,
     audio: Option<Audio>,
     tx: broadcast::Sender<Value>,
+    /// Dev builds: the directory that keeps this transcription's audio and result.
+    record: Option<PathBuf>,
 }
 
+/// Jobs, and in dev builds the directory that keeps each transcription.
 #[derive(Debug, Default)]
-pub(crate) struct Jobs(Mutex<HashMap<String, Job>>);
+pub(crate) struct Jobs(Mutex<HashMap<String, Job>>, OnceLock<PathBuf>);
 
 fn now() -> u64 {
     SystemTime::now()
@@ -41,6 +48,10 @@ impl Jobs {
             SpeechBatch::Synthesize(work) => ("synthesize", &work.engine, work.voice.as_ref()),
         };
         let at = now();
+        let record = match work {
+            SpeechBatch::Transcribe { wav, .. } => self.record(&id, at, wav),
+            SpeechBatch::Synthesize(_) => None,
+        };
         let mut row = json!({"id":id, "direction":direction, "engine":engine, "phase":"queued", "progress":0,
             "is_done":false, "created_at":at, "updated_at":at});
         if let Some(voice) = voice {
@@ -69,10 +80,27 @@ impl Jobs {
                     row: row.clone(),
                     audio: None,
                     tx: broadcast::channel(32).0,
+                    record,
                 },
             );
         }
         Ok((id, row))
+    }
+
+    /// Dev builds keep every transcription in `dir`: `<created_at>-<job>/input.wav` and
+    /// `result.json`. Only the newest `KEEP_RECORDED` jobs stay.
+    pub(crate) fn record_to(&self, dir: PathBuf) {
+        let _ = self.1.set(dir);
+    }
+
+    /// Keep the audio of a new transcription. Recording is best effort.
+    fn record(&self, id: &str, at: u64, wav: &[u8]) -> Option<PathBuf> {
+        let root = self.1.get()?;
+        prune(root, KEEP_RECORDED.saturating_sub(1));
+        let dir = root.join(format!("{at}-{id}"));
+        fs::create_dir_all(&dir).ok()?;
+        fs::write(dir.join("input.wav"), wav).ok()?;
+        Some(dir)
     }
 
     pub(crate) fn submit(
@@ -226,6 +254,12 @@ impl Jobs {
         if let Some(audio) = audio {
             job.audio = Some(audio);
         }
+        if row["is_done"] == true
+            && let Some(dir) = &job.record
+            && let Ok(text) = serde_json::to_vec_pretty(row)
+        {
+            fs::write(dir.join("result.json"), text).ok();
+        }
         let _ = job.tx.send(row.clone());
     }
 
@@ -275,6 +309,22 @@ impl Jobs {
     }
 }
 
+/// Keeps the newest `keep` job directories under `root`. Names start with the creation time.
+fn prune(root: &Path, keep: usize) {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    dirs.sort();
+    let excess = dirs.len().saturating_sub(keep);
+    for dir in dirs.into_iter().take(excess) {
+        fs::remove_dir_all(dir).ok();
+    }
+}
+
 /// The same work on an installed local engine, or `None` when none is installed.
 pub(crate) fn local_fallback(worker: &Worker, work: SpeechBatch) -> Option<SpeechBatch> {
     let ready = worker.live_readiness();
@@ -295,5 +345,69 @@ pub(crate) fn local_fallback(worker: &Worker, work: SpeechBatch) -> Option<Speec
                 ..request
             })
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transcribe(wav: &[u8]) -> SpeechBatch {
+        SpeechBatch::Transcribe {
+            engine: "local".into(),
+            wav: wav.to_vec(),
+            preserve_audio: true,
+        }
+    }
+
+    #[test]
+    fn dev_builds_keep_each_transcription_and_its_result() {
+        let root = std::env::temp_dir().join(format!("vis-dictation-debug-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let jobs = Jobs::default();
+        jobs.record_to(root.clone());
+        let (id, _) = jobs.admit(&transcribe(b"RIFF-audio")).expect("admit");
+        jobs.finish(&id, Ok((json!({"text": "the last words"}), None)));
+        let dirs: Vec<_> = fs::read_dir(&root)
+            .expect("record root")
+            .flatten()
+            .collect();
+        assert_eq!(dirs.len(), 1);
+        let dir = dirs[0].path();
+        assert_eq!(
+            fs::read(dir.join("input.wav")).expect("audio"),
+            b"RIFF-audio"
+        );
+        let result: Value =
+            serde_json::from_slice(&fs::read(dir.join("result.json")).expect("result"))
+                .expect("json");
+        assert_eq!(result["text"], "the last words");
+        assert_eq!(result["phase"], "done");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn only_the_newest_transcriptions_stay() {
+        let root = std::env::temp_dir().join(format!("vis-dictation-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for at in ["100-a", "200-b", "300-c"] {
+            fs::create_dir_all(root.join(at)).expect("dir");
+        }
+        prune(&root, 2);
+        let mut kept: Vec<_> = fs::read_dir(&root)
+            .expect("root")
+            .flatten()
+            .map(|e| e.file_name().into_string().expect("name"))
+            .collect();
+        kept.sort();
+        assert_eq!(kept, ["200-b", "300-c"]);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn release_builds_record_nothing() {
+        let jobs = Jobs::default();
+        let (id, _) = jobs.admit(&transcribe(b"RIFF")).expect("admit");
+        assert!(jobs.0.lock().expect("lock")[&id].record.is_none());
     }
 }
