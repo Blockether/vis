@@ -105,7 +105,7 @@ impl Host {
         } else {
             probes::worker(target)
         };
-        let mut metadata = json!({"contract_version":2,"name":format!("fixture-{target}"),"version":"1.0.0","category":"tools","description":"Synthetic test worker.","implementations":{"native":{"entry":"bin/fixture","protocol":{"min":1,"max":1}}}});
+        let mut metadata = json!({"contract_version":2,"name":format!("fixture-{target}"),"version":"1.0.0","category":"tools","description":"Synthetic test worker.","prompt":"Use the fixture tool.","implementations":{"native":{"entry":"bin/fixture","protocol":{"min":1,"max":1}}}});
         if permissions != json!({}) {
             metadata["permissions"] = permissions;
         }

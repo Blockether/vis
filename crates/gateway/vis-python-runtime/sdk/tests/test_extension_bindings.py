@@ -22,6 +22,7 @@ def descriptor(*, tools=(), **rows):
         "category": "tools",
         "implementations": {"python": "extension.py"},
         "tools": list(tools),
+        "prompt": "Use the example tools.",
         **rows,
     }
 
@@ -36,10 +37,9 @@ def tool(id="echo", **rows):
     }
 
 
-def test_bind_reply_keeps_grants_and_runtime_prompt_out_of_the_declaration(tmp_path):
+def test_bind_reply_keeps_grants_out_of_the_declaration_and_sends_no_prompt(tmp_path):
     extension = Extension(declaration=descriptor(prompt="Common text."))
     extension.grant(tmp_path, reason="Read the toolchain.")
-    extension.prompt = "Runtime text."
     declaration = extension.to_declaration()
     reply = extension._bind_reply()
 
@@ -47,7 +47,6 @@ def test_bind_reply_keeps_grants_and_runtime_prompt_out_of_the_declaration(tmp_p
     assert "grants" not in declaration and "permissions" not in declaration
     assert reply == {
         "bound": [],
-        "prompt": "Runtime text.",
         "grants": [
             {"path": str(tmp_path), "mode": "read", "reason": "Read the toolchain."}
         ],

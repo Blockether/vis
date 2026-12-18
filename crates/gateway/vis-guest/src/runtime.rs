@@ -184,8 +184,6 @@ pub struct Bound {
     pub bound: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants: Option<Vec<Object>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

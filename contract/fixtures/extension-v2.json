@@ -3,6 +3,7 @@
   "name": "vis-fixture",
   "version": "1.0.0",
   "description": "Return a greeting.",
+  "prompt": "Use fixture.echo to return a value.",
   "category": "tools",
   "alias": "fixture",
   "permissions": {"executables": {"probe": {"reason": "Check the input file."}, "browser": {"reason": "Drive a browser.", "jail": true, "home": "private", "env": ["LANG_HINT"], "files": [{"path": "${root}", "mode": "read", "reason": "Open local pages."}], "network": ["*"], "display": true, "background": true}, "fetch": {"reason": "Fetch two hosts.", "network": ["example.com", "*.example.org", "localhost"]}}},

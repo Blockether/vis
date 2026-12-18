@@ -292,18 +292,16 @@ def test_real_agent_cancellation_reclaims_native_extension_wait(
 
 
 def hook_extension(index):
-    """An extension with a context hook and a prompt hook; the first adds a symbol."""
+    """An extension with a fixed prompt and a context hook; the first adds a symbol."""
     declare = "ext.tool(hook_probe)" if index == 0 else ""
     return f"""from blockether.vis import Extension
 def hook_ctx(env):
-    return {{"hook_{index}": {{"ok": True}}}}
-def hook_prompt(env):
-    return "Hook prompt {index}."
+    return "Hook context {index}."
 def hook_probe():
     "Return a marker from the trusted extension worker."
     return "EXT-ALIVE"
 ext = Extension("hook-{index}", description="Hook fixture",
-    alias="hook_{index}", ctx=hook_ctx, prompt=hook_prompt)
+    alias="hook_{index}", ctx=hook_ctx, prompt="Hook prompt {index}.")
 {declare}
 """
 

@@ -161,12 +161,10 @@ def _validate_extension(
     for name in ("ctx", "activation"):
         if getattr(self, name) is not None and not callable(getattr(self, name)):
             raise ValueError(f"vis.Extension {name} must be a callable")
-    if (
-        self.prompt is not None
-        and not isinstance(self.prompt, str)
-        and not callable(self.prompt)
-    ):
-        raise TypeError("vis.Extension prompt must be text or a callable")
+    if self.prompt is not None and not isinstance(self.prompt, str):
+        raise TypeError(
+            "vis.Extension prompt must be text; use ctx= for text that changes"
+        )
     # The default needs no schema read.
     if self.prompt_audience != "all" and self.prompt_audience not in (
         _prompt_audiences()
@@ -446,7 +444,7 @@ class _CompiledExtension:
     alias: str | None = None
     activation: Callable[..., Any] | None = None
     symbols: Sequence[Symbol] = ()
-    prompt: str | Callable[..., Any] | None = None
+    prompt: str | None = None
     prompt_audience: str = "all"
     slash_commands: Sequence[SlashCommand] = ()
     keybindings: Sequence[Keybinding] = ()
@@ -495,7 +493,7 @@ class Extension:
         declaration: Mapping[str, Any] | None = None,
         alias: str | None = None,
         version: str | None = None,
-        prompt: str | Callable[..., Any] | None = None,
+        prompt: str | None = None,
         permissions: Mapping[str, Any] | None = None,
         activation: Callable[..., Any] | None = None,
         kind: str | None = None,
@@ -512,6 +510,10 @@ class Extension:
         network_filters: Sequence[NetworkFilter] = (),
         settings: Sequence[_SettingDeclaration[bool] | _SettingDeclaration[str]] = (),
     ) -> None:
+        if prompt is not None and not isinstance(prompt, str):
+            raise TypeError(
+                "vis.Extension prompt must be text; use ctx= for text that changes"
+            )
         package = _extension_bindings.current.get()
         if declaration is not None:
             if package is not None:
@@ -532,6 +534,7 @@ class Extension:
                     version is not None,
                     permissions is not None,
                     kind is not None,
+                    prompt is not None,
                     prompt_audience != "all",
                     symbols,
                     slash_commands,
@@ -553,12 +556,9 @@ class Extension:
             kind = package.declaration.get("category")
             permissions = package.declaration.get("permissions", {})
             for callback_kind, fn in (
-                ("prompt", prompt),
                 ("activation", activation),
                 ("context", ctx),
             ):
-                if callback_kind == "prompt" and isinstance(fn, str):
-                    continue
                 if fn is not None:
                     if not callable(fn):
                         raise TypeError(
@@ -1051,8 +1051,8 @@ class Extension:
         """Bind a named app hook from the package declaration."""
         return self._package_callback("app_action", id)
 
-    def callback(self, kind: Literal["prompt", "activation", "context"]) -> _Decorator:
-        """Bind a package prompt, activation, or context callback."""
+    def callback(self, kind: Literal["activation", "context"]) -> _Decorator:
+        """Bind a package activation or context callback."""
         return self._package_callback(kind, kind)
 
     def _package_callback(self, kind: str, id: str | None) -> _Decorator:
@@ -1139,8 +1139,6 @@ class Extension:
             )
             if self._package.grants:
                 reply["grants"] = _extension_bindings.to_wire(self._package.grants)
-        if isinstance(self.prompt, str):
-            reply["prompt"] = self.prompt
         return reply
 
     def to_declaration(self) -> dict[str, object]:

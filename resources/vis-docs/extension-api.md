@@ -62,7 +62,7 @@ def quantity(part: str) -> int:
 | Defaults and aliases | Match each optional Python default in JSON `default`. An array can match a list or tuple. Use canonical names in the handler. Callers can substitute one name from `aliases`. |
 | Results and typed help | Keep Python record classes and annotations. Vis validates against `result` and returns the record. Set the object schema's `title` and `properties`. For a sequence, set `x-vis-sequence-field` to the items property. The result schema supplies validation and help. Leave out a separate tool `contract`. |
 | Activity and environment | Use `Activity(render=render)` with `@ext.tool` or `@ext.method`. Set presenter, label, `show_start`, and `env` in JSON. Vis resolves environment names before running `extension.py`. |
-| Prompt | `Extension(prompt="...")` or `ext.prompt` appends text for Python sessions to the JSON `prompt`. |
+| Prompt | The fixed `prompt` lives in `vis-extension.json`. For text that changes per session, bind a `context` callback that returns text or `None`. |
 | Help outside Vis | Read and parse the JSON package resource. Pass the data to `Catalog(Extension(declaration=data))`. It reads declarations without running tools. |
 | Version 1 or script without a manifest | Declare tools in Python. |
 
@@ -74,7 +74,7 @@ def quantity(part: str) -> int:
 | Provider callback | `@ext.provider("id", callback="get_token_fn")` |
 | Setting | `ext.setting("id")`. Pass declared callbacks as `on_change`, `read`, or `write` |
 | App and app action | `@ext.app(key="key")` and `@ext.app_action("id")`. Use a declared app action for `on_reload` |
-| Prompt, activation, or context callback | `@ext.callback("prompt")`, `@ext.callback("activation")`, or `@ext.callback("context")` |
+| Activation or context callback | `@ext.callback("activation")` or `@ext.callback("context")` |
 
 ### Provider authoring records
 
@@ -265,16 +265,16 @@ Show results and evidence in the [Activity](extension-design.md#design-the-activ
 
 ## Prompts and discovery
 
-`prompt` tells the agent when to use a tool. Tool availability depends on registration and the `activation`
-callback, which controls when the extension applies. `ctx` adds session context. Keep credentials out of
-prompts and model-visible context. `apropos()` searches only the public name and first docstring sentence.
+`prompt` is fixed text that tells the agent when to use a tool. An extension with tools or groups must have
+one. Tool availability depends on registration and the `activation` callback, which controls when the
+extension applies. The `context` callback (`ctx=` in a script) returns text for this session, up to 16 KiB,
+or `None`. Vis adds that text after the prompt. Keep credentials out of prompts and context text. `apropos()` searches only the public name and first docstring sentence.
 It shows that sentence as a preview.
 
 The call context contains `session.id` only for calls bound to a session. It does not grant file access.
 The SDK accessors are `CallContext::session_id()` and `(vis/session-id)`.
 Hook arguments are separate from this context.
-At the start of a turn, the host reads the context callbacks. The first extension to supply a key wins.
-Extensions cannot replace built-in session fields.
+The host calls the context callback when it builds the session prompt, only for the prompt's audience.
 
 ## Slash commands
 

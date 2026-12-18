@@ -42,9 +42,14 @@ async fn payload(cx: &CallContext, args: Arguments) -> Result<Payload> {
 fn emits_contract_parameter_rows_and_result_shape() {
     let extension = Extension::new()
         .tool(payload)
-        .prompt_callback(|_, _| Box::pin(async { Ok("prompt".into()) }));
-    let output = manifest::declaration(&extension, json!({"contract_version":2,"name":"test-manifest","description":"Test manifest","implementations":{"native":"bin/test-manifest"}})).expect("manifest");
-    assert_eq!(output["prompt"], json!({"handler":"prompt"}));
+        .prompt("Use payload.")
+        .context(|_, _| Box::pin(async { Ok(Some("Branch main.".into())) }));
+    let metadata = json!({"contract_version":2,"name":"test-manifest","description":"Test manifest","implementations":{"native":"bin/test-manifest"}});
+    let output = manifest::declaration(&extension, metadata.clone()).expect("manifest");
+    assert_eq!(output["prompt"], "Use payload.");
+    assert_eq!(output["context"], json!({"handler":"context"}));
+    let silent = Extension::new().tool(payload);
+    assert!(manifest::declaration(&silent, metadata).is_err());
     let tool = &output["tools"][0];
     assert_eq!(tool["doc"], "Make a payload");
     assert_eq!(
@@ -105,7 +110,7 @@ async fn wrap(cx: &CallContext, args: Arguments) -> Result<Envelope> {
 
 #[test]
 fn grouped_tool_lifts_result_definitions() {
-    let extension = Extension::new().tool(wrap);
+    let extension = Extension::new().tool(wrap).prompt("Use sample.wrap.");
     let output = manifest::declaration(&extension, json!({})).expect("manifest");
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/grouped.json")).expect("fixture");

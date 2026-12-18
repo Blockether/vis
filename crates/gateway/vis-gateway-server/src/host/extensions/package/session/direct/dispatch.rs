@@ -95,7 +95,7 @@ impl<'a> Pending<'a> {
                         .get(key)
                         .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
                 })
-            || ["activation", "context", "prompt"]
+            || ["activation", "context"]
                 .iter()
                 .any(|key| manifest[*key].is_object())
         {

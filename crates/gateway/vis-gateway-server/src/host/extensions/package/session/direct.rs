@@ -265,10 +265,7 @@ async fn call_tool(
         })
         .await
         .map_err(|_| denied())?;
-    if bound.grants.is_some()
-        || bound.prompt.is_some()
-        || bound.bound.as_slice() != std::slice::from_ref(&permit.operation)
-    {
+    if bound.grants.is_some() || bound.bound.as_slice() != std::slice::from_ref(&permit.operation) {
         return Err(denied());
     }
     let result = worker

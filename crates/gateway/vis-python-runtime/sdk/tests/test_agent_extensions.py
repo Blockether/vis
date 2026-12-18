@@ -199,7 +199,6 @@ def test_replayed_call_id_cannot_change_arguments_or_execute_twice(gateway):
         {"ctx": lambda: {}},
         {"activation": lambda: True},
         {"permissions": {"env": ["PRIVATE_TOKEN"]}},
-        {"prompt": lambda: "dynamic"},
     ],
 )
 def test_host_only_fields_reach_the_gateway(options, gateway):
@@ -222,6 +221,11 @@ def test_host_only_fields_reach_the_gateway(options, gateway):
     )
     assert state["sessions"] == []
     assert state["manifests"] == {}
+
+
+def test_prompt_is_text_only():
+    with pytest.raises(TypeError, match="ctx="):
+        Extension("dynamic", description="Dynamic prompt.", prompt=lambda: "text")
 
 
 def test_gateway_accepts_a_plain_tool(gateway):

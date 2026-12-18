@@ -605,7 +605,7 @@ impl Installed {
             None
         };
         let scope = match catalog {
-            Some(catalog) => TurnScope::new(catalog, facts).await,
+            Some(catalog) => TurnScope::new(catalog),
             None => TurnScope {
                 owner: prior
                     .as_ref()
@@ -651,12 +651,9 @@ impl Installed {
             sampling,
             skills: self.skill_gate(&facts.session.id),
         };
-        let (base, mut input, mut standing) = self
+        let (base, mut input, standing) = self
             .prompt_parts(facts, &scope.extensions.guidance_roots)
             .await?;
-        if !scope.facts.is_empty() {
-            standing.insert("extensions".into(), Value::Object(scope.facts.clone()));
-        }
         input.standing_baseline = Some(standing.clone());
         let child = standing
             .get("agent")
@@ -1013,17 +1010,15 @@ fn discover_at_startup(home: &Path) -> (Vec<Package>, Result<PathBuf, String>, O
 struct TurnScope {
     catalog: Option<Rc<extension_scope::Catalog>>,
     extensions: Rc<super::extensions::Installed>,
-    facts: Object,
     owner: AttachmentOwner,
     /// The first load failed. The next block tries again.
     missing: bool,
 }
 
 impl TurnScope {
-    async fn new(catalog: Rc<extension_scope::Catalog>, facts: &SessionFacts) -> Self {
+    fn new(catalog: Rc<extension_scope::Catalog>) -> Self {
         Self {
             extensions: catalog.workers.clone(),
-            facts: catalog.workers.context_facts(facts).await,
             owner: catalog.attachments.clone(),
             catalog: Some(catalog),
             missing: false,
@@ -1262,7 +1257,7 @@ impl LazyWorker {
             name.unwrap_or_else(|| "an extension".into())
         });
         let failed: Vec<_> = failed.collect();
-        let scope = TurnScope::new(catalog, &self.facts).await;
+        let scope = TurnScope::new(catalog);
         let mut bindings = self.bindings(&scope).await;
         let notice = reload_notice(&self.extensions(), &scope.extensions, &failed);
         // No await from here: the scope and the tools of the worker change together.
@@ -2018,7 +2013,6 @@ impl LazyWorker {
             .unwrap_or_default()
             .with_worker(&self.session_context.borrow());
         let root = data.project_root().map(PathBuf::from);
-        data.extensions.clone_from(&self.scope.borrow().facts);
         self.shell_context.sample(sid).await;
         data.set_shells(self.shell_context.current(sid))?;
         if let Some(position) = self.position {

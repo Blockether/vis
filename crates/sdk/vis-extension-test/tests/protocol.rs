@@ -191,31 +191,31 @@ async fn cancels_only_one_call_and_ignores_its_late_reply() {
 }
 
 #[tokio::test]
-async fn preserves_remote_faults_and_keeps_prompt_separate_from_tools() {
+async fn preserves_remote_faults_and_keeps_context_separate_from_tools() {
     let extension = Extension::new()
         .tool(relay)
         .prompt("Static prompt")
-        .prompt_callback(|ctx, facts| {
+        .context(|ctx, facts| {
             assert_eq!(ctx.session_id(), Some(facts.session_id.as_str()));
-            Box::pin(async move { Ok(format!("Session: {}", facts.session_id)) })
+            Box::pin(async move { Ok(Some(format!("Session: {}", facts.session_id))) })
         });
     with_worker(extension, TIMEOUT, async |mut host| {
         host.hello().await.expect("hello");
         assert_eq!(
-            host.bind(json!({"tools":[{"id":"relay"}],"prompt":{"handler":"prompt"}}))
+            host.bind(json!({"tools":[{"id":"relay"}],"prompt":"Static prompt","context":{"handler":"context"}}))
                 .await
                 .expect("bind"),
-            json!({"bound":["relay","prompt"],"prompt":"Static prompt"})
+            json!({"bound":["relay","context"]})
         );
         let cb = host
             .request(
-                json!({"op":"call","call":"prompt","target":"prompt","kind":"callback","arguments":{
+                json!({"op":"call","call":"context","target":"context","kind":"callback","arguments":{
             "session_id":"test","cwd":"/t","session_root":"/t","project_root":"/t","channel":"tui"
         },"context":{"session":{"id":"test"}}}),
             )
             .await
-            .expect("prompt request");
-        assert_eq!(host.success(cb).await.expect("prompt"), "Session: test");
+            .expect("context request");
+        assert_eq!(host.success(cb).await.expect("context"), "Session: test");
         let outer = host
             .call("relay", "relay", json!({"text":"Ada"}))
             .await

@@ -1,6 +1,7 @@
 {
   "contract_version": 2,
   "name": "package-sdk-view",
+  "prompt": "Use the sdk-view fixture tools.",
   "version": "1.0.0",
   "description": "Open and validate a review form.",
   "category": "tools",

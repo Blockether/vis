@@ -123,15 +123,10 @@ def project(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     for canonical, old in (("activation", "activation"), ("context", "ctx")):
         if spec[old] is not None:
             result[canonical] = {"handler": seal(spec[old], canonical)}
-    if isinstance(prompt := spec["prompt"], str):
-        result["prompt"] = prompt
-        if spec["prompt_audience"] != "all":
-            result["prompt_audience"] = spec["prompt_audience"]
-    elif prompt is not None:
-        result["prompt"] = {
-            "handler": seal(prompt, "prompt"),
-            "audience": spec["prompt_audience"],
-        }
+    if spec["prompt"] is not None:
+        result["prompt"] = spec["prompt"]
+    if spec["prompt_audience"] != "all":
+        result["prompt_audience"] = spec["prompt_audience"]
 
     if spec["op_hooks"]:
         result["hooks"] = [

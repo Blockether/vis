@@ -129,7 +129,6 @@ pub(in crate::host) struct Extensions {
     activity: Option<Rc<services::activity::Activity>>,
     providers: BTreeMap<String, providers::Provider>,
     prompts: Vec<Prompt>,
-    context_workers: Vec<usize>,
     hooks: Vec<OpHook>,
     commands: BTreeMap<String, commands::Command>,
     pub(in crate::host) guidance_roots: Vec<PathBuf>,
@@ -400,7 +399,7 @@ fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
     let mut callback = |id: String| {
         ids.insert(id);
     };
-    for id in ["activation", "context", "prompt"] {
+    for id in ["activation", "context"] {
         callback(id.into());
     }
     for (kind, key) in CALLBACKS {
@@ -436,13 +435,6 @@ fn check_bind(decl: &Value, bound: &Bound) -> io::Result<()> {
     }
     if !actual.into_iter().all(|id| ids.contains(id)) {
         return Err(bad("The worker bound an undeclared ID."));
-    }
-    if bound
-        .prompt
-        .as_ref()
-        .is_some_and(|text| text.len() > 16_384)
-    {
-        return Err(bad("The runtime prompt exceeds 16 KiB."));
     }
     grants::check_bound(decl, bound.grants.as_deref().unwrap_or_default(), false)?;
     Ok(())
@@ -1989,13 +1981,10 @@ impl Extensions {
             });
         }
         self.hooks.extend(declared_hooks(decl, &bound, index));
-        if decl["context"].is_object() && bound.bound.iter().any(|id| id == "context") {
-            self.context_workers.push(index);
-        }
-        let callback = decl["prompt"].is_object() && bound.bound.iter().any(|id| id == "prompt");
-        if let Some(text) = extension_prompt(decl, bound.prompt, callback) {
+        let context = decl["context"].is_object() && bound.bound.iter().any(|id| id == "context");
+        if let Some(text) = extension_prompt(decl, context) {
             self.prompts.push(Prompt {
-                worker: callback.then_some(index),
+                worker: context.then_some(index),
                 text,
             });
         }
@@ -2129,7 +2118,7 @@ impl Extensions {
             })
             .collect();
         let mut replies = self
-            .facts_callbacks(&workers, facts, "prompt")
+            .facts_callbacks(&workers, facts, "context")
             .await
             .into_iter();
         let mut result = Vec::new();
@@ -2137,38 +2126,22 @@ impl Extensions {
             if row.worker.is_some()
                 && let Some(slot) = callback_slot(&mut text, child)
             {
-                let supplied = match replies.next().flatten() {
-                    Some(Value::String(s)) if !s.is_empty() => Some(s),
-                    _ => None,
-                };
-                *slot = supplied.or_else(|| slot.take().filter(|old| !old.is_empty()));
-                if slot.is_none() {
+                let context = replies.next().flatten();
+                let owner = row.worker.and_then(|worker| self.workers.get(worker));
+                if let Some(added) = context_text(context, owner.map(|w| w.owner.as_str())) {
+                    let fixed = slot.get_or_insert_default();
+                    if !fixed.is_empty() {
+                        fixed.push_str("\n\n");
+                    }
+                    fixed.push_str(&added);
+                }
+                if slot.as_deref().is_none_or(str::is_empty) {
                     continue;
                 }
             }
             result.push(text);
         }
         result
-    }
-
-    /// Sample once per turn so the prompt and all blocks see the same facts.
-    pub(in crate::host) async fn context_facts(
-        &self,
-        facts: &vis_gateway_core::store::SessionFacts,
-    ) -> Object {
-        let replies = self
-            .facts_callbacks(&self.context_workers, facts, "context")
-            .await;
-        let mut fields = Object::new();
-        for (&worker, reply) in self.context_workers.iter().zip(replies) {
-            let Some(Value::Object(values)) = reply else {
-                continue;
-            };
-            if let Some(owner) = self.workers.get(worker) {
-                fields.insert(owner.owner.clone(), Value::Object(values));
-            }
-        }
-        fields
     }
 
     async fn facts_callbacks(
@@ -2263,20 +2236,31 @@ impl Extensions {
     }
 }
 
-fn extension_prompt(
-    decl: &Value,
-    bound: Option<String>,
-    callback: bool,
-) -> Option<vis_engine::prompt::Extension> {
-    let name = decl["name"].as_str()?;
-    let mut text = decl["prompt"].as_str().unwrap_or_default().to_owned();
-    if let Some(bound) = bound.filter(|s| !s.is_empty()) {
-        if !text.is_empty() {
-            text.push_str("\n\n");
+/// The most text that one context callback can add to the prompt.
+const CONTEXT_BYTES: usize = 16 * 1024;
+
+/// The text of a context reply. Null or empty adds nothing; any other value is refused.
+fn context_text(reply: Option<Value>, owner: Option<&str>) -> Option<String> {
+    let owner = owner.unwrap_or("extension");
+    match reply? {
+        Value::String(text) if text.len() > CONTEXT_BYTES => {
+            glog!("{owner}: context returned more than 16 KiB of text; it is left out.");
+            None
         }
-        text.push_str(&bound);
+        Value::String(text) => (!text.trim().is_empty()).then_some(text),
+        Value::Null => None,
+        _ => {
+            glog!("{owner}: context must return text or null; the value is left out.");
+            None
+        }
     }
-    if text.is_empty() && !callback {
+}
+
+/// The prompt of one extension: the fixed manifest text, and a slot for its context.
+fn extension_prompt(decl: &Value, context: bool) -> Option<vis_engine::prompt::Extension> {
+    let name = decl["name"].as_str()?;
+    let text = decl["prompt"].as_str().unwrap_or_default().to_owned();
+    if text.is_empty() && !context {
         return None;
     }
     let mut prompt = vis_engine::prompt::Extension {
@@ -2287,9 +2271,7 @@ fn extension_prompt(
         leader: None,
         subagent: None,
     };
-    let audience = decl["prompt_audience"]
-        .as_str()
-        .or_else(|| decl["prompt"]["audience"].as_str());
+    let audience = decl["prompt_audience"].as_str();
     *match audience {
         Some("leader") => &mut prompt.leader,
         Some("subagent") => &mut prompt.subagent,
@@ -2467,7 +2449,6 @@ mod tests {
         let bound = Bound {
             bound: vec!["hooks/after_step".into(), "hooks/before_block".into()],
             grants: None,
-            prompt: None,
         };
         let hooks = declared_hooks(&decl, &bound, 3);
         let rows: Vec<_> = hooks
@@ -2529,7 +2510,6 @@ mod tests {
         let bound = Bound {
             bound: vec!["hooks/before_block".into()],
             grants: None,
-            prompt: None,
         };
         let mut extensions = Extensions::default();
         extensions.add(
@@ -2713,11 +2693,10 @@ mod tests {
     }
 
     #[test]
-    fn callback_only_runs_for_its_audience() {
+    fn context_only_runs_for_its_audience() {
         for audience in ["all", "leader", "subagent"] {
-            let declared =
-                json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":audience}});
-            let mut prompt = extension_prompt(&declared, None, true).unwrap();
+            let declared = json!({"name":"fixture", "prompt_audience":audience});
+            let mut prompt = extension_prompt(&declared, true).unwrap();
             assert_eq!(
                 callback_slot(&mut prompt, false).is_some(),
                 audience != "subagent"
@@ -2730,30 +2709,31 @@ mod tests {
     }
 
     #[test]
-    fn installed_prompts_join_text_for_the_declared_audience() {
+    fn installed_prompt_is_the_manifest_text_for_its_audience() {
         let declared = json!({"name":"fixture", "alias":"test", "prompt":"Static text.", "prompt_audience":"leader"});
-        let prompt = extension_prompt(&declared, Some("Bound text.".into()), false).unwrap();
+        let prompt = extension_prompt(&declared, false).unwrap();
         assert_eq!(prompt.alias.as_deref(), Some("test"));
-        assert_eq!(
-            prompt.leader.as_deref(),
-            Some("Static text.\n\nBound text.")
-        );
+        assert_eq!(prompt.leader.as_deref(), Some("Static text."));
         assert_eq!((prompt.common, prompt.subagent), (None, None));
-        let declared =
-            json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":"subagent"}});
+        assert!(extension_prompt(&json!({"name":"fixture"}), false).is_none());
+        let prompt = extension_prompt(&json!({"name":"fixture"}), true).unwrap();
+        assert_eq!(prompt.common.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn context_adds_text_only() {
         assert_eq!(
-            extension_prompt(&declared, Some("Bound text.".into()), false)
-                .unwrap()
-                .subagent
-                .as_deref(),
-            Some("Bound text.")
+            context_text(Some(json!("Branch main.")), None).as_deref(),
+            Some("Branch main.")
         );
-        assert!(extension_prompt(&declared, None, false).is_none());
-        let declared =
-            json!({"name":"fixture", "prompt":{"handler":"prompt", "audience":"common"}});
-        let prompt = extension_prompt(&declared, Some("Bound common text.".into()), true).unwrap();
-        assert_eq!(prompt.common.as_deref(), Some("Bound common text."));
-        assert_eq!((prompt.leader, prompt.subagent), (None, None));
+        assert_eq!(context_text(Some(json!(null)), None), None);
+        assert_eq!(context_text(Some(json!("  ")), None), None);
+        assert_eq!(context_text(Some(json!({"branch":"main"})), None), None);
+        assert_eq!(
+            context_text(Some(json!("x".repeat(CONTEXT_BYTES + 1))), None),
+            None
+        );
+        assert_eq!(context_text(None, None), None);
     }
 
     #[test]
@@ -2777,16 +2757,16 @@ mod tests {
         let result = |names: &[&str]| Bound {
             bound: names.iter().map(|s| (*s).into()).collect(),
             grants: None,
-            prompt: None,
         };
         assert!(
             check_bind(
                 &decl,
-                &result(&["plain", "g.call", "hooks/before", "prompt"])
+                &result(&["plain", "g.call", "hooks/before", "context"])
             )
             .is_ok()
         );
         for tools in [
+            &["plain", "g.call", "prompt"][..],
             &["g.call"][..],
             &["plain", "g.call", "hooks/after"][..],
             &["plain", "plain", "g.call"][..],

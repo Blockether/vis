@@ -92,7 +92,8 @@ CARGO_PROFILE_RELEASE_LTO=thin cargo build --locked -j2 --release \
 cargo run --locked -j2 -p vis-extension-test --example handshake -- target/release/examples/greet
 ```
 
-The SDK supports flat tools, static and dynamic prompts, and call-owned input
+The SDK supports flat tools, a fixed prompt that goes into the manifest, a
+`context` callback that adds text before each turn, and call-owned input
 and bus handles. The pipe codec supports bulk chunks; extension RPC has no
 operation opening a bulk stream yet. Named packages, input validators, Views,
 and jail process wrappers are not part of this SDK surface.

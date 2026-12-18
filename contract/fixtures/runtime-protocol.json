@@ -79,12 +79,11 @@
       }
     },
     "Report bound tools with no additions": {"definition": "bind_result", "value": {"bound": ["echo"]}},
-    "Report bound tools, requested grants and prompt text": {
+    "Report bound tools and requested grants": {
       "definition": "bind_result",
       "value": {
         "bound": ["echo"],
-        "grants": [{"path": "/work/input", "mode": "read", "reason": "Read the input."}],
-        "prompt": "Use echo to return a message."
+        "grants": [{"path": "/work/input", "mode": "read", "reason": "Read the input."}]
       }
     },
     "Call a tool with one argument object": {
@@ -205,10 +204,10 @@
       "rule": "pattern",
       "value": {"root": "/work/example", "implementation": "example/extension.ex#echo\u0085"}
     },
-    "The bind prompt must be a string": {
+    "A bind result cannot carry prompt text": {
       "definition": "bind_result",
-      "rule": "type",
-      "value": {"bound": ["echo"], "prompt": []}
+      "rule": "additionalProperties",
+      "value": {"bound": ["echo"], "prompt": "Use echo."}
     },
     "A package tool failure cannot hold success fields": {
       "definition": "package_error",

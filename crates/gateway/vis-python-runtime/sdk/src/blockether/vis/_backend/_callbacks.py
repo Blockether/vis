@@ -147,7 +147,7 @@ class ClientExtensions:
             for key in ("prompt", "version", "kind"):
                 value = getattr(extension, key)
                 if value is not None:
-                    manifest[key] = True if callable(value) else value
+                    manifest[key] = value
             # Not tied to the prompt: a later prompt update must not change the declaration.
             if extension.prompt_audience != "all":
                 manifest["prompt_audience"] = extension.prompt_audience

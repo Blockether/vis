@@ -116,7 +116,7 @@ fn json_types<'a>(field: &'a Value, types: &mut std::collections::BTreeSet<&'a s
     }
 }
 
-/// Merge tool rows and the prompt callback declaration into caller-supplied
+/// Merge tool rows, the prompt and the context callback into caller-supplied
 /// package metadata. Implementation selection belongs to the package contract.
 pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> {
     extension.validate()?;
@@ -127,10 +127,11 @@ pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> 
     };
     if map.contains_key("tools")
         || map.contains_key("groups")
-        || (extension.prompt_callback.is_some() && map.contains_key("prompt"))
+        || (extension.prompt.is_some() && map.contains_key("prompt"))
+        || (extension.context.is_some() && map.contains_key("context"))
     {
         return Err(Error::Declaration(
-            "The SDK supplies tools and the prompt callback.".into(),
+            "The SDK supplies tools, the prompt and the context callback.".into(),
         ));
     }
     let mut definitions = match map.remove("$defs") {
@@ -167,8 +168,16 @@ pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> 
         }
         map.insert("$defs".into(), Value::Object(definitions));
     }
-    if extension.prompt_callback.is_some() {
-        map.insert("prompt".into(), json!({"handler": "prompt"}));
+    if let Some(prompt) = &extension.prompt {
+        map.insert("prompt".into(), json!(prompt));
+    }
+    if extension.context.is_some() {
+        map.insert("context".into(), json!({"handler": "context"}));
+    }
+    if !map.contains_key("prompt") && !extension.tools.is_empty() {
+        return Err(Error::Declaration(
+            "An extension with tools needs a prompt.".into(),
+        ));
     }
     metadata.sort_all_objects();
     Ok(metadata)

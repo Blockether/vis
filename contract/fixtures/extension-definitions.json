@@ -2,6 +2,7 @@
   "contract_version": 2,
   "name": "vis-definitions",
   "description": "Return a named result.",
+  "prompt": "Use lookup to return a name.",
   "tools": [
     {
       "id": "lookup",

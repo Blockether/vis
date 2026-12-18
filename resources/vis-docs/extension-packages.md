@@ -561,7 +561,8 @@ and a fragment for the runtime if needed. Vis checks the selected runtime's entr
 {"python": "extension.py"}
 ```
 
-Use shared `prompt` text. Each runtime can append text when binding. Put shared result schemas in top-level
+Use shared `prompt` text; a package with tools needs it. Runtimes add per-session text only through the
+`context` callback. Put shared result schemas in top-level
 `$defs` in `vis-extension.json`. In each matching `result`, use a reference such as
 `{"$ref": "#/$defs/Greeting"}`.
 

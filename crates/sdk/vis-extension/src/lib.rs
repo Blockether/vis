@@ -48,12 +48,13 @@ pub trait Tool {
     fn declaration(&self) -> Result<Value>;
 }
 
-/// A dedicated worker with flat and grouped tools and an optional prompt callback.
+/// A dedicated worker with flat and grouped tools, a fixed prompt and an optional
+/// context callback.
 #[derive(Default)]
 pub struct Extension {
     tools: BTreeMap<String, Rc<dyn Tool>>,
     prompt: Option<String>,
-    prompt_callback: Option<Handler>,
+    context: Option<Handler>,
     hooks: BTreeMap<String, Handler>,
     duplicates: BTreeSet<String>,
 }
@@ -92,28 +93,31 @@ impl Extension {
         self
     }
 
-    /// Adds static text to the implementation prompt, alongside any callback.
+    /// Sets the fixed prompt. The manifest carries it, so Vis shows it
+    /// without starting the worker.
     #[must_use]
     pub fn prompt(mut self, text: impl Into<String>) -> Self {
         self.prompt = Some(text.into());
         self
     }
 
-    /// Registers the canonical `prompt` callback. Use `Box::pin(async move { ... })`.
+    /// Registers the `context` callback. Vis calls it before each turn and adds
+    /// the text after the fixed prompt. Return `None` to add nothing.
+    /// Use `Box::pin(async move { ... })`.
     #[must_use]
-    pub fn prompt_callback<F>(mut self, handler: F) -> Self
+    pub fn context<F>(mut self, handler: F) -> Self
     where
         F: for<'a> Fn(
                 &'a CallContext,
-                PromptFacts,
-            ) -> Pin<Box<dyn Future<Output = Result<String>> + 'a>>
+                ContextFacts,
+            ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + 'a>>
             + 'static,
     {
         let handler = Rc::new(handler);
-        self.prompt_callback = Some(Rc::new(move |context, arguments| {
+        self.context = Some(Rc::new(move |context, arguments| {
             let facts = decode_args(arguments);
             let handler = handler.clone();
-            Box::pin(async move { prompt_value(handler(context, facts?).await?) })
+            Box::pin(async move { context_value(handler(context, facts?).await?) })
         }));
         self
     }
@@ -139,16 +143,21 @@ impl Extension {
         if self.hooks.keys().any(|id| !identifier(id)) {
             return Err(Error::Declaration("Expected a hook identifier.".into()));
         }
-        if self.prompt_callback.is_some() && self.tools.contains_key("prompt") {
+        if self.context.is_some() && self.tools.contains_key("context") {
             return Err(Error::Declaration(
-                "A prompt callback and a tool cannot share the same ID.".into(),
+                "A context callback and a tool cannot share the same ID.".into(),
             ));
         }
-        if self.prompt.as_ref().is_some_and(|text| text.len() > 16_384) {
+        if self
+            .prompt
+            .as_ref()
+            .is_some_and(|text| text.trim().is_empty() || text.len() > 32_768)
+        {
             return Err(Error::Declaration(
-                "The static prompt exceeds 16 KiB.".into(),
+                "The prompt must hold text, at most 32 KiB.".into(),
             ));
         }
+
         Ok(())
     }
 
@@ -186,13 +195,10 @@ impl Extension {
         }
         let mut bound: Vec<_> = self.tools.keys().cloned().collect();
         bound.extend(hooks.iter().map(|id| format!("hooks/{id}")));
-        if self.prompt_callback.is_some() {
-            bound.push("prompt".into());
+        if self.context.is_some() {
+            bound.push("context".into());
         }
-        Ok(self.prompt.as_ref().map_or_else(
-            || json!({"bound": bound}),
-            |prompt| json!({"bound": bound, "prompt": prompt}),
-        ))
+        Ok(json!({"bound": bound}))
     }
 }
 
@@ -210,11 +216,12 @@ fn target(namespace: Option<&str>, id: &str) -> String {
     namespace.map_or_else(|| id.into(), |name| format!("{name}.{id}"))
 }
 
-fn prompt_value(prompt: String) -> Result<Value> {
-    if prompt.len() > 16_384 {
-        return Err(Error::InvalidResult);
+fn context_value(text: Option<String>) -> Result<Value> {
+    match text {
+        Some(text) if text.len() > 16_384 => Err(Error::InvalidResult),
+        Some(text) => Ok(Value::String(text)),
+        None => Ok(Value::Null),
     }
-    Ok(Value::String(prompt))
 }
 
 fn identifier(id: &str) -> bool {
@@ -226,10 +233,10 @@ fn identifier(id: &str) -> bool {
         && bytes.all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
 }
 
-/// Context provided by the host for the dynamic prompt.
+/// The session facts that the host gives the context callback.
 #[derive(Debug, serde::Deserialize)]
 #[non_exhaustive]
-pub struct PromptFacts {
+pub struct ContextFacts {
     pub cwd: String,
     pub session_root: String,
     pub project_root: String,

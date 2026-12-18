@@ -16,6 +16,7 @@
     }
   ],
   "name": "vis-fixture",
+  "prompt": "Use fixture.echo to return a value.",
   "version": "1.0.0",
   "contract_version": 2,
   "alias": "fixture",

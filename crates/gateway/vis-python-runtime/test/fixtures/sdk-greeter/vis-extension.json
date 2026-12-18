@@ -1,6 +1,7 @@
 {
   "contract_version": 2,
   "name": "package-sdk-greeter",
+  "prompt": "Use the sdk-greeter fixture tools.",
   "version": "1.0.0",
   "description": "Return a greeting from an extension package.",
   "category": "tools",

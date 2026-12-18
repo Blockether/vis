@@ -300,7 +300,7 @@ impl Connection {
         };
         let handler: crate::Handler = match (kind, target) {
             (Kind::Tool, name) => self.extension.tools.get(name).cloned().map(tool_handler),
-            (Kind::Callback, "prompt") => self.extension.prompt_callback.clone(),
+            (Kind::Callback, "context") => self.extension.context.clone(),
             (Kind::Callback, name) => name
                 .strip_prefix("hooks/")
                 .and_then(|id| self.extension.hooks.get(id))

@@ -556,7 +556,7 @@
         "payload": {"type": "object"}
       },
       "oneOf": [
-        {"properties": {"id": {"enum": ["activation", "context", "prompt"]}, "payload": {"$ref": "#/$defs/callback_environment"}}},
+        {"properties": {"id": {"enum": ["activation", "context"]}, "payload": {"$ref": "#/$defs/callback_environment"}}},
         {"properties": {"id": {"pattern": "^slash_commands/[^/\\s]+$"}, "payload": {"$ref": "#/$defs/slash_payload"}}},
         {"properties": {"id": {"pattern": "^hooks/[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"}, "payload": {"$ref": "#/$defs/hook_payload"}}},
         {"properties": {"id": {"pattern": "^apps/[\\s\\S]+$"}}},

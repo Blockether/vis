@@ -1,6 +1,7 @@
 {
   "contract_version": 2,
   "name": "package-sdk-async",
+  "prompt": "Use the sdk-async fixture tools.",
   "alias": "asyncpkg",
   "version": "1.0.0",
   "description": "Call tools and wait for input and Tasks.",

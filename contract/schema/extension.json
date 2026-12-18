@@ -32,8 +32,16 @@
     "category": {"$ref": "common.json#/$defs/non_blank_string"},
     "alias": {"$ref": "common.json#/$defs/non_blank_string"},
     "activation": {"$ref": "#/$defs/callback"},
-    "context": {"$ref": "#/$defs/callback"},
-    "prompt": {"oneOf": [{"type": "string", "maxLength": 32768}, {"$ref": "#/$defs/prompt_callback"}]},
+    "context": {
+      "description": "Called before each turn. It returns text, or null for none. Vis adds the text after this extension's prompt. At most 16 KiB.",
+      "$ref": "#/$defs/callback"
+    },
+    "prompt": {
+      "description": "The fixed text that Vis adds to the system prompt. Vis reads it without starting the extension.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32768
+    },
     "hooks": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/hook"}},
     "slash_commands": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/slash_command"}},
     "keybindings": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/keybinding"}},
@@ -169,17 +177,6 @@
       "additionalProperties": false,
       "required": ["handler"],
       "properties": {"handler": {"$ref": "#/$defs/handler"}}
-    },
-    "prompt_callback": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["handler"],
-      "properties": {
-        "handler": {"$ref": "#/$defs/handler"},
-        "audience": {
-          "$ref": "gateway.json#/$defs/client_extensions/properties/extensions/items/properties/prompt_audience"
-        }
-      }
     },
     "hook": {
       "type": "object",
@@ -500,6 +497,15 @@
   },
   "allOf": [
     {
+      "if": {
+        "anyOf": [
+          {"required": ["tools"], "properties": {"tools": {"minItems": 1}}},
+          {"required": ["groups"], "properties": {"groups": {"minItems": 1}}}
+        ]
+      },
+      "then": {"required": ["prompt"]}
+    },
+    {
       "if": {"required": ["runtime"]},
       "then": {"properties": {"contract_version": {"const": 2}}},
       "else": {
@@ -540,7 +546,6 @@
         "anyOf": [
           {"required": ["activation"]},
           {"required": ["context"]},
-          {"required": ["prompt"], "properties": {"prompt": {"type": "object"}}},
           {"required": ["prompt_audience"]},
           {"required": ["hooks"]},
           {"required": ["slash_commands"]},

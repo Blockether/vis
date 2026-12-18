@@ -1,6 +1,7 @@
 {
   "contract_version": 2,
   "name": "package-sdk-services",
+  "prompt": "Use the sdk-services fixture tools.",
   "version": "1.0.0",
   "description": "Use host services from an extension package.",
   "category": "tools",

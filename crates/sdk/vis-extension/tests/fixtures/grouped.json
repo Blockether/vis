@@ -1,5 +1,6 @@
 {
   "$defs": {"sdk_0_0": {"type":"object", "properties":{"wire_name":{"type":"string"}}, "required":["wire_name"]}},
+  "prompt": "Use sample.wrap.",
   "tools": [],
   "groups": [{"namespace":"sample","methods":[{
     "id":"wrap","doc":"wrap",

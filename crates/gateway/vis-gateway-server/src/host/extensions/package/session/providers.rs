@@ -218,7 +218,6 @@ mod tests {
                 },
                 Bound {
                     bound: Vec::new(),
-                    prompt: None,
                     grants: None,
                 },
                 &json!({}),
@@ -236,7 +235,6 @@ mod tests {
             "callbacks":{"get_token_fn":"token","status_fn":"status"}}]});
         let bound = Bound {
             bound: vec![target("fixture", "status_fn")],
-            prompt: None,
             grants: None,
         };
         check_bind(&decl, &bound).unwrap();

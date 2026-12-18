@@ -3,6 +3,7 @@
   "name": "greet",
   "version": "1.0.0",
   "description": "Greet a person.",
+  "prompt": "Use example.greet to greet a person.",
   "category": "tools",
   "tools": [],
   "groups": [
