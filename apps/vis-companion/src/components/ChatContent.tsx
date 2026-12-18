@@ -2285,7 +2285,7 @@ export const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 bg-thinking-surface px-3 py-2 text-ui text-dialog-foreground ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 bg-thinking-surface px-3 py-2 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set

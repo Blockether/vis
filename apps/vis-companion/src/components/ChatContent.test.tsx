@@ -195,7 +195,7 @@ describe('spoken transcript', () => {
 // User report (screenshot): THINKING read as a brown italic quote with a blank line
 // between every sentence. It now reads like CODE and RESULT: upright, body ink, tight gaps.
 describe('thinking band look', () => {
-  it('sets the label and the prose upright, in body ink, with tight paragraph gaps', () => {
+  it('sets the label and the prose upright, in quiet ink, with tight paragraph gaps', () => {
     const view = render(<ThinkingBand>{'First thought.\n\nSecond thought.'}</ThinkingBand>);
     const band = view.container.querySelector('section') as HTMLElement;
     const label = view.getByText('THINKING');
@@ -204,8 +204,9 @@ describe('thinking band look', () => {
     const body = band.querySelector('[data-search-peek], section > div:last-child') as HTMLElement;
     expect(body).not.toHaveClass('italic');
     expect(body).toHaveClass('[&>div>p]:my-1');
-    expect(band).toHaveClass('text-dialog-foreground');
-    expect(band).not.toHaveClass('text-thinking');
+    // Thinking is an aside: quiet ink, quieter than the answer.
+    expect(band).toHaveClass('text-dialog-hint');
+    expect(band).not.toHaveClass('text-dialog-foreground');
   });
 });
 
