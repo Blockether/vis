@@ -244,20 +244,17 @@ fn fold_key(
             }
         })
     };
-    // A single new result should not starve a broad, settled prefix.
+    // Old settled turns hold most of the context. Recent steps free little, so
+    // suggesting them first loops: fold, regrow, warn again (Revamp session, t7).
     let next = vis_engine::fold::folded_turn_prefix(ledger).saturating_add(1);
-    if steps
-        .iter()
-        .rev()
-        .take_while(|s| s.turn == turn)
-        .take(2)
-        .count()
-        < 2
-        && let Some((first, last)) = widest_range(prior.difference(&blocked_turns).copied())
+    if let Some((first, last)) = widest_range(prior.difference(&blocked_turns).copied())
         && first == next
-        && last > first
     {
-        return Some(format!("t{first}-t{last}"));
+        return Some(if first == last {
+            format!("t{first}")
+        } else {
+            format!("t{first}-t{last}")
+        });
     }
     if let Some(key) = step_key(turn) {
         return Some(key);
@@ -341,8 +338,13 @@ mod tests {
         );
         assert_eq!(
             fold_key(12, [1, 2, 3, 10].into_iter(), scopes(12, [1, 2, 4, 5]), &[]).as_deref(),
+            Some("t1-t3"),
+            "old unfolded turns come before recent steps"
+        );
+        assert_eq!(
+            fold_key(12, [10].into_iter(), scopes(12, [1, 2, 4, 5]), &[]).as_deref(),
             Some("t12/i4-i5"),
-            "prefer settled current work, keeping the longest reusable prefix on ties"
+            "without an unfolded prefix, fold settled current work"
         );
     }
 
