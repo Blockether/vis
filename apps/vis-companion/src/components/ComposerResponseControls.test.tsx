@@ -56,6 +56,10 @@ describe('composer response controls', () => {
     // User report: the model reads as a pill, with a rule between name and level.
     expect(model).toHaveClass('border');
     expect(model.querySelector('[data-model-rule]')).toBeInTheDocument();
+    // User report: on a phone the pill crowded the row. There it shows the logo alone.
+    expect(within(model).getByText('Claude Opus 5.5')).toHaveClass('max-sm:hidden');
+    expect(within(model).getByText('Balanced')).toHaveClass('max-sm:hidden');
+    expect(model).toHaveClass('max-sm:w-8');
   });
 
   it.each([
