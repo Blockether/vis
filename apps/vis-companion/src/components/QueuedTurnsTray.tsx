@@ -171,7 +171,7 @@ export function QueuedTurnsTray({
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
                     <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
-                      <span className="min-w-0 flex-1 truncate text-ui text-dialog-foreground">
+                      <span className="min-w-0 flex-1 truncate text-title leading-4 text-dialog-foreground">
                         {hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length) ? (
                           <QueuedPreview item={item} client={client} sid={sid} />
                         ) : (
