@@ -5,6 +5,632 @@ writes each section from the `Changelog:` and `Breaking:` commit trailers.
 
 ## [Unreleased]
 
+## [v1.10.0] - 2026-12-18
+
+### Highlights
+
+- Extensions: the prompt is fixed text in `vis-extension.json`; per-session text comes from a `context` callback.
+- Time values follow one rule: typed timeouts are seconds, stored durations end `_ms`, instants end `_at`.
+- Companion: new settings layout, model picker, image editor and interactive previews in chat.
+- Sessions without extensions can run on bundled MicroPython when CPython is missing.
+
+### Breaking changes
+
+- API: Read idle_ms, uptime_ms and timeout_ms instead of idle_s, uptime_s and timeout_secs; loose extensions send timeout_ms and wait_ms. <!-- 42a1c54e9 -->
+- API: Read started_at, finished_at, published_at, resets_at, fetched_at, expires_at, step_ms and elapsed_ms instead of the old *_at_ms, since_ms and *_secs keys; hook started_at/ended_at and prompt audit times are now epoch milliseconds. <!-- 78a28aee9 -->
+- Agents: Read busy_started_at instead of busy_since; read elapsed_ms for the current agent or team time. <!-- f5a2d2c17 -->
+- Council: Pass task.wait(timeout=<seconds>) instead of timeout_ms, council.ask*(reply_timeout=...) instead of reply_timeout_s, and seconds to shell wait, result and wait_first. <!-- 5f36c5376 -->
+- Council: With reply_required=True, name the sessions in ping=[...]; ping="all" is refused. <!-- d61fc935c -->
+- Council: Use the short ids (a2, w1, p19) or a bare session UUID; old long task handles are refused. <!-- 4419984f4 -->
+- Engine: If you pinned a large title model, remove the pin or select a supported small model to keep model-generated titles. <!-- 801189a55 -->
+- Extensions: Replace extension requests and approve with declared permissions and run /reload. <!-- 040df104e -->
+- Extensions: Move prompt text into vis-extension.json and return text from a context callback instead of a prompt callback. <!-- 468de16a9 -->
+- History: read_session no longer takes view, iteration, block, offset, limit, log or text_offset; walk the index instead. <!-- 1ff506a4c -->
+- History: Session.inspect and GET /v1/sessions/:sid/inspect are gone; call Session.history() or GET /v1/sessions/:sid/history and read texts with .read(). <!-- 9587900b4 -->
+- History: read_session() and Session.history() have no session usage; sum turns[i].usage instead. <!-- 8a9244f4a -->
+- Python: If you configured a different interpreter, select CPython 3.12 or newer. <!-- 8d59c37d6 -->
+- Python: Code that base64-decoded the result of read_attachment in py3 uses the bytes directly. <!-- 9d0babb7c -->
+- Runtime: When upgrading to SDK 0.10.0, use the provider fleet returned by router edits and read remote shell logs through the client instead of a local path. <!-- d92087a65 -->
+- Runtime: For Vis subprocesses, use env=None or update a copy of os.environ instead of passing a partial or empty environment. <!-- 3969469db -->
+- SDK: Pass a std::time::Duration as timeout to vis_lang::wait_for_changes, CallContext::input_poll and CallContext::bus_poll. <!-- b5187bb33 -->
+- SDK: Use duration= for notify.*, and flush= and timeout= for View.open and vis.ui.app, all in seconds, instead of duration_ms, flush_ms and timeout_ms. <!-- 2daab53d5 -->
+- Settings: Remove toggles.introspection from your config. Disabling session reads is no longer supported. <!-- 856ad7eaa -->
+- Terminal: Use Home instead of Ctrl+A to move to the start of the line. <!-- 3d741d120 -->
+
+### Added
+
+- Audio: Companion records smaller Astra audio attachments when AAC is available, and local transcription reads MP3 and AAC in M4A. <!-- 42143b51e -->
+- Brand: Vis now has a yellow-striped V, light and dark logos, and matching app and browser icons. <!-- c0111a493 -->
+- Chat: After a reply, press Tab or tap a suggestion to edit it before sending. <!-- 253257c99 -->
+- Cli: Use vis infer for text, image, and audio decisions, and download the D3 Edge image projector with --projector. <!-- 3107fa3fa -->
+- Clients: Model menus can pin a model on one account of a provider, and the session shows which account it runs on. <!-- 129567689 -->
+- Companion: Files, Review, Processes and Live now have icons beside their names. <!-- 1c55e54cf -->
+- Companion: Source and Preview now share a rounded border and match the height of Finder. <!-- 2a7329345 -->
+- Companion: The Processes tab now shows live output with a process switcher, copy and expand controls. <!-- 765636685 -->
+- Companion: Tap a marked session ID in a message to open that session in Companion. <!-- c03b22554 -->
+- Companion: Session links in chat show the session title and follow renames. <!-- 8f6f705d9 -->
+- Companion: Paste a marked session ID to see its title and Vis icon before sending. <!-- 2d7a642e5 -->
+- Companion: Pasted web links show available page titles, and words no longer touch image chips in chat. <!-- 7cd1a682f -->
+- Companion: Open Model routing directly in machine settings without expanding Providers. <!-- eb5a35354 -->
+- Companion: Machine settings now group Agents and Subagents under Routing without preset counts or descriptions. <!-- 834eea3b5 -->
+- Companion: Routing now explains how to choose models for chat and delegated tasks. <!-- 05b9db381 -->
+- Companion: Find Routing under LLM Providers, with compact dividers for settings subsections. <!-- 6e2ab3baa -->
+- Companion: A filled pill highlights the selected routing mode for agents and subagents. <!-- f2bd9e42d -->
+- Companion: Models now separates provider accounts, routing and behavior into three tabs. <!-- 48b78022e -->
+- Companion: Switch between Agents and Subagents directly in Routing without expanding rows. <!-- 523758d1f -->
+- Companion: The session sidebar has shorter tabs, tighter file rows and icons for open and closed folders. <!-- fbaa0de3c -->
+- Companion: Record and preview audio, camera or screen clips in Companion and send them to a compatible model. <!-- 808cfb76f -->
+- Companion: Use the eye beside a Markdown file name to switch between source and preview on phones and desktops. <!-- 3e6783440 -->
+- Companion: Use the eye beside an HTML file to preview its styles and run embedded scripts in isolation. <!-- 6a483f32f -->
+- Companion: The machine switch stays at the bottom of the sessions panel. <!-- 3bdca9b69 -->
+- Companion: Use arrows to scroll through file tabs or pick an open file from the tab count menu. <!-- e4158c39b -->
+- Companion: Open settings for the selected machine from the bottom of the sessions list. <!-- 13c620a4e -->
+- Companion: Check provider usage and reset times in the new desktop status bar. <!-- 4036765bb -->
+- Companion: Open an edited file in Review from the arrow beside its path in Activity. <!-- 8c4726a7d -->
+- Companion: Use the arrows on a crowded file bar to reveal the next hidden tab without switching files. <!-- b628dbaa1 -->
+- Companion: Open files in Finder or an editor from the tab bar and see more code when the path row is empty. <!-- 70420f5a8 -->
+- Companion: Search and preferences sit beside the new project button when the session list is visible. <!-- 4375f5700 -->
+- Companion: The message list shows numbered two-line prompts and previews a message when the pointer rests on it. <!-- 376287315 -->
+- Companion: A small clock marks the time until each usage limit resets. <!-- 101ae9e20 -->
+- Companion: The session list toggle stays next to the VIS logo with or without a session open. <!-- 69457a761 -->
+- Companion: The outline labels turns T1, T2 and so on, with a dot for running replies and no label for completed ones. <!-- eb507aac7 -->
+- Companion: The top bar no longer shows the VIS name and eye logo. <!-- 7096f2c83 -->
+- Companion: Use the arrows beside the sidebar toggle to go back and forward through sessions you visited. <!-- 0b5629313 -->
+- Companion: Suggestions above the message field now use italics and show the Tab shortcut on desktop. <!-- 3f9960fcf -->
+- Companion: A yellow line and a label above the suggestion leave more room for its text. <!-- 2073fdbe2 -->
+- Companion: Slash commands like /goal appear as chips in the editor and chat history. <!-- 168667045 -->
+- Companion: Browse project, installed and extension skills in separate tabs in Settings. <!-- 4b1257c54 -->
+- Companion: Open Resources on the desktop usage bar to compare shell CPU and memory across sessions and filter terminals. <!-- 97b70efe4 -->
+- Companion: Switch between speech, generation, decision models and idle timeouts in the Engines tab bar. <!-- 0b2299cd6 -->
+- Companion: Settings now opens over the whole window instead of a framed box. <!-- 772848337 -->
+- Companion: A new session now asks "What's next in <project>?" instead of a generic prompt. <!-- 55bf7a30f -->
+- Companion: Settings shows a search icon in place of its title bar; click it to search. <!-- 3a73b144b -->
+- Companion: The Settings search icon sits at the left of its band. <!-- 79d5a6975 -->
+- Companion: Settings now lists its sections on the left and shows one at a time. <!-- c478e2ec4 -->
+- Companion: Settings lists the machine and its sections under one Machines heading. <!-- 260a37073 -->
+- Companion: Settings pages show each group as a titled card of rows. <!-- 1437d14dd -->
+- Companion: The keep-awake menu has a ? button that explains On, Agent and Off. <!-- 98a723713 -->
+- Companion: The Companion lists provider accounts and can add, sign in, sign out and read limits for each one. <!-- 92721c93e -->
+- Companion: The Companion session header shows which account the session runs on. <!-- ccce847db -->
+- Companion: The Companion asks whether a sign-in with a known team workspace is the same account or a new one. <!-- 5f4c9112c -->
+- Companion: The model picker opens above the model button, with providers, models, reasoning and speed in one panel. <!-- dd79d5d43 -->
+- Companion: Attached source files open as code with syntax colours and line comments, for about 90 languages. <!-- e6dec6447 -->
+- Companion: The composer shows only the model; reasoning, thinking summary and speed are set in the model picker. <!-- d2ce9a9c5 -->
+- Companion: The composer shows the model with its logo and reasoning level next to the send button. <!-- 53413ee94 -->
+- Companion: In the composer, send sits next to the text, the microphone next to +, and the model on the right. <!-- fa511c65f -->
+- Companion: The next-message suggestion no longer shows a Tab badge; Tab still accepts it. <!-- d8c390448 -->
+- Companion: Starting hands-free voice no longer shows a "Finishing microphone setup" notice above the composer. <!-- e050fd613 -->
+- Companion: The model chip shows the reasoning level in brackets and italic, for example (balanced). <!-- d30bea990 -->
+- Companion: The send button is filled in the accent colour, and the composer buttons are evenly spaced. <!-- 3dca53fb8 -->
+- Companion: Denying the microphone, camera or screen prompt no longer shows "Recording permission denied." over the composer. <!-- f17627a2b -->
+- Companion: The turn outline rail and its previews no longer show next to the transcript. <!-- 6e0ba8255 -->
+- Companion: The session list is flatter: folder icons, quiet captions, no row rules. <!-- 2dc4c3b12 -->
+- Companion: In a session, ← opens the leader and → opens the working subagent. <!-- 9cb04614e -->
+- Companion: The session list starts with a Projects header; add a project or fold them all from there. <!-- 17fb58b16 -->
+- Companion: Start a session from the top of the list or the plus on a project, no menu needed. <!-- 4b3ca7538 -->
+- Companion: Companion builds reject missing license evidence and include the font license. <!-- 876424df4 -->
+- Companion: Starred sessions are pinned above projects, project lists scroll without pages, and New session sits at the bottom on phones. <!-- 0626c163f -->
+- Companion: Pinned sessions can be folded, and the fold arrow sits right of the name, shown on hover on desktop. <!-- 68dbfb2f7 -->
+- Companion: Project headers drop their session counts and show a dot when something is new. <!-- 918384a2c -->
+- Companion: Cards, buttons, fields and menus have slightly rounded corners. <!-- 3c2f820fc -->
+- Companion: Copy and fork now sit as icons under each message, not in its header. <!-- ae07c579f -->
+- Companion: On a phone the answer footer shows the model and time; tap the icon for all stats. <!-- f2917684a -->
+- Companion: One search: the sidebar search lists the open session's matches first, and Cmd+F opens it. <!-- d2b7ac68c -->
+- Companion: The session menu opens from a down arrow next to the session title, or from the title itself. <!-- 97767d0ed -->
+- Companion: Image editing opens a full editor with pen, text, rectangle, eraser, stroke width and more colours. <!-- e0abcade7 -->
+- Companion: The session title menu now offers Pin, Rename, Fork, Archive and Delete, and sessions are pinned instead of starred. <!-- 4ebc050e0 -->
+- Companion: The desktop sidebar now starts with Vis and its menu, as in Codex; with the sidebar hidden, a pencil starts a new session. <!-- ff1053d0e -->
+- Companion: Step digests show a short title and an icon for commands, edits or attachments alongside the counts. <!-- 8488c5c23 -->
+- Companion: Compare named designs and use interactive previews in the chat. <!-- 8c85a8d0d -->
+- Context: Fold receipts show estimated savings or growth and diagnostics retain the next input measurement. <!-- 00884e02d -->
+- Council: task.wait takes timeout in seconds and mode="all"; council.ask takes reply_timeout. <!-- 5f36c5376 -->
+- Council: council.changed() also wakes on a ping to the session and lists it in pings. <!-- cb42cc5ec -->
+- Council: Council can name the sessions that changed a file and ping only them. <!-- d93ebb99c -->
+- Council: Council tasks, workers and processes now show short ids like a2, w1 and p19. <!-- 4419984f4 -->
+- Extensions: External agents that use vis-agent mcp serve, such as Claude Code, can subscribe to vis://council/changes to learn of Council pings. <!-- 4a664689c -->
+- Extensions: Extensions whose tool parameters name a time unit, such as timeout_ms, now get a warning; use timeout in seconds. <!-- f81aab6f8 -->
+- Extensions: MCP tools are bound as native calls, such as linear.get_issue(id). <!-- 8f11b38b9 -->
+- Extensions: MCP prompts are callable as server.prompts.name(...), and MCP resources show in list_attachments() and read with read_attachment(). <!-- f2f276573 -->
+- Extensions: Extension prompts come from the manifest; per-session text comes from the context callback. <!-- 468de16a9 -->
+- Files: Files shows Git status in the folder tree and search results. <!-- d921dd0ab -->
+- Gateway: Language tools can follow file changes across commits and restores, and queued builds no longer wait indefinitely. <!-- 0191f6c09 -->
+- Gateway: MCP clients can subscribe to workspace changes, and Rust REPLs can warm up in the background without blocking the caller. <!-- 3fbcb34bd -->
+- Gateway: Choose when Vis prevents idle sleep and see whether the gateway holds a sleep lock. <!-- 0c5587342 -->
+- Gateway: Gateway start accepts --identity auto, local, remote or disabled. <!-- dddfedb2a -->
+- History: read_session shows an index; `await x.read()` reads any text whole. <!-- 1ff506a4c -->
+- History: read_session shows each block's shells with exit codes and each iteration's routing failures. <!-- 59451cc1c -->
+- History: Extensions read history with Session.history(), the same index the agent gets from read_session. <!-- 9587900b4 -->
+- Jail: Windows sessions support process groups, priority and resource limits for subprocesses, and pass inherited handles through the sandbox. <!-- c49afa43f -->
+- Llm: Saved provider sign-ins move to ~/.vis/auth/ on update. <!-- 30fb2e6a6 -->
+- Manual: Docs and Extension Center share light and dark themes, custom disclosure arrows and a text-only extension list. <!-- dcc1ce857 -->
+- Manual: Extension rows show stars and downloads at the top right, and the header uses new catalog and theme icons. <!-- 4d75ca3b4 -->
+- Manual: Tags sit beside extension names, with stats and dates in a separate column on wide screens. <!-- 6b479fbce -->
+- Manual: Extension rows show the update date beside the version, with stats alone at the top right. <!-- 8ae8512be -->
+- Models: The gateway can add provider accounts and sign in, sign out and read status and limits per account. <!-- eb6394806 -->
+- Models: A session and its new subagents stay on the provider account they ran on. <!-- b8fe7c0ae -->
+- Models: A model picked with an account runs on that account first. <!-- b2e473c84 -->
+- Models: A model out of quota no longer blocks the account's other models, project providers out of quota are skipped when routes are chosen, and a provider is retried with one request when its limit resets. <!-- 015df6612 -->
+- Models: When a new sign-in has the same team workspace as another account, Vis asks whether it is the same account instead of guessing. <!-- 2f3fb3b64 -->
+- Oauth: The Vis sign-in page now shows a distinct symbol for each result in light and dark mode. <!-- 8a243961a -->
+- Oauth: The sign-in page animates the result and lets you return to Vis on mobile or close the tab on desktop. <!-- 72f94fdb9 -->
+- Oauth: The sign-in page now stacks three tiles and draws the result on top. <!-- 79d3b800f -->
+- Oauth: The sign-in animation traces a curve from a local peak to a higher one. <!-- 356cb0886 -->
+- Picker: The model picker lists the strongest model first, shows what each model reads, and stays in place after a refresh. <!-- fb4430512 -->
+- Python: Vis checks that the system Python is CPython before starting a Python worker. <!-- 8d59c37d6 -->
+- Python: In Python, read_attachment returns bytes, and a print of it or of an MCP answer shows short text, not base64 or a whole mapping. <!-- 9d0babb7c -->
+- Python runtime: Agents use show, grep and edit for files instead of cat, sed and rg in the shell. <!-- 75ad426e3 -->
+- Resources: The resources panel shows how much memory Vis uses next to other programs and free memory. <!-- d67758ac7 -->
+- Resources: The resources panel shows CPU and swap use next to memory. <!-- 65dff2f6a -->
+- Runtime: On supported macOS and Linux machines, new sessions without extensions can use bundled MicroPython when system CPython is unavailable. <!-- 842c88235 -->
+- Runtime: New sessions without extensions use bundled MicroPython automatically when system CPython is unavailable, including on Windows x64. <!-- a74a930ae -->
+- Runtime: The portable runtime supports Windows arm64 sessions, dependency-free tools on Unix and more checkpoint data. <!-- efdf731d4 -->
+- Runtime: Vis now builds its Python runtime and SDK from the same checkout and reuses unchanged runtime packages. <!-- 59282114a -->
+- Runtime: Both Unix Python engines now use the same SDK and contract files, including when a cached runtime is packaged. <!-- c19756030 -->
+- Runtime: Use detach=True on macOS and Linux without a jail to start a command without a Vis task or logs. <!-- e9c5b540e -->
+- Runtime: Python sessions preserve shared containers across restarts, and portable sessions can parse Python source and run commands through the gateway. <!-- 00c713a6e -->
+- Runtime: Both Python engines preserve binary process input and output through the gateway, and portable Python handles more syntax. <!-- 61aae68f9 -->
+- Runtime: Both Python engines support empty or replacement process environments and check signal zero without killing the task. <!-- ddf928c67 -->
+- Runtime: Both Python engines can request a new POSIX session without detaching the child from gateway supervision. <!-- c141749df -->
+- Runtime: Python subprocess calls accept preexec_fn made from os.setsid, os.setpgrp, os.umask, os.nice, resource.setrlimit and signal resets; the jail applies them before exec. <!-- a716f03fe -->
+- Runtime: Python sessions can pass open file descriptors to jailed subprocesses with pass_fds on both engines. <!-- 9c3ca8190 -->
+- SDK: Rust extensions can score text, images or WAV audio and check local model availability. <!-- 8a07522b7 -->
+- SDK: The Python SDK can add provider accounts and sign in, sign out and read limits per account. <!-- 83b004e24 -->
+- Sessions: A session can be pinned to one account of a provider. <!-- 93516386e -->
+- Settings: Agents and subagents can always read saved sessions on this gateway. <!-- 856ad7eaa -->
+- Speech: Vis shows the projector installation command when D3 image weights are missing. <!-- e66c86512 -->
+- Speech: D3 Edge can use images after installing its optional projector. <!-- 5c193d9d9 -->
+- Speech: Extensions can generate text from prompts, images or audio with local GGUF models listed in Engines. <!-- d2bf02c9c -->
+- Speech: See available local engines and devices and run MLX text models on Apple Silicon with the optional helper. <!-- 5412c2d62 -->
+- Terminal: The terminal client lists provider accounts, adds one with a label and signs in or out of each. <!-- 32460d13e -->
+- Terminal: The terminal client asks whether a sign-in with a known team workspace is the same account or a new one. <!-- 6f8bdc7e1 -->
+- Voice: Choose speech engines of your signed-in providers, such as OpenAI or ChatGPT dictation, beside the local ones. <!-- a7886e138 -->
+- Voice: Hands-free voice can use your provider's speech engines, such as ChatGPT dictation, and falls back to local speech. <!-- c97a92b8a -->
+- Windows: On Windows, jailed commands reach allowed domains through the proxy, and pip and pytest work in the jail. <!-- 524c3c849 -->
+
+### Changed
+
+- History: read_session no longer shows a session usage total; each turn keeps its own. <!-- 8a9244f4a -->
+
+### Fixed
+
+- API: Shell snapshots now report idle_ms and timeout_ms in milliseconds. <!-- 42a1c54e9 -->
+- API: Wire times now use *_at keys in epoch milliseconds and durations use *_ms keys. <!-- 78a28aee9 -->
+- API: The shell API accepts the documented environment, session and launch options. <!-- 87ec3bc0a -->
+- API: A block no longer fails after 4096 tool calls. <!-- 3185ec446 -->
+- Agents: Agent and team times in Council, read_session and the SDK no longer read 0 while agents work. <!-- f5a2d2c17 -->
+- Attach: Attached files such as .py, .rs or .ts now get their real media type instead of application/octet-stream. <!-- 0220c5f39 -->
+- Audio: Models that accept the imported audio format receive the file directly, including when you send a queued message now. <!-- 6a30b52e5 -->
+- Ci: The Python SDK now includes response types for gateway resources. <!-- c6fc20d61 -->
+- Companion: MCP server rows have even spacing and no longer show tool counts. <!-- 8acf76a78 -->
+- Companion: Queuing a message scrolls to the latest reply and follows it as it grows. <!-- ed68b860b -->
+- Companion: Files lists hidden and empty folders on demand and shows Markdown in a readable layout with a Source and Preview switch. <!-- c2f59be8c -->
+- Companion: Machine settings no longer show Automations or an empty Extensions section. <!-- 47a98d92d -->
+- Companion: Widening the side panel now leaves more room for chat. <!-- b569a3666 -->
+- Companion: Click anywhere on a source line or drag across lines to comment in Files. <!-- 484fb2ca0 -->
+- Companion: Review actions show a hand across the whole button and only highlight when available. <!-- be307a16c -->
+- Companion: Markdown and diff view controls now have square corners and a visible divider between options. <!-- 72ba6a7eb -->
+- Companion: Verbosity, Codex speed and automation controls now react while the gateway saves the change. <!-- a43e63c82 -->
+- Companion: Markdown previews now fill the Files pane with a small margin on each side. <!-- 456138c4c -->
+- Companion: Settings switches and choices respond immediately and revert if the gateway refuses the change. <!-- 47e254b31 -->
+- Companion: Buttons now show a hand across their entire clickable area, including over icons, and a blocked cursor when disabled. <!-- 5faa20049 -->
+- Companion: The Processes tab appears only when there are processes to show. <!-- 5173d19d3 -->
+- Companion: Expand either model setting under Providers to edit session or subagent models. <!-- cf05e45b6 -->
+- Companion: Opening Settings no longer pushes Theme down when thinking modes load. <!-- 8bc73ad87 -->
+- Companion: The saved thinking modes switch stays active while Settings refreshes. <!-- b9a876701 -->
+- Companion: Each process has a left chevron to toggle output and a status dot next to its running time. <!-- a6fc7cabc -->
+- Companion: Expanded logs fill the window. Process output no longer shows a fake cursor or a process counter. <!-- 634552ae2 -->
+- Companion: Companion draws sequence diagrams without a language label and accepts Mermaid labels in any case. <!-- 1206ad0a2 -->
+- Companion: Paste a session ID and start typing after the link without adding a space yourself. <!-- d9b66ee5a -->
+- Companion: Scrolling up loads older turns without a count divider, even if the browser misses the history marker. <!-- 5fd1ab454 -->
+- Companion: Links are clickable before sending, and pasted text no longer sticks to an image. <!-- 2858040f1 -->
+- Companion: Mermaid diagrams no longer need a separate download when you open a chat. <!-- 057df4406 -->
+- Companion: Selecting chat text no longer highlights the turn status or timer. <!-- 17a18b7b8 -->
+- Companion: Routing now highlights the entire active tab, like Files and Review. <!-- 5ef76700d -->
+- Companion: Routing tabs take up less vertical space. <!-- 6e1c39e48 -->
+- Companion: Switching sessions restores both sidebars, the selected tab, open files and expanded folders. <!-- 24c246817 -->
+- Companion: Files restores the list and scroll position immediately while checking for changes in the background. <!-- 06514e15c -->
+- Companion: The transcript keeps your place as a reply finishes and a next-prompt suggestion arrives. <!-- c780341cd -->
+- Companion: The Files sidebar no longer triggers a React Compiler error in development. <!-- 347878990 -->
+- Companion: Accounts with only unlimited quotas no longer show an expandable limits row. <!-- 1bddd9518 -->
+- Companion: The phone sidebar stays open after a tap and the transcript scrolls without a visible scrollbar. <!-- 6c180bef0 -->
+- Companion: The provider menu now uses plug and brain icons for Reconnect and Thinking level. <!-- fc8755cdd -->
+- Companion: The file search bar now uses smaller icons. <!-- 15c2387f7 -->
+- Companion: Sidebar tabs now sit closer together with text aligned to the icons. <!-- 74ab53f79 -->
+- Companion: The sidebar gives tabs more room and shows background tasks under Tasks with a pulse icon. <!-- 66be2a075 -->
+- Companion: Switch between Markdown source and preview on mobile and see a balanced file header. <!-- 550d8d817 -->
+- Companion: Source and Preview sit on the right and take less space on phones. <!-- 661b053f0 -->
+- Companion: Draw with a bottom toolbar and undo or redo strokes with keyboard shortcuts. <!-- affa1e33b -->
+- Companion: The image toolbar has even margins and closing a session stream no longer logs a false warning. <!-- 012ec40d0 -->
+- Companion: Copy, share and download now have the same spacing as the drawing controls. <!-- 6e533e59d -->
+- Companion: The preview icon and file name sit closer to the left edge on mobile. <!-- c60c961c7 -->
+- Companion: Loading older messages no longer shows a network error when the session renews its connection. <!-- af80ab7e3 -->
+- Companion: Closing a file preview no longer leaves the file tree stuck loading. <!-- cad1d1bb5 -->
+- Companion: The file list reloads automatically if its cached result disappears. <!-- d2aa8f130 -->
+- Companion: HTML previews fill the file pane when Chrome shrinks sandboxed pages on high-density screens. <!-- 8a7152512 -->
+- Companion: New sessions show thinking, verbosity and speed with the model without waiting for another settings request. <!-- 648a083f7 -->
+- Companion: The file list stays open by default when you open files in tabs. <!-- 0724e6eab -->
+- Companion: Scroll file tabs with the mouse wheel and keep the selected tab in view when switching files or resizing the panel. <!-- e6834e8e7 -->
+- Companion: Open the file list with a single down arrow next to the close button. <!-- 8e02714f0 -->
+- Companion: The usage bar shows provider logos and remaining limits, updated every three minutes. <!-- a18d3628a -->
+- Companion: The usage panel shows each provider and its remaining allowance on one line without tabs. <!-- ff7008630 -->
+- Companion: The message outline fades when idle and no longer narrows the conversation. <!-- 2f41840a5 -->
+- Companion: Markdown and HTML tabs keep their file icons, with preview and compact app controls beside the tabs. <!-- 8d53eb35c -->
+- Companion: Reply footers on phones show the model without its provider prefix. <!-- b28ab9641 -->
+- Companion: Usage shows reset times in a separate column on the right. <!-- 687ebb90e -->
+- Companion: Search and settings icons now match the visual size of the plus button. <!-- 7cea83142 -->
+- Companion: Usage pairs each percentage with its bar and each reset time with its clock, leaving more room for account names. <!-- 3d1b6d3cb -->
+- Companion: Search and settings stay in the sidebar and disappear when you hide it. <!-- b50039f46 -->
+- Companion: Answer previews now stay justified when the browser wraps the text. <!-- e34439dd8 -->
+- Companion: The session list on phones starts below the safe area without an empty header. <!-- c5fc95fcd -->
+- Companion: The model, token count, cost and timing under replies are easier to read on phones. <!-- 60ac4b7b4 -->
+- Companion: Response stats take less space on phones while keeping the desktop size. <!-- 08ead9a65 -->
+- Companion: Italic prompts now use the same justification as answers in message previews. <!-- 0403827d8 -->
+- Companion: Switching sessions no longer shows errors from a previous session’s settings. <!-- 28a23ee7f -->
+- Companion: Messages keep even spacing on phones and desktops, and short code names stay together. <!-- f7f5f587e -->
+- Companion: Pasting an image at the end of a message shows the last line and keeps scrolling inside the message box. <!-- abe0557c1 -->
+- Companion: The cursor stays next to a pasted image when it wraps in Safari. <!-- 5336a92cf -->
+- Companion: You can close a composer notice, and retrying a setting successfully clears its error. <!-- e44240609 -->
+- Companion: The cursor has an editable space beside a pasted image or text block, even at a line break. <!-- 512f298fd -->
+- Companion: Companion hides recording controls on insecure pages and shows smaller notices above the message box. <!-- a300db5f0 -->
+- Companion: Paste chips now show just the label and number in both the editor and transcript. <!-- ca4fa0a2e -->
+- Companion: The team panel and its timeline stay open when you scroll away and back in a long session. <!-- 1124c8af8 -->
+- Companion: The right sidebar slides in from the right and shifts the chat underneath it on phones. <!-- dd005a86f -->
+- Companion: Long suggestions now fit on one line above the message field without covering Send. <!-- 8b756451e -->
+- Companion: You can switch conversations and return to suggestions received in the background. <!-- 01aadf859 -->
+- Companion: Swiping back on a phone now opens the screen revealed by the gesture. <!-- e27f22cf7 -->
+- Companion: Unreadable shared files no longer show an alert over the message field. <!-- 86e2d17f1 -->
+- Companion: A swipe from the edge no longer switches recent sessions on a shifted pane. <!-- d4f07e74c -->
+- Companion: Suggestions use the same text alignment as messages and leave more space on the right. <!-- 1caccfa0d -->
+- Companion: The session header takes less space and has a clearer divider on phones and desktops. <!-- 34bb2220a -->
+- Companion: Choose Record video or Record screen from the + menu instead of the message bar. <!-- d1d83d56d -->
+- Companion: On phones, the time, turn number and actions now sit at the right edge of the message header. <!-- 4bff8206c -->
+- Companion: The session header shows connection status only while reconnecting. <!-- d12ce1673 -->
+- Companion: Editing an image or pasted text keeps the cursor where you were typing. <!-- 8c6813dad -->
+- Companion: The sidebar toggle and history arrows now sit beside the chat title, even when no session is open. <!-- 7ce42ee87 -->
+- Companion: Changing the model or response options keeps your place in the draft. <!-- 8d0b1d4c3 -->
+- Companion: Council replies show a reply arrow and a turn preview with the question and answer. <!-- 421a16ab9 -->
+- Companion: Files picked with @ appear as compact chips without adding instructions to your message. <!-- de4e18894 -->
+- Companion: Sidebar tabs keep room for scrolling while content loads or changes. <!-- 22a700f14 -->
+- Companion: The /goal chip uses a smaller, simpler target icon. <!-- 949a7035d -->
+- Companion: The goal chip reads GOAL while copying it preserves /goal. <!-- 9f88b5404 -->
+- Companion: All command chips now show uppercase names without the leading slash. <!-- fcd32f840 -->
+- Companion: Use the session arrows on phones instead of swiping the title, and return to a parent without losing forward history. <!-- 28d7ddede -->
+- Companion: The recorder no longer opens over the system permission prompt. <!-- 881ccd571 -->
+- Companion: Command suggestions now match the uppercase chips and no longer include /help. <!-- 2bd97ec2b -->
+- Companion: Session arrows fade when there is nowhere to go. <!-- 36d0e44d6 -->
+- Companion: Tasks shows the list and reads output only when you open a task. <!-- fad4ed098 -->
+- Companion: New chats show Untitled and update their heading as you type or send a message. <!-- d20b12cb2 -->
+- Companion: Reopening a running chat shows image chips without waiting for the attachment download. <!-- b10316858 -->
+- Companion: Long running turns no longer restart the same history download on every step. <!-- 19749cb99 -->
+- Companion: Commands, files, images and pastes now line up without visible borders or taller message rows. <!-- 5c27baf56 -->
+- Companion: The command picker shows commands as typed, without a heading. <!-- ded4579ed -->
+- Companion: Images and pastes now line up with the start of message text. <!-- a2c32d30b -->
+- Companion: Queuing a message near the end keeps the latest reply visible. <!-- 331a28002 -->
+- Companion: Session links now show a readable square V in both light and dark themes. <!-- da0d60464 -->
+- Companion: The video recorder is wider and the stop icon sits beside its label. <!-- a6a39e176 -->
+- Companion: Hover over the target beside the session title to see goal status and elapsed time. <!-- 412f6603a -->
+- Companion: Opening older steps fills the screen first and mounts the rest in batches. <!-- a0968eb60 -->
+- Companion: Session headers and lists now hide image markers, paste markers and leading slash commands. <!-- aa0871bfd -->
+- Companion: Opening a long live turn keeps the latest line in place while earlier steps load. <!-- b2a2699eb -->
+- Companion: Returning to Generation while it loads no longer starts a competing catalog request. <!-- 07eeaae0b -->
+- Companion: Session links and supported iOS and Android launchers now show a white Vis tile with a dark V in dark mode. <!-- 910bfb4c0 -->
+- Companion: Use the coffee cup on the bottom bar to control sleep and check the gateway’s current state. <!-- fcf4902e7 -->
+- Companion: The sleep menu is easier to read and only appears when the gateway reports sleep support. <!-- 1c26cd2ec -->
+- Companion: The coffee cup no longer has a solid background when the menu is open. <!-- 7f9e5da3c -->
+- Companion: The sleep menu, options and selection mark now have square corners. <!-- a39675d52 -->
+- Companion: The sleep menu now uses the same border and shadow as Resources. <!-- 3d0c8f6a9 -->
+- Companion: Desktop session headers keep the history arrows without a separate parent chevron. <!-- 2574bbedb -->
+- Companion: Companion keeps the last Alibaba reading when an update fails and separates quota updates by session. <!-- fa68bc2d8 -->
+- Companion: On phones, use the history arrows to revisit sessions and the panel icon to open the list without swiping. <!-- 8957c8fdc -->
+- Companion: Companion keeps usage visible when the gateway omits the provider list. <!-- c676ad15b -->
+- Companion: Council replies show the linked session title in italics without an arrow. <!-- 53401203f -->
+- Companion: The keep-awake menu now matches the look of the resources panel. <!-- b67045ef8 -->
+- Companion: The keep-awake menu no longer shows empty bands around its options. <!-- 32ff6826f -->
+- Companion: The keep-awake menu highlights the chosen mode in yellow. <!-- 6b432fae1 -->
+- Companion: A paste opened from the queue now spans the queue, not a narrow strip. <!-- b55a2f178 -->
+- Companion: The coffee icon in the footer now matches the other icons. <!-- 683fb9459 -->
+- Companion: The resources panel shows readable program names and session titles. <!-- 1f1abfa7b -->
+- Companion: The keep-awake help text is justified and its ? button is plain. <!-- d4f59644b -->
+- Companion: The resources panel has one view and no longer shows NaN MB. <!-- 627c50c3e -->
+- Companion: The resource panel is now titled Memory and CPU utilization. <!-- 73f703883 -->
+- Companion: The resource panel groups all sessions under the gateway and shows totals at the bottom. <!-- 53c7f2ae8 -->
+- Companion: The resource panel lists Gateway and Sessions under Vis; Sessions totals all session work. <!-- cace0e3a8 -->
+- Companion: The resources panel separates memory, CPU and swap and aligns their labels. <!-- 0d9369ecd -->
+- Companion: The keep-awake menu no longer flickers when it opens. <!-- e7136e29b -->
+- Companion: Keep awake and memory popovers no longer select text on drag. <!-- 78a7d545d -->
+- Companion: The side panel no longer squeezes the chat in a narrow window; it opens over it. <!-- b634ea00b -->
+- Companion: Opening the side panel no longer squeezes the chat; the panel opens over it. <!-- 891248a53 -->
+- Companion: Memory and CPU panel shows CPU in one unit: share of all cores. <!-- de83f2f47 -->
+- Companion: Memory and CPU panel has bold column headers and no repeated footer. <!-- 14547ddb8 -->
+- Companion: The Vis logo on a new session follows the app theme, and the Council tag in the turn list is smaller. <!-- ca3dfa4a0 -->
+- Companion: A new session names its project at once, marked in yellow. <!-- 68f6c7c1a -->
+- Companion: Returning to a session shows the newest turn whole instead of filling it in while you scroll. <!-- 156193864 -->
+- Companion: The message outline list no longer shows empty strips above and below its rows. <!-- 2c1b88aec -->
+- Companion: The model picker shows speed, verbosity and thinking summary as buttons for each value. <!-- d67a1239f -->
+- Companion: Up arrow in the composer brings back the images of an earlier message, not only its text. <!-- 9d1dba77f -->
+- Companion: Selecting text with chips in the message box now looks like one even selection. <!-- 8422098bb -->
+- Companion: The model picker shows reasoning effort in its bottom bar, next to thinking summary. <!-- 1bd4240e4 -->
+- Companion: Selected chips in the message box are as tall as the selected text around them. <!-- 8da316e46 -->
+- Companion: Chips in the message box line up with the selected text around them. <!-- 8e0f18560 -->
+- Companion: Selecting chips in the message box gives one even band, and links no longer have an underline. <!-- 4bd124af4 -->
+- Companion: On iPhone, selecting text with chips shows one even band. <!-- 631a8ccff -->
+- Companion: On iPhone, a selected chip at the start of a line is highlighted. <!-- 108e5f156 -->
+- Companion: On iPhone, selected text and chips share one even amber band. <!-- a3b600313 -->
+- Companion: Companion web logs no longer rewrite earlier records on each write. <!-- 8b5015361 -->
+- Companion: A test run with failures now shows as failed in the closed steps and Activity header. <!-- 2355d8d5f -->
+- Companion: The composer's text, + button, model name and send button now line up on both edges. <!-- b70287250 -->
+- Companion: The message box has even spacing on all four sides. <!-- 584fd31b8 -->
+- Companion: Test runs in Activity show as one Tests (JS, RUST) group of plain rows instead of a large card. <!-- 2a12724d3 -->
+- Companion: The message box puts the model, microphone and a round send button in one row under the text. <!-- a3bae06f2 -->
+- Companion: Activity groups language checks, formats and REPL runs by language, like tests. <!-- 7beed3d0b -->
+- Companion: The stop button no longer flickers when the pointer moves over the message box buttons. <!-- 5a6f2e6e6 -->
+- Companion: The keep-awake cup stays put when you switch sessions, and the composer buttons no longer flicker on hover. <!-- 4ca0173e5 -->
+- Companion: The message box is shorter, the send button is square, and a grey stop mark fills its place while nothing runs. <!-- 4fa640d05 -->
+- Companion: The message box shows the model as a readable name, such as Claude Opus 5.5, with the reasoning level beside it in lighter text. <!-- 48d8a821f -->
+- Companion: The microphone button sits on the left of the message box, beside the attach button. <!-- 5bd42c662 -->
+- Companion: The model in the message box sits in a bordered pill, with a thin line between the model and the reasoning level. <!-- 8c2f6f44d -->
+- Companion: Tab no longer outlines a whole turn in the transcript. <!-- 1fa050a5c -->
+- Companion: The buttons in the message box sit in framed boxes that match the model pill. <!-- 9baaddd14 -->
+- Companion: Tab no longer outlines a running turn in the transcript. <!-- 3e0392abf -->
+- Companion: The message box buttons have lighter frames, and a thin line separates the text from the buttons. <!-- 55c6432ad -->
+- Companion: Hands-free voice has its own button next to the microphone, and the stop button is dimmer while nothing runs. <!-- f1fe99ee1 -->
+- Companion: On a phone the message box uses the full width and the model button shows only its logo. <!-- 2c773f335 -->
+- Companion: The message box spans the full width of the session on desktop too. <!-- 28f83f668 -->
+- Companion: The message box fills the bottom of the session with a single top border. <!-- ef879cb07 -->
+- Companion: The message box shares the colour of the area around it. <!-- 66a66801e -->
+- Companion: On a phone, choosing a model no longer opens the keyboard, and the reasoning row fits the screen. <!-- bb54a4aca -->
+- Companion: Reply stats on phones stay on one line and end with an ellipsis instead of wrapping. <!-- 9931ca183 -->
+- Companion: The queue no longer shows double borders or a gap, and the newest line stays visible when the queue or draft grows. <!-- 704e8e255 -->
+- Companion: While the microphone starts, the message box says so and the microphone turns yellow. <!-- d8e88e9d1 -->
+- Companion: The queue and the message box now read as one panel, without a dark band or a yellow focus line. <!-- 2fd6f33c6 -->
+- Companion: The message box is a framed card that stands out from the conversation, with the queue inside it. <!-- 7d541946d -->
+- Companion: The message box buttons sit flat inside its frame. <!-- 452c731ea -->
+- Companion: Thinking in replies is easier to read: upright text, normal ink, tighter spacing. <!-- 5e822a5ea -->
+- Companion: Dictation text stops jumping while you speak, with fewer requests. <!-- c36a600c3 -->
+- Companion: The queue now has the same background and edges as the message box under it. <!-- d04aca2dc -->
+- Companion: Steps in replies look lighter: one soft background, quiet labels and plainer shell output. <!-- b7e692c67 -->
+- Companion: Dictation no longer loses words when you switch sessions mid-sentence. <!-- ce3d00eeb -->
+- Companion: The subagent path in the session header is no longer a link; use ← to open the leader. <!-- ed7e429c8 -->
+- Companion: Thinking text in replies is dimmer, so the answer stands out. <!-- 56e5e6c76 -->
+- Companion: On a phone the message box has larger text, lines up with the conversation and sits closer to it. <!-- 296cbb1ef -->
+- Companion: The message box is one calm card; the stop button shows only while Vis works. <!-- dbd3f8adc -->
+- Companion: The microphone always dictates; record audio for a model from the + menu. <!-- 70056fd36 -->
+- Companion: The + menu above the message box shows all its entries again. <!-- d5cef7e98 -->
+- Companion: Menus and dialogs no longer have the yellow offset shadow. <!-- 275498f17 -->
+- Companion: Menus and dialogs have light frames, and the + menu says Choose file. <!-- cbac0dc5e -->
+- Companion: Thinking is italic again, and results inside a step no longer sit on a darker box. <!-- 4838ac02e -->
+- Companion: The + menu matches the message box, and the line under the session header is lighter. <!-- 8c9f34fb3 -->
+- Companion: Steps in the chat no longer sit on a grey box; a thin line on the left groups them. <!-- 4da4be5d3 -->
+- Companion: The "messages" jump button above the message box is light, like the box. <!-- ed08d92ad -->
+- Companion: Pasting a picture or a long text over selected chips now replaces them. <!-- 52aa84b54 -->
+- Companion: Copy and fork icons now sit above a reply's usage line. <!-- fa66d0f13 -->
+- Companion: The model picker, settings and dropdowns now have rounded corners and a clearer dropdown arrow. <!-- f7cb49c49 -->
+- Companion: Copy and fork under an answer show once, as small icons by the stats. <!-- f123a71b6 -->
+- Companion: Copy and fork under an answer sit on the left above the usage line, so it no longer gets cut. <!-- 3854c6e6d -->
+- Companion: Copy and fork sit on the usage line under an answer, so the footer stays one line. <!-- c7aecd864 -->
+- Companion: The usage line under an answer sits a little further from the text. <!-- 4f0274705 -->
+- Companion: The message box has softer rounded corners and round buttons. <!-- 5d37b1164 -->
+- Companion: A step's note no longer jumps from under its RAW EXECUTION row to above it. <!-- 1d3abb21f -->
+- Companion: On phones the message box is tighter and its text and the session title are smaller; notices have rounded corners. <!-- e61d70179 -->
+- Companion: Message footers line up, and on a phone the answer footer shows model, cost and time. <!-- 0e5cd85ff -->
+- Companion: On a phone the answer footer shows cost and time again, and inline chips have rounded corners. <!-- b6bcb3cbc -->
+- Companion: The usage details on a phone open as a small panel at footer text size. <!-- 59e2b2ca9 -->
+- Companion: Queued messages now show in their own rounded card above the message box. <!-- d4ab377bd -->
+- Companion: On a phone, usage details show only the stats the footer line leaves out. <!-- 5ffd82521 -->
+- Companion: Copy and fork under an answer are larger, easier to hit and show a hover fill; the footer text is larger and usage details open by their icon. <!-- 84794416c -->
+- Companion: The queue and the file list now attach to the top of the message box. <!-- 00ddd5862 -->
+- Companion: The reply suggestion above the message box is smaller and has no yellow bar. <!-- 67e51e59a -->
+- Companion: The app now uses square corners everywhere. <!-- 16bbfc047 -->
+- Companion: A blocked microphone now says when the system, not the site, blocks the browser. <!-- 85a37fd57 -->
+- Companion: The +, microphone and live voice icons in the message box sit closer, spaced evenly. <!-- ef7431b74 -->
+- Companion: A drag that starts on a chip in a message now selects the text. <!-- e839875e3 -->
+- Companion: Dictation in Safari with AirPods no longer fails with "Microphone permission denied". <!-- a523a49d5 -->
+- Companion: In the message box, a drag that starts on a chip now selects the text. <!-- 1edb33895 -->
+- Companion: An opened test run shows its counts once, in the head line. <!-- fad9b0987 -->
+- Companion: On phones the message box has a top line and shows the model name next to its logo. <!-- bd363c682 -->
+- Companion: Selecting a message with a chip now paints one even band across the chip. <!-- 0f1a33f72 -->
+- Companion: A thin line now separates the conversation from the message box on every screen. <!-- bdebaf479 -->
+- Companion: The copy button of your message sits in its header row, not in a row of its own. <!-- 12a043029 -->
+- Companion: The copy and fork icons under a message sit evenly spaced without boxes. <!-- a4803b529 -->
+- Companion: The copy button of your message stands right after `You`. <!-- b0307218e -->
+- Companion: Queued message icons sit evenly spaced without boxes, and the queue header no longer shows a count. <!-- c61e0c5b4 -->
+- Companion: Message headers and icons match the size of the footer under an answer. <!-- cdf521540 -->
+- Companion: The usage details on a phone open as a roomier panel. <!-- 00dbba4cc -->
+- Companion: On a phone the usage details open as wide as the footer line. <!-- 959676d89 -->
+- Companion: On a phone, messages now use the same text size as the title and composer, and lists line up with the text. <!-- 9d8517f7c -->
+- Companion: On a phone the usage details open across the whole message width. <!-- bb9479c84 -->
+- Companion: On a phone the usage details show as one line. <!-- 1ffdc70f0 -->
+- Companion: On a phone the usage details open as a short one-line panel by their icon. <!-- cddd90ec3 -->
+- Companion: Each turn stands apart: the answer footer sits closer to its answer, with more room above your next message. <!-- 1ee6155d1 -->
+- Companion: The search opens from the top of the session list, and its dialog starts with the field. <!-- a0b504c5d -->
+- Companion: Icon buttons no longer have boxes or hover fills, the message box has no yellow focus frame, and queued messages look like the file list. <!-- cd12affbf -->
+- Companion: The search opens inside the session sidebar instead of a popup. <!-- 1277fa5ce -->
+- Companion: The help button in the keep-awake menu is now an outlined icon. <!-- 9e79832e4 -->
+- Companion: Step digests in the transcript sit as close to the text on a phone as on a desktop. <!-- 289fa673a -->
+- Companion: The queued messages and file list titles drop their dark band. <!-- 2974aa7a4 -->
+- Companion: Icons in the session header and the bottom bar change colour on hover instead of showing a box, and sit evenly spaced. <!-- 31f450595 -->
+- Companion: Team cards in the transcript show each agent's title first, and sit evenly between the steps and the answer. <!-- bd1bc3179 -->
+- Companion: The session header buttons sit closer together, and on phones the title no longer touches the arrows. <!-- c37f6b38b -->
+- Companion: Session search shows a simple list: title, project and the matching line. <!-- 9065608dd -->
+- Companion: The search close button no longer touches the search field. <!-- f5dd7f059 -->
+- Companion: The model name, stop and send buttons in the composer no longer sit cramped together. <!-- b3ab8ca50 -->
+- Companion: The model search sits above the providers; list titles are lighter. <!-- 177b3f0c3 -->
+- Companion: The team block in the transcript has no frame, and its status dots line up with the text. <!-- f85d5594e -->
+- Companion: The search field no longer glows yellow, and its close button keeps a margin. <!-- 1257cafe1 -->
+- Companion: The queue, file and command lists use one smaller font size. <!-- 3f22f4fc8 -->
+- Companion: The time of a team stands at the right of its line, like the time of a step row. <!-- 5cac3bd05 -->
+- Companion: Copy and fork icons under messages are slightly smaller. <!-- abe8ef141 -->
+- Companion: On desktop the search has no close button; Escape closes it. <!-- 7a470baef -->
+- Companion: The file and command lists show denser rows with a mouse. <!-- 95235ef31 -->
+- Companion: An ended team shows no status dots, and Timeline shows once the team is open. <!-- 1d575a9d6 -->
+- Companion: The @ file list no longer shows an Attach a file title. <!-- d904d8f92 -->
+- Companion: The @ file and / command lists look calmer, with rounded rows. <!-- 53077a270 -->
+- Companion: The queue and the model picker look calmer, without amber fills. <!-- 02b6bf73c -->
+- Companion: On a phone, transcript text, headers and step digests are smaller. <!-- 3f92296cb -->
+- Companion: Companion opens again and keeps typed text when switching drawing tools. <!-- 10d05a38d -->
+- Companion: The pairing screen shows online machines, a way back to sessions and one field for a link or address. <!-- df5a3e83a -->
+- Companion: Pairing controls use icons and the address and token fields no longer glow when selected. <!-- c2d26ec49 -->
+- Companion: Vis opens sessions for a reachable machine and shows Settings for pairing or recovery. <!-- 0b4e8737a -->
+- Companion: The transcript has smaller gaps around headers, notes and steps. <!-- d6228a6f0 -->
+- Companion: Step digests separate the clock from activity counts and use short action titles across models. <!-- cfd04a626 -->
+- Companion: The "N messages" button on phones is smaller, with smaller text. <!-- 410e7351b -->
+- Companion: The prompt suggestion now shows as grey text inside the empty message box; press Tab, or tap the pill on touch, to accept it. <!-- 500dea303 -->
+- Companion: Pictures open with the drawing tools already on screen, and the stroke width slider is visible on every theme. <!-- 464af34a0 -->
+- Companion: The "N messages" button on desktop is slightly smaller. <!-- da43fb693 -->
+- Companion: Step digests count shell commands separately, group repeated reports of one job and name common Git actions. <!-- d82b813bc -->
+- Context: Repeating a fold with the same gist leaves the budget and fold count unchanged. <!-- afe951407 -->
+- Context: Retry a temporary context cut once and never send a projection that lost a fold race. <!-- 646a8c30f -->
+- Context: Keep reusing provider prompt prefixes when the saved folds have not changed. <!-- 6a5e1116b -->
+- Context: Child sessions keep relevant parent context without inheriting parent pressure warnings. <!-- 0c11b2619 -->
+- Context: Fold reminders now point at old turns, so one fold frees most of the context. <!-- c934e70f9 -->
+- Council: Pass child handles from council.run directly to council.publish instead of looking up session IDs. <!-- 4ed839b36 -->
+- Council: Send now wakes a leader waiting on Council tasks without stopping the children. <!-- 4ac3ac11f -->
+- Council: Council pings no longer get lost when the recipient's turn ends or its queue is paused, and a resumed turn does not show a ping twice. <!-- cee140045 -->
+- Council: Council requests no longer end silently: an unanswered request blocks the final answer once, and its author is told when it is interrupted. <!-- 4fc03950f -->
+- Council: Council messages hide known secrets, and ping="all" no longer wakes other teams' subagents. <!-- d61fc935c -->
+- Engine: Session titles use the reply to clarify vague requests and never fall back to a large model. <!-- 801189a55 -->
+- Engine: The shell line in the prompt shows idle time in seconds again. <!-- dee9f873c -->
+- Engine: A turn that runs during an update continues after it instead of stopping. <!-- f5e422d03 -->
+- Export: ATIF exports use the session snapshot limit, and snapshots keep Council messages as labeled text. <!-- 3b135b8a2 -->
+- Extensions: Discovered extensions use declared permissions on reload, and installing an extension no longer asks for confirmation. <!-- 040df104e -->
+- Extensions: Browser extensions can keep signed-in profiles and open visible windows in the jail. <!-- 390c3ee0f -->
+- Extensions: A native extension whose host program changed now says which program, and `vis-agent extension update` reviews it again. <!-- 72b98f3ed -->
+- Extensions: Reloading extensions during a turn no longer breaks their hooks and tools; the turn uses the new ones from its next block. <!-- 02f67a534 -->
+- Extensions: A reload lets the running block finish on the old extensions, gives the next block the new ones, and no longer slows other sessions. <!-- c6d241762 -->
+- Extensions: An automation in a single extension file now loads without extra Python packages, and a stuck slash command stops after 90 seconds. <!-- 48d802b30 -->
+- Extensions: An extension that grants a missing user folder now loads. <!-- d440b524f -->
+- Extensions: An extension grant for a folder this host lacks no longer breaks its commands. <!-- d9b0740c1 -->
+- Extensions: Native extensions such as vis-lang-python load on Windows again. <!-- 9214601a2 -->
+- Extensions: A saved MCP server connects at once and no longer shows as unhealthy. <!-- 23c1c9874 -->
+- Fold: Tool results no longer outlive their discarded calls in provider requests. <!-- 4527dfe2d -->
+- Fold: Context warnings use fresh readings and suggest ranges that keep saved gists and fold receipts. <!-- 92562ff7f -->
+- Gateway: The gateway rejects conflicting or repeated credentials and keeps ticket requests from refreshing client leases. <!-- 7eef50097 -->
+- Gateway: Opening a session no longer waits for file watchers to start. <!-- f7725d6f7 -->
+- Gateway: Resetting an extension stops stale session reads and preserves unsent notifications. <!-- c66446a24 -->
+- Gateway: The gateway discards stale native callback results and prevents revoked calls from changing views. <!-- d2b9f12aa -->
+- Gateway: Vis now tells you when to free disk space before retrying a failed operation. <!-- 867bd61c6 -->
+- Gateway: Extension results such as test runs stay in Activity after the block finishes. <!-- a4b5567eb -->
+- Gateway: Client headers can no longer change who is credited for a prompt audit decision. <!-- 886e83ae8 -->
+- Gateway: Vis stops orphaned test gateways, releases idle extensions sooner and recovers stopped workers on the next call. <!-- f8a09a110 -->
+- Gateway: Extension hooks keep working in turns that resume after a gateway restart. <!-- ce270e46f -->
+- Gateway: A session keeps its fallback account after a gateway restart in the middle of a turn. <!-- d1c6981d7 -->
+- Gateway: A running turn now shows its tokens and cost so far, not zeros. <!-- 9560f4b0d -->
+- Gateway: Copying a session id gives vis_session_id#<uuid> again; a bare UUID still works as input. <!-- ccb4d895a -->
+- Gateway: Sessions can write scratch files to /tmp, and read_session shortens large pages instead of failing. <!-- 042e58f8b -->
+- Gateway: Fold diagnostics stay available after the next model request. <!-- db62b1662 -->
+- Gateway: A reply stays visible as progress when Vis must wait for a subagent or a Council response. <!-- fe8a01a43 -->
+- Gateway: A very large screenshot no longer fails the turn; the model gets a smaller copy. <!-- 2c6f839ad -->
+- Guest: Restarting extensions no longer keeps old host services alive or slows down reply routing. <!-- 0f7d0a453 -->
+- History: read_session pages long results; nothing is cut off. <!-- 7454a5612 -->
+- Install: vis-agent update dev now builds the web app from the new commit instead of keeping the old one. <!-- f0efcff55 -->
+- Jail: Programs in the jail can write to ~/.cache even when XDG_CACHE_HOME points elsewhere. <!-- 9a6e15b65 -->
+- Jail: Extension tools run in the jail on Ubuntu 24.04 and other hosts without user namespaces. <!-- 64cd954d7 -->
+- Llm: Provider sign-ins are kept when an older Vis refreshed them, and stay hidden from sandboxed tools. <!-- da572f16e -->
+- Llm: Alibaba console sign-ins move to the per-account auth folder; each plan signs in to the console on its own. <!-- 7c51cbf51 -->
+- Llm: Reading the quota of one Alibaba plan no longer signs the other plan out of Alibaba Cloud. <!-- fd33308b8 -->
+- Llm: A model switch away from an unavailable provider now shows its reason in the routing trace. <!-- 673ba5ebc -->
+- Manual: The manual and Extension Center now request the CUT icon instead of reusing a cached older favicon. <!-- 363854a09 -->
+- Models: Sessions and subagents skip providers that are out of quota and return to them after reset. <!-- f80ffbfcc -->
+- Models: A session that fell back to another model stays on it while it works, until you pick a model. <!-- d8105153a -->
+- Models: A subagent that fell back to another model stays on it for follow-up turns. <!-- 48366cc89 -->
+- Models: Switching a session back to Auto starts its next turn at the top of your model order. <!-- 05ede3db9 -->
+- Models: A subagent you pin to a model now runs on that model, and a new subagent shows the model it really starts on. <!-- 5ff474090 -->
+- Models: A session that moved to a second provider account stays there after the first account's quota resets. <!-- 6c67e7467 -->
+- Models: Signing in to a second account in a shared Codex or Anthropic workspace asks again whether it is the same account. <!-- 03aa4d74b -->
+- Models: The model picker lists Codex and Claude subscription models newest and strongest first. <!-- eb5b6b067 -->
+- Oauth: The sign-in page follows the system appearance with Vis colors and buttons. <!-- 01fc06c89 -->
+- Oauth: The sign-in page shows the new Vis logo and a plain Return to Vis button. <!-- 65fc2acdb -->
+- Oauth: The close icon no longer spins when you hover over Close tab. <!-- 5aae6795a -->
+- Processes: Processes names background REPLs and explains where their results appear. <!-- 1691846fc -->
+- Python: Idle Python sessions release consumed messages and restore buffers sooner. <!-- 277899eec -->
+- Python: Python sessions start again after updating a gateway that had already reviewed the previous Python package. <!-- 2590c4ee4 -->
+- Python: Python workers start after a gateway update changes the bundled SDK. <!-- 5752807a9 -->
+- Python runtime: Agents prefer show, grep, edit and Python over shell pipes for file work. <!-- 5ef181135 -->
+- Python runtime: gather() over many tool calls no longer fails after 16 calls. <!-- 7dbd380c5 -->
+- Python runtime: Models read and edit files with show and edit, and use Path.read_text or write_text only for new files, whole-file data or generated changes. <!-- 4361069e2 -->
+- Resources: The Memory and CPU panel lists runtimes and extensions under their session. <!-- b157b7236 -->
+- Review: Review opens session changes again and no longer shows an empty diff when loading fails. <!-- b00cd60ea -->
+- Review: Review skips volatile workspace files and reclaims unused snapshots without deleting saved history. <!-- 0d6dcf516 -->
+- Review: Review cleanup no longer skips idle stores because a child inherited an open descriptor. <!-- 356e1ca88 -->
+- Review: Review cleanup can run again after a damaged journal is removed, even if a child inherited the lock. <!-- 1915a8e38 -->
+- Runtime: Python blocks that finish work with asyncio.to_thread no longer end the turn with a worker error. <!-- 3bd6a3e37 -->
+- Runtime: Vis upgrades the bundled Python runtime, detects newly installed CPython without restarting and refreshes cached packages when bytecode inputs change. <!-- d92087a65 -->
+- Runtime: Portable sessions preserve dictionary order, reject malformed JSON, and restore more saved values. Explicit runtime settings prevent automatic fallback. <!-- 48cda2d09 -->
+- Runtime: Portable extensions now return named SDK records with the same type and attributes as system Python. <!-- c6e4b1ad5 -->
+- Runtime: Send now wakes shell and app waits without stopping running commands or closing the app. <!-- 34de3a760 -->
+- Runtime: The SDK checks runtime availability on the gateway, reuses the result for up to one second and reads current session snapshots. <!-- 5e18bc6c5 -->
+- Runtime: Portable Python sessions handle more patterns, unpacking, JSON and saved state like CPython, including cached properties on frozen records. <!-- 467439699 -->
+- Runtime: Portable Python respects masked record displays, preserves record data in JSON and captures direct session output. <!-- c885b927a -->
+- Runtime: Portable Python handles more async blocks and metadata, and session checkpoints flag unsupported shared state. <!-- 3969469db -->
+- Runtime: Portable Python follows Python 3.12 for empty deletion targets and exception formatting. <!-- 16fd938e5 -->
+- Runtime: Portable Python normalizes Unicode names and reads source with a UTF-8 BOM or a Latin-1 encoding declaration. <!-- 143591cf1 -->
+- Runtime: Windows Arm builds of the bundled MicroPython package no longer fail with an invalid handle. <!-- 72d660182 -->
+- Runtime: After an update, sessions and extensions use the runtime packages of that update, even when their version number did not change. <!-- 6a8809aa3 -->
+- Runtime: The file panel opens files under /tmp on macOS again. <!-- 9af1e915e -->
+- Runtime: With more than 16 running shells, the model sees the newest 16 again. <!-- a02b90e93 -->
+- Runtime: Extension commands that fail to start now say why. <!-- 992f5ed62 -->
+- Runtime: A standalone gateway now starts Python sessions with its matching runtime even when an older copy is installed. <!-- bd2dbd0cb -->
+- Runtime: A test run that fails to start shows its runner in the head line, not as a failed test. <!-- b80c19304 -->
+- Runtime: Language tools run in parallel in one block no longer lose each other's results. <!-- a08a5bce4 -->
+- Runtime: Companion shows the PY label for checks tagged py. <!-- f8e495caf -->
+- SDK: SDK notices, views and apps take their durations in seconds. <!-- 2daab53d5 -->
+- SDK: The Python SDK types now include voice providers and preserve numeric history search counts. <!-- 0cabdd585 -->
+- Speech: Supertonic text previews and preset voice samples now play on the gateway. <!-- 005c80686 -->
+- Tasks: Background tasks show the tool name and live Bash output, and retry stalled log reads. <!-- 5281097e6 -->
+- Tasks: Background tasks hide extension processes unless you press Ctrl+X B I. <!-- 4a28397dc -->
+- Terminal: In the terminal, Ctrl+A then Backspace clears the message, pastes and attachments. <!-- 3d741d120 -->
+- Terminal: Reply footers now show just the model name before usage stats. <!-- c1f734b55 -->
+- Terminal: The header and session lists now hide image and paste markers and leading slash commands. <!-- b9321fe98 -->
+- Transcript: Reasoning now always sits in the folded step summary, which reads "reasoning", instead of showing loose first. <!-- 3a493f084 -->
+- Transcript: Step rows no longer say "reasoning"; they show only what the steps did. <!-- 62935ef43 -->
+- Usage: Vis retries incomplete Alibaba quota reads and shows the age of the last good reading. <!-- f973e5943 -->
+- Vis lang: Jailed language tools on Windows no longer fail with "Access is denied". <!-- cad7eaecc -->
+- Voice: Livevoice shows the finished reply without flashing raw JSON. <!-- 82e2f2a08 -->
+- Voice: Livevoice keeps spoken replies short and asks before acting on a heard decision. <!-- d988d56d9 -->
+- Voice: Live Voice now sends follow-ups to the next iteration even during text turns and no longer asks you to repeat clear decisions. <!-- 3cfd1e5cb -->
+- Voice: Voice follows the running task, preserves speech across mute, and keeps recordings and transcripts through drafts, uploads and queue edits. <!-- 6702b260a -->
+- Voice: Long local transcripts keep more speech across pauses without changing segment timestamps on retry. <!-- f56fb9c68 -->
+- Voice: Local transcription recovers speech skipped after speaker changes in long recordings. <!-- 4ec5b1a2a -->
+- Voice: Local transcripts keep repeated words and can recover words cut between speech segments. <!-- f578be252 -->
+- Voice: Speech falls back to the local engine when a provider fails, for example on an exhausted quota. <!-- 3ec5f6a7c -->
+- Voice: Dictation keeps the words you say just before you stop it. <!-- ede0ea9bd -->
+
+### Performance
+
+- Build: The dev track builds the gateway faster. <!-- 5ac95559a -->
+- Companion: Sessions leave the list immediately when archived and return if the request fails. <!-- 21f60f36f -->
+- Companion: Session moves, renames and confirmed bulk archives appear immediately and roll back on failure. <!-- e588e321d -->
+- Companion: Sessions open with the two newest turns and load older turns as you scroll. <!-- 689d3fa10 -->
+- Companion: The session sidebar loads files in the background and reuses recent folder listings without keeping whole trees in memory. <!-- df27fe49c -->
+- Extensions: New sessions no longer start an idle process for each extension. <!-- cba3b6a77 -->
+- Gateway: Tool calls copy less data when passing arguments and returning results. <!-- 438cd375a -->
+- Gateway: Media previews avoid encoding the same file twice. <!-- 5060b5e83 -->
+- Guest: The gateway keeps fewer threads open for idle extensions and sessions. <!-- 45a78d8ec -->
+- Guest: Extension workers use less host memory after large replies. <!-- d70dc7e31 -->
+- Guest: Large code blocks reach the runtime without an extra thread or a second hash pass. <!-- 47b6abbb0 -->
+- History: read_session lists turns fast; pass turn=N to see blocks. <!-- af633ccb1 -->
+- Install: Staging and release builds reuse unchanged runtime packages instead of fetching and building them again. <!-- a48404b22 -->
+- Python: Python tools send arguments without encoding them twice and free idle write buffers. <!-- 5e913899f -->
+- Resources: The Resources panel shows memory by group and stays responsive when many shells run at once. <!-- 250193b88 -->
+- Review: Vis uses less CPU when it records Review checkpoints. <!-- 0322f7927 -->
+- Review: The gateway uses less CPU while agents run blocks. <!-- a81030614 -->
+- Runtime: Portable Python sessions use less memory for small dictionaries and release completed task contexts. Bundles include third-party notices. <!-- c74f91f37 -->
+- Runtime: Session tools use less memory for large arguments, source code and displayed results. <!-- 9ceffe601 -->
+- Runtime: Portable Python sessions start faster, collect temporary data earlier and support native threads on Windows. <!-- b060a3c8d -->
+- Runtime: Vis uses less CPU while a session waits on a shell command. <!-- f1452e178 -->
+- Runtime: The gateway uses less CPU while shell tasks run. <!-- 42e4831f3 -->
+- Runtime: Portable Python parses source 2 to 3 times faster in ast.parse. <!-- f32708a80 -->
+- Runtime: Portable Python parses source up to 1.4 times faster. <!-- 83f812187 -->
+- Runtime: The bundled interpreter parses Python source about 1.2 times faster. <!-- 47be93355 -->
+- Runtime: The portable Python engine parses source about twice as fast. <!-- 48533bef6 -->
+- Runtime: Portable Python parses source into an AST several times faster. <!-- 57c359b0e -->
+- SDK: Both Python engines include computed fields and custom text in extension records, and repeated records encode faster. <!-- 35548ed45 -->
+
+### Runtimes
+
+- micropython: [4345150d1](https://github.com/Blockether/micropython/commit/4345150d162d19462d46f1bb0e3c2dee6e088040) (new)
+- vis-runtime-babashka: [45fe9dc10 -> 1ce0f1094](https://github.com/Blockether/vis-runtime-babashka/compare/45fe9dc1013a344a3e406e806aff71fc37e79733...1ce0f1094ec5f1009ab7796b8ac7046c4da1ebe1)
+
 ## [v1.9.0] - 2026-12-16
 
 ### Highlights
