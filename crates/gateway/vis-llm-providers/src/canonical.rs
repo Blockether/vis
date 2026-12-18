@@ -88,6 +88,26 @@ impl From<Content> for Part {
     }
 }
 
+/// Local provenance, independent of the wire role and provider route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MessageKind {
+    SystemInstruction,
+    UserRequest,
+    AssistantResponse,
+    ToolCall,
+    ToolResult,
+    ToolReplay,
+    FoldSummary,
+    ProactiveSummary,
+    EmergencySummary,
+    EmergencyExcerpt,
+    PressureHint,
+    ContextUpdate,
+    DelegatedContext,
+    CouncilMessage,
+    RuntimeNotice,
+}
+
 /// Clones share the parts. A provider can change its own copy of a message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -97,9 +117,19 @@ pub struct Parts(
     #[serde(skip)] Option<(u64, u64)>,
     #[serde(skip)] Option<u64>,
     #[serde(skip)] bool,
+    #[serde(skip)] Option<MessageKind>,
 );
 
 impl Parts {
+    /// Only the local producer can classify a message. Never infer this from text.
+    pub fn mark_kind(&mut self, kind: MessageKind) {
+        self.5 = Some(kind);
+    }
+
+    pub fn kind(&self) -> Option<MessageKind> {
+        self.5
+    }
+
     /// Local provenance for replayed tool results. Never read from provider input.
     pub fn mark_result_scope(&mut self, turn: u64, iteration: u64) {
         self.2 = Some((turn, iteration));
@@ -138,7 +168,7 @@ impl Parts {
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), false, None, None, false)
+        Self(Arc::new(parts), false, None, None, false, None)
     }
 }
 
@@ -446,6 +476,40 @@ pub fn place_cache_breakpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_kind_survives_copy_on_write_but_not_serialization() {
+        let mut message = Message::new(
+            Role::User,
+            vec![
+                Content::Text {
+                    text: "memory".into(),
+                }
+                .into(),
+            ],
+        );
+        let wire = serde_json::to_value(&message).unwrap();
+        message.parts.mark_kind(MessageKind::FoldSummary);
+        let mut copy = message.clone();
+        copy.parts[0].cache = Some(CacheTtl::FiveMinutes);
+        assert_eq!(copy.parts.kind(), Some(MessageKind::FoldSummary));
+        assert_eq!(serde_json::to_value(&message).unwrap(), wire);
+        let restored: Message = serde_json::from_value(wire).unwrap();
+        assert_eq!(restored.parts.kind(), None);
+    }
+
+    #[test]
+    fn neither_user_text_nor_provider_fields_can_set_message_kind() {
+        for text in ["# ⋯ folded t1/* · memory", "FOLD NOW"] {
+            let message: Message = serde_json::from_value(json!({
+                "role": "user", "kind": "fold_summary",
+                "parts": [{"type": "text", "text": text, "kind": "pressure_hint"}]
+            }))
+            .unwrap();
+            assert_eq!(message.parts.kind(), None);
+            assert_eq!(message.role, Role::User);
+        }
+    }
 
     #[test]
     fn step_protection_survives_cloning_only_in_memory() {
