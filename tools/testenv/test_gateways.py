@@ -24,12 +24,12 @@ class Gateway:
         self.env = env
         self.token = Path(env["VIS_HOME"]) / "gateway.token"
 
-    def cli(self, *args, remote=None, check=True):
+    def cli(self, *args, remote=None, check=True, cwd=None):
         env = self.env
         if remote is not None:
             env = dict(env, VIS_GATEWAY_URL=remote.address,
                        VIS_GATEWAY_TOKEN=self.token.read_text().strip())
-        return subprocess.run([VIS, *args], env=env, cwd=self.project, stdin=subprocess.DEVNULL,
+        return subprocess.run([VIS, *args], env=env, cwd=cwd or self.project, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=40, check=check)
 
     def close(self):
@@ -54,9 +54,9 @@ class Gateway:
             time.sleep(0.1)
         raise RuntimeError(f"Gateway not ready (exit={self.child.poll()})")
 
-    def prompt(self, message):
+    def prompt(self, message, *, session=None, cwd=None):
         result = self.cli("-p", "--json", "--persist", "--provider", "script", "--model", MODEL,
-                          message, remote=self)
+                          *(["--session-id", session] if session else []), message, remote=self, cwd=cwd)
         return json.loads(result.stdout)
 
     def export(self, sid, *, check=True):
@@ -68,13 +68,13 @@ class Gateway:
 
 
 @contextmanager
-def gateway(*, scripted=True, jail=False):
+def gateway(*, scripted=True, jail=False, chat=None):
     """Keep state and the scripted provider alive across gateway restarts."""
     packages = staged_packages()
     worker = staged_runtime()
     if packages is None or worker is None:
         raise RuntimeError("Run bin/test-env stage first")
-    with isolated_home(separate=True) as (home, _, env), provider(council=True) as port:
+    with isolated_home(separate=True) as (home, _, env), provider(council=True, chat=chat) as port:
         env.update(worker)
         state = Path(env["VIS_HOME"])
         shutil.copytree(packages, state / "runtimes")

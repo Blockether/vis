@@ -300,6 +300,18 @@ class Script(BaseHTTPRequestHandler):
         return "Hello from the scripted provider."
 
 
+def council_call(ident, name, args):
+    source = "fixture council " + json.dumps({"call": name, "args": args})
+    call = {"index": 0, "id": ident, "type": "function",
+            "function": {"name": "py3", "arguments": json.dumps({"code": source})}}
+    return {"tool_calls": [call]}, "tool_calls"
+
+
+def council_result(text):
+    """Read the JSON value between the iteration header and any budget notice."""
+    return json.JSONDecoder().raw_decode(text.split("\n", 1)[1])[0]
+
+
 def council_script(messages):
     """Use only model-visible input to decide the next fixture response."""
     users = [json.dumps(m.get("content", "")) for m in messages if m.get("role") == "user"]
@@ -310,31 +322,29 @@ def council_script(messages):
     def reply(text):
         return {"content": text}, "stop"
 
-    def invoke(ident, name, args):
-        source = "fixture council " + json.dumps({"call": name, "args": args})
-        call = {"index": 0, "id": ident, "type": "function",
-                "function": {"name": "py3", "arguments": json.dumps({"code": source})}}
-        return {"tool_calls": [call]}, "tool_calls"
-
     if any("Council fixture child asks" in m for m in users):
         if "ask" not in results:
-            return invoke("ask", "council.ask", {"question": "Use copper or brass?", "reply_timeout": 12})
+            return council_call("ask", "council.ask", {"question": "Use copper or brass?", "reply_timeout": 12})
         return reply("First child used copper." if "Use copper." in results["ask"] else "First child got no answer.")
     if any("Council fixture child works" in m for m in users):
         return reply("Second child completed.")
-    actions = [
-        ("run", "council.run", {"tasks": [
+    if "run" not in results:
+        return council_call("run", "council.run", {"tasks": [
             {"task": "Council fixture child asks", "role": "implement", "iteration_budget": 6},
-            {"task": "Council fixture child works", "role": "research", "iteration_budget": 6}]}),
-        ("changed", "council.changed", {}),
-        ("question", "task.wait", {"task_id": "t3"}),
-        ("answer", "council.answer", {"session_id": "a1", "text": "Use copper."}),
-        ("first", "task.wait", {"task_id": "t1"}),
-        ("second", "task.wait", {"task_id": "t2"}),
+            {"task": "Council fixture child works", "role": "research", "iteration_budget": 6}]})
+    if "changed" not in results:
+        return council_call("changed", "council.changed", {})
+    first, second = council_result(results["run"])
+    watch = council_result(results["changed"])
+    actions = [
+        ("question", "task.wait", {"task_id": watch["id"]}),
+        ("answer", "council.answer", {"session_id": first["session_id"], "text": "Use copper."}),
+        ("first", "task.wait", {"task_id": first["id"]}),
+        ("second", "task.wait", {"task_id": second["id"]}),
     ]
     for ident, name, args in actions:
         if ident not in results:
-            return invoke(ident, name, args)
+            return council_call(ident, name, args)
     if "First child used copper." in results["first"] and "Second child completed." in results["second"]:
         return reply("Both children finished. The first used copper.")
     return reply("One or both children did not finish as expected.")
