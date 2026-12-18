@@ -27,6 +27,9 @@ export function patchPakeRunner(source) {
   return replacePakeHook(source, "await shellExec(getInstallCommand(packageManager, useCnMirror), timeout, {\n                ...buildEnv,\n                CI: 'true',\n            });", '/* Use the audited npm install. */');
 }
 
+// Flags that pick what Cargo builds without changing the dependency graph.
+const BUILD_ONLY = new Set(['--release', '--bins']);
+
 function cargoOptions(args) {
   const features = [];
   let target;
@@ -38,7 +41,7 @@ function cargoOptions(args) {
       target = args[++i];
     } else if (arg === '--no-default-features' || arg === '--all-features') {
       features.push(arg);
-    } else if (arg !== '--release') {
+    } else if (!BUILD_ONLY.has(arg)) {
       throw new Error(`Unsupported desktop Cargo build argument: ${arg}`);
     }
   }

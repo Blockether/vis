@@ -54,6 +54,12 @@ describe('Pake Cargo license evidence', () => {
     expect(options.run).not.toHaveBeenCalled();
   });
 
+  it('accepts the --bins flag that Tauri passes on Linux', async () => {
+    const options = fixture();
+    await auditCargoBuild(['--bins', ...arm], options);
+    expect(options.run.mock.calls.at(-1)[1]).toEqual(['build', '--bins', ...arm, '--locked']);
+  });
+
   it('does not compile or mark a graph rejected by policy', async () => {
     const options = fixture('GPL-3.0-or-later');
     await expect(auditCargoBuild(arm, options)).rejects.toThrow('GPL-3.0-or-later');
