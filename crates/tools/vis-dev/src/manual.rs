@@ -164,12 +164,12 @@ fn parse_args(root: &Path, args: &[&str]) -> Result<Options> {
 }
 
 fn manual_id(root: &Path) -> Result<String> {
-    let output = Command::new(root.join("bin/manual-id"))
+    let output = Command::new(root.join("tools/release/manual-id"))
         .current_dir(root)
         .output()
-        .map_err(|error| format!("Cannot run bin/manual-id: {error}"))?;
+        .map_err(|error| format!("Cannot run tools/release/manual-id: {error}"))?;
     if !output.status.success() {
-        return Err("bin/manual-id failed".to_owned());
+        return Err("tools/release/manual-id failed".to_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }

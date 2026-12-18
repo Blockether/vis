@@ -1,6 +1,6 @@
 name: Test drops
 
-# Checks each push and pull request with bin/check-test-drops. A deleted test
+# Checks each push and pull request with .github/scripts/check-test-drops. A deleted test
 # that names an issue, a regression, a user report or a contract fixture
 # needs a Drops-Test trailer (AGENTS.md).
 # This workflow has no concurrency group. In ci.yml, a newer push replaces a
@@ -34,4 +34,4 @@ jobs:
             git fetch -q origin main
             DROPS_BASE=$(git merge-base origin/main "$DROPS_HEAD")
           fi
-          bin/check-test-drops "$DROPS_BASE" "$DROPS_HEAD"
+          .github/scripts/check-test-drops "$DROPS_BASE" "$DROPS_HEAD"

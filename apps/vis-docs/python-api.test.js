@@ -18,7 +18,7 @@ test('the docs workflow installs SDK docs dependencies before the tests', () => 
     'utf8',
   );
   const setup = workflow.indexOf('uses: actions/setup-python@');
-  const install = workflow.indexOf('run: python -m pip install "$(bin/sdk-source)[docs]"');
+  const install = workflow.indexOf('run: python -m pip install "$(tools/sdk-source)[docs]"');
   const verify = workflow.indexOf('run: npm test');
   expect(setup).toBeGreaterThanOrEqual(0);
   expect(install).toBeGreaterThan(setup);
@@ -33,7 +33,7 @@ test('the reference build uses pdoc from the checkout, or a disposable uv enviro
   expect(fallback.at(-2)).toMatch(/sdk\[docs\]$/);
   expect(fallback.at(-1)).toBe('python');
   expect(() => pdocInterpreter('python3', false, false)).toThrow(
-    'python -m pip install "$(bin/sdk-source)[docs]"',
+    'python -m pip install "$(tools/sdk-source)[docs]"',
   );
 });
 

@@ -64,7 +64,7 @@ jobs:
           manual=$(git ls-files -s -- resources/vis-docs contract/engine/runtimes.lock \
             crates/gateway/vis-python-runtime \
             crates/tools/vis-dev crates/wire/vis-codec Cargo.toml Cargo.lock rust-toolchain.toml \
-            .cargo bin/release bin/manual-id | git hash-object --stdin)
+            .cargo tools/release/release tools/release/manual-id | git hash-object --stdin)
           echo "manual_key=$manual" >> "$GITHUB_OUTPUT"
           if [ "$REBUILD" = true ] || [ "$version" != "$workspace" ]; then exit 0; fi
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -222,7 +222,7 @@ jobs:
           mkdir -p "$out"
           find artifacts -type f ! -name SHA256SUMS -exec cp {} "$out/" \;
           cp install.sh install.ps1 "$out/"
-          bin/release --sums "$out" "$VERSION"
+          tools/release/release --sums "$out" "$VERSION"
           for src in artifacts/release-*/SHA256SUMS; do
             (cd "$out" && sha256sum -c "$GITHUB_WORKSPACE/$src")
           done
@@ -271,7 +271,7 @@ jobs:
           echo "${digest#sha256:}  candidate.zip" | sha256sum -c -
           unzip -q candidate.zip -d candidate
           test -s candidate/notes.md
-          "$GITHUB_WORKSPACE/bin/release" --check-candidate candidate/assets "$VERSION"
+          "$GITHUB_WORKSPACE/tools/release/release" --check-candidate candidate/assets "$VERSION"
       - uses: ./.github/actions/require-draft-release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         with:

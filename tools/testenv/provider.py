@@ -396,7 +396,7 @@ if __name__ == "__main__":
     import sys
 
     if len(sys.argv) != 2:
-        sys.exit("usage: bin/test-env provider SHADOW_HOME")
+        sys.exit("usage: tools/test-env provider SHADOW_HOME")
     home = Path(sys.argv[1]).resolve(strict=True)
     if home == Path.home().resolve() or Path.home().resolve() in home.parents:
         sys.exit("use a new temporary directory outside the real home")

@@ -2,5 +2,5 @@
 # Print the source ID of the manual: the manual pages, local Python runtime and runtime lock.
 # A staged manual keeps this ID in its SOURCE file.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 git ls-files -s resources/vis-docs contract/engine/runtimes.lock crates/gateway/vis-python-runtime | git hash-object --stdin

@@ -11,4 +11,4 @@ scissors=$(printf '%s\n' '------------------------ >8 ------------------------' 
 while IFS= read -r line || [[ -n "$line" ]]; do
   [[ $line != "$scissors" ]] || break
   printf '%s\n' "$line"
-done < "$1" | git stripspace --strip-comments | bin/check-commit-message
+done < "$1" | git stripspace --strip-comments | .githooks/check-commit-message

@@ -37,5 +37,5 @@ run in a session publish with `source: "host"` and a checked `source_ref`. Recip
 - VISSNAP v3 moves one session's stored rows. It leaves out Council, child sessions, Activity, managed session trees and external attachment bytes. Import skips exported settings and remaps only some embedded attachment IDs. ATIF is export-only with partial step and tool detail. Some transcript selectors and credential redactions are missing.
 - `vis` serves manual HTML from `VIS_DOCS_DIR` or `vis-docs` next to the executable. Missing files get a path-specific 404. Print streams plain deltas without reconnecting. Some advanced modes and formats differ. Provider calls use the gateway port. [Companion, HTTP attach and print](CLI.md#native-host-limits)
 
-Install the SDK from this checkout (`vis-agent==0.10.0`) with `uv pip install "$(bin/sdk-source)"`.
+Install the SDK from this checkout (`vis-agent==0.10.0`) with `uv pip install "$(tools/sdk-source)"`.
 Run `tests/sdk_smoke.py` and `tests/cli_rest_smoke.py` with a `turn-fixture` build. Both take a binary path and use a temporary home and free loopback ports. Only the CLI check sends model requests, through a scripted local provider.

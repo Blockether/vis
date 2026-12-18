@@ -66,6 +66,6 @@ def check(work):
 
 
 if __name__ == "__main__":
-    release = runpy.run_path("bin/release")
+    release = runpy.run_path("tools/release/release")
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(tmp).resolve())

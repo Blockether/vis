@@ -30,7 +30,7 @@ jobs:
       - run: cargo test --locked -p vis-crypto
       - run: cargo test --locked -p vis-store-sqlite --features authority --test authority
       - run: cargo fmt --all -- --check
-      - run: bin/check-layout
+      - run: .github/scripts/check-layout
       - run: cargo run --bin vis-gen -- --check
       - run: cargo test --locked -p vis-testkit --test schedules
       - run: cargo test --locked -p vis-gateway-server --test admission_races
@@ -43,12 +43,12 @@ jobs:
       - run: cargo test --locked -p vis-store-sqlite --lib persistence_faults
       - run: cargo run --bin vis-runtime-names
       - run: cargo run --bin vis-lint-ratchet
-      - run: bin/check-reasons
-      - run: bin/test-check
+      - run: .github/scripts/check-reasons
+      - run: .github/scripts/test-check
       - run: npm install -g @ast-grep/cli@0.51.3
       - run: ast-grep test --skip-snapshot-tests
       - run: ast-grep scan
-      - run: bin/test-release
+      - run: tools/release/test-release
   python-runtime:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     strategy:
@@ -282,7 +282,7 @@ jobs:
           echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
       - run: tools/check-build
-      - run: VIS_BUILD_JOBS=2 bin/check --strict
+      - run: VIS_BUILD_JOBS=2 .github/scripts/check --strict
   linux-jail:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     name: Linux jail and gateway (${{ matrix.runner }})
@@ -305,7 +305,7 @@ jobs:
         run: |
           # The Rust cache can restore a part of an old stage. Stage again.
           rm -rf target/test-runtime
-          bin/stage-linux-jail-test "$RUNNER_TEMP/vis-linux-jail"
+          tools/stage-linux-jail-test "$RUNNER_TEMP/vis-linux-jail"
       - name: Assert the kernel jail runs and enforces the policy
         run: |
           export VIS_JAIL_TEST_RESOURCES="$RUNNER_TEMP/vis-linux-jail"
@@ -336,7 +336,7 @@ jobs:
           gateway_test real_session_context_replaces_roots_and_grants_together
       - name: Build Vis
         run: |
-          bin/build --release -p vis-gateway-server --bin vis
+          tools/build --release -p vis-gateway-server --bin vis
           wc -c target/release/vis
       - name: Time the gateway against the regression limits
         run: |
@@ -382,9 +382,9 @@ jobs:
       - name: Test the pinned session peer under Seatbelt
         run: |
           rm -rf target/test-runtime target/test-packages
-          bin/test-env stage
+          tools/test-env stage
           # The first line is the package stage, the second line the jail resources.
-          paths=$(bin/test-env stage --paths)
+          paths=$(tools/test-env stage --paths)
           VIS_GATEWAY_RESOURCES=$(echo "$paths" | sed -n 2p)
           # Select the default session package by the distribution, not by its name.
           runtime=$(jq -r .runtime contract/engine/resources/META-INF/vis/distribution.json)
@@ -424,7 +424,7 @@ jobs:
       - name: Test the pinned Windows copy-in provider
         shell: pwsh
         run: |
-          py -3.12 -c "from pathlib import Path; import os, runpy; runpy.run_path('bin/release')['stage_jail'](os.environ['TARGET'], Path('target/windows-jail').resolve())"
+          py -3.12 -c "from pathlib import Path; import os, runpy; runpy.run_path('tools/release/release')['stage_jail'](os.environ['TARGET'], Path('target/windows-jail').resolve())"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:VIS_WINDOWS_JAIL_TEST_RESOURCES = (Resolve-Path target/windows-jail).Path
           cargo test --locked -j2 --target $env:TARGET -p vis-guest --features native --lib native_windows_copy_in_pipes_conpty_and_job_cleanup -- --ignored
@@ -436,7 +436,7 @@ jobs:
       - name: Build vis
         id: windows-build
         shell: bash
-        run: bin/build --release -p vis-gateway-server --bin vis --target "$TARGET"
+        run: tools/build --release -p vis-gateway-server --bin vis --target "$TARGET"
       - name: Report the executable size
         if: ${{ !cancelled() && steps.windows-build.outcome == 'success' }}
         shell: bash

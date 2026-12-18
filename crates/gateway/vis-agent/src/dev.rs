@@ -441,7 +441,7 @@ fn staged_jail_tag(jail: &Path) -> Option<String> {
 /// from the previous bundle, and it can be older than the pin: the gateway then
 /// refuses to load packages. When the tags match, keep the copied jail.
 fn stage_jail(ctx: &Ctx, source: &Path, bundle: &Path) {
-    let script = source.join("bin/release");
+    let script = source.join("tools/release/release");
     let Some(pin) = fs::read_to_string(source.join(JAIL_PIN))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -503,7 +503,7 @@ fn stage_windows_runtimes(ctx: &Ctx, source: &Path, runtimes: &Path) -> io::Resu
     let mut command = Command::new(interpreter);
     command
         .current_dir(source)
-        .args(["-I", "-B", "bin/release", "--stage-workspace", platform])
+        .args(["-I", "-B", "tools/release/release", "--stage-workspace", platform])
         .arg(runtimes);
     run(ctx, &mut command, "the workspace runtime packages")?;
     let marker = runtimes.join(RUNTIME_PINS);
@@ -513,11 +513,11 @@ fn stage_windows_runtimes(ctx: &Ctx, source: &Path, runtimes: &Path) -> io::Resu
     Ok(())
 }
 
-/// Let bin/release check its per-package cache when the lock cannot describe
+/// Let tools/release/release check its per-package cache when the lock cannot describe
 /// all inputs. A failure stops the update before selecting the new bundle.
 fn stage_runtimes(ctx: &Ctx, source: &Path, bundle: &Path) -> io::Result<()> {
     let lock = source.join("contract/engine/runtimes.lock");
-    let script = source.join("bin/release");
+    let script = source.join("tools/release/release");
     let (Ok(pins), true) = (fs::read_to_string(&lock), script.is_file()) else {
         return Ok(());
     };
@@ -699,9 +699,9 @@ mod windows_runtime_tests {
         fs::create_dir_all(runtimes.join("other/1.0.0")).unwrap();
         fs::write(runtimes.join(RUNTIME_PINS), "old pins").unwrap();
         fs::write(local.join("build-package"), "").unwrap();
-        fs::create_dir(source.join("bin")).unwrap();
+        fs::create_dir_all(source.join("tools/release")).unwrap();
         fs::write(
-            source.join("bin/release"),
+            source.join("tools/release/release"),
             r#"import sys
 from pathlib import Path
 assert sys.argv[1] == '--stage-workspace'
@@ -723,7 +723,7 @@ mod runtime_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    // A stand-in for `bin/release --stage-runtimes`: it stages one package
+    // A stand-in for `tools/release/release --stage-runtimes`: it stages one package
     // and counts its runs.
     const RELEASE: &str = r#"#!/bin/sh
 set -eu
@@ -744,9 +744,9 @@ echo x >> "$runs"
         let _ = fs::remove_dir_all(&dir);
         let (source, bundle) = (dir.join("source"), dir.join("bundle"));
         fs::create_dir_all(source.join("contract/engine")).unwrap();
-        fs::create_dir_all(source.join("bin")).unwrap();
+        fs::create_dir_all(source.join("tools/release")).unwrap();
         fs::write(source.join("contract/engine/runtimes.lock"), "pins 2.0.0\n").unwrap();
-        let release = source.join("bin/release");
+        let release = source.join("tools/release/release");
         fs::write(&release, RELEASE).unwrap();
         fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
         // The previous bundle gave an older package.
@@ -772,7 +772,7 @@ echo x >> "$runs"
         );
         // The same lock again keeps the packages and builds nothing.
         stage_runtimes(&ctx, &source, &bundle).unwrap();
-        assert_eq!(fs::read_to_string(source.join("bin/runs")).unwrap(), "x\n");
+        assert_eq!(fs::read_to_string(source.join("tools/release/runs")).unwrap(), "x\n");
 
         // Local sources can change without changing the remote pins.
         let local = source.join("crates/gateway/vis-demo-runtime");
@@ -798,9 +798,9 @@ echo x >> "$runs"
         let _ = fs::remove_dir_all(&dir);
         let (source, bundle) = (dir.join("source"), dir.join("bundle"));
         fs::create_dir_all(source.join("contract/engine")).unwrap();
-        fs::create_dir_all(source.join("bin")).unwrap();
+        fs::create_dir_all(source.join("tools/release")).unwrap();
         fs::write(source.join("contract/engine/runtimes.lock"), "new pins\n").unwrap();
-        let release = source.join("bin/release");
+        let release = source.join("tools/release/release");
         fs::write(&release, format!("{RELEASE}\nexit 1\n")).unwrap();
         fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
         let runtimes = bundle.join("runtimes");
@@ -826,7 +826,7 @@ mod jail_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    // A stand-in for `bin/release --stage-jail DEST`: it stages the v2 jail.
+    // A stand-in for `tools/release/release --stage-jail DEST`: it stages the v2 jail.
     const RELEASE: &str = r#"#!/bin/sh
 set -eu
 for dest; do :; done
@@ -843,9 +843,9 @@ echo x >> "$(dirname "$0")/runs"
         let _ = fs::remove_dir_all(&dir);
         let (source, bundle) = (dir.join("source"), dir.join("bundle"));
         fs::create_dir_all(source.join("contract/engine/resources/vis-jail")).unwrap();
-        fs::create_dir_all(source.join("bin")).unwrap();
+        fs::create_dir_all(source.join("tools/release")).unwrap();
         fs::write(source.join(JAIL_PIN), r#"{"tag": "v2"}"#).unwrap();
-        let release = source.join("bin/release");
+        let release = source.join("tools/release/release");
         fs::write(&release, RELEASE).unwrap();
         fs::set_permissions(&release, fs::Permissions::from_mode(0o755)).unwrap();
         // The previous bundle gave an older jail.
@@ -864,7 +864,7 @@ echo x >> "$(dirname "$0")/runs"
         let tag = staged_jail_tag(&bundle.join("vis-jail"));
         // The same pin again keeps the jail and stages nothing.
         stage_jail(&ctx, &source, &bundle);
-        let runs = fs::read_to_string(source.join("bin/runs")).unwrap();
+        let runs = fs::read_to_string(source.join("tools/release/runs")).unwrap();
         let leftover = bundle.join("vis-jail.new").exists();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(tag.as_deref(), Some("v2"));

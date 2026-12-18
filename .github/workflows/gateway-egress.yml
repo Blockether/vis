@@ -22,7 +22,7 @@ jobs:
       - name: Test the trace parser
         run: python3 -I -B tools/testenv/test_gateway_egress.py --self-test
       - name: Build the default gateway
-        run: bin/build --release --locked -p vis-gateway-server --bin vis
+        run: tools/build --release --locked -p vis-gateway-server --bin vis
       - name: Check runtime egress in an isolated namespace
         run: |
           host_netns=$(readlink /proc/self/ns/net)

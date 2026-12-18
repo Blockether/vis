@@ -49,7 +49,7 @@ Use a supported Linux host with `curl`, `tar`, `sha256sum` and the pinned Rust t
 
 ```sh
 stage=$(mktemp -d)
-bin/stage-linux-jail-test "$stage"
+tools/stage-linux-jail-test "$stage"
 VIS_JAIL_TEST_RESOURCES="$stage" \
 VIS_REQUIRE_LINUX_JAIL=1 \
   cargo test --locked -j2 -p vis-guest --features native --test real_jail -- --nocapture

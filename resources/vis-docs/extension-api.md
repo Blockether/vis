@@ -93,7 +93,7 @@ def quantity(part: str) -> int:
 
 [Install `vis-agent`](python-sdk.md#install-the-sdk) in your editor's Python environment. Match the engine
 SDK. Pin the exact `VIS_PYTHON_SDK_VERSION` for betas. For source builds, run
-`uv pip install "$(bin/sdk-source)"` from the Vis checkout.
+`uv pip install "$(tools/sdk-source)"` from the Vis checkout.
 
 After an upgrade, run `uv lock --upgrade-package vis-agent`, then `uv sync`. Check for a mismatch with
 `vis-agent doctor`.

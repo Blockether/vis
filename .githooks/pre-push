@@ -70,7 +70,7 @@ while read -r _ local_sha _ remote_sha; do
   fi
   while IFS= read -r commit; do
     [[ -n $commit ]] || continue
-    if ! git show -s --format=%B "$commit" | bin/check-commit-message; then
+    if ! git show -s --format=%B "$commit" | .githooks/check-commit-message; then
       echo "Bad message: $(git show -s --format='%h %s' "$commit" | cut -c1-80)" >&2
       bad=1
     fi

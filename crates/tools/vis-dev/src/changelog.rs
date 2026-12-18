@@ -2,7 +2,7 @@
 //!
 //! A `feat`, `fix` or `perf` commit carries `Changelog: <one sentence for users>` or
 //! `Changelog: none`. A change that needs action from users also carries
-//! `Breaking: <what to do>`. `bin/check-commit-message` enforces both forms.
+//! `Breaking: <what to do>`. `.githooks/check-commit-message` enforces both forms.
 //!
 //!   vis-changelog draft [<from>..<to>]           print the section from the trailers
 //!   vis-changelog release <version> [--date D]   write the section into CHANGELOG.md

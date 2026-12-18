@@ -183,7 +183,7 @@ Above the input limit, return the count and limit for emergency folding before g
 | `HostHooks::project_fleet` | `GET /v1/router?context_session_id=…` overlays scoped rows by ID. Unknown sessions use the machine fleet. Flow IDs stay with their original worker, even with a different session on follow-up. Reload invalidates old flows. |
 | Managed sign-in | A model request selecting an uncredentialed provider starts sign-in. Explicit sign-in for that registration joins it. The host checks new credentials. `AuthPrint` exposes up to 16 authorized callback lines through poll, including completion, and omits credentials and other callbacks. |
 
-`bin/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 and dropped-connection fallback without a gateway.
+`tools/test-env provider` scripts five styles on loopback. Native tests run text and tools plus 429 and dropped-connection fallback without a gateway.
 
 ## Manual live checks
 

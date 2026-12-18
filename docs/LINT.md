@@ -2,9 +2,9 @@
 
 The release profile uses `panic = "abort"`. A gateway panic stops the daemon and all its sessions.
 
-Local `bin/check` checks tracked files, whitespace, lint reasons and shell syntax without compiling Rust. It also runs the check scripts’ tests or the Companion typecheck when those files change.
+Local `.github/scripts/check` checks tracked files, whitespace, lint reasons and shell syntax without compiling Rust. It also runs the check scripts’ tests or the Companion typecheck when those files change.
 
-`bin/check --workspace` runs host checks and tests. `bin/check-layout` compares manifests with `cargo metadata` using `jq`. When SDK inputs are staged, it uses the debug gateway built by the workspace tests. `bin/check --full` also builds and measures the release gateway, uses it for the SDK suite and checks Windows. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `bin/check --strict` runs the full set and fails on `NOT RUN`. CI uses it.
+`.github/scripts/check --workspace` runs host checks and tests. `.github/scripts/check-layout` compares manifests with `cargo metadata` using `jq`. When SDK inputs are staged, it uses the debug gateway built by the workspace tests. `.github/scripts/check --full` also builds and measures the release gateway, uses it for the SDK suite and checks Windows. A check whose tool or input is missing prints `not run: <check> (<how to get it>)`. The last line is `ALL CHECKS RAN` or `NOT RUN: <checks>`. `.github/scripts/check --strict` runs the full set and fails on `NOT RUN`. CI uses it.
 
 ## Lints
 
@@ -21,8 +21,8 @@ cargo run --bin vis-lint-ratchet -- --lower   # writes the lower counts for this
 | Scope | Workspace, in `target/lint-ratchet`. |
 | Counted lints | `LINTS` in `crates/tools/vis-dev/src/lint_ratchet.rs` lists `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `as_conversions`, `cast_*`, `print_stdout`, `print_stderr`, `exit`, unsafe documentation lints, `unreachable_pub`, `unused_qualifications` and the generated code lints below. |
 | Lower counts | Use `--lower` in the same commit when prompted. At zero on every OS, move the lint to `deny` in `Cargo.toml` and remove it from `LINTS`. |
-| OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `bin/check --full` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |
-| Denied lints | Pass on all `bin/check` lint targets (host and Windows with `--all-features`). For an exception, use `#[expect(clippy::<lint>, reason = "...")]` at the site. |
+| OS | `cfg(target_os)` gives `macos`, `linux` and `windows` separate counts. CI checks Linux. `.github/scripts/check --full` checks Windows via `x86_64-pc-windows-gnullvm`. From macOS, use `--target <triple>` and a cross C compiler such as `zig cc` via `CC_x86_64_unknown_linux_gnu`. |
+| Denied lints | Pass on all `.github/scripts/check` lint targets (host and Windows with `--all-features`). For an exception, use `#[expect(clippy::<lint>, reason = "...")]` at the site. |
 | Indexing | JSON string literal keys such as `value["id"]` count under `clippy::indexing_slicing_keyed`. Reads return null for missing keys or non-maps. Writes can panic on non-maps. Positions and slices count under `clippy::indexing_slicing`. |
 
 ### Lints for generated code
@@ -46,10 +46,10 @@ cargo run --bin vis-lint-ratchet -- --lower   # writes the lower counts for this
 | `allow_attributes`, `allow_attributes_without_reason` | `#[allow]`, which stays after the cause goes | `#[expect(lint, reason = "...")]` |
 
 ```sh
-bin/check-reasons   # fails on a reason that says nothing
+.github/scripts/check-reasons   # fails on a reason that says nothing
 ```
 
-Clippy takes any reason text. `bin/check-reasons` refuses one under 12 characters, a word such as `fix`, `ok`, `temp` or `wip`, and one that starts with `todo` or `fixme`. A reason names the invariant that makes the lint wrong at this site: `st_dev is i32 on macOS and u64 on Linux`, not `st_dev type`.
+Clippy takes any reason text. `.github/scripts/check-reasons` refuses one under 12 characters, a word such as `fix`, `ok`, `temp` or `wip`, and one that starts with `todo` or `fixme`. A reason names the invariant that makes the lint wrong at this site: `st_dev is i32 on macOS and u64 on Linux`, not `st_dev type`.
 
 `Cargo.toml` sets `excessive_nesting` to `allow` because its threshold turns it on in each crate. The ratchet counts it with `-W`.
 
@@ -64,7 +64,7 @@ ast-grep test --skip-snapshot-tests   # each rule matches its examples
 ast-grep scan                         # fails on a finding
 ```
 
-CI runs both commands in `check`. `bin/check --workspace` runs them when `ast-grep` is on `PATH` (`brew install ast-grep` or `npm install -g @ast-grep/cli`).
+CI runs both commands in `check`. `.github/scripts/check --workspace` runs them when `ast-grep` is on `PATH` (`brew install ast-grep` or `npm install -g @ast-grep/cli`).
 
 Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `panic` and `exit`. List exceptions in the rule's `ignores` and explain them in its `note`.
 
@@ -79,7 +79,7 @@ Add rules only at zero findings. Clippy already tracks `unwrap`, `expect`, `pani
 
 ## Dependencies
 
-CI runs these in `deps`. `bin/check --workspace` runs the first two when installed.
+CI runs these in `deps`. `.github/scripts/check --workspace` runs the first two when installed.
 
 | Check | Scope |
 | --- | --- |

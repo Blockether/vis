@@ -22,8 +22,8 @@ on:
       - 'contract/oauth/**'
       - 'contract/fixtures/**'
       - 'contract/engine/runtimes.lock'
-      - 'bin/sdk-source'
-      - 'bin/release'
+      - 'tools/sdk-source'
+      - 'tools/release/release'
       - 'tools/testenv/stage.py'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
@@ -64,7 +64,7 @@ jobs:
           cache-dependency-path: |
             contract/engine/runtimes.lock
             crates/gateway/vis-python-runtime/sdk/pyproject.toml
-      - run: python -m pip install "$(bin/sdk-source)[docs]"
+      - run: python -m pip install "$(tools/sdk-source)[docs]"
         working-directory: .
       - run: npm ci
       - run: npm run build

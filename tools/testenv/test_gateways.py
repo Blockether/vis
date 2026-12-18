@@ -1,4 +1,4 @@
-"""Run after bin/test-env stage and cargo build -p vis-gateway-server --features turn-fixture."""
+"""Run after tools/test-env stage and cargo build -p vis-gateway-server --features turn-fixture."""
 from contextlib import contextmanager
 import json
 import os
@@ -73,7 +73,7 @@ def gateway(*, scripted=True, jail=False, chat=None):
     packages = staged_packages()
     worker = staged_runtime()
     if packages is None or worker is None:
-        raise RuntimeError("Run bin/test-env stage first")
+        raise RuntimeError("Run tools/test-env stage first")
     with isolated_home(separate=True) as (home, _, env), provider(council=True, chat=chat) as port:
         env.update(worker)
         state = Path(env["VIS_HOME"])

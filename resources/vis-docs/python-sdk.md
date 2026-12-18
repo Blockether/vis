@@ -19,7 +19,7 @@ python3 -m venv .venv
 python -m pip install --upgrade 'vis-agent>=0.10.0'
 ```
 
-To test a source build, run `uv pip install "$(bin/sdk-source)"` from the Vis checkout instead.
+To test a source build, run `uv pip install "$(tools/sdk-source)"` from the Vis checkout instead.
 
 Gateway clients need only the package. Configure a [provider and model](configuration.md) before
 paid model calls and an [access policy](jail.md) before file reads.

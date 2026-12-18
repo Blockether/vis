@@ -1,4 +1,4 @@
-"""Run after bin/test-env stage and cargo build -p vis-gateway-server.
+"""Run after tools/test-env stage and cargo build -p vis-gateway-server.
 
 Each JSON line measures a fresh CLI session on a fresh, ready gateway. Both
 clocks start before CLI spawn. The loopback provider observes the first model
@@ -81,7 +81,7 @@ def main():
         parser.error("--runs must be positive")
     packages, worker = staged_packages(), staged_runtime()
     if packages is None or worker is None:
-        parser.error("Run bin/test-env stage first")
+        parser.error("Run tools/test-env stage first")
     engines = ["cpython", "micropython"]
     for _ in range(args.runs):
         for engine in engines:

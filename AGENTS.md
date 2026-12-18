@@ -2,7 +2,7 @@
 
 ## Layout
 - One Cargo workspace. Rust crates live in `crates/<group>/<crate>`, terminal client crates in
-  `apps/vis-tui/crates/`; `bin/check-layout` refuses others. Owners: `docs/subsystems/README.md`.
+  `apps/vis-tui/crates/`; `.github/scripts/check-layout` refuses others. Owners: `docs/subsystems/README.md`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway, the
   terminal client, the Companion and the SDK in the same work. Test wire values against it.
 - Time names: a value a model or a person types is `timeout` (Council: `reply_timeout`), seconds as
@@ -31,7 +31,7 @@
 ## Checks
 - Check only what you changed. Rust -> `rs.check` and `rs.run_tests` for the touched crates.
   Companion -> `npm run typecheck` in `apps/vis-companion`. Python runtime -> its tests in `test/`.
-- Do not run `cargo ... --workspace`, `bin/check --workspace`, `bin/check --full` or `vis-lint-ratchet`
+- Do not run `cargo ... --workspace`, `.github/scripts/check --workspace`, `.github/scripts/check --full` or `vis-lint-ratchet`
   locally. CI runs them on every push. CI red in your crate -> fix it.
 - One shared `target/`. No private target dirs, `git archive` copies or `CARGO_TARGET_DIR`: each one
   builds the whole workspace again. Logs and scratch files go to `/tmp`, not `target/`.

@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RELEASE = runpy.run_path(str(ROOT / "bin/release"))
+RELEASE = runpy.run_path(str(ROOT / "tools/release/release"))
 # The runtime package set of the recordings. Releases can ship a later set.
 RUNTIME_LOCK = ROOT / "contract/engine/runtimes.lock"
 
@@ -77,7 +77,7 @@ def stage_packages():
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=destination.parent) as temp:
         home = Path(temp) / "home"
-        subprocess.run([ROOT / "bin/stage-runtime-packages", "--lock", RUNTIME_LOCK, home], check=True)
+        subprocess.run([ROOT / "tools/release/stage-runtime-packages", "--lock", RUNTIME_LOCK, home], check=True)
         (home / "ready").touch()
         home.rename(destination)
     return destination

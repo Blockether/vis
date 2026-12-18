@@ -5,7 +5,7 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 mkdir -p "$repo/bin" "$repo/.githooks"
 cp .githooks/pre-push "$repo/.githooks/"
-cp bin/check-commit-message "$repo/bin/"
+cp .githooks/check-commit-message "$repo/.githooks/"
 cp rust-toolchain.toml rustfmt.toml "$repo/"
 real=$(command -v rustup)
 export REAL_RUSTUP=$real

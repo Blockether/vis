@@ -7,7 +7,7 @@
 //!                                   [--check <thresholds.json>] [--only a,b] [--tui <client>]
 //!
 //! `--runtimes` is a runtime package store and `--resources` the jail resources,
-//! as `bin/stage-linux-jail-test` stages them. The bench never reads `~/.vis`.
+//! as `tools/stage-linux-jail-test` stages them. The bench never reads `~/.vis`.
 //!
 //! The provider is a loopback fixture that answers at once, so each number is
 //! gateway time, not model time. Each gateway gets a private home and port.

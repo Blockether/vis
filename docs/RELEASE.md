@@ -1,13 +1,13 @@
 # Release bundles
 
-`bin/release` builds and verifies native archives for `vis`.
+`tools/release/release` builds and verifies native archives for `vis`.
 
 ## Native bundles
 
-Build from a clean checkout on the target host. For `--cross`, install the target linker and Rust standard library, then run `bin/test-release` on the target host.
+Build from a clean checkout on the target host. For `--cross`, install the target linker and Rust standard library, then run `tools/release/test-release` on the target host.
 
 ```sh
-bin/release
+tools/release/release
 ```
 
 | Setting | Behavior |
@@ -18,7 +18,7 @@ bin/release
 | Verification | Archives are checked before publication. A matching host also runs a loopback text turn from each extracted archive. Cross-builds check files only. |
 | `VIS_RELEASE_CACHE` | Directory of jail archives, e.g. `v0.2.2/vis-jail-darwin-arm64.tar.gz` and `v0.2.2/vis-jail-windows-x64.zip`. Cached files need the pinned SHA-256. |
 
-Run `bin/test-release` without arguments to test the packer without builds or downloads. [Size reports](SIZE.md).
+Run `tools/release/test-release` without arguments to test the packer without builds or downloads. [Size reports](SIZE.md).
 
 | Target | Runner | Archive |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Archives start with `vis-<version>-`. On Intel Macs, `install.sh` stops with an 
 
 ### Rust toolchains
 
-Query the target default with `bin/build --release-std <target>`. macOS arm64 and Linux GNU releases use the small standard library. Windows uses stable Rust. The packer rejects musl targets.
+Query the target default with `tools/build --release-std <target>`. macOS arm64 and Linux GNU releases use the small standard library. Windows uses stable Rust. The packer rejects musl targets.
 
 ```sh
 rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
@@ -41,8 +41,8 @@ rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --compo
 | Setting | Behavior |
 | --- | --- |
 | `rust-toolchain.toml` | Stable Rust for debug, unverified release targets, unit tests and lint. Keep it installed. |
-| `VIS_RELEASE_STD=stable` | Stable release build. `bin/check --full` defaults to this fallback. |
-| `VIS_RELEASE_STD=small bin/check` | Checks small binaries. A panic prints the message and source file to standard error. The source line, column and Rust backtrace are omitted. |
+| `VIS_RELEASE_STD=stable` | Stable release build. `.github/scripts/check --full` defaults to this fallback. |
+| `VIS_RELEASE_STD=small .github/scripts/check` | Checks small binaries. A panic prints the message and source file to standard error. The source line, column and Rust backtrace are omitted. |
 | macOS arm64 | Small uses pinned LLD with safe identical code folding. Stable uses the normal macOS linker. Both rerun the machine outliner four times with the same SDK and deployment target. |
 
 ## Layout
@@ -60,7 +60,7 @@ vis-docs/                        # optional pinned manual
 
 | Sidecar | Details |
 | --- | --- |
-| Manual | Stage at `target/manual/$(bin/manual-id)` or use `bin/release <target> --manual-dir <directory>`. The stage includes validated manuals from staged runtime packages. Vis serves `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
+| Manual | Stage at `target/manual/$(tools/release/manual-id)` or use `tools/release/release <target> --manual-dir <directory>`. The stage includes validated manuals from staged runtime packages. Vis serves `/docs` without changing the executable. The packer checks the pin and rejects symlinks. |
 | Jail | Linux includes bubblewrap and libcap licenses and source archives. Windows x64 and arm64 include v0.2.1 `visjail.dll` and `visjail-ui.exe` for guarded copy-in. Session and extension worker transport needs Unix, so Windows omits the locked default session package. Linux and macOS load jail files beside the active executable. Native loaders check their pins. `SHA256SUMS` covers delivery. |
 | Version | `vis-agent version` prints `vis-agent <version>`, matching `protocol.version` in `GET /healthz`. `/v1/health` is undefined. `protocol.build` is the first 12 hex digits of the Git commit. The stamp uses the full commit and track `release` for stable or `beta` for prerelease. |
 
@@ -149,7 +149,7 @@ recipe must match. The agent and Companion embed the commit, so they build again
 
 | Job | Behavior |
 | --- | --- |
-| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `bin/release` and uploads artifacts for five targets. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
+| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `tools/release/release` and uploads artifacts for five targets. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
 | Version | `vX.Y.Z` supplies `X.Y.Z`. A manual run defaults to the workspace version. Set `version` (`VIS_RELEASE_VERSION`) to override it for a dry run. |
 | Install | Stages a local release folder and runs `install.sh` or `install.ps1` on each OS, including both Windows targets. Linux install does not ask for elevated privileges or change host security settings. Test Linux with and without unprivileged namespaces. When neither namespaces nor Landlock are available, `vis-agent doctor` reports the refusal. |
 | Publish | On a `v*` tag, `promote` verifies the candidate or waits for `ready` to assemble a new one. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
@@ -173,19 +173,19 @@ The script takes the version from the workspace and the build number from Git. I
 
 ## macOS signing
 
-`bin/release` calls `bin/sign-macos-release` before hashing the staged engine. Set `VIS_MACOS_SIGNING_IDENTITY` to sign and verify. An unset identity prints a skip message. For local checks on a staging copy, use ad hoc signing.
+`tools/release/release` calls `tools/release/sign-macos-release` before hashing the staged engine. Set `VIS_MACOS_SIGNING_IDENTITY` to sign and verify. An unset identity prints a skip message. For local checks on a staging copy, use ad hoc signing.
 
 ```sh
-bin/sign-macos-release --adhoc "$staged_engine"
+tools/release/sign-macos-release --adhoc "$staged_engine"
 codesign --verify --strict "$staged_engine"
 ```
 
-For distribution, run `bin/sign-macos-release --notarize <zip>` on a signed ZIP. Set the signing identity and `VIS_ASC_KEY_ID`, `VIS_ASC_ISSUER_ID` and `VIS_ASC_KEY_PATH`. The helper uses only these credentials and requires `Accepted`. The release operator verifies Developer ID and Apple notarization. The helper leaves pinned sidecars alone. Ticket stapling, publishing and identity setup are separate.
+For distribution, run `tools/release/sign-macos-release --notarize <zip>` on a signed ZIP. Set the signing identity and `VIS_ASC_KEY_ID`, `VIS_ASC_ISSUER_ID` and `VIS_ASC_KEY_PATH`. The helper uses only these credentials and requires `Accepted`. The release operator verifies Developer ID and Apple notarization. The helper leaves pinned sidecars alone. Ticket stapling, publishing and identity setup are separate.
 
 ## Runtime packages on a new home
 
 The packer and staging command reuse built packages from `~/.cache/vis/runtime-builds`.
-A change to the target or `bin/release` starts a new build. External packages also track
+A change to the target or `tools/release/release` starts a new build. External packages also track
 the repository URL and pin. The core package tracks its source digest, the build
 interpreter's cache tag and the interpreter settings used to compile bytecode.
 Each use checks a separate copy before packaging. Use a private, trusted directory:
@@ -195,18 +195,18 @@ to change the directory or set it to an empty string to force a fresh build afte
 On macOS or Linux, stage packages in a fresh test home.
 
 ```sh
-bin/stage-runtime-packages <test-vis-home>
+tools/release/stage-runtime-packages <test-vis-home>
 ```
 
 | Step | Behavior |
 | --- | --- |
-| Build | Build the core runtime from this checkout and external runtimes from `contract/engine/runtimes.lock`. The manifest records local source digests, external pins and unavailable Windows packages. `bin/release` prints the missing revisions. |
+| Build | Build the core runtime from this checkout and external runtimes from `contract/engine/runtimes.lock`. The manifest records local source digests, external pins and unavailable Windows packages. `tools/release/release` prints the missing revisions. |
 | Install | Copy the archive's `runtimes/` tree into the new home. The archive leaves the launcher in place. Standalone staging refuses to replace installed versions. |
 | Discover | `vis_guest::native::discover_installed` calls `Package::discover_at` under `$VIS_HOME/runtimes/<id>/<version>` without executing code or reading `PATH`. List descriptors with `vis runtime list`. |
 | Run a session | Select a package with a session role via `POST /v1/sessions` or the `runtime` setting. Sessions keep the runtime ID across updates. The gateway checks the selected package before launching it in a jail. |
-| SDK | `bin/sdk-source` prints the core SDK directory in this checkout. |
+| SDK | `tools/sdk-source` prints the core SDK directory in this checkout. |
 
-Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when the routed provider has a count endpoint, scales them to its count. From source, run `bin/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.
+Bundles carry no tokenizer. Prompt inspection shows bytes/4 estimates and, when the routed provider has a count endpoint, scales them to its count. From source, run `tools/test-env stage` and set `VIS_GATEWAY_RESOURCES` to the stage's `resources` directory.
 
 ## Test a release archive
 
@@ -214,4 +214,4 @@ Use a 3.11+ interpreter with `tomllib`.
 
 | Command or flag | Checks |
 | --- | --- |
-| `bin/test-release <archive> --verify-only` | Archive checksum, file manifest and runtime pins. Keep `SHA256SUMS` beside the archive. |
+| `tools/release/test-release <archive> --verify-only` | Archive checksum, file manifest and runtime pins. Keep `SHA256SUMS` beside the archive. |

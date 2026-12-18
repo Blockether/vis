@@ -19,4 +19,4 @@ jobs:
             bin
             tools/testenv
       - name: Check the release pin and run an offline trial
-        run: bin/test-env trial "${{ matrix.tool }}"
+        run: tools/test-env trial "${{ matrix.tool }}"

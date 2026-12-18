@@ -6,7 +6,7 @@ import struct
 import tempfile
 import unittest
 
-TOOL = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bin/size-link-map"))
+TOOL = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/size/size-link-map"))
 
 
 class Ownership(unittest.TestCase):

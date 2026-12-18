@@ -66,7 +66,7 @@ jobs:
           if [ "$BINARY" = vis-tui ]; then
             VIS_VERSION="$version" cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
           else
-            if [ "$(bin/build --release-std "$TARGET")" = small ]; then
+            if [ "$(tools/build --release-std "$TARGET")" = small ]; then
               rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
             fi
             if [ "$RUNNER_OS" != macOS ]; then
@@ -77,7 +77,7 @@ jobs:
             # Time the final LTO and linker boundaries without changing rustc flags.
             mkdir -p target
             SECONDS=0
-            bin/build --release --timings --target "$TARGET" -p vis-agent --bin vis-agent 2>&1 | {
+            tools/build --release --timings --target "$TARGET" -p vis-agent --bin vis-agent 2>&1 | {
               lto=false
               while IFS= read -r line; do
                 case "$line" in
@@ -148,7 +148,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/runtime-builds
-          key: runtime-builds-${{ inputs.target }}-${{ hashFiles('bin/release', 'contract/engine/runtimes.lock', 'contract/schema/**', 'crates/gateway/vis-python-runtime/**') }}
+          key: runtime-builds-${{ inputs.target }}-${{ hashFiles('tools/release/release', 'contract/engine/runtimes.lock', 'contract/schema/**', 'crates/gateway/vis-python-runtime/**') }}
       - name: Install native session build tools
         if: endsWith(inputs.target, '-pc-windows-msvc')
         shell: C:/msys64/usr/bin/bash.exe --noprofile --norc -eo pipefail {0}
@@ -172,11 +172,11 @@ jobs:
           fi
           run_script=()
           if [ "$RUNNER_OS" = Windows ]; then run_script=(python); fi
-          "${run_script[@]}" bin/test-release
-          "${run_script[@]}" bin/release "$TARGET" "${staged[@]}"
+          "${run_script[@]}" tools/release/test-release
+          "${run_script[@]}" tools/release/release "$TARGET" "${staged[@]}"
           case "$RUNNER_OS" in Windows) suffix=zip ;; *) suffix=tar.gz ;; esac
           for archive in target/release-artifacts/"$TARGET"/*."$suffix"; do
-            "${run_script[@]}" bin/test-release "$archive" --verify-only
+            "${run_script[@]}" tools/release/test-release "$archive" --verify-only
           done
       - uses: actions/upload-artifact@v4
         if: inputs.manual_run == ''

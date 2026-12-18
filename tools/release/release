@@ -22,7 +22,7 @@ from pathlib import Path
 # On Windows, CreateProcess finds the WSL bash in System32 before PATH. Use the bash of PATH (Git Bash).
 BASH = shutil.which("bash") or "bash"
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 JAIL_PIN = json.loads((ROOT / "contract/engine/resources/vis-jail/release.json").read_bytes())
 JAIL_TAG = JAIL_PIN["tag"]
 JAIL_COMMIT = JAIL_PIN["commit"]
@@ -114,7 +114,7 @@ def bundle_files(root):
 
 
 def manual_id():
-    """The manual source ID of bin/manual-id, without a shell, so Windows can compute it."""
+    """The manual source ID of tools/release/manual-id, without a shell, so Windows can compute it."""
     listing = sp.run(["git", "ls-files", "-s", "resources/vis-docs", "contract/engine/runtimes.lock",
                       *(source.relative_to(ROOT).as_posix() for source in workspace_runtimes())],
                      cwd=ROOT, check=True, stdout=sp.PIPE).stdout
@@ -183,7 +183,7 @@ def pack(root, output, epoch):
 
 
 def build(target, env):
-    command = [BASH, "bin/build", "--release", "--target", target,
+    command = [BASH, "tools/build", "--release", "--target", target,
                "-p", "vis-agent", "--bin", "vis-agent"]
     run(*command, env=env)
     suffix = ".exe" if target.endswith("-msvc") else ""
@@ -196,7 +196,7 @@ def finish_release(assets, out):
     for asset in assets:
         if asset.name.startswith("vis-agent-"):
             continue
-        run(sys.executable, ROOT / "bin/test-release", asset, "--verify-only")
+        run(sys.executable, ROOT / "tools/release/test-release", asset, "--verify-only")
     for asset in [*assets, sums]:
         asset.replace(out / asset.name)
 
@@ -236,7 +236,7 @@ def release(args):
     target_dir = Path(os.getenv("CARGO_TARGET_DIR", "target"))
     env = dict(os.environ, VIS_VERSION=version, VIS_BUILD_ID=commit,
                CARGO_TARGET_DIR=str((ROOT / target_dir).resolve()))
-    std = run(BASH, "bin/build", "--release-std", target, env=env, capture_output=True).strip()
+    std = run(BASH, "tools/build", "--release-std", target, env=env, capture_output=True).strip()
     windows = target.endswith("-msvc")
     extension = ".zip" if windows else ".tar.gz"
     stamp = "beta" if "-" in version else "release"
@@ -259,7 +259,7 @@ def release(args):
         executable = root / ("vis-agent-native.exe" if windows else "vis-agent-native")
         shutil.copy2(args.agent or build(target, env), executable)
         if "-apple-" in target and native:
-            run("bin/sign-macos-release", executable)
+            run("tools/release/sign-macos-release", executable)
         size = executable.stat().st_size
         # The installer scripts download this binary alone; it installs the archives.
         standalone = work / f"vis-agent-{target}{'.exe' if windows else ''}"
@@ -283,7 +283,7 @@ def release(args):
             if run(executable, "--version", env=smoke_env, capture_output=True) != f"vis-agent {version}\n":
                 raise ValueError(f"Incorrect version output from {edition}")
         else:
-            print(f"{edition}: run bin/test-release on a host that can execute {target}.")
+            print(f"{edition}: run tools/release/test-release on a host that can execute {target}.")
         asset = work / f"{edition}-{version}-{target}{extension}"
         pack(root, asset, epoch)
         print(f"{asset.name}: {asset.stat().st_size} bytes (executable: {size})", flush=True)

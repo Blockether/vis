@@ -7,7 +7,7 @@ MANUAL_SETS = {"runtime-manuals", "runtime-manual-search"}
 
 
 def manual_id():
-    return subprocess.check_output([ROOT / "bin/manual-id"], text=True).strip()
+    return subprocess.check_output([ROOT / "tools/release/manual-id"], text=True).strip()
 
 
 def staged_manual():

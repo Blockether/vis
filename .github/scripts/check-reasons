@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Report the start of each lint attribute whose reason says too little.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 # shellcheck disable=SC2016 # awk reads $0 as the current source line.
 git ls-files -z --cached --others --exclude-standard -- '*.rs' |
     while IFS= read -r -d '' path; do

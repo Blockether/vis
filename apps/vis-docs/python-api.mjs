@@ -26,7 +26,7 @@ export function pdocInterpreter(python, hasPdoc, hasUv) {
   if (hasUv) return ['uv', 'run', '--no-project', '--with', sdkDocsRequirement(), 'python'];
   throw new Error(
     `${python} cannot import pdoc. Install the pinned generator with ` +
-      `python -m pip install "$(bin/sdk-source)[docs]", point PYTHON at an interpreter ` +
+      `python -m pip install "$(tools/sdk-source)[docs]", point PYTHON at an interpreter ` +
       'that has it, or install uv so the build can borrow a disposable environment.',
   );
 }

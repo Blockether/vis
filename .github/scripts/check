@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # --full adds the release build, size report and Windows checks.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 # Turn on the commit-msg and pre-push hooks in this checkout.
 [ "$(git config --get core.hooksPath || true)" = .githooks ] || git config core.hooksPath .githooks
 # Generated files (.gitattributes) keep our side in a merge or rebase; `vis-gen` rewrites them.
@@ -21,7 +21,7 @@ for arg in "$@"; do
         --detach) mode="detach" ;;
         --wait) mode="wait" ;;
         --wait=*) mode="wait"; wait_secs=${arg#--wait=} ;;
-        *) echo "Usage: bin/check [--workspace] [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
+        *) echo "Usage: .github/scripts/check [--workspace] [--full] [--native-only] [--strict] [--detach | --wait[=SECS]]" >&2; exit 2 ;;
     esac
 done
 scope=quick
@@ -33,7 +33,7 @@ min_free=${VIS_CHECK_MIN_FREE_GB:-20}
 if [[ $scope == workspace && -z ${CI:-} && $mode != wait ]]; then
     free=$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')
     if [ "$free" -lt "$min_free" ]; then
-        echo "bin/check: $free GB free, needs $min_free (VIS_CHECK_MIN_FREE_GB)" >&2
+        echo ".github/scripts/check: $free GB free, needs $min_free (VIS_CHECK_MIN_FREE_GB)" >&2
         exit 2
     fi
 fi
@@ -46,7 +46,7 @@ case "$mode" in
     detach)
         mkdir -p "$runs"
         if [ -f "$run.pid" ] && kill -0 "$(cat "$run.pid")" 2>/dev/null; then
-            echo "bin/check already runs here (pid $(cat "$run.pid")); bin/check --wait" >&2
+            echo ".github/scripts/check already runs here (pid $(cat "$run.pid")); .github/scripts/check --wait" >&2
             exit 1
         fi
         rm -f "$run.rc" "$run.log"
@@ -57,17 +57,17 @@ case "$mode" in
         [ "$strict" = 0 ] || args="$args --strict"
         # shellcheck disable=SC2086,SC2016 # args holds flags only; the inner sh expands $0 and $@.
         nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c \
-            'bin/check "$@" > "$0.log" 2>&1; echo $? > "$0.rc"; rm -f "$0.pid"' "$run" $args \
+            '.github/scripts/check "$@" > "$0.log" 2>&1; echo $? > "$0.rc"; rm -f "$0.pid"' "$run" $args \
             >/dev/null 2>&1 &
         echo $! > "$run.pid"
-        echo "bin/check runs in the background: $run.log; bin/check --wait"
+        echo ".github/scripts/check runs in the background: $run.log; .github/scripts/check --wait"
         exit 0
         ;;
     wait)
         waited=0
         while [ ! -f "$run.rc" ] && [ "$waited" -lt "$wait_secs" ]; do
             if [ ! -f "$run.pid" ]; then
-                echo "no bin/check run here; start one with bin/check --detach" >&2
+                echo "no .github/scripts/check run here; start one with .github/scripts/check --detach" >&2
                 exit 2
             fi
             sleep 1
@@ -75,7 +75,7 @@ case "$mode" in
         done
         tail -n 15 "$run.log" 2>/dev/null || true
         if [ ! -f "$run.rc" ]; then
-            echo "bin/check still runs after ${wait_secs}s; bin/check --wait again" >&2
+            echo ".github/scripts/check still runs after ${wait_secs}s; .github/scripts/check --wait again" >&2
             exit 124
         fi
         exit "$(cat "$run.rc")"
@@ -104,12 +104,12 @@ git ls-files -z | xargs -0 wc -c | awk '$2 != "total" && $1 > 1048576 { print "t
 git ls-files -s | awk '$1 == "100755" { print $4 }' | while read -r f; do
     [ "$(head -c 2 "$f")" = "#!" ] || { echo "tracked executable is not a script: $f"; exit 1; }
 done
-echo "bin/check: $scope"
-bin/check-reasons
+echo ".github/scripts/check: $scope"
+.github/scripts/check-reasons
 if [ "$scope" = quick ]; then
     base=$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)
     git diff --check "$base" --
-    for script in bin/* .githooks/*; do
+    for script in .github/scripts/* .githooks/* tools/* tools/release/* tools/size/*; do
         [[ -f $script ]] || continue
         case $(head -n 1 "$script") in
             '#!/bin/sh'|'#!/bin/bash'|'#!/usr/bin/env bash') bash -n "$script" ;;
@@ -128,7 +128,7 @@ if [ "$scope" = quick ]; then
                 while [[ $dir != crates && ! -f $dir/Cargo.toml ]]; do dir=${dir%/*}; done
                 [[ $dir != crates ]] && packages+=("${dir##*/}")
                 ;;
-            .gitignore|bin/check|bin/test-check|bin/test-pre-push|.githooks/pre-push|rustfmt.toml|bin/check-layout|bin/check-reasons) checks=1 ;;
+            .gitignore|.github/scripts/check|.github/scripts/test-check|.github/scripts/test-pre-push|.githooks/pre-push|rustfmt.toml|.github/scripts/check-layout|.github/scripts/check-reasons) checks=1 ;;
         esac
     done < <(
         git diff --name-only --no-renames -z "$base" --
@@ -156,21 +156,21 @@ if [ "$scope" = quick ]; then
         )
     fi
     if (( checks )); then
-        bin/test-check
+        .github/scripts/test-check
         if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck bin/check bin/test-check bin/test-pre-push .githooks/pre-push bin/check-layout bin/check-reasons
+            shellcheck .github/scripts/check .github/scripts/test-check .github/scripts/test-pre-push .githooks/pre-push .github/scripts/check-layout .github/scripts/check-reasons
         else
             skip shellcheck "install shellcheck"
         fi
     fi
-    skip workspace "bin/check --workspace"
-    skip release "bin/check --full"
-    skip windows "bin/check --full"
+    skip workspace ".github/scripts/check --workspace"
+    skip release ".github/scripts/check --full"
+    skip windows ".github/scripts/check --full"
     finish
 fi
 cargo fmt --all -- --check
-bin/test-check
-bin/check-layout
+.github/scripts/test-check
+.github/scripts/check-layout
 cargo run -q --bin vis-gen -- --check
 cargo run -q --bin vis-runtime-names
 cargo run -q --bin vis-changelog -- check
@@ -210,20 +210,20 @@ if [ "$full" = 1 ]; then
         gateway=${CARGO_TARGET_DIR:-target}/$host_target/release/vis
     fi
     if [ -n "${CI:-}" ]; then
-        bin/build --release "$@"
+        tools/build --release "$@"
         echo "gateway size (bytes):"
     else
         # Local runs check that the release builds. CI measures the shipped size.
         CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-            CARGO_PROFILE_RELEASE_INCREMENTAL=true bin/build --release "$@"
+            CARGO_PROFILE_RELEASE_INCREMENTAL=true tools/build --release "$@"
         echo "gateway size (bytes, no LTO; CI measures the release size):"
     fi
     wc -c "$gateway"
 else
-    skip release "bin/check --full"
+    skip release ".github/scripts/check --full"
 fi
 if [ "$full" = 0 ]; then
-    skip windows "bin/check --full"
+    skip windows ".github/scripts/check --full"
     finish
 fi
 if [ "$native_only" = 1 ]; then

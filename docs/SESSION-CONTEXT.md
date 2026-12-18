@@ -344,6 +344,6 @@ that production uses it. Start every visible bug with a failing regression.
   after confirmed delivery. Verify with cache on and off.
 - [ ] **Integration:** run affected Rust packages with `cargo test --locked -j2`,
   runtime suites and SDK conformance, TUI tests, Companion typecheck and affected
-  tests, manual checks and `bin/check`. Run platform-specific shell cases on
+  tests, manual checks and `.github/scripts/check`. Run platform-specific shell cases on
   supported platforms. Report skipped checks and pre-existing failures separately.
   No snapshot rewrites to mask regressions. Attach trace and benchmark results.

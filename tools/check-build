@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the Cargo command that bin/build selects, without a compiler.
+# Check the Cargo command that tools/build selects, without a compiler.
 set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/vis-check-build.XXXXXX")
@@ -34,28 +34,28 @@ EOF
 chmod +x "$TMP/cargo" "$TMP/rustc" "$TMP/rustup"
 cd "$ROOT"
 step='debug build uses Cargo defaults'
-VIS_BUILD_JOBS= bin/build -p vis-gateway-server
+VIS_BUILD_JOBS= tools/build -p vis-gateway-server
 printf '%s\n' cargo build -p vis-gateway-server > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"
 step='stable host release command'
 set -- --release -p vis-gateway-server --bin vis
-bin/build "$@"
+tools/build "$@"
 printf '%s\n' cargo build -j2 --locked "$@" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"
 step='small std refuses a host build without --target'
 status=0
-VIS_RELEASE_STD=small bin/build "$@" || status=$?
+VIS_RELEASE_STD=small tools/build "$@" || status=$?
 test "$status" -eq 2
 test ! -s "$TRACE"
 step='release std selection for each target'
 for target in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
-    test "$(bin/build --release-std "$target")" = small
-    test "$(VIS_RELEASE_STD=stable bin/build --release-std "$target")" = stable
+    test "$(tools/build --release-std "$target")" = small
+    test "$(VIS_RELEASE_STD=stable tools/build --release-std "$target")" = stable
 done
 for target in x86_64-pc-windows-msvc aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
-    test "$(bin/build --release-std "$target")" = stable
+    test "$(tools/build --release-std "$target")" = stable
 done
 target=aarch64-apple-darwin
 arm_flags=$(printf '%s\037%s\037%s\037%s\037%s\037%s' -Zlocation-detail=file \
@@ -63,13 +63,13 @@ arm_flags=$(printf '%s\037%s\037%s\037%s\037%s\037%s' -Zlocation-detail=file \
     -Clink-arg=-Wl,--icf=safe)
 step="$target vis small std and stable commands"
 set -- --release --target "$target" -p vis-gateway-server --bin vis
-TRACE_STD=1 bin/build "$@"
+TRACE_STD=1 tools/build "$@"
 printf '%s\n' cargo "+$NIGHTLY" build -j2 -Zbuild-std=std,panic_abort \
     -Zbuild-std-features=optimize_for_size --locked "$@" \
     1 abort "$arm_flags" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"
-TRACE_STD=1 VIS_RELEASE_STD=stable bin/build "$@"
+TRACE_STD=1 VIS_RELEASE_STD=stable tools/build "$@"
 printf '%s\n' cargo build -j2 --locked "$@" unset unset unset > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"

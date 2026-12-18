@@ -63,7 +63,7 @@ impl Script {
         let child = Command::new(
             vis_testkit::current_workspace()
                 .unwrap()
-                .join("bin/test-env"),
+                .join("tools/test-env"),
         )
         .arg("provider")
         .arg(&home)

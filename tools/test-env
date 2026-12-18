@@ -15,13 +15,13 @@ case "$command" in
     provider) run tools/testenv/provider.py "$@" ;;
     stage-docs)
         # Render the manual into target/manual/<manual ID>. Add the staged runtime pages when they exist.
-        id=$(bin/manual-id)
+        id=$(tools/release/manual-id)
         out="target/manual/$id"
         packages=$(run -c 'import sys; sys.path.insert(0, "tools/testenv"); from stage import staged_packages; print(staged_packages() or "")')
         if [ -n "$packages" ]; then
             set -- --packages "$packages" "$@"
         else
-            echo "test-env stage-docs: no staged runtime packages; run bin/test-env stage for runtime pages" >&2
+            echo "test-env stage-docs: no staged runtime packages; run tools/test-env stage for runtime pages" >&2
         fi
         rm -rf "$out.part"
         cargo run -q --bin vis-manual -- "$out.part" --source "$id" "$@"
@@ -29,5 +29,5 @@ case "$command" in
         mv "$out.part" "$out"
         echo "$out"
         ;;
-    *) echo "Usage: bin/test-env stage|stage-docs|stage-models|older-lock|provider|trial [ARGS]" >&2; exit 2 ;;
+    *) echo "Usage: tools/test-env stage|stage-docs|stage-models|older-lock|provider|trial [ARGS]" >&2; exit 2 ;;
 esac

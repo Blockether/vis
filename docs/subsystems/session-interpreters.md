@@ -32,7 +32,7 @@ The core runtime and its SDK live in `crates/gateway/vis-python-runtime`.
 
 ## Validation plan
 
-1. Run `bin/test-release` with a cold and warm cache. Verify the SDK files and
+1. Run `tools/release/test-release` with a cold and warm cache. Verify the SDK files and
    schemas match in both packages. Reject a second SDK in the portable worker.
 2. Run `staged_sdk_greeter_in_jail` for each installed package. Compare the complete
    record, including its type and attributes. Do not unwrap it before comparison.

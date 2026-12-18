@@ -95,7 +95,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `enable missing` | `2`, unknown command and parent help on stdout |
 | `disable missing` | `2`, unknown command and parent help on stdout |
 
-These offline cases use the core runtime staged by `bin/test-env stage`.
+These offline cases use the core runtime staged by `tools/test-env stage`.
 
 | `extension` arguments | Exit | Output |
 | --- | ---: | --- |

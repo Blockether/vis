@@ -29,5 +29,5 @@ jobs:
           [[ -n "$commits" ]] || exit 0
           while IFS= read -r commit; do
             echo "Check $commit"
-            git show -s --format=%B "$commit" | bin/check-commit-message
+            git show -s --format=%B "$commit" | .githooks/check-commit-message
           done <<<"$commits"

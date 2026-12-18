@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compare all crate manifests with Cargo's workspace, without building any crate.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 export LC_ALL=C
 members=$(cargo metadata --no-deps --format-version 1 |
     jq -r '.packages[].manifest_path' | sort)

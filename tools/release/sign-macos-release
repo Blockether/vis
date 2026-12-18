@@ -2,8 +2,8 @@
 # Sign a staged gateway file or submit an explicit ZIP with notarytool.
 set -eu
 usage() {
-    echo 'Usage: bin/sign-macos-release [--adhoc] <gateway-file>'
-    echo '       bin/sign-macos-release --notarize <signed-zip>'
+    echo 'Usage: tools/release/sign-macos-release [--adhoc] <gateway-file>'
+    echo '       tools/release/sign-macos-release --notarize <signed-zip>'
 }
 case ${1:-} in -h|--help) usage; exit 0 ;; esac
 mode=sign

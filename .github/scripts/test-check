@@ -1,11 +1,11 @@
 #!/bin/sh
 # Exercise the real dispatcher without compiling the workspace.
 set -eu
-bin/test-pre-push
+.github/scripts/test-pre-push
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
-mkdir -p "$repo/bin" "$repo/apps/vis-companion"
-cp bin/check bin/check-layout bin/check-reasons "$repo/bin/"
+mkdir -p "$repo/bin" "$repo/.github/scripts" "$repo/apps/vis-companion"
+cp .github/scripts/check .github/scripts/check-layout .github/scripts/check-reasons "$repo/.github/scripts/"
 cp .gitignore "$repo/"
 cd "$repo"
 unset CI VIS_RELEASE_STD GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -34,7 +34,7 @@ commit
 git update-ref refs/remotes/origin/main HEAD
 workspace() {
     code=0
-    bin/check "$@" >.git/log.tmp || code=$?
+    .github/scripts/check "$@" >.git/log.tmp || code=$?
     if [ "$code" != 42 ] || ! grep -q '^cargo fmt' .git/log.tmp; then
         cat .git/log.tmp
         exit 1
@@ -42,11 +42,11 @@ workspace() {
     rm .git/log.tmp
 }
 frontend() {
-    out=$(bin/check) || { echo "$out"; exit 1; }
+    out=$(.github/scripts/check) || { echo "$out"; exit 1; }
     echo "$out" | grep -q '^npm run typecheck'
 }
 quick() {
-    out=$(bin/check) || { echo "$out"; exit 1; }
+    out=$(.github/scripts/check) || { echo "$out"; exit 1; }
     echo "$out" | grep -q '^NOT RUN: workspace release windows'
 }
 quick
@@ -71,10 +71,10 @@ git update-ref refs/remotes/origin/main HEAD
 touch README.md
 quick
 rm README.md
-printf '#!/bin/bash\nif true; then\n' >bin/broken
-if bin/check >.git/log.tmp 2>&1; then exit 1; fi
-grep -q 'bin/broken' .git/log.tmp
-rm bin/broken
+printf '#!/bin/bash\nif true; then\n' >.github/scripts/broken
+if .github/scripts/check >.git/log.tmp 2>&1; then exit 1; fi
+grep -q '.github/scripts/broken' .git/log.tmp
+rm .github/scripts/broken
 workspace --full
 workspace --native-only
 # Local build output must not turn a frontend check into a workspace build.
@@ -110,7 +110,7 @@ cat >'lint test.rs' <<'EOF'
 let reason = "x";
 #[expect(dead_code, reason = "fields are trait objects without Debug")]
 EOF
-bin/check-reasons
+.github/scripts/check-reasons
 cat >>'lint test.rs' <<'EOF'
 #[expect(dead_code, reason = "fix")]
 #![allow(
@@ -120,7 +120,7 @@ cat >>'lint test.rs' <<'EOF'
 #[allow(dead_code, reason = "a placeholder text")]
 #[expect(dead_code, reason = "dyn fields")]
 EOF
-if bin/check-reasons 2>.git/errors; then exit 1; fi
+if .github/scripts/check-reasons 2>.git/errors; then exit 1; fi
 for line in 4 5 9 10; do grep -q "lint test.rs:$line:" .git/errors; done
 rm 'lint test.rs'
 
@@ -132,7 +132,7 @@ cat >bin/cargo <<'EOF'
 printf '{"packages":[{"manifest_path":"%s/crates/demo/Cargo.toml"}]}\n' "$(pwd -P)"
 EOF
 touch crates/demo/Cargo.toml
-bin/check-layout
+.github/scripts/check-layout
 touch apps/vis-tui/crates/Cargo.toml
-if bin/check-layout >.git/errors 2>&1; then exit 1; fi
+if .github/scripts/check-layout >.git/errors 2>&1; then exit 1; fi
 grep -q 'apps/vis-tui/crates/Cargo.toml' .git/errors
