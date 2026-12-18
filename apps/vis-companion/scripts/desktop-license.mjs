@@ -48,15 +48,34 @@ function cargoOptions(args) {
   return { target, features };
 }
 
+// True when a Cargo config file can set the build target: build.target or an include.
+export function setsTarget(source) {
+  let table = '';
+  for (const raw of source.split('\n')) {
+    const line = raw.replace(/#.*/, '').trim();
+    const header = /^\[\s*([^\]]*?)\s*\]$/.exec(line);
+    if (header) {
+      table = header[1].replace(/["']/g, '');
+      continue;
+    }
+    const key = /^([\w.\s"'-]+?)\s*=/.exec(line)?.[1].replace(/["'\s]/g, '');
+    if (!key) continue;
+    const path = table ? `${table}.${key}` : key;
+    if (path === 'build.target' || path === 'build' || path === 'include') return true;
+  }
+  return false;
+}
+
 function implicitTarget(cwd, env, runCargo) {
   // Pake uses Cargo's host default on Linux x64 and looks in the unsuffixed target dir.
-  // A Cargo config may silently change that target. Without an explicit target, refuse it.
+  // A Cargo config may silently change that target. Without an explicit target, refuse one that can.
   const configs = [resolve(cwd, env.CARGO_HOME || join(homedir(), '.cargo'))];
   for (let dir = cwd; ; dir = dirname(dir)) {
     configs.push(join(dir, '.cargo'));
     if (dir === dirname(dir)) break;
   }
-  if (env.CARGO_BUILD_TARGET || configs.some((dir) => ['config', 'config.toml'].some((file) => existsSync(join(dir, file))))) {
+  const files = configs.flatMap((dir) => ['config', 'config.toml'].map((file) => join(dir, file))).filter((file) => existsSync(file));
+  if (env.CARGO_BUILD_TARGET || files.some((file) => setsTarget(readFileSync(file, 'utf8')))) {
     throw new Error('Cannot audit an implicit desktop Cargo target with Cargo configuration');
   }
   const host = /^host: (\S+)$/m.exec(runCargo(['-vV']))?.[1];

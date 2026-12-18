@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished, test } from 'vitest';
 import { checkAndroid, checkCargo, checkNpm, checkPake, checkSwift, checkWeb, digest, permitted } from './license-check.mjs';
+import { PAKE_VERSION } from './desktop-package.mjs';
 
 const pkg = (license, fields = {}) => ({ version: '1.0.0', license, resolved: 'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz', integrity: 'sha512-YQ==', ...fields });
 
@@ -117,6 +118,33 @@ test('desktop Rust checks the resolved graph, including transitive native plugin
   ]);
   nodes[1].deps.push(edge('tool'));
   assert.match(checkCargo({ resolve: { root: 'pake', nodes }, packages }).join('\n'), /tool: license not permitted/);
+});
+
+test('desktop Rust reads the old Cargo slash as OR and admits only the reviewed exceptions', () => {
+  const registry = 'registry+https://github.com/rust-lang/crates.io-index';
+  const crate = (name, version, license, source = registry) => ({ id: `${name}@${version}`, name, version, license, source, targets: [{ kind: ['lib'] }] });
+  const graph = (root, crates) => ({
+    resolve: { root: root.id, nodes: [{ id: root.id, deps: crates.map(({ id }) => ({ pkg: id, dep_kinds: [{ kind: null }] })) }, ...crates.map(({ id }) => ({ id, deps: [] }))] },
+    packages: [root, ...crates],
+  });
+  const pake = crate('pake', PAKE_VERSION, 'GPL-3.0-or-later', null);
+  const allowed = [
+    crate('bitflags', '1.3.2', 'MIT/Apache-2.0'),
+    crate('fnv', '1.0.7', 'Apache-2.0 / MIT'),
+    crate('walkdir', '2.5.0', 'Unlicense/MIT'),
+    crate('option-ext', '0.2.0', 'MPL-2.0'),
+    crate('selectors', '0.24.0', 'MPL-2.0'),
+  ];
+  assert.deepEqual(checkCargo(graph(pake, allowed)), []);
+  const refused = [
+    crate('copyleft', '1.0.0', 'GPL-3.0-only/GPL-2.0-only'),
+    crate('option-ext', '0.2.1', 'MPL-2.0'),
+    crate('selectors', '0.24.0', 'MPL-2.0', 'git+https://example.invalid/selectors'),
+    crate('cssparser', '0.29.6', 'MPL-2.0 OR GPL-3.0-only'),
+    { ...crate('pake', PAKE_VERSION, 'GPL-3.0-or-later'), id: `registry#pake@${PAKE_VERSION}` },
+  ];
+  assert.deepEqual(checkCargo(graph(pake, refused)).map((issue) => issue.split(':')[0]), refused.map(({ id }) => id));
+  assert.match(checkCargo(graph({ ...pake, version: '0.0.1', id: 'pake@0.0.1' }, [])).join('\n'), /pake@0\.0\.1: license not permitted/);
 });
 
 

@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { auditCargoBuild, checkDesktopPake, patchPakeRunner, requireCargoEvidence } from './desktop-license.mjs';
+import { auditCargoBuild, checkDesktopPake, patchPakeRunner, requireCargoEvidence, setsTarget } from './desktop-license.mjs';
 
 let cwd;
 beforeEach(() => {
@@ -84,6 +84,27 @@ describe('Pake Cargo license evidence', () => {
     await auditCargoBuild(args, { ...options, env: { CARGO_HOME: cwd } });
     requireCargoEvidence(cwd, ['x86_64-unknown-linux-gnu']);
     expect(options.run.mock.calls.at(-1)[1]).toEqual(['build', ...args, '--locked']);
+  });
+
+  it('keeps the host default beside a Cargo config that cannot set the target', async () => {
+    const options = fixture();
+    const args = arm.slice(0, -2);
+    mkdirSync(join(cwd, '.cargo'));
+    writeFileSync(join(cwd, '.cargo/config.toml'), '[env]\nLIBSQLITE3_FLAGS = "-DSQLITE_DQS=0" # target = "x"\n');
+    options.run.mockReturnValueOnce({ status: 0, stdout: 'host: x86_64-unknown-linux-gnu\n' });
+    await auditCargoBuild(args, { ...options, env: { CARGO_HOME: cwd } });
+    requireCargoEvidence(cwd, ['x86_64-unknown-linux-gnu']);
+    writeFileSync(join(cwd, '.cargo/config.toml'), '[build]\ntarget = "aarch64-unknown-linux-gnu"\n');
+    await expect(auditCargoBuild(args, { ...options, env: { CARGO_HOME: cwd } })).rejects.toThrow('implicit');
+  });
+
+  it('finds every way a Cargo config can name the build target', () => {
+    for (const source of ['[build]\ntarget = "x"', '[ build ]\n"target"="x"', 'build.target = "x"', 'build = { target = "x" }', 'include = "other.toml"']) {
+      expect(setsTarget(source), source).toBe(true);
+    }
+    for (const source of ['[env]\nA = "1"', '[build]\njobs = 4', '[target.x86_64-unknown-linux-gnu]\nlinker = "cc"', '# build.target = "x"']) {
+      expect(setsTarget(source), source).toBe(false);
+    }
   });
 
   it('fails if the lock changes during compilation', async () => {

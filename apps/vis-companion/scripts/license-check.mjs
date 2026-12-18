@@ -370,6 +370,26 @@ export function checkSwift(lock, evidence, checkouts, local) {
   return issues;
 }
 
+// Cargo's old `/` separator means OR. Read it only in Cargo metadata.
+const cargoLicense = (license) => (text(license) ? license.replace(/\s*\/\s*/g, ' OR ') : license);
+
+// Reviewed exceptions in the Pake desktop graph, bound to exact crates.io versions.
+// MPL-2.0 covers only the files of these unmodified crates (MPL sections 3.2–3.3).
+const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
+const desktopExceptions = {
+  'cssparser@0.29.6': 'MPL-2.0',
+  'dtoa-short@0.3.5': 'MPL-2.0',
+  'option-ext@0.2.0': 'MPL-2.0',
+  'selectors@0.24.0': 'MPL-2.0',
+};
+
+// The Pake app crate is GPL-3.0-or-later. Accept it only as the pinned local root.
+function reviewed(pkg, root) {
+  if (pkg?.id === root) return pkg.source == null && pkg.name === 'pake' && pkg.version === PAKE_VERSION && pkg.license === 'GPL-3.0-or-later';
+  const key = `${pkg?.name}@${pkg?.version}`;
+  return pkg?.source === CRATES_IO && own(desktopExceptions, key) && desktopExceptions[key] === pkg.license;
+}
+
 export function checkCargo(metadata) {
   const { resolve: graph, packages } = metadata;
   if (!graph?.root || !Array.isArray(graph.nodes) || !graph.nodes.some(({ id }) => id === graph.root) || !Array.isArray(packages)) throw new Error('Expected a resolved desktop Cargo graph');
@@ -394,7 +414,9 @@ export function checkCargo(metadata) {
   visit(graph.root, true);
   for (const [id, shipped] of uses) {
     const pkg = byId.get(id);
-    if (shipped) product(issues, id, pkg?.license);
+    if (shipped) {
+      if (!reviewed(pkg, graph.root)) product(issues, id, cargoLicense(pkg?.license));
+    }
     else if (!text(pkg?.license) && text(pkg?.license_file) && text(pkg.manifest_path)) {
       tool(issues, id, `SEE LICENSE IN ${basename(pkg.license_file)}`, dirname(resolve(dirname(pkg.manifest_path), pkg.license_file)));
     }
