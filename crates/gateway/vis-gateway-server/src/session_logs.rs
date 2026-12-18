@@ -1,14 +1,18 @@
-//! The log files of one session, for `read_session(view="logs")`. This reads files under
+//! The log files of one session, for `read_session` and the session logs route. This reads files under
 //! `<home>/logs`, never the store.
 
 use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-use vis_gateway_core::{ApiError, services::LogQuery};
+use vis_gateway_core::{
+    ApiError,
+    services::{HistoryLog, LogQuery},
+};
 use vis_store::logs::{ROUTING, is_date, safe_name};
 
 /// The most entries in one list page, and the most bytes in one text page.
@@ -212,6 +216,121 @@ pub(crate) fn read(root: &Path, sid: &str, query: &LogQuery) -> Result<Value, Ap
         "next_offset": (end < entry.bytes).then_some(end),
         "text": String::from_utf8_lossy(&bytes),
     }}))
+}
+
+/// The first characters of a log, as a handle shows them.
+fn preview(text: &str) -> String {
+    text.chars()
+        .take(vis_gateway_core::history::PREVIEW)
+        .collect()
+}
+
+fn count_lines(text: &str) -> u64 {
+    u64::try_from(text.lines().count()).unwrap_or(u64::MAX)
+}
+
+/// Turn, step and block of a runtime output file:
+/// `turn-<turn>-step-<step>-form-<block>-<id>.log`.
+fn runtime_place(name: &str) -> Option<(&str, i64, i64)> {
+    let file = name.rsplit('/').next()?;
+    let (turn, rest) = file.strip_prefix("turn-")?.split_once("-step-")?;
+    let (step, rest) = rest.split_once("-form-")?;
+    let (form, _) = rest.split_once('-')?;
+    Some((turn, step.parse().ok()?, form.parse().ok()?))
+}
+
+/// The routing lines of a session whose turn is in `turns`, by iteration id.
+fn routing_lines(
+    root: &Path,
+    sid: &str,
+    turns: Option<&[String]>,
+) -> BTreeMap<String, (String, Vec<String>)> {
+    let mut found = BTreeMap::<String, (String, Vec<String>)>::new();
+    for path in vis_store::logs::routing_files(root, sid) {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let Ok(row) = serde_json::from_str::<vis_store::logs::RoutingLine>(line) else {
+                continue;
+            };
+            if turns.is_none_or(|turns| turns.contains(&row.turn_id)) {
+                found
+                    .entry(row.iteration_id)
+                    .or_insert_with(|| (row.turn_id, Vec::new()))
+                    .1
+                    .push(line.to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// The logs of the turns `turns`: routing lines by iteration and retained
+/// runtime output by turn, step and block.
+pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLog> {
+    if !safe_name(sid) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (iteration, (turn, lines)) in routing_lines(root, sid, Some(turns)) {
+        let text = lines.join("\n");
+        out.push(HistoryLog {
+            kind: "routing".into(),
+            name: format!("routing:{iteration}"),
+            label: "routing".into(),
+            turn_id: turn,
+            iteration_id: Some(iteration),
+            bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
+            chars: u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
+            lines: u64::try_from(lines.len()).unwrap_or(u64::MAX),
+            preview: preview(&text),
+            ..HistoryLog::default()
+        });
+    }
+    for entry in entries(root, sid) {
+        let Some((turn, step, block)) =
+            runtime_place(&entry.name).filter(|_| entry.kind == "runtime")
+        else {
+            continue;
+        };
+        if !turns.iter().any(|id| id == turn) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&entry.path) else {
+            continue;
+        };
+        out.push(HistoryLog {
+            kind: "runtime".into(),
+            label: entry.name.rsplit('/').next().unwrap_or_default().to_owned(),
+            turn_id: turn.to_owned(),
+            step: Some(step),
+            block: Some(block),
+            bytes: entry.bytes,
+            chars: u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
+            lines: count_lines(&text),
+            preview: preview(&text),
+            name: entry.name,
+            ..HistoryLog::default()
+        });
+    }
+    out
+}
+
+/// The whole text of one log that `history` listed for this session.
+pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String> {
+    if !safe_name(sid) {
+        return None;
+    }
+    if let Some(iteration) = name.strip_prefix("routing:") {
+        let lines = routing_lines(root, sid, None).remove(iteration)?.1;
+        return Some(lines.join("\n"));
+    }
+    // Only a file of this session's own list can be read.
+    let entry = entries(root, sid)
+        .into_iter()
+        .find(|entry| entry.name == name)?;
+    fs::read_to_string(entry.path).ok()
 }
 
 #[cfg(test)]

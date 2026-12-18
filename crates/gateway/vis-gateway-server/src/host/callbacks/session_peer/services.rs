@@ -424,8 +424,10 @@ pub(super) fn named(args: Object) -> HostArguments {
 }
 
 fn is_gateway(tool: &str, bindings: &Bindings) -> bool {
-    matches!(tool, GOAL | PACKAGE_FOLD | PACKAGE_MCP_CALL | history::TOOL)
-        || secret_call(tool)
+    matches!(
+        tool,
+        GOAL | PACKAGE_FOLD | PACKAGE_MCP_CALL | history::TOOL | history::TEXT_TOOL
+    ) || secret_call(tool)
         || council_call(tool, bindings.council, bindings.subagents)
         || bindings
             .installed

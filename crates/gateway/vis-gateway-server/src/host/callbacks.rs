@@ -210,6 +210,7 @@ pub(super) fn reserved(name: &str) -> bool {
     [
         GOAL,
         history::TOOL,
+        history::TEXT_TOOL,
         PACKAGE_FOLD,
         PACKAGE_MCP_CALL,
         vis_guest::native::SESSION_ASK_FORM,
@@ -347,6 +348,7 @@ impl Bindings {
             })
             .chain(secret_bindings())
             .chain(self.history.then(history::binding))
+            .chain(self.history.then(history::text_binding))
             .chain(self.extension_tools())
             .collect()
     }
@@ -546,6 +548,10 @@ async fn dispatch(
 ) -> Result<Value, ApiError> {
     if name == history::TOOL && bindings.history {
         return history::read(gw, sid, activation, bindings.manual_history.as_ref(), args).await;
+    }
+    if name == history::TEXT_TOOL && bindings.history {
+        let manual = bindings.manual_history.as_ref();
+        return history::read_text(gw, sid, activation, manual, args).await;
     }
     if name == PACKAGE_FOLD
         && let Some(binding) = &bindings.fold

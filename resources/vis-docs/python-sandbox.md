@@ -89,10 +89,10 @@ Extension results expose read-only public fields. A `PageList` result has `r.res
 
 | [Session lookup](extension-api.md#find-and-read-sessions) | Result |
 | --- | --- |
-| `read_session()` | Turn previews |
-| `read_session(turn=N)` | Final answer and steps for turn `N` |
-| `read_session(view="blocks", turn=..., iteration=...)` | Saved code, stdout, and errors, including folded steps |
-| `read_session(view="logs")` | Bash command logs |
+| `read_session()` | Index of turns, iterations, blocks and logs |
+| `read_session(turn=N)` or `from_turn=A, to_turn=B` | The same for those turns |
+| `read_session(search="words")` | Matching lines with their turn, iteration and block |
+| `await x.read()` | The whole text of a handle: `request`, `answer`, `code`, `stdout`, `error`, a log |
 | `list_sessions(search=...)` | Other sessions |
 
 Pass a copied session reference directly, for example
@@ -272,7 +272,8 @@ In user or project YAML, `runtime_settings.python.tls_strict` defaults to `true`
 
 ## Diagnosing an unresponsive session
 
-Use `read_session(view="logs")` to see output that reached the gateway before the timeout.
+`read_session(turn=N)` lists the logs of each iteration; `await log.text.read()` shows output
+that reached the gateway before the timeout.
 If Python unwinds safely after an interrupt, the session can keep changes made before the
 interrupt. [Log locations and retention](logging.md)
 

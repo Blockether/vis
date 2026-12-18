@@ -25,7 +25,7 @@ mod resources;
 mod review;
 mod routing;
 mod secrets;
-mod sessions;
+pub(crate) mod sessions;
 pub use sessions::VerifiedBlock;
 
 pub(crate) use sessions::session_usage;

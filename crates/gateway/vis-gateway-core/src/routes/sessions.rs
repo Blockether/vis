@@ -50,7 +50,7 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Put, "/v1/sessions/:sid/read", read),
 ];
 
-pub(super) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> {
+pub(crate) async fn lookup(g: &Gateway, id: &str) -> Result<Option<SessionFacts>, ApiError> {
     if !valid_uuid(id) {
         return Ok(None);
     }

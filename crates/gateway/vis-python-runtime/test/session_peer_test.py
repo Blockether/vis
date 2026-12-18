@@ -372,6 +372,11 @@ print(*result)
         self.assertEqual(output, "42\n")
 
     def test_prompt_recipes_run_against_session_bindings(self):
+        answer = {"$text": {"ref": "a", "chars": 5, "preview": "hello"}}
+        HISTORY = {
+            "session": {"id": "s", "turn_count": 1},
+            "turns": [{"position": 1, "answer": answer, "iterations": []}],
+        }
         session = json.loads((ROOT / "package/session/vis-runtime.json").read_text())[
             "session"
         ]
@@ -385,19 +390,22 @@ print(*result)
         code = "\n".join(
             [
                 recipe(session["prompts"]["core"], "files, hits ="),
-                recipe(guides["history"], "page ="),
+                recipe(guides["history"], "s = await read_session"),
+                "x = s.turns[0].answer",
+                "text = " + recipe(guides["history"], "await x.read()"),
                 recipe(guides["council_lead"], "kids ="),
                 recipe(guides["council_lead"], "watch ="),
                 recipe(guides["council_lead"], "batch ="),
                 recipe(guides["council_lead"], "await task.operation"),
-                "print(files, hits, page['matches'], batch['done'])",
+                "print(files, hits, s.turns[0].position, text, batch['done'])",
             ]
         )
         host = self.host()
         calls = [
             ("session.ls", [], "files"),
             ("session.grep", ["query"], "hits"),
-            ("session.read_session", ["search", "limit"], {"matches": []}),
+            ("session.read_session", [], HISTORY),
+            ("session.read_text", ["ref", "from"], {"text": "hello", "next": None}),
             ("council.run", ["tasks"], [{"id": "child"}]),
             ("council.changed", [], {"id": "watch"}),
             ("session.task_wait", ["handles", "mode"], {"done": [0]}),
@@ -427,7 +435,7 @@ print(*result)
                 )
             host.send({"id": request["id"], "value": reply})
         result, output = self.terminal(host, 5)
-        self.assertEqual(output, "files hits [] [0]\n", result)
+        self.assertEqual(output, "files hits 1 hello [0]\n", result)
 
     def test_prompt_teaches_public_file_shell_and_async_calls(self):
         descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
@@ -1018,6 +1026,7 @@ sys.addaudithook(deny_socket)
                     "session_bindings.py",
                     "session_contract.py",
                     "session_display.py",
+                    "session_history.py",
                     "session_eval.py",
                     "session_platform.py",
                     "session_policy.py",

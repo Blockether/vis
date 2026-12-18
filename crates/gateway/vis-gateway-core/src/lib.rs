@@ -13,6 +13,7 @@ pub use routes::{
 pub mod automation;
 pub mod devices;
 pub mod extensions;
+pub mod history;
 mod http;
 mod leases;
 pub mod mcp;

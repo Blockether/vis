@@ -230,8 +230,45 @@ pub(crate) fn verified_blocks_unavailable() -> ApiError {
     )
 }
 
+/// One log that belongs to an iteration of a turn, for `read_session`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryLog {
+    /// `routing`, `shell` or `runtime`.
+    pub kind: String,
+    /// The address that `history_log_text` reads.
+    pub name: String,
+    /// The name a person sees.
+    pub label: String,
+    pub turn_id: String,
+    /// The iteration by id, as routing knows it.
+    pub iteration_id: Option<String>,
+    /// The iteration by position, as an execution log knows it.
+    pub step: Option<i64>,
+    /// The block that wrote or started it.
+    pub block: Option<i64>,
+    pub bytes: u64,
+    pub chars: u64,
+    pub lines: u64,
+    /// The first characters of the text.
+    pub preview: String,
+}
+
 /// Runtime-independent hooks. The default does not bind or inspect guest code.
 pub trait SessionHost {
+    /// The logs of the turns `turns` of a session. The host reads files, never the store.
+    fn history_logs(
+        &self,
+        _session: String,
+        _turns: Vec<String>,
+    ) -> ApiFuture<'_, Vec<HistoryLog>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// The whole text of one log from `history_logs`, or None when it is gone.
+    fn history_log_text(&self, _session: String, _name: String) -> ApiFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Read the log files of a session. The host reads files, never the store.
     fn session_logs(&self, _session: String, _query: LogQuery) -> ApiFuture<'_, Value> {
         Box::pin(async {

@@ -957,6 +957,12 @@ class Peer:
             if shell
             else None,
         )
+        reader = "session.read_text" in {tool["id"] for tool in frame["tools"]}
+        bindings.history.install(
+            (lambda args: self.invoke(self.revision, "session.read_text", args))
+            if reader
+            else None
+        )
         self.revision = revision
         self.reply(frame, {})
 

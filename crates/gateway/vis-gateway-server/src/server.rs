@@ -106,7 +106,7 @@ pub(crate) use working_tree::vc_files;
 #[derive(Default)]
 pub(crate) struct NativeSessionHost {
     pub(crate) turns: Option<crate::turns::NativeTurns>,
-    /// The log tree, `<home>/logs`, for `read_session(view="logs")`.
+    /// The log tree, `<home>/logs`, for the logs that `read_session` lists.
     pub(crate) logs: Option<std::path::PathBuf>,
     pub(crate) previews: crate::sound_settings::PreviewPlayer,
     #[cfg(any(
@@ -118,7 +118,46 @@ pub(crate) struct NativeSessionHost {
     ))]
     pub(crate) runtime: Option<Rc<crate::host::runtime::Installed>>,
 }
+impl NativeSessionHost {
+    /// Run `read` on the log tree in a blocking thread; no log tree reads as `empty`.
+    fn on_logs<T: Send + 'static>(
+        &self,
+        empty: T,
+        read: impl FnOnce(&std::path::Path) -> T + Send + 'static,
+    ) -> ApiFuture<'_, T> {
+        let root = self.logs.clone();
+        Box::pin(async move {
+            let Some(root) = root else { return Ok(empty) };
+            tokio::task::spawn_blocking(move || read(&root))
+                .await
+                .map_err(|_| {
+                    vis_gateway_core::ApiError::new(
+                        500,
+                        "internal-error",
+                        "Cannot read the log files.",
+                    )
+                })
+        })
+    }
+}
+
 impl SessionHost for NativeSessionHost {
+    fn history_logs(
+        &self,
+        id: String,
+        turns: Vec<String>,
+    ) -> ApiFuture<'_, Vec<vis_gateway_core::services::HistoryLog>> {
+        self.on_logs(Vec::new(), move |root| {
+            crate::session_logs::history(root, &id, &turns)
+        })
+    }
+
+    fn history_log_text(&self, id: String, name: String) -> ApiFuture<'_, Option<String>> {
+        self.on_logs(None, move |root| {
+            crate::session_logs::history_text(root, &id, &name)
+        })
+    }
+
     fn session_logs(
         &self,
         id: String,

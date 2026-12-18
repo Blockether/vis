@@ -76,6 +76,7 @@ def stage(target):
         "session_processes",
         "session_contract",
         "session_display",
+        "session_history",
         "vis_bytecode",
         "vis_pipes",
     ):

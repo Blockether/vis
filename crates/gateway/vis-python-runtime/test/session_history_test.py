@@ -1,0 +1,126 @@
+"""read_session prints a short index; handles read whole texts on demand."""
+
+import asyncio
+import json
+import pickle
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "resources/vis-python"))
+
+import session_bindings  # noqa: E402
+import session_history as history  # noqa: E402
+
+
+def text(ref, body):
+    return {"$text": {"ref": ref, "chars": len(body), "preview": body[:160]}}
+
+
+BODIES = {"out": "x" * 3000 + "END", "ans": "Pushed 042e58f8b", "req": "Fix /tmp"}
+
+
+def turn(position, blocks=2):
+    return {
+        "position": position,
+        "id": f"t{position}",
+        "status": "done",
+        "duration_ms": 4000,
+        "request": text("req", BODIES["req"]),
+        "answer": text("ans", BODIES["ans"]),
+        "iterations": [
+            {
+                "position": 1,
+                "id": "i1",
+                "status": "done",
+                "model": "glm-5.3",
+                "blocks": [
+                    {"position": b, "id": f"b{b}", "code": text("req", "print(1)"),
+                     "stdout": text("out", BODIES["out"]), "error": None}
+                    for b in range(1, blocks + 1)
+                ],
+                "logs": [{"kind": "routing", "name": "routing:i1", "bytes": 90, "lines": 2,
+                          "block": None, "text": text("ans", "route")}],
+            }
+        ],
+    }
+
+
+def index(turns):
+    return {"session": {"id": "13c8f949-37e1", "title": "Fix /tmp", "channel": "tui",
+                        "model": "glm-5.3", "turn_count": len(turns),
+                        "usage": {"input_tokens": 1000, "output_tokens": 200, "cost": 3.41}},
+            "turns": turns}
+
+
+def reader(calls):
+    """A read_text that serves BODIES in parts of 1000 characters."""
+
+    async def read(args):
+        calls.append(args)
+        body = BODIES[args["ref"]]
+        start = args["from"]
+        end = start + 1000
+        return {"text": body[start:end], "next": end if end < len(body) else None}
+
+    return read
+
+
+async def done(value):
+    return value
+
+
+class HistoryTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        history.install(reader(self.calls))
+
+    def tearDown(self):
+        history.install(None)
+
+    def test_texts_read_whole_through_parts(self):
+        s = asyncio.run(history.read(done(index([turn(1)]))))
+        out = s.turns[0].iterations[0].blocks[0].stdout
+        self.assertEqual(out.chars, 3003)
+        self.assertEqual(asyncio.run(out.read()), BODIES["out"])
+        self.assertEqual([c["from"] for c in self.calls], [0, 1000, 2000, 3000])
+        # Still plain data underneath.
+        self.assertEqual(json.loads(json.dumps(s))["turns"][0]["position"], 1)
+        self.assertEqual(pickle.loads(pickle.dumps(s)).turns[0].id, "t1")
+
+    def test_print_is_a_short_index(self):
+        s = asyncio.run(history.read(done(index([turn(n) for n in range(1, 60)]))))
+        lines = str(s).splitlines()
+        self.assertLessEqual(len(lines), history.LINES)
+        self.assertTrue(all(len(line) <= history.WIDTH for line in lines))
+        self.assertIn("turns: s.turns", str(s))
+        self.assertIn("await", lines[-1])
+        self.assertNotIn("x" * 200, str(s))
+        one = asyncio.run(history.read(done(index([turn(3, blocks=40)]))))
+        self.assertLessEqual(len(str(one).splitlines()), history.LINES + 1)
+        self.assertIn("answer 16 chars", str(one))
+
+    def test_a_large_reply_comes_by_parts(self):
+        whole = json.dumps(index([turn(1)]))
+        BODIES["reply"] = whole
+        reply = {"$reply": {"ref": "reply", "chars": len(whole)}}
+        s = asyncio.run(history.read(done(reply)))
+        self.assertEqual(s.turns[0].answer.preview, BODIES["ans"])
+
+    def test_search_rows_keep_their_source(self):
+        found = {"words": ["SUN_LEN"], "matched_words": 1, "turns_scanned": 7, "count": 1,
+                 "matches": [{"turn": 2, "iteration": 1, "block": 3, "part": "stdout",
+                              "line": 4, "text": "SUN_LEN", "source": text("out", BODIES["out"])}]}
+        m = asyncio.run(history.read(done(found)))
+        self.assertEqual((m.count, m[0].block), (1, 3))
+        self.assertIn("t2i1b3 stdout:4", str(m))
+        self.assertTrue(asyncio.run(m[0].source.read()).endswith("END"))
+
+    def test_read_text_has_no_public_name(self):
+        tool = {"id": "session.read_text", "params": [], "doc": ""}
+        self.assertEqual(session_bindings.build([tool], 1, None, {}), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

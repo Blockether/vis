@@ -1,85 +1,161 @@
-//! The read-only history callback of an active session worker.
-use serde_json::Value;
-use std::collections::BTreeMap;
-use vis_gateway_core::{ApiError, Gateway};
+//! The read-only history callbacks of an active session worker:
+//! `read_session` returns an index with text handles, `read_text` reads one.
+use serde_json::{Value, json};
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use vis_gateway_core::{ApiError, Gateway, history::Query};
 use vis_guest::{HostArguments, runtime::ToolBinding};
 
 pub(super) const TOOL: &str = "session.read_session";
-const SELECTORS: &[&str] = &[
-    "session_id",
-    "view",
-    "search",
-    "turn",
-    "iteration",
-    "block",
-    "offset",
-    "limit",
-    "log",
-    "text_offset",
-];
+/// Hidden: the Python `Text.read()` and a large reply call it, never a model.
+pub(super) const TEXT_TOOL: &str = "session.read_text";
+const SELECTORS: &[&str] = &["session_id", "turn", "from_turn", "to_turn", "search"];
+const USAGE: &str = "read_session takes id, turn, from_turn, to_turn and search.";
+/// Replies larger than one tool result wait here for `read_text`.
+const KEPT_REPLIES: usize = 8;
+const KEEP: Duration = Duration::from_secs(600);
 
 pub(super) fn binding() -> ToolBinding {
     vis_guest::runtime::services::binding(
         TOOL,
         &[],
         SELECTORS,
-        "Read history for this session or pass a UUID or vis_session_id# marker.\n\
-         index (default): list turns. read_session(turn=1) returns the answer and error previews in turn.iterations.\n\
-         read_session(view=\"blocks\", turn=1, iteration=2): code and output. Optional block. Positions start at 1.\n\
-         limit and offset (0, then next_offset) page turns, iterations within a selected turn in blocks, or search matches.\n\
-         usage: session totals. logs: list files or pass log, offset, limit.\n\
-         A page that would be too large comes back smaller: follow next_offset. A single long\n\
-         text pages with text_offset=page[\"text_next_offset\"] while it is not null.",
+        "Read the history of this session, or of another by UUID or vis_session_id# marker.\n\
+         read_session() is the index: turns, iterations, blocks and logs. turn=N or from_turn and\n\
+         to_turn select turns; positions start at 1. search=\"words\" lists matching lines.\n\
+         Long texts are handles: print shows a preview, `await x.read()` gives the whole text.",
     )
 }
 
-type Arguments = (Option<String>, BTreeMap<String, String>);
+pub(super) fn text_binding() -> ToolBinding {
+    vis_guest::runtime::services::binding(
+        TEXT_TOOL,
+        &["ref"],
+        &["from"],
+        "Read one part of a read_session text handle.",
+    )
+}
 
-fn arguments(args: HostArguments) -> Result<Arguments, ApiError> {
-    let bad = |msg: &str| ApiError::new(400, "invalid-request", msg.to_owned());
+fn bad(message: &str) -> ApiError {
+    ApiError::new(400, "invalid-request", message.to_owned())
+}
+
+fn arguments(args: HostArguments) -> Result<(Option<String>, Query), ApiError> {
     let mut fields = args.kwargs.unwrap_or_default();
     let mut positional = args.args.into_iter();
     if let Some(id) = positional.next()
         && (positional.next().is_some() || fields.insert("session_id".into(), id).is_some())
     {
-        return Err(bad("Pass session_id only once."));
+        return Err(bad("Pass the session id only once."));
+    }
+    if let Some(id) = fields.remove("id")
+        && fields.insert("session_id".into(), id).is_some()
+    {
+        return Err(bad("Pass the session id only once."));
     }
     fields.retain(|_, v| !v.is_null());
-    let id = fields
-        .remove("session_id")
-        .map(|v| {
-            v.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| bad("session_id must be a session ID."))
-        })
-        .transpose()?;
-    let fields = fields
-        .into_iter()
-        .map(|(key, value)| {
-            let value = match (key.as_str(), value) {
-                ("search" | "view" | "log", Value::String(value)) => value,
-                (
-                    "turn" | "iteration" | "block" | "offset" | "limit" | "text_offset",
-                    Value::Number(value),
-                ) => value.to_string(),
-                _ => return Err(bad(&format!("Invalid read_session selector: {key}."))),
-            };
-            Ok((key, value))
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
-    if let Some(view) = fields.get("view") {
-        match view.trim() {
-            "index" | "blocks" | "logs" => (),
-            "usage" if !fields.contains_key("turn") => (),
-            "usage" => return Err(bad("Use view=\"usage\" without turn for session totals.")),
-            _ => {
-                return Err(bad(
-                    "Use index, blocks, usage or logs. For errors, use read_session(turn=1).",
-                ));
+    let mut query = Query::default();
+    let mut id = None;
+    for (key, value) in fields {
+        let turn = || {
+            value
+                .as_i64()
+                .ok_or_else(|| bad(&format!("{key} must be a turn number.")))
+        };
+        match key.as_str() {
+            "session_id" => {
+                id = Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| bad("The session id must be a string."))?
+                        .to_owned(),
+                );
             }
+            "turn" => query.turn = Some(turn()?),
+            "from_turn" => query.from_turn = Some(turn()?),
+            "to_turn" => query.to_turn = Some(turn()?),
+            "search" => {
+                query.search = Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| bad("search must be text."))?
+                        .to_owned(),
+                );
+            }
+            _ => return Err(bad(USAGE)),
         }
     }
-    Ok((id, fields))
+    Ok((id, query))
+}
+
+fn active(
+    gw: &Gateway,
+    actor: &str,
+    activation: &str,
+    manual: Option<&crate::store::guest_files::Active>,
+) -> Result<(), ApiError> {
+    let active = manual.map_or_else(
+        || gw.services().turns.active_activation(actor, activation),
+        |scope| {
+            scope
+                .invocation(actor)
+                .is_some_and(|(run, _)| run.turn_id == activation)
+        },
+    );
+    if active {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            409,
+            "inactive-session",
+            "Reading history requires an active session block.",
+        ))
+    }
+}
+
+struct Kept {
+    token: String,
+    actor: String,
+    at: Instant,
+    json: String,
+}
+
+static REPLIES: Mutex<VecDeque<Kept>> = Mutex::new(VecDeque::new());
+
+fn replies() -> std::sync::MutexGuard<'static, VecDeque<Kept>> {
+    REPLIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A reply too large for one tool result becomes a handle that `read_text` reads.
+fn keep(gw: &Gateway, actor: &str, reply: Value, bytes: usize) -> Result<Value, ApiError> {
+    let json = serde_json::to_string(&reply)
+        .map_err(|e| ApiError::new(500, "internal-error", e.to_string()))?;
+    if json.len() <= bytes {
+        return Ok(reply);
+    }
+    let token =
+        gw.ports().random.uuid().ok_or_else(|| {
+            ApiError::new(500, "internal-error", "Cannot generate a reply handle.")
+        })?;
+    let chars = json.chars().count();
+    let mut kept = replies();
+    kept.retain(|row| row.at.elapsed() < KEEP);
+    while kept.len() >= KEPT_REPLIES {
+        kept.pop_front();
+    }
+    kept.push_back(Kept {
+        token: token.clone(),
+        actor: actor.to_owned(),
+        at: Instant::now(),
+        json,
+    });
+    let reference = json!(["reply", token]).to_string();
+    Ok(json!({"$reply": {"ref": reference, "chars": chars}}))
 }
 
 pub(super) async fn read(
@@ -89,158 +165,94 @@ pub(super) async fn read(
     manual: Option<&crate::store::guest_files::Active>,
     args: HostArguments,
 ) -> Result<Value, ApiError> {
-    let active = manual.map_or_else(
-        || gw.services().turns.active_activation(actor, activation),
-        |scope| {
-            scope
-                .invocation(actor)
-                .is_some_and(|(run, _)| run.turn_id == activation)
-        },
-    );
-    if !active {
-        return Err(ApiError::new(
-            409,
-            "inactive-session",
-            "Reading history requires an active session block.",
-        ));
-    }
-    let (id, mut fields) = arguments(args)?;
-    let text_offset = fields
-        .remove("text_offset")
-        .map_or(Ok(0), |value| value.parse::<usize>())
-        .map_err(|_| {
-            ApiError::new(
-                400,
-                "invalid-request",
-                "text_offset must be a whole number.",
-            )
-        })?;
+    active(gw, actor, activation, manual)?;
+    let (id, query) = arguments(args)?;
+    let reply = vis_gateway_core::history::read(gw, actor, id.as_deref(), &query).await?;
     // A tool reply has its own byte limit, even when sent as a blob.
     let bytes = vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes;
-    loop {
-        let page = vis_gateway_core::read_agent_history(gw, actor, id.as_deref(), &fields).await?;
-        if size(&page) <= bytes && text_offset == 0 {
-            return Ok(page);
-        }
-        // Fewer turns, iterations, matches or answer characters per page; the
-        // page's own next_offset points at the rest.
-        let limit = fields.get("limit").and_then(|v| v.parse::<i64>().ok());
-        let shown = limit.unwrap_or(DEFAULT_LIMIT);
-        if size(&page) > bytes && shown > 1 && text_offset == 0 {
-            fields.insert("limit".into(), (shown / 2).max(1).to_string());
-            continue;
-        }
-        return window(page, text_offset, bytes);
-    }
+    keep(gw, actor, reply, bytes)
 }
 
-/// The page size `read_session` uses when a call gives no limit.
-const DEFAULT_LIMIT: i64 = 6;
-/// Texts longer than this are paged by `text_offset`; shorter ones stay whole.
-const LONG_TEXT: usize = 2000;
-
-fn size(page: &Value) -> usize {
-    serde_json::to_vec(page).map_or(usize::MAX, |data| data.len())
-}
-
-/// Show each long text from `offset` in the widest window that fits `bytes`.
-/// `text_next_offset` names the next window while any long text goes on.
-fn window(page: Value, offset: usize, bytes: usize) -> Result<Value, ApiError> {
-    let mut width = LONG_TEXT.max(bytes);
-    loop {
-        let mut shown = page.clone();
-        let mut more = false;
-        slice(&mut shown, offset, width, &mut more);
-        if let Some(map) = shown.as_object_mut() {
-            map.insert("text_offset".into(), offset.into());
-            map.insert(
-                "text_next_offset".into(),
-                more.then(|| offset + width).into(),
-            );
+pub(super) async fn read_text(
+    gw: &Gateway,
+    actor: &str,
+    activation: &str,
+    manual: Option<&crate::store::guest_files::Active>,
+    args: HostArguments,
+) -> Result<Value, ApiError> {
+    active(gw, actor, activation, manual)?;
+    let mut fields = args.kwargs.unwrap_or_default();
+    let mut positional = args.args.into_iter();
+    for key in ["ref", "from"] {
+        if let Some(value) = positional.next() {
+            fields.insert(key.into(), value);
         }
-        if size(&shown) <= bytes {
-            return Ok(shown);
-        }
-        if width <= 64 {
-            return Err(ApiError::new(
-                413,
-                "history-too-large",
-                "This history page holds too many texts. Select one turn and iteration.",
-            ));
-        }
-        width /= 2;
     }
-}
-
-fn slice(value: &mut Value, offset: usize, width: usize, more: &mut bool) {
-    match value {
-        Value::String(text) if text.chars().count() > LONG_TEXT => {
-            let count = text.chars().count();
-            *more |= offset + width < count;
-            *text = text.chars().skip(offset).take(width).collect();
-        }
-        Value::Array(items) => items.iter_mut().for_each(|v| slice(v, offset, width, more)),
-        Value::Object(map) => map.values_mut().for_each(|v| slice(v, offset, width, more)),
-        _ => {}
+    let reference = fields
+        .get("ref")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("Pass the ref of a text handle."))?
+        .to_owned();
+    let from = fields
+        .get("from")
+        .filter(|v| !v.is_null())
+        .map_or(Some(0), Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or_else(|| bad("from must be a whole number."))?;
+    if let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(&reference)
+        && parts.first().and_then(Value::as_str) == Some("reply")
+    {
+        let token = parts.get(1).and_then(Value::as_str).unwrap_or_default();
+        let kept = replies();
+        let row = kept
+            .iter()
+            .find(|row| row.token == token && row.actor == actor && row.at.elapsed() < KEEP)
+            .ok_or_else(|| {
+                ApiError::new(
+                    404,
+                    "not-found",
+                    "This reply is no longer kept. Call read_session again.",
+                )
+            })?;
+        return Ok(vis_gateway_core::history::part(&row.json, from));
     }
+    vis_gateway_core::history::read_text(gw, actor, &reference, from).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    #[test]
-    fn history_omits_unset_optional_selectors() {
-        let input =
-            serde_json::from_value(json!({"args":[],"kwargs":{"offset":null,"limit":5}})).unwrap();
-        let (_, fields) = arguments(input).unwrap();
-        assert!(!fields.contains_key("offset"));
-        assert_eq!(fields["limit"], "5");
-    }
-
-    // User report: view="blocks" with turn and iteration failed with
-    // "History is too large", the same hint it gave.
-    #[test]
-    fn long_texts_page_by_text_offset_and_lose_nothing() {
-        let output: String = (0..30_000)
-            .map(|i| char::from(b'a' + (i % 26) as u8))
-            .collect();
-        let page = json!({"turn": 6, "id": "x".repeat(100), "output": output.clone()});
-        let mut read = String::new();
-        let mut offset = 0;
-        loop {
-            let shown = window(page.clone(), offset, 8000).unwrap();
-            assert!(size(&shown) <= 8000);
-            assert_eq!(shown["turn"], 6);
-            assert_eq!(shown["id"], "x".repeat(100));
-            read.push_str(shown["output"].as_str().unwrap());
-            match shown["text_next_offset"].as_u64() {
-                Some(next) => offset = usize::try_from(next).unwrap(),
-                None => break,
-            }
-        }
-        assert_eq!(read, output);
-        let many = json!(vec!["y".repeat(LONG_TEXT); 400]);
-        assert_eq!(window(many, 0, 1000).unwrap_err().status, 413);
+    fn input(args: Value, kwargs: Value) -> HostArguments {
+        serde_json::from_value(json!({"args": args, "kwargs": kwargs})).unwrap()
     }
 
     #[test]
-    fn read_targets_and_selectors_are_data_only() {
-        let input = |args: Value, kwargs: Value| {
-            serde_json::from_value(json!({"args":args,"kwargs":kwargs})).unwrap()
-        };
-        let (target, fields) = arguments(input(
+    fn read_takes_id_turns_and_search_only() {
+        let (id, query) = arguments(input(
             json!(["vis_session_id#abc"]),
-            json!({"search":"x&view=logs", "turn":2}),
+            json!({"search": "x", "turn": 2, "to_turn": null}),
         ))
         .unwrap();
-        assert_eq!(target.as_deref(), Some("vis_session_id#abc"));
-        assert_eq!(fields["search"], "x&view=logs");
-        assert_eq!(fields["turn"], "2");
-        assert!(arguments(input(json!(["a"]), json!({"session_id":"b"}))).is_err());
-        assert!(arguments(input(json!([]), json!({"route":"/v1/settings"}))).is_err());
-        assert!(arguments(input(json!([]), json!({"limit":false}))).is_err());
-        assert!(arguments(input(json!([]), json!({"view":"diagnosis"}))).is_err());
+        assert_eq!(id.as_deref(), Some("vis_session_id#abc"));
+        assert_eq!(query.search.as_deref(), Some("x"));
+        assert_eq!((query.turn, query.to_turn), (Some(2), None));
+        let (id, _) = arguments(input(json!([]), json!({"id": "s"}))).unwrap();
+        assert_eq!(id.as_deref(), Some("s"));
+        assert!(arguments(input(json!(["a"]), json!({"session_id": "b"}))).is_err());
+        assert!(arguments(input(json!([]), json!({"turn": "2"}))).is_err());
+        // The old selectors are gone; the error names the new ones.
+        for old in [
+            "view",
+            "iteration",
+            "block",
+            "offset",
+            "limit",
+            "text_offset",
+            "log",
+        ] {
+            let error = arguments(input(json!([]), json!({old: 1}))).unwrap_err();
+            assert_eq!(error.envelope()["error"]["message"], USAGE);
+        }
     }
 }

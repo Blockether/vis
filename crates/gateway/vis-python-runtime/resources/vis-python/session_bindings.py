@@ -8,10 +8,13 @@ import unicodedata
 from types import SimpleNamespace
 
 import session_display
+import session_history as history
 import session_processes as processes
 from session_contract import PARAM_KINDS
 
 RESERVED = {"gather", "ctx", "__builtins__", "__name__"}
+# Bindings Python calls for the model; they get no name of their own.
+HIDDEN = {"session.read_text"}
 KINDS = {key: getattr(inspect.Parameter, key.upper()) for key in PARAM_KINDS}
 
 
@@ -174,6 +177,8 @@ def stub(tool, revision, invoke, facts):
         payload = {wire_names[k]: v for k, v in bound.arguments.items()}
         if tool["id"] == "session.read_attachment":
             return read_attachment(invoke, revision, payload)
+        if tool["id"] == "session.read_session":
+            return history.read(invoke(revision, tool["id"], payload))
         return invoke(revision, tool["id"], payload)
 
     call.__signature__ = signature
@@ -188,6 +193,8 @@ def build(tools, revision, invoke, existing):
     facts = {"names": [], "docs": {}, "sigs": {}}
     ids = set()
     for tool in tools:
+        if tool["id"] in HIDDEN:
+            continue
         if tool["id"] in processes.SERVICES:
             if tool["id"] in ids:
                 raise ValueError("Duplicate shell service")

@@ -832,7 +832,7 @@ impl NativeStore {
                 vec![],
             )),
             Record::Step(mut step) => {
-                tool_output::save(&w.home, &run.session_id, &mut step);
+                tool_output::save(&w.home, &run.session_id, &run.turn_id, &mut step);
                 let replay = restart::replay_step(&run, &step)?;
                 let council_publications = w
                     .council_publications
