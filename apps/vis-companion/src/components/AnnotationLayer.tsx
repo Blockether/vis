@@ -619,7 +619,7 @@ export function VerticalSlider({
   };
   return (
     <div className="flex w-12 flex-col items-center gap-2 font-mono text-meta text-dialog-hint">
-      <span aria-hidden="true" className="uppercase tracking-[0.06em]">
+      <span aria-hidden="true" className="text-center uppercase tracking-[0.06em]">
         {label}
       </span>
       {top}

@@ -593,72 +593,77 @@ export function ImageViewer({
               <ColorPicker color={penColor} onColor={setPenColor} />
             </div>
           ) : null}
-          <div className="flex items-center gap-5 mouse:gap-4 sm:order-1 sm:flex-1">
-            {gallery ? (
-              <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="Pictures">
-                <Button type="button" size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
-                  <ChevronIcon back />
+          {/* One row on a phone; on a wider screen the row dissolves so the inks sit
+              between its two ends: picture verbs left, file verbs and the check right. */}
+          <div className="flex items-center justify-between gap-5 mouse:gap-4 sm:contents">
+            <div className="flex items-center gap-5 mouse:gap-4 sm:order-1 sm:flex-1">
+              {gallery ? (
+                <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="Pictures">
+                  <Button type="button" size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+                    <ChevronIcon back />
+                  </Button>
+                  <Button type="button" size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+                    <ChevronIcon />
+                  </Button>
+                </div>
+              ) : null}
+              {editable ? (
+                <Button type="button" size="icon" variant="ghost" aria-label="Trim to view" title="Trim to view" onClick={trimToView} disabled={busy !== null}>
+                  <TrimIcon />
                 </Button>
-                <Button type="button" size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
-                  <ChevronIcon />
+              ) : null}
+              {trimmed && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    annotationRef.current?.clear();
+                    dropTrim();
+                    reset();
+                    setStatus('');
+                    setError('');
+                  }}
+                  disabled={busy !== null}
+                  aria-label="Undo trim"
+                >
+                  Undo trim
                 </Button>
-              </div>
-            ) : null}
-            {editable ? (
-              <Button type="button" size="icon" variant="ghost" aria-label="Trim to view" title="Trim to view" onClick={trimToView} disabled={busy !== null}>
-                <TrimIcon />
-              </Button>
-            ) : null}
-            {trimmed && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  annotationRef.current?.clear();
-                  dropTrim();
-                  reset();
-                  setStatus('');
-                  setError('');
-                }}
-                disabled={busy !== null}
-                aria-label="Undo trim"
+              )}
+            </div>
+            <div className="flex shrink-0 items-center justify-end gap-5 mouse:gap-4 sm:order-3 sm:flex-1">
+              {/* Copy and the file verbs share one row and one rhythm: the file cells are
+                  band buttons, so their band box and padding are taken off here. */}
+              <div
+                data-slot="viewer-file-actions"
+                className="flex shrink-0 items-center gap-5 mouse:gap-4 [&>button]:w-auto [&>button]:self-center [&>button]:px-0"
               >
-                Undo trim
-              </Button>
-            )}
-            {/* Copy and the file verbs share one row and one rhythm: the file cells are
-                band buttons, so their band box and padding are taken off here. */}
-            <div
-              data-slot="viewer-file-actions"
-              className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-4 sm:order-3 [&>button]:w-auto [&>button]:self-center [&>button]:px-0"
-            >
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Copy image"
+                  title="Copy image"
+                  onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
+                  disabled={busy !== null}
+                >
+                  <CopyIcon />
+                </Button>
+                {file.cells}
+              </div>
+            {editable ? (
               <Button
                 type="button"
                 size="icon"
-                variant="ghost"
-                aria-label="Copy image"
-                title="Copy image"
-                onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
+                variant="default"
+                aria-label={applyName}
+                title={applyName}
+                onClick={() => void applyEdit()}
                 disabled={busy !== null}
               >
-                <CopyIcon />
+                {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
               </Button>
-              {file.cells}
+            ) : null}
             </div>
           </div>
-          {editable ? (
-            <Button
-              type="button"
-              size="icon"
-              variant="default"
-              className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-3 sm:static sm:order-4"
-              aria-label={applyName}
-              title={applyName}
-              onClick={() => void applyEdit()}
-              disabled={busy !== null}
-            >
-              {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
-            </Button>
-          ) : null}
         </div>
       </div>
     </div>

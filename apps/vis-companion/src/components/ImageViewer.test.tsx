@@ -148,6 +148,10 @@ describe('ImageViewer', () => {
     expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
     expect(control('Trim to view')).toBeVisible();
     expect(control('Save changes')).toBeVisible();
+    // The file verbs sit at the right end beside the check, not mid-bar.
+    const files = document.querySelector('[data-slot="viewer-file-actions"]');
+    expect(files?.parentElement).toBe(control('Save changes').parentElement);
+    expect(files?.parentElement?.contains(control('Trim to view'))).toBe(false);
     // Both sliders say what they set.
     expect(document.querySelector('[role="slider"][aria-label="Stroke width"]')).not.toBeNull();
     expect(document.querySelector('[role="slider"][aria-label="Zoom"]')).not.toBeNull();
