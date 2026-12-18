@@ -3333,7 +3333,7 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <span className="ml-auto shrink-0 pl-2 font-mono text-ui text-code-duration">{duration}</span>
+        <span className="ml-auto shrink-0 pl-2 font-mono text-meta text-code-duration mouse:text-ui">{duration}</span>
       )}
     </div>
   );
@@ -5690,7 +5690,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
-        className={`mb-2 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-11 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:min-h-7 mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-1 mouse:mb-2 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-8 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:min-h-7 mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
           <span className="max-sm:truncate max-sm:shrink-0 max-sm:max-w-1/3">{agentName}</span>
@@ -5715,11 +5715,11 @@ export const AssistantMessage = memo(function AssistantMessage({
           beforeCard={team != null}
         />
         {team}
-        {/* Messages share the reading scale with the composer and session title: 12px on
-            touch, 13px with a mouse. Controls and tool payloads stay compact. */}
+        {/* Messages read at 11px on touch, like the trace notes, and 13px with a mouse.
+            Controls and tool payloads stay compact. */}
         {(shownBlocks.length > 0 || fallback || emptyStatus) && (
           <div
-            className={`space-y-2.5 bg-answer text-body mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
+            className={`space-y-2.5 bg-answer text-ui mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
             data-transcript-part
           >
             {shownBlocks.map((block) => (
@@ -6784,7 +6784,7 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-1 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:min-h-7 mouse:text-ui">
+    <div className="mb-1 flex min-h-8 flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:min-h-7 mouse:text-ui">
       <div className="flex items-center gap-4">
         <span>You</span>
         <MessageActions text={userCopyText(parts)} />
@@ -6840,10 +6840,10 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   const parts = parseUserMessage(children);
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
-    <article className="w-full pt-[2lh]" data-transcript-message data-search-side="request">
+    <article className="w-full pt-6 mouse:pt-[2lh]" data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       <div
-        className={`block whitespace-pre-wrap break-words text-body mouse:text-title text-you-message-foreground ${PROSE}`}
+        className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
@@ -6885,11 +6885,11 @@ function RichUserMessage({
   // paths and URLs that the renderer cannot scope separately, so `break-words` remains
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
-    <article className="w-full pt-[2lh]" data-transcript-message data-search-side="request">
+    <article className="w-full pt-6 mouse:pt-[2lh]" data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
         <div
-          className={`block whitespace-pre-wrap break-words text-body mouse:text-title text-you-message-foreground ${PROSE}`}
+          className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
         >
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />

@@ -20,7 +20,7 @@ export const textVariants = cva('font-mono', {
       description: [readingText, 'font-normal'],
       meta: [readingText, 'font-normal'],
       'band-label': ['select-none truncate text-ui', BAND_NAME],
-      tally: 'font-normal tracking-normal text-ui tabular-nums mouse:text-meta',
+      tally: 'font-normal tracking-normal text-meta tabular-nums',
     },
     size: { default: null, compact: null },
     ink: {

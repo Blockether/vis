@@ -134,7 +134,12 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(actions).toHaveTextContent(/^$/);
     // User request 2026-12-18 (variant E): the footer hugs its answer and the next request stands apart.
     expect(actions.parentElement).toHaveClass('mt-2');
-    expect(request).toHaveClass('pt-[2lh]');
+    // User report: on a phone the headers, their gaps and the text were too big.
+    expect(request).toHaveClass('pt-6', 'mouse:pt-[2lh]');
+    expect(requestHeader).toHaveClass('min-h-8', 'mouse:min-h-7');
+    expect(answerHeader).toHaveClass('min-h-8', 'mb-1', 'mouse:mb-2');
+    expect(request.querySelector('[data-search-text]')).toHaveClass('text-ui', 'mouse:text-title');
+    expect(answer.querySelector('.bg-answer')).toHaveClass('text-ui', 'mouse:text-title');
     fireEvent.click(within(actions).getByRole('button', { name: 'Copy message' }));
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {
