@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 
-type Choice = { id: string; label: string; icon?: ReactNode; hint?: string };
+type Choice = { id: string; label: string; icon?: ReactNode; hint?: string; shortLabel?: string; count?: number };
 
 export function Tabs({ label, choices, selected, onSelect, children, className, panelClassName, bar, digest = false }: {
   digest?: boolean;
@@ -25,7 +25,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
     <div role="tablist" aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
       bar ? 'flex-1' : 'gap-1 border-b border-edge-strong',
-      digest && 'gap-4',
+      digest && 'gap-2 @lg:gap-4',
     )}>
       {choices.map((choice, index) => (
         <ButtonBase
@@ -38,6 +38,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           tabIndex={index === selectedAt ? 0 : -1}
           data-tab-id={digest ? choice.id : undefined}
           data-disclosure-toggle={digest || undefined}
+          aria-label={digest ? choice.label : undefined}
           title={choice.hint}
           className={cn(
             'app-focus-ring shrink-0 px-3 font-mono text-ui',
@@ -48,7 +49,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
                 ? 'bg-accent font-bold text-accent-foreground'
                 : 'text-dialog-hint hover:bg-hover hover:text-white'
               : cn('border-b border-transparent py-2 text-dialog-hint hover:bg-hover', index === selectedAt && 'border-accent text-fg'),
-            digest && 'min-h-11 px-1 mouse:min-h-8 mouse:py-1 mouse:text-meta',
+            digest && 'min-h-11 px-0 text-meta mouse:min-h-8 mouse:py-1 @lg:px-1',
+            digest && choice.id === 'activity' && 'relative mr-2 after:absolute after:top-1/4 after:-right-2 after:h-1/2 after:border-r after:border-edge-strong @lg:after:-right-3',
           )}
           onClick={() => onSelect(choice.id)}
           onKeyDown={(event) => {
@@ -66,14 +68,24 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
             onSelect(choices[next].id);
           }}
         >
-          {choice.icon}
-          {choice.label}
+          {digest ? (
+            <>
+              <span className="hidden @lg:contents">{choice.icon}</span>
+              {choice.shortLabel ? (
+                <>
+                  <span className="@lg:hidden">{choice.shortLabel}</span>
+                  <span className="hidden @lg:inline">{choice.label}</span>
+                </>
+              ) : choice.label}
+              {choice.count != null && <span aria-hidden className="hidden text-dialog-hint tabular-nums @lg:inline">{choice.count}</span>}
+            </>
+          ) : <>{choice.icon}{choice.label}</>}
         </ButtonBase>
       ))}
     </div>
   );
   return (
-    <div data-slot="tabs" className={cn('min-w-0 space-y-3', className)}>
+    <div data-slot="tabs" className={cn('min-w-0 space-y-3', digest && '@container', className)}>
       {plain ? null : bar ? <header className={bar.className}>{list}{bar.actions}</header> : list}
       {(plain || selectedAt >= 0) && (
         <div id={id} role={plain ? undefined : 'tabpanel'} className={cn('min-w-0', panelClassName)} aria-labelledby={plain ? undefined : `${id}-${selectedAt}`}>

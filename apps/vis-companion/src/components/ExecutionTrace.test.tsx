@@ -39,6 +39,44 @@ afterEach(() => {
 });
 
 describe('execution grouping', () => {
+  it('labels a running step until a public title arrives or the step fails', () => {
+    const trace = (form: TranscriptForm) => <IterationTrace whole live iterations={iterations([form])} />;
+    const view = renderOpenSteps(trace({ source: 'wait_for_runner()' }));
+    const row = view.getByRole('button', { name: /Running code: 1 running/ });
+    expect(row).toHaveTextContent('Running code');
+    view.rerender(trace({ source: '# Step: Waiting for runners\nwait_for_runner()' }));
+    expect(row).toHaveTextContent('Waiting for runners');
+    view.rerender(trace({ source: 'wait_for_runner()', error: { message: 'private' } }));
+    expect(row).toHaveTextContent('Execution failed');
+    expect(row).not.toHaveTextContent('private');
+  });
+
+  it('names an attach failure before any activity arrived without exposing arguments', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
+      source: 'await attach(filename="private.html")',
+      error: { message: 'Unexpected keyword filename' },
+    }])} />);
+    const row = view.getByRole('button', { name: 'Collapse steps: Attaching file: 1 failed' });
+    expect(row).toHaveTextContent('Attaching file');
+    expect(row).not.toHaveTextContent('private');
+    expect(row.querySelector('svg.lucide-image')).toBeTruthy();
+    expect(view.queryByText(/private.html/)).toBeNull();
+  });
+
+  it('opens raw results without mounting source and omits unavailable tabs', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
+      source: 'print(42)', stdout: '42', activity: activity('succeeded', 'Search'),
+    }])} />);
+    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    expect(view.queryByRole('tab', { name: 'Thinking' })).toBeNull();
+    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    expect(view.getByText('42')).toBeVisible();
+    expect(view.container.querySelector('[data-code-body]')).toBeNull();
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
+    expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('print(42)');
+    expect(view.container.querySelector('[data-code-result]')).toBeNull();
+  });
+
   it.each(['Toy', undefined])('renders the gateway runtime block with language label %s', (language) => {
     const source = runtimeBlock.iterations[0].forms[0];
     expect(source.block_kind).toBe('code');
@@ -48,7 +86,7 @@ describe('execution grouping', () => {
       display_language: language === undefined ? undefined : source.display_language,
     };
     const view = renderOpenSteps(<IterationTrace whole iterations={iterations([form])} />);
-    fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     const code = view.getByRole('group', { name: language ? `${language} code` : 'Code' });
     expect(code).toHaveTextContent('set');
     expect(view.queryByLabelText('python code', { exact: false })).not.toBeInTheDocument();
@@ -84,12 +122,12 @@ describe('execution grouping', () => {
     expect(turn?.iterations.flatMap((iteration) => iteration.forms ?? [])).toHaveLength(count);
     const view = renderOpenSteps(<IterationTrace whole iterations={turn!.iterations} />);
     const duration = `${(count / 10).toFixed(1)}s`;
-    fireEvent.click(view.getByRole('tab', { name: 'Details' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     const code = view.container.querySelector('[data-execution-code]')!;
     // The digest row totals the time; CODE prints none.
     expect(code).not.toHaveTextContent(duration);
     expect(view.getByRole('button', { name: /Collapse steps/ }).parentElement).toHaveTextContent(duration);
-    expect(view.getAllByRole('button', { name: 'Collapse code' })).toHaveLength(1);
+    expect(view.getByRole('tab', { name: 'Code', selected: true })).toBeVisible();
     // The digest row counts the steps; the band under it does not repeat the count.
     expect(
       view.getByRole('button', { name: new RegExp(`Collapse steps:.*${count} observations`) }),
@@ -134,7 +172,7 @@ describe('execution grouping', () => {
   });
 
   it.each([false, true])(
-    'folds consecutive outputs into one RESULT (across iterations: %s)',
+    'groups consecutive raw outputs in order (across iterations: %s)',
     (split) => {
       const forms = [
         { source: 'first()', stdout: 'first output\nsecond line', duration_ms: 10 },
@@ -156,21 +194,15 @@ describe('execution grouping', () => {
           }
         />,
       );
-      fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
-      expect(view.getAllByRole('button', { name: 'Expand result' })).toHaveLength(1);
-      expect(view.getByRole('button', { name: 'Expand result' }).textContent).toBe(
-        'RESULT +3 more',
-      );
-      expect(view.container.textContent).not.toContain('first output');
-      fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
+      expect(view.getByRole('tab', { name: 'Raw results', selected: true })).toHaveTextContent('3');
       const body = view.container.querySelector('[data-code-result]')!;
       expect(body.textContent).toContain('first output');
       expect(body.textContent).toContain('last output');
       expect(body.textContent!.indexOf('first output')).toBeLessThan(
         body.textContent!.indexOf('last output'),
       );
-      fireEvent.click(view.getByRole('button', { name: 'Collapse result' }));
-      expect(body.textContent).not.toContain('last output');
+      fireEvent.click(view.getByRole('tab', { name: 'Code' }));
+      expect(view.container.textContent).not.toContain('last output');
       expect(JSON.stringify(forms)).toBe(original);
     },
   );
@@ -179,8 +211,7 @@ describe('execution grouping', () => {
     const first = { source: 'first()', stdout: 'first output\n', duration_ms: 10 };
     const second = { source: 'second()' };
     const view = renderOpenSteps(<IterationTrace whole live iterations={iterations([first, second])} />);
-    fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
-    fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
     view.rerender(
       <IterationTrace
         whole
@@ -188,11 +219,11 @@ describe('execution grouping', () => {
         iterations={iterations([first, { ...second, stdout: 'last output\n', duration_ms: 20 }])}
       />,
     );
-    expect(view.getAllByRole('button', { name: 'Collapse result' })).toHaveLength(1);
+    expect(view.getByRole('tab', { name: 'Raw results', selected: true })).toHaveTextContent('2');
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
-    fireEvent.click(view.getByRole('button', { name: 'Collapse result' }));
-    expect(view.getByRole('button', { name: 'Expand result' }).textContent).toBe('RESULT +2 more');
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
+    expect(view.container.textContent).not.toContain('first output');
   });
 
   it('merges stdout without hiding failure status or creating empty cards', () => {
@@ -212,14 +243,10 @@ describe('execution grouping', () => {
     expect(toggle).toHaveTextContent('Failed');
     expect(view.queryByText('Operation failed')).toBeNull();
     expect(view.container.textContent).not.toContain('fail()');
-    expect(view.container.textContent).not.toContain('first output');
-    fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
-    expect(view.getAllByRole('button', { name: 'Expand result' })).toHaveLength(1);
-    expect(view.getByRole('button', { name: 'Expand result' }).textContent).toBe('RESULT +2 more');
-    fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
+    expect(view.getByRole('tab', { name: 'Raw results' })).toHaveTextContent('2');
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
-    fireEvent.click(view.getByRole('button', { name: 'Collapse code' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     expect(view.queryByText('Operation failed')).toBeNull();
     fireEvent.click(toggle);
     expect(view.getByText('Operation failed')).toBeVisible();
@@ -227,7 +254,7 @@ describe('execution grouping', () => {
     expect(view.queryByText('Operation failed')).toBeNull();
   });
 
-  it('owns source and result in one CODE disclosure before Activity', () => {
+  it('switches between source, raw output and activity without nested disclosures', () => {
     const view = renderOpenSteps(
       <IterationTrace
         whole
@@ -241,30 +268,20 @@ describe('execution grouping', () => {
         ])}
       />,
     );
-    fireEvent.click(view.getByRole('tab', { name: 'Details' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     const band = view.container.querySelector('[data-execution-code]')!;
-    // The label starts the row; its chevron and tally still expose the fold.
     expect(band.querySelector('[data-code-node]')).toBeNull();
     expect(band.textContent).toContain('print(42)');
-    // The RESULT is its own fold and starts closed.
-    expect(band.textContent).toContain('RESULT +2 more');
     expect(band.textContent).not.toContain('out-42');
-    fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
-    expect(band.textContent).toContain('out-42');
-    expect(
-      view.getByRole('button', { name: 'Collapse result' }).querySelector('svg'),
-    ).toBeVisible();
-    expect(band.querySelector('summary')).toBeNull();
-    expect(band.querySelector('details')).toBeNull();
-    expect(
-      band.compareDocumentPosition(view.container.querySelector('[data-activity-row]')!) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(band.querySelector('summary, details')).toBeNull();
     // User report: CODE carried a time and a copy icon. Only the digest row says the time.
     expect(band.textContent).not.toContain('57ms');
     expect(view.queryByRole('button', { name: 'Copy code' })).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: 'Collapse code' }));
-    expect(view.queryByText(/RESULT/)).toBeNull();
+    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    expect(view.container.querySelector('[data-code-result]')?.textContent).toBe('out-42\nout-43');
+    expect(view.container.querySelector('[data-execution-code]')).toBeNull();
+    fireEvent.click(view.getByRole('tab', { name: 'Activity' }));
+    expect(view.container.querySelector('[data-code-result]')).toBeNull();
     expect(view.container.textContent).toContain('first stage');
   });
 
@@ -299,7 +316,7 @@ describe('execution grouping', () => {
         forms: [form],
       }));
       const view = renderOpenSteps(<IterationTrace whole iterations={data} />);
-      expect(view.getAllByRole('tab', { name: 'Details' })).toHaveLength(1);
+      expect(view.getAllByRole('tab', { name: 'Code' })).toHaveLength(1);
       expect(view.getByRole('button', { name: /Collapse steps:.*7 observations/ })).toBeVisible();
       const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
       expect(toggle).toHaveTextContent(/^Activity$/);

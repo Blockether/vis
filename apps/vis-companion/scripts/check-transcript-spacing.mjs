@@ -22,6 +22,13 @@ try {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
       await page.waitForSelector(`body[data-look-ready="${state}"]`);
       await page.evaluate(() => document.fonts.ready);
+      if (state === 'open') {
+        const tabs = page.getByRole('tablist', { name: 'Step view' });
+        assert.ok(await tabs.count());
+        assert.ok(await tabs.evaluateAll((lists) => lists.every((list) => list.scrollWidth <= list.clientWidth)),
+          `${device}: step tabs overflow`);
+        assert.equal(await page.locator('[data-code-body]').count(), 0);
+      }
       if (state === 'expanded') {
         await page.waitForSelector('[role="tabpanel"] [data-code-number]');
       }

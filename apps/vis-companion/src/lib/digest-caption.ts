@@ -60,6 +60,7 @@ export function digestCaption(
   rows: ActivityRow[],
   forms: TranscriptForm[],
   attachments: IterationAttachment[],
+  counts?: { running: number; failed: number; cancelled: number },
 ) {
   const source = blockSource(forms.at(-1));
   const step = blockTitle(source);
@@ -79,8 +80,17 @@ export function digestCaption(
   }
   const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');
+  let fallback = '';
+  if (edit) fallback = 'Editing files';
+  else if (counts?.running || counts?.failed || counts?.cancelled) {
+    // A count can arrive before the first receipt. Never use raw source as a title.
+    const shell = operation === 'bash' || /^\s*(?:\w+\s*=\s*)?(?:await\s+)?bash\s*\(/m.test(source);
+    if (shell) fallback = 'Shell command';
+    else if (counts.running) fallback = 'Running code';
+    else fallback = counts.failed ? 'Execution failed' : 'Execution cancelled';
+  }
   return {
     icon: edit ? 'edit' : 'terminal',
-    title: title || activityTitle(row) || (edit ? 'Editing files' : ''),
+    title: title || activityTitle(row) || fallback,
   };
 }

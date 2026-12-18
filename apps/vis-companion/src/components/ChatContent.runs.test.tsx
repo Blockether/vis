@@ -49,9 +49,7 @@ describe('gateway runs', () => {
     expect(view.container).not.toHaveTextContent('Check the release.');
     fireEvent.click(digest);
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-    fireEvent.click(view.getByRole('tab', { name: 'Details' }));
-    expect(view.container).not.toHaveTextContent('Check the release.');
-    fireEvent.click(view.getByRole('button', { name: 'Expand thinking' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Thinking' }));
     expect(view.container).toHaveTextContent('Check the release.');
     fireEvent.click(digest);
     fireEvent.click(digest);

@@ -171,8 +171,8 @@ export async function revealRenderedHit(row: HTMLElement, hit: TranscriptHit, si
     );
     const controls = [...(openers ?? [])];
     if (hit.side === 'thinking') {
-      const details = scope?.querySelector<HTMLElement>('[data-tab-id="details"][aria-selected=false]');
-      if (details) controls.unshift(details);
+      const thinking = scope?.querySelector<HTMLElement>('[data-tab-id="thinking"][aria-selected=false]');
+      if (thinking) controls.unshift(thinking);
     }
     if (scope?.matches('details:not([open])')) {
       const summary = scope.querySelector<HTMLElement>(':scope > summary');

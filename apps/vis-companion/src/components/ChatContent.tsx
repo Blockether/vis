@@ -1555,9 +1555,6 @@ const ToolCard = memo(function ToolCard({
       : 'text-accent-ink';
   const [resultOpen, setResultOpen] = useState(false);
   useHoldChunk(resultOpen);
-  // The tally counts what the reader would see: fence rows around a stdout block are not output.
-  const resultLines = body ? body.split('\n').filter((line) => !line.startsWith('```')).length : 0;
-  const resultShown = interrupted || resultOpen;
   if (failed)
     return (
       <div
@@ -1590,31 +1587,8 @@ const ToolCard = memo(function ToolCard({
   if (embedded)
     return (
       <div data-code-result className="min-w-0 pb-1 text-meta text-code-result">
-        {interrupted ? (
-          <Text variant="band-label" ink="hint">{stateLabel}</Text>
-        ) : (
-          <CollapsibleTrigger
-            open={resultOpen}
-            variant="execution"
-            inlineChevron
-            tally={
-              !resultOpen && resultLines > 0 ? <Text variant="tally"> +{resultLines} more</Text> : undefined
-            }
-            className="min-w-0"
-            aria-label={resultOpen ? 'Collapse result' : 'Expand result'}
-            data-search-toggle
-            onClick={() => setResultOpen((open) => !open)}
-          >
-            <Text variant="band-label" ink="hint">RESULT</Text>
-          </CollapsibleTrigger>
-        )}
-        <CollapsibleContent open={resultShown}>
-          {() => (
-            <Markdown compact nested>
-              {body}
-            </Markdown>
-          )}
-        </CollapsibleContent>
+        <Text variant="band-label" ink="hint">{stateLabel}</Text>
+        <Markdown compact nested>{body}</Markdown>
       </div>
     );
   const headline = (
@@ -1742,39 +1716,30 @@ function showFormCode(form: TranscriptForm, code: string): boolean {
   return Boolean(code) && !hiddenForm(form);
 }
 
-/** Source disclosure containing a nested result fold. */
-const CollapsibleFormCode = memo(function CollapsibleFormCode({
-  value,
-  language,
-  showCode,
-  interrupted,
-  defaultExpanded,
-  children,
-}: {
+function FormCode({ value, language, interrupted, standalone }: {
   value: string;
   language: string;
-  showCode: boolean;
   interrupted: boolean;
-  defaultExpanded: boolean;
-  children: ReactNode;
+  standalone: boolean;
 }) {
-  const [expanded, setExpanded] = useState(() => defaultExpanded);
-  useHoldChunk(expanded);
-  const lineCount = value ? value.split('\n').length : 0;
-  const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
+  const [expanded, setExpanded] = useState(false);
+  useHoldChunk(standalone && expanded);
+  const lines = value.split('\n').length;
+  const meta = (
+    <span className="ml-auto min-w-0 truncate text-meta text-dialog-hint">
+      {language && `${language} · `}{lines} {lines === 1 ? 'line' : 'lines'}
+      {!standalone && interrupted && <Text variant="tally"> (interrupted)</Text>}
+    </span>
+  );
   return (
     <section className="relative isolate min-w-0" data-execution-code>
       <div className="flex min-h-6 min-w-0 items-center gap-2 mouse:min-h-5">
-        {showCode ? (
+        {standalone ? (
           <CollapsibleTrigger
             open={expanded}
             variant="execution"
             inlineChevron
-            tally={
-              <span className="ml-auto min-w-0 truncate text-meta text-dialog-hint">
-                {language && `${language} · `}{lineCount} {lineCount === 1 ? 'line' : 'lines'}
-              </span>
-            }
+            tally={meta}
             className="min-h-11 min-w-0 flex-1 after:inset-y-0 mouse:min-h-8"
             data-search-toggle
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
@@ -1782,30 +1747,18 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
           >
             <AppIcon name="code" className="size-3.5" />
             <span>Code</span>
-            {interruptionLabel}
+            {interrupted && <Text variant="tally"> (interrupted)</Text>}
           </CollapsibleTrigger>
-        ) : (
-          <Text variant="band-label" ink="hint" className="min-w-0 flex-1">Code</Text>
-        )}
+        ) : meta}
       </div>
-      {showCode ? (
-        <CollapsibleContent open={expanded}>{() => (<>
+      <CollapsibleContent open={!standalone || expanded}>{() => (
         <div data-code-body className="mb-1 bg-code">
-          <SyntaxCodeBlock
-            value={value}
-            language={language}
-            compact
-            bare
-            frameless
-            startLine={1}
-          />
+          <SyntaxCodeBlock value={value} language={language} compact bare frameless startLine={1} />
         </div>
-        {children}
-        </>)}</CollapsibleContent>
-      ) : children}
+      )}</CollapsibleContent>
     </section>
   );
-});
+}
 
 const CardGrid = memo(function CardGrid({
   cards,
@@ -2051,23 +2004,17 @@ const FormTrace = memo(function FormTrace({
   const form = executionGroup(forms, live);
   // A failed call keeps its source under CODE, and Failed holds only its message (#181).
   // Mirrors the TUI (`render/execution-group`).
-  const code = formCode(form);
+  const code = panel === 'code' || panel === 'single' ? formCode(form) : '';
   const cards = forms
     .flatMap(toolCards)
     .filter((member) => member.error != null || resultBody(member) !== '');
   const showInterruptionInCode =
     forms.some((member) => interruptedPython(member) && Boolean(formCode(member)));
-  // One result disclosure per execution group, matching the TUI. Keep errors
-  // separate so they remain visible even while source and stdout are folded.
-  // A failed call can print output before it fails; keep that output in RESULT.
-  const stdout = cards
-    .map((card) => card.stdout?.trimEnd())
-    .filter(Boolean)
-    .join('\n');
+  // Failed calls can emit stdout before the error.
+  const stdout = panel === 'results' ? groupOutput(forms) : '';
   const { detected: detectedActivity, running, status } = formStep(form, live);
   const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
-  const codeShown = panel !== 'activity' && Boolean(code || stdout);
   // A step shows no times inside its digest; the digest row says the time once.
   const failures = (
     showInterruptionInCode
@@ -2083,20 +2030,16 @@ const FormTrace = memo(function FormTrace({
           <Markdown compact>{forms[0].comment}</Markdown>
         </div>
       )}
-      {codeShown && (
-        <CollapsibleFormCode
-          value={code}
-          language={formCodeLanguage(form)}
-          showCode={Boolean(code)}
-          interrupted={showInterruptionInCode}
-          defaultExpanded={panel === 'details'}
-        >
-          {stdout && <ToolCard form={{ stdout }} embedded />}
-        </CollapsibleFormCode>
+      {code && (
+        <FormCode value={code} language={formCodeLanguage(form)}
+          interrupted={showInterruptionInCode} standalone={panel === 'single'} />
+      )}
+      {stdout && (
+        <pre data-code-result className="min-w-0 bg-result px-3 py-2 font-mono text-meta whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">{stdout}</pre>
       )}
       <FailedCards cards={failures} />
       <div
-        hidden={panel === 'details'}
+        hidden={panel !== 'activity' && panel !== 'single'}
         className="relative min-w-0"
         data-execution-group={hasActivity || undefined}
       >
@@ -3237,73 +3180,71 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   );
 }
 
-function hasDigestTabs(chunks: Chunk[], hasRun: boolean, thinking: string) {
-  let activity = hasRun;
-  let details = Boolean(thinking);
-  for (const chunk of chunks) {
-    if (chunk.kind !== 'code') continue;
-    for (const form of chunk.forms) {
-      activity ||= hasOperations(form.activity);
-      details ||= Boolean(formCode(form) || form.stdout);
-      if (activity && details) return true;
-    }
-  }
-  return false;
+function groupOutput(forms: TranscriptForm[]) {
+  return forms.flatMap(toolCards).map((form) => form.stdout?.trimEnd()).filter(Boolean).join('\n');
 }
 
-const digestChoices = [
-  { id: 'activity', label: 'Activity', icon: <NewGroupIcon className="size-3.5" /> },
-  { id: 'details', label: 'Details', icon: <AppIcon name="code" className="size-3.5" /> },
-];
+type DigestPanel = 'activity' | 'thinking' | 'code' | 'results' | 'single';
 
-type DigestPanel = 'activity' | 'details' | 'single';
+function digestContent(chunks: Chunk[], hasRun: boolean) {
+  let activity = hasRun;
+  let code = 0;
+  let results = 0;
+  for (const chunk of chunks) {
+    if (chunk.kind !== 'code') continue;
+    let separator = 0;
+    for (const form of chunk.forms) {
+      activity ||= hasOperations(form.activity);
+      const source = formCode(form);
+      if (source) {
+        code += separator + source.split('\n').length;
+        separator = 1;
+      }
+      const output = form.stdout?.trimEnd();
+      if (output && !hiddenForm(form)) results += output.split('\n').length;
+    }
+  }
+  return { activity, code, results };
+}
 
-function DigestPanels({ tabbed, thinking, children }: {
-  tabbed: boolean;
+function DigestPanels({ chunks, hasRun, thinking, children }: {
+  chunks: Chunk[];
+  hasRun: boolean;
   thinking: string;
   children: (panel: DigestPanel) => ReactNode;
 }) {
-  const [details, setDetails] = useState(false);
-  const panel = tabbed ? (details ? 'details' : 'activity') : 'single';
+  const [selected, setSelected] = useState<string>();
+  const { activity, code, results } = digestContent(chunks, hasRun);
+  const choices = [
+    { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
+    { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
+    { id: 'code', label: 'Code', available: code, count: code, icon: <AppIcon name="code" className="size-3.5" /> },
+    { id: 'results', label: 'Raw results', shortLabel: 'Results', available: results, count: results, icon: <AppIcon name="terminal" className="size-3.5" /> },
+  ] as const;
+  const tabs = choices.filter((choice) => choice.available);
+  const tabbed = tabs.length > 1;
+  // Never select source implicitly, even before the first receipt arrives.
+  const current = tabs.find((choice) => choice.id === selected) ?? tabs.find((choice) => choice.id !== 'code');
+  const panel = tabbed && current ? current.id : 'single';
   return (
     <Tabs
       label="Step view"
       digest
-      choices={tabbed ? digestChoices : []}
-      selected={details ? 'details' : 'activity'}
-      onSelect={(id) => setDetails(id === 'details')}
-      className={tabbed ? 'mt-1 space-y-1' : 'space-y-0'}
+      choices={tabbed ? tabs : []}
+      selected={panel}
+      onSelect={setSelected}
+      className={tabbed ? 'mt-1 space-y-2' : 'space-y-0'}
     >
       <div className="grid min-w-0 gap-1">
-        {thinking && panel === 'details' && <DigestThinking text={thinking} />}
+        {panel === 'thinking' && (
+          <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-1 pl-3 text-ui text-dialog-hint italic">
+            <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
+          </section>
+        )}
         {thinking && panel === 'single' && <ThinkingBand railed>{thinking}</ThinkingBand>}
         {children(panel)}
       </div>
     </Tabs>
-  );
-}
-
-function DigestThinking({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <section data-search-side="thinking" className="isolate min-w-0">
-      <CollapsibleTrigger
-        variant="execution"
-        open={open}
-        onOpenChange={setOpen}
-        aria-label={open ? 'Collapse thinking' : 'Expand thinking'}
-        data-search-toggle
-        className="min-h-11 after:inset-y-0 mouse:min-h-8"
-      >
-        <ThinkingLevelIcon className="size-3.5" />
-        Thinking
-      </CollapsibleTrigger>
-      <CollapsibleContent open={open}>{() => (
-        <div className="mb-2 ml-1.5 border-l border-edge-strong py-1 pl-3 text-ui text-dialog-hint italic">
-          <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(text)}</Markdown>
-        </div>
-      )}</CollapsibleContent>
-    </section>
   );
 }
 
@@ -3360,7 +3301,7 @@ function StepDigest({
         : [],
     ),
   ];
-  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments);
+  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts);
   if (!title && !parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
@@ -3822,7 +3763,7 @@ const TraceSegment = memo(function TraceSegment({
         </StepDigest>
       )}
       {open && digest && (
-        <DigestPanels tabbed={hasDigestTabs(chunks, hasRun, thinking)} thinking={thinking}>
+        <DigestPanels chunks={chunks} hasRun={hasRun} thinking={thinking}>
           {(panel) => chunks.map((chunk) => {
             return (
               <div key={chunk.key} className="relative min-w-0">
