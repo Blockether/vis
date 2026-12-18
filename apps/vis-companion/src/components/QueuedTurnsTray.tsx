@@ -88,7 +88,7 @@ export function QueuedTurnsTray({
     <>
       {/* The queue is the top of the composer card: same ground, same 12px inset, one rule above the draft. */}
       {queued.length > 0 && (
-        <div data-chip-frame className="@container overflow-clip rounded-none border-b border-edge">
+        <div data-chip-frame className="@container overflow-clip rounded-t-lg border-b border-edge">
           <div className="flex items-center gap-1.5 px-3 pt-2 pb-0.5 font-mono text-meta font-bold text-dialog-hint">
             QUEUED · {queued.length}
             {paused && (

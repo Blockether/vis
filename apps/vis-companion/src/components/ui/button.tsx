@@ -12,8 +12,8 @@
  *    `cva`. Use state props such as `pressed`, `checked`, `open`, and `selected`.
  *    Merge `className` with `cn`. Use it for styles that belong to the call site.
  * 3. TOKENS ONLY. Tailwind v4 utilities over the tokens in `index.css`: no
- *    component CSS, no inline styles, no hex. Surfaces and controls use square
- *    corners (`rounded-none`), including switches, chips, fields and sheets.
+ *    component CSS, no inline styles, no hex. Controls and fields take
+ *    `rounded-md`, cards and floating layers `rounded-lg`; bars and sheets stay square.
  * 4. TWO FACES, AND ONLY TWO. `sm:` answers "is there room" and owns layout
  *    (in a live view, `narrow-pane:` asks the pane instead of the screen);
  *    only `mouse:` may make a control tighter (44px under a finger, 28px under a

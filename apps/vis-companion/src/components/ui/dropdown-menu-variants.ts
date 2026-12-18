@@ -4,7 +4,7 @@ export const dropdownMenuContentVariants = cva('', {
   variants: {
     size: {
       default: 'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [&>*:last-child]:border-b-0',
-      sm: 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-none border border-dialog-edge bg-panel p-1 font-mono text-ui text-white shadow-float',
+      sm: 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-dialog-edge bg-panel p-1 font-mono text-ui text-white shadow-float',
     },
   },
   defaultVariants: { size: 'default' },
@@ -38,7 +38,7 @@ export const dropdownMenuItemVariants = cva('', {
     variant: { default: null, destructive: null, back: null },
     size: {
       default: 'group/menu-item flex min-h-11 items-center gap-2 pl-3 pt-2 text-left transition-colors duration-150 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none mouse:min-h-9',
-      sm: 'flex min-h-10 w-full items-center gap-2 rounded-none px-2 text-left outline-none focus-visible:bg-hover mouse:min-h-7',
+      sm: 'flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:bg-hover mouse:min-h-7',
     },
     hasAction: { true: null, false: null },
   },

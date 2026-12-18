@@ -99,7 +99,7 @@ export function ComposerAttachmentPicker({
               role="dialog"
               aria-label="Attach"
               onMouseDown={keepKeyboard}
-              className="absolute bottom-full left-0 z-30 mb-1.5 w-max min-w-40 overflow-hidden rounded-none border border-edge bg-input py-1 [&>*]:border-b-0 [&>*]:pb-2 [&>*]:enabled:hover:bg-hover transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
+              className="absolute bottom-full left-0 z-30 mb-1.5 w-max min-w-40 overflow-hidden rounded-lg border border-edge bg-input py-1 [&>*]:border-b-0 [&>*]:pb-2 [&>*]:enabled:hover:bg-hover transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
               {isNative ? (
                 <>

@@ -215,10 +215,14 @@
   --text-display--line-height: 30px;
 }
 
-/* Surfaces and controls have square corners. Clear Tailwind's default radius
-   scale so components use rounded-none rather than introducing a corner ladder. */
+/* Light rounding (user decision): controls and fields take `rounded-md`, cards and
+   floating layers `rounded-lg`. Bars, sheets and full-screen panes stay square.
+   Three steps only, so no corner ladder grows. */
 @theme {
   --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
 }
 
 /* Tailwind utilities resolve directly to the shared TUI palette generated above. */
@@ -429,7 +433,7 @@
    - `accent` is the amber fill, the same as `primary`. A hover wash is `bg-white/5`.
    - `muted` is the quiet ink. The quiet ink in shadcn terms is `muted-foreground`.
    - `input` is the ground of a field. The edge of a field is `field-edge`.
-   Corners are square: the theme has no radius scale. */
+   Corners: `rounded-md` on controls, `rounded-lg` on cards and floating layers. */
 @theme inline {
   --color-background: var(--bg);
   --color-foreground: var(--fg);

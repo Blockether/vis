@@ -322,7 +322,7 @@ export const Select = forwardRef<
               aria-label={props['aria-label']}
               aria-labelledby={props['aria-labelledby'] ?? (props['aria-label'] ? undefined : triggerId)}
               aria-multiselectable={multiple ? true : undefined}
-              className="absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-none border border-dialog-edge bg-panel font-mono text-ui text-white shadow-float"
+              className="absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-dialog-edge bg-panel font-mono text-ui text-white shadow-float"
               onKeyDown={onListKeyDown}
             >
               {rows.map((row, index) => (
