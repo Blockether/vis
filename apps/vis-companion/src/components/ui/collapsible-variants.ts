@@ -9,7 +9,7 @@ export const collapsibleTriggerVariants = cva(
     variants: {
       variant: {
         step: [BAND_NAME, 'text-white enabled:hover:text-accent-ink'],
-        thinking: [THINKING_LABEL, 'enabled:hover:text-dialog-hint-key'],
+        thinking: [THINKING_LABEL, 'enabled:hover:text-accent-ink'],
         muted: 'text-footer-muted enabled:hover:text-accent-ink',
         caption: 'w-auto uppercase tracking-[0.08em] text-dialog-hint enabled:hover:text-accent-ink',
         branch: 'font-bold text-white enabled:hover:text-accent-ink',

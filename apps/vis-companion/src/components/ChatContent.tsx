@@ -2286,7 +2286,7 @@ export const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 bg-thinking-surface px-3 py-2 text-ui text-thinking ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 bg-thinking-surface px-3 py-2 text-ui text-dialog-foreground ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
@@ -2307,13 +2307,13 @@ export const ThinkingBand = memo(function ThinkingBand({
       ) : (
         <div className={`mb-1 flex min-h-8 items-center mouse:min-h-6 ${THINKING_LABEL}`}>THINKING</div>
       )}
-      {/* Sentences that normalization makes into paragraphs keep this pinned gap;
+      {/* Sentences that normalization makes into paragraphs keep a 4px gap, not a blank line;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
           peek clamps at REASONING_PREVIEW_LINES 16px line boxes. */}
       <div
         ref={bodyRef}
         data-search-peek={collapsible && !expanded ? '' : undefined}
-        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 italic [&>div>p]:my-2`}
+        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 [&>div>p]:my-1`}
       >
         <Markdown compact hardBreaks justifyHardBreaks>
           {normalized}
