@@ -170,6 +170,10 @@ export async function revealRenderedHit(row: HTMLElement, hit: TranscriptHit, si
       '[data-step-digest][aria-expanded=false], [data-search-toggle][aria-expanded=false], details:not([open]) > summary',
     );
     const controls = [...(openers ?? [])];
+    if (hit.side === 'thinking') {
+      const details = scope?.querySelector<HTMLElement>('[data-tab-id="details"][aria-selected=false]');
+      if (details) controls.unshift(details);
+    }
     if (scope?.matches('details:not([open])')) {
       const summary = scope.querySelector<HTMLElement>(':scope > summary');
       if (summary) controls.unshift(summary);

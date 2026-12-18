@@ -23,6 +23,7 @@ import { useClock } from '../lib/clock';
 import { ChunkHoldContext, useChunkDisclosure, useHoldChunk } from '../lib/chunk-hold';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { councilRequestContent, councilSender } from '../lib/council-request';
+import { Tabs } from './ui/tabs';
 import { DataTable } from './DataTable';
 import { DocPreview, DocStack, docStackSummary } from './DocArtifact';
 import { McpAppAttachment } from './McpApp';
@@ -65,7 +66,7 @@ import {
   type SplitPiece,
 } from '../lib/markdown-trees';
 import { digestCaption } from '../lib/digest-caption';
-import { AlertIcon, AppIcon, PencilIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, AppIcon, NewGroupIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -1747,51 +1748,56 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   language,
   showCode,
   interrupted,
-  hasActivity,
+  defaultExpanded,
   children,
 }: {
   value: string;
   language: string;
   showCode: boolean;
   interrupted: boolean;
-  hasActivity: boolean;
+  defaultExpanded: boolean;
   children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => defaultExpanded);
   useHoldChunk(expanded);
   const lineCount = value ? value.split('\n').length : 0;
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
-    <section className="relative z-0 min-w-0 border-l border-edge-strong px-3" data-execution-code>
+    <section className="relative isolate min-w-0" data-execution-code>
       <div className="flex min-h-6 min-w-0 items-center gap-2 mouse:min-h-5">
         {showCode ? (
           <CollapsibleTrigger
             open={expanded}
             variant="execution"
             inlineChevron
-            tally={!expanded ? <Text variant="tally"> +{lineCount} more</Text> : undefined}
-            className="min-w-0 flex-1"
+            tally={
+              <span className="ml-auto min-w-0 truncate text-meta text-dialog-hint">
+                {language && `${language} · `}{lineCount} {lineCount === 1 ? 'line' : 'lines'}
+              </span>
+            }
+            className="min-h-11 min-w-0 flex-1 after:inset-y-0 mouse:min-h-8"
             data-search-toggle
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             onClick={() => setExpanded((open) => !open)}
           >
-            <Text variant="band-label" ink="hint">CODE</Text>
+            <AppIcon name="code" className="size-3.5" />
+            <span>Code</span>
             {interruptionLabel}
           </CollapsibleTrigger>
         ) : (
-          <Text variant="band-label" ink="hint" className="min-w-0 flex-1">CODE</Text>
+          <Text variant="band-label" ink="hint" className="min-w-0 flex-1">Code</Text>
         )}
       </div>
       {showCode ? (
         <CollapsibleContent open={expanded}>{() => (<>
-        <div data-code-body className={hasActivity ? undefined : 'last:pb-1'}>
+        <div data-code-body className="mb-1 bg-code">
           <SyntaxCodeBlock
             value={value}
             language={language}
             compact
             bare
             frameless
-            padded={false}
+            startLine={1}
           />
         </div>
         {children}
@@ -1894,6 +1900,11 @@ function formActivity(form: TranscriptForm, live: boolean): ActivityProjection |
   );
 }
 
+function hasOperations(activity?: ActivityProjection) {
+  return Boolean(activity && (activity.rows.length || activity.history?.total ||
+    Object.values(activity.counts).some((count) => count > 0)));
+}
+
 /**
  * WHAT A FORM'S ROW SAYS, AND WHETHER IT IS STILL MOVING.
  *
@@ -1925,11 +1936,7 @@ function formStep(
   // The form's own `duration_ms` is the elapsed time; Activity does not keep
   // separate window timestamps. The settled duration is what the terminal measured.
   const activity = formActivity(form, live);
-  const detected = Boolean(
-    activity &&
-      (activity.rows.length > 0 ||
-        Object.values(activity.counts).some((count) => count > 0)),
-  );
+  const detected = hasOperations(activity);
   const settled = activity != null && activity.state !== 'running' && activity.state !== 'idle';
   const state = formExecutionState(form, live, activity?.state);
   const running = detected ? !settled : state === 'RUNNING';
@@ -2029,12 +2036,11 @@ const FormTrace = memo(function FormTrace({
   attachments,
   client,
   sid,
-  counted = false,
+  panel,
 }: {
   forms: TranscriptForm[];
   live?: boolean;
-  /** The step digest above already counts the Activity of these forms. */
-  counted?: boolean;
+  panel: DigestPanel;
   /** Rise into place. Only a call streamed while the reader watches rises. */
   rises?: boolean;
   liveViews: LiveViewModel[];
@@ -2061,7 +2067,7 @@ const FormTrace = memo(function FormTrace({
   const { detected: detectedActivity, running, status } = formStep(form, live);
   const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
-  const codeShown = Boolean(code || stdout);
+  const codeShown = panel !== 'activity' && Boolean(code || stdout);
   // A step shows no times inside its digest; the digest row says the time once.
   const failures = (
     showInterruptionInCode
@@ -2083,14 +2089,15 @@ const FormTrace = memo(function FormTrace({
           language={formCodeLanguage(form)}
           showCode={Boolean(code)}
           interrupted={showInterruptionInCode}
-          hasActivity={hasActivity}
+          defaultExpanded={panel === 'details'}
         >
           {stdout && <ToolCard form={{ stdout }} embedded />}
         </CollapsibleFormCode>
       )}
       <FailedCards cards={failures} />
       <div
-        className={hasActivity ? 'relative z-0 min-w-0 border-l border-edge-strong px-3' : 'min-w-0'}
+        hidden={panel === 'details'}
+        className="relative min-w-0"
         data-execution-group={hasActivity || undefined}
       >
         <div
@@ -2103,7 +2110,8 @@ const FormTrace = memo(function FormTrace({
           {detectedActivity && (
             <ActivityPanel
               activity={forms.flatMap((source) => formActivity(source, live) ?? [])}
-              counted={counted}
+              counted
+              inline
             />
           )}
         </div>
@@ -3229,6 +3237,76 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   );
 }
 
+function hasDigestTabs(chunks: Chunk[], hasRun: boolean, thinking: string) {
+  let activity = hasRun;
+  let details = Boolean(thinking);
+  for (const chunk of chunks) {
+    if (chunk.kind !== 'code') continue;
+    for (const form of chunk.forms) {
+      activity ||= hasOperations(form.activity);
+      details ||= Boolean(formCode(form) || form.stdout);
+      if (activity && details) return true;
+    }
+  }
+  return false;
+}
+
+const digestChoices = [
+  { id: 'activity', label: 'Activity', icon: <NewGroupIcon className="size-3.5" /> },
+  { id: 'details', label: 'Details', icon: <AppIcon name="code" className="size-3.5" /> },
+];
+
+type DigestPanel = 'activity' | 'details' | 'single';
+
+function DigestPanels({ tabbed, thinking, children }: {
+  tabbed: boolean;
+  thinking: string;
+  children: (panel: DigestPanel) => ReactNode;
+}) {
+  const [details, setDetails] = useState(false);
+  const panel = tabbed ? (details ? 'details' : 'activity') : 'single';
+  return (
+    <Tabs
+      label="Step view"
+      digest
+      choices={tabbed ? digestChoices : []}
+      selected={details ? 'details' : 'activity'}
+      onSelect={(id) => setDetails(id === 'details')}
+      className={tabbed ? 'mt-1 space-y-1' : 'space-y-0'}
+    >
+      <div className="grid min-w-0 gap-1">
+        {thinking && panel === 'details' && <DigestThinking text={thinking} />}
+        {thinking && panel === 'single' && <ThinkingBand railed>{thinking}</ThinkingBand>}
+        {children(panel)}
+      </div>
+    </Tabs>
+  );
+}
+
+function DigestThinking({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section data-search-side="thinking" className="isolate min-w-0">
+      <CollapsibleTrigger
+        variant="execution"
+        open={open}
+        onOpenChange={setOpen}
+        aria-label={open ? 'Collapse thinking' : 'Expand thinking'}
+        data-search-toggle
+        className="min-h-11 after:inset-y-0 mouse:min-h-8"
+      >
+        <ThinkingLevelIcon className="size-3.5" />
+        Thinking
+      </CollapsibleTrigger>
+      <CollapsibleContent open={open}>{() => (
+        <div className="mb-2 ml-1.5 border-l border-edge-strong py-1 pl-3 text-ui text-dialog-hint italic">
+          <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(text)}</Markdown>
+        </div>
+      )}</CollapsibleContent>
+    </section>
+  );
+}
+
 /**
  * One summary row for the steps under a note. It names their Activity and counts running and
  * failed steps, including executions without Activity. Failures and stops color the chevron.
@@ -3553,7 +3631,7 @@ function DeliveredUserInputBand({
   sid?: string;
 }) {
   return (
-    <div className={`${requestBand} mb-2.5`} data-search-side="request" data-transcript-user-input>
+    <div className={`${requestBand} mb-1`} data-search-side="request" data-transcript-user-input>
       <div className="mb-0.5 flex min-h-6 items-center gap-2 font-mono text-meta font-bold mouse:text-ui">
         <span className="text-code-syntax-number">You</span>
         <span className="text-accent-ink">Queued</span>
@@ -3663,19 +3741,8 @@ const TraceSegment = memo(function TraceSegment({
         .join('\n\n'),
     [segment],
   );
-  // Summarized, the steps under a note fold into one digest row. Opening it shows their
-  // thinking, code and Activity. Thinking without code gets the row too: a closed digest
-  // holds all reasoning, so a band never paints loose and then jumps into a row when code
-  // arrives. Mirrors the TUI (`transcript/bubble.rs`).
   const digest = chunks.length > 0 || !!thinking;
   const expanded = !digest || open;
-  // A closed digest shows no steps, the running step too: its row counts that step as
-  // running. A step painted below the row flashed its code until it folded in.
-  // Mirrors the TUI (`render/render-step-digests`).
-  const shownChunks = expanded ? chunks : [];
-  // The digest row above already counts the Activity of its steps, so no band under it counts
-  // again. Mirrors the TUI (`render/render-step-digests`).
-  const counted = digest;
   // The digest keeps one control for its live views and recordings in both disclosure states.
   // Mirrors the TUI (`render/step-digest-lives`).
   const lives = useMemo(() => {
@@ -3714,7 +3781,7 @@ const TraceSegment = memo(function TraceSegment({
       // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
       // A run without a note starts at its digest row, whose inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-0.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-0.5' : ''} ${enters ? transcriptEnterClass : ''}`}
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-0.5 mouse:pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-0.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
@@ -3729,7 +3796,6 @@ const TraceSegment = memo(function TraceSegment({
       {segment.head.iteration.partial && (
         <p className="text-ui text-vis-muted">Step data is incomplete.</p>
       )}
-      {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (
         <div key={block.id} data-search-parts={block.id} className="py-1 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
           <ContentBlockView block={block} />
@@ -3755,13 +3821,9 @@ const TraceSegment = memo(function TraceSegment({
           )}
         </StepDigest>
       )}
-      {digest && open && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
-      {/* Chunk-to-chunk breathing room: each chunk is one call (its program
-          glued to its own results), so the ONLY whitespace in the stack
-          falls BETWEEN calls. */}
-      {shownChunks.length > 0 && (
-        <div className="grid min-w-0 gap-1">
-          {shownChunks.map((chunk) => {
+      {open && digest && (
+        <DigestPanels tabbed={hasDigestTabs(chunks, hasRun, thinking)} thinking={thinking}>
+          {(panel) => chunks.map((chunk) => {
             return (
               <div key={chunk.key} className="relative min-w-0">
                 {chunk.kind === 'code' ? (
@@ -3773,7 +3835,7 @@ const TraceSegment = memo(function TraceSegment({
                     attachments={attachments}
                     client={client}
                     sid={sid}
-                    counted={counted}
+                    panel={panel}
                   />
                 ) : (
                   <CardGrid cards={chunk.cards} rises={live && chunk.step > restoredThrough} />
@@ -3781,7 +3843,7 @@ const TraceSegment = memo(function TraceSegment({
               </div>
             );
           })}
-        </div>
+        </DigestPanels>
       )}
       {/* Without a digest or its code, the views that no form owns stay one-line runs. */}
       {/* Most turns have no stray view and no attachment: mount neither, a fiber and its

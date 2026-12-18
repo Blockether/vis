@@ -42,7 +42,6 @@ it('opens the edited file in Review without expanding the inline patch', async (
     },
   });
   fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Expand Activity' }));
   fireEvent.click(await screen.findByRole('button', { name: `Review ${path}` }));
   expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
   expect(await screen.findByRole('button', { name: `Comment on ${path} line 1` })).toBeVisible();
@@ -83,10 +82,8 @@ it.each([false, true])('loads grouped history without bulk controls (failure: %s
       }),
     },
   });
-  fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
-  const expand = await screen.findByRole('button', { name: 'Expand Activity' });
   expect(activityPage).not.toHaveBeenCalled();
-  fireEvent.click(expand);
+  fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
   expect(screen.queryByRole('searchbox', { name: 'Search all operations' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Copy all activity' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Export all activity' })).toBeNull();

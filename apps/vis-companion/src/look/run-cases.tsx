@@ -12,7 +12,9 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
       if (state === 'open' || state === 'expanded') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
       await frame();
       if (state === 'expanded') {
-        const named = /^Expand (code|result|Activity)$/;
+        document.querySelectorAll<HTMLElement>('[data-tab-id="details"]').forEach((tab) => tab.click());
+        await frame();
+        const named = /^Expand (code|result|thinking)$/;
         for (let round = 0; round < 3; round += 1) {
           document.querySelectorAll<HTMLElement>('button[aria-label]').forEach((b) => {
             if (named.test(b.getAttribute('aria-label') ?? '')) b.click();

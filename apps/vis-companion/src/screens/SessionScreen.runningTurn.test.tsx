@@ -550,7 +550,7 @@ describe('a running transcript row without canonical session state', () => {
     });
 
     fireEvent.click(await screen.findByRole('button', { name: /^Expand steps/ }));
-    expect((await screen.findAllByRole('button', { name: 'Expand code' })).length).toBe(1);
+    expect(await screen.findByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
   });
 
   it('replaces a running snapshot with the settled block.activity revision', async () => {

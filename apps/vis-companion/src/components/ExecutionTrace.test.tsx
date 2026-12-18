@@ -84,19 +84,18 @@ describe('execution grouping', () => {
     expect(turn?.iterations.flatMap((iteration) => iteration.forms ?? [])).toHaveLength(count);
     const view = renderOpenSteps(<IterationTrace whole iterations={turn!.iterations} />);
     const duration = `${(count / 10).toFixed(1)}s`;
+    fireEvent.click(view.getByRole('tab', { name: 'Details' }));
     const code = view.container.querySelector('[data-execution-code]')!;
     // The digest row totals the time; CODE prints none.
     expect(code).not.toHaveTextContent(duration);
     expect(view.getByRole('button', { name: /Collapse steps/ }).parentElement).toHaveTextContent(duration);
-    expect(view.getAllByRole('button', { name: 'Expand code' })).toHaveLength(1);
+    expect(view.getAllByRole('button', { name: 'Collapse code' })).toHaveLength(1);
     // The digest row counts the steps; the band under it does not repeat the count.
     expect(
       view.getByRole('button', { name: new RegExp(`Collapse steps:.*${count} observations`) }),
     ).toBeVisible();
-    expect(view.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent(/^ACTIVITY$/);
-    fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
-    fireEvent.click(view.getByRole('button', { name: 'Expand Activity' }));
-    expect(code).not.toHaveTextContent(duration);
+    fireEvent.click(view.getByRole('tab', { name: 'Activity' }));
+    expect(view.getByRole('tab', { name: 'Activity' })).toHaveTextContent(/^Activity$/);
   });
 
   // User report: a page of the transcript held a run without its head step, so two
@@ -242,11 +241,10 @@ describe('execution grouping', () => {
         ])}
       />,
     );
+    fireEvent.click(view.getByRole('tab', { name: 'Details' }));
     const band = view.container.querySelector('[data-execution-code]')!;
     // The label starts the row; its chevron and tally still expose the fold.
     expect(band.querySelector('[data-code-node]')).toBeNull();
-    expect(view.queryByText('RESULT')).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
     expect(band.textContent).toContain('print(42)');
     // The RESULT is its own fold and starts closed.
     expect(band.textContent).toContain('RESULT +2 more');
@@ -301,12 +299,10 @@ describe('execution grouping', () => {
         forms: [form],
       }));
       const view = renderOpenSteps(<IterationTrace whole iterations={data} />);
-      expect(view.getAllByRole('button', { name: 'Expand code' })).toHaveLength(1);
-      expect(view.getAllByRole('button', { name: 'Expand Activity' })).toHaveLength(1);
+      expect(view.getAllByRole('tab', { name: 'Details' })).toHaveLength(1);
       expect(view.getByRole('button', { name: /Collapse steps:.*7 observations/ })).toBeVisible();
-      const toggle = view.getByRole('button', { name: 'Expand Activity' });
-      expect(toggle).toHaveTextContent(/^ACTIVITY$/);
-      fireEvent.click(toggle);
+      const toggle = view.getByRole('tab', { name: 'Activity', selected: true });
+      expect(toggle).toHaveTextContent(/^Activity$/);
       expect(view.getAllByRole('list', { name: 'Operation groups' })).toHaveLength(1);
       fireEvent.click(view.getByRole('button', { name: /Search ×7/ }));
       const rows = [...view.container.querySelectorAll('[data-activity-row]')];
@@ -318,7 +314,7 @@ describe('execution grouping', () => {
         ),
       );
       view.rerender(<IterationTrace whole iterations={data} />);
-      expect(view.getAllByRole('button', { name: 'Collapse Activity' })).toHaveLength(1);
+      expect(view.getAllByRole('tab', { name: 'Activity', selected: true })).toHaveLength(1);
       expect(view.getByRole('button', { name: /Search ×7/ })).toHaveAttribute(
         'aria-expanded',
         'true',
@@ -343,7 +339,6 @@ describe('execution grouping', () => {
     const original = JSON.stringify(forms);
     const view = renderOpenSteps(<IterationTrace whole iterations={iterations(forms)} />);
     expect(view.queryByRole('button', { name: 'Expand execution trace' })).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: 'Expand Activity' }));
     fireEvent.click(view.getByRole('button', { name: /Search ×2/ }));
     const rows = [...view.container.querySelectorAll('[data-activity-row]')];
     expect(rows).toHaveLength(2);

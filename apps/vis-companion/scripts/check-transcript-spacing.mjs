@@ -18,10 +18,13 @@ try {
     const context = await browser.newContext(options);
     const page = await context.newPage();
     let expected;
-    for (const state of ['closed', 'open', 'live']) {
+    for (const state of ['closed', 'open', 'expanded', 'live']) {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
       await page.waitForSelector(`body[data-look-ready="${state}"]`);
       await page.evaluate(() => document.fonts.ready);
+      if (state === 'expanded') {
+        await page.waitForSelector('[role="tabpanel"] [data-code-number]');
+      }
       const boxes = await page.evaluate((notes) => {
         const boxes = [];
         const ink = (node) => {
@@ -33,7 +36,8 @@ try {
         for (const part of document.querySelectorAll('section[data-transcript-part]')) {
           for (const el of part.children) {
             if (el.matches('[data-transcript-user-input]')) {
-              add('queued', el, ink(el));
+              // The visible background includes the request's inner padding.
+              add('queued', el, el.getBoundingClientRect());
               continue;
             }
             const row = el.matches('[data-digest-row]') ? el : el.querySelector(':scope > [data-digest-row]');

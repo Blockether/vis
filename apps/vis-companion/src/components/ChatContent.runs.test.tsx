@@ -48,7 +48,14 @@ describe('gateway runs', () => {
     expect(digest).toHaveTextContent('Bumping the SDK version');
     expect(view.container).not.toHaveTextContent('Check the release.');
     fireEvent.click(digest);
+    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+    fireEvent.click(view.getByRole('tab', { name: 'Details' }));
+    expect(view.container).not.toHaveTextContent('Check the release.');
+    fireEvent.click(view.getByRole('button', { name: 'Expand thinking' }));
     expect(view.container).toHaveTextContent('Check the release.');
+    fireEvent.click(digest);
+    fireEvent.click(digest);
+    expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
   });
 
   it.each(['#', '//'])('uses a public %s Step title even without a summary heading', (prefix) => {

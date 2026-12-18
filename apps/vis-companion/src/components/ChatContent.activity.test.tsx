@@ -93,7 +93,6 @@ it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome,
   ({ outcome, history }) => {
     const running = activityEvent(start(), snapshot('running', history ? 1 : undefined));
     const view = renderOpenSteps(trace(running));
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     expect(activityPanel().getByText('Checking suite')).toBeVisible();
     // Running work opens shut like every step; a press shows its live progress.
     expect(screen.queryByText('Suite progress · In progress')).toBeNull();
@@ -103,7 +102,7 @@ it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome,
 
     const settled = activityEvent(running, snapshot(outcome, history ? 2 : undefined));
     view.rerender(trace(settled));
-    expect(screen.getByRole('button', { name: 'Collapse Activity' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
     expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(1);
     expect(screen.queryByText('Checking suite')).toBeNull();
     expect(screen.queryByText('Waiting for suite')).toBeNull();
@@ -129,7 +128,6 @@ it.each(
     ];
     const running = activityEvent(start(), initial);
     const view = renderOpenSteps(trace(running));
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
     fireEvent.click(activityPanel().getByRole('button', { name: /Checking suite/ }));
     expect(screen.getByRole('progressbar', { name: 'Suite progress' })).toBeVisible();
 
@@ -157,7 +155,6 @@ it.each(outcomes)('does not resurrect running after a %s revision', (outcome) =>
   const running = activityEvent(start(), snapshot('running', 1));
   const settled = activityEvent(running, snapshot(outcome, 2));
   const view = renderOpenSteps(trace(settled));
-  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
   const replay = activityEvent(settled, snapshot('running', 1));
   view.rerender(trace(replay));
   expect(screen.queryByText('Checking suite')).toBeNull();
@@ -243,9 +240,8 @@ it.each(['same form', 'next form', 'next iteration'] as const)(
     expect(screen.getByRole('button', { name: /Collapse steps:.*2 observations/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Collapse steps:.*1 mutation/ })).toBeVisible();
     // Regression, user screenshot: the band under the digest repeated its counts.
-    const band = screen.getByRole('button', { name: 'Expand Activity' });
-    expect(band).toHaveTextContent(/^ACTIVITY$/);
-    fireEvent.click(band);
+    const band = screen.getByRole('tab', { name: 'Activity' });
+    expect(band).toHaveTextContent(/^Activity$/);
     const rows = Array.from(document.querySelectorAll('[data-activity-row]'));
     expect(rows).toHaveLength(3);
     expect(rows.map((row) => row.textContent)).toEqual(
@@ -284,8 +280,6 @@ it.each([
     iterations: [{ ...iteration, forms: [{ ...iteration.forms![0], ...form }] }],
   };
   render(trace(ended));
-  const expand = screen.queryByRole('button', { name: 'Expand Activity' });
-  if (expand) fireEvent.click(expand);
 
   // A counter splits its word for the phone (`1 fail` + `ed`), so match the whole counter.
   const counter = (text: string) => (_: string, node: Element | null) => node?.textContent === text;

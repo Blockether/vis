@@ -26,7 +26,7 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { ArrowOutIcon } from './icons';
+import { AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 
@@ -1404,6 +1404,20 @@ function mergePatchRows(rows: readonly ActivityRow[]): ActivityRow[] {
   });
 }
 
+function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow }) {
+  const facts = lone ? (lone.presentation?.summary ?? '') : groupFacts(group.rows);
+  // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
+  // this group stands beside the group's own name and keeps its secondary ink.
+  const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
+  return lone && rowTally(lone) ? (
+    <TestCounts row={lone} />
+  ) : facts && (
+    <span className={`ml-auto min-w-0 break-words text-right text-meta ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
+      {facts}
+    </span>
+  );
+}
+
 function ActivityGroup({
   group,
   repeated = false,
@@ -1428,31 +1442,25 @@ function ActivityGroup({
     : undefined;
   const expanded = singleton || open;
   const title = lone ? group.label : `${group.label} ×${group.rows.length}`;
-  const facts = lone ? (lone.presentation?.summary ?? '') : groupFacts(group.rows);
-  // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
-  // this group stands beside the group's own name and keeps its secondary ink.
-  const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
-  const factsTally = lone && rowTally(lone) ? (
-    <TestCounts row={lone} />
-  ) : facts && (
-    <span className={`ml-auto min-w-0 break-words text-right text-meta ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
-      {facts}
-    </span>
-  );
   // Even live steps stay folded: the group's tally already reports running work.
   return (
     <li
-      className="min-w-0"
+      className={repeated ? 'min-w-0' : 'relative min-w-0 py-2.5 pl-6 mouse:py-1'}
       data-activity-group={!singleton && !repeated ? group.id : undefined}
       data-activity-arguments={!singleton && repeated ? group.id : undefined}
     >
+      {!repeated && (
+        <span aria-hidden="true" className="pointer-events-none absolute top-4 left-0 flex size-3.5 items-center bg-ink mouse:top-2.5">
+          <OperationIcon row={group.rows[0]} />
+        </span>
+      )}
       {!singleton && (
         <CollapsibleTrigger
           variant="execution"
           size="sm"
           inlineChevron
           open={open}
-          tally={factsTally}
+          tally={<GroupTally group={group} lone={lone} />}
           onClick={() => setOpen((value) => !value)}
         >
           <span className="min-w-0 break-words font-semibold">{title}</span>
@@ -1482,11 +1490,21 @@ function ActivityGroup({
   );
 }
 
-/** Show every operation group; only individual group contents are disclosed. */
+function OperationIcon({ row }: { row: ActivityRow }) {
+  const tone = row.signal === 'mutation' ? 'text-accent-ink'
+    : row.signal === 'observation' ? 'text-code-syntax-keyword' : 'text-code-syntax-special';
+  const size = `size-3.5 ${tone}`;
+  if (row.presenter === 'shell') return <AppIcon name="terminal" className={size} />;
+  if (row.operation === 'grep' || row.operation === 'search') return <SearchIcon className={size} />;
+  if (row.operation === 'attach') return <ImageIcon className={size} />;
+  if (row.signal === 'mutation') return <PencilIcon className={size} />;
+  return <AppIcon name={row.signal === 'observation' ? 'files' : 'activity'} className={size} />;
+}
+
 function ActivityThread({ activity }: { activity?: ActivityProjection }) {
   const groups = operationGroups(activity?.rows ?? []);
   return (
-    <ol aria-label="Operation groups" data-activity-chronology className="min-w-0 pb-1">
+    <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:inset-y-5 before:left-[7px] before:border-l before:border-edge-strong">
       {groups.map((group) => (
         <ActivityGroup key={group.id} group={group} />
       ))}
@@ -1645,16 +1663,35 @@ function ActivityHistoryThread({
   );
 }
 
+function activityHeadingParts(activity: ActivityProjection, total: number, partial: boolean, counted: boolean) {
+  // A check that ran but failed, such as a test run with failures, counts as failed here.
+  const stateCounts = { ...activity.counts, failed: activity.counts.failed + failedVerdicts(activity) };
+  const states = (['running', 'failed', 'cancelled'] as const).flatMap((state) =>
+    stateCounts[state] ? [activityStatePart(stateCounts[state], state)] : [],
+  );
+  return [
+    ...(partial
+      ? [{ text: `${total} ${total === 1 ? 'operation' : 'operations'}`, tone: '' }]
+      : counted
+        ? []
+        : activityCostParts(activity)),
+    ...(counted ? [] : states),
+  ];
+}
+
 /** Joined execution band. Hiding it retains disclosure state and silences live re-announcements. */
 export function ActivityPanel({
   activity: input,
   counted = false,
+  inline = false,
 }: {
   activity?: ActivityProjection | ActivityProjection[];
   /** The step digest above already counts this work and its failures. */
   counted?: boolean;
+  inline?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const open = inline || expanded;
   const activities = Array.isArray(input) ? input : input ? [input] : [];
   const [loaded, setLoaded] = useState<Array<LoadedActivity | undefined>>([]);
   const sourceKey = activities.map((activity) => activity.history?.id ?? 'inline').join(':');
@@ -1677,34 +1714,26 @@ export function ActivityPanel({
     (activity) =>
       activity.history && (activity.history.after > 0 || activity.history.next_after !== null),
   );
-  // A check that ran but failed, such as a test run with failures, counts as failed here.
-  const stateCounts = { ...activity.counts, failed: activity.counts.failed + failedVerdicts(activity) };
-  const states = (['running', 'failed', 'cancelled'] as const).flatMap((state) =>
-    stateCounts[state] ? [activityStatePart(stateCounts[state], state)] : [],
-  );
-  const tally: readonly ActivityCostPart[] = [
-    ...(partial
-      ? [{ text: `${total} ${total === 1 ? 'operation' : 'operations'}`, tone: '' }]
-      : counted
-        ? []
-        : activityCostParts(activity)),
-    ...(counted ? [] : states),
-  ];
+  const tally = activityHeadingParts(activity, total, partial, counted);
   return (
     <section className="isolate min-w-0" aria-live="off" data-activity-axis>
-      <div className="flex min-w-0 items-center gap-2">
-        <CollapsibleTrigger
-          className="min-w-0 flex-1"
-          variant="execution"
-          inlineChevron
-          tally={<ActivityTally parts={tally} placement="trailing" />}
-          open={open}
-          aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <Text variant="band-label" ink="hint" className="shrink-0">ACTIVITY</Text>
-        </CollapsibleTrigger>
-      </div>
+      {inline ? (
+        partial && <ActivityTally parts={tally} placement="trailing" />
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">
+          <CollapsibleTrigger
+            className="min-w-0 flex-1"
+            variant="execution"
+            inlineChevron
+            tally={<ActivityTally parts={tally} placement="trailing" />}
+            open={open}
+            aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
+            onOpenChange={setExpanded}
+          >
+            <Text variant="band-label" ink="hint" className="shrink-0">ACTIVITY</Text>
+          </CollapsibleTrigger>
+        </div>
+      )}
       <div hidden={!open}>
         {hasHistory ? (
           <ActivityHistoryThread
