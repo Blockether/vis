@@ -9,7 +9,7 @@ use vis_engine::{
     driver::CallRequest,
 };
 use vis_llm_providers::{
-    canonical::{CanonicalRequest, FinalResponse, FinishReason, Message, Role, Route},
+    canonical::{CanonicalRequest, FinalResponse, FinishReason, Message, MessageKind, Role, Route},
     codec::ProviderFacts,
     presets::ApiStyle,
 };
@@ -177,12 +177,15 @@ impl Prepared<'_> {
                 turn_position: self.pending.turn_position,
                 stable_message_count: self.pending.stable_count,
                 summaries: self.pending.summaries.clone(),
-                canonical_tail: vec![Message {
-                    role: Role::Assistant,
-                    parts: reply.parts.clone().into(),
-                    origin: Some(self.route),
-                    finish: reply.finish.clone(),
-                }],
+                canonical_tail: vec![
+                    Message {
+                        role: Role::Assistant,
+                        parts: reply.parts.clone().into(),
+                        origin: Some(self.route),
+                        finish: reply.finish.clone(),
+                    }
+                    .with_kind(MessageKind::AssistantResponse),
+                ],
             },
             standing_ctx: self.pending.standing.clone(),
         })
@@ -247,5 +250,9 @@ mod tests {
         let checkpoint = prepared.confirm(&reply).unwrap();
         let stored = Checkpoint::from_stored(&checkpoint.to_stored().unwrap()).unwrap();
         assert_eq!(stored.completed_turn.summaries, pending.summaries);
+        assert_eq!(
+            stored.completed_turn.canonical_tail[0].parts.kind(),
+            Some(MessageKind::AssistantResponse)
+        );
     }
 }

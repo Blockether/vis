@@ -2553,6 +2553,14 @@ fn image_rescue(compact: Option<&'static str>) {
                     .iter()
                     .any(|m| m.parts.kind() == Some(kind))
             );
+            assert_eq!(
+                calls[2]
+                    .request
+                    .messages
+                    .iter()
+                    .any(|m| m.parts.kind() == Some(kind)),
+                compact.is_some()
+            );
             assert!(helper.tools.is_empty());
             let payload = serde_json::to_string(&helper.messages).unwrap();
             assert!(payload.contains("read()"));

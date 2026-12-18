@@ -89,7 +89,8 @@ impl From<Content> for Part {
 }
 
 /// Local provenance, independent of the wire role and provider route.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MessageKind {
     SystemInstruction,
     UserRequest,
@@ -108,69 +109,86 @@ pub enum MessageKind {
     RuntimeNotice,
 }
 
+/// Trusted checkpoint data. Never serialized as part of a provider message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayMarks {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<MessageKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_scope: Option<(u64, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_iteration: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    protected_step: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tool_replay: bool,
+}
+
 /// Clones share the parts. A provider can change its own copy of a message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Parts(
-    Arc<Vec<Part>>,
-    #[serde(skip)] bool,
-    #[serde(skip)] Option<(u64, u64)>,
-    #[serde(skip)] Option<u64>,
-    #[serde(skip)] bool,
-    #[serde(skip)] Option<MessageKind>,
-);
+pub struct Parts(Arc<Vec<Part>>, #[serde(skip)] ReplayMarks);
 
 impl Parts {
+    pub fn replay_marks(&self) -> ReplayMarks {
+        self.1
+    }
+
+    pub fn restore_marks(&mut self, marks: ReplayMarks) {
+        self.1 = marks;
+    }
+
     /// Only the local producer can classify a message. Never infer this from text.
     pub fn mark_kind(&mut self, kind: MessageKind) {
-        self.5 = Some(kind);
+        self.1.kind = Some(kind);
     }
 
     pub fn kind(&self) -> Option<MessageKind> {
-        self.5
+        self.1.kind
     }
 
     /// Local provenance for replayed tool results. Never read from provider input.
     pub fn mark_result_scope(&mut self, turn: u64, iteration: u64) {
-        self.2 = Some((turn, iteration));
+        self.1.result_scope = Some((turn, iteration));
     }
     pub fn result_scope(&self) -> Option<(u64, u64)> {
-        self.2
+        self.1.result_scope
     }
 
     /// Folding this scope would also hide another pair or queued input.
     pub fn mark_protected_step(&mut self) {
-        self.4 = true;
+        self.1.protected_step = true;
     }
 
     pub fn protected_step(&self) -> bool {
-        self.4
+        self.1.protected_step
     }
 
     /// Local provenance. Neither providers nor user text can mark a boundary.
     pub fn mark_context(&mut self, iteration: u64) {
         self.mark_kind(MessageKind::ContextUpdate);
-        self.3 = Some(iteration);
+        self.1.context_iteration = Some(iteration);
     }
     pub fn context_iteration(&self) -> Option<u64> {
-        self.3
+        self.1.context_iteration
     }
 
     /// A failed or unpaired tool is replayed as plain text, not user input.
     pub fn mark_tool_replay(&mut self) {
         self.mark_kind(MessageKind::ToolReplay);
-        self.1 = true;
+        self.1.tool_replay = true;
     }
 
     /// Local provenance only. Never accept this flag from a provider.
     pub fn is_tool_replay(&self) -> bool {
-        self.1
+        self.1.tool_replay
     }
 }
 
 impl From<Vec<Part>> for Parts {
     fn from(parts: Vec<Part>) -> Self {
-        Self(Arc::new(parts), false, None, None, false, None)
+        Self(Arc::new(parts), ReplayMarks::default())
     }
 }
 

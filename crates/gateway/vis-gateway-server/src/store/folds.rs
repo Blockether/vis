@@ -616,8 +616,31 @@ mod tests {
         for _ in 0..2 {
             let (_, loaded) = saved_folds(&db, &mut views, &sid).unwrap().unwrap();
             assert_eq!(loaded.committed_head(), Some(next));
+            assert_eq!(loaded.intents(), updated.intents());
             views.remove(&sid);
         }
+        db.turn_finish_run(
+            &run.turn_id,
+            &run.run_id,
+            &db::FinishTurn {
+                status: Some(db::TurnStatus::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let fork = db
+            .session_fork_with_state(&sid, &run.turn_id, "/fork", &mut |_, _| Ok(()))
+            .unwrap()
+            .unwrap();
+        let (_, inherited) = saved_folds(&db, &mut views, &fork).unwrap().unwrap();
+        assert_eq!(inherited.intents(), updated.intents());
+        assert_eq!(
+            vis_engine::transcript::fold_message(&inherited.intents()[0])
+                .unwrap()
+                .parts
+                .kind(),
+            Some(vis_llm_providers::canonical::MessageKind::ProactiveSummary)
+        );
     }
 
     #[test]

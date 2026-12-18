@@ -128,7 +128,11 @@ fn message(value: &Value, route: &Route) -> Option<Message> {
             .collect::<Option<_>>()?
     };
     let mut message = Message::new(role, parts);
-    if value.get("tool-replay").and_then(Value::as_bool) == Some(true) {
+    if let Some(marks) = value.get("replay-marks") {
+        message
+            .parts
+            .restore_marks(serde_json::from_value(marks.clone()).ok()?);
+    } else if value.get("tool-replay").and_then(Value::as_bool) == Some(true) {
         message.parts.mark_tool_replay();
     }
     if role == Role::Assistant {
@@ -183,10 +187,9 @@ fn stored_message(message: &Message) -> Option<Value> {
         parts => Value::Array(parts.iter().map(stored_part).collect::<Option<_>>()?),
     };
     let mut value = json!({"role":message.role.as_str(),"content":content});
-    if message.parts.is_tool_replay() {
-        value
-            .as_object_mut()?
-            .insert("tool-replay".into(), json!(true));
+    let marks = message.parts.replay_marks();
+    if marks != Default::default() {
+        value["replay-marks"] = json!(marks);
     }
     Some(value)
 }
@@ -224,7 +227,7 @@ mod tests {
     use super::*;
     use crate::{cache::Pending, transcript::text_message};
     use std::rc::Rc;
-    use vis_llm_providers::canonical::CanonicalRequest;
+    use vis_llm_providers::canonical::{CanonicalRequest, MessageKind};
 
     #[test]
     fn resumes_only_an_equal_nonempty_fold_ledger() {
@@ -236,10 +239,11 @@ mod tests {
             scopes: Default::default(),
             turns: [1].into(),
         }];
-        let stable = text_message(Role::System, "rules");
-        let gist = text_message(Role::User, "folded old work");
-        let tail = text_message(Role::Assistant, "accepted");
-        let next = text_message(Role::User, "next");
+        let stable = text_message(Role::System, "rules").with_kind(MessageKind::SystemInstruction);
+        let gist = crate::transcript::fold_message(&summaries[0]).unwrap();
+        let tail =
+            text_message(Role::Assistant, "accepted").with_kind(MessageKind::AssistantResponse);
+        let next = text_message(Role::User, "next").with_kind(MessageKind::UserRequest);
         let route = Route {
             provider: "anthropic".into(),
             model: "model".into(),
@@ -285,6 +289,14 @@ mod tests {
                 .unwrap()
                 .carry(&route, &namespace, 1001, 200)
         };
+        let resumed = carry(&pending).unwrap();
+        assert_eq!(
+            resumed.iter().map(|m| m.parts.kind()).collect::<Vec<_>>(),
+            canonical.iter().map(|m| m.parts.kind()).collect::<Vec<_>>()
+        );
+        let mut mismatched = canonical.clone();
+        mismatched[1].parts.mark_kind(MessageKind::UserRequest);
+        assert!(pending.verify(&mismatched).is_none());
         let mut carried = old.messages.clone();
         carried.extend(old.completed_turn.canonical_tail.clone());
         carried.push(next);
@@ -304,6 +316,43 @@ mod tests {
         assert!(carry(&pending).is_none());
         pending.summaries.clear();
         assert!(carry(&pending).is_none());
+    }
+
+    #[test]
+    fn stored_tool_boundaries_survive_without_changing_provider_json() {
+        let route = Route {
+            provider: "fixture".into(),
+            model: "model".into(),
+        };
+        let mut result = Message::new(
+            Role::User,
+            vec![
+                Content::ToolResult {
+                    id: "c".into(),
+                    text: "output".into(),
+                    is_error: false,
+                }
+                .into(),
+            ],
+        );
+        let wire = json!(result);
+        result.parts.mark_kind(MessageKind::ToolResult);
+        result.parts.mark_result_scope(3, 7);
+        result.parts.mark_protected_step();
+        let mut update = text_message(Role::User, "update");
+        update.parts.mark_context(5);
+        assert_eq!(wire, json!(result));
+        let legacy = json!({"role":"user", "content":"old tool", "tool-replay":true});
+        assert_eq!(
+            message(&legacy, &route).unwrap().parts.kind(),
+            Some(MessageKind::ToolReplay)
+        );
+        for original in [result, update] {
+            assert_eq!(
+                message(&stored_message(&original).unwrap(), &route).unwrap(),
+                original
+            );
+        }
     }
 
     #[test]
@@ -347,6 +396,21 @@ mod tests {
         assert_eq!(carried[1].parts[0].cache, Some(CacheTtl::OneHour));
         assert_eq!(carried[2], old.completed_turn.canonical_tail[0]);
         assert_eq!(carried[3], canonical[2]);
+        let mut typed = canonical.clone();
+        typed[0].parts.mark_kind(MessageKind::SystemInstruction);
+        let mut current = pending.clone();
+        current.base = CanonicalRequest {
+            messages: typed[..2].to_vec(),
+            ..Default::default()
+        }
+        .into();
+        assert!(
+            current
+                .verify(&typed)
+                .unwrap()
+                .carry(&old.route, &old.prompt_cache_context, 1001, 200)
+                .is_none()
+        );
         assert!(
             verified
                 .carry(

@@ -206,6 +206,7 @@ fn same_content(a: &Message, b: &Message) -> bool {
     a.role == b.role
         && a.origin == b.origin
         && a.finish == b.finish
+        && a.parts.replay_marks() == b.parts.replay_marks()
         && a.parts.len() == b.parts.len()
         && a.parts
             .iter()

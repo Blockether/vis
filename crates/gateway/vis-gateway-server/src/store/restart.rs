@@ -7,7 +7,7 @@ use vis_engine::{
     queue::{Submission, Turn},
     transcript::Step,
 };
-use vis_llm_providers::canonical::Route;
+use vis_llm_providers::canonical::{ReplayMarks, Route};
 
 use db::{PARKED_STEP_KIND as ITERATION, PARKED_STEP_OWNER as OWNER};
 
@@ -83,19 +83,22 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
     let mut row = serde_json::to_value(step)?;
     if let Some(fields) = row.as_object_mut() {
         fields.remove("routing_trace");
-        // Never restore transient facts from another process. Keep user text verbatim.
-        if step
+        // Save marks in replay order, excluding transient facts from this process.
+        let input: Vec<_> = step
             .input
             .iter()
-            .any(|m| m.parts.context_iteration().is_some())
-        {
-            let input: Vec<_> = step
-                .input
-                .iter()
-                .filter(|m| m.parts.context_iteration().is_none())
-                .collect();
-            fields.insert("input".into(), serde_json::to_value(input)?);
+            .filter(|m| m.parts.context_iteration().is_none())
+            .collect();
+        if input.len() != step.input.len() {
+            fields.insert("input".into(), serde_json::to_value(&input)?);
         }
+        let marks: Vec<_> = input
+            .into_iter()
+            .chain([&step.assistant])
+            .chain(&step.follow_up)
+            .map(|m| m.parts.replay_marks())
+            .collect();
+        fields.insert("replay_marks".into(), serde_json::to_value(marks)?);
     }
     Ok(db::NewAggregate {
         extension_id: OWNER.into(),
@@ -111,8 +114,28 @@ pub(super) fn replay_step(run: &Run, step: &Step) -> db::Result<db::NewAggregate
     })
 }
 
-fn recover_step(body: Value) -> db::Result<Step> {
-    Ok(serde_json::from_value::<Step>(body)?)
+fn recover_step(mut body: Value) -> db::Result<Step> {
+    let saved = body
+        .as_object_mut()
+        .and_then(|row| row.remove("replay_marks"));
+    let mut step = serde_json::from_value::<Step>(body)?;
+    if let Some(saved) = saved {
+        let marks: Vec<ReplayMarks> = serde_json::from_value(saved)?;
+        if marks.len() != step.input.len() + 1 + step.follow_up.len() {
+            return Err(db::Error::Invalid(
+                "Replay marks do not match the saved messages.",
+            ));
+        }
+        let messages = step
+            .input
+            .iter_mut()
+            .chain([&mut step.assistant])
+            .chain(&mut step.follow_up);
+        for (message, marks) in messages.zip(marks) {
+            message.parts.restore_marks(marks);
+        }
+    }
+    Ok(step)
 }
 
 pub(super) use db::parked_step_filter as replay_filter;
@@ -341,13 +364,26 @@ mod tests {
             })
             .await
             .unwrap();
-        let steps: Vec<Step> = (1..=2).map(|position| serde_json::from_value(json!({
+        let mut steps: Vec<Step> = (1..=2).map(|position| serde_json::from_value(json!({
             "position":position,"turn_position":1,
             "assistant":text_message(Role::Assistant,format!("step {position}")),
             "input":[text_message(Role::User, format!("Context {position}: ").repeat(1024))],
             "forms":[],"follow_up":[text_message(Role::User,"Continue")],
             "result_delta":"delta","assistant_prose":"prose","duration_ms":12,"model_duration_ms":34,
         })).unwrap()).collect();
+        use vis_llm_providers::canonical::MessageKind;
+        steps[0].input[0].parts.mark_kind(MessageKind::UserRequest);
+        steps[1].input[0]
+            .parts
+            .mark_kind(MessageKind::CouncilMessage);
+        for step in &mut steps {
+            step.assistant
+                .parts
+                .mark_kind(MessageKind::AssistantResponse);
+            step.follow_up[0]
+                .parts
+                .mark_kind(MessageKind::RuntimeNotice);
+        }
         for step in &steps {
             assert!(
                 store
@@ -383,7 +419,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(got.steps, steps);
+        let other = Route {
+            provider: "other".into(),
+            model: "fallback".into(),
+        };
         for (resumed, original) in got.steps.iter().zip(&steps) {
+            assert_eq!(
+                resumed.replay(Some(&other), None),
+                original.replay(Some(&other), None)
+            );
             assert_eq!(
                 serde_json::to_vec(&resumed.replay(None, None)).unwrap(),
                 serde_json::to_vec(&original.replay(None, None)).unwrap()
@@ -722,13 +766,20 @@ mod tests {
             "input": [text_message(Role::User,"Shell · p1: running"),normal.clone()],
         }))
         .unwrap();
+        let legacy = recover_step(json!(step)).unwrap();
+        assert_eq!(legacy.input[1], normal);
         step.input[0].parts.mark_context(1);
+        let normal = normal.with_kind(vis_llm_providers::canonical::MessageKind::UserRequest);
+        step.input[1] = normal.clone();
         let run = Run {
             session_id: "s".into(),
             turn_id: "t".into(),
             run_id: "r".into(),
         };
-        let step = recover_step(replay_step(&run, &step).unwrap().content.unwrap()).unwrap();
+        let mut row = replay_step(&run, &step).unwrap().content.unwrap();
+        let step = recover_step(row.clone()).unwrap();
+        row["replay_marks"] = json!([]);
+        assert!(recover_step(row).is_err());
         assert_eq!(step.replay(None, None).first(), Some(&normal));
         assert_eq!(step.input, vec![normal]);
         assert_eq!(
