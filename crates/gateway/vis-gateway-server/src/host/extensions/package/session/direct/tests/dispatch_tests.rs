@@ -1,5 +1,6 @@
 //! Real process observations are independent of the approval decisions.
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use vis_testkit::schedules::{Outcome, REVOCATION, Step};
 
 fn target() -> dispatch::Target<'static> {
@@ -11,6 +12,19 @@ fn target() -> dispatch::Target<'static> {
 }
 
 fn approved(snapshot: &Snapshot, boundary: Boundary) -> (Cache, Review) {
+    let (cache, review, _, _) = controlled(snapshot, boundary, None);
+    (cache, review)
+}
+
+fn controlled(
+    snapshot: &Snapshot,
+    boundary: Boundary,
+    layer: Option<Layer>,
+) -> (Cache, Review, Arc<AtomicBool>, Epoch) {
+    let epoch = Epoch::new();
+    let active = epoch.clone();
+    let removed = Arc::new(AtomicBool::new(false));
+    let denied = removed.clone();
     let tree = tree_digest(&snapshot.root).unwrap();
     let hash = vis_codec::etag::sha256(&fs::read(&snapshot.installed).unwrap());
     let review: Review = Arc::new(move || {
@@ -25,22 +39,28 @@ fn approved(snapshot: &Snapshot, boundary: Boundary) -> (Cache, Review) {
             hash,
             &tree,
         )?;
-        let mut authority = approval::authority();
-        match boundary {
-            Boundary::Federated => authority.origin = "remote",
-            Boundary::OtherUserLocal => {
-                authority.actor = Actor::User {
-                    audience: "gateway",
-                    subject: "caller",
-                }
-            }
-            Boundary::SameUserLocal => {}
+        let origin = if boundary == Boundary::Federated {
+            "remote"
+        } else {
+            "gateway"
+        };
+        let subject = if boundary == Boundary::OtherUserLocal {
+            "caller"
+        } else {
+            "provider"
+        };
+        let mut authority = approval::authority(&current, origin, subject);
+        authority.epoch = active.clone();
+        if let Some(layer) = layer
+            && denied.load(Ordering::SeqCst)
+        {
+            authority.grants.remove(&layer);
         }
         Current::new(current, authority, 10)
     });
     let mut cache = Cache::default();
     cache.approve(review().unwrap(), 50, &review).unwrap();
-    (cache, review)
+    (cache, review, removed, epoch)
 }
 
 fn reject_other_bindings(resources: &Path, probe: &Path, raw: &[u8]) {
@@ -145,66 +165,95 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
     reject_other_bindings(resources, probe, &raw);
     reject_extra_reply(resources, probe, &raw).await;
     revoke_completed(resources, probe, &raw).await;
-    for trace in REVOCATION {
-        let mut frozen = snapshot(probe);
-        frozen.declaration["prompt"] = json!("canary");
-        frozen.prepared.insert("secret".into(), json!("canary"));
-        fs::write(&frozen.installed, frozen.declaration.to_string()).unwrap();
-        let (mut cache, review) = approved(&frozen, Boundary::OtherUserLocal);
-        let run = frozen.scratch.0.join("direct");
-        let revoke = trace
-            .iter()
-            .position(|(step, _)| *step == Step::Revoke)
-            .unwrap();
-        if revoke == 0 {
-            cache.revoke();
-        }
-        let pending = dispatch::queue(target(), &cache, review, &frozen, resources, &raw);
-        assert_eq!(
-            pending.is_ok(),
-            trace.contains(&(Step::Queue, Outcome::Allow))
-        );
-        assert!(!run.exists());
-        if revoke == 1 {
-            cache.revoke();
-        }
-        let mut delivered = Vec::new();
-        if let Ok(pending) = pending {
-            let work = pending.dispatch();
-            tokio::pin!(work);
-            let completion = tokio::select! {
-                result = &mut work => result,
-                () = started(&run) => {
-                    if revoke == 2 { cache.revoke(); }
-                    fs::write(run.join("release"),[]).unwrap();
-                    work.await
+    for layer in [None, Some(Layer::Council), Some(Layer::Export)] {
+        for trace in REVOCATION {
+            let mut frozen = snapshot(probe);
+            frozen.declaration["prompt"] = json!("canary");
+            frozen.prepared.insert("secret".into(), json!("canary"));
+            fs::write(&frozen.installed, frozen.declaration.to_string()).unwrap();
+            let (mut cache, review, removed, epoch) =
+                controlled(&frozen, Boundary::OtherUserLocal, layer);
+            let withdraw = |cache: &mut Cache| {
+                if layer.is_some() {
+                    epoch.retire();
+                    removed.store(true, Ordering::SeqCst);
+                } else {
+                    cache.revoke();
                 }
             };
-            if let Ok(done) = completion {
-                done.finish(|value| {
-                    delivered.push(value);
-                    Ok(())
-                })
+            let run = frozen.scratch.0.join("direct");
+            let revoke = trace
+                .iter()
+                .position(|(step, _)| *step == Step::Revoke)
                 .unwrap();
+            if revoke == 0 {
+                withdraw(&mut cache);
             }
-        }
-        if revoke == 3 {
-            cache.revoke();
-        }
-        for marker in ["started", "called"] {
+            let pending = dispatch::queue(target(), &cache, review, &frozen, resources, &raw);
             assert_eq!(
-                run.join(marker).exists(),
-                trace.contains(&(Step::Dispatch, Outcome::Allow)),
-                "{trace:?} {marker}"
+                pending.is_ok(),
+                trace.contains(&(Step::Queue, Outcome::Allow))
             );
-        }
-        assert_eq!(
-            delivered.len(),
-            usize::from(trace.contains(&(Step::Finish, Outcome::Allow))),
-            "{trace:?}"
-        );
-        if let Some(value) = delivered.first() {
-            assert_eq!(value, "done");
+            assert!(!run.exists());
+            if revoke == 1 {
+                withdraw(&mut cache);
+            }
+            let mut delivered = Vec::new();
+            if let Ok(pending) = pending {
+                let work = pending.dispatch();
+                tokio::pin!(work);
+                let completion = tokio::select! {
+                    result = &mut work => result,
+                    () = started(&run) => {
+                        if revoke == 2 {
+                            let lock=fs::File::open(run.join("running")).unwrap();
+                            assert!(matches!(lock.try_lock(),Err(fs::TryLockError::WouldBlock)));
+                            withdraw(&mut cache);
+                            // No reply or release: dispatch must cancel a blocked worker.
+                            let result = tokio::time::timeout(std::time::Duration::from_secs(2),work)
+                                .await.expect("revocation did not stop the call");
+                            tokio::time::timeout(std::time::Duration::from_secs(2),async {
+                                loop {
+                                    match lock.try_lock() {
+                                        Ok(()) => break,
+                                        Err(fs::TryLockError::WouldBlock) => tokio::task::yield_now().await,
+                                        Err(error) => panic!("worker lock: {error}"),
+                                    }
+                                }
+                            }).await.expect("revoked worker survived");
+                            result
+                        } else {
+                            fs::write(run.join("release"),[]).unwrap();
+                            work.await
+                        }
+                    }
+                };
+                if let Ok(done) = completion {
+                    done.finish(|value| {
+                        delivered.push(value);
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            }
+            if revoke == 3 {
+                withdraw(&mut cache);
+            }
+            for marker in ["started", "called"] {
+                assert_eq!(
+                    run.join(marker).exists(),
+                    trace.contains(&(Step::Dispatch, Outcome::Allow)),
+                    "{trace:?} {marker}"
+                );
+            }
+            assert_eq!(
+                delivered.len(),
+                usize::from(trace.contains(&(Step::Finish, Outcome::Allow))),
+                "{trace:?}"
+            );
+            if let Some(value) = delivered.first() {
+                assert_eq!(value, "done");
+            }
         }
     }
 }

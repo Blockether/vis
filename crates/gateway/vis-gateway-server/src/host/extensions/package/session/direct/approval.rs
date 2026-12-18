@@ -1,7 +1,8 @@
 //! One host-owned consent slot per approval. Installation receipts and delegated
 //! grants cannot populate it. Never serialize it or keep it alive from a job.
-use super::{Boundary, Permit, denied};
+use super::{Boundary, Isolation, Key, Permit, denied};
 use crate::store::backend::Handle;
+use std::collections::BTreeMap;
 use std::{
     io,
     num::NonZeroU64,
@@ -9,35 +10,95 @@ use std::{
 };
 use vis_gateway_core::membership::Actor;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(in super::super) enum Resource {
     Session(String),
     Space(String),
 }
 
-/// Resolve from trusted rows in one snapshot. Revisions must advance on every
-/// change, including revoke/regrant. None means denied or not known to be live.
+/// One positive decision from each independent source, never a union of roles.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in super::super) enum Layer {
+    Caller,
+    Council,
+    Provider,
+    Export,
+    Resources,
+    Policy,
+}
+
+impl Layer {
+    pub(in super::super) const ALL: [Self; 6] = [
+        Self::Caller,
+        Self::Council,
+        Self::Provider,
+        Self::Export,
+        Self::Resources,
+        Self::Policy,
+    ];
+}
+
+/// Resolve these rows from one trusted snapshot. Missing rights omit the row.
+/// Each source advances its revision on every change, including revoke/regrant.
+#[derive(PartialEq, Eq)]
+pub(in super::super) struct Grant {
+    pub origin: String,
+    pub subject: String,
+    pub resource: Resource,
+    pub provider: (String, String),
+    pub export: String,
+    pub package: Key,
+    pub manifest: [u8; 32],
+    pub operation: String,
+    pub require_jail: bool,
+    pub revision: NonZeroU64,
+    pub expires_at: u64,
+}
+
+/// One fence per trusted snapshot, shared across every cache that uses it.
+/// Before changing any source, retire its snapshots outside row locks. A
+/// replacement always gets a new fence, even if its rights are identical.
+#[derive(Clone)]
+pub(in super::super) struct Epoch(Arc<tokio::sync::watch::Sender<bool>>);
+
+impl Epoch {
+    pub(in super::super) fn new() -> Self {
+        Self(Arc::new(tokio::sync::watch::channel(false).0))
+    }
+
+    pub(in super::super) fn retire(&self) {
+        self.0.send_replace(true);
+    }
+}
+
+impl PartialEq for Epoch {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Epoch {}
+
 pub(in super::super) struct Authority<'a> {
+    pub epoch: Epoch,
     pub actor: Actor<'a>,
     pub origin: &'a str,
     pub target: &'a str,
     pub resource: Resource,
     pub handle: Option<Handle>,
-    pub policy: Option<NonZeroU64>,
-    pub grants: Option<NonZeroU64>,
+    pub grants: BTreeMap<Layer, Grant>,
     /// Earliest credential, policy or grant deadline, in Unix milliseconds.
     pub expires_at: u64,
 }
 
 #[derive(PartialEq, Eq)]
 struct Binding {
+    epoch: Epoch,
     permit: Permit,
     origin: String,
     subject: String,
     resource: Resource,
     handle: Option<Handle>,
-    policy: NonZeroU64,
-    grants: NonZeroU64,
+    grants: BTreeMap<Layer, Grant>,
     expires_at: u64,
 }
 
@@ -73,6 +134,27 @@ impl Current {
         {
             return Err(denied());
         }
+        let mut expires_at = authority.expires_at;
+        for layer in Layer::ALL {
+            let grant = authority.grants.get(&layer).ok_or_else(denied)?;
+            if grant.origin != authority.origin
+                || grant.subject != subject
+                || grant.resource != authority.resource
+                || grant.provider != permit.provider
+                || grant.export != permit.export
+                || grant.package != permit.package
+                || grant.manifest != permit.manifest
+                || grant.operation != permit.operation
+                || now_at >= grant.expires_at
+                || ((grant.require_jail
+                    || boundary != Boundary::SameUserLocal
+                    || permit.require_jail)
+                    && permit.isolation != Isolation::Jailed)
+            {
+                return Err(denied());
+            }
+            expires_at = expires_at.min(grant.expires_at);
+        }
         if let Some(handle) = &authority.handle {
             let kind = match &authority.resource {
                 Resource::Session(_) => "session",
@@ -92,14 +174,14 @@ impl Current {
         Ok(Self {
             now_at,
             binding: Binding {
+                epoch: authority.epoch,
                 permit,
                 origin: authority.origin.into(),
                 subject: subject.into(),
                 resource: authority.resource,
                 handle: authority.handle,
-                policy: authority.policy.ok_or_else(denied)?,
-                grants: authority.grants.ok_or_else(denied)?,
-                expires_at: authority.expires_at,
+                grants: authority.grants,
+                expires_at,
             },
         })
     }
@@ -114,9 +196,11 @@ struct Decision {
     binding: Binding,
     expires_at: u64,
     last_at: Mutex<Option<u64>>,
+    revoked: tokio::sync::watch::Sender<bool>,
 }
 
 pub(super) struct Guard<'a> {
+    _epoch: tokio::sync::watch::Ref<'a, bool>,
     _decision: MutexGuard<'a, Option<u64>>,
     _artifact: Option<MutexGuard<'a, bool>>,
 }
@@ -134,12 +218,19 @@ impl Decision {
         {
             return Err(denied());
         }
+        // Retirement either wins after review or waits until the guarded
+        // irreversible action finishes. Never retire inside that action.
+        let epoch = self.binding.epoch.0.borrow();
+        if *epoch {
+            return Err(denied());
+        }
         let artifact = match &self.binding.handle {
             Some(handle) => Some(handle.guard().ok_or_else(denied)?),
             None => None,
         };
         *last = Some(current.now_at);
         Ok(Guard {
+            _epoch: epoch,
             _decision: last,
             _artifact: artifact,
         })
@@ -170,6 +261,7 @@ impl Cache {
             expires_at: expires_at.min(displayed.binding.expires_at),
             binding: displayed.binding,
             last_at: Mutex::new(Some(displayed.now_at)),
+            revoked: tokio::sync::watch::channel(false).0,
         };
         drop(decision.guard(review)?);
         self.0 = Some(Arc::new(decision));
@@ -183,6 +275,7 @@ impl Cache {
                 .last_at
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            decision.revoked.send_replace(true);
         }
     }
 
@@ -202,6 +295,22 @@ pub(in super::super) struct Queued {
 }
 
 impl Queued {
+    /// Wake immediately on consent withdrawal. Recheck other live rows even
+    /// when a silent worker never sends a frame. This is not a delivery fence.
+    pub(super) async fn revoked(&self) {
+        let mut signal = self.decision.revoked.subscribe();
+        let mut grants = self.decision.binding.epoch.0.subscribe();
+        loop {
+            tokio::select! {
+                _ = grants.wait_for(|retired| *retired) => return,
+                _ = signal.wait_for(|revoked| *revoked) => return,
+                () = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                    if self.check().is_err() {return;}
+                }
+            }
+        }
+    }
+
     pub(super) fn token(&self) -> Option<&str> {
         self.decision.binding.handle.as_ref().map(Handle::token)
     }
@@ -221,6 +330,34 @@ impl Queued {
 mod tests {
     use super::*;
     use crate::host::extensions::package::session::direct::tests::approval::valid;
+
+    #[test]
+    fn retirement_between_review_and_write_denies_the_stale_snapshot() {
+        use std::{
+            io::Write,
+            sync::atomic::{AtomicBool, Ordering},
+        };
+        let epoch = Epoch::new();
+        let retire = Arc::new(AtomicBool::new(false));
+        let switch = retire.clone();
+        let review: Review = Arc::new(move || {
+            let mut current = valid(10)()?;
+            current.binding.epoch = epoch.clone();
+            if switch.load(Ordering::SeqCst) {
+                epoch.retire();
+            }
+            Ok(current)
+        });
+        let mut cache = Cache::default();
+        cache.approve(review().unwrap(), 50, &review).unwrap();
+        let queued = Arc::new(cache.queue(review).unwrap());
+        let mut input = super::super::Input {
+            pipe: Box::new(io::sink()),
+            queued,
+        };
+        retire.store(true, Ordering::SeqCst);
+        assert!(input.write_all(b"late").is_err());
+    }
 
     #[test]
     fn the_decision_stays_locked_through_the_actual_pipe_write() {

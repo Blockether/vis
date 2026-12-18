@@ -1,23 +1,54 @@
 use super::*;
 use std::num::NonZeroU64;
 
-pub(super) fn authority() -> Authority<'static> {
+pub(super) fn authority(
+    permit: &Permit,
+    origin: &'static str,
+    subject: &'static str,
+) -> Authority<'static> {
+    let resource = Resource::Session("one".into());
+    let grants = Layer::ALL
+        .into_iter()
+        .map(|layer| {
+            (
+                layer,
+                Grant {
+                    origin: origin.into(),
+                    subject: subject.into(),
+                    resource: resource.clone(),
+                    provider: permit.provider.clone(),
+                    export: permit.export.clone(),
+                    package: permit.package.clone(),
+                    manifest: permit.manifest,
+                    operation: permit.operation.clone(),
+                    require_jail: false,
+                    revision: NonZeroU64::MIN,
+                    expires_at: 120,
+                },
+            )
+        })
+        .collect();
+    // The fixed fixture represents one unchanged host snapshot across threads.
+    static STABLE: std::sync::OnceLock<Epoch> = std::sync::OnceLock::new();
     Authority {
+        epoch: STABLE.get_or_init(Epoch::new).clone(),
         actor: Actor::User {
             audience: "gateway",
-            subject: "provider",
+            subject,
         },
-        origin: "gateway",
+        origin,
         target: "gateway",
-        resource: Resource::Session("one".into()),
-        policy: NonZeroU64::new(1),
-        grants: NonZeroU64::new(1),
+        resource,
+        grants,
         handle: None,
         expires_at: 100,
     }
 }
 
-fn live(change: fn(&mut Permit, &mut Authority<'static>), now_at: u64) -> Review {
+fn live(
+    change: impl Fn(&mut Permit, &mut Authority<'static>) + Send + Sync + 'static,
+    now_at: u64,
+) -> Review {
     Arc::new(move || {
         let mut permit = permit(
             Context {
@@ -30,7 +61,7 @@ fn live(change: fn(&mut Permit, &mut Authority<'static>), now_at: u64) -> Review
             [1; 32],
             "tree",
         )?;
-        let mut state = authority();
+        let mut state = authority(&permit, "gateway", "provider");
         change(&mut permit, &mut state);
         Current::new(permit, state, now_at)
     })
@@ -38,6 +69,58 @@ fn live(change: fn(&mut Permit, &mut Authority<'static>), now_at: u64) -> Review
 
 pub(in super::super) fn valid(now_at: u64) -> Review {
     live(|_, _| {}, now_at)
+}
+
+#[test]
+fn every_layer_must_independently_cover_the_same_call() {
+    let layers = [
+        Layer::Caller,
+        Layer::Council,
+        Layer::Provider,
+        Layer::Export,
+        Layer::Resources,
+        Layer::Policy,
+    ];
+    for mask in 0..64 {
+        let check = live(
+            move |_, a| {
+                for (index, layer) in layers.iter().enumerate() {
+                    if mask & (1 << index) == 0 {
+                        a.grants.remove(layer);
+                    }
+                }
+            },
+            10,
+        );
+        assert_eq!(check().is_ok(), mask == 63, "mask {mask}");
+    }
+    let mutations: [fn(&mut Grant); 11] = [
+        |g| g.origin = "other".into(),
+        |g| g.subject = "other".into(),
+        |g| g.resource = Resource::Space("one".into()),
+        |g| g.provider.0 = "other".into(),
+        |g| g.provider.1 = "other".into(),
+        |g| g.export = "other".into(),
+        |g| g.package.scope = Scope::Project("other".into()),
+        |g| g.operation = "other".into(),
+        |g| g.manifest = [9; 32],
+        |g| g.expires_at = 10,
+        |g| g.require_jail = true,
+    ];
+    for layer in layers {
+        for mutate in mutations {
+            assert!(live(move |_, a| mutate(a.grants.get_mut(&layer).unwrap()), 10)().is_err());
+        }
+        let mut cache = Cache::default();
+        cache.approve(valid(10)().unwrap(), 50, &valid(10)).unwrap();
+        let pending = cache.queue(valid(11)).unwrap();
+        let replaced = live(
+            move |_, a| a.grants.get_mut(&layer).unwrap().revision = NonZeroU64::new(2).unwrap(),
+            12,
+        );
+        assert!(cache.queue(replaced).is_err());
+        assert!(pending.check().is_err());
+    }
 }
 
 #[test]
@@ -92,10 +175,7 @@ fn cache_hits_require_the_exact_reviewed_binding() {
         ),
         live(|_, a| a.resource = Resource::Session("two".into()), 11),
         live(|_, a| a.resource = Resource::Space("one".into()), 11),
-        live(|_, a| a.policy = None, 11),
-        live(|_, a| a.policy = NonZeroU64::new(2), 11),
-        live(|_, a| a.grants = None, 11),
-        live(|_, a| a.grants = NonZeroU64::new(2), 11),
+        live(|_, a| a.grants.clear(), 11),
         live(|p, _| p.manifest = [2; 32], 11),
         live(|p, _| p.version = "2.0.0".into(), 11),
         live(|p, _| p.operation = "other".into(), 11),

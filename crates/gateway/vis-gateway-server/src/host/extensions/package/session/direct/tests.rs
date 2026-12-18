@@ -1,4 +1,4 @@
-use super::approval::{Authority, Cache, Current, Resource, Review};
+use super::approval::{Authority, Cache, Current, Epoch, Grant, Layer, Resource, Review};
 use super::*;
 use vis_gateway_core::membership::Actor;
 pub(super) mod approval;
@@ -274,14 +274,13 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
                     _ => {}
                 }
             }
-            let mut authority = approval::authority();
-            authority.origin = "remote";
+            let mut authority = approval::authority(&current, "remote", "provider");
             if case == "queued" && step >= 3 {
-                authority.grants = std::num::NonZeroU64::new(2);
+                authority.grants.get_mut(&Layer::Export).unwrap().revision = 2.try_into().unwrap();
             }
             // Hello, bind, call and six rejected reverse requests precede delivery.
             if case == "delivery" && step >= 14 {
-                authority.policy = None;
+                authority.grants.remove(&Layer::Policy);
             }
             Current::new(current, authority, 10)
         });

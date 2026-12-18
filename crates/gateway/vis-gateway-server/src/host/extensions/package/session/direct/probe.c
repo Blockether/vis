@@ -1,5 +1,6 @@
 // Synthetic native worker. Files count real starts independently of protocol replies.
 #include <sys/sysctl.h>
+#include <sys/file.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -67,6 +68,12 @@ int main(int argc, char **argv, char **env) {
     if (!field) return 14;
     int result = can_read(atoi(field + 6));
     if (result != 0) return 14;
+    // Only the worker owns this lock. The test observes exit independently
+    // of dispatch status or a host cancellation acknowledgement.
+    if (direct) {
+        int alive = open("running", O_CREAT | O_EXCL | O_RDWR, 0600);
+        if (alive < 0 || flock(alive, LOCK_EX) != 0) return 17;
+    }
     mark("private");
     // The host can revoke after a real tool start, before any response.
     if (direct) {

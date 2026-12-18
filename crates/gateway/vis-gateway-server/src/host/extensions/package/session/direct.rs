@@ -221,6 +221,25 @@ async fn execute(
     .start_native()
     .await
     .map_err(|_| denied())?;
+    tokio::select! {
+        biased;
+        () = queued.revoked() => {
+            // Request shutdown. Never retry or assume earlier effects rolled back.
+            worker.abort();
+            Err(denied())
+        }
+        result = call_tool(worker.as_ref(), snapshot, &queued, call, arguments) => result,
+    }
+}
+
+async fn call_tool(
+    worker: &dyn RuntimeWorker,
+    snapshot: &Snapshot,
+    queued: &Queued,
+    call: CallId,
+    arguments: Object,
+) -> io::Result<Value> {
+    let permit = queued.permit();
     worker
         .hello(Hello {
             protocol_version: PROTOCOL_VERSION,
