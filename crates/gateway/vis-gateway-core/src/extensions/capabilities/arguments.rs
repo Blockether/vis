@@ -4,7 +4,7 @@
 use super::{Descriptor, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-mod input;
+pub(super) mod input;
 
 pub type Fields = BTreeMap<String, Argument>;
 
@@ -32,15 +32,28 @@ impl Descriptor<'_> {
     /// Validate the resulting types and required fields before dispatch.
     #[must_use]
     pub fn bind_arguments(&self, raw: &[u8]) -> Option<Map<String, Value>> {
-        let limit = self.limits.input_bytes.get();
-        if raw.len() as u64 > limit {
-            return None;
-        }
-        self.check_arguments()?;
-        let mut args = input::object(raw)?;
-        merge(self.arguments, &mut args)?;
-        (serde_json::to_vec(&args).ok()?.len() as u64 <= limit).then_some(args)
+        bind_raw(
+            self.arguments,
+            self.input_schema,
+            self.limits.input_bytes.get(),
+            raw,
+        )
     }
+}
+
+pub(super) fn bind_raw(
+    fields: &Fields,
+    schema: &Map<String, Value>,
+    limit: u64,
+    raw: &[u8],
+) -> Option<Map<String, Value>> {
+    if raw.len() as u64 > limit {
+        return None;
+    }
+    check_fields(fields, schema, false)?;
+    let mut args = input::object(raw)?;
+    merge(fields, &mut args)?;
+    (serde_json::to_vec(&args).ok()?.len() as u64 <= limit).then_some(args)
 }
 
 fn check_fields(fields: &Fields, schema: &Map<String, Value>, repeated: bool) -> Option<()> {

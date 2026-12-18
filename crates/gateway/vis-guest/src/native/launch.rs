@@ -80,6 +80,11 @@ impl LaunchStdio {
 /// preserve explicit stderr and supply control pipes for sessions and extensions.
 /// Each spawn runs off the calling thread, including artifact checks.
 pub trait Launcher: Send + Sync + 'static {
+    /// Direct workers must preserve duplicate-key evidence before map decoding.
+    fn extension_decoder(&self) -> fn(&[u8]) -> Option<serde_json::Value> {
+        |raw| serde_json::from_slice(raw).ok()
+    }
+
     /// Wrap the extension input so the host can fence the actual write on
     /// the pump thread, not just the earlier request submission.
     fn extension_input(&self, pipe: Box<dyn io::Write + Send>) -> Box<dyn io::Write + Send> {

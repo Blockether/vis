@@ -60,7 +60,11 @@ impl Decoder {
         mut emit: impl FnMut(T),
     ) -> Result<(), Error> {
         if matches!(self.framing, Framing::Lines) {
-            return self.lines(bytes, emit);
+            return self.lines(
+                bytes,
+                |line| serde_json::from_slice(line).map_err(Error::Json),
+                emit,
+            );
         }
         self.buffer.extend_from_slice(bytes);
         let mut start = 0;
@@ -80,9 +84,10 @@ impl Decoder {
         Ok(())
     }
 
-    fn lines<T: DeserializeOwned>(
+    pub(crate) fn lines<T>(
         &mut self,
         mut bytes: &[u8],
+        decode: impl Fn(&[u8]) -> Result<T, Error>,
         mut emit: impl FnMut(T),
     ) -> Result<(), Error> {
         use std::io::BufRead;
@@ -108,7 +113,7 @@ impl Decoder {
                 self.buffer.as_slice()
             };
             if !blank(payload) {
-                emit(serde_json::from_slice(payload).map_err(Error::Json)?);
+                emit(decode(payload)?);
             }
             // Keep up to four pump reads, not the largest reply of the session.
             if self.buffer.capacity() > 64 * 1024 {

@@ -8,7 +8,7 @@ use approval::Queued;
 use std::process::Command;
 use vis_gateway_core::extensions::capabilities::{
     Boundary, Context, Delegation, Descriptor, Effects, Installation, Isolation, Limits,
-    ToolReview, arguments::Fields,
+    ToolReview, arguments::Fields, typed,
 };
 use vis_gateway_core::extensions::packages::Key;
 use vis_guest::native::{LaunchStdio, Launcher as NativeLauncher, WorkerProcess};
@@ -118,6 +118,10 @@ impl io::Write for Input {
 }
 
 impl NativeLauncher for Leaf {
+    fn extension_decoder(&self) -> fn(&[u8]) -> Option<Value> {
+        typed::frame
+    }
+
     fn extension_input(&self, pipe: Box<dyn io::Write + Send>) -> Box<dyn io::Write + Send> {
         Box::new(Input {
             pipe,
@@ -170,21 +174,30 @@ pub(super) async fn invoke(
     resources: &Path,
     queued: Queued,
     call: CallId,
-    arguments: Object,
+    raw: &[u8],
     deliver: impl FnOnce(Value) -> io::Result<()>,
 ) -> io::Result<()> {
     let queued = Arc::new(queued);
-    queued.check()?;
+    queued.check().map_err(|_| denied())?;
     let permit = queued.permit();
+    let arguments = typed::input(
+        &permit.arguments,
+        &permit.input,
+        &permit.output,
+        permit.limits,
+        raw,
+        queued.token(),
+    )
+    .ok_or_else(denied)?;
     let entry = snapshot.native_entry.as_ref().ok_or_else(denied)?;
-    let bytes = fs::read(snapshot.root.join("vis-extension.json"))?;
+    let bytes = fs::read(snapshot.root.join("vis-extension.json")).map_err(|_| denied())?;
     if snapshot
         .declaration
         .pointer("/implementations/native/entry")
         .and_then(Value::as_str)
         != Some(&snapshot.implementation)
         || snapshot.declaration["jail"] == false
-        || serde_json::from_slice::<Value>(&bytes)? != snapshot.declaration
+        || serde_json::from_slice::<Value>(&bytes).map_err(|_| denied())? != snapshot.declaration
         || snapshot.name() != permit.package.name
         || snapshot.declaration["version"] != permit.version
         || vis_codec::etag::sha256(&bytes) != permit.manifest
@@ -196,13 +209,16 @@ pub(super) async fn invoke(
             .is_some_and(|v| v.as_object().is_none_or(|o| !o.is_empty()))
         || !declared_tools(&snapshot.declaration)
             .any(|(group, tool)| group.is_none() && tool["id"] == permit.operation)
-        || native::entry(&snapshot.root, &snapshot.implementation)? != *entry
+        || native::entry(&snapshot.root, &snapshot.implementation).map_err(|_| denied())? != *entry
     {
         return Err(denied());
     }
     let run = snapshot.scratch.0.join("direct");
-    fs::DirBuilder::new().mode(0o700).create(&run)?;
-    let jail = Jail::load(resources, &run)?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&run)
+        .map_err(|_| denied())?;
+    let jail = Jail::load(resources, &run).map_err(|_| denied())?;
     let launch = Leaf {
         entry: entry.clone(),
         root: snapshot.root.clone(),
@@ -257,8 +273,10 @@ pub(super) async fn invoke(
         })
         .await
         .map_err(|_| denied())?;
-    let _guard = queued.guard()?;
-    deliver(result)
+    let approved =
+        typed::output(&permit.output, permit.limits, &result, queued.token()).ok_or_else(denied)?;
+    let _guard = queued.guard().map_err(|_| denied())?;
+    deliver(approved)
 }
 
 #[cfg(test)]

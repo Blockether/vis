@@ -9,6 +9,7 @@
     )
 )]
 pub(super) mod artifacts;
+pub(crate) use artifacts::Handle;
 
 use std::io;
 use vis_store as db;

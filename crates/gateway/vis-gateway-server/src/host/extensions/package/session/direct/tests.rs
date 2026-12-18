@@ -31,17 +31,21 @@ fn permit(
         requested_host_permissions: &permissions,
     };
     let one = std::num::NonZeroU64::MIN;
-    let schema = Object::from_iter([("type".into(), json!("object"))]);
+    let schema = json!({"type":"object","properties":{"pid":{"type":"integer"}},"required":["pid"],"additionalProperties":false});
+    let output = json!({"type":"string","enum":["done"]});
     let reviewed = Descriptor {
         export_id: "sample",
         manifest,
         operation: "echo",
-        arguments: &BTreeMap::new(),
-        input_schema: &schema,
-        output_schema: &schema,
+        arguments: &BTreeMap::from([(
+            "pid".into(),
+            vis_gateway_core::extensions::capabilities::arguments::Argument::CallerScalar,
+        )]),
+        input_schema: schema.as_object().unwrap(),
+        output_schema: output.as_object().unwrap(),
         limits: Limits {
-            input_bytes: one,
-            output_bytes: one,
+            input_bytes: 64.try_into().unwrap(),
+            output_bytes: 6.try_into().unwrap(),
             timeout_ms: one,
             calls: one,
             concurrent_calls: one,
@@ -222,6 +226,10 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
         ("limits", usize::MAX),
         ("tamper", usize::MAX),
         ("missing", usize::MAX),
+        ("malformed", usize::MAX),
+        ("oversized", usize::MAX),
+        ("unapproved", usize::MAX),
+        ("private_id", usize::MAX),
         ("success", usize::MAX),
     ] {
         let snapshot = snapshot(&probe);
@@ -244,6 +252,18 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
                 hash,
                 &tree,
             )?;
+            if case == "oversized" {
+                current.limits.output_bytes = 5.try_into().unwrap();
+            }
+            if case == "private_id" {
+                current.output = json!({"type":"integer","enum":[1,2]})
+                    .as_object()
+                    .unwrap()
+                    .clone();
+            }
+            if case == "unapproved" {
+                current.output.insert("enum".into(), json!(["other"]));
+            }
             if step > 3 {
                 match case {
                     "scope" => current.package.scope = Scope::Project("other".into()),
@@ -274,8 +294,13 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
                 &resources
             },
             queued,
-            CallId("probe".into()),
-            Object::from_iter([("pid".into(), json!(sibling.id()))]),
+            CallId(if case == "private_id" { case } else { "probe" }.into()),
+            &serde_json::to_vec(&if case == "malformed" {
+                json!({"pid":"1"})
+            } else {
+                json!({"pid":sibling.id()})
+            })
+            .unwrap(),
             |value| {
                 delivered = Some(value);
                 Ok(())
@@ -293,8 +318,16 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             "../outside",
         ] {
             let expected = match name {
-                "started" | "confined" => matches!(case, "dispatch" | "delivery" | "success"),
-                "called" | "private" => matches!(case, "delivery" | "success"),
+                "started" | "confined" => matches!(
+                    case,
+                    "dispatch" | "delivery" | "success" | "oversized" | "unapproved" | "private_id"
+                ),
+                "called" | "private" => {
+                    matches!(
+                        case,
+                        "delivery" | "success" | "oversized" | "unapproved" | "private_id"
+                    )
+                }
                 _ => false,
             };
             assert_eq!(

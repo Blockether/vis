@@ -12,6 +12,7 @@ pub(super) fn authority() -> Authority<'static> {
         resource: Resource::Session("one".into()),
         policy: NonZeroU64::new(1),
         grants: NonZeroU64::new(1),
+        handle: None,
         expires_at: 100,
     }
 }

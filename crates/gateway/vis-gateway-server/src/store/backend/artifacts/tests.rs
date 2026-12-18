@@ -277,6 +277,40 @@ fn a_shared_digest_does_not_authorize_another_publication() {
 }
 
 #[test]
+fn direct_handles_require_both_fetch_grants_and_die_on_replacement_or_restart() {
+    archive(|_, mut db| {
+        let s = snapshot();
+        let d = s.descriptor();
+        publish(&mut db, &s);
+        let mint = |db: &Archive| {
+            db.handle(
+                db.admit(access("reader", Fetch)).unwrap(),
+                db.admit(access("provider", Fetch)).unwrap(),
+                d,
+            )
+        };
+        let grants = || vec![grant("reader", Fetch, d), grant("provider", Fetch, d)];
+        for single in grants() {
+            db.replace(vec![single]);
+            assert!(mint(&db).is_err());
+        }
+        db.replace(grants());
+        let h = mint(&db).unwrap();
+        assert!(h.matches("gateway", "reader", "provider", "space:a"));
+        assert!(!h.matches("gateway", "reader", "provider", "session:a"));
+        assert!(!h.matches("gateway", "other", "provider", "space:a"));
+        assert!(!h.matches("gateway", "reader", "other", "space:a"));
+        assert!(h.guard().is_some());
+        db.replace(grants());
+        assert!(h.guard().is_none());
+        let fresh = mint(&db).unwrap();
+        assert_ne!(h.token(), fresh.token());
+        drop(db);
+        assert!(fresh.guard().is_none());
+    });
+}
+
+#[test]
 fn removal_and_rejoin_fence_pending_work() {
     archive(|_, mut db| {
         let s = snapshot();

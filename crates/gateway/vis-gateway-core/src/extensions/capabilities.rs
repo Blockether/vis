@@ -2,6 +2,7 @@
 //! Use current host records only. Caller grants are a separate gate.
 
 pub mod arguments;
+pub mod typed;
 
 use super::packages::Key;
 use serde_json::Map;

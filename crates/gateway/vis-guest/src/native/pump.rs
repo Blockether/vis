@@ -195,10 +195,14 @@ impl PackageRuntime {
             role,
         });
         let reader = Arc::clone(&live);
+        let decode = self.launcher.extension_decoder();
         thread::Builder::new()
             .name("vis-runtime-reader".into())
             .spawn(move || {
-                let reason = reader.read(pipes.read).err().unwrap_or_else(stopped);
+                let reason = reader
+                    .read(pipes.read, decode)
+                    .err()
+                    .unwrap_or_else(stopped);
                 reader.close(reason);
             })
             .map_err(io_fault)?;
@@ -713,7 +717,11 @@ impl Live {
         calls
     }
 
-    fn read(self: &Arc<Self>, mut stream: impl Read) -> Result<(), Fault> {
+    fn read(
+        self: &Arc<Self>,
+        mut stream: impl Read,
+        decode: fn(&[u8]) -> Option<Value>,
+    ) -> Result<(), Fault> {
         let mut decoder = Decoder::new(Framing::Lines, Some(FRAME_BYTES));
         let mut bytes = vec![0; 16384];
         loop {
@@ -723,11 +731,15 @@ impl Live {
             }
             let mut result = Ok(());
             decoder
-                .push(bytes.get(..size).unwrap_or_default(), |frame| {
-                    if result.is_ok() {
-                        result = self.frame(frame);
-                    }
-                })
+                .lines(
+                    bytes.get(..size).unwrap_or_default(),
+                    |raw| decode(raw).ok_or(crate::codec::Error::Truncated),
+                    |frame| {
+                        if result.is_ok() {
+                            result = self.frame(frame);
+                        }
+                    },
+                )
                 .map_err(|_| protocol())?;
             result?;
         }
@@ -1241,7 +1253,10 @@ mod tests {
         });
         let reader = Arc::clone(&live);
         thread::spawn(move || {
-            let reason = reader.read(input).err().unwrap_or_else(stopped);
+            let reason = reader
+                .read(input, |raw| serde_json::from_slice(raw).ok())
+                .err()
+                .unwrap_or_else(stopped);
             reader.close(reason);
         });
         (live, Peer(BufReader::new(guest_read), guest_write))

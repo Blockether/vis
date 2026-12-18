@@ -1,6 +1,7 @@
 //! One host-owned consent slot per approval. Installation receipts and delegated
 //! grants cannot populate it. Never serialize it or keep it alive from a job.
 use super::{Boundary, Permit, denied};
+use crate::store::backend::Handle;
 use std::{
     io,
     num::NonZeroU64,
@@ -21,6 +22,7 @@ pub(in super::super) struct Authority<'a> {
     pub origin: &'a str,
     pub target: &'a str,
     pub resource: Resource,
+    pub handle: Option<Handle>,
     pub policy: Option<NonZeroU64>,
     pub grants: Option<NonZeroU64>,
     /// Earliest credential, policy or grant deadline, in Unix milliseconds.
@@ -33,6 +35,7 @@ struct Binding {
     origin: String,
     subject: String,
     resource: Resource,
+    handle: Option<Handle>,
     policy: NonZeroU64,
     grants: NonZeroU64,
     expires_at: u64,
@@ -70,6 +73,22 @@ impl Current {
         {
             return Err(denied());
         }
+        if let Some(handle) = &authority.handle {
+            let kind = match &authority.resource {
+                Resource::Session(_) => "session",
+                Resource::Space(_) => "space",
+            };
+            if boundary == Boundary::Federated
+                || !handle.matches(
+                    authority.target,
+                    subject,
+                    &permit.provider.1,
+                    &format!("{kind}:{id}"),
+                )
+            {
+                return Err(denied());
+            }
+        }
         Ok(Self {
             now_at,
             binding: Binding {
@@ -77,6 +96,7 @@ impl Current {
                 origin: authority.origin.into(),
                 subject: subject.into(),
                 resource: authority.resource,
+                handle: authority.handle,
                 policy: authority.policy.ok_or_else(denied)?,
                 grants: authority.grants.ok_or_else(denied)?,
                 expires_at: authority.expires_at,
@@ -96,8 +116,13 @@ struct Decision {
     last_at: Mutex<Option<u64>>,
 }
 
+pub(super) struct Guard<'a> {
+    _decision: MutexGuard<'a, Option<u64>>,
+    _artifact: Option<MutexGuard<'a, bool>>,
+}
+
 impl Decision {
-    fn guard(&self, review: &Review) -> io::Result<MutexGuard<'_, Option<u64>>> {
+    fn guard(&self, review: &Review) -> io::Result<Guard<'_>> {
         let mut last = self.last_at.lock().map_err(|_| denied())?;
         // Consume the prior timestamp first. A failed live read (including
         // expired credentials) must not leave the old decision reusable.
@@ -109,8 +134,15 @@ impl Decision {
         {
             return Err(denied());
         }
+        let artifact = match &self.binding.handle {
+            Some(handle) => Some(handle.guard().ok_or_else(denied)?),
+            None => None,
+        };
         *last = Some(current.now_at);
-        Ok(last)
+        Ok(Guard {
+            _decision: last,
+            _artifact: artifact,
+        })
     }
 }
 
@@ -170,6 +202,9 @@ pub(in super::super) struct Queued {
 }
 
 impl Queued {
+    pub(super) fn token(&self) -> Option<&str> {
+        self.decision.binding.handle.as_ref().map(Handle::token)
+    }
     pub(super) fn permit(&self) -> &Permit {
         &self.decision.binding.permit
     }
@@ -177,7 +212,7 @@ impl Queued {
         self.guard().map(drop)
     }
 
-    pub(super) fn guard(&self) -> io::Result<impl Drop + '_> {
+    pub(super) fn guard(&self) -> io::Result<Guard<'_>> {
         self.decision.guard(&self.review)
     }
 }

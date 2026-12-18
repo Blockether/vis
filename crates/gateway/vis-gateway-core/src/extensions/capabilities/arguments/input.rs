@@ -6,7 +6,7 @@ use serde::{
 };
 use std::fmt;
 
-pub(super) fn object(raw: &[u8]) -> Option<Map<String, Value>> {
+pub(in super::super) fn object(raw: &[u8]) -> Option<Map<String, Value>> {
     let mut decoder = serde_json::Deserializer::from_slice(raw);
     let Value::Object(args) = Strict.deserialize(&mut decoder).ok()? else {
         return None;

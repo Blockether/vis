@@ -1,6 +1,10 @@
 //! Private, single-owner store worker. Serialize authority changes with these
 //! calls, including synchronous delivery. No URL, digest or path is a grant.
-use std::{num::NonZeroU64, path::Path, sync::Arc};
+use std::{
+    num::NonZeroU64,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
 use vis_gateway_core::{
     council::artifact::{Descriptor, MAX_BYTES, Snapshot},
     membership::Actor,
@@ -69,6 +73,7 @@ pub(in crate::store) struct Archive {
     gateway: String,
     generation: Arc<()>,
     grants: Vec<Grant>,
+    handles: Arc<Mutex<bool>>,
 }
 
 fn denied() -> Error {
@@ -87,12 +92,15 @@ impl Archive {
             gateway: gateway.into(),
             generation: Arc::new(()),
             grants: Vec::new(),
+            handles: Arc::new(Mutex::new(true)),
         })
     }
 
     /// Replace from trusted rows on every access change, including removal,
     /// rejoin and credential revocation. An unavailable snapshot means no grants.
     pub(in crate::store) fn replace(&mut self, grants: Vec<Grant>) {
+        self.invalidate_handles();
+        self.handles = Arc::new(Mutex::new(true));
         self.generation = Arc::new(());
         self.grants = grants;
     }
@@ -206,6 +214,88 @@ impl Archive {
         }
         deliver(bytes);
         Ok(())
+    }
+}
+
+/// An opaque local reference, never a path or a bearer grant. Its random
+/// identity binds a single immutable descriptor and both current fetch rights.
+#[derive(Clone)]
+pub(crate) struct Handle(Arc<Reference>);
+
+struct Reference {
+    token: String,
+    descriptor: Descriptor,
+    caller: String,
+    provider: String,
+    scope: String,
+    expires_at: u64,
+    active: Arc<Mutex<bool>>,
+}
+
+impl PartialEq for Handle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Handle {}
+
+impl Handle {
+    pub(crate) fn token(&self) -> &str {
+        &self.0.token
+    }
+    pub(crate) fn matches(&self, gateway: &str, caller: &str, provider: &str, scope: &str) -> bool {
+        let r = &self.0;
+        r.descriptor.publisher().0 == gateway
+            && r.caller == caller
+            && r.provider == provider
+            && r.scope == scope
+    }
+    /// Keep the fence through spawn, each nonblocking write and result delivery.
+    pub(crate) fn guard(&self) -> Option<MutexGuard<'_, bool>> {
+        let active = self.0.active.try_lock().ok()?;
+        (*active && live(self.0.expires_at)).then_some(active)
+    }
+}
+
+impl Archive {
+    fn invalidate_handles(&self) {
+        *self
+            .handles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+
+    pub(in crate::store) fn handle(
+        &self,
+        caller: Request,
+        provider: Request,
+        descriptor: &Descriptor,
+    ) -> Result<Handle> {
+        use vis_gateway_core::ports::Random;
+        let expires_at = self
+            .deadline(&caller, Action::Fetch, descriptor)?
+            .min(self.deadline(&provider, Action::Fetch, descriptor)?);
+        if caller.scope != provider.scope
+            || self.db.read(revision(&caller.scope, descriptor))?.is_none()
+            || !live(expires_at)
+        {
+            return Err(denied());
+        }
+        Ok(Handle(Arc::new(Reference {
+            token: crate::server::NativeRandom.uuid().ok_or_else(denied)?,
+            descriptor: descriptor.clone(),
+            caller: caller.subject,
+            provider: provider.subject,
+            scope: caller.scope,
+            expires_at,
+            active: self.handles.clone(),
+        })))
+    }
+}
+
+impl Drop for Archive {
+    fn drop(&mut self) {
+        self.invalidate_handles();
     }
 }
 
