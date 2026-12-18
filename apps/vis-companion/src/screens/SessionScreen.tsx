@@ -7502,8 +7502,11 @@ export function SessionScreen({
                   </ButtonBase>
                 )}
 
-                {/* Draft and send on top; attach, voice and the model under them. */}
-                <div className="flex flex-col p-1.5 mouse:p-1">
+                {/* Draft and send on top; attach, voice and the model under them.
+                  One 12px inset on every side, measured to what the eye sees: the text,
+                  the + glyph, the filled send box and the model's last letter. The bottom
+                  padding is short by the glyph's inset in its 32px (28px) box. */}
+                <div className="flex flex-col px-3 pt-3 pb-[3px] mouse:pb-[5px]">
                   <div className="flex items-start gap-1.5">
                   <div className="relative min-w-0 flex-1">
                   <ComposerEditor
@@ -7534,9 +7537,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    // The left padding is the inset of the + icon in its 32px (28px) box,
-                    // so the text and the + start on one line.
-                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-[9px] py-2 mouse:pl-[7px] text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5 mouse:text-title"
+                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-ui leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5 mouse:text-title"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}
@@ -7770,11 +7771,14 @@ export function SessionScreen({
 
                   {/* One gap in both rows, so + and the microphone sit as stop and send do. */}
                   <div className="flex items-center gap-1.5">
+                  {/* The + glyph sits 9px (7px) inside its box; pull it onto the text's edge. */}
+                  <div className="-ml-[9px] flex mouse:-ml-[7px]">
                   <ComposerAttachmentPicker
                     accept={attachmentIntake.accept}
                     disabled={attachmentIntake.disabled}
                     commands={attachmentCommands}
                   />
+                  </div>
                   {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
                   {renderVoiceControl()}
                   {isActive && (nativeAudio || videoRoute) && (
