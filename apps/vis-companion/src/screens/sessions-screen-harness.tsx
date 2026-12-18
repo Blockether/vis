@@ -48,8 +48,8 @@ export interface MachineFixture {
    */
   holdsPages?: boolean;
   /**
-   * Answers the visible project page, then holds every page carrying an `after`
-   * cursor until `releasePages`, like a slow link behind the project head.
+   * Answers the first project read, then holds every deeper one until `releasePages`,
+   * like a slow link behind the project head.
    */
   holdsDeeperPages?: boolean;
   /**
@@ -369,6 +369,14 @@ export function renderSessionsScreen({
   let releasePagesFn: (() => void) | null = null;
   // List reads per machine, so `holdsPages` can answer the first and hold the rest.
   const listReads = new Map<MachineFixture, number>();
+  // The first page limit each machine was asked for; a larger one reads deeper.
+  const firstLimits = new Map<MachineFixture, number>();
+  const isDeeper = (machine: MachineFixture, url: URL): boolean => {
+    const limit = Number(url.searchParams.get('limit') ?? 0);
+    const first = firstLimits.get(machine) ?? limit;
+    firstLimits.set(machine, first);
+    return url.searchParams.has('after') || limit > first;
+  };
   let release: (() => void) | null = null;
 
   const previousFetch = globalThis.fetch;
@@ -516,7 +524,7 @@ export function renderSessionsScreen({
         !pagesReleased &&
         (machine.holdsList ||
           (machine.holdsPages && reads > 1) ||
-          (machine.holdsDeeperPages && isPage && url.searchParams.has('after')))
+          (machine.holdsDeeperPages && isPage && isDeeper(machine, url)))
       ) {
         if (!heldPages)
           heldPages = new Promise<void>((resolve) => {

@@ -135,7 +135,6 @@ export const HEADER_COUNTS =
  */
 export function SectionHeader({
   children,
-  isExpanded = false,
   isSelected = false,
   onContextMenu,
 }: {

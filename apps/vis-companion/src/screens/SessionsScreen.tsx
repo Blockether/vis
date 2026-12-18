@@ -31,7 +31,9 @@ import { SearchMessages } from '../components/SearchMessages';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
 import {
+  PinnedSessions,
   ProjectGroup,
+  type PinnedRow,
   type ProjectActions,
   type ProjectPicking,
   type ProjectCreation,
@@ -79,7 +81,7 @@ import {
   useDraftMessages,
 } from '../lib/draft-messages';
 import { shareSummary, type SharedPayload } from '../lib/share-intake';
-import { favoriteRank, nextFavoriteRank } from '../lib/favorites';
+import { favoriteRank, isFavorite, nextFavoriteRank } from '../lib/favorites';
 import { useCommands } from '../lib/commands';
 import {
   fleetError,
@@ -104,6 +106,7 @@ import {
   searchTally,
   sessionIsLive,
   sessionOrder,
+  sessionIsArchived,
   sessionRowKey,
   machineProject,
   type FleetMachine,
@@ -2172,6 +2175,18 @@ export function SessionsScreen({
   }, [isSearchOpen, previewConn, previewId, recentKey, isRecentHeld]);
   const recent = (recentKey !== null ? recentAnswers.get(recentKey) : undefined) ?? 'loading';
   // The list's rows answer no query: the search has its own rows, in its own dialog.
+  // Starred sessions of the machines in scope, by the order their stars were given.
+  const pinned = useMemo<PinnedRow[]>(
+    () =>
+      listed
+        .flatMap(({ machine, sessions: rows }) =>
+          rows
+            .filter((session) => isFavorite(session) && !sessionIsArchived(session))
+            .map((session) => ({ conn: machine.conn, session })),
+        )
+        .sort((a, b) => (favoriteRank(a.session) ?? 0) - (favoriteRank(b.session) ?? 0)),
+    [listed],
+  );
   const rowContext = useMemo<SessionRowsContext>(
     () => ({
       getClient: clientFor,
@@ -2216,6 +2231,8 @@ export function SessionsScreen({
   // stood beside a 1400px table and the table's own fixed columns all went with it; a
   // row answers its width to the list it is in (`@container`), not to the window.
   const isDesk = useDeskRail();
+  // A thumb reaches the bottom of the glass; a pointer reads the list from the top.
+  const newSessionAtTop = useMouseDensity();
 
   const showStrip = machines.length > 0;
 
@@ -2231,6 +2248,15 @@ export function SessionsScreen({
   // A new session starts in the project the picked machine moved in last.
   const newSessionRoot =
     scopeMachine && !scopeMachine.error ? (machineProject(scopeMachine)?.path ?? null) : null;
+  const newSessionRow =
+    newSessionRoot && scopeMachine ? (
+      <NewSessionRow
+        where={newSessionRoot.split('/').filter(Boolean).pop() ?? newSessionRoot}
+        isBusy={creating?.at === creationKey(clientFor(scopeMachine.conn).base, newSessionRoot)}
+        disabled={creating !== null}
+        onPress={() => void createSession(scopeMachine.conn, newSessionRoot)}
+      />
+    ) : null;
   // The folder browser's machine, read from the fleet on each render, so its known
   // roots follow the list.
   const folderMachine = projectFolder
@@ -2488,15 +2514,10 @@ export function SessionsScreen({
         >
           {/* The caption over every project, with the plus that adds one. Above it, the
               one verb a person opens this list for: start a session, no menu in the way. */}
+          {newSessionAtTop && newSessionRow}
+          {/* Starred sessions stand over every project, under the verb that starts one. */}
+          {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
           <div className="sticky top-0 z-20">
-            {newSessionRoot && scopeMachine && (
-              <NewSessionRow
-                where={newSessionRoot.split('/').filter(Boolean).pop() ?? newSessionRoot}
-                isBusy={creating?.at === creationKey(clientFor(scopeMachine.conn).base, newSessionRoot)}
-                disabled={creating !== null}
-                onPress={() => void createSession(scopeMachine.conn, newSessionRoot)}
-              />
-            )}
             <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
               {projectsVerb}
             </ProjectsHeader>
@@ -2529,6 +2550,9 @@ export function SessionsScreen({
             is where the filtering happens — printing "708 of 970" in a footer while
             the control that produced it said nothing was the same fact in the wrong
             place, and the third copy of it on the screen. */}
+        {!newSessionAtTop && newSessionRow && (
+          <div className="shrink-0 border-t border-edge-strong">{newSessionRow}</div>
+        )}
         {fleetState === 'reading' && (
           <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-3 py-2 font-mono text-meta text-dialog-hint sm:flex sm:bg-page sm:px-4">
             <span>Reading sessions...</span>

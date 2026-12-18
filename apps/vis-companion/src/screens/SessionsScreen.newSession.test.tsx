@@ -21,13 +21,8 @@ const alpha = () => [
   },
 ];
 
-const sessionsMenu = async (root = '/Users/dev/project', project = 'project') => {
-  await userEvent.click(screen.getByRole('button', { name: `Actions for sessions in ${root}` }));
-  return within(await screen.findByRole('dialog', { name: `Sessions in ${project}` }));
-};
-
-const startSession = async () => {
-  await userEvent.click((await sessionsMenu()).getByRole('button', { name: 'New session' }));
+const startSession = async (project = 'project') => {
+  await userEvent.click(await screen.findByRole('button', { name: `New session in ${project}` }));
 };
 
 // Regression, user report (new sessions belong to a project, not a machine): the create
@@ -215,8 +210,7 @@ describe('where "New session" lives', () => {
     await screen.findByLabelText('notes sessions');
 
     view.requests.length = 0;
-    const menu = await sessionsMenu('/Users/dev/notes', 'notes');
-    await userEvent.click(menu.getByRole('button', { name: 'New session' }));
+    await startSession('notes');
 
     await waitFor(() =>
       expect(
@@ -304,12 +298,7 @@ describe('where "New session" lives', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Use project/ }));
 
     const project = await screen.findByLabelText('dev sessions');
-    expect(
-      within(project).getByRole('button', { name: 'Actions for sessions in /Users/dev' }),
-    ).toBeVisible();
-    expect(
-      (await sessionsMenu('/Users/dev', 'dev')).getByRole('button', { name: 'New session' }),
-    ).toBeEnabled();
+    expect(within(project).getByRole('button', { name: 'New session in dev' })).toBeEnabled();
   });
 });
 

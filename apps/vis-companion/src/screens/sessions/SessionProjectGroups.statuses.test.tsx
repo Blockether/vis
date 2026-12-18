@@ -142,12 +142,10 @@ describe('session group status counts', () => {
     expectCounts(2, 1, 2);
   });
 
-  it('keeps complete counts on a later loose page and refreshes HITL after an answer', async () => {
+  it('keeps complete counts in a grown loose list and refreshes HITL after an answer', async () => {
     const { server, update } = mount();
     await waitFor(() => expectCounts(2, 1, 2));
-    const pages = screen.getByRole('navigation', { name: 'Pages of Project sessions' });
-    fireEvent.click(within(pages).getByRole('button', { name: 'Next page' }));
-    await within(pages).findByText('Page 2 of 3');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more sessions' }));
     expectCounts(2, 1, 2);
 
     // One answered prompt still leaves this session waiting on two more prompts.
@@ -159,7 +157,6 @@ describe('session group status counts', () => {
       ? { ...session, is_awaiting_input: false, awaiting_input_count: 0 } : session);
     update({}, true);
     await waitFor(() => expectCounts(1, 2, 2));
-    expect(within(pages).getByText('Page 2 of 3')).toBeVisible();
   });
 
   it('clears visited NEW locally, keeps HITL, and counts a later answer again', async () => {

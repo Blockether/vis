@@ -68,7 +68,7 @@ describe('the sessions list', () => {
 
   // Regression for #387: an archive left a hole in the project's page and kept the old
   // pager until a reload. The page and the count must read again after the archive.
-  it('fills the page and the count again after an archive on a deeper page', async () => {
+  it('fills the grown list again after an archive deep in it', async () => {
     window.innerHeight = 844;
     const at = (rank: number) => new Date(Date.UTC(2024, 4, 1, 10, 0, rank)).toISOString();
     const view = renderSessionsScreen({
@@ -92,20 +92,17 @@ describe('the sessions list', () => {
     };
     const shown = () => view.queryAllByText(/^alpha \d\d$/).map((node) => node.textContent);
     await waitFor(() => expect(shown()).toHaveLength(15));
-    fireEvent.click(view.getByLabelText('Next page'));
-    await waitFor(() => expect(shown()[0]).toBe('alpha 15'));
-    const pageCount = () => view.getByRole('navigation', { name: 'Pages of alpha sessions' }).textContent;
-    expect(pageCount()).toContain('4');
+    fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
+    await waitFor(() => expect(shown()).toHaveLength(30));
 
     const actions = screen.getByRole('group', { name: 'alpha 25 actions' });
     await userEvent.click(within(actions).getByRole('button', { name: 'Archive' }));
 
-    // Page two moves up by one row, and the project now has three pages, not four. The list
-    // polls every five seconds, so a shorter wait proves that the archive itself re-reads.
+    // The list moves up by one row. It polls every five seconds, so a shorter wait
+    // proves that the archive itself re-reads.
     await waitFor(() => expect(shown()).toContain('alpha 30'), { timeout: 2_000 });
     expect(shown()).not.toContain('alpha 25');
-    expect(shown()).toHaveLength(15);
-    await waitFor(() => expect(pageCount()).not.toContain('4'), { timeout: 2_000 });
+    expect(shown()).toHaveLength(30);
   });
 
   // #387: the Sessions set archives all of its sessions at once. It asks first with the
@@ -136,7 +133,7 @@ describe('the sessions list', () => {
     restore = view.restore;
     await screen.findByText('alpha one');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Actions for sessions in /Users/dev/alpha' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for alpha' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Archive all' }));
 
     // The dry run counts the set and changes nothing.

@@ -33,40 +33,26 @@ describe('starring a session', () => {
     },
   ];
 
-  it('moves the starred row to the top and brings it back into view', async () => {
+  it('moves the starred row into Pinned, above every project', async () => {
     const view = renderSessionsScreen({ machines });
     restore = view.restore;
     await screen.findByText('Older session');
     const before = rowOrder();
     expect(before).toHaveLength(2);
+    expect(screen.queryByRole('region', { name: 'Pinned' })).toBeNull();
     const last = before[1]!;
     const title = last === 'older' ? 'Older session' : 'Newer session';
 
-    const seen: Element[] = [];
-    const scrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function record(this: Element) {
-      seen.push(this);
-    };
-    try {
-      const star = screen
+    await userEvent.click(
+      screen
         .getByRole('group', { name: `${title} actions` })
-        .querySelector('button[aria-label="Star"]')!;
-      await userEvent.click(star);
+        .querySelector('button[aria-label="Star"]')!,
+    );
 
-      // The gateway ranks starred rows first, so the row moves to the top.
-      await waitFor(() => expect(rowOrder()).toEqual([last, before[0]]));
-    } finally {
-      Element.prototype.scrollIntoView = scrollIntoView;
-    }
-
-    // The row itself is what scrolls back, so the user keeps looking at the session
-    // they just starred.
-    expect(seen).not.toHaveLength(0);
-    expect(
-      seen.some((element) =>
-        element.contains(document.querySelector(`[data-session-id="${last}"]`)),
-      ),
-    ).toBe(true);
+    // The row leaves its project for Pinned, which stands over the projects.
+    await waitFor(() => expect(rowOrder()).toEqual([last, before[0]]));
+    const pinned = screen.getByRole('region', { name: 'Pinned' });
+    expect(pinned.querySelector(`[data-session-id="${last}"]`)).toBeInTheDocument();
   });
 
   // Regression, user report (paraphrased: "a starred session moves to the top only after
@@ -177,11 +163,13 @@ describe('starring a session', () => {
     // cover the changed mark.
     expect(panel.style.translate).toBe('');
     expect(panel.style.transition).toBe('');
-    expect(row.parentElement!.querySelector("svg[fill='currentColor']")).toBeInTheDocument();
+    const pinned = await screen.findByRole('region', { name: 'Pinned' });
+    const pinnedRow = pinned.querySelector(`[data-session-id="${moved}"]`)!.parentElement!;
+    expect(pinnedRow.querySelector("svg[fill='currentColor']")).toBeInTheDocument();
   });
 
-  // Regression: a row starred on a later page moves to the top of page one.
-  it('moves a row starred on a later page to the top of page one', async () => {
+  // A row starred deep in a grown list moves to Pinned, at the top of the list.
+  it('moves a row starred deep in the list to the top', async () => {
     const many = Array.from({ length: 17 }, (_, index) =>
       listSession({
         id: `s${String(index + 1).padStart(2, '0')}`,
@@ -195,8 +183,8 @@ describe('starring a session', () => {
     await screen.findByText('Session 1');
     expect(rowOrder()).toHaveLength(15);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(rowOrder()).toEqual(['s16', 's17']);
+    await userEvent.click(screen.getByRole('button', { name: 'Show more sessions' }));
+    await waitFor(() => expect(rowOrder()).toHaveLength(17));
 
     await userEvent.click(
       screen
@@ -204,10 +192,8 @@ describe('starring a session', () => {
         .querySelector('button[aria-label="Star"]')!,
     );
 
-    // The starred row leaves page two, and page one starts with it.
-    await waitFor(() => expect(rowOrder()).not.toContain('s17'));
-    await userEvent.click(screen.getByRole('button', { name: 'Previous page' }));
     await waitFor(() => expect(rowOrder()[0]).toBe('s17'));
+    expect(rowOrder().filter((id) => id === 's17')).toHaveLength(1);
     const row = document.querySelector('[data-session-id="s17"]')?.parentElement ?? null;
     expect(row!.querySelector("svg[fill='currentColor']")).toBeInTheDocument();
   });
@@ -239,12 +225,6 @@ describe('starring a session', () => {
       Element.prototype.scrollIntoView = scrollIntoView;
     }
 
-    expect(asked).not.toHaveLength(0);
-    expect(asked[0]).toEqual({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: 'auto',
-    });
     // Nothing in this tap may hand that track an animation the platform can drop.
     expect(asked.some((options) => options?.behavior === 'smooth')).toBe(false);
   });

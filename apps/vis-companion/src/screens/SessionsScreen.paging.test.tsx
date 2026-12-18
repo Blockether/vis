@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import { act, fireEvent, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { GatewayClient } from '../lib/gateway';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
 const at = (rank: number) => new Date(Date.UTC(2024, 4, 1, 10, 0, rank)).toISOString();
@@ -35,9 +34,8 @@ afterEach(() => {
 // A pager over a list the client re-filters and re-orders is arithmetic on a lie: the
 // gateway counted 1034 sessions in a project this list painted 763 of, so its last page
 // sat 27 pages beyond the pager's and the reader watched three rows swap for ten. Every
-// page is the gateway's own window now (`GatewayClient.listProjectPage`), asked for at
-// the size this screen measured, so the header's count and the pager's arithmetic are
-// one number and no page needs the fleet downloaded first.
+// read is the gateway's own window now (`GatewayClient.listProjectPage`), asked for in
+// steps of the size this screen measured, so no step needs the fleet downloaded first.
 describe('gateway-backed project pages', () => {
   // Regression: only the machine's head window survived leaving the screen, so
   // one busy project painted first and every other open project filled in later.
@@ -89,203 +87,93 @@ describe('gateway-backed project pages', () => {
     }
   });
 
-  // A FOLDED PROJECT PAINTS NO LIST, so it offers no way to page one: the steps stand over
-  // the set they move (`SetHeader`) and leave the screen with it. The PLACE is kept — the
-  // project reopens on the page the reader left, and folding asks the gateway for nothing.
-  it('takes the pager away with the set it moves, and reopens on the same page', async () => {
+  // A FOLDED PROJECT PAINTS NO LIST and asks the gateway for nothing. The depth the
+  // reader grew it to is kept: the project reopens as deep as it was left.
+  it('keeps the grown depth across a fold, and reads nothing while folded', async () => {
     window.innerHeight = 844;
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     try {
       await waitFor(() => expect(shown(view)).toHaveLength(15));
       await settle();
-      fireEvent.click(view.getByLabelText('Next page'));
-      await waitFor(() => expect(shown(view)[0]).toBe('alpha 15'));
+      expect(view.queryByRole('navigation', { name: 'Pages of alpha sessions' })).toBeNull();
+      fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
+      await waitFor(() => expect(shown(view)).toHaveLength(30));
       await settle();
       const reads = pageReads(view).length;
 
       fireEvent.click(view.getByLabelText('Collapse alpha'));
-      expect(view.queryByRole('navigation', { name: 'Pages of alpha sessions' })).toBeNull();
-      expect(view.queryByRole('textbox', { name: 'Current page' })).toBeNull();
       await settle();
       expect(shown(view)).toHaveLength(0);
       expect(pageReads(view)).toHaveLength(reads);
 
       fireEvent.click(view.getByLabelText('Expand alpha'));
-      await waitFor(() => expect(shown(view)[0]).toBe('alpha 15'));
-      const current = view.getByRole('textbox', { name: 'Current page' });
-      expect(current).toHaveValue('2');
-      expect(current).toBeEnabled();
-      fireEvent.click(view.getByRole('button', { name: 'Next page' }));
-      await waitFor(() => expect(current).toHaveValue('3'));
+      await waitFor(() => expect(shown(view)).toHaveLength(30));
     } finally {
       view.unmount();
       view.restore();
     }
   });
 
-  it('shows no pager for a project restored in its folded state', async () => {
-    window.innerHeight = 844;
-    let releaseLookAhead!: () => void;
-    let lookAheadSignal: AbortSignal | undefined;
-    const heldLookAhead = new Promise<void>((resolve) => { releaseLookAhead = resolve; });
-    const readPage = GatewayClient.prototype.listProjectPage;
-    // A canceled look-ahead can resume after the next screen installs its gateway.
-    const pageRead = vi.spyOn(GatewayClient.prototype, 'listProjectPage').mockImplementation(
-      async function (this: GatewayClient, ...args) {
-        if (args[2]) {
-          lookAheadSignal = args[4];
-          await heldLookAhead;
-        }
-        return readPage.apply(this, args);
-      },
-    );
-    try {
-      const first = renderSessionsScreen({ machines: [{ sessions: rows }] });
-      const conns = first.conns;
-      try {
-        await waitFor(() => expect(shown(first)).toHaveLength(15));
-        fireEvent.click(first.getByLabelText('Next page'));
-      await waitFor(() => expect(lookAheadSignal?.aborted).toBe(false));
-        fireEvent.click(first.getByLabelText('Collapse alpha'));
-        expect(lookAheadSignal!.aborted).toBe(true);
-      } finally {
-        first.unmount();
-        first.restore();
-      }
-      const again = renderSessionsScreen({ machines: [{ sessions: rows }], at: conns });
-      try {
-        await act(async () => { releaseLookAhead(); });
-        await again.findByLabelText('Expand alpha');
-        expect(again.queryByRole('navigation', { name: 'Pages of alpha sessions' })).toBeNull();
-        expect(again.queryByRole('textbox', { name: 'Current page' })).toBeNull();
-        expect(shown(again)).toHaveLength(0);
-        expect(pageReads(again)).toHaveLength(0);
-      } finally {
-        again.unmount();
-        again.restore();
-      }
-    } finally {
-      releaseLookAhead();
-      pageRead.mockRestore();
-    }
-  });
-
-  it('reads only the visible page until the reader turns it', async () => {
+  it('reads deeper from the top as the reader reaches the end', async () => {
     window.innerHeight = 844;
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     try {
       await waitFor(() => expect(shown(view)).toHaveLength(15));
       await settle();
 
-      // Opening the list reads only the visible page.
+      // Opening the list reads only the first step.
       const first = pageReads(view);
       expect(first).toHaveLength(1);
       // The shelves ride along with the window: a project's filed sessions are answered
-      // complete beside it, so a group is never cut by the pager (BLO-167). Live groups are
-      // never paged either: the read names no band window, so every live shelf comes back,
-      // each one as deep as a band paints it.
+      // complete beside it (BLO-167). Live groups are never paged either: the read names
+      // no band window, so every live shelf comes back, each as deep as a band paints it.
       expect(first[0]).toBe(
         '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=15&grouped=aside&shelf_limit=60',
       );
-      expect(first.every((read) => read.includes('limit=15'))).toBe(true);
       expect(shown(view)[0]).toBe('alpha 00');
       expect(view.getAllByText('40 sessions').length).toBeGreaterThan(0);
-      expect(view.getByRole('textbox', { name: 'Current page' })).toHaveValue('1');
 
-      // Turning the page reads that page and may warm the next cursor.
-      fireEvent.click(view.getByLabelText('Next page'));
-      await waitFor(() => expect(shown(view)[0]).toBe('alpha 15'));
-      expect(view.getByRole('textbox', { name: 'Current page' })).toHaveValue('2');
+      // Each step asks from the top again, one step deeper, with no cursor.
+      fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
+      await waitFor(() => expect(shown(view)).toHaveLength(30));
       await settle();
-
-      // The last page, tapped from page two, paints the ten rows the header's
-      // forty leaves, with no second paint under the thumb.
-      fireEvent.click(view.getByLabelText('Next page'));
-      await waitFor(() => expect(shown(view)).toHaveLength(10));
+      fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
+      await waitFor(() => expect(shown(view)).toHaveLength(40));
       await settle();
-      expect(shown(view)).toEqual([
-        'alpha 30',
-        'alpha 31',
-        'alpha 32',
-        'alpha 33',
-        'alpha 34',
-        'alpha 35',
-        'alpha 36',
-        'alpha 37',
-        'alpha 38',
-        'alpha 39',
-      ]);
-      expect(view.getByText('Page 3 of 3')).toHaveAttribute('aria-live', 'polite');
-      expect(view.getByLabelText('Next page')).toBeDisabled();
-      // Later pages refresh the grouped sidecar with one loose row, never the whole machine.
-      const sidecar = '/v1/sessions?order=recent&root=/Users/dev/alpha&limit=1&grouped=aside&shelf_limit=60';
-      expect(pageReads(view).filter((read) => !read.includes('limit=15'))).toEqual([sidecar]);
+      expect(shown(view).at(-1)).toBe('alpha 39');
+      // The whole project is on the glass: nothing is left to ask for.
+      expect(view.queryByRole('button', { name: 'Show more sessions' })).toBeNull();
+      expect(pageReads(view).some((read) => read.includes('after='))).toBe(false);
+      expect(pageReads(view).some((read) => read.includes('limit=30&'))).toBe(true);
+      expect(pageReads(view).some((read) => read.includes('limit=45&'))).toBe(true);
     } finally {
       view.unmount();
       view.restore();
     }
   });
 
-  // Regression, user report: on a slow connection the pager moved to the next
-  // number while the rows still belonged to the previous page, making page turns
-  // look ignored and sessions appear under the wrong page.
-  it.each(['step', 'jump'])(
-    'keeps a slow page %s attached to the rows the pager names',
-    async (action) => {
-      window.innerHeight = 844;
-      const view = renderSessionsScreen({
-        machines: [{ sessions: rows, holdsDeeperPages: true }],
-      });
-      try {
-        await waitFor(() => expect(shown(view)).toHaveLength(15));
-        expect(shown(view)[0]).toBe('alpha 00');
-        await waitFor(() => expect(pageReads(view)).toHaveLength(1));
-
-        if (action === 'step') fireEvent.click(view.getByLabelText('Next page'));
-        else {
-          const current = view.getByRole('textbox', { name: 'Current page' });
-          current.focus();
-          fireEvent.change(current, { target: { value: '2' } });
-          fireEvent.keyDown(current, { key: 'Enter' });
-        }
-
-        await waitFor(() => expect(pageReads(view).some((read) => read.includes('&after='))).toBe(true));
-        // Until the slow answer lands, both halves keep saying page one. It used to
-        // announce page two over page one's rows for the whole network round trip.
-        expect(shown(view)[0]).toBe('alpha 00');
-        expect(view.getByRole('textbox', { name: 'Current page' })).toHaveValue('1');
-        expect(view.getByText('Page 1 of 3')).toHaveAttribute('aria-live', 'polite');
-        expect(view.queryByText('Page 2 of 3')).not.toBeInTheDocument();
-
-        view.releasePages();
-        await waitFor(() => expect(shown(view)[0]).toBe('alpha 15'));
-        expect(view.getByRole('textbox', { name: 'Current page' })).toHaveValue('2');
-        expect(view.getByText('Page 2 of 3')).toHaveAttribute('aria-live', 'polite');
-      } finally {
-        view.releasePages();
-        view.unmount();
-        view.restore();
-      }
-    },
-  );
-
-  it('jumps directly to a typed page without visiting the pages between', async () => {
+  // Regression, user report: on a slow connection the rows must not leave the glass
+  // while the next step is read.
+  it('keeps the rows on screen while a deeper read is slow', async () => {
     window.innerHeight = 844;
-    const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
+    const view = renderSessionsScreen({
+      machines: [{ sessions: rows, holdsDeeperPages: true }],
+    });
     try {
       await waitFor(() => expect(shown(view)).toHaveLength(15));
-      await settle();
-      const current = view.getByRole('textbox', { name: 'Current page' });
-      current.focus();
-      fireEvent.change(current, { target: { value: '3' } });
+      await waitFor(() => expect(pageReads(view)).toHaveLength(1));
+
+      fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
+      await waitFor(() => expect(pageReads(view).some((read) => read.includes('limit=30&'))).toBe(true));
+      // Until the slow answer lands, the first step stays as it was.
+      expect(shown(view)).toHaveLength(15);
       expect(shown(view)[0]).toBe('alpha 00');
-      fireEvent.keyDown(current, { key: 'Enter' });
-      await waitFor(() => expect(shown(view)[0]).toBe('alpha 30'));
-      expect(shown(view)).toHaveLength(10);
-      expect(current).toHaveValue('3');
-      expect(view.getByText('Page 3 of 3')).toHaveAttribute('aria-live', 'polite');
-      expect(view.getByLabelText('Next page')).toBeDisabled();
+
+      view.releasePages();
+      await waitFor(() => expect(shown(view)).toHaveLength(30));
+      expect(shown(view)[0]).toBe('alpha 00');
     } finally {
+      view.releasePages();
       view.unmount();
       view.restore();
     }
@@ -338,22 +226,18 @@ describe('project page size', () => {
     await expectRows(height, count);
   });
 
-  it('keeps the row the reader is on when the screen changes shape', async () => {
+  it('grows by the step the screen holds now when the screen changes shape', async () => {
     const view = onScreen(844);
     try {
       await waitFor(() => expect(view.getByText('alpha 00')).toBeVisible());
-      fireEvent.click(view.getByLabelText('Next page'));
-      await waitFor(() => expect(view.getByText('alpha 15')).toBeVisible());
-      fireEvent.click(view.getByLabelText('Next page'));
-      // Page 3 of 3 at fifteen rows a page: the reader is holding `alpha 30`.
-      await waitFor(() => expect(view.getByText('alpha 30')).toBeVisible());
+      fireEvent.click(view.getByRole('button', { name: 'Show more sessions' }));
+      await waitFor(() => expect(shown(view)).toHaveLength(30));
 
-      // The device is turned, and the step under the pager grows. A page NUMBER
-      // kept across that would name a different stretch, so the row index is kept.
+      // The device is turned and the step grows: two steps are now 36 rows.
       window.innerHeight = 1200;
       fireEvent(window, new Event('resize'));
-      await waitFor(() => expect(shown(view)).toHaveLength(18));
-      expect(view.getByText('alpha 30')).toBeVisible();
+      await waitFor(() => expect(shown(view)).toHaveLength(36));
+      expect(shown(view)[0]).toBe('alpha 00');
     } finally {
       view.unmount();
       view.restore();

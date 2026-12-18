@@ -13,7 +13,6 @@ import { ProjectGroup, type ProjectCreation } from './SessionProjectGroups';
 const conn = STORY_FLEET_CONNS[0];
 const ROOT = STORY_NEWER_PROJECT.root;
 const MENU = `Groups in ${ROOT}`;
-const SESSIONS_MENU = `Sessions in ${ROOT}`;
 
 /**
  * The project reads its ARCHIVED wall of bands fifteen at a time, standing on its first
@@ -258,10 +257,11 @@ async function press(
   verb: string,
   set: 'groups' | 'sessions' = 'groups',
 ): Promise<void> {
-  const label = set === 'groups' ? MENU : SESSIONS_MENU;
-  await screen.findByRole('button', { name: `Actions for sessions in ${ROOT}` });
-  const own = screen.queryByRole('button', { name: `Actions for ${set} in ${ROOT}` });
   const project = STORY_NEWER_PROJECT.name;
+  await screen.findByRole('button', { name: `Actions for ${project}` });
+  // The loose sessions keep no menu of their own: their verbs are in the project menu.
+  const own = set === 'groups' ? screen.queryByRole('button', { name: `Actions for groups in ${ROOT}` }) : null;
+  const label = MENU;
   await user.click(own ?? screen.getByRole('button', { name: `Actions for ${project}` }));
   await user.click(within(screen.getByRole('dialog', { name: own ? label : project })).getByText(verb));
 }

@@ -346,7 +346,7 @@ describe('ProjectGroup groups', () => {
 
   // The two sets name their rows without repeating counts from the project header.
   // Filing a session moves it into its group, not into the loose Sessions set.
-  it('names both sets without repeated tallies and keeps filed sessions out of Sessions', async () => {
+  it('keeps filed sessions out of the uncaptioned ungrouped rows', async () => {
     const page = {
       rows: [ROWS[2], ROWS[3]],
       total: 2,
@@ -361,22 +361,18 @@ describe('ProjectGroup groups', () => {
     // A live wall on one page needs no Groups header: the coloured bands name themselves.
     expect(within(list).queryByText('Groups')).toBeNull();
     expect(within(wallet).queryByText('2 sessions')).toBeNull();
-    // The project still owns its total; each set keeps only its own heading and actions.
-    const sessionsHeader = within(list).getByText('Sessions').closest('div') as HTMLElement;
-    expect(within(sessionsHeader).queryByText('2 sessions')).toBeNull();
+    // The loose rows wear no caption; the project header owns the total.
+    expect(within(list).queryByText('Sessions')).toBeNull();
+    const ungrouped = within(list).getByRole('group', { name: 'Ungrouped sessions' });
     const sessionPaper = wallet.closest('.bg-set-sessions') as HTMLElement;
     expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
     expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
     const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;
     expect(within(projectHeader).getByText('4 sessions')).toBeInTheDocument();
 
-    // The session set starts under its own word and holds neither filed row.
-    const loose: string[] = [];
-    for (let node = sessionsHeader.nextElementSibling; node; node = node.nextElementSibling) {
-      const id = node.querySelector('[data-session-id]')?.getAttribute('data-session-id');
-      if (id) loose.push(id);
-    }
-    expect(loose).toEqual([ROWS[2].id, ROWS[3].id]);
+    // The ungrouped rows hold neither filed row.
+    const loose = [...ungrouped.querySelectorAll('[data-session-id]')].map((row) => row.getAttribute('data-session-id'));
+    expect([...new Set(loose)]).toEqual([ROWS[2].id, ROWS[3].id]);
   });
 
   // A group takes a session out of the list, never out of the search: under a query the
@@ -384,7 +380,7 @@ describe('ProjectGroup groups', () => {
   it('answers a query with one set that still holds the filed sessions', async () => {
     mount(machine(), undefined, 'session');
 
-    expect(await screen.findByText('Sessions')).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Ungrouped sessions' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull();
     expect(screen.queryByText('Groups')).toBeNull();
     expect(
@@ -475,8 +471,7 @@ describe('ProjectGroup groups', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for Wallet work' }));
     expect(within(sheet(`Groups in ${ROOT}`)).getByText('New session').closest('button')).toBeDisabled();
     await user.click(document.body);
-    await user.click(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` }));
-    expect(within(sheet(`Sessions in ${ROOT}`)).getByText('New session').closest('button')).toBeEnabled();
+    expect(screen.getByRole('button', { name: `New session in ${STORY_NEWER_PROJECT.name}` })).toBeEnabled();
   });
 
   it('imports a session into the group of its menu, and into the project from the sessions menu', async () => {
@@ -485,8 +480,8 @@ describe('ProjectGroup groups', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for Wallet work' }));
     await user.click(within(sheet(`Groups in ${ROOT}`)).getByRole('button', { name: /^Import snapshot/ }));
     expect(importSnapshot).toHaveBeenLastCalledWith(conn, ROOT, WALLET);
-    await user.click(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` }));
-    await user.click(within(sheet(`Sessions in ${ROOT}`)).getByRole('button', { name: /^Import snapshot/ }));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: /^Import snapshot/ }));
     expect(importSnapshot).toHaveBeenLastCalledWith(conn, ROOT);
   });
 
@@ -560,7 +555,6 @@ describe('ProjectGroup groups', () => {
   // the menu of a project, of its groups or of its sessions.
   it.each([
     { dots: `Actions for ${STORY_NEWER_PROJECT.name}`, label: STORY_NEWER_PROJECT.name },
-    { dots: `Actions for sessions in ${ROOT}`, label: `Sessions in ${ROOT}` },
     { dots: 'Actions for Wallet work', label: `Groups in ${ROOT}` },
   ])('closes the menu of "$dots" with Escape', async ({ dots, label }) => {
     const { user } = mount();
@@ -618,6 +612,9 @@ describe('ProjectGroup groups', () => {
       'Change folder',
       'New group',
       'Show archived groups',
+      'Select sessions',
+      'Import snapshot(.vissnap, or ATIF .json)',
+      'Show archived sessions',
       'Copy path',
       'Settings',
       'Delete project',
@@ -665,12 +662,12 @@ describe('ProjectGroup groups', () => {
       [],
     );
     const name = STORY_NEWER_PROJECT.name;
-    expect(await screen.findByRole('button', { name: `Actions for sessions in ${ROOT}` })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Ungrouped sessions' })).toBeInTheDocument();
     expect(screen.queryByText('Groups')).toBeNull();
     expect(screen.queryByRole('button', { name: `Actions for groups in ${ROOT}` })).toBeNull();
     await user.click(screen.getByRole('button', { name: `Collapse ${name}` }));
     await user.click(screen.getByRole('button', { name: `Expand ${name}` }));
-    expect(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Ungrouped sessions' })).toBeInTheDocument();
     expect(screen.queryByText('Groups')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: `Actions for ${name}` }));
@@ -943,7 +940,7 @@ describe('ProjectGroup groups', () => {
       .mockReturnValueOnce(pending);
     const { user } = mount(machine({ archiveSessions }), undefined, '', ROWS, undefined, async (row) => row);
     await band('Wallet work');
-    await user.click(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` }));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(screen.getByRole('button', { name: 'Archive all' }));
     const confirm = await screen.findByRole('button', { name: 'Archive 1 session' });
     expect(surface(LOOSE.id)).not.toBeNull();
@@ -1155,7 +1152,7 @@ describe('ProjectGroup groups', () => {
       const { client } = mount();
       await enter();
       fireEvent.click(checkbox(ROWS[0]));
-      await enter(sessionsActions);
+      await enter(`Actions for ${STORY_NEWER_PROJECT.name}`);
       expect(screen.queryByRole('checkbox', { name: `Select ${ROWS[0].title}` })).toBeNull();
       expect(selectAll('Sessions')).not.toBeChecked();
       fireEvent.click(selectAll('Sessions'));
@@ -1420,7 +1417,7 @@ describe('ProjectGroup groups', () => {
     const single = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[2].id), { dataTransfer: single });
     expect(single.setData).not.toHaveBeenCalledWith('application/vnd.vis.sessions+json', expect.anything());
-    const sessions = screen.getByText('Sessions').parentElement!.parentElement as HTMLElement;
+    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
     const batch = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[1].id), { dataTransfer: batch });
     fireEvent.drop(sessions, { dataTransfer: batch });
@@ -1582,7 +1579,7 @@ describe('ProjectGroup groups', () => {
   it('takes a session out of its group over a loose row or the rest of the Sessions area', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
-    const sessions = screen.getByText('Sessions').parentElement!.parentElement as HTMLElement;
+    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
     const row = strip(sessions, LOOSE.id);
     expect(sessions).toHaveAttribute('data-session-drop');
     const dataTransfer = carrying(ROWS[0].id);
@@ -1603,7 +1600,7 @@ describe('ProjectGroup groups', () => {
   it('finds the full group and Sessions areas under a carried row on touch', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
-    const sessions = screen.getByText('Sessions').parentElement!.parentElement as HTMLElement;
+    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
     // jsdom does not lay out the list; give the two real drop areas their screen boxes.
     for (const [area, top, bottom] of [
       [wallet, 100, 400],
@@ -1642,7 +1639,7 @@ describe('ProjectGroup groups', () => {
   it('takes a session out of its group when it is dropped on the ungrouped set', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
-    const sessions = screen.getByText('Sessions').parentElement as HTMLElement;
+    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
     const dataTransfer = carrying(ROWS[0].id);
     fireEvent.dragOver(sessions, { dataTransfer });
     expect(within(sessions).queryByText('Drop to ungroup')).toBeNull();
@@ -1657,7 +1654,7 @@ describe('ProjectGroup groups', () => {
   it('leaves an ungrouped session alone when it is dropped on the ungrouped set', async () => {
     const { client } = mount();
     await band('Wallet work');
-    const sessions = screen.getByText('Sessions').parentElement as HTMLElement;
+    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
     const dataTransfer = carrying(LOOSE.id);
     fireEvent.drop(sessions, { dataTransfer });
     expect(client.assignSessionGroup).not.toHaveBeenCalled();
@@ -1711,7 +1708,7 @@ describe('ProjectGroup groups', () => {
       ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', undefined, true, SHELF_ROWS,
     );
     // One page of sessions is one page: that set has nothing to step through.
-    const sessions = screen.getByText('Sessions').parentElement as HTMLElement;
+    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
     expect(within(sessions).queryByRole('navigation')).toBeNull();
   });
 
@@ -1861,16 +1858,16 @@ describe('ProjectGroup groups', () => {
     },
   );
 
-  it('keeps the Sessions page when the Groups archive opens', async () => {
-    const deep = { rows: ROWS, total: 24, awaiting: [], grouped: [], nextCursor: '' };
-    const client = machine({ heldProjectPage: () => deep, listProjectPage: vi.fn(async () => deep) });
-    const { user } = mount(client);
-    const sessions = (await screen.findByText('Sessions')).parentElement as HTMLElement;
-    const steps = within(sessions).getByRole('navigation', {
-      name: `Pages of ${STORY_NEWER_PROJECT.name} sessions`,
-    });
-    await user.click(within(steps).getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(within(steps).getByText('Page 2 of 3')).toBeInTheDocument());
+  it('reads deeper from the top at the end of the list, and keeps that depth when the Groups archive opens', async () => {
+    const rows = Array.from({ length: 10 }, (_, index) => ({ ...LOOSE, id: `deep-${index}`, title: `Deep ${index}` }));
+    const deep = { rows, total: 24, awaiting: [], grouped: [], nextCursor: '' };
+    const listProjectPage = vi.fn(async (_root: string, _limit: number) => deep);
+    const client = machine({ heldProjectPage: () => deep, listProjectPage });
+    const { user } = mount(client, undefined, '', rows);
+    expect(screen.queryByRole('navigation', { name: `Pages of ${STORY_NEWER_PROJECT.name} sessions` })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Show more sessions' }));
+    await waitFor(() => expect(listProjectPage.mock.calls.at(-1)?.slice(1, 3)).toEqual([20, '']));
+    const asked = listProjectPage.mock.calls.length;
 
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
@@ -1879,66 +1876,7 @@ describe('ProjectGroup groups', () => {
         ROOT, expect.any(AbortSignal), 'only', ARCHIVED_BANDS,
       ),
     );
-    expect(within(steps).getByText('Page 2 of 3')).toBeInTheDocument();
-  });
-
-  // Regression: the gateway ships the shelves with the HEAD window alone, because
-  // re-sending the whole filed fleet under every cursor cost 184KB for a second page of
-  // five sessions. A tail answer therefore carries no shelves, and a page turn that read
-  // that absence as "this project has no bands" emptied every band on page two.
-  it('keeps the group shelves when the Sessions page turns', async () => {
-    const filed: Session = {
-      ...STORY_NEWER_PROJECT.rows[0],
-      id: 'filed-only',
-      title: 'Filed only',
-      group_id: WALLET,
-    };
-    // The row is reachable through the SHELF alone: the machine's own window holds the
-    // loose rows, so a band that forgets its shelf has nothing left to paint.
-    const loose = STORY_NEWER_PROJECT.rows;
-    const head = { rows: loose, total: 24, awaiting: [], grouped: [filed], nextCursor: 'after-10' };
-    const tail = { rows: loose, total: 24, awaiting: [], grouped: [], nextCursor: '' };
-    const listProjectPage = vi.fn(async (_root: string, _limit: number, after: string) =>
-      after ? tail : head,
-    );
-    const client = machine({ heldProjectPage: () => head, listProjectPage });
-    const { user } = mount(client, undefined, '', loose);
-    const wallet = await band('Wallet work');
-    expect(wallet.querySelector('[data-session-id="filed-only"]')).toBeInTheDocument();
-
-    const sessions = (await screen.findByText('Sessions')).parentElement as HTMLElement;
-    const steps = within(sessions).getByRole('navigation', {
-      name: `Pages of ${STORY_NEWER_PROJECT.name} sessions`,
-    });
-    await user.click(within(steps).getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(within(steps).getByText('Page 2 of 3')).toBeInTheDocument());
-    await waitFor(() =>
-      expect(listProjectPage.mock.calls.some((call) => call[2] === 'after-10')).toBe(true),
-    );
-    const still = await band('Wallet work');
-    expect(still.querySelector('[data-session-id="filed-only"]')).toBeInTheDocument();
-  });
-
-  // Regression: tail pages omit grouped rows, so their polls left grouped NEW answers stale.
-  it('refreshes grouped answers while the Sessions list stays on a later page', async () => {
-    const loose = STORY_NEWER_PROJECT.rows;
-    let filed: Session = { ...loose[0], id: 'group-page-new', title: 'Before answer', group_id: WALLET,
-      live: false, is_unread: false, unread_answers: 0 };
-    const head = () => ({ rows: loose, total: 24, awaiting: [], grouped: [filed], nextCursor: 'after-10' });
-    const tail = { rows: loose, total: 24, awaiting: [], grouped: [], nextCursor: '' };
-    const listProjectPage = vi.fn(async (_root: string, _limit: number, after: string) => after ? tail : head());
-    const { user, hold } = mount(machine({ heldProjectPage: head, listProjectPage }), undefined, '', loose);
-    await band('Wallet work');
-    const steps = screen.getByRole('navigation', { name: `Pages of ${STORY_NEWER_PROJECT.name} sessions` });
-    await user.click(within(steps).getByRole('button', { name: 'Next page' }));
-    await within(steps).findByText('Page 2 of 3');
-
-    filed = { ...filed, title: 'Grouped answer ready', is_unread: true, unread_answers: 1,
-      answer_count: 2, turn_count: 2, modified_at: 'new-answer' };
-    hold([...loose]);
-    await waitFor(() => expect(surface(filed.id)).toHaveTextContent('Grouped answer ready'));
-    expect(surface(filed.id)).toHaveTextContent('NEW');
-    expect(within(steps).getByText('Page 2 of 3')).toBeInTheDocument();
+    expect(listProjectPage.mock.calls.slice(asked).some((call) => call[1] === 10)).toBe(false);
   });
 
   it('keeps the archived Groups page when the Sessions archive opens', async () => {
@@ -1954,8 +1892,8 @@ describe('ProjectGroup groups', () => {
     await user.click(within(steps).getByRole('button', { name: 'Next page' }));
     await screen.findByText('Band 15');
 
-    await user.click(screen.getByRole('button', { name: `Actions for sessions in ${ROOT}` }));
-    await user.click(within(sheet(`Sessions in ${ROOT}`)).getByText('Show archived sessions'));
+    await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived sessions'));
     await waitFor(() => expect(within(steps).getByText('Page 2 of 2')).toBeInTheDocument());
     expect(client.listSessionGroups).toHaveBeenLastCalledWith(
       ROOT,

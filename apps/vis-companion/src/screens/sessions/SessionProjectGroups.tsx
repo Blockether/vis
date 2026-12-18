@@ -122,7 +122,6 @@ type SelectionSection = string | null;
 /** Where inside the group sheet the reader is standing (`ProjectGroup`). */
 type MenuStep =
   | { kind: 'root' }
-  | { kind: 'sessions' }
   | { kind: 'bulk'; section: SelectionSection }
   | { kind: 'bulk-move'; section: SelectionSection }
   | { kind: 'new'; from?: 'project' }
@@ -176,7 +175,12 @@ function groupSet(
 
 /** Whether the open menu step belongs to the project's own menu, besides its root. */
 function fromProjectMenu(step: MenuStep | undefined): boolean {
-  return step?.kind === 'drop-project' || (step?.kind === 'new' && step.from === 'project');
+  return (
+    step?.kind === 'drop-project' ||
+    step?.kind === 'archive-all' ||
+    step?.kind === 'archived-all' ||
+    (step?.kind === 'new' && step.from === 'project')
+  );
 }
 
 /** Where the new-group form goes back to, and where it goes after it creates the group. */
@@ -361,9 +365,12 @@ function SessionDropArea({
   areaRef,
   minHeight,
   motionKey,
+  label,
   children,
 }: {
   onDropSession?: (sids: string[]) => void;
+  /** Names an area that has no caption of its own. */
+  label?: string;
   areaRef?: Ref<HTMLDivElement>;
   minHeight?: number;
   /** Names this area to `useListMotion`, so it slides when the groups above it change. */
@@ -376,6 +383,7 @@ function SessionDropArea({
       ref={areaRef}
       style={{ minHeight }}
       className={isOver ? 'bg-white/10' : undefined}
+      {...(label ? { role: 'group', 'aria-label': label } : {})}
       {...(motionKey ? { [MOTION_KEY]: motionKey } : {})}
       {...dropProps}
     >
@@ -451,6 +459,41 @@ function SetHeader({
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * The end of a project's loaded rows. It asks for the next step when it scrolls into
+ * view, and stays a plain button for a reader without a scroll (or a test).
+ */
+function GrowOnReach({ onReach }: { onReach: () => void }) {
+  const ref = useRef<HTMLButtonElement | HTMLDivElement>(null);
+  const asked = useRef(false);
+  const reach = useRef(onReach);
+  useEffect(() => {
+    reach.current = onReach;
+  }, [onReach]);
+  const ask = useCallback(() => {
+    if (asked.current) return;
+    asked.current = true;
+    reach.current();
+  }, []);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) ask();
+      },
+      { rootMargin: '0px 0px 320px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ask]);
+  return (
+    <LoadMore ref={ref} aria-label="Show more sessions" onClick={ask}>
+      Show more sessions
+    </LoadMore>
   );
 }
 
@@ -733,6 +776,50 @@ export type SessionRowsContext = {
   readFloors?: ReadonlyMap<string, number>;
 };
 
+/** A starred session and the machine it lives on. */
+export type PinnedRow = { conn: GatewayConn; session: Session };
+
+/**
+ * The sessions a human starred, above every project. A star is a decision, so the
+ * row stands here rather than in its project, where recency would move it.
+ */
+export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: SessionRowsContext }) {
+  if (rows.length === 0) return null;
+  const { drafts, actions, openRow, readFloors, getClient } = context;
+  const target = actions.deletion.target;
+  return (
+    <section aria-label="Pinned" className="pb-2">
+      <div className="flex min-h-10 items-center bg-panel pl-4 mouse:min-h-8">
+        <span className="font-mono text-meta font-medium text-dialog-hint">Pinned</span>
+      </div>
+      {rows.map(({ conn, session }) => {
+        const key = sessionRowKey(conn, session.id);
+        const pending =
+          target !== null && target.session.id === session.id && machineKey(target.conn) === machineKey(conn);
+        return (
+          <SessionRow
+            key={key}
+            session={session}
+            group={null}
+            draft={drafts[draftMessageKey(getClient(conn).base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
+            conn={conn}
+            needle=""
+            commands={actions.commands}
+            deletion={pending ? {
+              isBusy: actions.deletion.isBusy,
+              error: actions.deletion.error,
+              confirm: actions.deletion.confirm,
+              cancel: actions.deletion.cancel,
+            } : null}
+            isOpen={openRow === key}
+            seenAnswers={readFloors?.get(key)}
+          />
+        );
+      })}
+    </section>
+  );
+}
+
 /** The reader agreement shared by every project on one machine. */
 export type ProjectGroupReading = {
   pageSize: number;
@@ -802,8 +889,6 @@ const NO_ROWS: Session[] = [];
 const NO_REST: ShelfRest[] = [];
 const NO_GROUPS: SessionGroup[] = [];
 
-/** Two project pages are read ahead after the visible page answers. */
-const PAGES_AHEAD = 2;
 
 /**
  * How many of a project's ARCHIVED groups stand on one page of them.
@@ -872,15 +957,10 @@ export const ProjectGroup = memo(function ProjectGroup({
   // therefore disagreed with every page after it, and the last page painted its
   // three real rows and swapped them 119ms later for an unrelated ten.
   //
-  // A PAGE IS A PLACE IN THE PROJECT, NOT A NUMBER. The step belongs to the
-  // screen (`useSessionsPerPage`), so it changes when the device is rotated or
-  // the window opened wider — and page 77 of 102 then names a different stretch
-  // of the history. What the reader is holding is the FIRST ROW on screen, so its
-  // INDEX is what is kept and the page is asked for from there again at the new
-  // step; keeping the number would have sent a reader deep in a project back to
-  // page one through the clamp below.
-  const [first, setFirst] = useState(0);
-  const page = Math.floor(first / pageSize) + 1;
+  // THE LIST GROWS, IT IS NOT TURNED. A project shows its newest rows and reads
+  // one more step from the top each time the reader scrolls to its end.
+  const [steps, setSteps] = useState(1);
+  const depth = steps * pageSize;
   // Each set remembers its own archive view. A search shows every matching row without
   // changing either saved choice; clearing it restores both views.
   const groupRevealKey = projectRevealKey(machineKey(conn), root, 'groups');
@@ -910,17 +990,6 @@ export const ProjectGroup = memo(function ProjectGroup({
   );
   // Where that window starts: `0` for the live wall, which no window cuts.
   const bandOffset = bandWindow?.offset ?? 0;
-  // The page that index FALLS IN, from its first row: the reader keeps a ROW, and
-  // the page is the grid that row lands on at the step the screen now holds.
-  const start = (page - 1) * pageSize;
-  // WHERE A PAGE BEGINS IS A ROW, NOT A COUNT: first row index → the cursor of the
-  // row before it, learned one answer at a time as the project is walked. Index 0
-  // is the top of the project and needs no cursor at all. A cursor NAMES a row, so
-  // the place survives everything the fleet does under the reader, which an offset
-  // into an ordering recomputed per request could not (`state/list-sessions-page`).
-  const [initialCursors] = useState(() => new Map<number, string>([[0, '']]));
-  const cursors = useRef(initialCursors);
-  const readAheadAt = useRef<number | null>(null);
   // Deeper windows belong to this group. The client also snapshots each project's
   // head, so projects outside the machine's head window survive a remount.
   const pins = useRef<ProjectWindows>(new Map());
@@ -936,7 +1005,6 @@ export const ProjectGroup = memo(function ProjectGroup({
   // The page LAST ANSWERED, whichever it is: its place, rows, and the project's own
   // count travel together. A slow answer must never put one page's number over another's rows.
   const [paged, setPaged] = useState<{
-    start: number;
     rows: Session[];
     total: number;
     awaiting: Session[];
@@ -953,7 +1021,6 @@ export const ProjectGroup = memo(function ProjectGroup({
     );
     return held
       ? {
-          start: 0,
           rows: held.rows,
           total: held.total,
           awaiting: held.awaiting,
@@ -1052,12 +1119,10 @@ export const ProjectGroup = memo(function ProjectGroup({
   const revealSessions = (on: boolean) => {
     writeProjectFold(sessionRevealKey, on);
     setIsSessionRevealed(on);
-    // Cursors and the held page name this session view, not the other one.
-    cursors.current = new Map([[0, '']]);
-    readAheadAt.current = null;
+    // The held rows and the depth name this session view, not the other one.
     asked.current = '';
     setPaged(null);
-    setFirst(0);
+    setSteps(1);
     fold(true);
   };
   // Even an empty project can have archived groups or start a new session.
@@ -1073,15 +1138,13 @@ export const ProjectGroup = memo(function ProjectGroup({
   // COMPLETE (the search fanout narrows a list it was given), so its pages are cut
   // below instead of read here.
   //
-  // A page turn may warm the next cursors. Routine checks read only the page on screen.
-  //
   // A HIDDEN LIST READS ONLY FOR A MOVE. Behind an open session a page is read only
   // for a `revision` that no page read answered yet: the read after a sent message.
   // The reader then goes back to the new order. Hiding the list reads nothing, and a
   // hidden read warms no transcript and reads no page ahead.
   // Only a head in the wall's own view can answer it. Remember an absent page too:
   // an older gateway needs a separate wall read, which can then run in parallel.
-  const readGroupsAside = groupArchived !== archived || start > 0;
+  const readGroupsAside = groupArchived !== archived;
   const [answeredWall, setAnsweredWall] = useState<{
     page: SessionGroupPage | null;
     view: ArchiveView;
@@ -1092,49 +1155,27 @@ export const ProjectGroup = memo(function ProjectGroup({
     setAnsweredWall((held) => held?.page === page && held.view === view && held.offset === offset && held.read === read
       ? held : { page, view, offset, read });
   }, []);
-  const sessionSetRef = useRef<HTMLDivElement>(null);
-  const pageLayout = `${pageSize}\u0000${archived}\u0000${needle}`;
-  const [pageFootprint, setPageFootprint] = useState<{ layout: string; height: number } | null>(
-    null,
-  );
-  const goToPage = (next: number) => {
-    // A shorter page must not shrink the scroller and push the reader back into Groups.
-    // Reserve this set's outgoing height, not the groups above it. A different page size,
-    // search or archive view starts with its own natural height.
-    const set = sessionSetRef.current;
-    if (set) setPageFootprint({ layout: pageLayout, height: set.getBoundingClientRect().height });
-    const offset = (next - 1) * pageSize;
-    readAheadAt.current = offset;
-    setFirst(offset);
-  };
   const pageRevision = useRef(revision);
   useEffect(() => {
     if (!isShowing || searching) return;
     if (!isVisible && revision === pageRevision.current) return;
     const control = new AbortController();
     let live = true;
-    // The deepest place this group has walked to that is not past the one asked
-    // for. Page one needs no cursor; a number tapped out of nowhere is asked for
-    // from there with a `limit` spanning the gap, and the TAIL of that one answer
-    // is the page — a cursor can only ever be the row a page ended on.
-    let from = start;
-    while (from > 0 && !cursors.current.has(from)) from -= 1;
-    const after = cursors.current.get(from) ?? '';
-    const limit = start - from + pageSize;
+    // Every read asks from the top of the project, as deep as the list has grown.
+    const limit = depth;
     const api = getClient(conn);
     // A page this group already HOLDS paints in the frame of the tap that asked for
     // it. Only when the question changed: a poll that moved the list under an unchanged
     // page must not repaint it from a validator that is about to be revalidated anyway.
     // The window over the BANDS is part of that question: the shelves are the other half
     // of this answer, so turning their page repaints from the page held for it.
-    const question = `${limit}\u0000${after}\u0000${bandWindow ? bandOffset : ''}\u0000${shelfLimit}`;
+    const question = `${limit}\u0000${bandWindow ? bandOffset : ''}\u0000${shelfLimit}`;
     if (question !== asked.current) {
       asked.current = question;
-      const held = api.heldProjectPage(root, limit, after, pins.current, archived, bandWindow, shelfLimit);
+      const held = api.heldProjectPage(root, limit, '', pins.current, archived, bandWindow, shelfLimit);
       if (held)
         setPaged({
-          start,
-          rows: held.rows.slice(start - from),
+          rows: held.rows,
           total: held.total,
           awaiting: held.awaiting,
           grouped: held.grouped ?? NO_ROWS,
@@ -1144,37 +1185,20 @@ export const ProjectGroup = memo(function ProjectGroup({
           read: groupsRead,
         });
     }
-    const answersWall = !readGroupsAside && !after;
+    const answersWall = !readGroupsAside;
     const noteWall = (page: SessionGroupPage | null | undefined) => {
       answerWall(page ?? null, archived, bandOffset, groupsRead);
       noteRefresh('page', groupsRead);
-    };
-    const readAhead = async (startAt: number, nextCursor: string) => {
-      if (!isVisible || readAheadAt.current !== start) return;
-      readAheadAt.current = null;
-      let at = startAt;
-      let cursor = nextCursor;
-      for (let ahead = 0; isVisible && ahead < PAGES_AHEAD && cursor; ahead += 1) {
-        const next = await api.listProjectPage(
-          root, pageSize, cursor, pins.current, control.signal, false, archived, bandWindow,
-          false, shelfLimit,
-        );
-        if (!live) return;
-        if (next.rows.length === 0) break;
-        if (next.nextCursor) cursors.current.set(at + next.rows.length, next.nextCursor);
-        at += next.rows.length;
-        cursor = next.nextCursor;
-      }
     };
     void (async () => {
       try {
         const answer = await api.listProjectPage(
           root,
           limit,
-          after,
+          '',
           pins.current,
           control.signal,
-          start === 0,
+          true,
           archived,
           bandWindow,
           isVisible,
@@ -1182,29 +1206,17 @@ export const ProjectGroup = memo(function ProjectGroup({
         );
         if (!live) return;
         pageRevision.current = revision;
-        if (answer.nextCursor) cursors.current.set(from + answer.rows.length, answer.nextCursor);
         setPaged((held) => ({
-          start,
-          rows: keepUnchanged(held?.rows ?? NO_ROWS, answer.rows.slice(start - from)),
+          rows: keepUnchanged(held?.rows ?? NO_ROWS, answer.rows),
           total: answer.total,
           awaiting: answer.awaiting,
-          // The gateway ships the shelves with the HEAD window alone. A tail read
-          // therefore answers without them, and the bands already on screen for this
-          // same view and band window stay exactly as the head painted them.
-          grouped:
-            after === '' || held?.view !== archived || held?.bandOffset !== bandOffset
-              ? keepUnchanged(held?.grouped ?? NO_ROWS, answer.grouped)
-              : held.grouped,
-          groupedRest:
-            after === '' || held?.view !== archived || held?.bandOffset !== bandOffset
-              ? (answer.groupedRest ?? NO_REST)
-              : held.groupedRest,
+          grouped: keepUnchanged(held?.grouped ?? NO_ROWS, answer.grouped),
+          groupedRest: answer.groupedRest ?? NO_REST,
           bandOffset,
           view: archived,
           read: groupsRead,
         }));
         if (answersWall) noteWall(answer.groupPage);
-        await readAhead(from + answer.rows.length, answer.nextCursor);
       } catch {
         // A read that failed, or one this effect replaced, leaves the page already
         // on screen standing: an unreachable machine is said once, by its own band.
@@ -1215,7 +1227,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       control.abort();
     };
   }, [
-    conn, root, start, pageSize, isVisible, isShowing, searching, archived, bandWindow,
+    conn, root, depth, isVisible, isShowing, searching, archived, bandWindow,
     bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, readGroupsAside, answerWall,
     shelfLimit,
   ]);
@@ -1263,14 +1275,9 @@ export const ProjectGroup = memo(function ProjectGroup({
     conn, root, isVisible, isShowing, searching, groupArchived, readGroupsAside, bandWindow,
     bandOffset, getClient, groupsRead, revision, pageCheck, noteRefresh, answerWall, shelfLimit,
   ]);
-  // The count under the header and the pages beside it are ONE number — the
-  // project's own total, as the gateway counted it. Under a query the complete
+  // The project's own total, as the gateway counted it. Under a query the complete
   // answer is on this device, and then what is on screen is the honest count.
   const total = searching ? sessions.length : (paged?.total ?? tally.count);
-  const pageCount = Math.max(1, Math.ceil(Math.max(total, 1) / pageSize));
-  const shownPage = searching
-    ? Math.min(page, pageCount)
-    : Math.min(paged ? Math.floor(paged.start / pageSize) + 1 : 1, pageCount);
   // The archived bands are paged out of the archive's own total, the same way: the steps
   // over them print how many pages of ARCHIVED GROUPS this project has, not how many are
   // on screen. The live wall is never paged, so it is always one page.
@@ -1283,26 +1290,21 @@ export const ProjectGroup = memo(function ProjectGroup({
       : 1,
     groupPageCount,
   );
-  // A PAGE ARRIVES OVER THE ONE BEFORE IT, NEVER OVER A HOLE. The read a step takes
-  // lands a beat after the tap, and a group that painted nothing meanwhile lost its
-  // rows, its height AND the pager the thumb had just pressed — the reflow this seam
-  // exists to end. The last page answered therefore stays on the glass until the next
-  // one lands, and its number stays attached to those rows for that whole wait. Only
-  // page ONE has something else to open on: what this device holds of this project,
-  // out of the machine's own window.
+  // A DEEPER READ ARRIVES OVER THE ROWS BEFORE IT, NEVER OVER A HOLE. The rows last
+  // answered stay on the glass until the next answer lands. Before the first answer the
+  // list opens on what this device holds of this project, out of the machine's window.
   const pageRows = paged?.rows ?? null;
-  // Those held rows are a HEAD, not a page — a project deeper than the machine's window
-  // has none of them — so they are only painted when they can fill the page. A group
-  // that would otherwise paint three rows and swap them for twelve waits the one read
-  // out instead, which is the reflow this seam exists to end.
+  // Those held rows are a HEAD, so they are only painted when they can fill the first
+  // step. A group that would paint three rows and swap them for twelve waits the read out.
   const held = sessions.slice(0, pageSize);
   // AND THE MACHINE'S HEAD WINDOW IS THE ACTIVE LIST. A reveal has only its own read to
   // paint from, so it waits that read out rather than opening on the rows it is not about.
-  const headFills =
-    !isSessionRevealing && start === 0 && held.length >= Math.min(pageSize, tally.count);
+  const headFills = !isSessionRevealing && held.length >= Math.min(pageSize, tally.count);
   const painting = searching
-    ? sessions.slice((shownPage - 1) * pageSize, shownPage * pageSize)
+    ? sessions.slice(0, depth)
     : (pageRows ?? (headFills ? held : NO_ROWS));
+  // The end of the list asks for one more step once the last one has landed.
+  const hasMore = painting.length >= depth && depth < total;
   // A ROW THIS DEVICE JUST CHANGED IS THE ROW IT PAINTS. A star or a rename is
   // echoed into the list this screen holds the moment the gateway answers the
   // PATCH; the window carrying it is a read of its own and lands a beat later, so
@@ -1429,12 +1431,6 @@ export const ProjectGroup = memo(function ProjectGroup({
       return gid === undefined ? row : { ...row, group_id: gid };
     });
   }, [shelved, rows, pendingMoves]);
-  useEffect(() => {
-    // The project shrank under the pager (a deletion, a smaller step): the page that
-    // no longer exists becomes the first one rather than the last one a reader never
-    // asked for.
-    if (page > pageCount) setFirst(0);
-  }, [page, pageCount]);
   useEffect(() => {
     // The wall shrank under its own steps (a band deleted, a band put away): the same
     // rule as the page above, on the other list.
@@ -1701,7 +1697,10 @@ export const ProjectGroup = memo(function ProjectGroup({
   };
   // A range belongs to what this project actually paints, not to rows on another page
   // or a folded shelf. Keep its anchor even though the first plain click opens a session.
-  const listed = searching ? painted : filed.loose;
+  // A starred row stands in Pinned, above the projects; a search still finds it here.
+  const listed = searching || isSessionRevealing
+    ? (searching ? painted : filed.loose)
+    : filed.loose.filter((session) => !isFavorite(session));
   const groupShelf = (id: string) =>
     shelfRows(nestAgentSessions(filed.byGroup.get(id) ?? NO_ROWS), shelfLimits[id] ?? SHELF_ROWS);
   // Subagent sessions stand under the session that started them, in shift-selection order too.
@@ -1716,7 +1715,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         ...nestAgentSessions(listed).map(({ session }) => session.id),
       ];
   const selectionScope = JSON.stringify([
-    page, groupPage, pageSize, needle, archived, groupArchived, isShowing,
+    groupPage, needle, archived, groupArchived, isShowing,
   ]);
   const anchor = useRef<{ id: string; scope: string } | null>(null);
   const clearAnchor = () => { anchor.current = null; };
@@ -2426,16 +2425,6 @@ export const ProjectGroup = memo(function ProjectGroup({
       </div>
     );
 
-  const pager =
-    pageCount > 1 ? (
-      <Pager
-        page={shownPage}
-        pageCount={pageCount}
-        onPage={goToPage}
-        label={`${project} sessions`}
-      />
-    ) : null;
-
   // The archived bands' own steps, over the set they move. The live wall, and an archive
   // that fits on one page, show none of this (`Pager`).
   const groupPager =
@@ -2679,7 +2668,6 @@ export const ProjectGroup = memo(function ProjectGroup({
                   </p>
                 )}
                 {bands.map((band) => {
-                  const held = filed.byGroup.get(band.id) ?? NO_ROWS;
                   const isBandOpen = isGroupOpen(band.id);
                   return (
                     <SessionDropArea
@@ -2735,39 +2723,37 @@ export const ProjectGroup = memo(function ProjectGroup({
               </div>
             )}
             <SessionDropArea
-              areaRef={sessionSetRef}
               motionKey="sessions"
-              minHeight={
-                pageCount > 1 && pageFootprint?.layout === pageLayout
-                  ? pageFootprint.height
-                  : undefined
-              }
+              label="Ungrouped sessions"
               onDropSession={
                 hasGroups && !isSessionRevealing ? (ids) => void dropSessions(ids, null) : undefined
               }
             >
-              {/* A band files into itself; this area takes a session back out. */}
-              <SetHeader
-                label="Sessions"
-                selection={selecting === null ? sectionSelection : undefined}
-                isArchived={isSessionRevealing}
-                navigation={pager}
-                action={
-                  <Button
-                    size="icon"
-                    aria-label={`Actions for sessions in ${root}`}
-                    variant="ghost"
-                    aria-haspopup="dialog"
-                    aria-expanded={menu?.step.kind === 'sessions' || bulkMenu?.section === null}
-                    onClick={(event) => openMenu(event.currentTarget, selecting === null
-                      ? { kind: 'bulk', section: null }
-                      : { kind: 'sessions' })}
-                  >
-                    <DotsIcon className="size-3.5" />
-                  </Button>
-                }
-              />
+              {/* The loose rows carry no caption. A header shows only while it has
+                  something to say: a selection, or the archived view. */}
+              {(selecting === null || isSessionRevealing) && (
+                <SetHeader
+                  label="Sessions"
+                  selection={selecting === null ? sectionSelection : undefined}
+                  isArchived={isSessionRevealing}
+                  action={selecting === null ? (
+                    <Button
+                      size="icon"
+                      aria-label={`Actions for sessions in ${root}`}
+                      variant="ghost"
+                      aria-haspopup="dialog"
+                      aria-expanded={bulkMenu?.section === null}
+                      onClick={(event) => openMenu(event.currentTarget, { kind: 'bulk', section: null })}
+                    >
+                      <DotsIcon className="size-3.5" />
+                    </Button>
+                  ) : undefined}
+                />
+              )}
               {nestAgentSessions(listed).map(nestedRow)}
+              {hasMore && isShowing && (
+                <GrowOnReach key={depth} onReach={() => setSteps((held) => held + 1)} />
+              )}
               {emptySessions && (
                 <p className="px-4 py-3 font-mono text-meta text-dialog-hint">
                   No archived sessions in this project.
@@ -2831,15 +2817,9 @@ export const ProjectGroup = memo(function ProjectGroup({
         <DropdownMenuContent
           label={
             bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Group')
-            : menu.step.kind === 'project' || menu.step.kind === 'drop-project'
+            : menu.step.kind === 'project' || fromProjectMenu(menu.step)
               ? project
-              : `${
-                  menu.step.kind === 'sessions' ||
-                  menu.step.kind === 'archive-all' ||
-                  menu.step.kind === 'archived-all'
-                    ? 'Sessions'
-                    : 'Groups'
-                } in ${project}`
+              : `Groups in ${project}`
           }
           at={menu.at}
         >
@@ -2919,54 +2899,6 @@ export const ProjectGroup = memo(function ProjectGroup({
                   {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
-            if (step.kind === 'sessions')
-              return (
-                <>
-                  <DropdownMenuItem
-                    title="New session"
-                     icon={<NewSessionIcon className="size-3.5" />}
-                    disabled={creating?.at === creationKey(base, root)}
-                    onSelect={() => {
-                      setMenu(null);
-                      void onNewSession(conn, root);
-                    }}
-                  />
-                  <DropdownMenuItem
-                    title="Select sessions"
-                    icon={<SelectIcon className="size-3.5" />}
-                    disabled={listed.length === 0}
-                    onSelect={() => startSelectMode(null)}
-                  />
-                  <DropdownMenuItem
-                    title="Import snapshot"
-                    note="(.vissnap, or ATIF .json)"
-                    icon={<UploadIcon className="size-3.5" />}
-                    onSelect={() => {
-                      setMenu(null);
-                      importSnapshot(conn, root);
-                    }}
-                  />
-                  <DropdownMenuItem
-                    title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
-                    icon={<ArchiveIcon className="size-3.5" />}
-                    onSelect={() => {
-                      revealSessions(!isSessionRevealed);
-                      setMenu(null);
-                    }}
-                  />
-                  {rowActions.commands.archive && !isSessionRevealing && (
-                    <DropdownMenuItem
-                      title={searching ? 'Archive all matches' : 'Archive all'}
-                      icon={<ArchiveIcon className="size-3.5" />}
-                      disabled={isBusy}
-                      onSelect={() =>
-                        void archiveAll(searching ? sessions.map((session) => session.id) : undefined)
-                      }
-                    />
-                  )}
-                  {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
-                </>
-              );
             if (step.kind === 'archive-all') {
               const count = step.preview.length;
               const stay =
@@ -2979,7 +2911,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                     title={count > 0 ? 'Keep them' : 'Back'}
                     icon={<ArchiveIcon className="size-3.5" />}
                     disabled={isBusy}
-                    onSelect={() => goTo({ kind: 'sessions' })}
+                    onSelect={() => goTo({ kind: 'project' })}
                   />
                   {count > 0 ? (
                     <DropdownMenuItem
@@ -3067,6 +2999,39 @@ export const ProjectGroup = memo(function ProjectGroup({
                       setMenu(null);
                     }}
                   />
+                  <DropdownMenuItem
+                    title="Select sessions"
+                    icon={<SelectIcon className="size-3.5" />}
+                    disabled={listed.length === 0}
+                    onSelect={() => startSelectMode(null)}
+                  />
+                  <DropdownMenuItem
+                    title="Import snapshot"
+                    note="(.vissnap, or ATIF .json)"
+                    icon={<UploadIcon className="size-3.5" />}
+                    onSelect={() => {
+                      setMenu(null);
+                      importSnapshot(conn, root);
+                    }}
+                  />
+                  <DropdownMenuItem
+                    title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
+                    icon={<ArchiveIcon className="size-3.5" />}
+                    onSelect={() => {
+                      revealSessions(!isSessionRevealed);
+                      setMenu(null);
+                    }}
+                  />
+                  {rowActions.commands.archive && !isSessionRevealing && (
+                    <DropdownMenuItem
+                      title={searching ? 'Archive all matches' : 'Archive all'}
+                      icon={<ArchiveIcon className="size-3.5" />}
+                      disabled={isBusy}
+                      onSelect={() =>
+                        void archiveAll(searching ? sessions.map((session) => session.id) : undefined)
+                      }
+                    />
+                  )}
                   <DropdownMenuItem
                     title="Copy path"
                     icon={<CopyIcon className="size-3.5" />}
