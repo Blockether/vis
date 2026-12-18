@@ -34,22 +34,29 @@ fn fixture(name: &str, answer: &str) -> String {
     format!(
         r#"from __future__ import annotations
 
+import errno
 from pathlib import Path
 from blockether import vis
 
-ext = vis.Extension({name:?}, description="Test a loose extension.")
+ext = vis.Extension({name:?}, description="Test a loose extension.", prompt="Use greet.")
 base = Path(__file__).parent
 message = (base / "message.txt").read_text()
 try:
     (base / "write-check.txt").write_text("no")
-except PermissionError:
-    pass
+except OSError as error:
+    if error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+        raise
 else:
     raise AssertionError("the source directory is writable")
 try:
     (base.parent / "outside-marker.txt").read_text()
 except PermissionError:
     pass
+except FileNotFoundError:
+    # The Linux mount namespace hides the parent marker entirely.
+    import sys
+    if sys.platform != "linux":
+        raise
 else:
     raise AssertionError("the parent directory is readable")
 
@@ -153,6 +160,8 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
     }
     assert_eq!(invoke(&extensions).await, "old-sibling");
     assert!(!local.join("write-check.txt").exists());
+    let marker = local.parent().unwrap().join("outside-marker.txt");
+    assert_eq!(fs::read_to_string(marker).unwrap(), "private");
     let (extensions, declarations, failures) = Extensions::load_report(
         home.clone(),
         Some(root_dir.clone()),
@@ -177,7 +186,7 @@ async fn pinned_discovery_binds_frozen_sources_and_safe_repository_contributions
 
 from pathlib import Path
 
-ext = vis.Extension({name:?}, description="Grouped test tools.", permissions={{
+ext = vis.Extension({name:?}, description="Grouped test tools.", prompt="Use greet.", permissions={{
     "files": [{{"path": "${{root}}/helpers", "mode": "read", "reason": "Read the test message."}}]
 }})
 
@@ -448,7 +457,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let explicit = root_dir.join("glob/pack");
     let greet = |prefix| {
         format!(
-            "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?})\nasync def greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
+            "from __future__ import annotations\nfrom blockether import vis\next = vis.Extension('hello', description={prefix:?}, prompt='Use greet.')\nasync def greet() -> str:\n    \"\"\"Return the test message.\"\"\"\n    return {prefix:?}\next.expose(greet, name='greet')\n"
         )
     };
     source(&global, "global.py", greet("global"));
@@ -466,7 +475,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
     let realm = ConfigSources::default();
     let scan = || pick(&home, &user, Some(&root_dir), realm, &runtime, &resources);
     let (rows, failures) = scan().await.unwrap();
-    assert_eq!(failures.len(), 0);
+    assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].declaration["description"], "explicit");
     assert_eq!(rows[0].source_dir.as_ref(), Some(&explicit));
@@ -482,7 +491,7 @@ async fn pinned_discovery_honors_scope_globs_reload_and_manifest_precedence() {
 
     let manifest = scratch.0.join("manifest");
     source(&manifest, "vis-extension.json", serde_json::to_vec(&json!({
-        "name":"hello","version":"1.0.0","description":"Reviewed package.","category":"tools",
+        "name":"hello","version":"1.0.0","description":"Reviewed package.","category":"tools","prompt":"Use greet.",
         "contract_version":2,"implementations":{(runtime.descriptor().id.clone()):"greeter.py"},
         "tools":[{"id":"greet","doc":"Return a greeting.","parameters":[],"result":{"type":"string"}}]
     })).unwrap());

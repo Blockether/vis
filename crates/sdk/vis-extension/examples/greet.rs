@@ -27,7 +27,9 @@ async fn greet(cx: &CallContext, args: Greet) -> Result<String> {
 }
 
 fn main() -> Result<()> {
-    let extension = Extension::new().tool(greet);
+    let extension = Extension::new()
+        .prompt("Use greet to say hello to a person by name.")
+        .tool(greet);
     #[cfg(feature = "manifest")]
     if vis_extension::manifest::command(
         &extension,
