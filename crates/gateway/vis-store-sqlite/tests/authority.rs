@@ -215,16 +215,51 @@ fn fresh_gateway_proof_per_ancestor_not_an_online_phone() {
                 |link, c| Some(live(link, gateway, c, time))
             ));
         }
+    });
+}
+
+#[test]
+fn challenge_expires_on_logical_time() {
+    fixture("logical-window", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let mut clock = [20, 5021].into_iter();
-        assert!(!db.admits_remote(
+        assert!(
+            !db.admits_remote(
+                chain,
+                READ,
+                &[READ],
+                || clock.next(),
+                |link, c| Some(live(link, gateway, c, 20))
+            ),
+            "expired logical challenge accepted"
+        );
+        assert_eq!(clock.len(), 0);
+    });
+}
+
+#[test]
+fn challenge_expires_even_if_logical_time_stalls() {
+    fixture("elapsed-window", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
+        let mut samples = 0;
+        let admitted = db.admits_remote(
             chain,
             READ,
             &[READ],
-            || clock.next(),
-            |link, c| Some(live(link, gateway, c, 20))
-        ));
+            || {
+                samples += 1;
+                if samples == 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(5001));
+                }
+                Some(20)
+            },
+            |link, c| Some(live(link, gateway, c, 20)),
+        );
+        assert_eq!(samples, 2);
+        assert!(!admitted, "expired monotonic challenge accepted");
     });
 }
+
 #[test]
 fn rollback_cannot_revive_expired_grant() {
     fixture("time", |path, anchor, chain, _, gateway| {

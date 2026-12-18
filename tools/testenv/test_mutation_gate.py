@@ -2,6 +2,7 @@
 from subprocess import CompletedProcess
 import unittest
 
+from guard_mutations import classify as classify_guard
 from mutation_gate import TARGETS, TEST, classify, gate
 
 
@@ -62,6 +63,27 @@ class MutationGateTest(unittest.TestCase):
         self.review["decisions"].append(row)
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_guard_needs_one_exact_failure_and_its_assertion(self):
+        log = ("test suite::guard ... FAILED\nthread 'suite::guard' panicked at src/lib.rs:1:1:\n"
+               "assertion failed: denied\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 2 filtered out\n")
+        result = CompletedProcess([], 101, log, "")
+        self.assertEqual(classify_guard(result, "suite::guard", "assertion failed: denied"), "killed")
+        mask = "assertion `left == right` failed: mask 0"
+        failure = log.replace("assertion failed: denied", mask + "\n  left: true\n right: false")
+        self.assertEqual(classify_guard(CompletedProcess([], 101, failure, ""), "suite::guard", mask), "killed")
+        for status, text in [(1, log), (101, "build error"), (101, log * 2),
+                             (101, log.replace("guard", "other")), (101, log.replace("denied", "unrelated")),
+                             (101, log.replace("0 ignored", "1 ignored")),
+                             (101, log.replace("assertion failed:", "unrelated panic\nassertion failed:")),
+                             (0, "test result: ok. 0 passed; 0 failed; 0 ignored;")]:
+            with self.subTest(status=status, text=text), self.assertRaises(ValueError):
+                classify_guard(CompletedProcess([], status, text, ""), "suite::guard", "assertion failed: denied")
+        with self.assertRaises(ValueError):
+            classify_guard(result, "suite::guard", None)
+        passed = "test suite::guard ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;"
+        result = CompletedProcess([], 0, passed, "")
+        self.assertEqual(classify_guard(result, "suite::guard", None), "survived")
 
     def test_only_the_expected_assertion_counts(self):
         assertion = TARGETS[self.name][-1]
