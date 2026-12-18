@@ -37,6 +37,8 @@ it('refreshes an empty catalog and shows detected devices and media support', as
   }));
   expect(await screen.findByText('No generation models found.')).toBeVisible();
   expect(screen.getByText('No generation backends detected.')).toBeVisible();
+  expect(screen.queryByText('models/generation/<id>/model.gguf')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'About Model files' }));
   expect(screen.getByText('models/generation/<id>/model.gguf')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('humanizer')).toBeVisible();
@@ -55,10 +57,12 @@ it('keeps GGUF text available without media and explains unavailable MLX', async
     models: [vision, { id: 'apple', backend: 'mlx', projector: false, available: false }],
   }));
   expect(await screen.findByText('llama.cpp · ready')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'About llama.cpp' }));
   expect(screen.getByText(/libmtmd/)).toBeVisible();
   expect(screen.getByText('GGUF · projector present, media unavailable')).toBeVisible();
   expect(screen.getByText('Missing MLX runtime')).toBeVisible();
   expect(screen.getByText('MLX safetensors · backend unavailable')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'About Model files' }));
   expect(screen.getByText('tokenizer.json')).toBeVisible();
   expect(screen.getByText('tokenizer_config.json')).toBeVisible();
   expect(searchMachine([], 'mlx').isGenerationShown).toBe(true);
@@ -69,6 +73,7 @@ it('retries a failed request and explains a missing llama.cpp backend', async ()
     models: [], backends: [{ ...llama, available: false, media: false, devices: [] }],
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'About llama.cpp' }));
   expect(await screen.findByText(/libllama/)).toBeVisible();
   expect(screen.queryByText(/Could not list/)).toBeNull();
 });

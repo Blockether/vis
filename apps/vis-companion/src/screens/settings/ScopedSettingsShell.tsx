@@ -13,7 +13,7 @@ export function ScopedSettingsShell({ target, catalogLabel, onClose, children }:
   // The split keeps one height on a phone. Session settings need no repeated title.
   return (
     <Dialog variant="split" onOpenChange={onClose}>
-      <DialogContent title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
+      <DialogContent className="settings-view border-0 sm:border-0" title={`${scope[0].toUpperCase()}${scope.slice(1)} settings`}
         subtitle={scope === 'session' ? undefined : label ?? catalogLabel ?? target_id}
         onClose={onClose} manageFocus>
         {children}

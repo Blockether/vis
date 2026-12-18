@@ -1,3 +1,4 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
@@ -61,35 +62,40 @@ export function GenerationModelsPanel({ client }: { client: Client }) {
         <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation backends detected.</Text>
       )}
       {catalog?.backends.map((backend) => (
-        <div key={backend.id} className="space-y-1 px-3 py-2 [overflow-wrap:anywhere] sm:px-4">
-          <div className="flex flex-wrap justify-between gap-2">
+        <div key={backend.id} className="px-3 [overflow-wrap:anywhere] sm:px-4">
+          <div className="flex min-h-9 flex-wrap items-center gap-2">
             <span>{backend.id === 'mlx' ? 'MLX' : backend.id} · {backend.available ? 'ready' : 'unavailable'}</span>
-            <Text variant="description">Devices: {backend.devices.join(', ') || 'none detected'}</Text>
+            <SettingInfo label={backend.id} hint={backendHint(backend)} />
+            <Text variant="description" className="ml-auto">Devices: {backend.devices.join(', ') || 'none detected'}</Text>
           </div>
           {backend.reason && <Text as="p" variant="description">{backend.reason}</Text>}
-          <Text as="p" variant="description">{backendHint(backend)}</Text>
         </div>
       ))}
       {catalog?.models.length === 0 && (
         <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation models found.</Text>
       )}
       {catalog?.models.map((model) => (
-        <div key={`model:${model.id}`} className="flex flex-wrap justify-between gap-2 px-3 py-2 sm:px-4">
+        <div key={`model:${model.id}`} className="flex min-h-9 flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
           <span className="break-all">{model.id}</span>
           <Text variant="description">{modelLabel(model, catalog)}</Text>
         </div>
       ))}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-        <Text as="p" variant="description" role="status" className="[overflow-wrap:anywhere]">
-          {failed ? 'Could not list generation models.' : !catalog ? 'Checking generation models…' : (
-            <>
-              Ready means the backend is available. This check does not test model weights.<br />
-              In the gateway home, use one folder per model:<br />
-              llama.cpp: add <code>models/generation/&lt;id&gt;/model.gguf</code>. For media, add the matching <code>mmproj.gguf</code> beside it.<br />
-              MLX (Apple Silicon, text only): put <code>config.json</code>, <code>tokenizer.json</code>, <code>tokenizer_config.json</code> and the <code>*.safetensors</code> weights in <code>models/generation/&lt;id&gt;/</code>.
-            </>
-          )}
-        </Text>
+        {failed || !catalog ? (
+          <Text role="status" variant="description">{failed ? 'Could not list generation models.' : 'Checking generation models…'}</Text>
+        ) : (
+          <span className="flex items-center">
+            <Text variant="label">Model files</Text>
+            <SettingInfo label="Model files" hint={(
+              <>
+                Ready means the backend is available. This check does not test model weights.<br />
+                In the gateway home, use one folder per model:<br />
+                llama.cpp: add <code>models/generation/&lt;id&gt;/model.gguf</code>. For media, add the matching <code>mmproj.gguf</code> beside it.<br />
+                MLX (Apple Silicon, text only): put <code>config.json</code>, <code>tokenizer.json</code>, <code>tokenizer_config.json</code> and the <code>*.safetensors</code> weights in <code>models/generation/&lt;id&gt;/</code>.
+              </>
+            )} />
+          </span>
+        )}
         <Button size="panel" variant="outline" disabled={!catalog && !failed} onClick={() => setRefresh((n) => n + 1)}>{failed ? 'Retry' : 'Refresh'}</Button>
       </div>
     </SettingsItemList>

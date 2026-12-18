@@ -1,3 +1,4 @@
+import './settings.css';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
@@ -93,10 +94,7 @@ export function SettingsColumn({
   const isWide = useWideColumns();
   const fold = disclosure && !isWide ? disclosure : null;
   const body = (
-    // Separate panels inside the column; the settings grid separates columns.
-    // Side by side, the last band also gets a rule, so it does not look open at the end.
-    // Stacked, the grid rule follows the column. No trailing rule above the bottom safe area.
-    <div className="min-w-0 divide-y divide-edge sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overscroll-contain sm:[&>:last-child]:border-b sm:[&>:last-child]:border-edge-strong">
+    <div className="min-w-0 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:overscroll-contain">
       {children}
     </div>
   );
@@ -123,7 +121,7 @@ export function SettingsColumn({
   );
   return (
     <section className="flex min-w-0 flex-col sm:min-h-0">
-      <header className="min-w-0 shrink-0 border-b border-edge-strong bg-level-machine">
+      <header className="min-w-0 shrink-0 bg-level-machine">
         <SettingsHeader action={action} disclosure={fold}>
           {titleBlock}
         </SettingsHeader>
@@ -144,7 +142,7 @@ export const SettingsBandsOpen = createContext(false);
  */
 export const SettingsNested = createContext(false);
 /**
- * Whether a settings page shows its bands as cards: a heading over a rounded box of
+ * Whether a settings page shows its bands as cards: a heading over a list of
  * rows, always open. The Settings screen does this for its one-section page.
  */
 export const SettingsCards = createContext(false);
@@ -285,8 +283,8 @@ export function SettingsPanel({
 
   if (isCard) {
     return (
-      <section ref={sectionRef} className="min-w-0 pt-6 first:pt-0">
-        <header className="flex min-h-9 items-center gap-3 px-1 pb-3">
+      <section ref={sectionRef} className="min-w-0 pt-2 first:pt-0">
+        <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
           {titleBlock}
           {action}
         </header>
@@ -301,7 +299,7 @@ export function SettingsPanel({
   if (isNested && !fold && !action && !meta && !note) {
     return (
       <section className="min-w-0 bg-panel">
-        <header className="flex items-center gap-2 px-3 py-2 sm:px-4 before:w-3 before:border-t before:border-edge-strong after:flex-1 after:border-t after:border-edge-strong">
+        <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
           <Text as={TitleHeading} variant="group" aria-level={level} className="break-words">{title}</Text>
         </header>
         <div>{children}</div>
@@ -309,12 +307,6 @@ export function SettingsPanel({
     );
   }
   return (
-    // A BAND, not a card. This section used to carry its own frame inside the
-    // dialog's frame, so every settings group sat in a box inside a box — two
-    // concentric hairlines 16px apart, and a third around each control inside it.
-    // The dialog is the only box; a group is separated from the next by the one
-    // rule its container divides on, exactly as a project is separated from the
-    // next in the sessions list.
     <section ref={sectionRef} className="min-w-0 bg-panel">
       {/* A HEADER LINE IS NOT A COMPETITION FOR ONE ROW. The status used to be
           `shrink-0` beside the name, so it took its whole intrinsic width first
@@ -347,8 +339,6 @@ export function SettingsPanel({
           {titleBlock}
         </SettingsHeader>
       </header>
-      {/* A visible body owns one header divider; an empty body adds no second rule.
-          A closed fold leaves the page when its close motion ends. */}
       {fold ? (
         <CollapsibleContent open={fold.isOpen} onOpened={revealGrown} className="empty:hidden">
           {children}

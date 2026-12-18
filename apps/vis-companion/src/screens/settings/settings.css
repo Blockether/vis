@@ -1,0 +1,26 @@
+/* Shared controls keep their normal style outside the settings dialogs. */
+.settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea),
+.settings-view .divide-y > * {
+  border-width: 0;
+  border-radius: 0;
+}
+
+.settings-view :is([data-slot="item"], [data-slot="item-choice"], [data-slot="item-choice-cell"]) {
+  min-height: 2.25rem;
+  padding-block: 0;
+}
+
+.settings-view [data-slot="select-trigger"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-view [data-slot="select-trigger"]:focus-visible {
+  text-decoration: underline;
+}
+
+@media (width >= 40rem) {
+  .settings-view [role="tab"] {
+    padding-inline: 1rem;
+  }
+}

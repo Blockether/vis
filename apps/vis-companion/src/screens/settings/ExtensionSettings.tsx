@@ -34,7 +34,7 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
   return (
     <SettingsSection key={String(searching)} title="Skills" headingLevel={headingLevel} defaultOpen={searching || undefined}>
       <Tabs label="Skills" choices={choices} selected={active.id} onSelect={setSelected}
-        className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' }}>
+        className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch bg-panel-2' }}>
         {rows(active)}
       </Tabs>
     </SettingsSection>

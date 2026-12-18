@@ -1,12 +1,11 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { SearchIcon } from '../../components/icons';
 import { onSettingsChanged, type GatewayClient } from '../../lib/gateway';
 import type { SettingDecidedIn, SettingValue, SettingsResponse, SettingsTarget, Toggle, ToggleGroup } from '../../lib/types';
 import { OpenMachineSettings, OpenScopedSettings } from '../../lib/open-settings';
 import { filterSettings, flattenSettings, replaceSetting, settingsSections, settingWriteMessage } from '../../lib/setting-tree';
 import { Alert } from '@/components/ui/alert';
-import { CloseButton, Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { SettingsSearch } from '@/components/ui/settings-search';
 import { Text } from '@/components/ui/text';
 import { McpServersPanel, SettingRow, settingPreview, settingTree } from './MachineSettings';
 import { ExtensionsPanel, SkillSources, splitExtensionSkills, isSkillGroup, hasExtensionNotice, isExtensionGroup, type SettingHead } from './ExtensionSettings';
@@ -158,26 +157,8 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     <SettingMachine.Provider value={settingMachine}>
       <ScopedSettingsShell target={target} catalogLabel={data?.label} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
-          <div className="sticky top-0 z-10 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
-            <Input
-              ref={searchInput}
-              type="search"
-              icon={<SearchIcon className="size-4" />}
-              action={search && (
-                <CloseButton aria-label="Clear settings search" onClick={clearSearch} />
-              )}
-              aria-label="Search settings"
-              placeholder="Search settings"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && search) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  clearSearch();
-                }
-              }}
-            />
+          <div className="sticky top-0 z-10 bg-panel-2 px-3 pt-1 sm:px-4">
+            <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} />
             {data && needle && matches > 0 && (
               <Text as="p" variant="meta" role="status" className="mt-2">
                 {matches} {matches === 1 ? 'match' : 'matches'}
@@ -203,8 +184,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           {data && (groups.length > 0 || !needle) && (
             // A search opens every band again, so a folded band cannot hide a match.
             <SettingsBandsOpen.Provider value={bandsOpen || Boolean(needle)}>
-            {/* `divide-y` rules only between bands, so the last band gets its own rule and does not look open. */}
-            <div className="divide-y divide-edge [&>:last-child]:border-b [&>:last-child]:border-edge">
+            <div className="space-y-2">
               {groups.filter((group) => !isExtensionGroup(group) && !isSkillGroup(group)).map((group) => <SettingsPanel key={needle ? `${group.id}:search` : group.id} title={group.title} headingLevel={3}>
                 {rows(group)}
               </SettingsPanel>)}

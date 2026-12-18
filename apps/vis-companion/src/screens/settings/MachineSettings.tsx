@@ -81,7 +81,7 @@ export function EnumSetting({
 }) {
   return (
     <Select
-      className="w-28 self-center sm:w-40"
+      className="w-28 self-center justify-end border-0 bg-transparent pr-0 sm:w-40"
       aria-label={toggle.label}
       aria-busy={busy}
       value={typeof toggle.value === 'string' ? toggle.value : ''}
@@ -141,8 +141,8 @@ export function StringSetting({
     <form
       // A one-line value sits on the right, like the switch and picker rows.
       className={multiline
-        ? 'flex min-w-0 flex-col gap-2 px-3 py-2 sm:px-4'
-        : 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2 sm:px-4'}
+        ? 'flex min-h-9 min-w-0 flex-col justify-center gap-2 px-3 py-1 sm:px-4'
+        : 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-0.5 min-h-9 sm:px-4'}
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && !disabled && changed && canSave) {
@@ -157,7 +157,7 @@ export function StringSetting({
         <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {multiline ? <textarea aria-label={toggle.label} value={draft} disabled={busy || disabled}
-        className="min-h-24 w-full rounded-md border border-field-edge bg-input p-2 font-mono text-meta"
+        className="min-h-24 w-full bg-input p-2 font-mono text-meta"
         onChange={(event) => setDraft(event.target.value)} /> : <div className="w-40 sm:w-56">
         <Input
           aria-label={toggle.label}
@@ -243,7 +243,7 @@ export function SecretSetting({
       />
     );
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2 sm:px-4">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-0.5 min-h-9 sm:px-4">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SettingInfo label={toggle.label} hint={toggle.description} />
@@ -377,7 +377,7 @@ export function ValueSetting({
   };
   return (
     <form
-      className="flex min-w-0 flex-col gap-2 px-3 py-2 sm:px-4"
+      className="flex min-h-9 min-w-0 flex-col justify-center gap-2 px-3 py-1 sm:px-4"
       noValidate={toggle.type === 'number'}
       onSubmit={(event) => {
         event.preventDefault();
@@ -546,13 +546,13 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
           <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
         ) : (
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-1 sm:px-4">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-9 items-center gap-x-2 gap-y-1 px-3 sm:px-4">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="break-words">{toggle.label}</Text>
+              <div className="flex items-center">
+                <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
                 {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
-                  <span className="bg-thinking-surface px-1 font-mono text-ui text-warn">Experimental</span>
+                  <span className="ml-2 bg-thinking-surface px-1 font-mono text-ui text-warn">Experimental</span>
                 )}
                 <SettingTag />
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
@@ -599,7 +599,7 @@ export function machineSections(groups: readonly ToggleGroup[] | null): { id: Ma
     ...(found?.extensions.length ? [{ id: 'extensions' as const, title: 'Extensions' }] : []),
   ];
 }
-const settingsTabBar = { className: 'flex min-h-9 items-stretch border-b border-edge-strong bg-panel-2' };
+const settingsTabBar = { className: 'flex min-h-9 items-stretch bg-panel-2' };
 
 function routingLabel(row: Toggle) {
   if (row.id === 'model_routing') return 'Agents';
@@ -897,14 +897,8 @@ export function MachineSettings({
   const isPage = (id: MachineSection) => !only || only === id;
 
   return (
-    // Groups run FULL BLEED and are divided by one rule, so the dialog's own frame is
-    // the only box on the screen. A banner still needs air, so it brings its own
-    // rather than padding every group to get it. The stack also RULES ITS OWN TOP:
-    // `divide-y` draws only BETWEEN groups, so the first band opened straight onto
-    // the machine row that owns it with nothing between them, and Providers read as
-    // part of that row instead of the first thing under it.
     <SettingMachine.Provider value={settingMachine}>
-    <div className="min-w-0 touch-pan-y divide-y divide-edge-strong overflow-x-hidden border-t border-edge-strong">
+    <div className="min-w-0 touch-pan-y overflow-x-hidden">
       {err && (
         <div className="p-3 sm:p-4">
           <Alert variant="destructive">{err}</Alert>
@@ -967,7 +961,7 @@ export function MachineSettings({
               routing={route && (
                 <Tabs label="Routing" selected={route.id} onSelect={setRouteId}
                   choices={modelRows.map((row) => ({ id: row.id, label: routingLabel(row) }))}
-                  className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch border-b border-edge-strong' }}>
+                  className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch' }}>
                   {settingRow({ ...route, label: routingLabel(route) })}
                 </Tabs>
               )}
@@ -1480,9 +1474,8 @@ export function McpServersPanel({
     openForm: (server: McpServer) => actionHandlers.current.openForm(server),
   }));
 
-  // Editing owns its divider; an add form uses the enclosing list or panel boundary.
   const form = showForm && (
-    <div className={`space-y-3 bg-panel-2 p-3 ${editing ? 'border-t border-edge-strong' : ''}`}>
+    <div className="space-y-3 bg-panel-2 p-3">
       {!editing && (
         <div className="grid grid-cols-2 gap-1" role="group" aria-label="MCP transport">
           {(['stdio', 'streamable_http'] as const).map((kind) => (
@@ -1527,7 +1520,7 @@ export function McpServersPanel({
               value={args}
               onChange={(event) => setArgs(event.target.value)}
               placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/path'}
-              className="min-h-24 w-full resize-y rounded-md border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-24 w-full resize-y bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:outline-none mouse:text-ui"
             />
           </FormLabel>
           <FormLabel label="Working directory (optional)">
@@ -1551,7 +1544,7 @@ export function McpServersPanel({
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
-              className="min-h-20 w-full resize-y rounded-md border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-20 w-full resize-y bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:outline-none mouse:text-ui"
             />
           </FormLabel>
         </>
@@ -1598,7 +1591,7 @@ export function McpServersPanel({
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
-              className="min-h-20 w-full resize-y rounded-md border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-20 w-full resize-y bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:outline-none mouse:text-ui"
             />
           </FormLabel>
         </>
@@ -1611,7 +1604,7 @@ export function McpServersPanel({
           Validated {test.name}: {test.tools.length} tools discovered.
         </Alert>
       )}
-      <div className="flex flex-wrap justify-end gap-2 border-t border-edge-strong pt-2">
+      <div className="flex flex-wrap justify-end gap-2 pt-2">
         <Button variant="outline" disabled={busy !== null} onClick={() => closeForm()}>
           Cancel
         </Button>
@@ -1781,9 +1774,42 @@ export function McpServersPanel({
                   )
                 }
               >
-                <div className="flex min-h-13 min-w-0 items-center gap-2 pl-3 sm:pl-4 mouse:min-h-0">
-                  {/* Enablement leads the row; connection status remains in its
-                      trailing text. Config-file settings are visible but read-only. */}
+                <div className="flex min-h-9 min-w-0 items-center gap-2 px-3 sm:px-4">
+                  <div
+                    role="group"
+                    aria-label={server.name}
+                    aria-description={state.label}
+                    className="flex min-w-0 flex-1 items-center gap-2 py-2"
+                  >
+                    <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                      <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-2">
+                        <Text variant="label" className="[overflow-wrap:anywhere]">
+                          {server.name}
+                        </Text>
+                        {!server.is_managed && (
+                          <Text
+                            variant="meta"
+                            className="shrink-0"
+                            title="Listed from a hand-written config file; edit it there."
+                          >
+                            Config file
+                          </Text>
+                        )}
+                      </span>
+                      <Text
+                        variant="meta"
+                        className="min-w-0 truncate"
+                        title={server.transport === 'stdio' ? server.command : maskedQuery(server.url ?? '')}
+                      >
+                        {server.transport === 'stdio' ? homeifyPath(server.command) : maskedQuery(server.url ?? '')}
+                      </Text>
+                    </span>
+                    {server.enabled && !needsSignIn && state.word && (
+                      <span className={`shrink-0 ${state.tone}`} title={state.label}>
+                        <Text variant="meta" ink="inherit">{state.word}</Text>
+                      </span>
+                    )}
+                  </div>
                   <Switch
                     label={`${server.name} MCP server`}
                     checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
@@ -1801,41 +1827,6 @@ export function McpServersPanel({
                     }
                     onCheckedChange={() => void toggle(server)}
                   />
-                  <div
-                    role="group"
-                    aria-label={server.name}
-                    aria-description={state.label}
-                    className="flex min-w-0 flex-1 items-center gap-3 py-2"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Text variant="label" className="[overflow-wrap:anywhere]">
-                          {server.name}
-                        </Text>
-                        {!server.is_managed && (
-                          <Text
-                            variant="meta"
-                            className="shrink-0"
-                            title="Listed from a hand-written config file; edit it there."
-                          >
-                            Config file
-                          </Text>
-                        )}
-                      </span>
-                      <Text
-                        variant="meta"
-                        className="block truncate"
-                        title={server.transport === 'stdio' ? server.command : maskedQuery(server.url ?? '')}
-                      >
-                        {server.transport === 'stdio' ? homeifyPath(server.command) : maskedQuery(server.url ?? '')}
-                      </Text>
-                    </span>
-                    {server.enabled && !needsSignIn && state.word && (
-                      <span className={`shrink-0 ${state.tone}`} title={state.label}>
-                        <Text variant="meta" ink="inherit">{state.word}</Text>
-                      </span>
-                    )}
-                  </div>
                 </div>
               </SwipeActions>
               {showForm && editing?.name === server.name && form}

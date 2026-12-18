@@ -223,7 +223,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
   const [isOpen, setOpen] = useState(isAdded);
   const bodyId = useId();
   return (
-    <div className="overflow-hidden rounded-lg border border-edge">
+    <div className="overflow-hidden">
       <CollapsibleTrigger
         open={isOpen}
         aria-controls={isOpen ? bodyId : undefined}
@@ -236,7 +236,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         {count > 1 && ' '}
         {count > 1 && <span className="ms-auto shrink-0 tabular-nums">{index + 1} / {count}</span>}
       </CollapsibleTrigger>
-      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 border-t border-edge-strong p-3">
+      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 p-3">
         {children}
       </CollapsibleContent>
     </div>
@@ -586,12 +586,11 @@ function RequestRules({
     );
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2">
-      <ListHeader label={`Add allowed request to rule ${rule}`} onAdd={() => onChange([...rows, { method: 'GET' }])}>
+      <ListHeader label={`Add allowed request to rule ${rule}`}
+        hint="Requests allowed beyond the access level, for example POST to /v1/issues/**."
+        onAdd={() => onChange([...rows, { method: 'GET' }])}>
         Allowed requests
       </ListHeader>
-      <Text as="p" variant="description">
-        Requests allowed beyond the access level, for example POST to /v1/issues/**.
-      </Text>
       {rows.map((entry, index) => {
         const row = objectValue(entry);
         return (

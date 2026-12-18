@@ -3,7 +3,7 @@ import { SettingInfo } from '@/components/ui/setting-info';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, MinusIcon } from '../../components/icons';
+import { MinusIcon } from '../../components/icons';
 import { ACCENTS, FONTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
@@ -59,9 +59,7 @@ export function AppearanceRows({ show, theme, value, busy, onTheme, onChange }: 
                     <MinusIcon className="size-4 -rotate-45" />
                   </span>
                 ) : (
-                  <span data-accent={color} className="grid size-4 place-items-center bg-(--swatch) text-(--primary-fg)">
-                    {value.accent === color && <CheckIcon className="size-3" />}
-                  </span>
+                  <span data-accent={color} className="size-4 bg-(--swatch) group-aria-pressed:h-7" />
                 )}
               </Button>
             ))}

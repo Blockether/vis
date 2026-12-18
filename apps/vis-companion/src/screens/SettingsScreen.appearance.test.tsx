@@ -17,7 +17,10 @@ it('keeps theme, font and accent in General and restores them on launch', async 
   expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
   const select = async (name: string, option: string) => {
     await user.click(screen.getByRole('combobox', { name }));
-    await user.click(await screen.findByRole('option', { name: option }));
+    const current = await screen.findByRole('option', { selected: true });
+    expect(current).toHaveClass('aria-selected:bg-accent', 'aria-selected:text-accent-foreground');
+    expect(current.querySelector('svg')).toBeNull();
+    await user.click(screen.getByRole('option', { name: option }));
   };
   await select('Theme', 'Tokyo Night');
   await select('Font', 'System');

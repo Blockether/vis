@@ -129,7 +129,10 @@ it('adds a preset from the chosen one, edits it and deletes it back to the first
   // A custom preset is copied slot by slot.
   expect(within(form).getByRole('textbox', { name: /Finish/ })).toHaveValue('~/Sounds/done.wav');
   expect(within(form).getByRole('textbox', { name: /Question/ })).toHaveValue('glass');
-  expect(within(form).getByText(/Leave a sound empty for silence/)).toBeVisible();
+  expect(screen.queryByText(/Leave a sound empty for silence/)).toBeNull();
+  await actor.click(within(form).getByRole('button', { name: 'About Sounds' }));
+  expect(screen.getByText(/Leave a sound empty for silence/)).toBeVisible();
+  await actor.keyboard('{Escape}');
   const name = within(form).getByRole('textbox', { name: 'Name' });
   await actor.clear(name);
   await actor.type(name, 'classic');

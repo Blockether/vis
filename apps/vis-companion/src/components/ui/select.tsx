@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 import { useBackLayer } from '../../lib/edge-back';
-import { CheckIcon, DropdownChevronIcon } from '../icons';
+import { DropdownChevronIcon } from '../icons';
 import { selectVariants } from './select-variants';
 import { showOption, useAnchoredLayer } from './use-anchored-layer';
 
@@ -322,7 +322,7 @@ export const Select = forwardRef<
               aria-label={props['aria-label']}
               aria-labelledby={props['aria-labelledby'] ?? (props['aria-label'] ? undefined : triggerId)}
               aria-multiselectable={multiple ? true : undefined}
-              className="absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-dialog-edge bg-panel font-mono text-ui text-white shadow-float"
+              className="absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain bg-input font-mono text-ui text-white shadow-float"
               onKeyDown={onListKeyDown}
             >
               {rows.map((row, index) => (
@@ -336,12 +336,9 @@ export const Select = forwardRef<
                   aria-disabled={row.disabled || undefined}
                   data-disabled={row.disabled ? '' : undefined}
                   onClick={(event) => commit(row, event.currentTarget)}
-                  className="flex min-h-8 select-none items-center gap-1.5 px-2 py-1 outline-none aria-selected:bg-panel-2 data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled])]:hover:text-accent-ink focus-visible:underline mouse:min-h-6 mouse:py-0.5"
+                  className="flex min-h-8 select-none items-center gap-1.5 px-2 py-1 outline-none aria-selected:bg-accent aria-selected:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled],[aria-selected=true])]:hover:text-accent-ink focus-visible:underline mouse:min-h-6 mouse:py-0.5"
                 >
                   <span className="min-w-0 flex-1 break-words">{row.label}</span>
-                  <span aria-hidden="true" className="ml-auto flex size-3 shrink-0 items-center justify-center">
-                    {row.isChosen && <CheckIcon className="size-3" />}
-                  </span>
                 </div>
               ))}
             </div>

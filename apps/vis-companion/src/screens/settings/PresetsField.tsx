@@ -1,5 +1,5 @@
 import { SettingInfo } from '@/components/ui/setting-info';
-import { useContext, useId, useState } from 'react';
+import { useContext, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ItemConfirm } from '@/components/ui/item';
@@ -83,7 +83,6 @@ export function PresetsField({
   const options: PresetsOptions = toggle.editor_options ?? { slots: [], builtin: [] };
   const value = presetsValue(toggle.value, options);
   const machine = useContext(SettingMachine);
-  const helpId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [isDeleteAsked, setDeleteAsked] = useState(false);
   const [preview, setPreview] = useState<{ key: string; note?: string } | null>(null);
@@ -253,7 +252,7 @@ export function PresetsField({
       {draft && (
         <form
           aria-label={draft.editing === undefined ? 'New preset' : `Edit ${draft.editing}`}
-          className="flex min-w-0 flex-col gap-3 border-t border-edge-strong pt-3"
+          className="flex min-w-0 flex-col gap-3 pt-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!locked && !problem) void submit();
@@ -270,10 +269,10 @@ export function PresetsField({
           {problem && (
             <Text as="p" variant="description" className="-mt-2 text-err" role="alert">{problem}</Text>
           )}
-          <Text as="p" id={helpId} variant="description">
-            Leave a sound empty for silence. Enter a built-in preset id
-            {exampleId ? `, such as ${exampleId},` : ''} or the path of a sound file on the gateway machine.
-          </Text>
+          <div className="flex items-center">
+            <Text variant="label">Sounds</Text>
+            <SettingInfo label="Sounds" hint={`Leave a sound empty for silence. Enter a built-in preset id${exampleId ? `, such as ${exampleId},` : ''} or the path of a sound file on the gateway machine.`} />
+          </div>
           {options.slots.map((slot) => {
             const key = `draft:${slot.id}`;
             const text = draft.slots[slot.id] ?? '';
@@ -283,7 +282,6 @@ export function PresetsField({
                   <Input
                     value={text}
                     disabled={locked}
-                    aria-describedby={helpId}
                     action={previewButton(key, slot.id, slot.label, text) || undefined}
                     onChange={(event) => setDraft({ ...draft, slots: { ...draft.slots, [slot.id]: event.target.value } })}
                   />

@@ -79,11 +79,17 @@ it('separates provider accounts, routing and behavior in Models', async () => {
   expect(screen.queryByText('Automatic provider fallback')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show Routing' })).toBeNull();
   expect(screen.getByRole('tab', { name: 'Agents', selected: true })).toHaveClass('bg-accent');
+  expect(screen.queryByText(/^Your main agent/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'About Agents' }));
   expect(screen.getByText(/^Your main agent/)).toBeVisible();
+  await user.keyboard('{Escape}');
   await user.click(screen.getByRole('tab', { name: 'Subagents' }));
   expect(screen.queryByText(/^Your main agent/)).toBeNull();
   expect(screen.getByRole('tablist', { name: 'Subagents' })).toBeVisible();
+  expect(screen.queryByText(/^Subagents handle tasks/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'About Subagents' }));
   expect(screen.getByText(/^Subagents handle tasks/)).toBeVisible();
+  await user.keyboard('{Escape}');
   expect(screen.queryByText('Vis tries the first model with quota left.')).toBeNull();
   expect(screen.queryByText(fixture.row.description)).toBeNull();
   expect(providers).toHaveAttribute('aria-expanded', 'true');

@@ -23,7 +23,6 @@ import {
   MinusIcon,
   PlusIcon,
   ProjectsIcon,
-  SearchIcon,
   SettingsIcon,
   StarIcon,
   ThinkingIcon,
@@ -32,8 +31,8 @@ import {
 import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
-import { CloseButton, Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { SettingsSearch } from '@/components/ui/settings-search';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
@@ -194,13 +193,6 @@ export function SettingsDialog({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      // `/` finds a setting from anywhere outside a field.
-      const target = event.target as HTMLElement | null;
-      if (event.key === '/' && !target?.closest('input, textarea, [contenteditable="true"]')) {
-        event.preventDefault();
-        searchInput.current?.focus();
-        return;
-      }
       if (event.key !== 'Escape') return;
       event.preventDefault();
       // One Escape, one surface: the pairing form closes first, or adding a machine
@@ -269,6 +261,23 @@ export function SettingsDialog({
   const [page, setPage] = useState<Page>(() =>
     startOnMachines ? 'machines' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
   const [isPageShown, setIsPageShown] = useState(Boolean(startOnMachines || providerMachineUrl || machineUrl));
+  useEffect(() => {
+    // Handle the shortcut before the session search behind this dialog.
+    const findSetting = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
+      event.preventDefault();
+      const input = searchInput.current;
+      if (input?.getClientRects().length) input.focus();
+      else {
+        setIsPageShown(false);
+        requestAnimationFrame(() => searchInput.current?.focus());
+      }
+    };
+    window.addEventListener('keydown', findSetting, true);
+    return () => window.removeEventListener('keydown', findSetting, true);
+  }, []);
+
   // Each machine's catalog names its sections; a cached one draws the list at once.
   const [machineGroups, setMachineGroups] = useState<Record<string, readonly ToggleGroup[]>>({});
   const selectedClient = useMemo(() => selected && new GatewayClient(selected), [selected]);
@@ -408,7 +417,7 @@ export function SettingsDialog({
           clearSearchText();
           choose(id);
         }}
-        className="flex min-h-11 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground mouse:min-h-9"
+        className="flex min-h-9 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground"
       >
         <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
@@ -416,8 +425,8 @@ export function SettingsDialog({
     );
   };
   const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
-    <div role="group" aria-label={title} className="px-2 pb-3">
-      <div className="flex min-h-8 items-center gap-2 px-3">
+    <div role="group" aria-label={title} className="px-2 pb-2">
+      <div className="flex min-h-9 items-center gap-2 px-3">
         <Text as="h3" variant="group" className="min-w-0 flex-1 truncate text-dialog-hint">{title}</Text>
         {action}
       </div>
@@ -565,7 +574,7 @@ export function SettingsDialog({
   // this device's own rows. Without one, the page holds one section.
   const content = needle ? (
     <SettingsBandsOpen.Provider key="search" value>
-      <div className="divide-y divide-edge-strong">
+      <div className="space-y-2">
         {machinesList((conn) => machineSettings(conn))}
         {appGeneral}
         {appDiagnostics}
@@ -591,6 +600,7 @@ export function SettingsDialog({
     <Dialog variant="screen" onOpenChange={() => onClose?.()}>
       <DialogContent
         title="Settings"
+        className="settings-view border-0"
         onClose={onClose}
         band={(
           <span className="flex min-w-0 items-center gap-1">
@@ -618,31 +628,13 @@ export function SettingsDialog({
           <nav
             aria-label="Settings sections"
             className={cn(
-              'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 sm:w-72 sm:border-r sm:border-edge-strong',
+              'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 sm:w-72',
               isPageShown && !needle && 'hidden sm:flex',
               needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
             )}
           >
-            <div className="sticky top-0 z-10 bg-panel-2 p-3 sm:px-4">
-              <Input
-                ref={searchInput}
-                type="search"
-                icon={<SearchIcon className="size-4" />}
-                action={search && <CloseButton aria-label="Clear settings search" onClick={clearSearch} />}
-                aria-label="Search settings"
-                placeholder="Search  /"
-                inputClassName="border-0 focus:ring-0"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                onKeyDown={(event) => {
-                  // One Escape, one surface: the search clears before the dialog closes.
-                  if (event.key === 'Escape' && search) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    clearSearch();
-                  }
-                }}
-              />
+            <div className="sticky top-0 z-10 bg-panel-2 px-5 pt-1">
+              <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
             </div>
             {!needle && (
               <>
@@ -681,7 +673,7 @@ export function SettingsDialog({
               !isPageShown && !needle && 'hidden sm:block',
             )}
           >
-            <div className="mx-auto w-full max-w-4xl sm:px-8 sm:py-6">{content}</div>
+            <div className="mx-auto w-full max-w-4xl sm:px-4 sm:pt-1">{content}</div>
           </main>
         </div>
       </DialogContent>

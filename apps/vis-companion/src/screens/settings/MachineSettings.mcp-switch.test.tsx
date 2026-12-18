@@ -41,9 +41,9 @@ async function openServer(patch: Partial<McpServer> = {}) {
 
 // Regression: the requested leading switch replaces the status mark, rather than
 // remaining after the disclosure and overflow actions at the far right.
-it('puts one independent switch before the server name without a disclosure', async () => {
+it('puts one independent switch after the server name without a disclosure', async () => {
   const { client, control, row } = await openServer();
-  expect(control.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  expect(row.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   expect(screen.getAllByRole('switch')).toHaveLength(1);
   expect(row.contains(control)).toBe(false);
   expect(control).toHaveAttribute('aria-checked', 'true');

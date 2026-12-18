@@ -1,3 +1,5 @@
+import { SettingInfo } from '@/components/ui/setting-info';
+import { Text } from '@/components/ui/text';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
@@ -156,7 +158,7 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
     if (live !== null) rememberNotifyVerdict(gateway.url, live);
   }, [live, gateway.url]);
   const shown = live ?? remembered;
-  const hasBanner = Boolean(err) || !supported || blocked;
+  const hasBanner = Boolean(err) || !supported;
 
   // NO ADDRESS IN THE BAND. It printed the machine beside its own title — the same one
   // the row three lines above is named after — and that was reported (paraphrased: drop
@@ -168,6 +170,7 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
       title="Notifications"
       action={
         <NotifyConnectionSwitch
+          blockedHint={blocked ? "Allow notifications in your browser settings to connect this device." : undefined}
           machine={machine}
           isOn={shown ?? false}
           isBusy={busy !== null}
@@ -185,13 +188,6 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
 
           {!supported && (
             <Alert variant="warning">This browser does not support background Web Push.</Alert>
-          )}
-
-          {blocked && (
-            <Alert variant="warning">
-              Notifications are blocked in this browser — allow them in browser settings and this
-              device can connect again.
-            </Alert>
           )}
         </div>
       )}
@@ -271,13 +267,14 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
     if (live !== null) rememberNotifyVerdict(gateway.url, live);
   }, [live, gateway.url]);
   const shown = live ?? remembered;
-  const hasBanner = Boolean(err) || blocked;
+  const hasBanner = Boolean(err);
 
   return (
     <SettingsPanel
       title="Notifications"
       action={
         <NotifyConnectionSwitch
+          blockedHint={blocked ? "Allow notifications for Vis in System Settings on your Mac." : undefined}
           machine={machine}
           isOn={shown ?? false}
           isBusy={busy !== null}
@@ -290,13 +287,6 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
       {hasBanner && (
         <div className="space-y-2 p-3 sm:p-4">
           {err && <Alert variant="destructive">{err}</Alert>}
-
-          {blocked && (
-            <Alert variant="warning">
-              macOS is not delivering alerts from Vis — allow them in System Settings, under
-              Notifications, and this machine can connect again.
-            </Alert>
-          )}
         </div>
       )}
       {children}
@@ -491,7 +481,7 @@ export function NativeNotificationsPanel({
 
   const machine = gateway.label ?? gatewayHost(gateway.url);
   const checking = shown === null;
-  const hasBanner = Boolean(err) || !supported || blocked || Boolean(push && !available);
+  const hasBanner = Boolean(err) || !supported || Boolean(push && !available);
 
   // Same band rule as the web panel: no address, one switch.
 
@@ -500,6 +490,7 @@ export function NativeNotificationsPanel({
       title="Notifications"
       action={
         <NotifyConnectionSwitch
+          blockedHint={blocked ? "Allow notifications for Vis in system settings to connect this device." : undefined}
           machine={machine}
           isOn={shown ?? false}
           isBusy={busy !== null}
@@ -533,13 +524,6 @@ export function NativeNotificationsPanel({
           {!supported && (
             <Alert variant="warning">
               Native alerts need the iOS or Android app. The web build can stay open instead.
-            </Alert>
-          )}
-
-          {blocked && (
-            <Alert variant="warning">
-              Notifications are turned off for Vis in system Settings — turn them on there and this
-              device can connect again.
             </Alert>
           )}
         </div>
@@ -603,6 +587,7 @@ function gatewayHost(url: string): string {
  * three rows above.
  */
 function NotifyConnectionSwitch({
+  blockedHint,
   machine,
   isOn,
   isBusy = false,
@@ -610,6 +595,7 @@ function NotifyConnectionSwitch({
   disabled = false,
   onClick,
 }: {
+  blockedHint?: string;
   /** The paired machine this control speaks for; it names itself in the sentence. */
   machine: string;
   isOn: boolean;
@@ -629,13 +615,21 @@ function NotifyConnectionSwitch({
       ? `Disconnect notifications from ${machine}`
       : `Connect notifications from ${machine}`;
   return (
-    <Switch
-      label={`Notifications from ${machine}`}
-      checked={isOn}
-      isBusy={isWaiting}
-      title={action}
-      disabled={disabled}
-      onCheckedChange={onClick}
-    />
+    <span className="flex items-center gap-2">
+      {blockedHint && (
+        <span className="flex items-center">
+          <Text variant="meta">Blocked</Text>
+          <SettingInfo label="Notifications" hint={blockedHint} />
+        </span>
+      )}
+      <Switch
+        label={`Notifications from ${machine}`}
+        checked={isOn}
+        isBusy={isWaiting}
+        title={action}
+        disabled={disabled}
+        onCheckedChange={onClick}
+      />
+    </span>
   );
 }

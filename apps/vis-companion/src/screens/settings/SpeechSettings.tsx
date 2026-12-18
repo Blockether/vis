@@ -469,12 +469,12 @@ export function VoicesPanel({
                 />
               </SwipeActions>
               {model?.status === 'failed' && model.error && (
-                <div className="border-t border-edge-strong p-3">
+                <div className="p-3">
                   <Alert variant="destructive">{model.error}</Alert>
                 </div>
               )}
               {confirmingInstall === voice.id && (
-                <div className="border-t border-edge-strong">
+                <div>
                   <div className="space-y-2 px-3 pt-3 sm:px-4">
                     <LicenceNotice
                       notice={voice.notice}
@@ -507,7 +507,7 @@ export function VoicesPanel({
 
       {catalogue && (
         <form
-          className="space-y-3 border-t border-edge-strong px-3 py-3 sm:px-4"
+          className="space-y-3 px-3 py-3 sm:px-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (!isTesting) void playSample();
@@ -783,7 +783,7 @@ function EngineProblem({
   }
   const isDownload = state?.status === 'absent';
   return (
-    <div className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
+    <div className="space-y-2 px-3 py-3 sm:px-4">
       {reading?.absence && (
         <Text as="p" variant="description">
           {reading.absence.reasons?.length
@@ -1112,7 +1112,7 @@ export function SpeechEnginesPanel({
           aria-controls="speech-asr-engines"
           onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
         />
-        <CollapsibleContent open={open === 'asr'} id="speech-asr-engines" className="border-t border-edge-strong">
+        <CollapsibleContent open={open === 'asr'} id="speech-asr-engines">
           {asrEngines.length > 0 ? (
             <SettingsItemList>
               {asrEngines.map((engine) => {
@@ -1159,7 +1159,7 @@ export function SpeechEnginesPanel({
           aria-controls="speech-tts-engines"
           onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
         />
-        <CollapsibleContent open={open === 'tts'} id="speech-tts-engines" className="border-t border-edge-strong">
+        <CollapsibleContent open={open === 'tts'} id="speech-tts-engines">
           <section role="group" aria-label="TTS engines" className="min-w-0">
             <SettingsItemList>
               <div data-speech-engine="device" className="grid bg-input">
@@ -1174,14 +1174,14 @@ export function SpeechEnginesPanel({
                 />
                 <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
                   {voices === null && (
-                    <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
+                    <div className="px-3 py-4 sm:px-4">
                       <Text as="p" variant="description">
                         Asking this device what it can speak in…
                       </Text>
                     </div>
                   )}
                   {voices !== null && voices.length === 0 && (
-                    <div className="border-t border-edge-strong px-3 py-4 sm:px-4">
+                    <div className="px-3 py-4 sm:px-4">
                       <Text as="p" variant="description">
                         This device has no system TTS engine installed.
                       </Text>
@@ -1248,7 +1248,7 @@ export function SpeechEnginesPanel({
                         })}
                       </div>
                       {voiceDownloadGuidance && (
-                        <div className="border-t border-edge-strong p-3 sm:p-4">
+                        <div className="p-3 sm:p-4">
                           <Text as="p" variant="description">
                             {voiceDownloadGuidance}
                           </Text>

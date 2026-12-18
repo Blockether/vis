@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { menuPosition, type MenuPosition } from '../../lib/anchored-menu';
 import { InfoIcon } from '../icons';
 import { Button } from './button';
@@ -6,7 +6,7 @@ import { MENU_WIDTH } from './menu-sizes';
 import { Popover, PopoverContent } from './popover';
 import { Text } from './text';
 
-export function SettingInfo({ label, hint }: { label: string; hint?: string }) {
+export function SettingInfo({ label, hint }: { label: string; hint?: ReactNode }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
   const id = useId();
   if (!hint) return null;
@@ -37,7 +37,7 @@ export function SettingInfo({ label, hint }: { label: string; hint?: string }) {
         <InfoIcon className="size-3.5" />
       </Button>
       {at && (
-        <PopoverContent id={id} role="note" size="menu" label={name} at={at} className="overflow-y-auto bg-panel-2 p-3">
+        <PopoverContent id={id} role="note" size="menu" label={name} at={at} className="overflow-y-auto rounded-none border-0 bg-panel-2 p-3">
           <Text variant="description" className="break-words">{hint}</Text>
         </PopoverContent>
       )}

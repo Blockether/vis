@@ -158,7 +158,7 @@ export function DecisionModelsPanel({ client, search }: {
                 toggleModel(model.model_ref);
               }}
             />
-            <CollapsibleContent open={isOpen} id={detailId} className="space-y-2 border-t border-edge-strong px-3 py-3 sm:px-4">
+            <CollapsibleContent open={isOpen} id={detailId} className="space-y-2 px-3 py-3 sm:px-4">
               {hasLicense && (
                 <LicenceNotice notice={model.notice} licence={model.license} licenceUrl={model.license_url} />
               )}

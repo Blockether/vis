@@ -1,3 +1,4 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { useContext, useId, useState } from 'react';
 import { ChevronIcon } from '@/components/icons';
 import { CollapsibleContent } from '@/components/ui/collapsible';
@@ -51,21 +52,17 @@ export function ModelsField({
     : profiles.find(([id]) => id === value.preset)?.[1];
   const content = (
     <>
-      {asPanel ? (
-        <div className="space-y-2 px-3 py-3 sm:px-4">
-          <Text as="p" variant="option" className="leading-relaxed">
+      <div className="flex min-h-9 items-center px-3 sm:px-4">
+        <Text variant="label">{asPanel ? 'Model priority' : toggle.label}</Text>
+        <SettingInfo label={toggle.label} hint={asPanel ? (
+          <>
             {toggle.id === 'subagent_models'
-              ? 'Subagents handle tasks your agent delegates, such as reviewing code or checking tests. Give them a separate model order to keep routine work cheaper without changing the model you chat with.'
-              : 'Your main agent answers your messages and coordinates the work in your session. Put your preferred model first and add alternatives so Vis can keep working when a provider reaches its limit.'}
-          </Text>
-          <Text as="p" variant="option" className="leading-relaxed">
-            Choose Recommended to prioritize quality, cost, or a balance of both. Choose Custom to set the order yourself.
-            Vis checks the list from top to bottom and favors models whose providers have quota left.
-          </Text>
-        </div>
-      ) : toggle.description && (
-        <Text as="p" variant="description" className="break-words px-3 sm:px-4">{toggle.description}</Text>
-      )}
+              ? 'Subagents handle tasks your agent delegates. Give them a separate model order to control cost.'
+              : 'Your main agent answers your messages and coordinates the work in your session.'}
+            {' Choose Recommended to balance quality and cost, or Custom to set the order. Vis uses the first model with quota left.'}
+          </>
+        ) : toggle.description} />
+      </div>
       {machine && (
         <PriorityEditor label={toggle.label} client={machine.client} value={value} isLocked={isLocked} onSave={onSave} />
       )}

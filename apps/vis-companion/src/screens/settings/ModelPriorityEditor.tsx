@@ -1,8 +1,9 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { Button } from '@/components/ui/button';
 import { Item } from '@/components/ui/item';
 import { Tabs } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icons';
+import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icons';
 import { resolvePriority, type ModelChoice, type ModelPresets, type ModelPriority } from '@/lib/model-priority';
 
 const modes = [{ id: 'recommended', label: 'Recommended' }, { id: 'custom', label: 'Custom' }];
@@ -31,21 +32,20 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
   }
   return (
     <Tabs label={label} choices={modes} selected={value.mode} className="space-y-0"
-      bar={{ className: 'flex min-h-9 items-stretch border-y border-edge-strong bg-panel-2' }}
+      bar={{ className: 'flex min-h-9 items-stretch bg-panel-2' }}
       onSelect={(id) => onChange(id === 'custom'
         ? { ...value, mode: 'custom', custom: value.custom ?? models }
         : { ...value, mode: 'recommended' })}>
       {!editing ? (
         <div>
           {profiles.map(([id, label, hint]) => (
-            <Item key={id} selected={value.preset === id} aria-pressed={value.preset === id}
-              onClick={() => onChange({ ...value, preset: id })}>
-              <span className="grid flex-1 text-left">
-                <Text variant="label">{label}</Text>
-                <Text variant="description">{hint}</Text>
-              </span>
-              {value.preset === id && <CheckIcon className="size-4 text-accent-ink" />}
-            </Item>
+            <div key={id} className="flex min-h-9 items-center px-3 has-[[aria-pressed=true]]:bg-accent has-[[aria-pressed=true]]:text-accent-foreground sm:px-4">
+              <Button variant="plain" aria-pressed={value.preset === id} className="min-h-9 flex-1 text-left text-ui aria-pressed:font-bold"
+                onClick={() => onChange({ ...value, preset: id })}>
+                {label}
+              </Button>
+              <SettingInfo label={label} hint={hint} />
+            </div>
           ))}
         </div>
       ) : (
@@ -74,7 +74,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
             ))}
           </ol>
           {!models.length && <Text as="p" variant="description" className="p-4">No models available in this list.</Text>}
-          <Item className="gap-2 border-t border-edge" onClick={onAdd}>
+          <Item className="gap-2" onClick={onAdd}>
             <PlusIcon className="size-4" /> Add model
           </Item>
         </>
