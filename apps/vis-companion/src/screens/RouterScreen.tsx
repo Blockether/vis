@@ -1,3 +1,4 @@
+import { hasHardwarePointer } from '../lib/pointer';
 import { useCallback, useEffect, useLayoutEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { ModelPref, RouterProvider } from '../lib/types';
@@ -271,7 +272,9 @@ export function ProviderRouterDialog({
               <div className="flex h-12 shrink-0 items-center border-b border-edge px-2 [&>*]:flex-1">
                 <Input
                   type="search"
-                  autoFocus
+                  // A touch screen would raise its keyboard over the list; a tap on
+                  // the field still opens it.
+                  autoFocus={hasHardwarePointer()}
                   enterKeyHint="go"
                   autoCorrect="off"
                   autoCapitalize="none"
@@ -341,11 +344,11 @@ export function ProviderRouterDialog({
             </div>
           </div>
           {footKnobs.length > 0 && (
-            <div className="flex h-11 shrink-0 items-center gap-6 overflow-x-auto border-t border-edge px-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-t border-edge px-3 py-2">
               {footKnobs.map(({ key, Icon, knob }) => (
                 <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-2">
                   <Icon className="size-3.5 text-muted" />
-                  <span className="text-muted">{knob.label}</span>
+                  <span className="text-muted max-sm:sr-only">{knob.label}</span>
                   <div className="flex">
                     {knob.choices.map((choice) => (
                       <ButtonBase
