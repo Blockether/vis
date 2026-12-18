@@ -323,7 +323,7 @@ describe('dictation acquisition ownership', () => {
     view.rerenderSession('s2');
     await act(async () => acquisition.reject(new Error('Old microphone failed')));
     expect(screen.queryByText('Old microphone failed')).not.toBeInTheDocument();
-    expect(screen.queryByText('Starting microphone…')).not.toBeInTheDocument();
+    expect(editor()).not.toHaveAttribute('aria-placeholder', 'Starting microphone…');
     expect(screen.getByRole('button', { name: /Dictate message/ })).toBeInTheDocument();
   });
 
@@ -373,7 +373,10 @@ describe('dictation acquisition ownership', () => {
     fireEvent.change(editor(), { target: { value: '' } });
     fireEvent.click(mic);
     await waitFor(() => expect(voiceModel).toHaveBeenCalledWith({ start: true, engine: null }));
-    expect(screen.getByText('Starting microphone…')).toBeInTheDocument();
+    // Starting shows in the draft's placeholder, and the microphone turns yellow.
+    expect(editor()).toHaveAttribute('aria-placeholder', 'Starting microphone…');
+    expect(screen.queryByText('Starting microphone…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Starting microphone' })).toHaveClass('text-accent-ink');
     fireEvent.click(screen.getByRole('button', { name: 'Start hands-free voice' }));
     await act(async () => {});
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();

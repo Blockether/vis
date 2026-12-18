@@ -5,7 +5,7 @@ import { BAND_EDGE_CLASS, iconControlClass } from './classes';
 const textFaces = ['default', 'outline', 'ghost', 'destructive', 'remove', 'overlay'] as const;
 const textSizes = ['default', 'sm', 'panel', 'inline'] as const;
 const iconSizes = ['icon', 'icon-roomy', 'icon-band'] as const;
-const composerVariants = ['composer', 'composer-recording', 'composer-send', 'composer-stop'] as const;
+const composerVariants = ['composer', 'composer-starting', 'composer-recording', 'composer-send', 'composer-stop'] as const;
 
 const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
 // Extend the box inside the 1px border to a 44px touch target.
@@ -53,6 +53,7 @@ export const buttonVariants = cva('', {
       'link-band': [inlineLink, 'font-bold uppercase tracking-[0.06em] text-current disabled:opacity-60'],
       'link-tally': inlineLink,
       composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted',
+      'composer-starting': 'animate-pulse text-accent-ink disabled:text-muted motion-reduce:animate-none',
       'composer-recording': 'animate-pulse text-err-ink disabled:text-muted motion-reduce:animate-none',
       'composer-send': 'text-accent-ink enabled:hover:text-white disabled:scale-100 disabled:text-muted',
       // No entry animation: Safari replays @starting-style on hover, so the row flickered.

@@ -6833,7 +6833,7 @@ export function SessionScreen({
     <>
       {(voiceSupported || recordAudio) && (
         <Button
-          variant={voicePhase === 'recording' ? 'composer-recording' : 'composer'}
+          variant={voicePhase === 'recording' ? 'composer-recording' : voiceStarting ? 'composer-starting' : 'composer'}
           onMouseDown={keepKeyboard}
           onPointerDown={(event) => {
             dictationPressedRef.current = false;
@@ -7353,7 +7353,6 @@ export function SessionScreen({
                 />
 
                 {(composerNotice ||
-                  voiceStarting ||
                   (securePage && voiceModel?.status === 'downloading') ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
                   <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line border border-dialog-edge bg-panel px-1.5 py-0.5 font-mono text-chip text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
@@ -7369,8 +7368,6 @@ export function SessionScreen({
                           onClick={() => setComposerNotice(null)}
                         />
                       </>
-                    ) : voiceStarting ? (
-                      <>Starting microphone…</>
                     ) : voiceModel?.status === 'downloading' ? (
                       <>
                         {voiceModel.phase === 'extracting'
@@ -7420,7 +7417,9 @@ export function SessionScreen({
                     placeholder={
                       voicePhase === 'recording'
                         ? 'Listening…'
-                        : running
+                        : voiceStarting
+                          ? 'Starting microphone…'
+                          : running
                           ? `Message ${sessionAgentName ?? 'Vis'} — queues next`
                           : `Message ${sessionAgentName ?? 'Vis'} or type / or @`
                     }
