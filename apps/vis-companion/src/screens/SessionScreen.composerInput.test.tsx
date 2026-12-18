@@ -37,14 +37,18 @@ describe('native composer input', () => {
       hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: suggestion, seq: 2 });
     });
     const hint = await screen.findByRole('button', { name: `Suggestion: ${suggestion}` });
-    expect(hint.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // User report: the yellow rail beside the suggestion was noise.
-    expect(screen.getByText('Suggestion').parentElement).not.toHaveClass('border-l-[3px]');
-    expect(hint.querySelector('svg')).toBeNull();
-    expect(hint).toHaveClass('pr-5');
-    expect(screen.getByText(suggestion)).toHaveClass('text-justify', 'italic', 'text-meta', 'line-clamp-2', 'mouse:line-clamp-1');
-    // User report: the Tab badge cluttered the suggestion. Tab still accepts it.
-    expect(screen.queryByText('Tab')).toBeNull();
+    // User report: the suggestion stood apart from the box. Codex shows it as ghost
+    // text in the empty box, with one square pill that never breaks over a line.
+    const ghost = hint.closest('[data-suggestion]')!;
+    expect(ghost.parentElement).toBe(composer.parentElement);
+    expect(ghost).toHaveClass('pointer-events-none', 'text-dialog-hint', 'col-start-1', 'row-start-1');
+    expect(composer).toHaveClass('col-start-1', 'row-start-1');
+    expect(composer.dataset.placeholder).toBe('');
+    expect(hint).toHaveClass('inline-block', 'whitespace-nowrap', 'pointer-events-auto');
+    expect(hint.className).not.toMatch(/rounded/);
+    // Touch has no Tab key: the pill says tap there.
+    expect(screen.getByText('Tap to accept')).toHaveClass('mouse:hidden');
+    expect(screen.getByText('Tab to accept')).toHaveClass('hidden', 'mouse:inline');
     expect(composer.value).toBe('');
     if (method === 'Tab') fireEvent.keyDown(composer, { key: 'Tab' });
     else fireEvent.click(hint);
