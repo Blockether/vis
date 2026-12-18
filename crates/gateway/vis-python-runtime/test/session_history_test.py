@@ -59,8 +59,7 @@ def summary(position):
 
 def index(turns):
     return {"session": {"id": "13c8f949-37e1", "title": "Fix /tmp", "channel": "tui",
-                        "model": "glm-5.3", "turn_count": len(turns),
-                        "usage": {"input_tokens": 1000, "output_tokens": 200, "cost": 3.41}},
+                        "model": "glm-5.3", "turn_count": len(turns)},
             "turns": turns}
 
 

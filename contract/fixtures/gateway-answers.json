@@ -1280,13 +1280,7 @@
         "channel": "sdk",
         "model": null,
         "created_at": 1767225600000,
-        "turn_count": 1,
-        "usage": {
-          "input_tokens": 0,
-          "output_tokens": 0,
-          "cache_read_tokens": 0,
-          "cost": 0.0
-        }
+        "turn_count": 1
       },
       "turns": [
         {

@@ -152,15 +152,9 @@ class Session(Node):
     """The index of one session: its facts and `turns`."""
 
     def __str__(self):
-        usage = self.get("usage") or {}
-        tokens = sum(v for k, v in usage.items() if k.endswith("_tokens") and isinstance(v, (int, float)))
         facts = [f'session {str(self.get("id", ""))[:8]} "{_cut(self.get("title") or "", 40)}"']
         facts += [str(v) for v in (self.get("channel"), self.get("model")) if v]
         facts.append(f'{self.get("turn_count", len(self.turns))} turns')
-        if tokens:
-            facts.append(f"{_size(int(tokens))} tok")
-        if usage.get("cost"):
-            facts.append(f'${usage["cost"]:.2f}')
         turns = self.get("turns") or []
         if len(turns) == 1:
             return f"{_cut(' · '.join(facts), WIDTH)}\n{turns[0].detail()}"

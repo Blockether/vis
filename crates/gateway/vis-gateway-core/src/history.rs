@@ -258,17 +258,6 @@ fn usage(turn: &Value) -> Value {
         "cost": turn["total_cost"].as_f64().unwrap_or_default()})
 }
 
-/// The usage of the turns in `rows`, added up.
-fn total_usage(rows: &[TranscriptTurn]) -> Value {
-    let sum = |key: &str| rows.iter().map(|row| count(&row.fields, key)).sum::<i64>();
-    let cost: f64 = rows
-        .iter()
-        .map(|row| row.fields["total_cost"].as_f64().unwrap_or_default())
-        .sum();
-    json!({"input_tokens": sum("input_tokens"), "output_tokens": sum("output_tokens"),
-        "cache_read_tokens": sum("input_cache_read_tokens"), "cost": cost})
-}
-
 fn model(iteration: &Value) -> Option<String> {
     let actual = &iteration["llm_actual"];
     match (actual["provider"].as_str(), actual["model"].as_str()) {
@@ -401,9 +390,6 @@ async fn index(
     selected: bool,
 ) -> Result<Value, ApiError> {
     let s = &facts.session;
-    // Every turn's summary is small, and their usage adds up to the session's.
-    let all = load(g, &s.id, 0..facts.turn_count, false).await?;
-    let usage = total_usage(&all);
     let rows: Vec<Value> = if selected && turns.end - turns.start <= DETAIL {
         let detail = load(g, &s.id, turns, true).await?;
         let logs = logs(g, &s.id, &detail).await;
@@ -413,17 +399,12 @@ async fn index(
             .map(|row| turn_row(row, Some(logs.get(&row.id).unwrap_or(&none))))
             .collect()
     } else {
-        all.iter()
-            .filter(|row| {
-                let at = row.fields["position"].as_i64().unwrap_or_default() - 1;
-                turns.contains(&at)
-            })
-            .map(|row| turn_row(row, None))
-            .collect()
+        let rows = load(g, &s.id, turns, false).await?;
+        rows.iter().map(|row| turn_row(row, None)).collect()
     };
     Ok(
         json!({"session": {"id": s.id, "title": s.title, "channel": s.channel, "model": s.model,
-        "created_at": s.created_at, "turn_count": facts.turn_count, "usage": usage},
+        "created_at": s.created_at, "turn_count": facts.turn_count},
         "turns": rows}),
     )
 }

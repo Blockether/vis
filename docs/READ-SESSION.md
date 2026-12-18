@@ -65,7 +65,7 @@ m = await read_session(search="sccache tmp")      # matches; works with id and a
 
 ```text
 Session
-  id, title, channel, model, created_at, turn_count, usage
+  id, title, channel, model, created_at, turn_count
   turns: [Turn]                    # the selected turns only
 
 Turn
@@ -105,9 +105,8 @@ Text                               # a handle
 ```
 
 `usage` is the token and cost total, `{input_tokens, output_tokens,
-cache_read_tokens, cost}`, on each turn. The session's `usage` is the sum of its
-turns: what this session's own model calls cost. Subagents and extensions that
-the session started are not in it.
+cache_read_tokens, cost}`, on each turn only. The session has no total: sum the
+turns when you need one.
 
 Without blocks, a turn is a few hundred bytes. With blocks, everything except
 the content of a `Text` still arrives in the first reply: about 100 to 200 bytes
@@ -247,7 +246,7 @@ flowchart LR
 
 The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 
-- Usage stays as the `usage` field on `Session` and `Turn`.
+- Usage stays as the `usage` field on `Turn`.
 - Council input stays on `Turn.request`, with the author.
 - Errors stay on `Block.error`, so `diagnosis` is a list comprehension.
 - Raw events stay in `~/.vis/gateway/events/<session>.ndjson`.
