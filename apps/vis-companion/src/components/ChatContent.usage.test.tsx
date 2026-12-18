@@ -41,8 +41,8 @@ describe('goal usage footer', () => {
     expect(phone).toHaveTextContent(/^gpt-test · ~\$0\.0123 · 1\.2s$/);
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
-    // User request 2026-12-18: the details read at footer size, no wider than their text.
-    expect(dialog).toHaveClass('w-max', 'text-meta', 'leading-4', 'px-2', 'py-1.5');
+    // User request 2026-12-18: the details read at footer size, with room around their text.
+    expect(dialog).toHaveClass('w-max', 'min-w-40', 'text-meta', 'leading-5', 'px-3', 'py-2');
     // User request 2026-12-18: the details add only what the line leaves out.
     expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
   });
