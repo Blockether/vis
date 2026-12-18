@@ -57,11 +57,26 @@ fn verify(req: &Request) -> Result<Principal, ApiError> {
 
 impl Principal {
     pub(super) fn owns(&self, sid: &str) -> bool {
-        match sid {
-            A => self == &alice("local"),
-            B => self == &bob("local"),
-            _ => false,
-        }
+        use crate::membership::{Action, Actor, Role, allows};
+        let owner = match sid {
+            A => alice("local"),
+            B => bob("local"),
+            _ => return false,
+        };
+        let members = [("alice", Role::Admin), ("bob", Role::Member)].into();
+        allows(
+            "local",
+            &members,
+            Actor::User {
+                audience: &self.audience,
+                subject: self.subject,
+            },
+            Action::ReadPrivate {
+                gateway: &owner.audience,
+                owner: owner.subject,
+            },
+        ) && self.client == owner.client
+            && self.binding == owner.binding
     }
 
     pub(super) fn binding_fields(&self) -> (String, String, String, String) {

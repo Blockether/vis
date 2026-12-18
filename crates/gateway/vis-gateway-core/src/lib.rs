@@ -17,6 +17,7 @@ pub mod history;
 mod http;
 mod leases;
 pub mod mcp;
+pub mod membership;
 pub mod ports;
 pub mod prompt;
 pub mod prompt_audit;
