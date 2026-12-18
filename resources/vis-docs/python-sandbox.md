@@ -264,7 +264,7 @@ For an app that stays open after the block, use `from blockether.vis import ui` 
 Companion shows an interactive HTML preview in the chat for an agent attachment
 named `*.visualize.html` with media type `text/html`.
 
-```python
+```py
 chart = """<label>Hours <input type="range" min="1" max="8" value="3"
   oninput="this.nextElementSibling.value = this.value * 60 + ' min'">
   <output>180 min</output></label>"""
