@@ -172,8 +172,14 @@ pub(crate) fn selected_packages(home: &Path, bundle: Option<&Path>) -> io::Resul
 }
 
 pub(super) fn at_startup(home: &Path, bundle: &Path) {
-    if let Err(error) = selected(home, bundle, false) {
-        glog!("Cannot clean the runtime store: {error}");
+    // Standalone builds carry their runtimes beside the executable, without an installer.
+    let result = if bundle.join(CHOICE).exists() {
+        selected(home, bundle, false)
+    } else {
+        stage(home, bundle, false)
+    };
+    if let Err(error) = result {
+        glog!("Cannot stage bundled runtimes: {error}");
     }
 }
 
@@ -196,11 +202,16 @@ pub(crate) fn selected(home: &Path, bundle: &Path, report: bool) -> io::Result<(
     if bundle.canonicalize()? != bundles.join(name).canonicalize()? {
         return Ok(());
     }
-    let home = home.canonicalize()?;
+    stage(home, bundle, report)
+}
+
+fn stage(home: &Path, bundle: &Path, report: bool) -> io::Result<()> {
     let packages = bundled(bundle)?;
     if packages.is_empty() {
         return Ok(());
     }
+    fs::create_dir_all(home)?;
+    let home = home.canonicalize()?;
     let Some(_store) = try_exclusive(&home.join(".runtime-store.lock"))? else {
         if report {
             glog!(
@@ -362,6 +373,18 @@ mod tests {
         let packages = selected_packages(&home.0, Some(&bundle)).unwrap();
         assert_eq!(packages.len(), 1);
         assert_eq!(packages.first().unwrap().descriptor().id, "toy");
+    }
+
+    #[test]
+    fn standalone_gateway_stages_its_runtime_over_an_older_default() {
+        let home = Home::new();
+        let bundle = Home::new();
+        let old = write_package(&home.0, "1.0.0", 1);
+        write_package(&bundle.0, "2.0.0", 1);
+        at_startup(&home.0, &bundle.0);
+        let selected = selected_packages(&home.0, Some(&bundle.0)).unwrap();
+        assert_eq!(selected[0].descriptor().version, "2.0.0");
+        assert!(old.root().is_dir());
     }
 
     #[test]
