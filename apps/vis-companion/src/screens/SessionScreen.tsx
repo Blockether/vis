@@ -7449,8 +7449,8 @@ export function SessionScreen({
                   </ButtonBase>
                 )}
 
-                {/* The draft on top; attach on the left under it, then the model, voice,
-                  stop and send on the right. 12px at the sides, 8px above and below. */}
+                {/* The draft on top; attach and voice on the left under it, then the
+                  model, stop and send on the right. 12px at the sides, 8px above and below. */}
                 <div className="flex flex-col gap-1 px-3 py-2 mouse:gap-0.5">
                   <div className="min-w-0">
                   <ComposerEditor
@@ -7678,8 +7678,6 @@ export function SessionScreen({
                     commands={attachmentCommands}
                   />
                   </div>
-                  <div className="min-w-0 flex-1" />
-                  <ComposerResponseControls controls={responseControls} />
                   {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
                   {renderVoiceControl()}
                   {isActive && (nativeAudio || videoRoute) && (
@@ -7698,6 +7696,8 @@ export function SessionScreen({
                       onBusy={setRecorderBusy}
                     />
                   )}
+                  <div className="min-w-0 flex-1" />
+                  <ComposerResponseControls controls={responseControls} />
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during
                     one, or a turn simply ending resized the textarea under the caret.
