@@ -19,6 +19,6 @@ pub use coordination::{
     release_build, try_warmup, wait_for_changes,
 };
 pub use present::present;
-pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, source_files};
+pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
 pub use results::*;
 pub use run::{DEFAULT_TIMEOUT, Run, RunError, ToolRun, run};
