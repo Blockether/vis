@@ -55,7 +55,8 @@ export const buttonVariants = cva('', {
       composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted',
       'composer-recording': 'animate-pulse text-err-ink disabled:text-muted motion-reduce:animate-none',
       'composer-send': 'text-accent-ink enabled:hover:text-white disabled:scale-100 disabled:text-muted',
-      'composer-stop': 'text-err-ink starting:scale-90 starting:opacity-0',
+      // No entry animation: Safari replays @starting-style on hover, so the row flickered.
+      'composer-stop': 'text-err-ink',
       // Keep other card actions beside the surface action.
       surface: 'absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
       band: bandBox,
