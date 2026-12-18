@@ -463,6 +463,22 @@ describe('teams', () => {
   });
 });
 
+// User request: a phone row read ROLE first and the title below it. The title leads on the left;
+// ROLE, STATUS and then TIME stand on the right.
+it('lays out a phone row as title left, then role, status and time on the right', () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  renderOpen(<TurnAgents {...props} agents={[{ ...child, title: 'Isolate votes', role: 'implement', status: 'completed', finished_at: T0 + 9_000 }]} />);
+  const row = document.querySelector('[data-agent-row="child"]') as HTMLElement;
+  expect(row).toHaveClass('grid-cols-[minmax(0,1fr)_auto_auto]');
+  const title = screen.getByText('Isolate votes').closest('[class*="order-"]') as HTMLElement;
+  expect(title).toHaveClass('order-1');
+  expect(screen.getByText('implement')).toHaveClass('order-2');
+  const end = row.querySelector('[data-phone-end]') as HTMLElement;
+  expect(end).toHaveClass('order-3');
+  expect(within(end).getByText('done')).toBeInTheDocument();
+  expect(within(end).getByText(/\d+s$/)).toHaveClass('order-last');
+});
+
 // User report 2026-11-09: a stored team card showed its agents and no leader. Each team table
 // starts with the leader row; it opens nothing.
 describe('leader row', () => {

@@ -475,9 +475,9 @@ function StatusWord({ status }: { status: { text: string; ink: string } }) {
   return <span className={`whitespace-nowrap uppercase ${status.ink}`}>{status.text}</span>;
 }
 
-// The lines of a team row on a phone: ROLE, then TIME and STATUS at the end; the TITLE; then the
-// UPDATE. Each line takes the whole width.
-const PHONE_ROW = 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-1 text-left';
+// The lines of a team row on a phone: the TITLE on the left, then ROLE, STATUS and TIME on the
+// right; the UPDATE below takes the whole width.
+const PHONE_ROW = 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 py-1 text-left';
 
 // The columns of a team on a wide screen: ROLE, TITLE, then the NOTE, or the time bar while the
 // timeline shows, then TIME and STATUS. A hairline stands after ROLE, TITLE, NOTE and TIME.
@@ -583,11 +583,11 @@ function AgentTable(props: TableProps) {
   return isWide ? <WideAgentTable {...table} /> : <PhoneAgentTable {...table} />;
 }
 
-// The end of the first line of a phone row: the time, then the status.
+// The end of the first line of a phone row: the status, then the time last.
 function PhoneEnd({ status, time }: { status: { text: string; ink: string }; time?: string }) {
   return (
-    <span className="order-3 whitespace-nowrap text-right">
-      {time && <span className="mr-2 text-dialog-hint tabular-nums">{time}</span>}
+    <span className="order-3 flex items-baseline justify-end gap-2 whitespace-nowrap" data-phone-end>
+      {time && <span className="order-last text-dialog-hint tabular-nums">{time}</span>}
       <span className={`uppercase ${status.ink}`}>{status.text}</span>
     </span>
   );
@@ -599,9 +599,9 @@ function PhoneLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   const status = leaderStatus(leader);
   return (
     <li className={PHONE_ROW} data-leader-row data-hover-note-frame>
-      <span className={`order-1 font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
+      <span className={`order-2 font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
       {leader.note && (
-        <Tooltip className="order-5 col-span-2 min-w-0" content={<RowNote>{leader.note}</RowNote>}>
+        <Tooltip className="order-1 min-w-0" content={<RowNote>{leader.note}</RowNote>}>
           <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></span>
         </Tooltip>
       )}
@@ -630,12 +630,12 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
               size="sm"
               className={PHONE_ROW}
             >
-              <span className={`order-1 uppercase ${role.ink}`}>{role.text}</span>
-              <Tooltip className="order-4 col-span-2 min-w-0" content={taskNote(agent.task)}>
+              <span className={`order-2 uppercase ${role.ink}`}>{role.text}</span>
+              <Tooltip className="order-1 min-w-0" content={taskNote(agent.task)}>
                 <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
               </Tooltip>
               {update && (
-                <Tooltip className="order-5 col-span-2 min-w-0" content={<RowNote>{update}</RowNote>}>
+                <Tooltip className="order-5 col-span-3 min-w-0" content={<RowNote>{update}</RowNote>}>
                   <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]"><RowNote>{update}</RowNote></span>
                 </Tooltip>
               )}
@@ -858,7 +858,8 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   return placement === 'transcript' ? (
     <section
       aria-label="Subagents"
-      className="my-3 border border-edge-strong font-mono text-meta text-white sm:text-ui"
+      // The same 16px gap as between a note and its digest row, above and below the card.
+      className="my-4 border border-edge-strong font-mono text-meta text-white sm:text-ui"
       data-transcript-part
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
