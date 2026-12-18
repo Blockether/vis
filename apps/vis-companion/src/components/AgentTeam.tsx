@@ -191,16 +191,20 @@ const STATUS_DOT: Record<string, string> = {
 // The most dots on a team line. `+N more` counts the other agents.
 const MAX_DOTS = 3;
 
-/** One status dot for each agent of a team in spawn order: three at most, then `+N more` (user decision). */
+/**
+ * One status dot for each agent of a team in spawn order: three at most, then `+N more` (user decision).
+ * A dot has no text, so its bottom stands on the baseline; it rises by half a cap less half its size, so it
+ * centers on `TEAM` and the time. Centering on the line box put it low. An even size keeps a whole pixel.
+ */
 function StatusDots({ agents }: { agents: readonly Subagent[] }) {
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
   const rest = rows.length - MAX_DOTS;
   return (
-    <span className="flex shrink-0 items-center gap-1.5" data-team-dots>
-      <span role="img" aria-label={rows.map((agent) => `${agentLabel(agent, rows)} ${agentStatus(agent).text}`).join(', ')} className="flex items-center gap-1">
+    <span className="flex shrink-0 items-baseline gap-1.5" data-team-dots>
+      <span role="img" aria-label={rows.map((agent) => `${agentLabel(agent, rows)} ${agentStatus(agent).text}`).join(', ')} className="flex translate-y-[calc(0.1875rem_-_0.5cap)] items-center gap-1">
         {rows.slice(0, MAX_DOTS).map((agent) => (
-          <span key={agent.session_id} className={`size-[7px] rounded-full ${STATUS_DOT[agentStatus(agent).text]}`} />
+          <span key={agent.session_id} className={`size-1.5 rounded-full ${STATUS_DOT[agentStatus(agent).text]}`} />
         ))}
       </span>
       {rest > 0 && <span aria-hidden="true" className="whitespace-nowrap text-dialog-hint">+{rest} more</span>}
@@ -218,7 +222,7 @@ export function TeamLine({ agents, clock, action, labelId }: { agents: readonly 
   const time = teamClockTime(clock, now);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-x-3 sm:min-h-5" data-team-line>
-      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 max-sm:flex-nowrap">
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 max-sm:flex-nowrap">
         <span id={labelId && `${labelId}-team`} className="font-bold uppercase text-white">team</span>
         <StatusDots agents={agents} />
         {time !== undefined && (
@@ -480,17 +484,11 @@ function StatusWord({ status }: { status: { text: string; ink: string } }) {
 const PHONE_ROW = 'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 py-1 text-left';
 
 // The columns of a team on a wide screen: ROLE, TITLE, then the NOTE, or the time bar while the
-// timeline shows, then TIME and STATUS. A hairline stands after ROLE, TITLE, NOTE and TIME.
+// timeline shows, then TIME and STATUS. Gaps part the columns, not rules.
 // TIME fits `59m 59s`, or the leader time with its wait, and STATUS fits `cancelled`, so a ticking time never moves a column. TITLE takes at most a third
 // of the row; a longer title wraps. A wide row carries the frame's own inset, so its hover fills
 // the frame and its text lines up with the team line.
 const WIDE_ROW = 'grid w-full min-w-0 grid-cols-[var(--role)_min(var(--title),32%)_minmax(0,1fr)_var(--time)_9ch] items-baseline gap-x-3 px-3';
-
-// The hairline after a cell: in the middle of the gap, through the row inset, so the rows join it.
-const CELL_RULE = 'relative self-stretch after:absolute after:-inset-y-1 after:-right-1.5 after:w-px after:bg-edge';
-
-// The TIME cell of a chart row also has the hairline before it, after the time bar.
-const TIME_RULES = `${CELL_RULE} before:absolute before:-inset-y-1 before:-left-1.5 before:w-px before:bg-edge`;
 
 // The widths of the columns, in `ch` of the monospace font. ROLE is the same for every team. TITLE
 // fits the team: its heading is the least width, and the bold title gets one more `ch`. TIME fits
@@ -512,8 +510,6 @@ const CHART_ROW = `grid w-full min-w-0 grid-cols-[var(--key)_minmax(0,1fr)_var(-
 // On a phone the leader note takes its own line. Agent titles stay on one line with their keys.
 const LEGEND_ROW = 'grid w-full min-w-0 grid-cols-[var(--key)_var(--role)_minmax(0,1fr)] max-sm:py-0.5 sm:grid-cols-[var(--key)_var(--role)_min(var(--title),32%)_minmax(0,1fr)] items-baseline gap-x-3 px-3';
 const LEGEND_NOTE = 'min-w-0 max-sm:hidden';
-// A phone legend draws only the hairline after the KEY.
-const LEGEND_LAST = 'max-sm:after:hidden';
 
 // The bar column of a chart row: the inset of the row, the KEY and one gap on the left; one gap,
 // TIME, one gap, STATUS and the inset on the right. The grid lines stand there behind the bars.
@@ -612,7 +608,7 @@ function PhoneLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
 
 function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
   return (
-    <ul className="divide-y divide-edge" style={columnWidths(rows, leader)}>
+    <ul style={columnWidths(rows, leader)}>
       {leader && <PhoneLeaderRow leader={leader} now={now} />}
       {rows.map((agent) => {
         const role = agentRole(agent);
@@ -669,14 +665,14 @@ function WideAgentTable(props: TableProps) {
                 variant="agent-row"
                 className={WIDE_ROW}
               >
-                <span className={`uppercase ${CELL_RULE} ${role.ink}`}>{role.text}</span>
-                <Tooltip className={`min-w-0 ${CELL_RULE}`} content={taskNote(agent.task)}>
+                <span className={`uppercase ${role.ink}`}>{role.text}</span>
+                <Tooltip className="min-w-0" content={taskNote(agent.task)}>
                   <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
                 </Tooltip>
-                <Tooltip className={`min-w-0 ${CELL_RULE}`} content={update && <RowNote>{update}</RowNote>}>
+                <Tooltip className="min-w-0" content={update && <RowNote>{update}</RowNote>}>
                   <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
                 </Tooltip>
-                <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{time === undefined ? '' : formatAgentTime(time)}</span>
+                <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">{time === undefined ? '' : formatAgentTime(time)}</span>
                 <StatusWord status={status} />
               </Button>
             </li>
@@ -688,17 +684,16 @@ function WideAgentTable(props: TableProps) {
 }
 
 // The leader row on a wide screen, in the columns of an agent row: no title, so its newest line takes the title cell too, its
-// time with the part that it waited for its agents, and its status. A hairline under it divides it from its agents. It opens
-// nothing: the leader is this session.
+// time with the part that it waited for its agents, and its status. It opens nothing: the leader is this session.
 function WideLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   const times = leaderTimes(leader, now);
   return (
-    <li className={`border-b border-edge py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
-      <span className={`font-bold uppercase ${CELL_RULE} ${LEADER_INK}`}>{LEADER_ROLE}</span>
-      <Tooltip className={`col-span-2 min-w-0 ${CELL_RULE}`} content={leader.note && <RowNote>{leader.note}</RowNote>}>
+    <li className={`py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
+      <span className={`font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
+      <Tooltip className="col-span-2 min-w-0" content={leader.note && <RowNote>{leader.note}</RowNote>}>
         <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
       </Tooltip>
-      <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${CELL_RULE}`}>{leaderTime(times)}</span>
+      <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">{leaderTime(times)}</span>
       <StatusWord status={leaderStatus(leader)} />
     </li>
   );
@@ -724,22 +719,22 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
   return (
     <div style={widths} className="-mx-3 pb-1 sm:mx-0" data-team-chart>
       <div aria-hidden className={`pt-1 text-dialog-hint ${CHART_ROW}`}>
-        <span className={CELL_RULE} />
+        <span />
         <span className="relative h-[calc(1lh+0.25rem)] border-b border-edge"><AxisLabels total={total} /></span>
-        <span className={TIME_RULES} />
+        <span />
       </div>
       <div className={`relative ${CHART_TIME}`}>
         <GridLines total={total} />
         <ul aria-label="Timeline">
           {leader && (
             <li className={`py-1 ${CHART_ROW}`} data-leader-lane>
-              <span className={`font-bold ${CELL_RULE} ${LEADER_INK}`}>{LEADER_KEY}<span className="sr-only"> {LEADER_ROLE}</span></span>
+              <span className={`font-bold ${LEADER_INK}`}>{LEADER_KEY}<span className="sr-only"> {LEADER_ROLE}</span></span>
               <span aria-hidden className="relative h-2 self-center">
                 {parts.map((part) => (
                   <LanePart key={part.start} bar={{ start: share(part.start), end: share(part.end), isWaiting: part.isWaiting }} ink="bg-white" />
                 ))}
               </span>
-              <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${TIME_RULES}`}>
+              <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">
                 {formatAgentTime(times.total)}
                 {times.waited > 0 && <span className="max-sm:hidden"> {leaderWaited(times)}</span>}
               </span>
@@ -761,7 +756,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                   variant="agent-row"
                   className={CHART_ROW}
                 >
-                  <span className={`group-enabled:group-hover:underline ${CELL_RULE} ${role.ink}`}>
+                  <span className={`group-enabled:group-hover:underline ${role.ink}`}>
                     {keys[index]}
                     <span className="sr-only"> {agentLabel(agent, rows)}</span>
                   </span>
@@ -770,7 +765,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                       <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
                     ))}
                   </span>
-                  <span className={`whitespace-nowrap text-right text-dialog-hint tabular-nums ${TIME_RULES}`}>{time === undefined ? '' : formatAgentTime(time)}</span>
+                  <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">{time === undefined ? '' : formatAgentTime(time)}</span>
                   <StatusWord status={status} />
                 </Button>
               </li>
@@ -778,11 +773,11 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
           })}
         </ul>
       </div>
-      <ul aria-label="Legend" className="border-t border-edge-strong pt-1">
+      <ul aria-label="Legend" className="pt-2">
         {leader && (
           <li className={LEGEND_ROW} data-hover-note-frame>
-            <span className={`font-bold ${CELL_RULE} ${LEADER_INK}`}>{LEADER_KEY}</span>
-            <span className={`font-bold uppercase ${CELL_RULE} ${LEGEND_LAST} ${LEADER_INK}`}>{LEADER_ROLE}</span>
+            <span className={`font-bold ${LEADER_INK}`}>{LEADER_KEY}</span>
+            <span className={`font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
             {times.waited > 0 && <span className="whitespace-nowrap text-dialog-hint sm:hidden">{leaderWaited(times)}</span>}
             <Tooltip className="col-span-full min-w-0 sm:col-span-2" content={leader.note && <RowNote>{leader.note}</RowNote>}>
               <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
@@ -794,9 +789,9 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
           const update = agentUpdate(agent, rows);
           return (
             <li key={agent.session_id} className={LEGEND_ROW} data-hover-note-frame>
-              <span className={`${CELL_RULE} ${role.ink}`}>{keys[index]}</span>
-              <span className={`uppercase ${CELL_RULE} ${LEGEND_LAST} ${role.ink}`}>{role.text}</span>
-              <Tooltip className={`min-w-0 ${CELL_RULE} ${LEGEND_LAST}`} content={taskNote(agent.task)}>
+              <span className={role.ink}>{keys[index]}</span>
+              <span className={`uppercase ${role.ink}`}>{role.text}</span>
+              <Tooltip className="min-w-0" content={taskNote(agent.task)}>
                 <span className="font-bold [overflow-wrap:anywhere]">{agentLabel(agent, rows)}</span>
               </Tooltip>
               <Tooltip className={LEGEND_NOTE} content={update && <RowNote>{update}</RowNote>}>
@@ -821,9 +816,9 @@ export interface TeamProps {
 }
 
 /**
- * The subagents of one turn as a table in a frame: the team line with its time, then the row of the leader when it has a note, then one row for each agent in spawn order. An agent
- * row opens the session of its agent; the leader row opens nothing. The dock shows the table without the frame. A subagent never asks a person: its
- * leader answers it, so a row has no question and no control for one. In the transcript the frame starts folded to its team line (user decision);
+ * The subagents of one turn: the team line with its time, then the row of the leader when it has a note, then one row for each agent in spawn order. An agent
+ * row opens the session of its agent; the leader row opens nothing. The dock shows the table without the line. A subagent never asks a person: its
+ * leader answers it, so a row has no question and no control for one. In the transcript the team starts folded to its line (user decision);
  * the line opens the table, and Timeline opens it with the time bars.
  */
 export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcript', isTimeline }: TeamProps & {
@@ -858,12 +853,13 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   return placement === 'transcript' ? (
     <section
       aria-label="Subagents"
-      // The same 16px gap as between a note and its digest row, above and below the card.
-      className="my-4 border border-edge-strong font-mono text-meta text-white sm:text-ui"
+      // The same 16px gap as between a note and its digest row, above and below the team. No frame: the
+      // line reads like a digest row, and the open table hangs under its word.
+      className="my-4 font-mono text-meta text-white sm:text-ui"
       data-transcript-part
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
-      <div className="relative flex min-w-0 items-baseline gap-2 bg-panel px-3 py-1 sm:py-1.5">
+      <div className="relative flex min-w-0 items-baseline gap-2 py-1">
         <Button
           type="button"
           aria-expanded={isOpen}
@@ -877,7 +873,9 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
           <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <CollapsibleContent id={body} open={isOpen} className="border-t border-edge-strong px-3 sm:px-0">
+      {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
+          chart cancels the inset on the left only; on the right it ends with the line. */}
+      <CollapsibleContent id={body} open={isOpen} className="pl-5 sm:pl-2 [&_[data-team-chart]]:mr-0">
         {table}
       </CollapsibleContent>
     </section>
