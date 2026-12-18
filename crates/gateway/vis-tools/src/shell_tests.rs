@@ -291,6 +291,54 @@ fn task_lifecycle_checks_capability_schema_and_timeout() {
     }
 }
 
+// Regression, session 05d20c66: js.run_tests and js.check ran in parallel through one
+// Bash wrapper. The second start attached to the first process, so vitest never ran.
+#[test]
+fn a_start_with_other_words_or_env_does_not_attach_to_a_running_task() {
+    use super::tests::{TestFile, call};
+    let owner = caller("owner");
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let processes = rig(&clock, b"one\n".to_vec());
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools = Tools::new(&file, &TestPolicy, &id).with_processes(&processes, &clock);
+    let wrapper = json!(["vis_run"]);
+    let first = call(
+        &mut tools,
+        &owner,
+        "bash",
+        wrapper.clone(),
+        json!({"args": ["tsc"]}),
+    );
+    let words = call(
+        &mut tools,
+        &owner,
+        "bash",
+        wrapper.clone(),
+        json!({"args": ["vitest"]}),
+    );
+    assert_ne!(words["id"], first["id"]);
+    assert_eq!(words["snapshot"]["already_running"], false);
+    let env = call(
+        &mut tools,
+        &owner,
+        "bash",
+        wrapper.clone(),
+        json!({"args": ["tsc"], "env": {"OUT": "/b"}}),
+    );
+    assert_ne!(env["id"], first["id"]);
+    let same = call(
+        &mut tools,
+        &owner,
+        "bash",
+        wrapper,
+        json!({"args": ["tsc"]}),
+    );
+    assert_eq!(same["id"], first["id"]);
+    assert_eq!(same["snapshot"]["already_running"], true);
+    tools.close();
+}
+
 #[test]
 fn private_binary_shell_operations() {
     use super::tests::{TestFile, call};

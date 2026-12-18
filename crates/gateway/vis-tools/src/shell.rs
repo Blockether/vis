@@ -35,6 +35,26 @@ pub enum ShellSession {
     New,
 }
 
+/// Whether a running task has the words that a new start asks for.
+fn same_words(running: &[String], asked: Option<&Value>) -> bool {
+    let asked = asked
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    running.len() == asked.len()
+        && running
+            .iter()
+            .zip(asked)
+            .all(|(a, b)| b.as_str() == Some(a))
+}
+
+/// The environment a start asks for, as the task keeps it.
+fn env_map(asked: Option<&Value>) -> Map<String, Value> {
+    asked
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
 #[derive(Clone, Debug)]
 pub struct ShellRequest {
     /// A callback door granted by policy, not a value from the argument map.
@@ -882,6 +902,9 @@ fn launch(
                         && task.request.mode == ShellMode::Script
                         && task.request.command == command
                         && task.request.cwd.path == grant.path
+                        // One wrapper runs many programs: its words and env tell them apart.
+                        && same_words(&task.request.args, opts.get("args"))
+                        && task.request.env == env_map(opts.get("env"))
                 })
                 .map(|task| task.alias.clone())
                 .collect();
