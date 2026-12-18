@@ -18,7 +18,6 @@ import {
   scopedMachines,
   scopedConns,
   searchFanout,
-  searchGroups,
   scopedSessions,
   sessionInputCount,
   sessionIsLive,
@@ -846,9 +845,9 @@ describe('a row that names its project', () => {
     ]);
 
     expect(groups.map((group) => group.label)).toEqual(['vis', 'vis-sandbox']);
-    expect(searchGroups([session('s6', { project_name: 'Wallet app' })])[0]?.label).toBe('Wallet app');
+    expect(projectLabel([session('s6', { project_name: 'Wallet app' })])).toBe('Wallet app');
     expect(
-      searchGroups([session('s7', { project_name: 'C:\\Users\\me\\billing\\' })])[0]?.label,
+      projectLabel([session('s7', { project_name: 'C:\\Users\\me\\billing\\' })]),
     ).toBe('billing');
   });
 });

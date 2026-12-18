@@ -105,7 +105,10 @@ describe('folding a project', () => {
       // A filter is a fleet-wide question. Answering it with a folded project would
       // be the screen saying it found nothing while holding the row.
       view.setQuery('beta 1');
-      await waitFor(() => expect(view.getByText('beta 1')).toBeVisible());
+      // The title's marks split its text, so the row is found by its whole title.
+      await waitFor(() =>
+        expect(view.getByText((_, node) => node?.getAttribute('data-slot') === 'result-title' && node.textContent === 'beta 1')).toBeVisible(),
+      );
     } finally {
       view.restore();
     }

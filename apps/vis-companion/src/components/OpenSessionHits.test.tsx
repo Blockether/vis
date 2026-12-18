@@ -15,14 +15,14 @@ const hit = (position: number, side: 'request' | 'reply') => ({
   snippet: `the sample text ${position}`, offsets: [{ start: 4, end: 10 }],
 });
 
-it('lists the open session hits with turn and author, and opens one at its turn', async () => {
+it('lists the open session hits, one line each with its author, and opens one at its turn', async () => {
   const transcriptSearch = vi.fn(async () => ({
     hits: [hit(0, 'request'), ...Array.from({ length: 6 }, (_, i) => hit(i + 1, 'reply'))],
     total: 7, next_offset: null,
   }));
   const onOpen = vi.fn();
   render(<OpenSessionHits client={{ transcriptSearch }} sid="s1" needle="sample" onOpen={onOpen} />);
-  const first = await screen.findByRole('button', { name: /Turn 1\s*You/ });
+  const first = await screen.findByRole('button', { name: /sample text 0\s*You/ });
   expect(transcriptSearch).toHaveBeenCalledWith('s1', 'sample', { matchCase: false, regex: false }, 0, expect.any(AbortSignal));
   expect(screen.getAllByRole('listitem')).toHaveLength(5);
   fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }));

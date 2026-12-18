@@ -761,8 +761,7 @@ export function projectGroups(
   // A name a COUNTED project already wears is that project's name. A leftover
   // root whose rows carry it would print the same header twice — same word, two
   // places — so such a group is named after its own folder instead. Only groups
-  // minted here are guarded: `searchGroups` has no overview to disagree with, and
-  // its rows' `project_name` is the only name it will ever have.
+  // minted here are guarded.
   const takenLabels = new Set(groups.map((group) => group.label));
   return groups
     .concat(
@@ -782,19 +781,6 @@ function byProjectName(left: ProjectGroupView, right: ProjectGroupView): number 
     left.label.localeCompare(right.label, undefined, { sensitivity: 'base', numeric: true }) ||
     (left.root < right.root ? -1 : left.root > right.root ? 1 : 0)
   );
-}
-
-/**
- * The same shape for a SEARCH — the one answer this device holds COMPLETE, since the
- * fanout narrows a list it was given. What is on screen is then the honest count.
- */
-export function searchGroups(
-  rows: Session[],
-  isUnread: (session: Session) => boolean = () => false,
-): ProjectGroupView[] {
-  return groupByWorkDir(rows)
-    .map(([root, sessions]) => localGroup(root, sessions, isUnread))
-    .sort(byProjectName);
 }
 
 /** A group nobody else counted: its own rows are the whole of it. */

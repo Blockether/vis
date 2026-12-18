@@ -10,7 +10,6 @@ let restore = () => {};
 let user: ReturnType<typeof userEvent.setup>;
 const { asyncWrapper } = getConfig();
 const DEBOUNCE_MS = 200;
-const PREVIEW_MS = 120;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -383,6 +382,12 @@ describe('typing does not redraw the list under the thumb', () => {
   });
 });
 
+/** The result row whose title reads exactly `title`; the title's marks split its text. */
+const titled = (region: HTMLElement, title: string) =>
+  [...region.querySelectorAll('[data-session-id]')].find(
+    (row) => row.querySelector('[data-slot="result-title"]')?.textContent === title,
+  ) ?? null;
+
 /** The rows the search dialog lists, in the order it paints them. */
 const rowOrder = (region = 'Matching sessions') =>
   [...screen.getByRole('region', { name: region }).querySelectorAll('[data-session-id]')].map((row) =>
@@ -443,11 +448,12 @@ describe('search results are ordered by freshness', () => {
   });
 });
 
-// The results answer "which session"; the pane beside them answers "where in it", the
-// same split the terminal's session switcher draws. A phone stacks the pane under them.
-describe('search shows the matching messages of one session beside the results', () => {
-  const a1 = listSession({ id: 'a1', title: 'First' });
-  const a2 = listSession({ id: 'a2', title: 'Later' });
+// Reported: the search wore the whole session list (stars, status squares, menus, a
+// project picker and a preview pane). Each result is now one flat row: the title with
+// the words marked, its project at the right and one line of the message that matched.
+describe('search lists each session as one flat row', () => {
+  const a1 = listSession({ id: 'a1', title: 'First needle', project_name: 'Workbench' });
+  const a2 = listSession({ id: 'a2', title: 'Later', root: '/Users/dev/billing' });
   const found = [
     {
       label: 'alpha',
@@ -460,86 +466,56 @@ describe('search shows the matching messages of one session beside the results',
               match: {
                 rank: 1,
                 is_in_request: true,
-                hits: [{ turn_id: 'needle-1', turn_position: 12, side: 'request', snippet: 'Where is the **needle** now?', at: null }],
+                hits: [{ turn_id: 'needle-1', turn_position: 12, side: 'request', snippet: 'Where is the\nneedle now?', at: null }],
               },
             },
             {
               ...a2,
-              match: {
-                rank: 2,
-                is_in_reply: true,
-                hits: [{ side: 'reply', snippet: 'The needle is in the drawer.', at: null }],
-              },
+              match: { rank: 2, is_in_reply: true, hits: [{ side: 'reply', snippet: 'The needle is in the drawer.', at: null }] },
             },
           ],
-        },
-        '/v1/sessions/a1/forks': {
-          turns: [{ turn_id: 't1', request: 'Where did I leave it?', answer: 'In the drawer.', created_at: 0 }],
         },
       },
     },
   ];
-  const pane = () => screen.getByRole('region', { name: 'Matching messages' });
-  const noPane = () => screen.queryByRole('region', { name: 'Matching messages' });
   const results = () => screen.getByRole('region', { name: 'Matching sessions' });
   const row = (sid: string) => results().querySelector<HTMLElement>(`[data-session-id="${sid}"]`)!;
-  const opened = (onOpen: ReturnType<typeof vi.fn>) => onOpen.mock.calls.map((call) => call[1]);
 
-  /** Mount, search for "needle" and wait until the first result's messages are painted. */
-  const searched = async (onOpen = vi.fn()) => {
+  it('shows the title, the project at the right and one marked line of the match', async () => {
+    const view = renderSessionsScreen({ machines: found });
+    restore = view.restore;
+    await settle();
+    await search(view, 'needle');
+
+    expect(rowOrder()).toEqual(['a1', 'a2']);
+    expect(row('a1')).toHaveTextContent('First needle');
+    expect(row('a1')).toHaveTextContent('Workbench');
+    // The snippet is one line: its line breaks read as spaces.
+    expect(row('a1')).toHaveTextContent('Where is the needle now?');
+    expect(within(row('a1')).getAllByText('needle', { selector: 'mark' })).toHaveLength(2);
+    // A session without a project name is named by its folder.
+    expect(row('a2')).toHaveTextContent('billing');
+    // One press target per row: no star, no menu, no disclosure.
+    expect(within(results()).getAllByRole('button')).toHaveLength(2);
+    expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Matching messages' })).toBeNull();
+  });
+
+  it('opens a row at its first matching message, or as the session without one', async () => {
+    const onOpen = vi.fn();
     const view = renderSessionsScreen({ machines: found, onOpen });
     restore = view.restore;
     await settle();
-    expect(screen.getByText('First')).toBeVisible();
-    expect(noPane()).toBeNull();
     await search(view, 'needle');
-    expect(within(pane()).getByText('You')).toBeVisible();
-    return view;
-  };
 
-  it('shows the messages of the first result, with the query words marked', async () => {
-    const view = await searched();
-
-    expect(within(pane()).getByRole('heading')).toHaveTextContent('First');
-    expect(within(pane()).getByText('needle', { selector: 'mark' })).toBeVisible();
-    expect(row('a1')).toHaveAttribute('aria-current', 'true');
-    // The rows keep to "which session": no message text under them any more.
-    expect(within(results()).queryByText(/now\?|drawer/)).toBeNull();
-    // Side by side in a wide dialog, stacked under the results on a phone.
-
-    await search(view, '');
-    await settle(PREVIEW_MS);
-    // Without a query the pane shows the session's newest messages, not an empty note.
-    expect(within(pane()).getByText('Where did I leave it?')).toBeVisible();
-    expect(within(pane()).getByText('In the drawer.')).toBeVisible();
-  });
-
-  it('opens the clicked hit in place, while Open enters the session normally', async () => {
-    const onOpen = vi.fn();
-    const view = await searched(onOpen);
-    fireEvent.click(within(pane()).getByRole('button', { name: /Where is the needle now/ }));
+    fireEvent.click(row('a1'));
     expect(onOpen.mock.calls[0]?.slice(1)).toEqual([
       'a1', false, { turnId: 'needle-1', turnPosition: 12, side: 'request', terms: ['needle'] },
     ]);
     await search(view, 'needle');
-    fireEvent.click(within(pane()).getByRole('button', { name: 'Open' }));
-    expect(onOpen.mock.calls[1]?.slice(1)).toEqual(['a1']);
-  });
-
-  it('previews another session on the first press and opens it on the second', async () => {
-    const onOpen = vi.fn();
-    await searched(onOpen);
-
-    fireEvent.click(row('a2'));
-    expect(within(pane()).getByRole('heading')).toHaveTextContent('Later');
-    expect(within(pane()).getByText('Vis')).toBeVisible();
-    expect(row('a2')).toHaveAttribute('aria-current', 'true');
-    expect(row('a1')).not.toHaveAttribute('aria-current');
-    expect(onOpen).not.toHaveBeenCalled();
-
     fireEvent.click(row('a2'));
     await settle();
-    expect(opened(onOpen)).toEqual(['a2']);
+    expect(onOpen.mock.calls[1]?.slice(1)).toEqual(['a2']);
   });
 });
 
@@ -555,27 +531,20 @@ describe('the search dialog opens on the recent sessions', () => {
     {
       label: 'alpha',
       sessions: [older, newer],
-      routes: {
-        '/v1/sessions/actions/search': { query: '', sessions, total: sessions.length },
-        '/v1/sessions/newer/forks': { turns: [{ turn_id: 't1', request: 'Plan the release', answer: 'Three steps.' }] },
-      },
+      routes: { '/v1/sessions/actions/search': { query: '', sessions, total: sessions.length } },
     },
   ];
+  const current = () =>
+    screen.getByRole('region', { name: 'Recent sessions' }).querySelector('[aria-current="true"]')?.getAttribute('data-session-id');
 
-  // Regression, user report (paraphrased: the search dialog should always be split, as the
-  // terminal's switcher is): the recents used to fill the dialog with no messages pane.
-  it('lists the recents in the order the gateway answered, beside the messages pane', async () => {
+  it('lists the recents in the order the gateway answered', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
     restore = view.restore;
     await settle();
 
     expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
     expect(searches(view.requests)).toEqual(['']);
-    const pane = screen.getByRole('region', { name: 'Matching messages' });
-    expect(within(pane).getByRole('heading')).toHaveTextContent('Newer work');
-    await settle(PREVIEW_MS);
-    expect(within(pane).getByText('Plan the release')).toBeVisible();
-    expect(within(pane).getByText('Three steps.')).toBeVisible();
+    expect(current()).toBe('newer');
   });
 
   // Regression, user report (paraphrased: in C-x s s I must move between the sessions with
@@ -588,17 +557,15 @@ describe('the search dialog opens on the recent sessions', () => {
     await settle();
     expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
     const field = screen.getByRole('searchbox', { name: 'Search session titles and messages' });
-    const heading = () => within(screen.getByRole('region', { name: 'Matching messages' })).getByRole('heading');
 
     fireEvent.keyDown(field, { key: 'ArrowDown' });
-    expect(heading()).toHaveTextContent('Older work');
+    expect(current()).toBe('older');
     // The last row stays picked.
     fireEvent.keyDown(field, { key: 'ArrowDown' });
-    expect(heading()).toHaveTextContent('Older work');
+    expect(current()).toBe('older');
     fireEvent.keyDown(field, { key: 'ArrowUp' });
-    expect(heading()).toHaveTextContent('Newer work');
+    expect(current()).toBe('newer');
     fireEvent.keyDown(field, { key: 'ArrowDown' });
-    expect(heading()).toHaveTextContent('Older work');
     expect(onOpen).not.toHaveBeenCalled();
 
     fireEvent.keyDown(field, { key: 'Enter' });
@@ -661,12 +628,11 @@ describe('the search starts on the session the reader is in', () => {
       routes: { '/v1/sessions/actions/search': { sessions, total: sessions.length } },
     },
   ];
-  const pane = () => screen.getByRole('region', { name: 'Matching messages' });
-  const row = (region: string, sid: string) =>
-    screen.getByRole('region', { name: region }).querySelector<HTMLElement>(`[data-session-id="${sid}"]`)!;
-  it('previews the current session when matched without pinning it above newer work', async () => {
+  const row = (sid: string) =>
+    screen.getByRole('region', { name: 'Matching sessions' }).querySelector<HTMLElement>(`[data-session-id="${sid}"]`)!;
+  it('picks the current session when matched without pinning it above newer work', async () => {
     const view = renderSessionsScreen({
-      machines: holding([hit(fresh, 'Fresh **work** today'), hit(inUse, 'The **work** I am in')]),
+      machines: holding([hit(fresh, 'Fresh work today'), hit(inUse, 'The work I am in')]),
     });
     restore = view.restore;
     view.setOpenSession({ conn: view.conns[0], sid: 'in-use' });
@@ -675,13 +641,12 @@ describe('the search starts on the session the reader is in', () => {
 
     await search(view, 'work');
     expect(rowOrder()).toEqual(['fresh', 'in-use']);
-    expect(within(pane()).getByRole('heading')).toHaveTextContent('Work in use');
-    expect(row('Matching sessions', 'in-use')).toHaveAttribute('aria-current', 'page');
-    expect(row('Matching sessions', 'fresh')).not.toHaveAttribute('aria-current');
+    expect(row('in-use')).toHaveAttribute('aria-current', 'true');
+    expect(row('fresh')).not.toHaveAttribute('aria-current');
   });
 
   it('starts on the first result when the query does not match it', async () => {
-    const view = renderSessionsScreen({ machines: holding([hit(fresh, 'Fresh **work** today')]) });
+    const view = renderSessionsScreen({ machines: holding([hit(fresh, 'Fresh work today')]) });
     restore = view.restore;
     view.setOpenSession({ conn: view.conns[0], sid: 'in-use' });
     await settle();
@@ -689,19 +654,12 @@ describe('the search starts on the session the reader is in', () => {
 
     await search(view, 'fresh');
     expect(rowOrder()).toEqual(['fresh']);
-    expect(within(pane()).getByRole('heading')).toHaveTextContent('Fresh work');
-    expect(row('Matching sessions', 'fresh')).toHaveAttribute('aria-current', 'true');
+    expect(row('fresh')).toHaveAttribute('aria-current', 'true');
   });
- });
+});
 
-/** Picks one choice from the app's own picker. */
-async function choose(picker: HTMLElement, option: string) {
-  await user.click(picker);
-  await user.click(screen.getByRole('option', { name: option }));
-}
-
-// The search scope belongs on the gateway request, not on the held list window.
-describe('session search scopes', () => {
+// The results page as the reader scrolls, never behind a button.
+describe('search results page as they scroll', () => {
   // The results end in a mark that loads the next page once it is in view. jsdom lays
   // nothing out, so `reachEnd` stands in for the reader scrolling to the last row.
   const ends = new Set<EndObserver>();
@@ -756,159 +714,25 @@ describe('session search scopes', () => {
     globalThis.IntersectionObserver = jsdomObserver;
     ends.clear();
   });
-  it('omits project and group names from rows, offers groups only inside a project and sends OR-group scopes', async () => {
-    const rows = [
-      listSession({ id: 'one', title: 'Needle one', project_id: 'p1', project_name: 'Workbench', group_id: 'g1' }),
-      listSession({ id: 'two', title: 'Needle two', project_id: 'p1', project_name: 'Workbench', group_id: 'g2' }),
-      listSession({ id: 'other', title: 'Needle other', project_id: 'p2', project_name: 'Archive', group_id: 'g3' }),
-    ];
-    const view = renderSessionsScreen({ machines: [{
-      label: 'alpha', sessions: rows,
-      routes: {
-        '/v1/projects': { projects: [
-          { id: 'p1', name: 'Workbench', root: '/work' },
-          { id: 'p2', name: 'Archive', root: '/archive' },
-        ] },
-        '/v1/session-groups': { groups: [
-          { id: 'g1', name: 'Planning', project_id: 'p1', color: 'red' },
-          { id: 'g2', name: 'Review', project_id: 'p1', color: 'blue' },
-          { id: 'g3', name: 'History', project_id: 'p2', color: 'green' },
-        ] },
-      },
-    }] });
-    restore = view.restore;
-    await search(view, 'needle');
-    const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle one')).toBeVisible();
-    expect(results).not.toHaveTextContent(/Workbench|Planning/);
-    const project = screen.getByRole('combobox', { name: 'Project' });
-    // With one machine there is no machine to choose.
-    expect(screen.queryByRole('combobox', { name: 'Machine' })).not.toBeInTheDocument();
-    // All projects already means all groups, so groups appear only inside a project.
-    expect(screen.queryByRole('combobox', { name: 'Groups' })).not.toBeInTheDocument();
-    await choose(project, 'Workbench');
-    expect(searchParams(view.requests, 'project_id').at(-1)).toBe('p1');
-    const groups = screen.getByRole('combobox', { name: 'Groups' });
-    await user.click(groups);
-    expect(screen.getByRole('listbox', { name: 'Groups' })).toHaveAttribute('aria-multiselectable', 'true');
-    await user.click(screen.getByRole('option', { name: 'Planning' }));
-    await user.click(screen.getByRole('option', { name: 'Review' }));
-    expect(searchParams(view.requests, 'group_ids').at(-1)?.split(',').sort()).toEqual(['g1', 'g2']);
-    await user.keyboard('{Escape}');
-    expect(groups).toHaveTextContent('Planning, Review');
-    expect(screen.getByRole('dialog', { name: 'Search sessions' })).toBeInTheDocument();
-    const oldRequest = view.requests.filter((request) => request.path.startsWith('/v1/sessions/actions/search')).at(-1)!;
-    // All projects widens the search again: it drops the groups with the project, so no
-    // separate control repeats it.
-    await choose(project, 'All projects');
-    expect(searchParams(view.requests, 'group_ids').at(-1)).toBeNull();
-    expect(searchParams(view.requests, 'project_id').at(-1)).toBeNull();
-    expect(oldRequest.signal?.aborted).toBe(true);
-    expect(project).toHaveTextContent('All projects');
-    expect(screen.queryByRole('combobox', { name: 'Groups' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /clear filters|search everything/i })).not.toBeInTheDocument();
-  });
-  // User request: one project or one group has nothing to choose, so search shows no
-  // picker for it and no row names it.
-  it('with one project offers its groups without naming them in rows', async () => {
-    const view = renderSessionsScreen({ machines: [{
-      label: 'alpha',
-      sessions: [
-        listSession({ id: 'one', title: 'Needle one', project_id: 'p1', project_name: 'Workbench', group_id: 'g1' }),
-        listSession({ id: 'two', title: 'Needle two', project_id: 'p1', project_name: 'Workbench', group_id: 'g2' }),
-      ],
-      routes: {
-        '/v1/projects': { projects: [{ id: 'p1', name: 'Workbench', root: '/work' }] },
-        '/v1/session-groups': { groups: [
-          { id: 'g1', name: 'Planning', project_id: 'p1', color: 'red' },
-          { id: 'g2', name: 'Review', project_id: 'p1', color: 'blue' },
-        ] },
-      },
-    }] });
-    restore = view.restore;
-    await search(view, 'needle');
-    const groups = screen.getByRole('combobox', { name: 'Groups' });
-    expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
-    const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle one')).toBeVisible();
-    expect(results).not.toHaveTextContent(/Workbench|Planning/);
-    await user.click(groups);
-    await user.click(screen.getByRole('option', { name: 'Review' }));
-    expect(searchParams(view.requests, 'group_ids').at(-1)).toBe('g2');
-    expect(searchParams(view.requests, 'project_id').at(-1)).toBeNull();
-  });
-  it('with one project and one group offers no choice and names no location', async () => {
-    const view = renderSessionsScreen({ machines: [{
-      label: 'alpha',
-      sessions: [listSession({ id: 'one', title: 'Needle one', project_id: 'p1', project_name: 'Workbench', group_id: 'g1' })],
-      routes: {
-        '/v1/projects': { projects: [{ id: 'p1', name: 'Workbench', root: '/work' }] },
-        '/v1/session-groups': { groups: [{ id: 'g1', name: 'Planning', project_id: 'p1', color: 'red' }] },
-      },
-    }] });
-    restore = view.restore;
-    await search(view, 'needle');
-    const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle one')).toBeVisible();
-    expect(results).not.toHaveTextContent(/Workbench|Planning/);
-    expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Groups' })).not.toBeInTheDocument();
-  });
   // Regression, user report (paraphrased: the results should keep loading as the list
   // scrolls, without a button to press): the next page loads once the list's end is in view.
-  it('pages the selected project and groups as the results scroll', async () => {
-    const rows = Array.from({ length: 4 }, (_, index) => listSession({
-      id: `hit-${index}`, title: `Needle ${index}`, project_id: 'p1', project_name: 'Workbench',
-      group_id: index % 2 === 0 ? 'g1' : 'g2', root: '/work',
-    }));
-    rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', root: '/other' }));
-    const view = renderSessionsScreen({ machines: [{
-      sessions: rows,
-      routes: {
-        '/v1/projects': { projects: [
-          { id: 'p1', name: 'Workbench', root: '/work' },
-          { id: 'p2', name: 'Other', root: '/other' },
-          { id: 'empty', name: 'Empty project', root: '/empty', archived_at: 1 },
-        ] },
-        '/v1/session-groups': { groups: [
-          { id: 'g1', name: 'Planning', project_id: 'p1' },
-          { id: 'g2', name: 'Review', project_id: 'p1' },
-        ] },
-      },
-    }] });
+  it('pages the results as they scroll', async () => {
+    const rows = Array.from({ length: 4 }, (_, index) => listSession({ id: `hit-${index}`, title: `Needle ${index}` }));
+    const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
     restore = view.restore;
     serveShortPages(rows);
     await search(view, 'needle');
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    const project = screen.getByRole('combobox', { name: 'Project' });
-    await user.click(project);
-    screen.getByRole('option', { name: 'Empty project' });
-    expect(screen.queryByRole('option', { name: 'No project' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('option', { name: 'Workbench' }));
-    await user.click(screen.getByRole('combobox', { name: 'Groups' }));
-    await user.click(screen.getByRole('option', { name: 'Planning' }));
-    await user.click(screen.getByRole('option', { name: 'Review' }));
-    await user.keyboard('{Escape}');
     expect(screen.getByText('2 of 4 matches')).toBeVisible();
-    expect(within(results).queryByText('Needle 3')).not.toBeInTheDocument();
-    expect(within(results).queryByText('Needle other')).not.toBeInTheDocument();
+    expect(titled(results, 'Needle 3')).toBeNull();
     expect(within(results).queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
     await reachEnd();
-    expect(within(results).getByText('Needle 3')).toBeVisible();
+    expect(titled(results, 'Needle 3')).not.toBeNull();
     expect(screen.getByText('4 matches')).toBeVisible();
-    expect(results).not.toHaveTextContent('Workbench');
-    const last = view.requests.filter((request) => request.path.startsWith('/v1/sessions/actions/search')).at(-1)!;
-    const params = new URLSearchParams(last.path.split('?')[1]);
-    expect(params.get('project_id')).toBe('p1');
-    expect(params.get('group_ids')).toBe('g1,g2');
-    expect(params.get('after')).toBe('2');
+    expect(searchParams(view.requests, 'after').filter(Boolean)).toEqual(['2']);
     // The last page leaves nothing more to ask for.
     await reachEnd();
     expect(view.requests.filter((request) => request.path.includes('after=')).length).toBe(1);
-    await choose(project, 'Empty project');
-    expect(within(results).queryByText('Needle 0')).not.toBeInTheDocument();
-    await settle();
-    expect(screen.getByText('No matching sessions')).toBeVisible();
   });
 
   it('loads the next page when the end mark appears after the reader reaches it', async () => {
@@ -932,50 +756,9 @@ describe('session search scopes', () => {
     await act(async () => { release!(); });
 
     const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle 2')).toBeVisible();
+    expect(titled(results, 'Needle 2')).not.toBeNull();
     expect(screen.getByText('3 matches')).toBeVisible();
     expect(searchParams(view.requests, 'after').filter(Boolean)).toEqual(['2']);
-  });
-
-  it('discards a late continuation when the project changes without changing the query', async () => {
-    const rows = Array.from({ length: 3 }, (_, index) => listSession({
-      id: `old-${index}`, title: `Needle old ${index}`, project_id: 'p1', root: '/work',
-    }));
-    rows.push(listSession({ id: 'other', title: 'Needle other', project_id: 'p2', root: '/other' }));
-    const view = renderSessionsScreen({ machines: [{ sessions: rows,
-      routes: { '/v1/projects': { projects: [
-        { id: 'p1', name: 'Workbench', root: '/work' },
-        { id: 'p2', name: 'Other', root: '/other' },
-      ] } },
-    }] });
-    restore = view.restore;
-    serveShortPages(rows);
-    await search(view, 'needle');
-    const project = screen.getByRole('combobox', { name: 'Project' });
-    await choose(project, 'Workbench');
-    await settle();
-    expect(screen.getByText('2 of 3 matches')).toBeVisible();
-    const fetch = globalThis.fetch;
-    let release: ((answer: Response) => void) | undefined;
-    let lateAnswer: Response | undefined;
-    globalThis.fetch = async (input, init) => {
-      const answer = await fetch(input, init);
-      if (String(input).includes('after=')) {
-        lateAnswer = answer;
-        return new Promise<Response>((resolve) => { release = resolve; });
-      }
-      return answer;
-    };
-    await reachEnd();
-    expect(typeof release).toBe('function');
-    const oldRequest = view.requests.filter((request) => request.path.includes('after=')).at(-1)!;
-    await choose(project, 'Other');
-    const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle other')).toBeVisible();
-    expect(oldRequest.signal?.aborted).toBe(true);
-    await act(async () => { release!(lateAnswer!); });
-    expect(within(results).queryByText('Needle old 2')).not.toBeInTheDocument();
-    expect(within(results).getByText('Needle other')).toBeVisible();
   });
 
   it('waits for Try again after a page fails, instead of asking again on its own', async () => {
@@ -1000,69 +783,7 @@ describe('session search scopes', () => {
     await reachEnd();
     expect(refusals).toBe(0);
     await user.click(retry);
-    expect(within(results).getByText('Needle 2')).toBeVisible();
+    expect(titled(results, 'Needle 2')).not.toBeNull();
     expect(within(results).queryByRole('button', { name: 'Try loading more results again' })).not.toBeInTheDocument();
-  });
-
-  // Regression, user report (paraphrased: the Project menu offered no project, and the rows
-  // named their group by its id): one group read the gateway refused emptied the machine's
-  // whole project picker. Each project's groups are now a read of their own.
-  it('keeps every project to choose when one project cannot list its groups', async () => {
-    const view = renderSessionsScreen({ machines: [{
-      sessions: [listSession({
-        id: 'w1', title: 'Needle work', project_id: 'p1', group_id: 'g1', root: '/work',
-      })],
-      routes: {
-        '/v1/projects': { projects: [
-          { id: 'p1', name: 'Workbench', root: '/work' },
-          { id: 'p2', name: 'Broken', root: '/broken' },
-        ] },
-        '/v1/session-groups': { groups: [{ id: 'g1', name: 'Planning', project_id: 'p1' }] },
-      },
-    }] });
-    restore = view.restore;
-    const fetch = globalThis.fetch;
-    globalThis.fetch = async (input, init) =>
-      String(input).includes('/v1/session-groups') && String(input).includes('root=%2Fbroken')
-        ? new Response(JSON.stringify({ error: { message: 'refused' } }), { status: 400 })
-        : fetch(input, init);
-    await search(view, 'needle');
-    const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle work')).toBeVisible();
-    expect(screen.getByText('Some project and group choices could not be read. Reopen search to retry.')).toBeVisible();
-    await user.click(screen.getByRole('combobox', { name: 'Project' }));
-    expect(screen.getByRole('option', { name: 'Workbench' })).toBeVisible();
-    expect(screen.getByRole('option', { name: 'Broken' })).toBeVisible();
-    // A session is always in a project, so there is no No project choice and no read of
-    // the groups under an empty root.
-    expect(screen.queryByRole('option', { name: 'No project' })).not.toBeInTheDocument();
-    expect(view.requests.some((request) => request.path.startsWith('/v1/session-groups') &&
-      new URLSearchParams(request.path.split('?')[1]).get('root') === '')).toBe(false);
-  });
-
-  // Regression, user report (paraphrased: the search looked bad and hard to use on an
-  // iPhone, and its pickers were the system's, not the app's): the machine strip ran off
-  // the glass inside the dialog. The search now names its machine in the app's own picker.
-  it('chooses the machine from a picker that lists a silent machine without letting it be chosen', async () => {
-    const view = renderSessionsScreen({ machines: [
-      { label: 'alpha', sessions: [listSession({ id: 'a1', title: 'Needle alpha' })] },
-      { label: 'gamma', sessions: [listSession({ id: 'g1', title: 'Needle gamma' })] },
-      { label: 'beta', down: true, sessions: [listSession({ id: 'b1', title: 'Needle beta' })] },
-    ] });
-    restore = view.restore;
-    await search(view, 'needle');
-    const results = screen.getByRole('region', { name: 'Matching sessions' });
-    expect(within(results).getByText('Needle alpha')).toBeVisible();
-    const dialog = screen.getByRole('dialog', { name: 'Search sessions' });
-    expect(within(dialog).queryByRole('group', { name: 'Machines' })).not.toBeInTheDocument();
-    const machine = within(dialog).getByRole('combobox', { name: 'Machine' });
-    expect(machine).toHaveTextContent('alpha');
-    await user.click(machine);
-    expect(screen.getByRole('option', { name: 'beta · Not answering' }))
-      .toHaveAttribute('aria-disabled', 'true');
-    await user.click(screen.getByRole('option', { name: 'gamma' }));
-    expect(within(results).getByText('Needle gamma')).toBeVisible();
-    expect(within(results).queryByText('Needle alpha')).not.toBeInTheDocument();
-    expect(machine).toHaveTextContent('gamma');
   });
 });

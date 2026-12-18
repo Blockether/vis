@@ -28,10 +28,10 @@ import {
   type SessionRowAction,
   type SessionRowCommands,
 } from '../components/SessionList';
-import { SearchMessages } from '../components/SearchMessages';
+import { SearchHeading, SearchResultRows } from '../components/SearchResultRows';
 import { OpenSessionHits } from '../components/OpenSessionHits';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
-import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
+import { useSessionSearchScope } from './sessions/SessionSearchScopes';
 import {
   PinnedSessions,
   ProjectGroup,
@@ -51,7 +51,7 @@ import {
   type SessionMatch,
 } from '../lib/gateway';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { ForkPoint, GatewayConn, Session, SseEvent } from '../lib/types';
+import type { GatewayConn, Session, SseEvent } from '../lib/types';
 import { onWake } from '../lib/wake';
 import { answeredTurnCount, unreadAfterVisit, unreadTurnCount } from '../lib/unread';
 import { reassertBadge, syncBadge } from '../lib/badge';
@@ -94,9 +94,9 @@ import {
   machineLabel,
   machineRead,
   projectGroups,
+  projectLabel,
   projectPath,
   readSinceCounted,
-  searchGroups,
   reconcileMachines,
   resolveScope,
   sameOverview,
@@ -149,10 +149,6 @@ const SEARCH_DEBOUNCE_MS = 200;
 // Search has an interactive timeout shorter than the general transport budget, so one
 // sleeping machine is reported rather than holding the whole fleet.
 const SEARCH_REACH_MS = 8_000;
-
-// How long the search pane's selection rests on a session before the pane reads its
-// newest messages, so a held arrow key does not read every session that it passes.
-const RECENT_DELAY_MS = 120;
 
 // ONE machine's answer to the live question: the rows its search answered with, in the
 // gateway's own order, where each of them matched, and whether the machine ANSWERED AT
@@ -1389,8 +1385,7 @@ export function SessionsScreen({
   // before a word is typed. Words the pause has not settled yet ask nothing: recents
   // asked then would be a round trip nobody waits for.
   const searchQuestion = !isSearchOpen ? null : searchNeedle || (query.trim() ? null : '');
-  const searchScope = useSessionSearchScope(conns, isSearchOpen, scope, clientFor);
-  const searchFilter = searchScope.wire;
+  const searchFilter = useSessionSearchScope(scope);
 
   // Ask once per settled question, abort superseded requests, ignore late answers by
   // key, and paint each machine as soon as its answer arrives.
@@ -2067,115 +2062,65 @@ export function SessionsScreen({
       })),
     [listed, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges, foldAll],
   );
-  const foundSections = useMemo(
-    () =>
-      found.map((entry) => {
-        const groups = searchGroups(entry.sessions, (session) =>
-          isRowUnread(entry.machine.conn, session),
-        );
-        return {
-          machine: entry.machine,
-          searchSessions: entry.sessions,
-          // An open dialog is on the glass, whatever the list behind it is doing.
-          reading: {
-            pageSize,
-            isVisible: true,
-          },
-          groups,
-        };
-      }),
-    [found, pageSize, isRowUnread],
-  );
 
-  // THE ROW THE SEARCH PANE SHOWS: the one the reader last pressed while it is still a
-  // result, else the session in use when the list holds it, else the first row. The recents
-  // have the pane too, because the dialog is always split, as the terminal switcher is. The
-  // pane is never empty beside a list, and it starts where the switcher's cursor does: on
-  // the session the reader is in.
-  // The arrow keys pick a row too, with or without a query, so the pick lasts until the
-  // dialog closes.
-  const [previewPick, setPreviewPick] = useState<string | null>(null);
-  if (!isSearchOpen && previewPick !== null) setPreviewPick(null);
+  // THE ROW THE ARROWS PICKED: the one last picked while it is still a result, else the
+  // session in use when the list holds it, else the first row. Enter opens it.
+  const [pick, setPick] = useState<string | null>(null);
+  if (!isSearchOpen && pick !== null) setPick(null);
   // The rows in the order the dialog paints them: flat, machine by machine.
   const foundRows = useMemo(
     () =>
-      foundSections.flatMap(({ machine, searchSessions }) =>
-        searchSessions.map((session) => ({ session, conn: machine.conn })),
+      found.flatMap(({ machine, sessions: rows }) =>
+        rows.map((session) => ({ session, conn: machine.conn, key: sessionRowKey(machine.conn, session.id) })),
       ),
-    [foundSections],
+    [found],
   );
-  const openResult = useCallback(({ conn, session }: { conn: GatewayConn; session: Session }) => {
-    rowCommands.read?.(conn, session);
-    void rowCommands.open(conn, session.id);
-  }, [rowCommands]);
-  const preview = useMemo(
+  const picked = useMemo(
     () =>
-      foundRows.find(({ session }) => session.id === previewPick) ??
-      foundRows.find(({ session, conn }) => sessionRowKey(conn, session.id) === openRow) ??
+      foundRows.find(({ key }) => key === pick) ??
+      foundRows.find(({ key }) => key === openRow) ??
       foundRows[0] ??
       null,
-    [foundRows, previewPick, openRow],
+    [foundRows, pick, openRow],
   );
-  const previewId = preview?.session.id ?? null;
+  const pickedKey = picked?.key ?? null;
   // Up and Down move the pick one row, as in the terminal switcher; it stops at either end.
-  const movePreview = useCallback(
+  const movePick = useCallback(
     (step: 1 | -1) => {
-      const at = foundRows.findIndex(({ session }) => session.id === previewId);
+      const at = foundRows.findIndex(({ key }) => key === pickedKey);
       const next = foundRows[Math.min(Math.max(at + step, 0), foundRows.length - 1)];
-      if (next) setPreviewPick(next.session.id);
+      if (next) setPick(next.key);
     },
-    [foundRows, previewId],
+    [foundRows, pickedKey],
   );
-  const openPreview = useCallback(() => {
-    if (preview) openResult(preview);
-  }, [preview, openResult]);
-  const openPreviewMessage = useCallback((hit?: SessionMatchHit) => {
-    if (!preview || !hit?.turnId) {
-      openPreview();
-      return;
-    }
-    rowCommands.read?.(preview.conn, preview.session);
-    void onOpen(preview.conn, preview.session.id, false, {
-      turnId: hit.turnId,
-      turnPosition: hit.turnPosition,
-      side: hit.side,
-      part: hit.part,
-      terms: hit.turnPosition === undefined ? [] : searchTerms(searchNeedle),
-    });
-  }, [onOpen, openPreview, preview, rowCommands, searchNeedle]);
-  // The newest messages of the previewed session. The pane shows them whenever no message
-  // matches, before and during a query, as the terminal switcher does. The read waits
-  // until the selection rests, and a new turn or status change reads the session again.
-  const [recentAnswers, setRecentAnswers] = useState<ReadonlyMap<string, readonly ForkPoint[] | 'failed'>>(
-    () => new Map(),
+  // A result opens at its first matching message, or as the session when only its title
+  // matched or no query was typed.
+  const openResult = useCallback(
+    (row: { conn: GatewayConn; session: Session }, hit: SessionMatchHit | null) => {
+      rowCommands.read?.(row.conn, row.session);
+      if (!hit?.turnId) {
+        void rowCommands.open(row.conn, row.session.id);
+        return;
+      }
+      void onOpen(row.conn, row.session.id, false, {
+        turnId: hit.turnId,
+        turnPosition: hit.turnPosition,
+        side: hit.side,
+        part: hit.part,
+        terms: hit.turnPosition === undefined ? [] : searchTerms(searchNeedle),
+      });
+    },
+    [onOpen, rowCommands, searchNeedle],
   );
-  const previewConn = preview?.conn ?? null;
-  const recentKey = preview
-    ? [
-        sessionRowKey(preview.conn, preview.session.id),
-        preview.session.modified_at ?? '',
-        preview.session.current_turn_id ?? '',
-      ].join('\u0000')
-    : null;
-  const isRecentHeld = recentKey !== null && recentAnswers.has(recentKey);
-  useEffect(() => {
-    if (!isSearchOpen || !previewConn || !previewId || recentKey === null || isRecentHeld) return;
-    const controller = new AbortController();
-    const settle = (turns: readonly ForkPoint[] | 'failed') => {
-      if (controller.signal.aborted) return;
-      setRecentAnswers((held) => new Map(held).set(recentKey, turns));
-    };
-    const timer = setTimeout(() => {
-      clientFor(previewConn)
-        .forkPoints(previewId, controller.signal)
-        .then(settle, () => settle('failed'));
-    }, RECENT_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [isSearchOpen, previewConn, previewId, recentKey, isRecentHeld]);
-  const recent = (recentKey !== null ? recentAnswers.get(recentKey) : undefined) ?? 'loading';
+  const searchMatch = useCallback(
+    (session: Session) => (searching ? (matches?.get(session.id) ?? null) : null),
+    [searching, matches],
+  );
+  const openPicked = useCallback(() => {
+    if (!picked) return;
+    const match = searchMatch(picked.session);
+    openResult(picked, match?.hits.find((hit) => hit.turnId) ?? null);
+  }, [picked, openResult, searchMatch]);
   // The list's rows answer no query: the search has its own rows, in its own dialog.
   // Starred sessions of the machines in scope, by the order their stars were given.
   const pinned = useMemo<PinnedRow[]>(
@@ -2201,15 +2146,6 @@ export function SessionsScreen({
       preview: null,
     }),
     [draftMessages, rowActions, openRow, readFloors],
-  );
-  const foundContext = useMemo<SessionRowsContext>(
-    () => ({
-      ...rowContext,
-      needle: searchNeedle,
-      previewId,
-      preview: searching ? setPreviewPick : null,
-    }),
-    [rowContext, searchNeedle, previewId, searching],
   );
 
   // Report only reachability transitions, and only a total fleet outage. This prevents
@@ -2320,120 +2256,62 @@ export function SessionsScreen({
       </MachineSwitcher>
     </div>
   );
-  // Search uses the same visible machines as the switch. A failed machine cannot be chosen.
-  const searchMachine =
-    switcherMachines.length > 1
-      ? {
-          value: scope ?? '',
-          options: switcherMachines.map((machine) => {
-            const read = machineRead(machine);
-            const note = read === 'down' ? 'Not answering' : read === 'reading' ? 'Connecting…' : null;
-            const name = machineLabel(machine.conn);
-            return {
-              value: machineKey(machine.conn),
-              label: note ? `${name} · ${note}` : name,
-              disabled: read === 'down',
-            };
-          }),
-          onChange: selectScope,
-        }
-      : null;
-  // What the search came back with, on the line under its choices.
-  const searchReport = searching && sessions !== null && (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      {/* A filter is a FLEET question, and the count it came back with is the
-          only proof it left this gateway. It is the one fact this row reports:
-          totals were the same numbers the project headers below already carry.
-          It counts the ROWS ON SCREEN, so it is spoken only once a needle has
-          actually been asked: inside a pause the list is still the last answer,
-          and before the first one there is nothing filtered to count. While the gateway
-          holds more pages, it says how many of the scope's total those rows are. */}
-      {searched && (
-        <span className="whitespace-nowrap font-mono text-chip text-dialog-hint">
-          {searchHasMore && searchTotal > searchCounts.matches
-            ? `${searchCounts.matches} of ${searchTotal} matches`
-            : `${searchCounts.matches} ${searchCounts.matches === 1 ? 'match' : 'matches'}`}
-        </span>
-      )}
-      {/* A search is a fleet ROUND TRIP over a transcript store, not a filter
-          over rows already here, so it has a DURATION and the row has to spend
-          it saying so — the report was waiting with nothing on screen but a
-          count that was really just "nothing yet". The same slot therefore
-          reports PROGRESS while machines are still reading ("searching 1 of 3
-          machines...") and the shipped tally the moment they have all answered;
-          the count beside it grows as each one lands, because every machine
-          paints the moment IT answers instead of behind the slowest. It is also
-          what a PAUSE says: the field is ahead of the needle the list answers,
-          and the honest word for that is the same one. */}
-      {searchPending ? (
-        <span
-          aria-live="polite"
-          className="whitespace-nowrap font-mono text-chip text-dialog-hint"
-        >
-          {searchAsked.length > 1
-            ? `searching ${searchAnswered.size} of ${searchAsked.length} machines...`
-            : 'searching...'}
-        </span>
-      ) : (
-        <>
-          {/* WHERE the query went, and only a fleet has an answer worth
-              printing: "across 2 of 3 machines" is the proof it left this
-              gateway. A solo user is told nothing they can act on. */}
-          {inScope.length > 1 && (
-            <span className="whitespace-nowrap font-mono text-chip text-dialog-hint">
-              across {searchCounts.machines} of {inScope.length} machines
-            </span>
-          )}
-          {/* A MACHINE THAT NEVER ANSWERED IS NOT A MACHINE THAT FOUND NOTHING,
-              and only this row can tell the reader which one it was: the search
-              covered less of the fleet than it was asked to, and every count
-              beside this is short by that much. In failure ink, because it is
-              the one part of the answer that did not arrive. */}
-          {searchUnreached.size > 0 && (
-            <span className="whitespace-nowrap font-mono text-chip text-err">
-              {searchUnreached.size} {searchUnreached.size === 1 ? 'machine' : 'machines'}{' '}
-              did not answer
-            </span>
-          )}
-        </>
-      )}
-    </div>
-  );
   // THE SEARCH'S OWN LIST. Before a query it lists the recent sessions, while machines
   // read their sessions or transcripts it says so, and once they all answered it says
   // what came back.
+  // What the search is doing, beside its heading: how much came back, and while machines
+  // still read, that it is searching. While the gateway holds more pages, the count says
+  // how many of the total are shown.
+  const searchNotes = !searching || sessions === null
+    ? []
+    : [
+        ...(searched
+          ? [searchHasMore && searchTotal > searchCounts.matches
+              ? `${searchCounts.matches} of ${searchTotal} matches`
+              : `${searchCounts.matches} ${searchCounts.matches === 1 ? 'match' : 'matches'}`]
+          : []),
+        ...(searchPending
+          ? [searchAsked.length > 1 ? `searching ${searchAnswered.size} of ${searchAsked.length} machines...` : 'searching...']
+          : []),
+      ];
   const searchResults =
     sessions === null ? (
       <NavigatorSkeleton />
-    ) : foundSections.every(({ groups }) => groups.length === 0) ? (
-      <Text as="p" variant="description" aria-live="polite" className="px-4 py-6 text-center">
-        {emptySearchStatus}
-      </Text>
     ) : (
-      <>
-        <MachineSections
-          isSearch
-          sections={foundSections}
-          searchScope={searchScope}
-          context={foundContext}
-          creation={projectCreation}
-          projectActions={projectActions}
-          note={(machine) => {
-            const key = machineKey(machine.conn);
-            // Saved rows are not an answer here either (see `MachineRead`): the dialog
-            // waits on the gateway, not on whatever this device kept from last time.
-            if (machineRead(machine) === 'reading') return 'Reading sessions...';
-            if (searchUnreached.has(key)) return 'Could not reach this machine.';
-            if (!searchAnswered.has(key))
-              return searching ? 'Searching this machine...' : 'Reading this machine...';
-            return searching ? 'No matches on this machine.' : 'No recent sessions on this machine.';
-          }}
-        />
+      <div>
+        <SearchHeading label={searching ? 'Sessions' : 'Recent'} notes={searchNotes} />
+        {foundRows.length === 0 ? (
+          <Text as="p" variant="description" aria-live="polite" className="px-4 py-6 text-center">
+            {emptySearchStatus}
+          </Text>
+        ) : (
+          <SearchResultRows
+            needle={searching ? searchNeedle : ''}
+            activeKey={pickedKey}
+            results={foundRows.map(({ conn, session, key }) => ({
+              key,
+              sessionId: session.id,
+              title: sessionTitle(session.title),
+              project: projectLabel([session]) || machineLabel(conn),
+              match: searchMatch(session),
+            }))}
+            onOpen={(result, hit) => {
+              const row = foundRows.find(({ key }) => key === result.key);
+              if (row) openResult(row, hit);
+            }}
+          />
+        )}
+        {/* A machine that never answered is not one that found nothing. */}
+        {searchUnreached.size > 0 && (
+          <Text as="p" variant="description" className="px-4 py-2 text-err">
+            {searchUnreached.size} {searchUnreached.size === 1 ? 'machine' : 'machines'} did not answer
+          </Text>
+        )}
         {/* More results load where the list stops, as the reader scrolls there. */}
         {(searchHasMore || searchPaging || searchPageError) && (
           <SearchPageEnd isPaging={searchPaging} hasFailed={searchPageError} onReach={loadMoreSearch} />
         )}
-      </>
+      </div>
     );
 
   return (
@@ -2609,10 +2487,9 @@ export function SessionsScreen({
           query={query}
           onQuery={onQuery}
           onClose={onCloseSearch}
-          activeId={previewId}
-          onMove={movePreview}
-          onPick={openPreview}
-          scope={<SessionSearchScopes scope={searchScope} machine={searchMachine} report={searchReport} />}
+          activeId={pickedKey}
+          onMove={movePick}
+          onPick={openPicked}
           results={
             <>
               {/* The open session's own hits stand first: the one search also finds in it. */}
@@ -2626,19 +2503,6 @@ export function SessionsScreen({
               )}
               {searchResults}
             </>
-          }
-          messages={
-            preview && (
-              <SearchMessages
-                title={sessionTitle(preview.session.title)}
-                match={searching ? matches?.get(preview.session.id) ?? null : null}
-                query={searching ? searchNeedle : ''}
-                isSearching={searching && searchPending}
-                recent={recent}
-                onOpen={openPreviewMessage}
-                className="min-h-0 flex-1"
-              />
-            )
           }
         />
       )}
@@ -2711,29 +2575,24 @@ type MachineSection = {
   machine: FleetMachine;
   reading: ProjectGroupReading;
   groups: ProjectGroupView[];
-  searchSessions?: Session[];
 };
 
 /**
  * One named section per machine: its projects, or the note that stands in for them.
- * The session list and the search dialog both stand their rows on it.
+ * The session list stands its rows on it.
  */
 function MachineSections({
-  isSearch = false,
   sections,
   context,
   creation,
   projectActions,
-  searchScope,
   note,
 }: {
-  isSearch?: boolean;
   sections: MachineSection[];
   context: SessionRowsContext;
   creation: ProjectCreation;
   /** A project's own verbs: rename, change folder, delete. */
   projectActions?: ProjectActions;
-  searchScope?: SearchScope;
   /** What a machine with no project to show says instead. */
   note: (machine: FleetMachine) => string;
 }) {
@@ -2760,10 +2619,10 @@ function MachineSections({
   );
   return (
     <div>
-      {sections.map(({ machine, groups, reading, searchSessions }, sectionIndex) => {
+      {sections.map(({ machine, groups, reading }, sectionIndex) => {
         const key = machineKey(machine.conn);
         return (
-          <section key={key} aria-label={`${machineLabel(machine.conn)} ${isSearch ? 'search results' : 'projects'}`}>
+          <section key={key} aria-label={`${machineLabel(machine.conn)} projects`}>
             {/* Every machine keeps its own named panel and landmark, even when it
               is the only one in the fleet: the landmark is a NAME, not ink. */}
             {/* Reported (paraphrased: bin that rail on the left): a machine's
@@ -2779,9 +2638,6 @@ function MachineSections({
               the list has no second selected/unselected presentation to maintain. */}
             {groups.length === 0 ? (
               <Text as="p" variant="description" className="px-3 py-4 text-center sm:px-4">{note(machine)}</Text>
-            ) : isSearch && searchScope ? (
-              <SearchSessionRows conn={machine.conn}
-                sessions={searchSessions ?? []} context={context} scope={searchScope} />
             ) : (
               groups.map((group, groupIndex) => (
                 // Nothing separates two projects: the band that opens the next

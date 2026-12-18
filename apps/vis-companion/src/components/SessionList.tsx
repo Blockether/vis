@@ -361,7 +361,6 @@ const OFFSCREEN_ROW_CLASS =
 export const SessionRow = memo(function SessionRow({
   session,
   group,
-  isSearchResult = false,
   draft,
   conn,
   commands,
@@ -383,7 +382,6 @@ export const SessionRow = memo(function SessionRow({
    * group owns both, so a rename or a recolour reaches every row wearing it at once.
    */
   group: SessionGroup | null;
-  isSearchResult?: boolean;
   /** This device's unsent composer content for the session; EMPTY when there is none. */
   draft: DraftMessage;
   conn: GatewayConn;
@@ -449,8 +447,8 @@ export const SessionRow = memo(function SessionRow({
   const stopped = !live && sessionWasStopped(session) && unread > 0;
   const isPutAway = sessionIsArchived(session) || group?.archived_at != null;
   const status = statusLabel(session, stopped, hasUnsent, unread, isPutAway);
-  // A grouped row outside search carries its group's colour as a 4px leading rail.
-  const hasRail = !isSearchResult && typeof session.group_id === 'string' && session.group_id !== '';
+  // A grouped row carries its group's colour as a 4px leading rail.
+  const hasRail = typeof session.group_id === 'string' && session.group_id !== '';
   // The right chevron is a real DISCLOSURE, not decoration: it opens this
   // session's usage rollup in place. It stays a sibling of the open-session
   // button, never nested inside it, so "tell me more" cannot navigate away.
@@ -893,7 +891,7 @@ export const SessionRow = memo(function SessionRow({
                   </span>
                   {renameBusy && (
                     <span role="status" className="font-mono text-chip font-bold tracking-[0.08em] text-dialog-hint">
-                      {isSearchResult ? 'SAVING' : 'Saving'}
+                      Saving
                     </span>
                   )}
                 </span>

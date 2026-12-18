@@ -1,10 +1,9 @@
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GatewayClient, TranscriptSearchHit, TranscriptSearchPage, TranscriptSearchTarget } from '../lib/gateway';
-import { searchSegments, searchTerms } from '../lib/search-highlight';
+import { Marked, SearchHeading, SearchResultRow, oneLine } from './SearchResultRows';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 
-const MARK = 'bg-accent/20 px-0.5 font-bold text-white';
 /** How many hits show before "Show more". */
 const FIRST_HITS = 5;
 const MODE = { matchCase: false, regex: false } as const;
@@ -14,8 +13,8 @@ const MODE = { matchCase: false, regex: false } as const;
  *
  * There is one search. It used to be two: a glass in the session header searched the
  * open transcript, and the sidebar's searched every session. The search dialog now
- * answers both: the open session's matches stand on top, each with its turn and who
- * wrote it, and the other sessions follow. A hit opens the session at that turn.
+ * answers both: the open session's matches stand on top, each one line with who wrote
+ * it, and the other sessions follow. A hit opens the session at that turn.
  */
 export function OpenSessionHits({
   client,
@@ -49,43 +48,27 @@ export function OpenSessionHits({
   const note =
     page === null ? 'Searching this session...' : page === 'failed' ? 'Could not search this session.' : total === 0 ? 'No matches in this session.' : null;
   return (
-    <section aria-label="This session" className="border-b border-edge-strong">
-      <div className="flex items-baseline gap-2 px-4 pt-3 pb-1 font-mono text-meta">
-        <span className="font-bold text-dialog-foreground">This session</span>
-        {total > 0 && <span className="text-dialog-hint tabular-nums">{total}</span>}
-      </div>
+    <section aria-label="This session">
+      <SearchHeading label="This session" notes={total > 0 ? [String(total)] : []} />
       {note ? (
-        <Text as="p" variant="description" aria-live="polite" className="px-4 pb-3">
+        <Text as="p" variant="description" aria-live="polite" className="px-4 pb-2">
           {note}
         </Text>
       ) : (
-        <ol className="divide-y divide-edge">
+        <ol className="px-1.5">
           {shown.map((hit) => (
             <li key={`${hit.turn_id}-${hit.side}-${hit.part ?? ''}-${hit.occurrence}`}>
-              <Button
-                variant="plain"
-                nativeClick
-                type="button"
-                className="block w-full py-2 pl-4 pr-3 text-left active:bg-hover focus-visible:bg-hover focus-visible:outline-none"
-                onClick={() => onOpen(target(hit, needle))}
-              >
-                <span className="flex items-baseline gap-2 font-mono text-meta">
-                  <span className="text-dialog-hint tabular-nums">Turn {hit.turn_position + 1}</span>
-                  <span className={`font-bold ${hit.side === 'request' ? 'text-you-role' : 'text-vis-role'}`}>
-                    {hit.side === 'request' ? 'You' : 'Vis'}
-                  </span>
-                  {hit.side === 'thinking' && <span className="text-dialog-hint">thinking</span>}
-                </span>
-                <span className="mt-1 line-clamp-3 block font-mono text-ui text-dialog-foreground [overflow-wrap:anywhere]">
-                  <Marked text={hit.snippet} needle={needle} />
-                </span>
-              </Button>
+              <SearchResultRow
+                title={<Marked text={oneLine(hit.snippet)} needle={needle} />}
+                meta={hit.side === 'request' ? 'You' : hit.side === 'thinking' ? 'Vis thinking' : 'Vis'}
+                onPress={() => onOpen(target(hit, needle))}
+              />
             </li>
           ))}
         </ol>
       )}
       {hits.length > shown.length && (
-        <div className="px-4 pb-2">
+        <div className="px-4 pb-1">
           <Button variant="meta" onClick={() => setAll(key)}>
             Show {hits.length - shown.length} more
           </Button>
@@ -105,16 +88,4 @@ function target(hit: TranscriptSearchHit, needle: string): TranscriptSearchTarge
     terms: [needle],
     mode: MODE,
   };
-}
-
-function Marked({ text, needle }: { text: string; needle: string }) {
-  return searchSegments(text, searchTerms(needle)).map((segment, index) =>
-    segment.isMatch ? (
-      <mark key={index} className={MARK}>
-        {segment.text}
-      </mark>
-    ) : (
-      <Fragment key={index}>{segment.text}</Fragment>
-    ),
-  );
 }
