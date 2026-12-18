@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ComposerResponseControls } from './ComposerResponseControls';
+import { ComposerResponseControls, modelName } from './ComposerResponseControls';
 
 afterEach(cleanup);
 
@@ -44,12 +44,24 @@ describe('composer response controls', () => {
       />,
     );
     const model = screen.getByRole('button', { name: 'Change provider and model' });
-    // The level reads as an aside: in brackets and italic.
-    expect(model).toHaveTextContent('claude-opus-5-5(balanced)');
-    expect(within(model).getByText('(balanced)')).toHaveClass('italic');
+    // User report: like Codex, a spoken name and the level in a lighter ink.
+    expect(model).toHaveTextContent('Claude Opus 5.5Balanced');
+    expect(within(model).getByText('Claude Opus 5.5')).toHaveClass('font-medium');
+    expect(within(model).getByText('Balanced')).toHaveClass('text-dialog-hint');
+    expect(within(model).getByText('Balanced')).not.toHaveClass('italic');
     expect(model).not.toHaveTextContent('anthropic-coding-plan');
     expect(model).toHaveAttribute('title', 'anthropic-coding-plan/claude-opus-5-5');
     expect(within(model).getByTestId('mark')).toBeInTheDocument();
     expect(model).toHaveClass('min-w-0', 'shrink');
+  });
+
+  it.each([
+    ['claude-opus-5-5', 'Claude Opus 5.5'],
+    ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+    ['gpt-5-codex', 'GPT-5 Codex'],
+    ['glm-4.6', 'GLM 4.6'],
+    ['claude-sonnet-4-20250514', 'Claude Sonnet 4 20250514'],
+  ])('names %s as %s', (id, name) => {
+    expect(modelName(id)).toBe(name);
   });
 });

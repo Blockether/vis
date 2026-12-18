@@ -998,7 +998,7 @@ describe('composer response controls', () => {
     });
     const chip = await screen.findByRole('button', { name: 'Change provider and model' });
     await waitFor(() => expect(chip).toHaveAttribute('title', 'openai-codex/gpt-6-luna'));
-    expect(chip).toHaveTextContent('gpt-6-luna');
+    expect(chip).toHaveTextContent('GPT-6 Luna');
     // A reopened session paints its own default on the first frame.
     expect(gateway.cachedDefaultModel('s1')).toEqual(own);
     // Another session keeps its own default.

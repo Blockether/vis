@@ -43,6 +43,20 @@ export type ComposerResponseControlsModel = {
   speed?: CycleControl;
 };
 
+const ACRONYMS = new Set(['gpt', 'glm', 'ai', 'llm', 'oss', 'vl']);
+
+/** A model id as people say it: claude-opus-5-5 -> Claude Opus 5.5, gpt-6.3-astra -> GPT-6.3 Astra. */
+export function modelName(id: string): string {
+  const words: string[] = [];
+  for (const part of id.split(/[-_]/).filter(Boolean)) {
+    const last = words.at(-1);
+    if (/^\d{1,2}$/.test(part) && last && /^\d+(\.\d+)*$/.test(last)) words[words.length - 1] = `${last}.${part}`;
+    else if (/^\d/.test(part) && last === 'GPT') words[words.length - 1] = `GPT-${part}`;
+    else words.push(ACRONYMS.has(part.toLowerCase()) ? part.toUpperCase() : part[0]!.toUpperCase() + part.slice(1));
+  }
+  return words.join(' ');
+}
+
 /** The model of the next turn, in the composer's action row. Its picker holds the other knobs. */
 export function ComposerResponseControls({
   controls,
@@ -65,7 +79,8 @@ export function ComposerResponseControls({
   });
   // The logo names the provider, so the chip shows only the model. No right padding:
   // the words end on the right edge of the send button above.
-  const name = model.value.slice(model.value.lastIndexOf('/') + 1);
+  const name = modelName(model.value.slice(model.value.lastIndexOf('/') + 1));
+  const level = reasoning && reasoning.value[0]!.toUpperCase() + reasoning.value.slice(1);
   return (
     <ButtonBase
       ref={modelButton}
@@ -79,8 +94,8 @@ export function ComposerResponseControls({
       className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 pr-0 pl-1.5 text-ui text-dialog-foreground transition-colors hover:text-white mouse:h-7"
     >
       {model.mark}
-      <span className="truncate">{name}</span>
-      {reasoning && <span className="shrink-0 italic text-dialog-hint">({reasoning.value})</span>}
+      <span className="truncate font-medium">{name}</span>
+      {level && <span className="shrink-0 text-dialog-hint">{level}</span>}
     </ButtonBase>
   );
 }
