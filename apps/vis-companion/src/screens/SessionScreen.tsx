@@ -7485,14 +7485,14 @@ export function SessionScreen({
                 {showPrediction && (
                   <ButtonBase
                     type="button"
-                    className="app-focus-ring flex w-full items-center gap-2 border-b border-edge py-2 pr-5 pl-2.5 text-left text-muted hover:bg-hover mouse:py-1.5"
+                    className="app-focus-ring flex w-full items-center gap-2 border-b border-edge py-1.5 pr-5 pl-2.5 text-left text-muted hover:bg-hover mouse:py-1"
                     aria-label={`Suggestion: ${prediction}`}
                     title={prediction}
                     onClick={acceptPrediction}
                   >
-                    <span className="min-w-0 flex-1 border-l-[3px] border-accent pl-2">
+                    <span data-suggestion className="min-w-0 flex-1">
                       <span className="block text-chip font-semibold text-accent-ink">Suggestion</span>
-                      <JustifiedProse as="span" className={`${PROSE} line-clamp-2 break-words text-ui italic leading-4 text-fg mouse:line-clamp-1`}>
+                      <JustifiedProse as="span" className={`${PROSE} line-clamp-2 break-words text-meta italic leading-4 text-fg mouse:line-clamp-1`}>
                         {prediction}
                       </JustifiedProse>
                     </span>

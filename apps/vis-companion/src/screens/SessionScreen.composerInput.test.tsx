@@ -38,10 +38,11 @@ describe('native composer input', () => {
     });
     const hint = await screen.findByRole('button', { name: `Suggestion: ${suggestion}` });
     expect(hint.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText('Suggestion').parentElement).toHaveClass('border-accent');
+    // User report: the yellow rail beside the suggestion was noise.
+    expect(screen.getByText('Suggestion').parentElement).not.toHaveClass('border-l-[3px]');
     expect(hint.querySelector('svg')).toBeNull();
     expect(hint).toHaveClass('pr-5');
-    expect(screen.getByText(suggestion)).toHaveClass('text-justify', 'italic', 'line-clamp-2', 'mouse:line-clamp-1');
+    expect(screen.getByText(suggestion)).toHaveClass('text-justify', 'italic', 'text-meta', 'line-clamp-2', 'mouse:line-clamp-1');
     // User report: the Tab badge cluttered the suggestion. Tab still accepts it.
     expect(screen.queryByText('Tab')).toBeNull();
     expect(composer.value).toBe('');
