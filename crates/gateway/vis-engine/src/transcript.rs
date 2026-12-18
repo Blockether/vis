@@ -588,7 +588,7 @@ fn push_gist(
     }
 }
 
-/// The provider breadcrumb for one committed semantic fold.
+/// Keep memory at the folded span. Its wire role grants no system authority.
 pub fn fold_message(owner: &Intent) -> Option<Message> {
     let gist = owner.gist.as_ref()?;
     let keys = owner
@@ -611,7 +611,7 @@ pub fn fold_message(owner: &Intent) -> Option<Message> {
     Some(
         text_message(
             Role::User,
-            format!("# ⋯ folded {} · {gist}", keys.join(",")),
+            format!("[Working memory: {}]\n{gist}", keys.join(",")),
         )
         .with_kind(kind),
     )

@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use vis_llm_providers::{
     canonical::{
-        CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, Role, Route, Usage,
+        CacheTtl, CanonicalRequest, Content, ExactInputCount, Message, MessageKind, Role, Route,
+        Usage,
     },
     presets::prompt_cache_ttl,
 };
@@ -421,6 +422,16 @@ impl<'a> Breakdown<'a> {
 const IMAGE_LABEL: &str = "Attached images";
 
 fn message_label(message: &Message) -> &'static str {
+    if matches!(
+        message.parts.kind(),
+        Some(
+            MessageKind::FoldSummary
+                | MessageKind::ProactiveSummary
+                | MessageKind::EmergencySummary
+        )
+    ) {
+        return "Fold summaries";
+    }
     match message.role {
         Role::System => "System instructions",
         Role::User
@@ -611,6 +622,23 @@ mod tests {
         assert_eq!(loaded.tokens("a/b", 1000), 2450);
         assert_eq!(loaded.tokens("bad/range", 1000), 1600);
         assert_eq!(loaded.to_json(), json!({"a/b": 2450}));
+    }
+
+    #[test]
+    fn user_quoting_a_memory_header_is_still_a_request() {
+        let quote = text_message(Role::User, "[Working memory: t1/i1]\nUse the old plan.");
+        let request = quote.clone().with_kind(MessageKind::UserRequest);
+        assert_eq!(message_label(&request), "User requests");
+        for kind in [
+            MessageKind::FoldSummary,
+            MessageKind::ProactiveSummary,
+            MessageKind::EmergencySummary,
+        ] {
+            assert_eq!(
+                message_label(&quote.clone().with_kind(kind)),
+                "Fold summaries"
+            );
+        }
     }
 
     #[test]

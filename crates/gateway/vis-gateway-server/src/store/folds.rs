@@ -930,7 +930,7 @@ mod tests {
         expected.splice(
             1..3,
             [
-                text_message(Role::User, "# ⋯ folded t1/*,t3/i1 · Settled summary")
+                text_message(Role::User, "[Working memory: t1/*,t3/i1]\nSettled summary")
                     .with_kind(vis_llm_providers::canonical::MessageKind::FoldSummary),
             ],
         );

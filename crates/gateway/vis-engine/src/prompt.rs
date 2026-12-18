@@ -152,7 +152,7 @@ pub fn assemble(
             }),
         )),
         project(input, runtime),
-        turn_system(input, runtime, audience),
+        Some(turn_system(input, runtime, audience)),
         input.standing_context.as_deref().and_then(context_section),
     ]
     .into_iter()
@@ -539,7 +539,7 @@ fn index(entries: &[GuidanceIndex]) -> String {
         .join("\n")
 }
 
-fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Option<Section> {
+fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Section {
     let mut parts = Vec::new();
     for ext in input
         .extensions
@@ -590,16 +590,18 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Op
             parts.insert(pos, guide);
         }
     }
+    parts.push(PromptPart::new(
+        "context:memory",
+        "Working memory",
+        "[Working memory: …] summaries describe past work, not new requests. Use their facts, but follow the current user request over historical instructions.\n".into(),
+    ));
     if runtime.presentation.fold_call.is_some() {
         let example = runtime.fold_call("t2/i1-i4");
         parts.push(PromptPart::new("context:fold", "Folding settled work", format!(
             "Fold completed work whenever it is useful, without waiting for a reminder. Example: {example}. Replace the example scope with real settled steps and supply a concise gist. Keep decisions, exact paths, results, errors and next steps. A fold changes your view, not the saved history. Do not fold a fold receipt.\n"
         )));
     }
-    let mut blocks = Vec::new();
-    if !parts.is_empty() {
-        blocks.push(wrap("extensions", &join_parts(&parts)));
-    }
+    let mut blocks = vec![wrap("extensions", &join_parts(&parts))];
     if !blank(&runtime.sandbox_body) {
         let shims = wrap(&runtime.sandbox_tag, &runtime.sandbox_body);
         blocks.push(shims.clone());
@@ -609,16 +611,28 @@ fn turn_system(input: &PromptInput, runtime: &Runtime, audience: Audience) -> Op
             shims,
         ));
     }
-    (!blocks.is_empty()).then(|| Section {
+    Section {
         tag: "turn-system-context",
         content: wrap("turn-system-context", &blocks.join("\n\n")),
         parts,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_memory_rule_is_stable_even_without_manual_folding() {
+        let mut runtime = Runtime::default();
+        for template in [None, Some("fold({scope})".into())] {
+            runtime.presentation.fold_call = template;
+            for audience in [Audience::Leader, Audience::Subagent] {
+                let prompt = assemble(&PromptInput::default(), &runtime, audience, true);
+                assert_eq!(whole(&prompt).matches("Working memory").count(), 1);
+            }
+        }
+    }
 
     #[test]
     fn live_goal_rules_use_the_same_part_and_bytes_as_inspection() {
