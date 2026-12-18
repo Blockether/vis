@@ -6773,28 +6773,20 @@ function UserMediaAttachments({
   );
 }
 
-function UserMessageHeading({ position, createdAt }: {
+/** Who and when, with copy at the end: a request is short, so a row of its own under it was mostly margin. */
+function UserMessageHeading({ position, createdAt, parts }: {
   position?: number;
   createdAt?: number;
+  parts: UserMessagePart[];
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
+    <div className="mb-1 flex min-h-11 flex-wrap items-center justify-between gap-2 font-mono text-meta font-bold text-you-role mouse:min-h-7">
       <span>You</span>
-      <div className="ml-auto flex items-center justify-end gap-x-[1ch]">
+      <div className="ml-auto flex items-center justify-end gap-x-[2ch]">
         <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+        <MessageActions text={userCopyText(parts)} />
       </div>
-    </div>
-  );
-}
-
-/** The copy icon under a request, matching the actions under an answer. */
-function UserMessageActions({ parts }: { parts: UserMessagePart[] }) {
-  const copyText = userCopyText(parts);
-  if (!copyText) return null;
-  return (
-    <div className="mt-4 flex">
-      <MessageActions text={copyText} />
     </div>
   );
 }
@@ -6844,14 +6836,13 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
   if (parts.some((part) => part.type !== 'text')) return <RichUserMessage {...props} />;
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       <div
         className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
       </div>
-      <UserMessageActions parts={parts} />
     </article>
   );
 });
@@ -6890,7 +6881,7 @@ function RichUserMessage({
   // the last-resort overflow guard while hyphenation keeps the rag even.
   return (
     <article className="w-full pt-[1lh]" data-transcript-message data-search-side="request">
-      <UserMessageHeading position={position} createdAt={createdAt} />
+      <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
         <div
           className={`block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
@@ -6902,7 +6893,6 @@ function RichUserMessage({
       {userAttachments.length > 0 && (
         <UserAttachments attachments={userAttachments} stored={stored} sid={sid} turnId={turnId} />
       )}
-      <UserMessageActions parts={parts} />
     </article>
   );
 }

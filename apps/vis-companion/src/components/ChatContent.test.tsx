@@ -96,8 +96,9 @@ it('copies a sent message with both closed pastes in reading order without a sel
   }
 });
 
-// User request 2026-12-18: copy and fork crowded the header in bold capitals. They are icons under the message.
-it('keeps the header to who and when and puts copy and fork icons under both messages', async () => {
+// User request 2026-12-18: copy and fork crowded the header in bold capitals. They are icons under the answer.
+// User report 2026-12-18: a lone copy row under a short request was mostly margin. It ends the request header.
+it('puts copy in the request header and copy and fork icons under the answer', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const view = render(<>
@@ -108,19 +109,20 @@ it('keeps the header to who and when and puts copy and fork icons under both mes
     ] }} onFork={vi.fn()} />
   </>);
   try {
-    for (const article of view.container.querySelectorAll('article[data-transcript-message]')) {
-      const header = article.firstElementChild as HTMLElement;
-      expect(within(header).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
-      const actions = article.querySelector('[data-message-actions]') as HTMLElement;
-      expect(actions).toHaveTextContent(/^$/);
-      const copy = within(actions).getByRole('button', { name: 'Copy message' });
-      fireEvent.click(copy);
-    }
-    // User request 2026-12-18: the request and answer footers keep the same top margin.
-    for (const article of view.container.querySelectorAll('article[data-transcript-message]')) {
-      expect(article.querySelectorAll('[data-message-actions]')).toHaveLength(1);
-      expect(article.querySelector('[data-message-actions]')!.parentElement).toHaveClass('mt-4');
-    }
+    const [request, answer] = view.container.querySelectorAll('article[data-transcript-message]');
+    const requestHeader = request.firstElementChild as HTMLElement;
+    expect(request.querySelectorAll('[data-message-actions]')).toHaveLength(1);
+    expect(requestHeader).toHaveTextContent(/^You/);
+    expect(requestHeader.querySelector('[data-message-actions]')).not.toBeNull();
+    expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
+    fireEvent.click(within(requestHeader).getByRole('button', { name: 'Copy message' }));
+
+    const answerHeader = answer.firstElementChild as HTMLElement;
+    expect(within(answerHeader).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
+    const actions = answer.querySelector('[data-message-actions]') as HTMLElement;
+    expect(actions).toHaveTextContent(/^$/);
+    expect(actions.parentElement).toHaveClass('mt-4');
+    fireEvent.click(within(actions).getByRole('button', { name: 'Copy message' }));
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {
     view.unmount();
