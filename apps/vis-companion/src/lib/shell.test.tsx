@@ -188,12 +188,10 @@ describe('the app bar', () => {
     const view = await mount();
     await userEvent.click(screen.getByRole('button', { name: 'Open preferences' }));
     const close = await screen.findByRole('button', { name: 'Close Settings' });
-    // One box: this application's appearance AND the machines it talks to — a
-    // machine's own verbs wait under its own row, and Escape closes what THEY
-    // opened before it closes the dialog under it.
-    await userEvent.click(
-      within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('button', { name: 'laptop' }),
-    );
+    const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }));
+    await userEvent.click(nav.getByRole('button', { name: 'laptop' }));
+    expect(screen.queryByRole('group', { name: 'laptop actions' })).toBeNull();
+    await userEvent.click(nav.getByRole('button', { name: 'Manage machines' }));
     await userEvent.click(
       within(screen.getByRole('group', { name: 'laptop actions' })).getByRole('button', {
         name: 'Forget',

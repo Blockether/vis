@@ -67,6 +67,7 @@ describe('opening settings for a machine that already answered', () => {
   it('paints the MCP servers and providers in the first open frame', async () => {
     globalThis.fetch = machine() as unknown as typeof fetch;
     const first = open();
+    fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
     fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
     await waitFor(() => expect(screen.getByText('files')).toBeVisible());
     first.unmount();
@@ -74,6 +75,7 @@ describe('opening settings for a machine that already answered', () => {
     // A recheck is pending, but the last online verdict and panels are still fresh.
     globalThis.fetch = silent() as unknown as typeof fetch;
     const second = open();
+    fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
     fireEvent.click(screen.getByRole('button', { name: 'MCP servers' }));
     expect(screen.getByText('files')).toBeVisible();
     expect(screen.queryByText('Checking provider sign-in…')).toBeNull();

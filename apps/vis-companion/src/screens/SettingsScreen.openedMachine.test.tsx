@@ -76,19 +76,26 @@ const band = () =>
   screen.getByText((_, node) => node?.tagName === 'P' && /^Settings \//.test(node.textContent ?? ''));
 
 describe('machine settings disclosures', () => {
-  it('opens a sole machine automatically and keeps it open when its name is pressed', async () => {
+  it('toggles machine sections without leaving the current page', async () => {
     const automations = vi.spyOn(GatewayClient.prototype, 'automations');
     open([{ url: URL_A, token: 't', label: 'tower' }]);
 
-    expect(await screen.findByText('MCP servers')).toBeVisible();
-    expect(screen.getByText('Models')).toBeVisible();
-    expect(automations).not.toHaveBeenCalled();
-    expect(screen.queryByText('Extensions')).toBeNull();
-    // The machine's name heads its sections and opens the paired machines.
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const machines = within(nav).getByRole('group', { name: 'Machines' });
-    expect(within(machines).getByRole('button', { name: 'tower' })).toBeVisible();
-    expect(within(machines).getByRole('button', { name: 'MCP servers' })).toBeVisible();
+    const tower = within(machines).getByRole('button', { name: 'tower', expanded: false });
+    expect(within(machines).queryByText('Models')).toBeNull();
+    fireEvent.click(tower);
+    expect(await within(machines).findByRole('button', { name: 'MCP servers' })).toBeVisible();
+    expect(tower).toHaveAttribute('aria-expanded', 'true');
+    expect(band()).toHaveTextContent('Settings / tower / General');
+    expect(automations).not.toHaveBeenCalled();
+    expect(screen.queryByText('Extensions')).toBeNull();
+    fireEvent.click(tower);
+    expect(within(machines).queryByText('Models')).toBeNull();
+    expect(band()).toHaveTextContent('Settings / tower / General');
+    fireEvent.click(tower);
+    fireEvent.click(await within(machines).findByRole('button', { name: 'Models' }));
+    expect(band()).toHaveTextContent('Settings / tower / Models');
   });
 
   // Reported over the settings dialog: a band scrolled the machine row out of view,
@@ -100,8 +107,11 @@ describe('machine settings disclosures', () => {
     ]);
 
     await waitFor(() => expect(band()).toHaveTextContent(/^Settings \/ tower \/ General$/));
-    fireEvent.click(screen.getByRole('combobox', { name: 'Machine' }));
-    fireEvent.click(await screen.findByRole('option', { name: 'laptop' }));
+    const machines = within(screen.getByRole('navigation', { name: 'Settings sections' })).getByRole('group', { name: 'Machines' });
+    fireEvent.click(within(machines).getByRole('button', { name: 'laptop' }));
+    const general = await within(machines).findByRole('button', { name: 'General' });
+    expect(band()).toHaveTextContent('Settings / tower / General');
+    fireEvent.click(general);
     await waitFor(() => expect(band()).toHaveTextContent(/^Settings \/ laptop \/ General$/));
     view.unmount();
   });
@@ -115,7 +125,7 @@ describe('machine settings disclosures', () => {
       URL_B,
     );
 
-    expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveTextContent('laptop');
+    expect(screen.getByRole('button', { name: 'laptop', expanded: true })).toBeVisible();
     await waitFor(() => expect(band()).toHaveTextContent(/^Settings \/ laptop \/ Models$/));
     view.unmount();
   });
@@ -224,7 +234,10 @@ describe('machine settings disclosures', () => {
 
     fetcher.mockImplementation(quiet);
     await act(async () => answer(await quiet()));
-    await waitFor(() => expect(screen.getByText('MCP servers')).toBeVisible());
+    const laptop = within(screen.getByRole('navigation')).getByRole('button', { name: 'laptop', expanded: false });
+    expect(screen.queryByText('MCP servers')).toBeNull();
+    fireEvent.click(laptop);
+    expect(await screen.findByText('MCP servers')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Checking connection to laptop' })).toBeNull();
     view.unmount();
   });

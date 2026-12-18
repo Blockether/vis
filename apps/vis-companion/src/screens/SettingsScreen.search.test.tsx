@@ -82,7 +82,7 @@ it('hides the machines without a match and names them', async () => {
     />,
   );
   const search = screen.getByRole('searchbox', { name: 'Search settings' });
-  await screen.findByRole('combobox', { name: 'Machine' });
+  await screen.findByRole('button', { name: 'tower', expanded: false });
 
   await user.type(search, 'compress');
   expect(await screen.findByText('Hidden without matches: laptop')).toBeVisible();
@@ -95,6 +95,6 @@ it('hides the machines without a match and names them', async () => {
   expect(await screen.findByRole('switch', { name: 'Alerts: on' })).toBeVisible();
 
   await user.clear(search);
-  expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveTextContent('tower');
+  expect(screen.getByRole('button', { name: 'tower', expanded: false })).toBeVisible();
   expect(screen.queryByText(/Hidden without matches/)).toBeNull();
 });

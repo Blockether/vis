@@ -23,6 +23,7 @@ import {
   MinusIcon,
   PlusIcon,
   ProjectsIcon,
+  RefreshIcon,
   SettingsIcon,
   StarIcon,
   ThinkingIcon,
@@ -33,7 +34,6 @@ import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { SettingsSearch } from '@/components/ui/settings-search';
-import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
 import { appearanceMatches } from '../lib/appearance';
@@ -258,6 +258,9 @@ export function SettingsDialog({
     return routed && machineId(routed);
   });
   const selected = gateways.find((conn) => machineId(conn) === selectedId) ?? gateways[0];
+  // Opening a machine in the list never changes the page beside it.
+  const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
+  const expanded = gateways.find((conn) => machineId(conn) === expandedId);
   const [page, setPage] = useState<Page>(() =>
     startOnMachines ? 'machines' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
   const [isPageShown, setIsPageShown] = useState(Boolean(startOnMachines || providerMachineUrl || machineUrl));
@@ -285,6 +288,10 @@ export function SettingsDialog({
   const knownGroups = (selected && machineGroups[selected.url]) ?? selectedClient?.cachedSettings()?.groups;
   const sections = knownGroups ? machineSections(knownGroups) : [];
 
+  const expandedClient = useMemo(() => expanded && new GatewayClient(expanded), [expanded]);
+  const expandedGroups = expanded && (machineGroups[expanded.url] ?? expandedClient?.cachedSettings()?.groups);
+  const [failedUrl, setFailedUrl] = useState<string>();
+
   // Diagnostics is its own page, so it opens with its facts shown.
   const [diagOpen, setDiagOpen] = useState(true);
 
@@ -304,6 +311,22 @@ export function SettingsDialog({
   const onlineKey = onlineConns.map((conn) => conn.url).join('\n');
   const contextUrl = contextSession?.url;
   const contextSid = contextSession?.sid;
+  const expandedUrl = expanded?.url;
+  const expandedHealth = expandedUrl ? health[expandedUrl]?.state : undefined;
+  const catalogFailed = failedUrl !== undefined && failedUrl === expandedUrl;
+  useEffect(() => {
+    if (!expandedClient || !expandedUrl || expandedGroups || expandedHealth !== 'online' || isSearching || catalogFailed) return;
+    const ctrl = new AbortController();
+    expandedClient.settings(ctrl.signal, undefined, expandedUrl === contextUrl ? contextSid : undefined)
+      .then(({ groups }) => {
+        if (!ctrl.signal.aborted) setMachineGroups((known) => ({ ...known, [expandedUrl]: groups ?? [] }));
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setFailedUrl(expandedUrl);
+      });
+    return () => ctrl.abort();
+  }, [expandedClient, expandedUrl, expandedGroups, expandedHealth, isSearching, catalogFailed, contextUrl, contextSid]);
+
   useEffect(() => {
     if (!isSearching || onlineKey === '') return;
     const ctrl = new AbortController();
@@ -405,16 +428,17 @@ export function SettingsDialog({
     setPage(next);
     setIsPageShown(true);
   };
-  const navItem = (id: Page, label = sectionTitle(id)) => {
+  const navItem = (id: Page, label = sectionTitle(id), machine?: GatewayConn) => {
     const Icon = pageIcon(id);
     return (
       <Button
         key={id}
         variant="plain"
         nativeClick
-        aria-current={page === id && !needle ? 'page' : undefined}
+        aria-current={page === id && !needle && (!machine || machine === selected) ? 'page' : undefined}
         onClick={() => {
           clearSearchText();
+          if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
         className="flex min-h-9 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground"
@@ -422,6 +446,49 @@ export function SettingsDialog({
         <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
       </Button>
+    );
+  };
+  const machineNav = (conn: GatewayConn) => {
+    const id = machineId(conn);
+    const open = expandedId === id;
+    const label = machineLabel(conn);
+    return (
+      <div key={id}>
+        <Button
+          variant="plain"
+          nativeClick
+          aria-expanded={open}
+          onClick={() => {
+            setFailedUrl(undefined);
+            setExpandedId(open ? undefined : id);
+          }}
+          className="flex min-h-9 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground"
+        >
+          <AddressIcon className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <ChevronIcon open={open} className="size-3.5 shrink-0" />
+        </Button>
+        {open && (
+          <div className="pl-5">
+            {expandedHealth === 'offline' || expandedHealth === 'auth' || catalogFailed ? (
+              <div className="flex min-h-9 items-center justify-between px-3">
+                <Text variant="meta">{expandedHealth === 'auth' ? 'Token required' : expandedHealth === 'offline' ? 'Offline' : 'Settings unavailable'}</Text>
+                <Button size="icon" variant="ghost" aria-label={`Retry settings for ${label}`}
+                  onClick={() => {
+                    setFailedUrl(undefined);
+                    if (expandedHealth !== 'online') void retry(conn);
+                  }}>
+                  <RefreshIcon className="size-4" />
+                </Button>
+              </div>
+            ) : expandedGroups ? (
+              machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
+            ) : (
+              <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3">Loading settings…</Text>
+            )}
+          </div>
+        )}
+      </div>
     );
   };
   const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
@@ -531,6 +598,7 @@ export function SettingsDialog({
           primaryUrl={primaryUrl}
           health={health}
           onPick={renderPanel ? toggleMachine : (conn) => {
+            setExpandedId(machineId(conn));
             setSelectedId(machineId(conn));
             choose('general');
           }}
@@ -638,25 +706,20 @@ export function SettingsDialog({
             </div>
             {!needle && (
               <>
-                {/* One group: the machines, the chosen one, then its sections. Its name
-                    opens the paired machines, where it is renamed or forgotten. */}
-                {navGroup('Machines', (
-                  <>
-                    {gateways.length > 1 && (
-                      <div className="px-1 pb-1">
-                        <Select
-                          aria-label="Machine"
-                          className="w-full"
-                          value={selected ? machineId(selected) : ''}
-                          options={gateways.map((conn) => ({ value: machineId(conn), label: machineLabel(conn) }))}
-                          onValueChange={setSelectedId}
-                        />
-                      </div>
+                {navGroup('Machines', gateways.map(machineNav), (
+                  <div className="flex items-center gap-5">
+                    {gateways.length > 0 && (
+                      <Button size="icon" variant="ghost" aria-label="Manage machines" title="Manage machines"
+                        onClick={() => {
+                          setIsAdding(false);
+                          choose('machines');
+                        }}>
+                        <SettingsIcon className="size-4" />
+                      </Button>
                     )}
-                    {navItem('machines', gateways.length === 1 && selected ? machineLabel(selected) : 'All machines')}
-                    {sections.map((section) => navItem(section.id, section.title))}
-                  </>
-                ), !addInHeader && addMachineButton)}
+                    {!addInHeader && addMachineButton}
+                  </div>
+                ))}
                 {navGroup('Application', (
                   <>
                     {navItem('app:general')}
