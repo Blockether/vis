@@ -199,6 +199,12 @@ const MAX_DOTS = 3;
 function StatusDots({ agents }: { agents: readonly Subagent[] }) {
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
+  // An ended team needs no dots: each row shows its own status (user decision). Only a failure is
+  // worth the line, as words in the failed ink.
+  if (!rows.some((agent) => isLive(agent) || !hasStarted(agent))) {
+    const failed = rows.filter((agent) => ['failed', 'cancelled'].includes(agentStatus(agent).text)).length;
+    return failed ? <span className="whitespace-nowrap text-err-ink" data-team-failed>{failed} failed</span> : null;
+  }
   const rest = rows.length - MAX_DOTS;
   return (
     <span className="flex shrink-0 items-baseline gap-1.5" data-team-dots>
@@ -836,7 +842,8 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   const rows = spawnOrder(agents);
   const table = <AgentTable rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
   const isTimelineOn = isOpen && isOwnTimeline;
-  const toggle = hasTimeline(rows, leader) ? (
+  // A folded team shows no Timeline control: it is a choice of the open table (user decision).
+  const toggle = isOpen && hasTimeline(rows, leader) ? (
     <Button
       variant="team-timeline"
       aria-label="Timeline"

@@ -389,7 +389,7 @@ describe('team line', () => {
   // User request 2026-11-19: a team in the transcript starts folded to its team line.
   it('folds a team of the transcript to its line, and opens it from the line or from Timeline', () => {
     const agents = [child, { ...child, session_id: 'b' }].map((agent) => ({ ...agent, status: 'completed' as const, finished_at: T0 + 9_000 }));
-    const { unmount } = render(<TurnAgents {...props} agents={agents} />);
+    render(<TurnAgents {...props} agents={agents} />);
     const fold = screen.getByRole('button', { name: /^team/, expanded: false });
     expect(rowTexts()).toEqual([]);
     fireEvent.click(fold);
@@ -397,11 +397,23 @@ describe('team line', () => {
     expect(rowTexts()).toHaveLength(2);
     fireEvent.click(fold);
     expect(rowTexts()).toEqual([]);
-    unmount();
-    render(<TurnAgents {...props} agents={agents} />);
+    // User request: a folded team shows no Timeline control; the open table does.
+    expect(screen.queryByRole('button', { name: 'Timeline' })).toBeNull();
+    fireEvent.click(fold);
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
-    expect(screen.getByRole('button', { name: /^team/ })).toHaveAttribute('aria-expanded', 'true');
     expect(within(screen.getByRole('list', { name: 'Timeline' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  // User request: an ended team has no status dots; each row shows its status. A failure stays as words.
+  it('drops the dots once the team ended and names its failures', () => {
+    const ended = (status: Subagent['status'], n: number) => ({ ...child, session_id: `e${n}`, status, finished_at: T0 + 9_000 });
+    const { unmount } = render(<TurnAgents {...props} agents={[ended('completed', 1), ended('completed', 2)]} />);
+    const line = () => screen.getByRole('region', { name: 'Subagents' }).querySelector('[data-team-line]')!;
+    expect(line().querySelector('[data-team-dots]')).toBeNull();
+    expect(line()).toHaveTextContent(/^team$/);
+    unmount();
+    render(<TurnAgents {...props} agents={[ended('completed', 1), ended('failed', 2)]} />);
+    expect(line()).toHaveTextContent(/^team1 failed$/);
   });
 
   it('ticks the team time on the team line while an agent runs', () => {

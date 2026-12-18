@@ -695,6 +695,8 @@ describe('the turn beside the one being read is never skipped', () => {
     );
     const chunk = container.firstElementChild as HTMLElement;
     layout(chunk, 600, 300);
+    // A folded team has no Timeline control: open it first.
+    act(() => getByRole('button', { name: /^team/ }).click());
     const timeline = () => getByRole('button', { name: 'Timeline' });
     const first = timeline();
     act(() => first.click());
