@@ -60,7 +60,13 @@ fn collection_protects_active_steps_history_and_unreadable_journals() {
     step.finish().unwrap();
     let invalid = ws.home.join("review/journals").join("b".repeat(64));
     fs::write(&invalid, "bad").unwrap();
-    assert!(super::collect(&ws.home).is_err());
+    // A fork can also inherit the collector's exclusive lock on a failed scan.
+    let root = ws.home.join("review");
+    let review = fs::File::open(&root).unwrap();
+    let pool = fs::File::open(&objects).unwrap();
+    let _inherited_pool = pool.try_clone().unwrap();
+    assert!(super::state::collect_pool(&root, &review, &pool).is_err());
+    drop(pool);
     assert!(orphan.exists());
     fs::remove_file(invalid).unwrap();
     super::collect(&ws.home).unwrap();

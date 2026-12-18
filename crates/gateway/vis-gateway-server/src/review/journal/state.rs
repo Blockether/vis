@@ -25,19 +25,29 @@ thread_local! {
 
 /// Stores hold a shared lock from the first scan through the last save. Skip a busy pool.
 pub(crate) fn collect(home: &Path) -> io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
     let root = home.canonicalize()?.join("review");
     let review = match safe::root(&root) {
         Err(error) if missing(&error) => return Ok(()),
         other => other?,
     };
     let objects = safe::subdir(&review, &CString::new("objects")?)?;
+    collect_pool(&root, &review, &objects)
+}
+
+pub(super) fn collect_pool(root: &Path, review: &File, objects: &File) -> io::Result<()> {
     match objects.try_lock() {
         Ok(()) => (),
         Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
         Err(std::fs::TryLockError::Error(error)) => return Err(error),
     }
-    let journals = safe::subdir(&review, &CString::new("journals")?)?;
+    // A fork can retain this descriptor even when a corrupt journal aborts the scan.
+    let result = sweep(root, review, objects);
+    result.and(objects.unlock())
+}
+
+fn sweep(root: &Path, review: &File, objects: &File) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let journals = safe::subdir(review, &CString::new("journals")?)?;
     let mut live = BTreeSet::new();
     // Any unreadable journal or incomplete directory listing must abort before deletion.
     let path = root.join("journals");
@@ -59,10 +69,10 @@ pub(crate) fn collect(home: &Path) -> io::Result<()> {
         let journal: Journal = serde_json::from_reader(file)?;
         live.extend(references(&journal).map(str::to_owned));
     }
-    for name in safe::names(&objects, Instant::now() + Duration::from_secs(30))? {
+    for name in safe::names(objects, Instant::now() + Duration::from_secs(30))? {
         if digest_name(name.as_bytes()) && !live.contains(name.to_str().map_err(io::Error::other)?)
         {
-            safe::remove(&objects, &name)?;
+            safe::remove(objects, &name)?;
         }
     }
     Ok(())
