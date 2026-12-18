@@ -1,6 +1,5 @@
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
-import { ToneMark } from './ViewTone';
 import { TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
 import { InlineButton, LoadMore } from '@/components/ui/button';
@@ -575,7 +574,7 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
       data-activity-terminal
       role="group"
       aria-label="Terminal"
-      className="max-w-full overflow-x-auto overscroll-x-contain bg-code px-3 py-1 font-mono text-meta"
+      className="max-w-full overflow-x-auto overscroll-x-contain border-l border-edge-strong pl-3 py-0.5 font-mono text-meta"
     >
       {tail === undefined &&
         block.command.map((stage, index) => {
@@ -591,7 +590,7 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
                   <span aria-hidden="true" className="text-dialog-hint">
                     ${' '}
                   </span>
-                  <span className="font-bold">{stage}</span>
+                  <span>{stage}</span>
                 </>
               ) : match ? (
                 <>
@@ -874,11 +873,6 @@ function stepTone(row: ActivityRow): 'running' | 'error' | 'warn' | 'ok' | 'idle
   return row.state === 'succeeded' && settled ? 'ok' : 'idle';
 }
 
-/** The mark of a row head. Success needs none: only a state that asks for attention draws one. */
-function StepMark({ tone }: { tone: ReturnType<typeof stepTone> }) {
-  return tone === 'ok' ? null : <ToneMark tone={tone} className="size-4" />;
-}
-
 /** The error of a row. The interrupt that stopped a cancelled step is the stop itself, said by its mark. */
 function stepError(row: ActivityRow): ActivityTextEvidence | undefined {
   if (row.state === 'cancelled') return undefined;
@@ -1088,17 +1082,16 @@ function ActivityStep({
     <ActivityHeadline headline={lead} trail={presentation.trail} className={labelGivesWay ? 'shrink-[100]' : ''} />
   ) : (
     <span
-      className={`min-w-0 font-semibold ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${labelGivesWay ? 'shrink-[100]' : ''}`}
+      className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${labelGivesWay ? 'shrink-[100]' : ''}`}
       title={activityStepHeadline(row)}
     >
       {lead}
     </span>
   );
-  // A command row draws no mark in any state: the terminal box shows how it ended.
+  // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   const label = marked ? (
     <span className="flex min-w-0 max-w-full items-center gap-2">
-      <StepMark tone={tone} />
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
     </span>
@@ -1136,7 +1129,7 @@ function ActivityStep({
       <div className={`min-w-0 ${rich ? ACTIVITY_TEXT_INSET : ''}`}>
         <Headline
           className={`min-w-0 text-ui text-code-result mouse:text-meta ${rich ? 'py-2' : ''} ${
-            nested ? 'font-medium' : 'font-semibold'
+            nested ? 'font-normal' : 'font-medium'
           } ${linkedSummary && !rich ? 'flex items-baseline gap-x-2' : ''}`}
         >
           {openable ? (
@@ -1716,7 +1709,7 @@ export function ActivityPanel({
           aria-label={open ? 'Collapse Activity' : 'Expand Activity'}
           onClick={() => setOpen((value) => !value)}
         >
-          <Text variant="band-label" className="shrink-0">ACTIVITY</Text>
+          <Text variant="band-label" ink="hint" className="shrink-0">ACTIVITY</Text>
         </CollapsibleTrigger>
         <CopyButton
           key={historyKey}

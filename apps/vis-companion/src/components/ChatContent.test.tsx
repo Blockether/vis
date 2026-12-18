@@ -200,7 +200,7 @@ describe('thinking band look', () => {
     const band = view.container.querySelector('section') as HTMLElement;
     const label = view.getByText('THINKING');
     expect(label).not.toHaveClass('italic');
-    expect(label).toHaveClass('font-semibold', 'text-white');
+    expect(label).toHaveClass('font-semibold', 'text-dialog-hint');
     const body = band.querySelector('[data-search-peek], section > div:last-child') as HTMLElement;
     expect(body).not.toHaveClass('italic');
     expect(body).toHaveClass('[&>div>p]:my-1');

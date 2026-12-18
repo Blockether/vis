@@ -67,7 +67,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, CircleCheckIcon, CircleXIcon, ImageIcon, LoadingIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -460,7 +460,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   return (
     <div
       data-view-code={hasLineDetail || undefined}
-      className={`relative overflow-hidden bg-code ${bare ? '' : `${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong'}`}`}
+      className={`relative overflow-hidden ${bare ? '' : `bg-code ${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}
@@ -1491,7 +1491,6 @@ const ToolCard = memo(function ToolCard({
   // one-way, so re-collapsing keeps the parsed body for the next open, and
   // "Copy result" copies `body` (the string), never the DOM.
   const [wasOpened, setWasOpened] = useState(false);
-  const stateInk = interrupted ? 'hint' : 'default';
   const stateClass = interrupted
     ? 'text-dialog-hint'
     : running
@@ -1507,7 +1506,7 @@ const ToolCard = memo(function ToolCard({
       <div
         data-search-parts={searchPart}
         data-code-result
-        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-code' : 'bg-result'} ${embedded ? '' : 'pb-1'}`}
+        className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? 'bg-trace' : 'bg-result'} ${embedded ? '' : 'pb-1'}`}
       >
         <div className="flex min-h-8 items-center gap-2">
           <CollapsibleTrigger
@@ -1533,9 +1532,9 @@ const ToolCard = memo(function ToolCard({
     );
   if (embedded)
     return (
-      <div data-code-result className="min-w-0 bg-code pb-1 text-meta text-code-result">
+      <div data-code-result className="min-w-0 bg-trace pb-1 text-meta text-code-result">
         {interrupted ? (
-          <Text variant="band-label" ink={stateInk}>{stateLabel}</Text>
+          <Text variant="band-label" ink="hint">{stateLabel}</Text>
         ) : (
           <CollapsibleTrigger
             open={resultOpen}
@@ -1549,7 +1548,7 @@ const ToolCard = memo(function ToolCard({
             data-search-toggle
             onClick={() => setResultOpen((open) => !open)}
           >
-            <Text variant="band-label" ink={stateInk}>RESULT</Text>
+            <Text variant="band-label" ink="hint">RESULT</Text>
           </CollapsibleTrigger>
         )}
         <CollapsibleContent open={resultShown}>
@@ -1642,7 +1641,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
         ))}
       <div
         data-code-result
-        className={`min-w-0 bg-code px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
+        className={`min-w-0 bg-trace px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
       >
         <div className="flex min-h-8 items-center gap-2">
           <CollapsibleTrigger
@@ -1714,7 +1713,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   const lineCount = value ? value.split('\n').length : 0;
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
-    <section className="relative z-0 min-w-0 bg-code px-3" data-execution-code>
+    <section className="relative z-0 min-w-0 bg-trace px-3" data-execution-code>
       <div className="flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7">
         {showCode ? (
           <CollapsibleTrigger
@@ -1727,11 +1726,11 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             onClick={() => setExpanded((open) => !open)}
           >
-            <Text variant="band-label">CODE</Text>
+            <Text variant="band-label" ink="hint">CODE</Text>
             {interruptionLabel}
           </CollapsibleTrigger>
         ) : (
-          <Text variant="band-label" className="min-w-0 flex-1">CODE</Text>
+          <Text variant="band-label" ink="hint" className="min-w-0 flex-1">CODE</Text>
         )}
         {duration && (
           <span className="shrink-0 whitespace-nowrap font-mono text-ui tabular-nums text-code-duration mouse:text-meta">
@@ -2051,7 +2050,7 @@ const FormTrace = memo(function FormTrace({
       )}
       {showCode && <FailedCards cards={failures} />}
       <div
-        className={hasActivity ? 'relative z-0 min-w-0 bg-code px-3' : 'min-w-0'}
+        className={hasActivity ? 'relative z-0 min-w-0 bg-trace px-3' : 'min-w-0'}
         data-execution-group={hasActivity || undefined}
       >
         <div
@@ -6102,9 +6101,9 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
 }
 
 const councilStates = {
-  Running: [LoadingIcon, 'text-result-path-foreground'],
-  Completed: [CircleCheckIcon, 'text-code-success'],
-  Failed: [CircleXIcon, 'text-code-error'],
+  Running: 'text-result-path-foreground',
+  Completed: 'text-code-success',
+  Failed: 'text-code-error',
 } as const;
 
 function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) {
@@ -6143,10 +6142,9 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
     };
   }, [client, hub, sid]);
   if (!status) return null;
-  const [Icon, color] = councilStates[status];
   return (
-    <span className={`inline-flex h-[1em] shrink-0 items-center gap-1 border-l border-field-edge pl-2 font-normal ${color}`}>
-      <Icon className="size-3" />{status}
+    <span className={`inline-flex h-[1em] shrink-0 items-center border-l border-field-edge pl-2 font-normal ${councilStates[status]}`}>
+      {status}
     </span>
   );
 }

@@ -15,8 +15,8 @@ export const iconControlClass =
  * Font size and primary ink match transcript text; counts stay secondary.
  */
 export const BAND_NAME = 'font-semibold tracking-[0.06em]';
-// THINKING heads its band like CODE and RESULT: same weight, same ink, upright.
-export const THINKING_LABEL = `font-mono text-ui ${BAND_NAME} text-white`;
+// Step labels (THINKING, CODE, RESULT, ACTIVITY) stay quiet: the content is the news.
+export const THINKING_LABEL = `font-mono text-ui ${BAND_NAME} text-dialog-hint`;
 
 /**
  * A band edge spans the band height and includes the phone's safe area.
