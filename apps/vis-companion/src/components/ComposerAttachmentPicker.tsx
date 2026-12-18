@@ -154,8 +154,6 @@ export function ComposerAttachmentPicker({
           aria-expanded={hasMenu ? menuOpen : undefined}
           aria-label={label}
           title={label}
-          // No box: the composer row spaces its icons with a gap.
-          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent"
         >
           <PlusIcon
             className={`size-3.5 transition-transform duration-150 motion-reduce:transition-none ${menuOpen ? 'rotate-45' : ''}`}

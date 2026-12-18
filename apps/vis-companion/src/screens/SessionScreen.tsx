@@ -6943,7 +6943,6 @@ export function SessionScreen({
                 : 'Dictate message'
           }
           title="Dictate message"
-          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent"
         >
           <MicIcon />
         </Button>
@@ -6957,7 +6956,6 @@ export function SessionScreen({
           disabled={liveVoiceActive || isArchived}
           aria-label="Start hands-free voice"
           title="Hands-free voice"
-          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent"
         >
           <LiveVoiceIcon />
         </Button>
@@ -7405,7 +7403,7 @@ export function SessionScreen({
               {/* The composer card: the draft and its controls. Its own ground and frame set
                 it apart from the transcript; focus lights the frame. The queue and the
                 completion lists join its top edge, so its top corners go square under them. */}
-              <div data-composer-card className={`relative rounded-2xl border border-edge bg-input transition-colors focus-within:border-accent ${visibleQueue.length || fileMatches.length || slashMatches.length ? 'rounded-t-none' : ''}`}
+              <div data-composer-card className={`relative rounded-2xl border border-edge bg-input transition-colors ${visibleQueue.length || fileMatches.length || slashMatches.length ? 'rounded-t-none' : ''}`}
               >
                 <ComposerSuggestions
                   kind="files"
@@ -7743,7 +7741,7 @@ export function SessionScreen({
                   {/* Stop shows only while a turn runs; the draft has its own row, so the
                     rail may change width without moving the caret. */}
                   {activeWork && !runningTurn?.cancelling && (
-                  <div className="grid size-8 shrink-0 place-items-center mouse:size-7">
+                  <div className="grid shrink-0 place-items-center">
                       <Button
                         variant="composer-stop"
                         onMouseDown={keepKeyboard}
@@ -7757,7 +7755,7 @@ export function SessionScreen({
                   <Button
                     variant="composer-send"
                     // The one filled control in the card: send is the main action.
-                    className="border-accent bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:border-edge disabled:bg-panel-2 disabled:text-muted"
+                    className="text-accent-ink enabled:hover:text-white disabled:text-muted"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and

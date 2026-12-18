@@ -15,8 +15,10 @@ const textBox =
   'rounded-md border py-0.5 font-bold transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors duration-150 motion-reduce:transition-none';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60';
+// House rule: an icon control has no box. It is its glyph; ink, not fill, shows hover, and
+// the row's gap spaces it. The invisible reach keeps a 44px touch target.
 const iconBox =
-  'grid size-8 shrink-0 place-items-center self-center after:absolute after:-inset-1.5 after:content-[""] mouse:after:content-none';
+  'grid size-auto shrink-0 place-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8';
 const metaBox =
   'relative inline-flex min-h-8 min-w-11 items-center gap-1 py-1 text-left font-mono text-meta font-semibold uppercase tracking-normal after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
 const linkBox = 'min-w-0 text-left font-mono focus-visible:outline-none';
@@ -62,7 +64,7 @@ export const buttonVariants = cva('', {
       surface: 'absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
       band: bandBox,
       'band-primary': bandBox,
-      'external-link': [iconControlClass, iconBox, colorTransition, 'bg-transparent text-white hover:bg-white/5 mouse:size-7'],
+      'external-link': [iconControlClass, iconBox, colorTransition, 'bg-transparent text-white hover:text-accent-ink'],
       // The execution action opens a screen. The content stays in place.
       execution: [
         'relative flex min-h-9 w-full min-w-0 items-center gap-1.5 text-left font-mono text-ui text-code-result enabled:hover:text-accent-ink after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:min-h-7 mouse:after:inset-y-0',
@@ -143,11 +145,9 @@ export const buttonVariants = cva('', {
       variant: [...textFaces], size: [...iconSizes], align: 'trailing',
       class: 'translate-x-2.5 mouse:translate-x-2 after:-left-3 after:-right-0.5',
     },
-    { variant: [...textFaces], size: ['icon', 'icon-roomy'], class: 'mouse:size-7' },
-    { variant: [...textFaces], size: 'icon-band', class: 'mouse:size-6' },
     { variant: [...textFaces], size: ['icon', 'icon-band'], class: 'mouse:text-meta' },
-    { variant: 'default', size: [...iconSizes], class: 'bg-transparent text-accent-ink enabled:hover:bg-white/5' },
-    { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:bg-white/5' },
+    { variant: 'default', size: [...iconSizes], class: 'bg-transparent text-accent-ink enabled:hover:text-white' },
+    { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-accent-ink' },
     { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
     { variant: 'destructive', size: [...iconSizes], class: 'bg-transparent text-err-ink' },
     { variant: 'remove', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-err-ink' },
@@ -165,7 +165,7 @@ export const buttonVariants = cva('', {
       // A 44px-tall target fits the strip. Its width reaches halfway into each gap.
       class: [
         iconControlClass,
-        'grid size-8 shrink-0 place-items-center rounded-none bg-transparent transition-[background-color,color] duration-150 enabled:hover:bg-hover active:scale-[0.94] motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-9 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none',
+        'grid size-auto shrink-0 place-items-center rounded-none bg-transparent p-0 transition-colors duration-150 active:scale-[0.94] motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
       ],
     },
     { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current mouse:w-9'] },
@@ -174,7 +174,7 @@ export const buttonVariants = cva('', {
     { variant: 'band-primary', size: 'default', class: 'bg-accent bg-clip-padding focus-visible:bg-accent-2' },
     {
       variant: 'close', size: ['icon', 'sm'],
-      class: 'size-8 justify-items-center self-center after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:size-7 mouse:after:content-none',
+      class: 'size-auto justify-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
     },
     // Keep the close mark on the same rail as the section and row chevrons.
     { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch pr-3 sm:pr-4 mouse:w-9' },

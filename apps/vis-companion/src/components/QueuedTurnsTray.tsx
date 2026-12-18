@@ -140,7 +140,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex items-center gap-2 border-t border-dialog-edge py-0.5 pr-3 first:border-t-0 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-3'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex min-h-9 items-center gap-3 border-t border-edge py-1.5 pr-3 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-3'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
@@ -171,7 +171,7 @@ export function QueuedTurnsTray({
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
                     <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
-                      <span className="min-w-0 flex-1 truncate text-body leading-4 text-dialog-foreground">
+                      <span className="min-w-0 flex-1 truncate text-ui font-semibold text-accent-ink">
                         {hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length) ? (
                           <QueuedPreview item={item} client={client} sid={sid} />
                         ) : (
@@ -189,7 +189,7 @@ export function QueuedTurnsTray({
                         aria-label={`Remove queued message ${index + 1}`}
                         title="Remove from the queue"
                         variant="remove"
-                        className="size-auto! mouse:size-auto! enabled:hover:bg-transparent [&_svg]:size-3.5"
+                       
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -206,7 +206,7 @@ export function QueuedTurnsTray({
                         aria-label={`Edit queued message ${index + 1}`}
                         title="Edit queued message"
                         variant="outline"
-                        className="size-auto! mouse:size-auto! enabled:hover:bg-transparent [&_svg]:size-3.5"
+                       
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -236,7 +236,7 @@ export function QueuedTurnsTray({
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
                           variant={isMarked ? 'default' : 'outline'}
-                          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent [&_svg]:size-3.5"
+                         
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
