@@ -53,8 +53,8 @@ describe('composer response controls', () => {
     expect(model).toHaveAttribute('title', 'anthropic-coding-plan/claude-opus-5-5');
     expect(within(model).getByTestId('mark')).toBeInTheDocument();
     expect(model).toHaveClass('min-w-0', 'shrink');
-    // User report: the model reads as a pill, with a rule between name and level.
-    expect(model).toHaveClass('border');
+    // User report: framed buttons clashed with the framed card; the model sits flat, a rule between name and level.
+    expect(model).not.toHaveClass('border');
     expect(model.querySelector('[data-model-rule]')).toBeInTheDocument();
     // User report: on a phone the pill crowded the row. There it shows the logo alone.
     expect(within(model).getByText('Claude Opus 5.5')).toHaveClass('max-sm:hidden');

@@ -7320,7 +7320,7 @@ export function SessionScreen({
               )}
               {/* One card: the queue on top, the draft and its controls under it. Its own
                 ground and frame set it apart from the transcript; focus lights the frame. */}
-              <div data-composer-card className="overflow-clip border border-field-edge bg-input transition-colors focus-within:border-accent">
+              <div data-composer-card className="overflow-clip border border-edge bg-input transition-colors focus-within:border-accent">
               <QueuedTurnsTray
                 key={sid}
                 client={client}
