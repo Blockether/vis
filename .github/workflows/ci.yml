@@ -33,6 +33,7 @@ jobs:
       - run: .github/scripts/check-layout
       - run: cargo run --bin vis-gen -- --check
       - run: cargo test --locked -p vis-testkit --test schedules
+      - run: cargo test --locked -p vis-gateway-server --test identity_files
       - run: cargo test --locked -p vis-gateway-server --test admission_races
       - run: cargo test --locked -p vis-gateway-server --test council_activation
       - run: cargo test --locked -p vis-gateway-server --test council_access
@@ -379,6 +380,7 @@ jobs:
         run: |
           uv venv --managed-python --python 3.12 "$HOME/test-env"
           echo "$HOME/test-env/bin" >> "$GITHUB_PATH"
+      - run: cargo test --locked -j2 -p vis-gateway-server --test identity_files
       - name: Test the pinned session peer under Seatbelt
         run: |
           rm -rf target/test-runtime target/test-packages
