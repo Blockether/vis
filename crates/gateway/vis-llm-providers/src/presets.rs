@@ -203,11 +203,12 @@ const COPILOT_HEADERS: &[(&str, &str)] = &[
     ("user-agent", "GitHubCopilotChat/0.26.7"),
 ];
 
+/// Newest and strongest first; the picker lists them in this order.
 const CLAUDE_MODELS: &[&str] = &[
+    "claude-fable-5-2",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
-    "claude-fable-5-2",
 ];
 
 pub const PRESETS: &[Preset] = &[
@@ -220,9 +221,9 @@ pub const PRESETS: &[Preset] = &[
         auth: AuthKind::ApiKey,
         env: &["OPENAI_API_KEY"],
         defaults: &[
-            "gpt-6.2-sol",
             "gpt-6.3-astra",
             "gpt-6.2-astra",
+            "gpt-6.2-sol",
             "gpt-6-luna",
         ],
         catalog: CatalogSource::ModelsDev("openai"),

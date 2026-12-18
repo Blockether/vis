@@ -262,6 +262,21 @@ fn curated(preset: Preset) -> bool {
     preset.catalog == CatalogSource::Codex || preset.id == "anthropic-coding-plan"
 }
 
+/// The models a provider row offers. Curated ones follow their preset: newest and strongest first.
+pub fn offered_models(preset: Option<Preset>, models: &[Model]) -> Vec<&Model> {
+    let mut rows: Vec<_> = models.iter().filter(|m| offered(preset, m)).collect();
+    if let Some(preset) = preset.filter(|p| curated(*p)) {
+        rows.sort_by_key(|m| {
+            preset
+                .defaults
+                .iter()
+                .position(|d| *d == m.name)
+                .unwrap_or(usize::MAX)
+        });
+    }
+    rows
+}
+
 pub fn offered(preset: Option<Preset>, model: &Model) -> bool {
     match preset {
         Some(preset) if curated(preset) => model.visible(preset),
@@ -271,11 +286,20 @@ pub fn offered(preset: Option<Preset>, model: &Model) -> bool {
 
 /// Return the visible model names and the count excluded from the picker.
 pub fn model_names(preset: Preset, models: &[Model], show_all: bool) -> Value {
-    let names = models
+    let mut shown: Vec<_> = models
         .iter()
         .filter(|model| show_all || model.visible(preset))
-        .map(|model| &model.name)
-        .collect::<Vec<_>>();
+        .collect();
+    if curated(preset) {
+        shown.sort_by_key(|m| {
+            preset
+                .defaults
+                .iter()
+                .position(|d| *d == m.name)
+                .unwrap_or(usize::MAX)
+        });
+    }
+    let names = shown.iter().map(|model| &model.name).collect::<Vec<_>>();
     json!({"hidden_count":models.len()-names.len(),"models":names})
 }
 

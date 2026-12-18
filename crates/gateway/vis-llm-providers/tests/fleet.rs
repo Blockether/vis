@@ -529,13 +529,18 @@ fn subagent_models_run_in_priority_order_and_nothing_else() {
 fn anthropic_subscription_offers_only_curated_models() {
     let plan = *preset("anthropic-coding-plan").unwrap();
     let picks = [
+        "claude-fable-5-2",
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
-        "claude-fable-5-2",
     ];
-    let mut names = picks.to_vec();
-    names.extend(["claude-fable-5-1", "claude-opus-5", "claude-sonnet-4-6"]);
+    let mut names = vec!["claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"];
+    names.extend([
+        "claude-sonnet-5-5",
+        "claude-fable-5-1",
+        "claude-opus-5",
+        "claude-sonnet-4-6",
+    ]);
     let fleet = provider(plan.id, &names);
     let row = fleet_row(&fleet, None, None, &json!({}), &json!({}));
     assert_eq!(row["models"], json!(picks));
@@ -609,6 +614,11 @@ fn codex_lists_only_its_three_chat_models() {
     let mut fleet = provider("openai-codex", &[]);
     fleet.models = live;
     let status = json!({"is_authenticated":true});
+    // The live list may come in any order; the picker shows the strongest first.
+    let mut shuffled = fleet.clone();
+    shuffled.models.swap(0, 1);
+    let row = fleet_row(&shuffled, None, None, &status, &json!({}));
+    assert_eq!(row["models"], json!(CODEX_MODELS));
     let row = fleet_row(&fleet, None, None, &status, &json!({}));
     assert_schema(
         "gateway",
