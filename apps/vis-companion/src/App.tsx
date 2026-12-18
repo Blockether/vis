@@ -13,6 +13,7 @@ import {
 import type { GatewayConn, SettingsTarget } from './lib/types';
 import { nextOpenTarget, type OpenTarget } from './lib/open-session';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
+import { useFindKey } from './lib/find-key';
 import { type Compat, compatFromHealth, shouldRereadCompat } from './lib/compat';
 import {
   GatewayClient,
@@ -1470,6 +1471,8 @@ export function App({ launch = null }: AppProps = {}) {
   const machineActions = useMemo(() => (
     <SessionActions onSearch={openSearch} onAppSettings={openSettings} />
   ), [openSearch, openSettings]);
+  // Cmd/Ctrl+F opens the one search; the open session's hits stand first in it.
+  useFindKey(ready && routeApplied && conns.length > 0 && !!active ? openSearch : null);
   if (!ready) return <Splash />;
 
   // THE DESK SPLITS THE SHELL: the list is a sidebar and the transcript, or the

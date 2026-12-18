@@ -28,6 +28,7 @@ import {
   type SessionRowCommands,
 } from '../components/SessionList';
 import { SearchMessages } from '../components/SearchMessages';
+import { OpenSessionHits } from '../components/OpenSessionHits';
 import { SessionSearchDialog } from '../components/SessionSearchDialog';
 import { SearchSessionRows, SessionSearchScopes, useSessionSearchScope, type SearchScope } from './sessions/SessionSearchScopes';
 import {
@@ -2610,7 +2611,20 @@ export function SessionsScreen({
           onMove={movePreview}
           onPick={openPreview}
           scope={<SessionSearchScopes scope={searchScope} machine={searchMachine} report={searchReport} />}
-          results={searchResults}
+          results={
+            <>
+              {/* The open session's own hits stand first: the one search also finds in it. */}
+              {openSession && searchNeedle && (
+                <OpenSessionHits
+                  client={clientFor(openSession.conn)}
+                  sid={openSession.sid}
+                  needle={searchNeedle}
+                  onOpen={(target) => void onOpen(openSession.conn, openSession.sid, false, target)}
+                />
+              )}
+              {searchResults}
+            </>
+          }
           messages={
             preview && (
               <SearchMessages

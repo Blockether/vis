@@ -105,21 +105,25 @@ async function fling(scroller) {
 
 async function findCheckpoints(page, legacy) {
   if (legacy || values['without-search']) return null;
-  const bar = page.getByRole('search', { name: 'Transcript search' });
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
-  const input = bar.getByRole('searchbox', { name: 'Find in transcript' });
-  await input.waitFor();
+  // Cmd/Ctrl+F opens the one search; the open session's hits stand first in it.
   const result = {};
   for (const word of words) {
     const hits = searchHits(word);
     const expected = hits[0]?.turn_id ?? null;
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
+    const input = page.getByRole('searchbox', { name: 'Search session titles and messages' });
+    await input.waitFor();
     await input.fill(word);
-    await page.waitForFunction(({ count, expected }) => {
-      const bar = document.querySelector('[aria-label="Transcript search"]');
-      const text = bar?.querySelector('output')?.textContent?.trim() ?? '';
-      return count ? text === `1 of ${count}` && bar.dataset.findTurnId === expected &&
-        bar.dataset.findVisible === 'true' : /^(No matches|0|0 of 0)$/i.test(text);
-    }, { count: hits.length, expected });
+    const section = page.getByRole('region', { name: 'This session' });
+    if (expected === null) {
+      await section.getByText('No matches in this session.').waitFor();
+      await page.keyboard.press('Escape');
+    } else {
+      await section.getByRole('button').first().click();
+      await page.waitForFunction((id) => !document.querySelector('[role="dialog"]') &&
+        [...document.querySelectorAll('[data-turn-id]')].some((node) => node.dataset.turnId === id), expected);
+      await page.waitForTimeout(600);
+    }
     const visible = expected === null ? false : await page.evaluate(({ id, word }) => {
       const port = document.querySelector('[aria-label="Transcript"]').getBoundingClientRect();
       const item = [...document.querySelectorAll('[data-turn-id]')].find((node) => node.dataset.turnId === id);

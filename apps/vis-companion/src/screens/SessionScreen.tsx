@@ -36,8 +36,6 @@ import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAge
 import { agentHop, agentPath, arrowsTaken } from '../components/AgentCrumb';
 import { SessionSidebar } from '../components/SessionSidebar';
 import { SessionReview } from '../components/SessionReview';
-import { SessionFind } from '../components/SessionFind';
-import { useSessionFind } from '../lib/use-session-find';
 import type { TranscriptSearchTarget } from '../lib/gateway';
 import { useSessionActive } from '../lib/session-active';
 import { AgentDock } from '../components/AgentDock';
@@ -6996,11 +6994,6 @@ export function SessionScreen({
   };
   // A session without turns has nothing to export.
   const canExport = turns.length > 0;
-  const liveFindTurn = paintedRunningTurn ?? runningTurn;
-  const find = useSessionFind({
-    client, sid, isActive, live: liveFindTurn,
-    reveal: revealTranscriptHit, clearReveal: clearTranscriptHit,
-  });
   const revealSearchTarget = useEffectEvent((hit: TranscriptSearchTarget) => void revealTranscriptHit(hit));
   const shownSearchTarget = useRef<TranscriptSearchTarget | undefined>(undefined);
   useEffect(() => {
@@ -7009,7 +7002,6 @@ export function SessionScreen({
     revealSearchTarget(searchTarget);
   }, [isActive, loading, searchTarget]);
   const headerCommands: SessionHeaderCommands = {
-    find,
     exportSession: canExport ? askExport : undefined,
     onMenuOpen: () => { refreshSlashCommands(); void refreshAppLaunchers(); },
     promptAudit: devGateway ? () => setPromptAuditSid(sid) : undefined,
@@ -7147,7 +7139,6 @@ export function SessionScreen({
                   : undefined
               }
             />
-          <SessionFind find={find} />
           {pickedApp?.slot === 'sheet' && (
             <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sheet" onClose={closeApp} />
           )}

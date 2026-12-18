@@ -20,7 +20,6 @@ import {
   GoalIcon,
   LivePanelIcon,
   LogIcon,
-  SearchIcon,
   SettingsIcon,
 } from './icons';
 import { Button } from '@/components/ui/button';
@@ -66,7 +65,6 @@ export type SessionHeaderModel = Readonly<{
 
 export type SessionHeaderCommands = Readonly<{
   toggleArtifacts: () => void;
-  find?: { open: () => void; isOpen: boolean };
   /** Show the export formats under `anchor`. Absent for a session without turns. */
   exportSession?: (anchor: AnchorBox) => void;
   onMenuOpen?: () => void;
@@ -216,11 +214,6 @@ export function SessionHeader({
         )}
       </div>
       <div className="flex min-w-0 shrink items-center mouse:gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
-        {commands.find && (
-          <Button size="icon" variant="ghost" aria-label="Find in transcript" aria-expanded={commands.find.isOpen} onClick={commands.find.open}>
-            <SearchIcon className="size-3.5" />
-          </Button>
-        )}
         <Button
           size="icon"
           ref={kebab}
