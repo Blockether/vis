@@ -470,16 +470,16 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
 ];
 
-const ROUND =
-  'grid size-8 shrink-0 place-items-center rounded-full text-white/70 transition-colors duration-150 enabled:hover:bg-white/10 enabled:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-35 motion-reduce:transition-none';
+const SQUARE =
+  'grid size-8 shrink-0 place-items-center text-white/70 transition-colors duration-150 enabled:hover:bg-white/10 enabled:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-35 motion-reduce:transition-none';
 
-/** The hand: one pill of tools, the chosen one lit. */
+/** The hand: one strip of tools, the chosen one lit. */
 export function ToolPicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
   return (
     <div
       role="group"
       aria-label="Drawing tools"
-      className="flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.06] p-1 shadow-float"
+      className="flex items-center gap-0.5 border border-edge-strong bg-panel-2 p-0.5"
     >
       {TOOLS.map((item) => (
         <Button
@@ -487,7 +487,7 @@ export function ToolPicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) 
           type="button"
           variant="plain"
           nativeClick
-          className={cn(ROUND, tool === item.tool && 'bg-white/15 text-white')}
+          className={cn(SQUARE, tool === item.tool && 'bg-white/15 text-white')}
           aria-label={item.label}
           title={item.label}
           aria-pressed={tool === item.tool}
@@ -518,7 +518,7 @@ export function HistoryButtons({
         type="button"
         variant="plain"
         nativeClick
-        className={ROUND}
+        className={SQUARE}
         aria-label="Undo"
         title="Undo (⌘Z / Ctrl+Z)"
         aria-keyshortcuts="Meta+Z Control+Z"
@@ -531,7 +531,7 @@ export function HistoryButtons({
         type="button"
         variant="plain"
         nativeClick
-        className={ROUND}
+        className={SQUARE}
         aria-label="Redo"
         title="Redo (⇧⌘Z / Ctrl+Shift+Z / Ctrl+Y)"
         aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
@@ -544,20 +544,20 @@ export function HistoryButtons({
   );
 }
 
-/** The ink row: a free colour first, then the palette. */
+/** The ink row: a free colour first, then the palette. Square swatches. */
 export function ColorPicker({ color, onColor }: { color: string; onColor: (color: string) => void }) {
   const custom = !PEN_COLORS.some((pen) => pen.value === color);
-  const ring = 'ring-2 ring-link ring-offset-2 ring-offset-panel';
+  const ring = 'outline outline-2 outline-offset-2 outline-white';
   return (
     <div
       role="group"
       aria-label="Pen colours"
-      className="flex min-w-0 items-center gap-2.5 overflow-x-auto px-1 py-1.5 mouse:gap-2"
+      className="flex min-w-0 items-center gap-2 overflow-x-auto px-1.5 py-1.5"
     >
       <label
         title="Custom colour"
         className={cn(
-          'relative size-6 shrink-0 cursor-pointer rounded-full bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)]',
+          'relative size-6 shrink-0 cursor-pointer border border-edge-strong bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)] mouse:size-5',
           custom && ring,
         )}
       >
@@ -576,7 +576,7 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
           variant="plain"
           nativeClick
           className={cn(
-            'size-6 shrink-0 rounded-full border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+            'size-6 shrink-0 border border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:size-5',
             color === pen.value && ring,
           )}
           style={{ backgroundColor: pen.value }}
@@ -590,19 +590,69 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
   );
 }
 
-/** The nib, as a vertical slider: up is wider. */
+const MIN_SIZE = 0.4;
+const MAX_SIZE = 4;
+
+/**
+ * The nib, as a vertical slider: up is wider. Drawn by hand, because the
+ * native range drew as a lone pale pill with no track on the light theme. The
+ * track is the edge ink, the thumb the text ink, so both read on every palette.
+ */
 export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const share = (size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE);
+  const set = (next: number) =>
+    onSize(Math.round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, next)) * 10) / 10);
+  const fromPointer = (clientY: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect?.height) return;
+    set(MIN_SIZE + (1 - (clientY - rect.top) / rect.height) * (MAX_SIZE - MIN_SIZE));
+  };
   return (
-    <input
-      type="range"
+    <div
+      role="slider"
+      tabIndex={0}
       aria-label="Stroke width"
       title="Stroke width"
-      min={0.4}
-      max={4}
-      step={0.1}
-      value={size}
-      onChange={(event) => onSize(Number(event.target.value))}
-      className="h-40 w-6 cursor-pointer accent-white [direction:rtl] [writing-mode:vertical-lr]"
-    />
+      aria-orientation="vertical"
+      aria-valuemin={MIN_SIZE}
+      aria-valuemax={MAX_SIZE}
+      aria-valuenow={size}
+      className="group grid w-8 cursor-ns-resize touch-none justify-items-center py-2 focus-visible:outline-none"
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 0.5 : 0.1;
+        const moves: Record<string, number> = {
+          ArrowUp: step,
+          ArrowRight: step,
+          ArrowDown: -step,
+          ArrowLeft: -step,
+        };
+        if (event.key in moves) {
+          event.preventDefault();
+          event.stopPropagation();
+          set(size + moves[event.key]);
+        } else if (event.key === 'Home' || event.key === 'End') {
+          event.preventDefault();
+          set(event.key === 'Home' ? MIN_SIZE : MAX_SIZE);
+        }
+      }}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        fromPointer(event.clientY);
+      }}
+      onPointerMove={(event) => {
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) fromPointer(event.clientY);
+      }}
+    >
+      <div ref={trackRef} className="relative h-40 w-px bg-edge-strong">
+        <div className="absolute inset-x-0 bottom-0 bg-white" style={{ height: `${share * 100}%` }} />
+        <div
+          className="absolute left-1/2 size-3 -translate-x-1/2 translate-y-1/2 border border-panel bg-white group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-accent"
+          style={{ bottom: `${share * 100}%` }}
+        />
+      </div>
+    </div>
   );
 }

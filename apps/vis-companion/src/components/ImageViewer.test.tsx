@@ -69,9 +69,9 @@ describe('ImageViewer', () => {
         />,
       ),
     );
-    expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Pen"]')).toBeNull();
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })));
-    expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Pen"]')).toBeNull();
   });
 
   // The position reads under the title and the footer arrows step, so a
@@ -90,10 +90,10 @@ describe('ImageViewer', () => {
         />,
       ),
     );
-    expect(document.querySelector('[data-slot="dialog-header"]')?.textContent).toContain('1 of 2');
+    expect(document.querySelector('[data-slot="viewer-bar"]')?.textContent).toContain('1 of 2');
     expect(control('Previous picture').disabled).toBe(true);
     act(() => control('Next picture').click());
-    expect(document.querySelector('[data-slot="dialog-header"]')?.textContent).toContain('2 of 2');
+    expect(document.querySelector('[data-slot="viewer-bar"]')?.textContent).toContain('2 of 2');
     expect(control('Next picture').disabled).toBe(true);
   });
 
@@ -125,20 +125,17 @@ describe('ImageViewer', () => {
     expect(document.querySelector('[aria-label="Undo trim"]')).toBeNull();
   });
 
-  // User request: the editor is its own card — tools in a pill on top, undo and
-  // redo beside them, inks along the bottom, a round check to keep the edit.
-  // The viewer's band and footer (Trim among them) are gone while it is open.
-  it('swaps the viewer chrome for the editor, and X goes back without the drawing', () => {
-    expect(control('Trim to view').disabled).toBe(false);
-    act(() => control('Draw on image').click());
-    expect(document.querySelector('[aria-label="Trim to view"]')).toBeNull();
-    expect(document.querySelector('[data-slot="dialog-header"]')).toBeNull();
+  // User request: the viewer IS the editor. No pencil to press first: the tools
+  // are on screen from the start, Move is chosen, and every corner is square.
+  it('opens with the tools on screen, Move chosen and nothing rounded', () => {
+    expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
     for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser']) expect(control(tool)).toBeVisible();
-    expect(control('Pen').getAttribute('aria-pressed')).toBe('true');
+    expect(control('Move').getAttribute('aria-pressed')).toBe('true');
     expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
+    expect(control('Trim to view')).toBeVisible();
     expect(control('Save changes')).toBeVisible();
-    act(() => control('Discard drawing').click());
-    expect(control('Draw on image')).toBeVisible();
+    expect(document.querySelector('[role="slider"][aria-label="Stroke width"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"] [class*="rounded"]')).toBeNull();
   });
 
   // The footer has no text line: entering drawing mode leaves its hidden
@@ -146,7 +143,7 @@ describe('ImageViewer', () => {
   it('keeps the footer free of text, and only offers Apply when there is somewhere to apply it', () => {
     expect(document.querySelector('[role="dialog"] .border-t [aria-live]')).toBeNull();
     expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('');
-    act(() => control('Draw on image').click());
+    act(() => control('Pen').click());
     expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('');
 
     act(() =>
@@ -224,7 +221,7 @@ it('closes an untouched pending image without preparing a replacement', async ()
     ),
   );
 
-  act(() => control('Draw on image').click());
+  act(() => control('Pen').click());
   await act(async () => control('Save changes').click());
 
   expect(applied).not.toHaveBeenCalled();
@@ -302,7 +299,7 @@ it('suspends the snap transition while a pinch or pan is live, and restores it o
 it('still pinch-zooms with a second finger while a stroke is in progress', () => {
   Element.prototype.setPointerCapture = vi.fn();
   act(() => control('Zoom in').click());
-  act(() => control('Draw on image').click());
+  act(() => control('Pen').click());
   const stage = document.querySelector<HTMLElement>('[role="dialog"] .transform-gpu');
   expect(stage?.style.transform).toMatch(/scale\(1\.35\)$/);
 
@@ -351,7 +348,7 @@ it('still pinch-zooms with a second finger while a stroke is in progress', () =>
 // across the picture. A second finger means pinch — the mark is abandoned.
 it('abandons the stroke in progress when a second finger starts a pinch', () => {
   Element.prototype.setPointerCapture = vi.fn();
-  act(() => control('Draw on image').click());
+  act(() => control('Pen').click());
   const canvas = document.querySelector('canvas');
   if (!canvas) throw new Error('annotation canvas not found');
   canvas.width = 400;
@@ -405,7 +402,7 @@ it('abandons the stroke in progress when a second finger starts a pinch', () => 
 // point where ink should have appeared.
 it('draws a stroke that starts beside the picture and crosses onto it', () => {
   Element.prototype.setPointerCapture = vi.fn();
-  act(() => control('Draw on image').click());
+  act(() => control('Pen').click());
   const viewport = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
   const canvas = document.querySelector('canvas');
   if (!viewport || !canvas) throw new Error('viewer surface not found');
@@ -465,7 +462,7 @@ describe('a mouse while the pen is out', () => {
 
   it('moves the picture with a drag on the margin, and draws nothing', () => {
     Element.prototype.setPointerCapture = vi.fn();
-    act(() => control('Draw on image').click());
+    act(() => control('Pen').click());
     const { viewport, stage } = surface();
 
     mouse(viewport, 'pointerdown', 40, 200);
@@ -478,7 +475,7 @@ describe('a mouse while the pen is out', () => {
 
   function drawStroke() {
     Element.prototype.setPointerCapture = vi.fn();
-    act(() => control('Draw on image').click());
+    act(() => control('Pen').click());
     const { viewport, stage } = surface();
     const canvas = document.querySelector('canvas');
     if (!canvas) throw new Error('annotation canvas not found');
@@ -554,7 +551,7 @@ describe('a mouse while the pen is out', () => {
   });
 
   it('zooms with the wheel', () => {
-    act(() => control('Draw on image').click());
+    act(() => control('Pen').click());
     const { viewport, stage } = surface();
     act(() => {
       viewport.dispatchEvent(
@@ -567,14 +564,14 @@ describe('a mouse while the pen is out', () => {
   // The view a person chose is the place they want to draw.
   it('keeps the zoom when the pen comes out', () => {
     act(() => control('Zoom in').click());
-    act(() => control('Draw on image').click());
+    act(() => control('Pen').click());
     expect(surface().stage.style.transform).toMatch(/scale\(1\.35\)$/);
   });
 
   // Move is the hand that moves the picture: a drag on it pans and draws nothing.
   it('pans with a drag on the picture when Move is chosen', () => {
     Element.prototype.setPointerCapture = vi.fn();
-    act(() => control('Draw on image').click());
+    act(() => control('Pen').click());
     act(() => control('Move').click());
     const { viewport, stage } = surface();
     mouse(viewport, 'pointerdown', 200, 200);
@@ -870,12 +867,12 @@ describe('the grid is the gallery', () => {
 
     act(() => control('Open pic-0.png full screen').click());
     expect(document.querySelector('[aria-live="polite"]')?.textContent).toContain('1 of 2');
-    expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Pen"]')).toBeNull();
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
     });
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('pic-1.png');
-    expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Pen"]')).toBeNull();
   });
 
   // The viewer hands the flattened result back to the slot the trigger owns, so

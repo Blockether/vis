@@ -29,14 +29,12 @@ import {
   ChevronIcon,
   CloseIcon,
   CopyIcon,
-  DrawIcon,
   MinusIcon,
   PlusIcon,
   TrimIcon,
 } from './icons';
 import { useFileActions } from './Media';
 import { Button } from '@/components/ui/button';
-import { DialogHeader } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery';
@@ -186,11 +184,11 @@ export function ImageViewer({
 
   const imageRef = useRef<HTMLImageElement | null>(null);
   const annotationRef = useRef<AnnotationSurface | null>(null);
-  const [drawingRequested, setDrawing] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].value);
-  const [tool, setTool] = useState<Tool>('pen');
+  // The picture opens to look at: the hand moves it until a tool is chosen.
+  const [tool, setTool] = useState<Tool>('select');
   const [penSize, setPenSize] = useState(1);
   const [strokeCount, setStrokeCount] = useState(0);
   const [busy, setBusy] = useState<'copy' | 'apply' | 'trim' | null>(null);
@@ -224,7 +222,7 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const drawing = editable && drawingRequested;
+  const drawing = editable && tool !== 'select';
   const shown = trimmed ?? untrimmed;
   const hasEdits = strokeCount > 0 || trimmed !== null;
 
@@ -233,12 +231,12 @@ export function ImageViewer({
    *
    * A step lands on a NEW picture, so it starts the way an opened one does:
    * fitted, unzoomed, and without the previous picture's strokes floating over
-   * bytes they were never drawn on. Drawing therefore holds the viewer still —
+   * bytes they were never drawn on. An edit therefore holds the viewer still —
    * an arrow key mid-sketch would throw the sketch away.
    */
   const stepTo = useCallback(
     (next: number) => {
-      if (!gallery || drawing) return;
+      if (!gallery || hasEdits) return;
       const target = Math.min(Math.max(next, 0), gallery.length - 1);
       if (target === step) return;
       annotationRef.current?.clear();
@@ -247,20 +245,14 @@ export function ImageViewer({
       setError('');
       setShownSrc(gallery[target].src);
     },
-    [gallery, drawing, step, dropTrim],
+    [gallery, hasEdits, step, dropTrim],
   );
-
-  /** The editor's X: drop what was drawn and go back to the picture. */
-  const leaveEditor = useCallback(() => {
-    annotationRef.current?.clear();
-    setDrawing(false);
-  }, []);
 
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
   const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy } = useZoomPan({
     resetKey: shown.src,
-    pen: drawing && tool !== 'select' ? annotationRef : null,
+    pen: drawing ? annotationRef : null,
     swipe: gallery
       ? {
           back: step > 0,
@@ -279,7 +271,7 @@ export function ImageViewer({
     const keyDown = (event: KeyboardEvent) => {
       // Text typed on the picture keeps its own keys: Escape, arrows, undo.
       if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
-      if (drawing && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
+      if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
         const key = event.key.toLowerCase();
         if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
           event.preventDefault();
@@ -291,9 +283,10 @@ export function ImageViewer({
       }
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (drawing) leaveEditor();
-        else onClose();
+        onClose();
       }
+      // The width slider owns its own arrows.
+      if (event.target instanceof Element && event.target.closest('[role="slider"]')) return;
       if (event.key === 'ArrowLeft') stepTo(step - 1);
       if (event.key === 'ArrowRight') stepTo(step + 1);
     };
@@ -302,7 +295,7 @@ export function ImageViewer({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', keyDown, true);
     };
-  }, [drawing, onClose, stepTo, step, leaveEditor]);
+  }, [editable, onClose, stepTo, step]);
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -393,7 +386,6 @@ export function ImageViewer({
    */
   async function applyEdit() {
     if (!editable) return;
-    setDrawing(false);
     // Save on an untouched pending attachment means "keep this one and leave".
     // Re-encoding a phone photo to a full-resolution PNG did no work for the
     // human and could pin WebKit's main thread long enough to lock the app.
@@ -412,268 +404,177 @@ export function ImageViewer({
   const applyName =
     applyLabel === 'Save' ? (busy === 'apply' ? 'Saving changes' : 'Save changes') : applyLabel;
 
+  /** One quiet square control of the viewer's chrome. */
+  const chrome = 'grid size-8 shrink-0 place-items-center text-white/70 transition-colors duration-150 enabled:hover:bg-white/10 enabled:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-35 motion-reduce:transition-none';
+
   const viewer = (
     <div
-      className={cn('fixed inset-0 z-[100] isolate text-white', drawing ? 'bg-ink/80' : 'bg-ink')}
+      className="fixed inset-0 z-[100] isolate bg-ink text-white"
       role="dialog"
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
-      {/* THE EDITOR IS ONE CARD. Drawing swaps the title band and the footer for
-          the editor's own chrome: the way out top left, the tools in one pill top
-          centre, undo and redo top right, the nib on the left edge, the inks along
-          the bottom and the round check that keeps the edit bottom right. */}
-      {drawing ? (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-panel sm:inset-3 sm:rounded-[14px] sm:border sm:border-edge-strong sm:shadow-float"
-        />
-      ) : null}
-
-      {drawing ? null : (
-        <>
-        {/* The picture's own title bar is the app's one dialog band. It floats over
-            the image, clears the notch, and carries only the title and the way out.
-            Drawing is accepted where it started: the pencil's footer slot changes to
-            a check while the pen is active. */}
-        <DialogHeader
-          title={shown.name}
-          subtitle={gallery ? `${step + 1} of ${gallery.length}` : undefined}
-          isTitleTruncated
-          // The arrows step the gallery the position counts, so they sit by it.
-          actions={
-            gallery ? (
-              <div className="flex self-stretch" role="group" aria-label="Pictures">
-                <Button
-                  size="icon"
-                  variant="band"
-                  aria-label="Previous picture"
-                  title="Previous picture"
-                  onClick={() => stepTo(step - 1)}
-                  disabled={drawing || step === 0}
-                >
-                  <ChevronIcon back />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="band"
-                  aria-label="Next picture"
-                  title="Next picture"
-                  onClick={() => stepTo(step + 1)}
-                  disabled={drawing || step === gallery.length - 1}
-                >
-                  <ChevronIcon />
-                </Button>
-              </div>
-            ) : undefined
-          }
-          isCloseLeading
-          closeLabel={`Close ${shown.name}`}
-          onClose={onClose}
-          isUnderNotch
-          isWindowTop
-          // One surface with the footer: the band takes the panel, not the dark title ink.
-          className="absolute inset-x-0 top-0 z-20 shadow-[inset_0_-1px_var(--color-edge-strong)] bg-panel text-white"
-        />
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9 titlebar:top-12">
-          {file.notice}
+      {/* THE VIEWER IS THE EDITOR. One card, no mode to enter: the way out and the
+          name top left, the tools in one strip top centre (Move is chosen, so the
+          picture pans until a pen is picked), undo and redo top right, the nib on
+          the left edge, the inks along the bottom and the check that keeps the
+          edit bottom right. Every corner is square, like the rest of the app. */}
+      <div className="absolute inset-0 overflow-hidden bg-panel sm:inset-3 sm:border sm:border-edge-strong sm:shadow-float">
+        <div className="sr-only" aria-live="polite">
+          {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
         </div>
-
-
-        </>
-      )}
-
-      <div className="sr-only" aria-live="polite">
-        {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
-      </div>
-      {error && (
-        <div
-          role="alert"
-          className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
-        >
-          {error}
-        </div>
-      )}
-
-      {/* THE PICTURE CLEARS THE BAND THAT CLEARS THE NOTCH.
-
-          The title bar floats over the image, so the top pad and the picture's
-          own cap are what keep it off the glass — and under a notch that band
-          is the safe-area inset TALLER (48px + inset). Both therefore carry the
-          same inset the band does, and drop it again at `sm:` exactly where the
-          band's `sm:pt-0` does, so picture and title never disagree about where
-          the top of the screen is. The cap is the frame less its own pads
-          (`--chrome` tall, `--side` wide): a percentage does not work here,
-          because the box around the picture has no height of its own, and a
-          tall picture then runs under the toolbar at 100%. The editor's chrome
-          is taller and has the nib on the side, so it sets both wider.
-
-          HANDWRITING IS NOT A SELECTION.
-
-          Reported from an iPad: circles drew fine, but writing letters selected
-          the picture instead of marking it. Letters are many short, quick
-          strokes in one small patch — what WebKit's touch recogniser reads as
-          the tap-drag that SELECTS, which neither `touch-action` nor a cancelled
-          `pointerdown` speaks to. A stroke may start on the dark margin, so the
-          viewport declares itself unselectable too, not only the sheet over the
-          picture. */}
-      <div
-        className={cn(
-          'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
-          drawing
-            ? 'px-14 pb-[calc(4.5rem+env(safe-area-inset-bottom))] pt-[calc(4.5rem+env(safe-area-inset-top))] [--chrome:9rem] [--side:7rem] sm:px-16 sm:pb-20 sm:pt-20 sm:[--chrome:10rem] sm:[--side:8rem]'
-            : 'px-4 pb-20 pt-[calc(4rem+env(safe-area-inset-top))] [--chrome:9rem] [--side:2rem] sm:pt-16',
-          ZOOM_FRAME_CLASS,
+        {error && (
+          <div
+            role="alert"
+            className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
+          >
+            {error}
+          </div>
         )}
-        {...handlers}
-        ref={viewportRef}
-      >
+
+        {/* THE PICTURE CLEARS THE CHROME THAT CLEARS THE NOTCH.
+
+            The bars float over the picture, so the frame's pads keep it off them,
+            and under a notch the top bar is the safe-area inset taller. The
+            picture's cap is the screen less those pads (`--chrome` tall, `--side`
+            wide): a percentage does not work here, because the box around the
+            picture has no height of its own, and a tall picture then runs under
+            the bars at 100%. On a phone the inks take their own row.
+
+            HANDWRITING IS NOT A SELECTION.
+
+            Reported from an iPad: circles drew fine, but writing letters selected
+            the picture instead of marking it. Letters are many short, quick
+            strokes in one small patch — what WebKit's touch recogniser reads as
+            the tap-drag that SELECTS, which neither `touch-action` nor a cancelled
+            `pointerdown` speaks to. A stroke may start on the margin, so the
+            viewport declares itself unselectable too, not only the sheet over the
+            picture. */}
         <div
-          ref={transformedRef}
-          className={`relative inline-block ${ZOOMED_CLASS}`}
+          className={cn(
+            'absolute inset-0 grid cursor-grab place-items-center pt-[calc(3.5rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pb-16 sm:pt-16',
+            editable
+              ? 'px-12 pb-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:10rem] [--side:6rem] sm:px-14 sm:[--chrome:9.5rem] sm:[--side:8.5rem]'
+              : 'px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:7.5rem] [--side:2rem] sm:[--chrome:9.5rem] sm:[--side:3.5rem]',
+            ZOOM_FRAME_CLASS,
+          )}
+          {...handlers}
+          ref={viewportRef}
         >
-          <img
-            ref={imageRef}
-            src={shown.src}
-            alt={shown.name}
-            draggable={false}
-            onLoad={fitAnnotations}
-            className="block max-h-[calc(100dvh-var(--chrome)-env(safe-area-inset-top))] max-w-[calc(100vw-var(--side))] select-none object-contain sm:max-h-[calc(100dvh-var(--chrome))]"
-          />
-          {editable ? (
-            <AnnotationLayer
-              ref={annotationRef}
-              active={drawing}
-              color={penColor}
-              tool={tool}
-              size={penSize}
-              onStrokesChange={setStrokeCount}
-              onUndoChange={setCanUndo}
-              onRedoChange={setCanRedo}
-              label="Image annotation layer"
-              className="absolute inset-0 size-full"
+          <div ref={transformedRef} className={`relative inline-block ${ZOOMED_CLASS}`}>
+            <img
+              ref={imageRef}
+              src={shown.src}
+              alt={shown.name}
+              draggable={false}
+              onLoad={fitAnnotations}
+              className="block max-h-[calc(100dvh-var(--chrome)-env(safe-area-inset-top))] max-w-[calc(100vw-var(--side))] select-none object-contain sm:max-h-[calc(100dvh-var(--chrome))]"
             />
-          ) : null}
+            {editable ? (
+              <AnnotationLayer
+                ref={annotationRef}
+                active={drawing}
+                color={penColor}
+                tool={tool}
+                size={penSize}
+                onStrokesChange={setStrokeCount}
+                onUndoChange={setCanUndo}
+                onRedoChange={setCanRedo}
+                label="Image annotation layer"
+                className="absolute inset-0 size-full"
+              />
+            ) : null}
+          </div>
         </div>
-      </div>
 
-      {drawing ? (
-        <>
-          <div className="pointer-events-none absolute inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-20 flex items-center justify-between px-3 sm:top-6 sm:px-6 [&>*]:pointer-events-auto">
-            <Button
-              type="button"
-              variant="plain"
-              nativeClick
-              className="grid size-8 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-              aria-label="Discard drawing"
-              title="Discard drawing"
-              onClick={leaveEditor}
-            >
-              <CloseIcon className="size-4" />
-            </Button>
-            <div className="absolute left-1/2 -translate-x-1/2">
-              <ToolPicker tool={tool} onTool={setTool} />
-            </div>
-            <HistoryButtons
-              canUndo={canUndo}
-              canRedo={canRedo}
-              onUndo={() => annotationRef.current?.undo()}
-              onRedo={() => annotationRef.current?.redo()}
-            />
-          </div>
-
-          <div className="absolute left-3 top-1/2 z-20 -translate-y-1/2 sm:left-7">
-            <WidthSlider size={penSize} onSize={setPenSize} />
-          </div>
-
-          <div className="absolute inset-x-0 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex items-center justify-center gap-3 pl-3 pr-14 sm:bottom-6 sm:px-20">
-            <ColorPicker color={penColor} onColor={setPenColor} />
-          </div>
+        <div
+          data-slot="viewer-bar"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 px-3 pt-[env(safe-area-inset-top)] sm:h-14 sm:px-4 sm:pt-0 [&>*]:pointer-events-auto"
+        >
           <Button
             type="button"
             variant="plain"
             nativeClick
-            className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 z-20 grid size-9 place-items-center rounded-full bg-white text-ink shadow-float hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-link focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-60 sm:bottom-6 sm:right-6"
-            aria-label={applyName}
-            title={applyName}
-            onClick={() => void applyEdit()}
-            disabled={busy !== null}
+            className={chrome}
+            aria-label={`Close ${shown.name}`}
+            title="Close"
+            onClick={onClose}
           >
-            {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-4" />}
+            <CloseIcon className="size-4" />
           </Button>
-        </>
-      ) : (
-        <div className="absolute inset-x-0 bottom-0 z-20 border-t border-edge-strong bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
-          <div className="mx-auto flex max-w-[1400px] items-center gap-5 overflow-x-auto overscroll-x-contain p-1.5 mouse:gap-2 mouse:p-0 mouse:pb-1">
+          <div className="flex min-w-0 max-w-[30%] items-baseline gap-2 font-mono text-meta text-dialog-hint max-sm:sr-only">
+            <h2 className="truncate font-normal" title={shown.name}>
+              {shown.name}
+            </h2>
+            {gallery ? <span className="shrink-0 tabular-nums">{`${step + 1} of ${gallery.length}`}</span> : null}
+          </div>
+          {editable ? (
+            <div className="absolute left-1/2 -translate-x-1/2">
+              <ToolPicker tool={tool} onTool={setTool} />
+            </div>
+          ) : null}
+          <div className="ml-auto flex items-center gap-1">
+            {editable ? (
+              <HistoryButtons
+                canUndo={canUndo}
+                canRedo={canRedo}
+                onUndo={() => annotationRef.current?.undo()}
+                onRedo={() => annotationRef.current?.redo()}
+              />
+            ) : null}
+          </div>
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 sm:top-14">
+          {file.notice}
+        </div>
+
+        {editable ? (
+          <div className="absolute left-2 top-1/2 z-20 -translate-y-1/2 sm:left-4">
+            <WidthSlider size={penSize} onSize={setPenSize} />
+          </div>
+        ) : null}
+
+        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 sm:flex-row sm:items-center sm:gap-3 sm:px-4 sm:pb-3">
+          {editable ? (
+            <div className="flex min-w-0 justify-center sm:order-2 sm:flex-1">
+              <ColorPicker color={penColor} onColor={setPenColor} />
+            </div>
+          ) : null}
+          <div className="flex items-center gap-1 sm:order-1 sm:flex-1">
             {/* One segmented control: the readout is the middle cell, not a field. */}
-            <div
-              className="flex shrink-0 items-stretch divide-x divide-field-edge border border-field-edge"
-              role="group"
-              aria-label="Zoom controls"
-            >
-              <Button
-                size="icon"
-                variant="outline"
-                onClick={() => zoomBy(1 / 1.35)}
-                aria-label="Zoom out"
-                title="Zoom out"
-              >
+            <div className="flex shrink-0 items-stretch" role="group" aria-label="Zoom controls">
+              <Button type="button" variant="plain" nativeClick className={chrome} onClick={() => zoomBy(1 / 1.35)} aria-label="Zoom out" title="Zoom out">
                 <MinusIcon className="size-3" />
               </Button>
               <Button
-                variant="outline"
-                className="min-w-14 self-stretch border-0"
+                type="button"
+                variant="plain"
+                nativeClick
+                className="min-w-12 px-1 font-mono text-meta tabular-nums text-dialog-hint hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                 onClick={reset}
                 aria-label="Reset zoom"
               >
                 <span ref={labelRef}>100%</span>
               </Button>
-              <Button
-                size="icon"
-                variant="outline"
-                onClick={() => zoomBy(1.35)}
-                aria-label="Zoom in"
-                title="Zoom in"
-              >
+              <Button type="button" variant="plain" nativeClick className={chrome} onClick={() => zoomBy(1.35)} aria-label="Zoom in" title="Zoom in">
                 <PlusIcon className="size-3" />
               </Button>
             </div>
-
-            {editable ? (
-              <Button
-                size="icon"
-                variant={hasEdits ? 'default' : 'outline'}
-                aria-label={hasEdits ? applyName : 'Draw on image'}
-                title={hasEdits ? applyName : 'Draw on image'}
-                onClick={() => {
-                  if (hasEdits) {
-                    void applyEdit();
-                    return;
-                  }
-                  setDrawing(true);
-                  setTool('pen');
-                  setStatus('');
-                  setError('');
-                }}
-                disabled={busy !== null}
-              >
-                {busy === 'apply' ? <Spinner /> : hasEdits ? <CheckIcon /> : <DrawIcon />}
-              </Button>
+            {gallery ? (
+              <div className="flex" role="group" aria-label="Pictures">
+                <Button type="button" variant="plain" nativeClick className={chrome} aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+                  <ChevronIcon back />
+                </Button>
+                <Button type="button" variant="plain" nativeClick className={chrome} aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+                  <ChevronIcon />
+                </Button>
+              </div>
             ) : null}
-
             {editable ? (
-              <Button
-                size="icon"
-                variant="outline"
-                aria-label="Trim to view"
-                title="Trim to view"
-                onClick={trimToView}
-                disabled={busy !== null}
-              >
+              <Button type="button" variant="plain" nativeClick className={chrome} aria-label="Trim to view" title="Trim to view" onClick={trimToView} disabled={busy !== null}>
                 <TrimIcon />
               </Button>
             ) : null}
-
             {trimmed && (
               <Button
                 variant="outline"
@@ -690,16 +591,15 @@ export function ImageViewer({
                 Undo trim
               </Button>
             )}
-
-            <div className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-2 mouse:[&>button]:w-7 mouse:[&>button]:justify-items-end mouse:[&>button]:px-0">
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:order-3">
               <Button
-                size="icon"
-                variant="outline"
+                type="button"
+                variant="plain"
+                nativeClick
+                className={chrome}
                 aria-label="Copy image"
                 title="Copy image"
-                onClick={() =>
-                  run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))
-                }
+                onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
                 disabled={busy !== null}
               >
                 <CopyIcon />
@@ -708,8 +608,22 @@ export function ImageViewer({
               {file.cells}
             </div>
           </div>
+          {editable ? (
+            <Button
+              type="button"
+              variant="plain"
+              nativeClick
+              className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-3 grid size-9 place-items-center bg-white text-ink shadow-float hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-60 sm:static sm:order-4"
+              aria-label={applyName}
+              title={applyName}
+              onClick={() => void applyEdit()}
+              disabled={busy !== null}
+            >
+              {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-4" />}
+            </Button>
+          ) : null}
         </div>
-      )}
+      </div>
     </div>
   );
 
