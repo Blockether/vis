@@ -116,6 +116,10 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     // User request: no `You` or `Vis` labels. Requests stand right in a bubble, answers left.
     expect(request).not.toHaveTextContent(/You/);
     expect(answer.firstElementChild).not.toHaveTextContent(/Vis/);
+    // Follow-up: the bubble has no border, and the answer's date and turn stand left.
+    expect(request.querySelector('[data-search-text]')).not.toHaveClass('border');
+    expect(answer.firstElementChild).toHaveClass('justify-start');
+    expect(answer.firstElementChild!.querySelector('.ml-auto')).toBeNull();
     expect(request.querySelector('[data-search-text]')).toHaveClass('ml-auto', 'bg-you-message');
     const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
     expect(requestHeader).toHaveClass('justify-end');

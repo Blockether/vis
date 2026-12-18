@@ -3581,7 +3581,7 @@ function DeliveredUserInputBand({
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
       <div
-        className="ml-auto w-fit max-w-[85%] rounded-2xl border border-edge bg-you-message px-3.5 py-2 text-ui text-you-message-foreground mouse:text-title"
+        className="ml-auto w-fit max-w-[85%] rounded-2xl bg-you-message px-3.5 py-2 text-ui text-you-message-foreground mouse:text-title"
         data-search-text
       >
         {messages.map((message, index) => (
@@ -5440,7 +5440,7 @@ function TurnStamp({ position, createdAt, compact }: { position?: number; create
   const hasPosition = position != null && Number.isInteger(position) && position > 0;
   if (!hasPosition && !hasDate) return null;
   return (
-    <span className="ml-auto font-normal text-dialog-hint tabular-nums">
+    <span className="font-normal text-dialog-hint tabular-nums">
       {hasDate && (compact ? <TapTime date={date} /> : (
         <time dateTime={date.toISOString()}>
           {turnStampFormat.format(date)}
@@ -5707,12 +5707,14 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
-        className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-2 font-mono text-meta leading-4 font-bold mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
-        <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
-          {turn.request_kind === 'council' && <CouncilReply turn={turn} client={client} compact={compact} />}
-        </span>
-        <div className="ml-auto flex max-sm:shrink-0 sm:flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
+        {turn.request_kind === 'council' && (
+          <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
+            <CouncilReply turn={turn} client={client} compact={compact} />
+          </span>
+        )}
+        <div className="flex max-sm:shrink-0 sm:flex-wrap items-center justify-end gap-x-[1ch] gap-y-1">
           <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
         </div>
       </div>
@@ -6858,7 +6860,7 @@ export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
     <article className="w-full pt-6 mouse:pt-[2lh]" data-transcript-message data-search-side="request">
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       <div
-        className={`ml-auto w-fit max-w-[85%] rounded-2xl border border-edge bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+        className={`ml-auto w-fit max-w-[85%] rounded-2xl bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
       >
         <UserMessageParts parts={parts} sid={sid} turnId={turnId} />
@@ -6904,7 +6906,7 @@ function RichUserMessage({
       <UserMessageHeading position={position} createdAt={createdAt} parts={parts} />
       {hasBody ? (
         <div
-          className={`ml-auto w-fit max-w-[85%] rounded-2xl border border-edge bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
+          className={`ml-auto w-fit max-w-[85%] rounded-2xl bg-you-message px-3.5 py-2 block whitespace-pre-wrap break-words text-ui mouse:text-title text-you-message-foreground ${PROSE}`}
         data-search-text
         >
           <UserMessageParts parts={parts} pictures={pictures} stored={stored} sid={sid} turnId={turnId} />
