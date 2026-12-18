@@ -7704,7 +7704,8 @@ export function SessionScreen({
                   />
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  {/* No control carries a box of its own: one gap spaces both groups. */}
+                  <div className="flex items-center gap-4">
                   {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
                   <div className="flex items-center gap-4">
                   <ComposerAttachmentPicker
