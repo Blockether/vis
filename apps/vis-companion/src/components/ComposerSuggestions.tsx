@@ -63,7 +63,7 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
       ref={listRef}
     >
       {files && (
-        <div ref={headerRef} className="sticky top-0 z-10 bg-dialog-title px-3 py-2 font-mono text-meta font-bold text-dialog-title-foreground">
+        <div ref={headerRef} className="sticky top-0 z-10 bg-panel px-3 py-2 font-mono text-meta font-bold text-dialog-foreground">
           Attach a file
         </div>
       )}
