@@ -917,6 +917,7 @@ function ArtifactDetail({
       <ImageViewer
         src={url}
         name={artifact.name}
+        within="app"
         onClose={onClose}
       />
     );

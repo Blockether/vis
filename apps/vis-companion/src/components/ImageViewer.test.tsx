@@ -74,6 +74,20 @@ describe('ImageViewer', () => {
     expect(document.querySelector('[aria-label="Pen"]')).toBeNull();
   });
 
+  // User request: the editor opens over the session pane, not the whole
+  // window, so the session list stays in reach beside it.
+  it('opens inside the session pane', () => {
+    const pane = document.createElement('div');
+    pane.setAttribute('data-session-surface', '');
+    document.body.append(pane);
+    act(() => root.render(<ImageViewer src="blob:one" name="one.png" onClose={() => undefined} />));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.parentElement).toBe(pane);
+    expect(dialog?.className).toMatch(/\babsolute\b/);
+    act(() => root.render(<></>));
+    pane.remove();
+  });
+
   // The position reads under the title and the footer arrows step, so a
   // gallery is walkable without knowing the swipe.
   it('steps a gallery with the footer arrows', () => {
@@ -135,7 +149,7 @@ describe('ImageViewer', () => {
     expect(control('Trim to view')).toBeVisible();
     expect(control('Save changes')).toBeVisible();
     // Both sliders say what they set.
-    expect(document.querySelector('[role="slider"][aria-label="Width"]')).not.toBeNull();
+    expect(document.querySelector('[role="slider"][aria-label="Stroke width"]')).not.toBeNull();
     expect(document.querySelector('[role="slider"][aria-label="Zoom"]')).not.toBeNull();
     // Icon controls are ink, not boxes: no border, no fill.
     for (const tool of ['Move', 'Pen', 'Close chart.png', 'Undo']) {

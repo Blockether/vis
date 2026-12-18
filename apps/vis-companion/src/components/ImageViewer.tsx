@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { overlayLayer, sessionLayer } from '@/components/ui/layers';
 import { AttachImageContext } from '../lib/attach-image';
 import { PEN_COLORS, flattenAnnotations, type Tool } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
@@ -87,6 +88,8 @@ interface ImageViewerProps {
    */
   pictures?: GalleryPicture[];
   at?: number;
+  /** Cover the session pane, or the app when opened over an app-wide sheet. */
+  within?: 'app' | 'session';
 }
 
 export function ExpandableImage({
@@ -176,6 +179,7 @@ export function ImageViewer({
   applyLabel = onApply ? 'Save' : 'Attach to message',
   pictures,
   at,
+  within = 'session',
 }: ImageViewerProps) {
   // Image taps can leave the composer focused. Dismiss its keyboard before paint.
   useLayoutEffect(() => {
@@ -414,9 +418,13 @@ export function ImageViewer({
     zoomBy(next / transformRef.current.scale);
   };
 
+  const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
   const viewer = (
     <div
-      className="fixed inset-0 z-[100] isolate bg-ink/80 text-white [--card-h:100dvh] [--card-w:100vw] sm:[--card-h:min(100dvh-3rem,960px)] sm:[--card-w:min(100vw-3rem,1440px)]"
+      // The editor covers the session pane, not the window: the session list
+      // stays in reach. The pane is the size container, so the picture's cap
+      // reads the pane's size, not the screen's.
+      className={`${position} inset-0 z-[100] isolate bg-panel text-white [container-type:size] [--card-h:100cqh] [--card-w:100cqw]`}
       role="dialog"
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
@@ -426,7 +434,7 @@ export function ImageViewer({
           picture pans until a pen is picked), undo and redo top right, the nib on
           the left edge, the inks along the bottom and the check that keeps the
           edit bottom right. Every corner is square, like the rest of the app. */}
-      <div className="absolute inset-0 overflow-hidden bg-panel sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[var(--card-h)] sm:w-[var(--card-w)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:border sm:border-edge-strong sm:shadow-float">
+      <div className="absolute inset-0 overflow-hidden bg-panel">
         <div className="sr-only" aria-live="polite">
           {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
         </div>
@@ -461,8 +469,9 @@ export function ImageViewer({
           data-slot="viewer-stage"
           className={cn(
             // THE WORK AREA HAS AN EDGE. The picture pans, zooms and takes ink
-            // inside this box only; the bars and sliders sit outside it.
-            'absolute inset-x-14 top-[calc(3.5rem+env(safe-area-inset-top))] grid cursor-grab place-items-center border border-edge bg-panel-2 p-3 active:cursor-grabbing sm:inset-x-20 sm:top-14 sm:bottom-16',
+            // inside this box only; the bars and sliders sit outside it. The box
+            // is a sunken well, a step darker than the chrome in either theme.
+            'absolute inset-x-14 top-[calc(3.5rem+env(safe-area-inset-top))] grid cursor-grab place-items-center border border-edge-strong bg-[color-mix(in_oklab,var(--fg)_9%,var(--surface))] p-3 shadow-[inset_0_1px_6px_color-mix(in_oklab,var(--fg)_12%,transparent)] active:cursor-grabbing sm:inset-x-20 sm:top-14 sm:bottom-16',
             editable
               ? 'bottom-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:11.5rem] [--side:8.5rem] sm:[--chrome:9rem] sm:[--side:11.5rem]'
               : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:9rem] [--side:8.5rem] sm:[--chrome:9rem] sm:[--side:11.5rem]',
@@ -655,5 +664,5 @@ export function ImageViewer({
     </div>
   );
 
-  return createPortal(viewer, document.body);
+  return createPortal(viewer, host);
 }

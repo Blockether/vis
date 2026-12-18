@@ -682,7 +682,7 @@ const MAX_SIZE = 4;
 export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
   return (
     <VerticalSlider
-      label="Width"
+      label="Stroke width"
       share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
       onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
       valueText={`${size.toFixed(1)}×`}
