@@ -41,6 +41,8 @@ describe('goal usage footer', () => {
     expect(phone).toHaveTextContent(/^gpt-test · ~\$0\.0123 · 1\.2s$/);
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
+    // User request 2026-12-18: the details read at footer size, no wider than their text.
+    expect(dialog).toHaveClass('w-max', 'text-[9px]', 'leading-4', 'px-2', 'py-1.5');
     expect(dialog).toHaveTextContent('openai/gpt-test');
     expect(dialog).toHaveTextContent('~$0.0123');
   });
