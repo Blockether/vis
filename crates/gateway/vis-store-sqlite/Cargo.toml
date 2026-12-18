@@ -16,7 +16,7 @@ memchr = "=2.8.3"
 vis-schema = { path = "../../wire/vis-schema" }
 ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
 rusqlite = { version = "=0.41.1", features = ["bundled", "fallible_uint", "functions"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 vis-codec = { path = "../../wire/vis-codec" }

@@ -10,7 +10,7 @@ publish.workspace = true
 vis-codec = { path = "../../wire/vis-codec" }
 base64 = "=0.22.1"
 sha2 = "=0.10.9"
-serde = { version = "=1.0.229", features = ["derive", "rc"] }
+serde = { version = "=1.0.230", features = ["derive", "rc"] }
 serde_json = "=1.0.157"
 
 [dev-dependencies]

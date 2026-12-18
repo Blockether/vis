@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 vis-codec = { path = "../../wire/vis-codec" }
 sha2 = "=0.10.9"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 yaml-rust2 = { version = "=0.13.2", default-features = false }
 
