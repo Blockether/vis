@@ -57,7 +57,6 @@ impl Session {
             clock: None,
             foreground,
             cancelled: None,
-            invokes: 0,
             last_seq: 0,
             bytes: 0,
             output: Vec::new(),

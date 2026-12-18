@@ -256,7 +256,6 @@ struct Eval {
     clock: Option<Clock>,
     foreground: Duration,
     cancelled: Option<Cancelled>,
-    invokes: usize,
     last_seq: u64,
     bytes: usize,
     output: Vec<Output>,

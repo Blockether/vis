@@ -80,7 +80,6 @@ limits!(
     args_bytes,
     tool_result_bytes,
     pending_invokes,
-    invokes_per_eval,
     metadata_bytes,
     display_bytes,
     state_bytes,

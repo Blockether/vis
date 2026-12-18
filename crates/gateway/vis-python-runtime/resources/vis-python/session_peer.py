@@ -64,7 +64,6 @@ LIMITS = {
     "args_bytes": 1 << 20,
     "tool_result_bytes": 1 << 20,
     "pending_invokes": 16,
-    "invokes_per_eval": 4096,
     "metadata_bytes": 64 << 10,
     "display_bytes": 64 << 10,
     "state_bytes": 256 << 20,
@@ -588,7 +587,6 @@ class Active:
         # Calls past the pending limit wait here for a free slot.
         self.waiting = deque()
         self.requests = {}
-        self.invokes = 0
         self.interrupted = False
         self.closing = False
 
@@ -641,8 +639,6 @@ class Peer:
             raise Fault("state", "There is no active eval for this call.")
         if revision != self.revision:
             raise Fault("revision", "This binding is stale; use the current binding.")
-        if active.invokes >= limits["invokes_per_eval"]:
-            raise Fault("limit", "Too many invokes in this eval.")
         try:
             raw = invoke_args(args, limits)
         except (ValueError, TypeError, RecursionError) as error:
@@ -650,7 +646,6 @@ class Peer:
                 "invalid-args", f"{tool.removeprefix('session.')}: {error}."
             ) from error
         call = Call(active.loop, tool)
-        active.invokes += 1
         if len(active.calls) >= limits["pending_invokes"]:
             active.waiting.append((call, revision, raw))
             call.result.add_done_callback(

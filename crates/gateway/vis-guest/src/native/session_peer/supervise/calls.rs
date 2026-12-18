@@ -364,11 +364,10 @@ fn admission(
             "Eval is no longer admitting calls",
         )));
     }
-    live.invokes = live.invokes.saturating_add(1);
-    if !fits || live.invokes > state.limits.invokes_per_eval {
+    if !fits {
         return Ok(Some(PeerError::new(
             "limit",
-            "Invoke exceeds eval or argument bounds",
+            "Invoke exceeds argument bounds",
         )));
     }
     if core.working_calls.load(Ordering::Acquire) >= state.limits.pending_invokes
