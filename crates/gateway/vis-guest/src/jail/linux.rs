@@ -112,7 +112,8 @@ pub(super) fn compile(
         .read_write
         .iter()
         .map(PathBuf::as_path)
-        .chain((!restricted).then_some(Path::new("/tmp")))
+        // Host programs get their private temp directory, not other sessions' files.
+        .chain((!restricted && !profile.program).then_some(Path::new("/tmp")))
         .chain([temp])
     {
         grant_path(path)?;
@@ -373,6 +374,28 @@ fn expand(rules: &[Rule]) -> io::Result<BTreeSet<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_program_mounts_private_temp_without_shared_tmp() {
+        let profile = Profile {
+            program: true,
+            ..Profile::default()
+        };
+        let mut command = Command::new("/bin/sh");
+        command.current_dir("/usr");
+        let private = vis_testkit::current_workspace()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let plan = compile(&profile, Path::new("/home"), &private, &mut command).unwrap();
+        let writable = |path: &Path| {
+            plan.prefix
+                .windows(3)
+                .any(|args| args[0] == "--bind-try" && args[2] == path.as_os_str())
+        };
+        assert!(writable(&private));
+        assert!(!writable(Path::new("/tmp")));
+    }
 
     #[test]
     fn locks_masks_and_root_after_mounts() {

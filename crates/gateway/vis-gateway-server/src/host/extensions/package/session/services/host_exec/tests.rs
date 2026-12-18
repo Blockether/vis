@@ -384,6 +384,93 @@ fn a_program_profile_has_only_its_reviewed_permissions() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs VIS_GATEWAY_RESOURCES with the pinned Linux jail and curl"]
+fn linux_host_program_enforces_reviewed_access() {
+    use std::{fs, net::TcpListener, os::unix::fs::symlink};
+
+    let (scratch, mut approved, _) = reviewed();
+    let user = scratch.0.join("user");
+    fs::create_dir(&user).unwrap();
+    fs::write(user.join("secret"), "fixture\n").unwrap();
+    symlink(user.join("secret"), user.join("alias")).unwrap();
+    approved.user_home = user.clone();
+    approved.session_root = None;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let run = |approved: &Approved, request| {
+        let result = call(Some(approved), request, &CallbackCancel::default());
+        let HostResult::Value { value } = result else {
+            panic!("{result:?}")
+        };
+        value
+    };
+    // The listener never replies. A queued connection, not curl's exit status,
+    // proves that this exact client reached the host in the positive control.
+    let request = json!({"name":"curl", "args":["-q", "--noproxy", "*", "--max-time", "1", url]});
+    let read = json!({"name":"sh", "args":["-c", r#"
+        for path in "$1/secret" "$1/alias"; do
+            if IFS= read -r line < "$path"; then echo "$line"; fi
+        done
+        if echo outside > "$1/marker"; then echo wrote; fi
+        if [ "$2" = jailed ]; then echo home > "$HOME/h" && echo tmp > "$TMPDIR/t"; fi
+    "#, "probe", user]});
+    for jailed in [false, true] {
+        approved.programs = review(json!({
+            "sh":{"reason":"Check private directories.","jail":jailed},
+            "curl":{"reason":"Check loopback.","jail":jailed}
+        }))
+        .1;
+        let mut files_request = read.clone();
+        if jailed {
+            files_request["args"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("jailed"));
+        }
+        let files = run(&approved, files_request);
+        assert_eq!(files["jailed"], jailed);
+        assert_eq!(files["exit_code"], 0, "{files}");
+        let network = run(&approved, request.clone());
+        assert_eq!(network["jailed"], jailed);
+        if jailed {
+            assert_eq!(files["stdout"], "", "{files}");
+            assert!(!user.join("marker").try_exists().unwrap());
+            assert_eq!(network["exit_code"], 7, "{network}");
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        } else {
+            assert_eq!(files["stdout"], "fixture\nfixture\nwrote\n");
+            fs::remove_file(user.join("marker")).unwrap();
+            drop(listener.accept().unwrap());
+        }
+    }
+
+    // A host allowlist needs a proxy. Without namespaces, refuse before launch.
+    approved.programs =
+        review(json!({"sh":{"reason":"Check host filtering.","network":["example.com"]}})).1;
+    let answer = call(
+        Some(&approved),
+        json!({"name":"sh","args":["-c","echo started"]}),
+        &CallbackCancel::default(),
+    );
+    if vis_guest::jail::userns::proxy_available() {
+        assert!(
+            matches!(&answer, HostResult::Value { value } if value["jailed"] == true && value["stdout"] == "started\n"),
+            "{answer:?}"
+        );
+    } else {
+        assert!(
+            matches!(&answer, HostResult::Error { error, .. } if error.contains("no user namespaces")),
+            "{answer:?}"
+        );
+    }
+}
+
 /// Needs the pinned jail: `VIS_GATEWAY_RESOURCES=<repo>/resources`.
 #[cfg(target_os = "macos")]
 #[test]
