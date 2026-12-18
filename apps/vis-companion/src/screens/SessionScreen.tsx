@@ -7502,13 +7502,10 @@ export function SessionScreen({
                   </ButtonBase>
                 )}
 
-                {/* Draft and send on top; attach, voice and the model under them.
-                  One 12px inset on every side, measured to what the eye sees: the text,
-                  the + glyph, the filled send box and the model's last letter. The bottom
-                  padding is short by the glyph's inset in its 32px (28px) box. */}
-                <div className="flex flex-col px-3 pt-3 pb-[3px] mouse:pb-[5px]">
-                  <div className="flex items-start gap-1.5">
-                  <div className="relative min-w-0 flex-1">
+                {/* The draft on top; attach on the left under it, then the model, voice,
+                  stop and send on the right. One 12px inset on every side. */}
+                <div className="flex flex-col gap-1 p-3 mouse:gap-0.5">
+                  <div className="min-w-0">
                   <ComposerEditor
                     editorRef={composerRef}
                     marks={composerMarks}
@@ -7725,6 +7722,35 @@ export function SessionScreen({
                   />
                   </div>
 
+                  <div className="flex items-center gap-1.5">
+                  {/* The + glyph sits 9px (7px) inside its box; pull it onto the text's edge. */}
+                  <div className="-ml-[9px] flex mouse:-ml-[7px]">
+                  <ComposerAttachmentPicker
+                    accept={attachmentIntake.accept}
+                    disabled={attachmentIntake.disabled}
+                    commands={attachmentCommands}
+                  />
+                  </div>
+                  <div className="min-w-0 flex-1" />
+                  <ComposerResponseControls controls={responseControls} />
+                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
+                  {renderVoiceControl()}
+                  {isActive && (nativeAudio || videoRoute) && (
+                    <NativeRecorder
+                      key={sid}
+                      trigger={startRecording}
+                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
+                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
+                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
+                      audio={recordAudio}
+                      video={!!videoRoute}
+                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
+                      disabled={recordingDisabled}
+                      onFile={attachRecording}
+                      onError={setComposerNotice}
+                      onBusy={setRecorderBusy}
+                    />
+                  )}
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during
                     one, or a turn simply ending resized the textarea under the caret.
@@ -7751,7 +7777,7 @@ export function SessionScreen({
                   <Button
                     variant="composer-send"
                     // The one filled control in the card: send is the main action.
-                    className="bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:bg-transparent disabled:text-muted"
+                    className="rounded-full bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:bg-transparent disabled:text-muted"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and
@@ -7767,38 +7793,6 @@ export function SessionScreen({
                   >
                     <SendIcon className="size-3.5" />
                   </Button>
-                  </div>
-
-                  {/* One gap in both rows, so + and the microphone sit as stop and send do. */}
-                  <div className="flex items-center gap-1.5">
-                  {/* The + glyph sits 9px (7px) inside its box; pull it onto the text's edge. */}
-                  <div className="-ml-[9px] flex mouse:-ml-[7px]">
-                  <ComposerAttachmentPicker
-                    accept={attachmentIntake.accept}
-                    disabled={attachmentIntake.disabled}
-                    commands={attachmentCommands}
-                  />
-                  </div>
-                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
-                  {renderVoiceControl()}
-                  {isActive && (nativeAudio || videoRoute) && (
-                    <NativeRecorder
-                      key={sid}
-                      trigger={startRecording}
-                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
-                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
-                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
-                      audio={recordAudio}
-                      video={!!videoRoute}
-                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
-                      disabled={recordingDisabled}
-                      onFile={attachRecording}
-                      onError={setComposerNotice}
-                      onBusy={setRecorderBusy}
-                    />
-                  )}
-                  <div className="min-w-0 flex-1" />
-                  <ComposerResponseControls controls={responseControls} />
                   </div>
                 </div>
               </div>
