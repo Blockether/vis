@@ -955,6 +955,16 @@ iframe[data-scaled-preview] {
     @apply touch-manipulation select-none disabled:cursor-default;
   }
 
+  /* iOS paints its own selection band, the caret colour at 20%, 1px past the font box of each
+     line. It skips a chip that opens a wrapped line, so that chip paints the same band: from 1px
+     below its font box top to 1px below its bottom, the last part as a shadow under the chip. */
+  [data-bare] {
+    --band: color-mix(in srgb, var(--primary) 20%, transparent);
+    --pad: max(0px, calc((1lh - 1.32em) / 2));
+    background: linear-gradient(var(--band), var(--band)) bottom / 100% calc(100% - var(--pad) - 1px) no-repeat;
+    box-shadow: 0 max(0px, calc(1px - var(--pad))) 0 var(--band);
+  }
+
   /* A held composer control: see `holdPageSelection` in `lib/use-tap-press.ts`. */
   html[data-press-hold] {
     @apply select-none;

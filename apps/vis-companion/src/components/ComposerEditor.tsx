@@ -143,7 +143,7 @@ export function ComposerEditor({
         autoCorrect="off"
         autoCapitalize="none"
         tabIndex={disabled ? -1 : 0}
-        className={className}
+        className={`${className} caret-primary`}
         onKeyDown={onKeyDown}
         onFocus={onFocus}
         onPaste={(event) => {
@@ -697,10 +697,10 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   // or the line box when the line is taller (padding on an inline never moves the lines).
   // iOS ignores ::selection in an editor and draws its own band under the line: there a selected
   // chip only drops its background, so that one band shows through, and paints the band itself
-  // where iOS leaves it out (data-bare).
+  // where iOS leaves it out (data-bare, styled in index.css).
   host.className = [
     'select-none py-[max(0px,calc((1lh_-_1.32em)/2))] data-[selected]:**:bg-transparent',
-    'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary data-[bare]:bg-[rgb(10_132_255/0.2)]',
+    'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:**:text-inherit',
   ].join(' ');
