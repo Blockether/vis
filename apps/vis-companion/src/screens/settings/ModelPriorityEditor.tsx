@@ -36,7 +36,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
         ? { ...value, mode: 'custom', custom: value.custom ?? models }
         : { ...value, mode: 'recommended' })}>
       {!editing ? (
-        <div className="divide-y divide-edge">
+        <div>
           {profiles.map(([id, label, hint]) => (
             <Item key={id} selected={value.preset === id} aria-pressed={value.preset === id}
               onClick={() => onChange({ ...value, preset: id })}>
@@ -50,7 +50,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
         </div>
       ) : (
         <>
-          <ol className="divide-y divide-edge border-t border-edge" aria-label="Model priority">
+          <ol aria-label="Model priority">
             {models.map(({ provider, model }, index) => (
               <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2 sm:px-4">
                 <Text variant="meta" className="w-5 text-center">{index + 1}</Text>

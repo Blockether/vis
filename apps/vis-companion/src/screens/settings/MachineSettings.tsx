@@ -486,7 +486,7 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
     <Fragment key={toggle.id}>
       {render(toggle)}
       {children.length > 0 && (
-        <div className="divide-y divide-edge ps-3 sm:ps-4">
+        <div className="ps-3 sm:ps-4">
           {children.map((child) => settingTree(child, render))}
         </div>
       )}
@@ -870,7 +870,7 @@ export function MachineSettings({
     );
   const rowList = (toggles: Toggle[]) =>
     toggles.length > 0 && (
-      <div className="divide-y divide-edge">
+      <div>
         {toggles.map((toggle) => settingRow(toggle))}
       </div>
     );
@@ -1642,7 +1642,7 @@ export function McpServersPanel({
         )
       }
     >
-      <div ref={listRef} className="divide-y divide-edge">
+      <div ref={listRef}>
         {error && (
           <div className="p-3">
             <Alert variant="destructive">{error}</Alert>
@@ -1972,7 +1972,7 @@ function ModelsPanel({
   if (routing) choices.push({ id: 'routing', label: 'Routing' });
   const active = choices.some(({ id }) => id === tab) ? tab : choices[0]?.id;
   const accounts = (
-    <div className="divide-y divide-edge">
+    <div>
       {(fleetErr || fleetNote) && (
         <div className="space-y-2 p-3 sm:p-4">
           {fleetErr && <Alert variant="destructive">{fleetErr.text}</Alert>}

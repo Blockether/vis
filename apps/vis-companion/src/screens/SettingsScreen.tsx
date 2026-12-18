@@ -403,7 +403,7 @@ export function SettingsDialog({
                 onCheckedChange={(enabled) => void toggleThinkingModes(enabled)}
               />
             ) : (
-              <span aria-hidden className="h-7 w-[2.875rem] shrink-0 bg-panel-2 mouse:h-6 mouse:w-10" />
+              <span aria-hidden className="h-5 w-9 shrink-0 rounded-full bg-panel-2" />
             ),
           },
         ]
@@ -484,7 +484,7 @@ export function SettingsDialog({
           }}
         />
       )}
-      <div className="min-w-0 divide-y divide-edge bg-panel empty:hidden">
+      <div className="min-w-0 bg-panel empty:hidden">
         {/* Only the desktop app has this state: Vis on this computer and its update. */}
         {local.engine && isEngineShown && (
           <div className="px-3 py-3 sm:px-4">

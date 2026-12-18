@@ -343,7 +343,7 @@ export function VoicesPanel({
 
   return (
     <SettingsChoiceGroup label="Voices" isNested>
-      <div className="divide-y divide-edge">
+      <div>
         {(err || note) && (
           <div className="space-y-2 py-3 pl-6 pr-3">
             {err && <Alert variant="destructive">{err}</Alert>}
@@ -1097,7 +1097,7 @@ export function SpeechEnginesPanel({
       : 'This device';
 
   return (
-    <div className="divide-y divide-edge">
+    <div>
       {children}
       {err && (
         <div className="p-3 sm:p-4">

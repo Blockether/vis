@@ -291,7 +291,7 @@ export function SettingsPanel({
           {action}
         </header>
         {hasBody && (
-          <div className="overflow-hidden rounded-xl border border-edge bg-panel divide-y divide-edge">
+          <div className="overflow-hidden bg-panel">
             <SettingsNested.Provider value>{children}</SettingsNested.Provider>
           </div>
         )}
@@ -304,7 +304,7 @@ export function SettingsPanel({
         <header className="flex items-center gap-2 px-3 py-2 sm:px-4 before:w-3 before:border-t before:border-edge-strong after:flex-1 after:border-t after:border-edge-strong">
           <Text as={TitleHeading} variant="group" aria-level={level} className="break-words">{title}</Text>
         </header>
-        <div className="divide-y divide-edge">{children}</div>
+        <div>{children}</div>
       </section>
     );
   }
@@ -350,11 +350,11 @@ export function SettingsPanel({
       {/* A visible body owns one header divider; an empty body adds no second rule.
           A closed fold leaves the page when its close motion ends. */}
       {fold ? (
-        <CollapsibleContent open={fold.isOpen} onOpened={revealGrown} className="divide-y divide-edge border-t border-edge-strong empty:hidden">
+        <CollapsibleContent open={fold.isOpen} onOpened={revealGrown} className="empty:hidden">
           {children}
         </CollapsibleContent>
       ) : (
-        <div className="overflow-hidden divide-y divide-edge border-t border-edge-strong empty:hidden">
+        <div className="overflow-hidden empty:hidden">
           {children}
         </div>
       )}

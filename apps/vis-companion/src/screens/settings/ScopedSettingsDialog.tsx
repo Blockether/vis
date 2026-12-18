@@ -147,7 +147,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
       onOpenSettings={setting.decided_in && canOpen(setting.decided_in) ? openSettings : undefined} />
   ));
   const rows = (group: ToggleGroup) => group.toggles.length > 0 && (
-    <div className="divide-y divide-edge">{group.toggles.map((toggle) => row(toggle))}</div>
+    <div>{group.toggles.map((toggle) => row(toggle))}</div>
   );
   const clearSearch = () => {
     setSearch('');

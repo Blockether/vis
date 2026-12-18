@@ -171,7 +171,7 @@ function ExtensionGroup({
   const members = group.toggles.filter((toggle) => toggle !== engine);
   const memberRow = (toggle: Toggle) => renderSetting({ ...toggle, label: memberLabel(group, toggle.label) });
   return (
-    <section aria-labelledby={headingId} className="min-w-0 divide-y divide-dialog-edge">
+    <section aria-labelledby={headingId} className="min-w-0">
       {engine ? (
         renderSetting(engine, { id: headingId, level: headingLevel, scope })
       ) : (
@@ -190,7 +190,7 @@ function ExtensionGroup({
       <ExtensionNotice group={group} />
       {members.length > 0 && (
         <CompactText.Provider value>
-          <div className="divide-y divide-dialog-edge ps-3 sm:ps-4">
+          <div className="ps-3 sm:ps-4">
             {members.map(memberRow)}
           </div>
         </CompactText.Provider>

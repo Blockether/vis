@@ -14,7 +14,7 @@ type SwitchProps = Omit<ComponentPropsWithoutRef<typeof SwitchPrimitive.Root>, '
 };
 
 // The thumb position shows the state in the same way in each theme.
-// The track keeps its outline in both states. The hit area is 44px for touch and 32px for a pointer.
+// The extra hit area fits within a compact settings row.
 // The thumb pulses during a save. The control reports the same status with aria-busy.
 export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(function Switch(
   { label, checked, isBusy, size, className, asChild, children, ...props },

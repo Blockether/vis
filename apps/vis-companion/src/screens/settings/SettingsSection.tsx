@@ -20,7 +20,7 @@ const SETTINGS_DISCLOSURE_CLASS =
   'flex min-h-12 w-full min-w-0 items-center gap-3 px-3 py-2 text-left sm:px-4 transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:min-h-10';
 
 export function SettingsItemList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('min-w-0 divide-y divide-edge', className)} {...props} />;
+  return <div className={cn('min-w-0', className)} {...props} />;
 }
 
 /** A compact engine row. Without selection, the whole row opens its actions. */
