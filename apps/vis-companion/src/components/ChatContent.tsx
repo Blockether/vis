@@ -67,7 +67,8 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { AlertIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { digestCaption } from '../lib/digest-caption';
+import { AlertIcon, AppIcon, PencilIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -3260,12 +3261,16 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
  * Open the row to see thinking, code, Activity and errors. Mirrors `render/step-digest-entries`.
  */
 function StepDigest({
+  thinking,
+  attachments,
   chunks,
   live,
   isOpen,
   onToggle,
   children,
 }: {
+  thinking: string;
+  attachments: IterationAttachment[];
   chunks: Chunk[];
   live: boolean;
   isOpen: boolean;
@@ -3302,8 +3307,8 @@ function StepDigest({
         : [],
     ),
   ];
-  // Thinking never names the row; a row with no counts says RAW EXECUTION.
-  if (!parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
+  const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments);
+  if (!title && !parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3318,9 +3323,17 @@ function StepDigest({
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`relative w-auto! min-h-7 after:absolute after:inset-x-0 after:-inset-y-2 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative ${title ? 'flex-1 max-sm:flex-wrap max-sm:gap-y-0' : 'w-auto!'} min-h-7 after:absolute after:inset-x-0 after:-inset-y-2 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        inlineChevron
+        tally={parts.length > 0 && (
+          <span className={title ? 'min-w-0 sm:ml-auto max-sm:basis-full max-sm:pl-5' : 'min-w-0'}>
+            <ActivityTally parts={parts} />
+          </span>
+        )}
+        title={title || undefined}
         aria-label={[
           `${isOpen ? 'Collapse' : 'Expand'} steps`,
+          title,
           parts.map((part) => part.text).join(' · '),
         ]
           .filter(Boolean)
@@ -3328,7 +3341,8 @@ function StepDigest({
         data-step-digest
         onClick={onToggle}
       >
-        <ActivityTally parts={parts} />
+        {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name="terminal" />}
+        {title && <span className="min-w-0 truncate text-code-duration max-sm:max-w-[calc(100%-2.5rem)]">{title}</span>}
       </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
@@ -3755,6 +3769,8 @@ const TraceSegment = memo(function TraceSegment({
       )}
       {digest && (
         <StepDigest
+          thinking={thinking}
+          attachments={attachments}
           chunks={chunks}
           live={live}
           isOpen={open}

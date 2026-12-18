@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { IterationTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
@@ -59,6 +59,11 @@ function apply(turn: RunningTurn | null, value: Record<string, unknown>): Runnin
   return next;
 }
 
+// The digest and the expanded Activity can share a headline.
+function activityPanel() {
+  return within(screen.getByLabelText('Execution trace'));
+}
+
 function start(): RunningTurn {
   return apply(apply(null, { type: 'turn.started', turn_id: 'lifecycle-turn' }), {
     type: 'block.started',
@@ -90,10 +95,10 @@ it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome,
     const running = activityEvent(start(), snapshot('running', history ? 1 : undefined));
     const view = renderOpenSteps(trace(running));
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    expect(screen.getByText('Checking suite')).toBeVisible();
+    expect(activityPanel().getByText('Checking suite')).toBeVisible();
     // Running work opens shut like every step; a press shows its live progress.
     expect(screen.queryByText('Suite progress · In progress')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Checking suite/ }));
+    fireEvent.click(activityPanel().getByRole('button', { name: /Checking suite/ }));
     expect(screen.getByText('Suite progress · In progress')).toBeVisible();
     expect(screen.getByLabelText('Running')).toBeVisible();
 
@@ -106,9 +111,9 @@ it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome,
     expect(screen.queryByText(/In progress/)).toBeNull();
     expect(screen.queryByLabelText('Running')).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.getByText(`Suite ${outcome}`)).toBeVisible();
+    expect(activityPanel().getByText(`Suite ${outcome}`)).toBeVisible();
     expect(screen.getByText(`Final ${outcome} summary`)).toBeVisible();
-    const row = screen.getByRole('button', { name: new RegExp(`Suite ${outcome}`) });
+    const row = activityPanel().getByRole('button', { name: new RegExp(`Suite ${outcome}`) });
     if (row.getAttribute('aria-expanded') !== 'true') fireEvent.click(row);
     expect(screen.getByText(`Final ${outcome} evidence`)).toBeVisible();
   },
@@ -126,18 +131,18 @@ it.each(
     const running = activityEvent(start(), initial);
     const view = renderOpenSteps(trace(running));
     fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: /Checking suite/ }));
+    fireEvent.click(activityPanel().getByRole('button', { name: /Checking suite/ }));
     expect(screen.getByRole('progressbar', { name: 'Suite progress' })).toBeVisible();
 
     // A terminal callback returning None retains authored presentation, not lifecycle state.
     const terminal = snapshot(outcome);
     terminal.rows[0].presentation = initial.rows[0].presentation;
     view.rerender(trace(activityEvent(running, terminal)));
-    const row = screen.getByRole('button', { name: /Checking suite/ });
+    const row = activityPanel().getByRole('button', { name: /Checking suite/ });
     if (row.getAttribute('aria-expanded') !== 'true') fireEvent.click(row);
     expect(screen.queryByLabelText('Running')).toBeNull();
     expect(screen.queryByText(/In progress/)).toBeNull();
-    expect(screen.getByText('Checking suite')).toBeVisible();
+    expect(activityPanel().getByText('Checking suite')).toBeVisible();
     if (determinate) {
       expect(screen.getByText('Suite progress · 1 / 3')).toBeVisible();
       expect(screen.getByRole('progressbar').getAttribute('value')).toBe('1');
@@ -158,7 +163,7 @@ it.each(outcomes)('does not resurrect running after a %s revision', (outcome) =>
   view.rerender(trace(replay));
   expect(screen.queryByText('Checking suite')).toBeNull();
   expect(screen.queryByLabelText('Running')).toBeNull();
-  expect(screen.getByText(`Suite ${outcome}`)).toBeVisible();
+  expect(activityPanel().getByText(`Suite ${outcome}`)).toBeVisible();
   expect(replay).toBe(settled);
 });
 

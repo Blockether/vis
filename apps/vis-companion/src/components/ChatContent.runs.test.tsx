@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import runs from '../../../../contract/fixtures/trace-runs.json';
 import { IterationTrace } from './ChatContent';
@@ -24,6 +24,49 @@ describe('gateway runs', () => {
     }));
   };
   const digests = (root: HTMLElement) => root.querySelectorAll('button[data-step-digest]').length;
+
+  it.each([false, true])('keeps the last complete summary heading beside the counts (live: %s)', (live) => {
+    const trace = (thinking: string) => (
+      <IterationTrace whole live={live} iterations={[{
+        id: 'step', thinking, forms: [{ source: 'check()', duration_ms: 49, activity: {
+          state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+          rows: [{ id: 'a', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
+            state: 'succeeded', summary: 'git status', resources: [], evidence: [] }],
+        } }],
+      }]} />
+    );
+    const first = '**Checking the SDK**\n\nRead the package file.';
+    const view = render(trace('Plain prose stays folded.'));
+    expect(view.getByRole('button', { name: /git status.*1 external action/ })).toBeVisible();
+    view.rerender(trace(first + '\n\n**Bumping'));
+    const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 external action/ });
+    expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
+    expect(digest.parentElement).toHaveTextContent('49ms');
+    view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
+    expect(digest).toHaveTextContent('Bumping the SDK version');
+    expect(view.container).not.toHaveTextContent('Check the release.');
+    fireEvent.click(digest);
+    expect(view.container).toHaveTextContent('Check the release.');
+  });
+
+  it('uses the gateway edit label without a model heading and switches to the attached image', () => {
+    const step: TranscriptIteration = {
+      id: 'edit', thinking: 'Ordinary prose stays folded.', forms: [{ source: 'edit()', activity: {
+        state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+        rows: [{ id: 'b', sequence: 1, operation: 'patch', presenter: 'generic', signal: 'mutation',
+          state: 'succeeded', summary: 'lib.rs', fallback: { headline: 'Edited', object: 'lib.rs' },
+          resources: [], evidence: [] }],
+      } }],
+    };
+    const view = render(<IterationTrace whole iterations={[step]} />);
+    const digest = view.getByRole('button', { name: /Edited lib.rs.*1 mutation/ });
+    expect(digest.querySelector('svg.lucide-pencil')).toBeTruthy();
+    expect(view.container).not.toHaveTextContent('Ordinary prose');
+    const attachments = [{ index: 0, media_type: 'image/png', filename: 'preview.png' }];
+    view.rerender(<IterationTrace whole iterations={[{ ...step, attachments }]} />);
+    const updated = view.getByRole('button', { name: /Attached preview.png.*1 mutation/ });
+    expect(updated.querySelector('svg.lucide-image')).toBeTruthy();
+  });
 
   it('paints one digest per run of the gateway', () => {
     const name = 'a note opens a run and later steps join it';

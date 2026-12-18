@@ -951,7 +951,7 @@ describe('a Python evaluation without detected Activity', () => {
       />,
     );
     const digest = painted.container.querySelector<HTMLElement>('[data-step-digest]')!;
-    expect(digest).toHaveAttribute('aria-label', 'Expand steps: 1 failed');
+    expect(digest).toHaveAttribute('aria-label', 'Expand steps: js.run_tests: 1 failed');
     expect(digest.querySelector('.text-err-ink')).toHaveTextContent('1 failed');
   });
 
@@ -2267,7 +2267,7 @@ describe('steps between progress notes', () => {
     );
     const [first] = digests(painted.container);
     expect(painted.queryByRole('button', { name: 'Expand error details' })).toBeNull();
-    expect(first).toHaveAttribute('aria-label', 'Expand steps: 1 failed');
+    expect(first).toHaveAttribute('aria-label', 'Expand steps: Attached report.pdf: 1 failed');
     expect(painted.getByText('report.pdf')).toBeVisible();
     expect(traces(painted.container)).toHaveLength(0);
     expect(painted.container.textContent).not.toContain('read_second()');
