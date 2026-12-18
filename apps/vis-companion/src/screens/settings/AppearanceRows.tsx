@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
+import { SettingInfo } from '@/components/ui/setting-info';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
-import { CheckIcon, PaletteIcon } from '../../components/icons';
+import { CheckIcon, MinusIcon } from '../../components/icons';
 import { ACCENTS, FONTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
@@ -11,7 +13,17 @@ const palettes = [
 ];
 
 const picker = 'w-44 max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
-const row = 'flex min-h-9 items-center justify-between gap-2';
+export function GeneralRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-9 items-center justify-between gap-2 px-3 sm:px-4">
+      <div className="flex min-w-0 items-center">
+        <Text as="p" variant="label">{label}</Text>
+        <SettingInfo label={label} hint={hint} />
+      </div>
+      {children}
+    </div>
+  );
+}
 
 export function AppearanceRows({ show, theme, value, busy, onTheme, onChange }: {
   show: ReturnType<typeof appearanceMatches>;
@@ -22,40 +34,39 @@ export function AppearanceRows({ show, theme, value, busy, onTheme, onChange }: 
   onChange: (value: Appearance) => void;
 }) {
   return (
-    <div className="min-w-0 px-3 py-1 sm:px-4">
+    <div className="min-w-0 pt-1">
       {show.theme && (
-        <div className={row}>
-          <Text variant="label">Theme</Text>
+        <GeneralRow label="Theme">
           <Select aria-label="Theme" className={picker} options={palettes} value={theme} disabled={busy} onValueChange={onTheme} />
-        </div>
+        </GeneralRow>
       )}
       {show.font && (
-        <div className={row}>
-          <Text variant="label">Font</Text>
+        <GeneralRow label="Font">
           <Select aria-label="Font" className={picker} options={FONTS} value={value.font}
             onValueChange={(font) => onChange({ ...value, font })} />
-        </div>
+        </GeneralRow>
       )}
       {show.accent && (
-        <div className={row}>
-          <Text variant="label">Accent</Text>
-          <div role="group" aria-label="Accent color" className="-mr-2 flex min-w-0 flex-wrap justify-end">
+        <GeneralRow label="Accent">
+          <div role="group" aria-label="Accent color" className="-mr-1 flex min-w-0 flex-wrap justify-end">
             {ACCENTS.map(({ label, value: color }) => (
               <Button key={color} variant="plain" aria-label={label} title={label}
                 aria-pressed={value.accent === color}
-                className="grid h-9 w-8 place-items-center focus-visible:outline-none focus-visible:opacity-70"
+                className="group grid h-9 w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
                 onClick={() => onChange({ ...value, accent: color })}>
                 {color === 'default' ? (
-                  <PaletteIcon className={value.accent === color ? 'size-4 text-white' : 'size-4 text-dialog-hint'} />
+                  <span className="grid size-4 place-items-center bg-dialog-hint/20 text-dialog-hint group-aria-pressed:bg-foreground group-aria-pressed:text-background">
+                    <MinusIcon className="size-4 -rotate-45" />
+                  </span>
                 ) : (
-                  <span data-accent={color} className="grid size-4 place-items-center rounded-full bg-(--swatch) text-(--primary-fg)">
+                  <span data-accent={color} className="grid size-4 place-items-center bg-(--swatch) text-(--primary-fg)">
                     {value.accent === color && <CheckIcon className="size-3" />}
                   </span>
                 )}
               </Button>
             ))}
           </div>
-        </div>
+        </GeneralRow>
       )}
     </div>
   );

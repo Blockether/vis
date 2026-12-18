@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 
 // The default size keeps its name. The compact size becomes sm.
 export const switchVariants = cva(
-  'relative inline-flex shrink-0 items-center rounded-full border-0 p-0.5 transition-colors duration-150 ease-out after:absolute after:inset-x-0 after:inset-y-[-8px] after:content-[""] focus-visible:outline-none focus-visible:[&>span]:scale-75 disabled:opacity-45 motion-reduce:transition-none',
+  'relative inline-flex shrink-0 items-center rounded-none border-0 p-0.5 transition-colors duration-150 ease-out after:absolute after:inset-x-0 after:inset-y-[-8px] after:content-[""] focus-visible:outline-none focus-visible:[&>span]:scale-75 disabled:opacity-45 motion-reduce:transition-none',
   {
     variants: {
       size: {
@@ -16,7 +16,7 @@ export const switchVariants = cva(
 );
 
 // Thumb sizes follow the track sizes.
-export const switchThumbVariants = cva('rounded-full transition-transform duration-150 ease-out', {
+export const switchThumbVariants = cva('rounded-none transition-transform duration-150 ease-out', {
   variants: {
     size: {
       default: 'size-4',

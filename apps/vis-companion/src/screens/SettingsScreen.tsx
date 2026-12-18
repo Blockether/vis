@@ -1,4 +1,3 @@
-import { SettingInfo } from '@/components/ui/setting-info';
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
@@ -43,7 +42,7 @@ import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { AppearanceRows } from './settings/AppearanceRows';
+import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -363,7 +362,7 @@ export function SettingsDialog({
   }
 
   // The application rows, as data: the search reads the same name and description that a row shows.
-  const appRows: { label: string; description?: string; control: ReactNode; isStacked?: boolean }[] = [
+  const appRows: { label: string; description?: string; control: ReactNode }[] = [
     {
       label: 'Code mode',
       description:
@@ -403,7 +402,7 @@ export function SettingsDialog({
                 onCheckedChange={(enabled) => void toggleThinkingModes(enabled)}
               />
             ) : (
-              <span aria-hidden className="h-5 w-9 shrink-0 rounded-full bg-panel-2" />
+              <span aria-hidden className="h-5 w-9 shrink-0 bg-panel-2" />
             ),
           },
         ]
@@ -502,20 +501,9 @@ export function SettingsDialog({
           </div>
         )}
         {appRows.map((row) => (
-          <div
-            key={row.label}
-            className={
-              row.isStacked
-                ? 'space-y-3 px-3 py-3 sm:px-4'
-                : 'flex items-center justify-between gap-2 px-3 py-1 sm:px-4'
-            }
-          >
-            <div className="flex min-w-0 items-center">
-              <Text as="p" variant="label">{row.label}</Text>
-              <SettingInfo label={row.label} hint={row.description} />
-            </div>
+          <GeneralRow key={row.label} label={row.label} hint={row.description}>
             {row.control}
-          </div>
+          </GeneralRow>
         ))}
       </div>
     </>
