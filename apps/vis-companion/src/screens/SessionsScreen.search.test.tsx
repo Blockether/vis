@@ -538,6 +538,18 @@ describe('the search dialog opens on the recent sessions', () => {
   const current = () =>
     screen.getByRole('region', { name: 'Recent sessions' }).querySelector('[aria-current="true"]')?.getAttribute('data-session-id');
 
+  it('keeps search and recent sessions on the sidebar row heights', async () => {
+    const view = renderSessionsScreen({ machines: recents([newer, older]) });
+    restore = view.restore;
+    await settle();
+    expect(screen.getByRole('button', { name: 'Search sessions' })).toHaveClass('min-h-10', 'mouse:min-h-8');
+    view.openSearch();
+    await settle();
+    expect(screen.getByRole('searchbox').parentElement).toHaveClass('h-10', 'mouse:h-8');
+    const recent = screen.getByRole('region', { name: 'Recent sessions' });
+    expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'mouse:min-h-7');
+  });
+
   it('lists the recents in the order the gateway answered', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
     restore = view.restore;

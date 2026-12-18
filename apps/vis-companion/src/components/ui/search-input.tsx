@@ -19,7 +19,7 @@ export function SearchInput({
   useImperativeHandle(ref, () => field.current!, []);
   return (
     <div data-slot="search-input" className={cn(
-      'flex h-11 min-w-0 shrink-0 items-center gap-2.5 rounded-none pl-4 pr-2 text-dialog-hint focus-within:text-accent-ink',
+      'flex h-10 mouse:h-8 mouse:lg:h-9 min-w-0 shrink-0 items-center gap-2.5 rounded-none pl-4 pr-2 text-dialog-hint focus-within:text-accent-ink',
       onBack && 'pl-0 mouse:pl-4',
       breadcrumbs && '[&_input]:min-w-16',
       className,
@@ -43,7 +43,7 @@ export function SearchInput({
       {value && (
         <CloseButton
           aria-label={clearLabel}
-          className="size-11 rounded-none mouse:size-8"
+          className="size-10 rounded-none mouse:size-8"
           onClick={() => {
             onClear();
             field.current?.focus();

@@ -31,7 +31,7 @@ export function SearchResultRows({
   onOpen: (result: SearchResult, hit: SessionMatchHit | null) => void;
 }) {
   return (
-    <ol className="px-1.5 py-1">
+    <ol className="px-1.5">
       {results.map((result) => {
         const hit = needle ? firstHit(result.match) : null;
         const snippet = hit?.snippet ?? (needle ? (result.match?.requestSnippet ?? result.match?.replySnippet) : null);
@@ -82,7 +82,7 @@ export function SearchResultRow({
       data-result-key={resultKey}
       data-session-id={sessionId}
       aria-current={isActive || undefined}
-      className={`flex min-h-11 w-full items-center gap-2.5 rounded-none px-2.5 py-2 text-left font-mono text-body hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink mouse:min-h-9 ${isActive ? 'bg-machine-tab-hover' : ''}`}
+      className={`flex min-h-10 w-full items-center gap-2.5 rounded-none px-2.5 py-1 text-left font-mono text-body hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink mouse:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
       onClick={onPress}
     >
       {author && (
@@ -108,7 +108,7 @@ export function SearchResultRow({
 /** A group's name over its rows, with quiet notes: a count, what it still waits for. */
 export function SearchHeading({ label, notes = [] }: { label: string; notes?: readonly string[] }) {
   return (
-    <div aria-live="polite" className="flex flex-wrap items-baseline gap-x-2 px-4 pt-4 pb-1.5 font-mono text-meta font-medium text-dialog-hint">
+    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 px-4 mouse:min-h-8 font-mono text-meta font-medium text-dialog-hint">
       <span className="mr-auto">{label}</span>
       {notes.map((note) => (
         <span key={note} className="tabular-nums">
