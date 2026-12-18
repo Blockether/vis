@@ -5,12 +5,6 @@ import { GatewayClient } from '../lib/gateway';
 import { useBrand } from '../lib/brand';
 import { paintAppearance, paintThemePref } from '../lib/theme';
 import {
-  setCodeShown,
-  setStepsSummarized,
-  useCodeShown,
-  useStepsSummarized,
-} from '../lib/transcript-display';
-import {
   DEFAULT_SPEECH_PREFS,
   getSpeechPrefs,
   getThemePref,
@@ -153,9 +147,7 @@ export function SettingsDialog({
   /** The session open behind this dialog: its machine locks the rows that session's own scopes decide. */
   contextSession?: { url: string; sid: string };
 }) {
-  const showCode = useCodeShown();
   const local = useLocalEngine();
-  const summarizeSteps = useStepsSummarized();
   const [appearance, setAppearance] = useState(loadAppearance);
   const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
   // A white label with a theme has one palette, so there is nothing to choose.
@@ -363,30 +355,6 @@ export function SettingsDialog({
 
   // The application rows, as data: the search reads the same name and description that a row shows.
   const appRows: { label: string; description?: string; control: ReactNode }[] = [
-    {
-      label: 'Code mode',
-      description:
-        'Show code and raw results before Activity. Turn off to show only Activity.',
-      control: (
-        <Switch
-          label="Code mode"
-          checked={showCode}
-          onCheckedChange={setCodeShown}
-        />
-      ),
-    },
-    {
-      label: 'Compact mode',
-      description:
-        'Fold the steps between progress notes into one row with their state, live views and time. Open the row to see their thinking, code and Activity. Turn off to show Activity for each step.',
-      control: (
-        <Switch
-          label="Compact mode"
-          checked={summarizeSteps}
-          onCheckedChange={setStepsSummarized}
-        />
-      ),
-    },
     ...(thinkingClient && thinkingHealth !== 'offline' && current?.row !== null
       ? [
           {

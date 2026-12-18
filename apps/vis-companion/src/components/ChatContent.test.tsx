@@ -19,7 +19,6 @@ import type { ActivityProjection } from '../lib/activity';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import type { GatewayClient } from '../lib/gateway';
 import { speechOutput } from '../lib/speech';
-import { setStepsSummarized } from '../lib/transcript-display';
 import type { IterationAttachment, TranscriptTurn } from '../lib/types';
 
 /**
@@ -841,8 +840,8 @@ describe('a Python evaluation without detected Activity', () => {
     expect(code.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    // The CODE head carries the time, so the Failed row does not paint it twice.
-    expect(code.closest('[data-execution-code]')).toHaveTextContent('29ms');
+    // User request: no time inside the open steps; the digest row says it once.
+    expect(code.closest('[data-execution-code]')).not.toHaveTextContent('29ms');
     expect(toggle.closest('[data-code-result]')).not.toHaveTextContent('29ms');
     expect(painted.queryByText('failed')).toBeNull();
     expect(painted.container.textContent).not.toContain('raise Error()');
@@ -1093,7 +1092,7 @@ describe('Activity follows the combined Python source', () => {
     }
     expect(painted.container.textContent).toContain('first result');
     expect(painted.container.textContent).toContain('second result');
-    expect(painted.getAllByRole('button', { name: 'Copy code' })).toHaveLength(1);
+    expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
     // Nothing is fetched for a receipt any more, so there is no loading state.
     expect(painted.container.textContent).not.toContain('Loading Activity');
   });
@@ -1103,7 +1102,6 @@ describe('Activity follows the combined Python source', () => {
     const painted = renderOpenSteps(
       <IterationTrace
         whole
-        showCode
         iterations={[
           { id: 'one', position: 1, run, forms: [{ source: 'first_form()', stdout: 'first result' }] },
           { id: 'two', position: 2, run, forms: [{ source: 'second_form()', stdout: 'second result' }] },
@@ -1165,7 +1163,8 @@ describe('Activity follows the combined Python source', () => {
 
   // Regression #181: hiding Python details still hides diagnostics; expanding
   // a visible failure shows only its message, not source or structured internals.
-  it.each([true, false])('hides or folds grouped failure messages with showCode=%s', (showCode) => {
+  it('folds grouped failure messages', () => {
+    const showCode = true;
     const message = 'ToolError: ' + 'Diagnostic details for the agent. '.repeat(40);
     const trace = 'Traceback: diagnostic evidence';
     const turn = turnOf([
@@ -1182,7 +1181,7 @@ describe('Activity follows the combined Python source', () => {
     ]);
     const original = JSON.stringify(turn);
     const painted = renderOpenSteps(
-      <IterationTrace iterations={turn.iterations ?? []} showCode={showCode} whole />,
+      <IterationTrace iterations={turn.iterations ?? []} whole />,
     );
     // A visible failure keeps its source under a collapsed CODE band (#181).
     expect(painted.container.querySelector('[data-execution-code]') !== null).toBe(showCode);
@@ -1195,7 +1194,6 @@ describe('Activity follows the combined Python source', () => {
     } else {
       const toggle = painted.getByRole('button', { name: 'Expand all error details' });
       expect(toggle).toHaveTextContent('Failed ×2');
-      expect(painted.container.textContent).toContain('29ms');
       expect(painted.container.textContent).not.toContain(message);
       expect(painted.container.textContent).not.toContain('SECOND_FAILURE');
       fireEvent.click(toggle);
@@ -1208,7 +1206,8 @@ describe('Activity follows the combined Python source', () => {
     expect(JSON.stringify(turn)).toBe(original);
   });
 
-  it.each([true, false])('shows only the failed tool message with showCode=%s', (showCode) => {
+  it('shows only the failed tool message', () => {
+    const showCode = true;
     const source = 'print(' + 'large_source'.repeat(200) + ')';
     const painted = renderOpenSteps(
       <IterationTrace
@@ -1222,7 +1221,6 @@ describe('Activity follows the combined Python source', () => {
             },
           },
         ]).iterations ?? []}
-        showCode={showCode}
         whole
       />,
     );
@@ -1324,7 +1322,7 @@ describe('Activity follows the combined Python source', () => {
       fireEvent.click(painted.getByRole('button', { name: 'Expand result' }));
       expect(painted.container.textContent).toContain('result body');
       expect(painted.container.textContent).toContain('line_6()');
-      expect(painted.getAllByRole('button', { name: 'Copy code' })).toHaveLength(1);
+      expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
       expect(painted.container.textContent).toContain('RESULT');
       expect(painted.container.textContent).toContain('18 matches');
       // Source, result and chronology retain their order after either fold changes.
@@ -1397,10 +1395,10 @@ describe('Activity follows the combined Python source', () => {
     const elapsed = () => (painted.container.textContent?.match(/12\.6s/g) ?? []).length;
 
     expect(digest).toHaveTextContent('12.6s');
-    expect(elapsed()).toBe(2);
+    expect(elapsed()).toBe(1);
     fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
     expect(painted.container.textContent).toContain('RESULT');
-    expect(elapsed()).toBe(2);
+    expect(elapsed()).toBe(1);
   });
   it('uses only the actual terminal Activity count after settlement', () => {
     const rendered = text(
@@ -1886,29 +1884,6 @@ describe('the trace a settled row inherits from the running-turn bubble', () => 
 });
 
 describe('compact execution groups', () => {
-  it('does not leave a CODE receipt when Python is hidden and no Activity was emitted', () => {
-    const painted = render(
-      <IterationTrace
-        whole
-        showCode={false}
-        iterations={[1, 2, 3].map((position) => ({
-          position,
-          run: { head: 1, kind: 'steps' },
-          forms: [{ source: 'value = 42', success: true, duration_ms: 10, stdout: '' }],
-        }))}
-      />,
-    );
-    expect(painted.container.querySelector('[data-execution-code]')).toBeNull();
-    expect(painted.container.textContent).not.toContain('CODE');
-    // Only the digest row totals the time of the hidden steps.
-    expect(painted.container.textContent?.match(/30ms/g)).toHaveLength(1);
-    expect(painted.container.querySelector('[data-step-digest]')!.parentElement).toHaveTextContent(
-      '30ms',
-    );
-    expect(painted.container.textContent).not.toContain('value = 42');
-    expect(painted.queryByRole('button', { name: 'Expand code' })).toBeNull();
-    expect(painted.container.querySelector('[data-execution-activity]')).toBeNull();
-  });
 
   // Regression #216: the engine's empty-response explanation must survive trace filtering.
   it('shows an empty-response diagnosis without inventing a tool execution', () => {
@@ -1941,30 +1916,16 @@ describe('compact execution groups', () => {
       />,
     );
     expect(painted.container.querySelectorAll('[aria-label="Execution trace"]')).toHaveLength(1);
-    expect(painted.getAllByRole('button', { name: 'Copy code' })).toHaveLength(1);
+    expect(painted.queryAllByRole('button', { name: 'Copy code' })).toHaveLength(0);
     expect(painted.container.textContent).not.toContain('PYTHON');
     expect(painted.container.textContent).toContain('CODE');
     expect(painted.container.textContent).not.toContain('first_detail()');
-    // Regression: compact groups discarded every member's measured duration.
-    expect(painted.container.querySelector('[data-execution-code]')?.textContent).toContain('30ms');
+    // The digest row totals the time; CODE prints none.
+    expect(painted.container.querySelector('[data-execution-code]')?.textContent).not.toContain('30ms');
     fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
     expect(painted.container.textContent).toContain('first_detail()');
     expect(painted.container.textContent).toContain('second_call()');
   });
-  it.each([0, 0.5, 0.999])(
-    'shows <1ms for a measured sub-millisecond execution (%s)',
-    (duration) => {
-      const painted = renderOpenSteps(
-        <IterationTrace
-          whole
-          iterations={[{ position: 1, forms: [{ source: 'pass', duration_ms: duration }] }]}
-        />,
-      );
-      expect(painted.container.querySelector('[data-execution-code]')?.textContent).toContain(
-        '<1ms',
-      );
-    },
-  );
 });
 
 // Progress notes are the only visible separators of a turn's work: the steps between two
@@ -2106,7 +2067,7 @@ describe('steps between progress notes', () => {
   });
 
   it('shows each note above one closed digest of its steps', () => {
-    const painted = render(<IterationTrace whole showCode iterations={iterations} />);
+    const painted = render(<IterationTrace whole iterations={iterations} />);
     const [first, second] = digests(painted.container);
     const noted = painted.getByText(note);
     expect(digests(painted.container).map((row) => row.getAttribute('aria-label'))).toEqual([
@@ -2135,7 +2096,6 @@ describe('steps between progress notes', () => {
     const painted = render(
       <IterationTrace
         whole
-        showCode
         live
         iterations={[{ id: 'run', forms: [done, { source: 'wait_for_seal()' }] }]}
       />,
@@ -2148,7 +2108,6 @@ describe('steps between progress notes', () => {
     painted.rerender(
       <IterationTrace
         whole
-        showCode
         live
         iterations={[
           { id: 'run', forms: [done, { source: 'wait_for_seal()', duration_ms: 300_000 }] },
@@ -2163,7 +2122,7 @@ describe('steps between progress notes', () => {
   it.each([false, true])('keeps thinking without code inside a closed digest (live: %s)', (live) => {
     const thought = 'Plan the queue change.';
     const painted = render(
-      <IterationTrace whole showCode live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
+      <IterationTrace whole live={live} iterations={[{ id: 'think', thinking: thought, forms: [] }]} />,
     );
     expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(1);
     expect(painted.getByRole('button', { name: 'Expand steps: RAW EXECUTION' })).toBeInTheDocument();
@@ -2172,7 +2131,6 @@ describe('steps between progress notes', () => {
     painted.rerender(
       <IterationTrace
         whole
-        showCode
         live={live}
         iterations={[{ id: 'think', thinking: thought, forms: [{ source: 'print(1)', duration_ms: 12 }] }]}
       />,
@@ -2191,7 +2149,6 @@ describe('steps between progress notes', () => {
     const painted = render(
       <IterationTrace
         whole
-        showCode
         iterations={[
           { id: 'one', assistant_prose: 'First note.', forms: [{ source: 'print(1)', duration_ms: 12 }] },
           { id: 'two', forms: [{ source: 'print(2)', duration_ms: 12 }] },
@@ -2201,7 +2158,7 @@ describe('steps between progress notes', () => {
     const rows = [...painted.container.querySelectorAll<HTMLElement>('button[data-step-digest]')];
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      expect(row).toHaveClass('min-h-6', 'after:-inset-y-2.5', 'mouse:after:inset-y-0');
+      expect(row).toHaveClass('min-h-5', 'after:-inset-y-3', 'mouse:after:inset-y-0');
       // User screenshot: a titled digest broke its counts onto a second line on a phone.
       expect(row).not.toHaveClass('max-sm:flex-wrap');
       expect(row).not.toHaveClass('min-h-11');
@@ -2214,10 +2171,10 @@ describe('steps between progress notes', () => {
   // Regression, user report: a provider 401 showed an empty RAW EXECUTION step above its error.
   it('paints no execution step for a failed model call', () => {
     const failed = { id: 'failed', position: 1, status: 'error', code: '', duration_ms: 0 };
-    const painted = render(<IterationTrace whole showCode iterations={[failed]} />);
+    const painted = render(<IterationTrace whole iterations={[failed]} />);
     expect(painted.container.querySelectorAll('[data-step-digest]')).toHaveLength(0);
     painted.rerender(
-      <IterationTrace whole showCode iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
+      <IterationTrace whole iterations={[{ ...failed, thinking: 'Plan the call.' }]} />,
     );
     // Thinking alone still gets its digest; the row never says `reasoning`.
     expect(painted.getAllByRole('button', { name: 'Expand steps: RAW EXECUTION' })).toHaveLength(1);
@@ -2230,7 +2187,7 @@ describe('steps between progress notes', () => {
         ? { ...step, forms: [{ source: 'read_second()', duration_ms: 10, activity: read }] }
         : step,
     );
-    const painted = render(<IterationTrace whole showCode iterations={observed} />);
+    const painted = render(<IterationTrace whole iterations={observed} />);
     const [first, second] = digests(painted.container);
     expect(first).toHaveAttribute(
       'aria-label',
@@ -2274,7 +2231,7 @@ describe('steps between progress notes', () => {
         : step,
     );
     const painted = render(
-      <IterationTrace whole showCode live={live} iterations={failed} client={client} sid="s1" />,
+      <IterationTrace whole live={live} iterations={failed} client={client} sid="s1" />,
     );
     const [first] = digests(painted.container);
     expect(painted.queryByRole('button', { name: 'Expand error details' })).toBeNull();
@@ -2324,7 +2281,6 @@ describe('steps between progress notes', () => {
     const painted = render(
       <IterationTrace
         whole
-        showCode={false}
         live={live}
         iterations={[
           {
@@ -2360,7 +2316,7 @@ describe('steps between progress notes', () => {
       step.id === 'step-2' ? { ...step, attachments: records } : step,
     );
     const painted = render(
-      <IterationTrace whole showCode iterations={recorded} client={client} sid="s1" />,
+      <IterationTrace whole iterations={recorded} client={client} sid="s1" />,
     );
     const name = `Release ${count}`;
     const label = count > 1 ? `${count} live` : 'live';
@@ -2383,18 +2339,6 @@ describe('steps between progress notes', () => {
     expect(control).toHaveTextContent(new RegExp(`^${label}$`));
   });
 
-  it('shows Activity and reasoning for each step when summarizing is off', () => {
-    setStepsSummarized(false);
-    try {
-      const painted = render(<IterationTrace whole iterations={iterations} />);
-      expect(traces(painted.container)).toHaveLength(4);
-      expect(digests(painted.container)).toEqual([]);
-      expect(bands(painted.container)).toEqual([['Read the sources first.'], ['One more source.']]);
-      expect(localStorage.getItem('vis.summarize_steps')).toBe('separate');
-    } finally {
-      setStepsSummarized(true);
-    }
-  });
 });
 
 // Regression: the user transcript discarded every non-media attachment.

@@ -2,7 +2,6 @@
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { setCodeShown, setStepsSummarized } from '../lib/transcript-display';
 import type { TranscriptIteration } from '../lib/types';
 
 const { AssistantMessage, IterationTrace } = await import('./ChatContent');
@@ -40,11 +39,9 @@ const FRAME_MS = 70;
  * Mount a trace of `count` iterations and pump animation frames until it stops
  * asking for them, answering how many frames the backfill took, how many
  * segments it mounted and whether it still paints an "earlier steps" rule.
- * `summarize` picks Compact mode (the default) or separate steps.
  */
 function rampFrames(
   count: number,
-  { summarize = true }: { summarize?: boolean } = {},
 ): { frames: number; segments: number; folded: boolean } {
   const queue: FrameRequestCallback[] = [];
   let clock = 0;
@@ -54,8 +51,6 @@ function rampFrames(
   });
   vi.stubGlobal('cancelAnimationFrame', () => {});
   vi.spyOn(performance, 'now').mockImplementation(() => clock);
-
-  setStepsSummarized(summarize);
   const iterations = Array.from({ length: count }, (_, index) => iteration(index));
   const view = render(
     <IterationTrace iterations={iterations} live={false} client={client} sid="s1" />,
@@ -92,18 +87,12 @@ function rampFrames(
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  setStepsSummarized(true);
-  setCodeShown(true);
 });
 
 describe('a trace backfilling the turns a reader is scrolling into', () => {
-  // Regression: separate steps and Compact mode both hid earlier steps.
-  // The frame limit covers the slow ramp on a long turn.
-  it.each([
-    ['separate steps', { summarize: false }],
-    ['Compact', undefined],
-  ])('mounts every step in %s mode within the frame limit', (_mode, options) => {
-    const { frames, segments, folded } = rampFrames(300, options);
+  // Regression: the trace hid earlier steps. The frame limit covers the slow ramp on a long turn.
+  it('mounts every step within the frame limit', () => {
+    const { frames, segments, folded } = rampFrames(300);
 
     expect(segments).toBe(300);
     expect(folded).toBe(false);
@@ -288,40 +277,3 @@ function frameQueue(mounted: () => number): () => void {
     }
   };
 }
-
-describe('a mounted trace whose display mode changes', () => {
-  // Regression, user report (session dd707a35, a turn of 507 steps): with a long session open,
-  // the Compact mode switch took seconds to turn off. Every mounted trace mounted the code and
-  // Activity of all its separate steps in the switch's own commit, also a trace that showed
-  // its whole turn. A mode change now mounts the first paint, and the ramp mounts the rest.
-  const step = (position: number): TranscriptIteration => ({
-    ...iteration(position),
-    assistant_prose: position === 0 ? 'step 0' : '',
-    // The gateway puts all the steps after the first note into one run.
-    run: { head: 0, kind: 'steps' },
-    forms: [{ source: `step_${position}()` }],
-  });
-  const steps = Array.from({ length: 300 }, (_, index) => step(index));
-
-  it.each([{ whole: false }, { whole: true }])(
-    'ramps the separate steps of Compact mode turned off (whole: $whole)',
-    ({ whole }) => {
-      setStepsSummarized(true);
-      const view = render(
-        <IterationTrace iterations={steps} whole={whole} client={client} sid="s1" />,
-      );
-      const rail = () => view.container.firstElementChild?.children.length ?? 0;
-      const pump = frameQueue(rail);
-      pump();
-      expect(rail()).toBe(1);
-
-      act(() => setStepsSummarized(false));
-      expect(rail()).toBe(8);
-
-      pump();
-      expect(rail()).toBe(300);
-      view.unmount();
-    },
-    20_000,
-  );
-});

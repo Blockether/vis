@@ -158,12 +158,3 @@ it('omits redacted lines and truncation notices while keeping available changes'
     expect(document.body.textContent).not.toContain(marker);
   }
 });
-
-it('copies the original invocations instead of the merged presentation', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  openPatches();
-  fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-  await screen.findByRole('button', { name: 'Copied' });
-  expect(writeText.mock.calls[0][0].match(/patch \[succeeded\]/g)).toHaveLength(2);
-});

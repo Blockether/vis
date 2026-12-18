@@ -120,7 +120,7 @@ describe('simplified thinking modes in the Application column', () => {
     await openApplication();
 
     await waitFor(() => expect(read).toHaveBeenCalled());
-    expect(screen.getByRole('switch', { name: 'Compact mode: on' })).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: 'Search settings' })).toBeVisible();
     expect(screen.queryByRole('switch', { name: /Simplified thinking modes/ })).toBeNull();
   });
 });

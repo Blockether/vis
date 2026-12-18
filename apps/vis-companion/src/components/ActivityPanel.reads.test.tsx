@@ -133,17 +133,3 @@ it('preserves explicit content and truncation without inventing durations', () =
   expect(row.textContent).toContain('583 │ Updated plan text.');
   expect(row.textContent).not.toContain('Details truncated');
 });
-
-it('copies the original reads rather than the merged display', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  openReads();
-  fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-  await screen.findByRole('button', { name: 'Copied' });
-  const copied = writeText.mock.calls[0][0] as string;
-  expect(copied.match(/cat \[succeeded\]/g)).toHaveLength(2);
-  expect(copied).toContain('~/vis/PLAN.md · lines 583–584');
-  expect(copied).toContain('~/vis/PLAN.md · lines 615–616');
-  expect(copied).not.toContain('a'.repeat(64));
-  expect(copied).not.toContain('Verify the affected tests.');
-});

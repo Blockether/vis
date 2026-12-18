@@ -140,13 +140,9 @@ it('preserves the explicit interrupt action inside an opened live screen', () =>
 // Regression #222: explicit ownership survives bounded Activity windows.
 // Regression, user report: before its form arrived, the view painted its whole picture in a
 // frame, then moved into the form. It waits for the form now.
-it.each([
-  { showCode: true, source: 'monitor()' },
-  { showCode: false, source: 'monitor()' },
-  { showCode: false, source: undefined },
-])(
-  'shows an owned live view once, only in its form (Python shown: $showCode, source: $source)',
-  ({ showCode, source }) => {
+it.each([{ source: 'monitor()' }])(
+  'shows an owned live view once, only in its form (source: $source)',
+  ({ source }) => {
     const activity = activityHistoryPage();
     const liveView = {
       ...STORY_LIVE_VIEW,
@@ -159,7 +155,6 @@ it.each([
         liveViews={[liveView]}
         client={client}
         sid="session"
-        showCode={showCode}
         whole
       />,
     );
@@ -171,7 +166,6 @@ it.each([
         liveViews={[liveView]}
         client={client}
         sid="session"
-        showCode={showCode}
         whole
       />,
     );

@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, AttachmentRail, earlierStepsPendingInView } from './ChatContent';
 import { GatewayClient } from '../lib/gateway';
-import { setStepsSummarized } from '../lib/transcript-display';
 import type { TranscriptIteration, TranscriptTurn } from '../lib/types';
 
 /** The test decides when the trace nears the reader. Only marks above loading content hear it. */
@@ -46,7 +45,6 @@ describe('a windowed turn trace', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    setStepsSummarized(true);
   });
 
   // Regression, user request: in Compact mode the digests are the fold. A control that

@@ -58,13 +58,12 @@ it('finds application and machine settings with one search, and Escape clears it
   await user.type(search, 'compress');
   expect(await screen.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();
   expect(screen.queryByRole('switch', { name: 'Subagents: off' })).toBeNull();
-  expect(screen.queryByRole('switch', { name: /Code mode/ })).toBeNull();
   expect(screen.getByText('No application settings match “compress”.')).toBeVisible();
 
   await user.clear(search);
-  await user.type(search, 'code mode');
-  expect(screen.getByRole('switch', { name: /Code mode/ })).toBeVisible();
-  expect(screen.queryByRole('switch', { name: /Compact mode/ })).toBeNull();
+  await user.type(search, 'theme');
+  // User request: one way to show steps, code and Activity, so no switch names them.
+  expect(screen.queryByRole('switch', { name: /Code mode|Compact mode/ })).toBeNull();
   expect(await screen.findByText('Hidden without matches: tower')).toBeVisible();
 
   await user.keyboard('{Escape}');

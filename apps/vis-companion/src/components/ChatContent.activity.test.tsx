@@ -82,7 +82,6 @@ function trace(turn: RunningTurn) {
   return (
     <IterationTrace
       iterations={turn.iterations}
-      showCode={false}
       whole
       live={turn.status === 'running'}
     />

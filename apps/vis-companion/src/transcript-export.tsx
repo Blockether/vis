@@ -4,7 +4,6 @@ import { TranscriptExport } from './screens/TranscriptExport';
 import { GatewayClient } from './lib/gateway';
 import { applyTheme } from './lib/theme';
 import { DEFAULT_THEME } from './lib/themes.generated';
-import { pinTranscriptDisplay } from './lib/transcript-display';
 import {
   parseTranscriptExport,
   SNAPSHOT_GATEWAY,
@@ -13,8 +12,6 @@ import {
 } from './lib/transcript-export';
 import './index.css';
 
-// An export always shows Compact steps with their code, whatever this browser stored before.
-pinTranscriptDisplay();
 // An export opens in a browser tab, so it takes the tab styling of the web app (`web:`).
 document.documentElement.dataset.host = 'web';
 const root = document.getElementById('root')!;

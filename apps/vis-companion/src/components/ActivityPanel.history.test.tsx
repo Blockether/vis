@@ -28,66 +28,6 @@ it('renders gateway fallback text and reads an old row by its operation name', (
   expect(screen.getByText('cat')).toBeVisible();
 });
 
-it('copies all retained operations while collapsed, then opens the whole history', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  const load = vi.fn(async (_id: string, after: number) => page(after));
-  const text = 'ACTIVITY\n\nCanonical gateway text';
-  const exportText = vi.fn().mockResolvedValue(text);
-  render(
-    <ActivityHistoryContext.Provider value={{ load, exportText }}>
-      <ActivityPanel activity={page()} />
-    </ActivityHistoryContext.Provider>,
-  );
-  const copy = screen.getByRole('button', { name: 'Copy activity' });
-  expect(copy.closest('[data-disclosure-toggle]')).toBeNull();
-  expect(load).not.toHaveBeenCalled();
-  fireEvent.click(copy);
-  await screen.findByRole('button', { name: 'Copied' });
-  expect(writeText).toHaveBeenCalledTimes(1);
-  expect(writeText).toHaveBeenCalledWith(text);
-  expect(exportText).toHaveBeenCalledExactlyOnceWith(page().history!.id, 1, expect.any(AbortSignal));
-  expect(load).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Expand Activity' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-  expect(await screen.findByText('Operation 160')).toBeVisible();
-  expect(screen.getByText('Operation 1')).toBeVisible();
-});
-
-it.each(['available', 'unavailable'])(
-  'copies a loaded history when the gateway export is %s',
-  async (availability) => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    const load = vi.fn(async (_id: string, after: number) => page(after));
-    const text = 'ACTIVITY\n\nCanonical gateway text';
-    const exportText = vi.fn().mockResolvedValue(text);
-    if (availability === 'unavailable') exportText.mockRejectedValue(new Error('Offline'));
-    render(
-      <ActivityHistoryContext.Provider value={{ load, exportText }}>
-        <ActivityPanel activity={page()} />
-      </ActivityHistoryContext.Provider>,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Activity' }));
-    expect(await screen.findByText('Operation 160')).toBeVisible();
-    const reads = load.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-    await screen.findByRole('button', { name: 'Copied' });
-    expect(exportText).toHaveBeenCalledExactlyOnceWith(page().history!.id, 1, expect.any(AbortSignal));
-    expect(writeText).toHaveBeenCalledTimes(1);
-    if (availability === 'available') {
-      expect(writeText).toHaveBeenCalledWith(text);
-    } else {
-      expect(writeText.mock.calls[0][0]).toContain('Operation 1');
-      expect(writeText.mock.calls[0][0]).toContain('Operation 160');
-    }
-    expect(load).toHaveBeenCalledTimes(reads);
-  },
-);
-
 it('replaces a cached running headline with the latest gateway headline', async () => {
   const running = groupPage(ids[2]);
   running.state = 'running';
@@ -186,47 +126,6 @@ it('keeps each invocation once when a new live page splits a cached group', asyn
   expect(screen.getByText('Newest read')).toBeVisible();
   expect(document.querySelectorAll('[data-activity-row="0:op-1"]')).toHaveLength(1);
   expect(document.querySelector('[data-activity-row="0:op-3"]')).not.toBeNull();
-});
-
-it('keeps offline Copy available and explains how to retry incomplete history', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  render(<ActivityPanel activity={page()} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-  const error = await screen.findByRole('alert');
-  expect(error).toBeVisible();
-  expect(error).toHaveTextContent('Reconnect');
-  expect(screen.getByRole('button', { name: 'Copy failed. Try again.' })).toBeEnabled();
-  expect(writeText).not.toHaveBeenCalled();
-});
-
-it('cancels a pending copy when a new history revision arrives', async () => {
-  let finish!: (text: string) => void;
-  const load = vi.fn();
-  const exportText = vi.fn(
-    (_id: string, _revision: number, _signal: AbortSignal) =>
-      new Promise<string>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-  const paint = (activity: ReturnType<typeof page>) => (
-    <ActivityHistoryContext.Provider value={{ load, exportText }}>
-      <ActivityPanel activity={activity} />
-    </ActivityHistoryContext.Provider>
-  );
-  const view = render(paint(page()));
-  fireEvent.click(screen.getByRole('button', { name: 'Copy activity' }));
-  await waitFor(() => expect(exportText).toHaveBeenCalledTimes(1));
-  const latest = page();
-  latest.history!.revision++;
-  view.rerender(paint(latest));
-  expect(exportText.mock.calls[0][2].aborted).toBe(true);
-  finish('ACTIVITY\n\nOld history');
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Copying…' })).toBeNull());
-  expect(screen.getByRole('button', { name: 'Copy activity' })).toBeEnabled();
-  expect(writeText).not.toHaveBeenCalled();
 });
 
 it('keeps grouped rows and disclosures on a failed read, then retries', async () => {

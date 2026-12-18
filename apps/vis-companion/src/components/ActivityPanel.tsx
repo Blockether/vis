@@ -5,7 +5,6 @@ import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
 import { InlineButton, LoadMore } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
-import { CopyButton } from '@/components/ui/copy-button';
 import type {
   ActivityDiffEvidence,
   ActivityProjection,
@@ -18,8 +17,6 @@ import type {
 } from '../lib/activity';
 import {
   activityContentWithoutError,
-  activityCopyText,
-  activityHistoryCopyText,
   argumentGroups,
   failedVerdicts,
   isTestRun,
@@ -1658,8 +1655,6 @@ export function ActivityPanel({
   counted?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [copyError, setCopyError] = useState('');
-  const source = useContext(ActivityHistoryContext);
   const activities = Array.isArray(input) ? input : input ? [input] : [];
   const [loaded, setLoaded] = useState<Array<LoadedActivity | undefined>>([]);
   const sourceKey = activities.map((activity) => activity.history?.id ?? 'inline').join(':');
@@ -1668,13 +1663,6 @@ export function ActivityPanel({
     setSeenSourceKey(sourceKey);
     setLoaded([]);
   }
-  // Keep complete receipts for local copy if the gateway export fails.
-  const fallbackReceipts = activities.map((activity, index) => {
-    const cached = loaded[index];
-    const history = cached?.receipt.history;
-    return cached?.sameRevision && history && history.id === activity.history?.id &&
-      history.revision === activity.history.revision ? cached.receipt : activity;
-  });
   const activity = mergeActivity(activities);
   const total = activities.reduce((sum, activity) => sum + operationCount(activity), 0);
   const hasHistory = activities.some((activity) => activity.history);
@@ -1716,24 +1704,7 @@ export function ActivityPanel({
         >
           <Text variant="band-label" ink="hint" className="shrink-0">ACTIVITY</Text>
         </CollapsibleTrigger>
-        <CopyButton
-          key={historyKey}
-          value={
-            hasHistory
-              ? (signal) => activityHistoryCopyText(fallbackReceipts, source?.exportText, signal)
-              : activityCopyText(activity)
-          }
-          label="Copy activity"
-          onError={setCopyError}
-          size="sm"
-          variant="edge"
-        />
       </div>
-      {copyError && (
-        <p role="alert" className="pb-2 text-ui text-err-ink">
-          {copyError} Try again.
-        </p>
-      )}
       <div hidden={!open}>
         {hasHistory ? (
           <ActivityHistoryThread

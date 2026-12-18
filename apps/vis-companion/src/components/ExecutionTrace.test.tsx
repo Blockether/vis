@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, within } from '@testing-library/react';
+import { cleanup, fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
 import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
 import { renderOpenSteps } from './trace-harness';
-import { readCodeShown, setCodeShown } from '../lib/transcript-display';
 import { reduceRunningTurnEvent } from '../lib/running-turn';
 import type { SseEvent, TranscriptForm, TranscriptIteration } from '../lib/types';
 import type { ActivityProjection } from '../lib/activity';
@@ -37,7 +36,6 @@ const iterations = (forms: TranscriptForm[]): TranscriptIteration[] => [
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  setCodeShown(true);
 });
 
 describe('execution grouping', () => {
@@ -87,8 +85,9 @@ describe('execution grouping', () => {
     const view = renderOpenSteps(<IterationTrace whole iterations={turn!.iterations} />);
     const duration = `${(count / 10).toFixed(1)}s`;
     const code = view.container.querySelector('[data-execution-code]')!;
-    expect(code).toHaveTextContent(duration);
-    expect(code).not.toHaveTextContent('<1ms');
+    // The digest row totals the time; CODE prints none.
+    expect(code).not.toHaveTextContent(duration);
+    expect(view.getByRole('button', { name: /Collapse steps/ }).parentElement).toHaveTextContent(duration);
     expect(view.getAllByRole('button', { name: 'Expand code' })).toHaveLength(1);
     // The digest row counts the steps; the band under it does not repeat the count.
     expect(
@@ -97,10 +96,7 @@ describe('execution grouping', () => {
     expect(view.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent(/^ACTIVITY$/);
     fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
     fireEvent.click(view.getByRole('button', { name: 'Expand Activity' }));
-    expect(code).toHaveTextContent(duration);
-    fireEvent.click(view.getByRole('button', { name: 'Collapse code' }));
-    fireEvent.click(view.getByRole('button', { name: 'Collapse Activity' }));
-    expect(code).toHaveTextContent(duration);
+    expect(code).not.toHaveTextContent(duration);
   });
 
   // User report: a page of the transcript held a run without its head step, so two
@@ -266,14 +262,11 @@ describe('execution grouping', () => {
       band.compareDocumentPosition(view.container.querySelector('[data-activity-row]')!) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    // The CODE band prints the time of its group; the digest row above totals its steps.
-    expect(within(band as HTMLElement).getByText('57ms')).toBeVisible();
+    // User report: CODE carried a time and a copy icon. Only the digest row says the time.
+    expect(band.textContent).not.toContain('57ms');
+    expect(view.queryByRole('button', { name: 'Copy code' })).toBeNull();
     fireEvent.click(view.getByRole('button', { name: 'Collapse code' }));
     expect(view.queryByText(/RESULT/)).toBeNull();
-    act(() => setCodeShown(false));
-    expect(view.queryByRole('button', { name: 'Expand result' })).toBeNull();
-    expect(view.container.querySelector('[data-execution-code]')).toBeNull();
-    expect(view.container.textContent).not.toContain('print(42)');
     expect(view.container.textContent).toContain('first stage');
   });
 
@@ -324,7 +317,7 @@ describe('execution grouping', () => {
           form.activity.rows.map((row) => expect.stringContaining(row.summary)),
         ),
       );
-      view.rerender(<IterationTrace whole showCode={false} iterations={data} />);
+      view.rerender(<IterationTrace whole iterations={data} />);
       expect(view.getAllByRole('button', { name: 'Collapse Activity' })).toHaveLength(1);
       expect(view.getByRole('button', { name: /Search ×7/ })).toHaveAttribute(
         'aria-expanded',
@@ -378,132 +371,4 @@ describe('execution grouping', () => {
       expect(view.container.querySelectorAll('[data-execution-code]')).toHaveLength(2);
     },
   );
-
-  it('copies the complete combined source once, even while code and results are collapsed', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    try {
-      const view = renderOpenSteps(
-        <IterationTrace
-          whole
-          iterations={iterations([
-            { source: 'first()\nfirst_detail()', duration_ms: 1 },
-            { source: 'second()', duration_ms: 1 },
-          ])}
-        />,
-      );
-      fireEvent.click(view.getByRole('button', { name: 'Copy code' }));
-      expect(writeText).toHaveBeenCalledWith('first()\nfirst_detail()\n\nsecond()');
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-});
-
-describe('device-local Python visibility', () => {
-  it.each([false, true])(
-    'hides open source and results, persists across remounts, and retains Activity (live: %s)',
-    (live) => {
-      const data = iterations([
-        {
-          source: 'secret_source()',
-          stdout: 'raw Python output',
-          duration_ms: live ? undefined : 10,
-          activity: activity(live ? 'running' : 'succeeded', 'retained stage'),
-        },
-      ]);
-      const view = renderOpenSteps(<IterationTrace whole live={live} iterations={data} />);
-      fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
-      fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
-      expect(view.container.textContent).toContain('secret_source()');
-      expect(view.container.textContent).toContain('raw Python output');
-      act(() => setCodeShown(false));
-      expect(readCodeShown()).toBe(false);
-      expect(localStorage.getItem('vis.show_code')).toBe('hidden');
-      expect(view.container.textContent).not.toContain('secret_source()');
-      expect(view.container.textContent).not.toContain('raw Python output');
-      expect(view.container.querySelector('[data-execution-code]')).toBeNull();
-      expect(view.container.querySelector('[data-code-result]')).toBeNull();
-      expect(view.queryByRole('button', { name: 'Copy code' })).toBeNull();
-      expect(view.queryByRole('button', { name: 'Copy result' })).toBeNull();
-      expect(view.container.textContent).toContain('retained stage');
-      view.unmount();
-      const restored = renderOpenSteps(<IterationTrace whole live={live} iterations={data} />);
-      expect(restored.container.querySelector('[data-execution-code]')).toBeNull();
-      expect(restored.container.querySelector('[data-code-result]')).toBeNull();
-      expect(restored.container.textContent).toContain('retained stage');
-      act(() => setCodeShown(true));
-      fireEvent.click(restored.getByRole('button', { name: 'Expand code' }));
-      fireEvent.click(restored.getByRole('button', { name: 'Expand result' }));
-      expect(restored.container.textContent).toContain('secret_source()');
-      expect(restored.container.textContent).toContain('raw Python output');
-    },
-  );
-
-  it.each(
-    (['running', 'succeeded', 'failed', 'cancelled'] as const).flatMap((state) =>
-      [undefined, 'secret_source()'].map((source) => ({ state, source })),
-    ),
-  )('shows only Activity for $state Python with source $source', ({ state, source }) => {
-    setCodeShown(false);
-    const view = renderOpenSteps(
-      <IterationTrace
-        whole
-        live={state === 'running'}
-        iterations={iterations([
-          {
-            source,
-            stdout: 'raw Python output',
-            error: state === 'failed' ? { message: 'raw failure details' } : undefined,
-            duration_ms: state === 'running' ? undefined : 10,
-            activity: activity(state, 'retained stage'),
-          },
-        ])}
-      />,
-    );
-    expect(view.container.querySelector('[data-execution-code]')).toBeNull();
-    expect(view.container.querySelector('.bg-result')).toBeNull();
-    expect(view.queryByRole('button', { name: /(?:code|result|error details)$/ })).toBeNull();
-    expect(view.container.textContent).not.toContain('secret_source()');
-    expect(view.container.textContent).not.toContain('raw Python output');
-    expect(view.container.textContent).not.toContain('raw failure details');
-    expect(view.container.querySelector('[data-execution-activity]')).toBeInTheDocument();
-    expect(view.container.textContent).toContain('retained stage');
-  });
-
-  it.each([{ display_language: 'bash' }, { tag: 'user-bash' }])(
-    'does not hide non-Python code or results: %j',
-    (metadata) => {
-      setCodeShown(false);
-      const view = renderOpenSteps(
-        <IterationTrace
-          whole
-          iterations={iterations([
-            { source: 'printf bash', stdout: 'bash output', duration_ms: 10, ...metadata },
-          ])}
-        />,
-      );
-      fireEvent.click(view.getByRole('button', { name: 'Expand code' }));
-      fireEvent.click(view.getByRole('button', { name: 'Expand result' }));
-      expect(view.container.textContent).toContain('printf bash');
-      expect(view.container.textContent).toContain('bash output');
-    },
-  );
-});
-
-it('moves the old code setting and keeps a newer choice', () => {
-  try {
-    localStorage.removeItem('vis.show_code');
-    localStorage.setItem('vis.show_python_code', 'hidden');
-    expect(readCodeShown()).toBe(false);
-    expect(localStorage.getItem('vis.show_code')).toBe('hidden');
-    expect(localStorage.getItem('vis.show_python_code')).toBeNull();
-    setCodeShown(true);
-    localStorage.setItem('vis.show_python_code', 'hidden');
-    expect(readCodeShown()).toBe(true);
-    expect(localStorage.getItem('vis.show_python_code')).toBeNull();
-  } finally {
-    localStorage.removeItem('vis.show_python_code');
-    setCodeShown(true);
-  }
 });

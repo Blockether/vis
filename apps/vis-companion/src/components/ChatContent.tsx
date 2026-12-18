@@ -7,7 +7,6 @@ import {
   memo,
   useCallback,
   useContext,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -55,8 +54,6 @@ import {
 import {
   formCodeLanguage,
   isRuntimeCodeBlock,
-  useCodeShown,
-  useStepsSummarized,
 } from '../lib/transcript-display';
 import { isForkNotice, isLeaderCancelNotice, outlineEntry, PREVIEW_WIDTH } from '../lib/transcript-outline';
 import { useStickyOverlay } from '../lib/sticky-overlay';
@@ -1713,11 +1710,6 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
           >
             <Text variant="band-label" ink="error">Failed ×{failures.length}</Text>
           </CollapsibleTrigger>
-          {failures.every((card) => formatDuration(card.duration_ms) != null) && (
-            <span className="ml-auto font-mono text-ui text-code-duration">
-              {formatDuration(failures.reduce((total, card) => total + card.duration_ms!, 0))}
-            </span>
-          )}
         </div>
         <CollapsibleContent open={open}>
           {() => failures.map((card, index) => (
@@ -1756,7 +1748,6 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   showCode,
   interrupted,
   hasActivity,
-  duration,
   children,
 }: {
   value: string;
@@ -1764,7 +1755,6 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   showCode: boolean;
   interrupted: boolean;
   hasActivity: boolean;
-  duration: string | null;
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -1773,7 +1763,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
     <section className="relative z-0 min-w-0 border-l border-edge-strong px-3" data-execution-code>
-      <div className="flex min-h-7 min-w-0 items-center gap-2 mouse:min-h-6">
+      <div className="flex min-h-6 min-w-0 items-center gap-2 mouse:min-h-5">
         {showCode ? (
           <CollapsibleTrigger
             open={expanded}
@@ -1791,16 +1781,10 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
         ) : (
           <Text variant="band-label" ink="hint" className="min-w-0 flex-1">CODE</Text>
         )}
-        {duration && (
-          <span className="shrink-0 whitespace-nowrap font-mono text-ui tabular-nums text-code-duration mouse:text-meta">
-            {duration}
-          </span>
-        )}
-        {showCode && <CopyButton value={value} label="Copy code" size="sm" variant="edge" />}
       </div>
       {showCode ? (
         <CollapsibleContent open={expanded}>{() => (<>
-        <div data-code-body className={hasActivity ? undefined : 'last:pb-2'}>
+        <div data-code-body className={hasActivity ? undefined : 'last:pb-1'}>
           <SyntaxCodeBlock
             value={value}
             language={language}
@@ -2041,7 +2025,6 @@ const FormTrace = memo(function FormTrace({
   forms,
   live = false,
   rises = false,
-  showCode,
   liveViews,
   attachments,
   client,
@@ -2054,7 +2037,6 @@ const FormTrace = memo(function FormTrace({
   counted?: boolean;
   /** Rise into place. Only a call streamed while the reader watches rises. */
   rises?: boolean;
-  showCode: boolean;
   liveViews: LiveViewModel[];
   attachments: IterationAttachment[];
   client?: GatewayClient;
@@ -2068,7 +2050,7 @@ const FormTrace = memo(function FormTrace({
     .flatMap(toolCards)
     .filter((member) => member.error != null || resultBody(member) !== '');
   const showInterruptionInCode =
-    showCode && forms.some((member) => interruptedPython(member) && Boolean(formCode(member)));
+    forms.some((member) => interruptedPython(member) && Boolean(formCode(member)));
   // One result disclosure per execution group, matching the TUI. Keep errors
   // separate so they remain visible even while source and stdout are folded.
   // A failed call can print output before it fails; keep that output in RESULT.
@@ -2079,14 +2061,14 @@ const FormTrace = memo(function FormTrace({
   const { detected: detectedActivity, running, status } = formStep(form, live);
   const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
-  const codeShown = showCode && Boolean(code || stdout);
-  // The CODE head carries the measured time, so a failure does not paint it twice.
+  const codeShown = Boolean(code || stdout);
+  // A step shows no times inside its digest; the digest row says the time once.
   const failures = (
     showInterruptionInCode
       ? cards.filter((card) => !interruptedPython(card) || !formCode(card))
       : cards
   ).map((card) =>
-    codeShown && !interruptedPython(card) ? { ...card, duration_ms: undefined } : card,
+    ({ ...card, duration_ms: undefined }),
   );
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
@@ -2099,15 +2081,14 @@ const FormTrace = memo(function FormTrace({
         <CollapsibleFormCode
           value={code}
           language={formCodeLanguage(form)}
-          showCode={showCode && Boolean(code)}
+          showCode={Boolean(code)}
           interrupted={showInterruptionInCode}
           hasActivity={hasActivity}
-          duration={formatDuration(form.duration_ms)}
         >
           {stdout && <ToolCard form={{ stdout }} embedded />}
         </CollapsibleFormCode>
       )}
-      {showCode && <FailedCards cards={failures} />}
+      <FailedCards cards={failures} />
       <div
         className={hasActivity ? 'relative z-0 min-w-0 border-l border-edge-strong px-3' : 'min-w-0'}
         data-execution-group={hasActivity || undefined}
@@ -2344,7 +2325,7 @@ export const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 border-l border-edge-strong px-3 py-1 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 border-l border-edge-strong px-3 py-0.5 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
@@ -2355,7 +2336,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           open={expanded}
           variant="thinking"
           inlineChevron
-          className="mb-0.5 min-h-7 mouse:min-h-6"
+          className="min-h-6 mouse:min-h-5"
           tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
           data-search-toggle
           onClick={() => setExpandRequested((value) => !value)}
@@ -2363,7 +2344,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           <span className="min-w-0 truncate">THINKING</span>
         </CollapsibleTrigger>
       ) : (
-        <div className={`mb-0.5 flex min-h-7 items-center mouse:min-h-6 ${THINKING_LABEL}`}>THINKING</div>
+        <div className={`flex min-h-6 items-center mouse:min-h-5 ${THINKING_LABEL}`}>THINKING</div>
       )}
       {/* Sentences that normalization makes into paragraphs keep a 4px gap, not a blank line;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
@@ -3151,12 +3132,10 @@ function traceEntryKey(entry: TraceEntry): string {
 
 // The gateway puts the steps of a turn into runs (`run` on each step,
 // `contract/fixtures/trace-runs.json`). Adjacent visible steps of one run are one
-// segment with one digest. The client has no grouping rule of its own. With Compact
-// mode turned off (`summarize` false), each step is its own segment.
+// segment with one digest. The client has no grouping rule of its own.
 function buildSegments(
   iterations: TranscriptIteration[],
   answered: ReadonlySet<string> = NOTHING_ANSWERED,
-  summarize = true,
   answeredIds: ReadonlySet<string> = NOTHING_ANSWERED,
 ): TraceSegmentData[] {
   const seenPresentation = new Set(answeredIds);
@@ -3176,9 +3155,9 @@ function buildSegments(
   const segments: TraceSegmentData[] = [];
   let lastHead = '';
   visible.forEach((entry) => {
-    const head = summarize ? runHead(entry) : `step:${entry.index}`;
+    const head = runHead(entry);
     const open = segments.at(-1);
-    if (open && (head === lastHead || (summarize && joinsDigest(open, entry)))) open.items.push(entry);
+    if (open && (head === lastHead || joinsDigest(open, entry))) open.items.push(entry);
     else {
       segments.push({
         key: traceEntryKey(entry),
@@ -3198,8 +3177,6 @@ type TraceSegmentProps = {
   live: boolean;
   /** The newest step that the trace restored at mount. Only later steps enter. */
   restoredThrough: number;
-  showCode: boolean;
-  summarize: boolean;
   client?: GatewayClient;
   sid?: string;
   liveViews: LiveViewModel[];
@@ -3234,8 +3211,6 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   if (
     a.live !== b.live ||
     a.restoredThrough !== b.restoredThrough ||
-    a.showCode !== b.showCode ||
-    a.summarize !== b.summarize ||
     a.client !== b.client ||
     a.sid !== b.sid ||
     a.liveViews !== b.liveViews ||
@@ -3323,7 +3298,7 @@ function StepDigest({
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`relative ${title ? 'flex-1' : 'w-auto!'} min-h-6 after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative ${title ? 'flex-1' : 'w-auto!'} min-h-5 after:absolute after:inset-x-0 after:-inset-y-3 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className={title ? 'ml-auto shrink-0 pl-2' : 'min-w-0'}>
@@ -3602,8 +3577,6 @@ const TraceSegment = memo(function TraceSegment({
   segment,
   live,
   restoredThrough,
-  showCode,
-  summarize,
   client,
   sid,
   liveViews,
@@ -3629,10 +3602,9 @@ const TraceSegment = memo(function TraceSegment({
         if (hiddenForm(form)) return;
         const key = `${entry.index}-${formIndex}-${form.scope ?? 'form'}`;
         const isRuntimeCode = isRuntimeCodeBlock(form);
-        if (showFormCode(form, formCode(form)) || (!showCode && isRuntimeCode)) {
+        if (showFormCode(form, formCode(form))) {
           const pool = built.at(-1);
           if (
-            summarize &&
             isRuntimeCode &&
             !form.comment?.trim() &&
             pool?.kind === 'code' &&
@@ -3650,7 +3622,7 @@ const TraceSegment = memo(function TraceSegment({
       });
     });
     return built;
-  }, [segment, showCode, summarize]);
+  }, [segment]);
   const attachments = useMemo(() => segment.items.flatMap((entry) => entry.attachments), [segment]);
   // #429: an app that waits for the person keeps its block open, and its durable row lands
   // only when the block ends. Until then the owning step lists the open app itself.
@@ -3694,7 +3666,7 @@ const TraceSegment = memo(function TraceSegment({
   // thinking, code and Activity. Thinking without code gets the row too: a closed digest
   // holds all reasoning, so a band never paints loose and then jumps into a row when code
   // arrives. Mirrors the TUI (`transcript/bubble.rs`).
-  const digest = summarize && (chunks.length > 0 || !!thinking);
+  const digest = chunks.length > 0 || !!thinking;
   const expanded = !digest || open;
   // A closed digest shows no steps, the running step too: its row counts that step as
   // running. A step painted below the row flashed its code until it folded in.
@@ -3741,7 +3713,7 @@ const TraceSegment = memo(function TraceSegment({
       // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
       // A run without a note starts at its digest row, whose inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-1' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-1' : ''} ${enters ? transcriptEnterClass : ''}`}
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-0.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-0.5' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
@@ -3758,13 +3730,13 @@ const TraceSegment = memo(function TraceSegment({
       )}
       {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} data-search-parts={block.id} className="py-1.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
+        <div key={block.id} data-search-parts={block.id} className="py-1 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
           <ContentBlockView block={block} />
         </div>
       ))}
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
-        <div className="py-1.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
+        <div className="py-1 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
           <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
@@ -3787,7 +3759,7 @@ const TraceSegment = memo(function TraceSegment({
           glued to its own results), so the ONLY whitespace in the stack
           falls BETWEEN calls. */}
       {shownChunks.length > 0 && (
-        <div className="grid min-w-0 gap-1.5">
+        <div className="grid min-w-0 gap-1">
           {shownChunks.map((chunk) => {
             return (
               <div key={chunk.key} className="relative min-w-0">
@@ -3796,7 +3768,6 @@ const TraceSegment = memo(function TraceSegment({
                     forms={chunk.forms}
                     live={live}
                     rises={live && chunk.step > restoredThrough}
-                    showCode={showCode || !chunk.isRuntimeCode}
                     liveViews={liveViews}
                     attachments={attachments}
                     client={client}
@@ -3870,7 +3841,6 @@ export const IterationTrace = memo(function IterationTrace({
   whole = false,
   client,
   sid,
-  showCode: codeOverride,
   liveViews: sessionViews = NO_LIVE_VIEWS,
   beforeCard = false,
 }: {
@@ -3884,16 +3854,10 @@ export const IterationTrace = memo(function IterationTrace({
   whole?: boolean;
   client?: GatewayClient;
   sid?: string;
-  showCode?: boolean;
   liveViews?: LiveViewModel[];
   /** A card follows the trace, so its last step row keeps no blank space under the text. */
   beforeCard?: boolean;
 }) {
-  // Each display switch changes every mounted trace. Deferred, the switch shows its new state
-  // first, and the traces render in an interruptible background pass.
-  const preferredCode = useCodeShown();
-  const showCode = useDeferredValue(codeOverride ?? preferredCode);
-  const summarize = useDeferredValue(useStepsSummarized());
   const [liveViews, appViews] = useMemo(() => splitAppViews(sessionViews), [sessionViews]);
   // Identity in the ramp queue, so only the bottom-most trace backfills at once.
   const [rampId] = useState(() => Symbol('trace-ramp'));
@@ -3903,8 +3867,8 @@ export const IterationTrace = memo(function IterationTrace({
   const stepRef = useRef({ size: SEGMENT_RAMP_START, startedAt: 0 });
 
   const segments = useMemo(
-    () => buildSegments(iterations, answered, summarize, answeredIds),
-    [iterations, answered, summarize, answeredIds],
+    () => buildSegments(iterations, answered, answeredIds),
+    [iterations, answered, answeredIds],
   );
 
   // The newest step when the trace mounts. A session switch mounts a running turn again,
@@ -3924,26 +3888,18 @@ export const IterationTrace = memo(function IterationTrace({
   // frame and coming back, with the screen's anchor corrector chasing it both
   // ways. Measured on the simulator as a -294 px write followed by +294 px
   // 39 ms later, on a transcript nobody was touching.
-  // `mode` is the display mode that the count was made for. A changed mode mounts other
-  // segments in every mounted trace, so it starts the ramp again, also in a whole trace.
-  // Regression, user report: turning off Compact mode mounted every separate step at once.
-  const mode = `${summarize}/${showCode}`;
   const first = segments[0]?.key;
   const initialHeld = Math.max(0, segments.length - SEGMENT_FIRST_PAINT);
   const [ramp, setRamp] = useState(() => ({
-    mode,
     first,
     held: whole ? 0 : initialHeld,
-    restarted: false,
   }));
-  const remounting = ramp.mode !== mode;
 
   // The settled row can mount before the running bubble leaves. Honor `whole`
   // on that later handover too, and keep the steps mounted when the flag leaves.
   const shifted = first !== ramp.first;
   let hidden = Math.min(initialHeld, ramp.held);
-  if (remounting) hidden = initialHeld;
-  else if (whole && !ramp.restarted) hidden = 0;
+  if (whole) hidden = 0;
   else if (shifted) {
     // A page can prepend history and append live steps in the same commit. Locate the
     // previous start (possibly inside a joined digest), not the change in length.
@@ -3973,11 +3929,11 @@ export const IterationTrace = memo(function IterationTrace({
         held = Math.max(0, held - Math.min(need, SEGMENT_VIEWPORT_LIMIT - mounted));
       }
     }
-    if (remounting || shifted || held !== ramp.held) {
+    if (shifted || held !== ramp.held) {
       stepRef.current = { size: SEGMENT_RAMP_START, startedAt: 0 };
-      setRamp({ mode, first, held, restarted: remounting || ramp.restarted });
+      setRamp({ first, held });
     }
-  }, [first, hidden, mode, mounted, ramp, remounting, shifted]);
+  }, [first, hidden, mounted, ramp, shifted]);
 
   // The ramp mounts every segment: no trace folds its earlier steps. Digests keep a long
   // Compact turn short, and separate steps show every step, as in the TUI.
@@ -4033,25 +3989,23 @@ export const IterationTrace = memo(function IterationTrace({
             entry.forms.some(
               (form) =>
                 !hiddenForm(form) &&
-                (showFormCode(form, formCode(form)) || (!showCode && isRuntimeCodeBlock(form))) &&
+                showFormCode(form, formCode(form)) &&
                 liveOwnerMatches(view.owner, form.activity),
             ),
           ),
         ),
     );
     return strays.length > 0 ? strays : NO_LIVE_VIEWS;
-  }, [liveViews, segments, showCode]);
+  }, [liveViews, segments]);
   if (!segments.length) return null;
   const list = (
-      <div ref={rail} className="mb-1.5 flex flex-col gap-1.5" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
+      <div ref={rail} className="mb-1 flex flex-col gap-1" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
             segment={segment}
             live={live}
             restoredThrough={restoredThrough}
-            showCode={showCode}
-            summarize={summarize}
             client={client}
             sid={sid}
             liveViews={liveViews}
