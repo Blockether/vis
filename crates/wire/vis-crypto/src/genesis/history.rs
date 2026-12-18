@@ -1,5 +1,7 @@
 //! Signed transition log. Never pick a fork by time, arrival order or epoch.
 //! Missing parents require resync. Incompatible recovery roots require re-pairing.
+#[cfg(feature = "recovery")]
+pub mod recovery;
 use super::{Genesis, Keys, Object, check};
 use crate::IdentityId;
 use crate::jws::{Context, Invalid, PublicPair, Purpose, SigningPair};

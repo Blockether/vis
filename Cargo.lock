@@ -4616,6 +4616,7 @@ dependencies = [
  "base64ct",
  "ed25519-dalek",
  "ml-dsa",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.11.3",

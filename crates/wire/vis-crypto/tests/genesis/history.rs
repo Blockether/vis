@@ -1,6 +1,10 @@
 use super::{Genesis, IdentityId, Kind, body, pair, proofs};
 use vis_crypto::genesis::history::{Head, History, Journal, Record};
 
+#[cfg(feature = "recovery")]
+#[path = "history/recovery.rs"]
+mod recovery;
+
 pub(super) struct Store {
     id: IdentityId,
     seal: Option<Head>,
