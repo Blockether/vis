@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
 import { GatewayError } from '../lib/gateway';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
+const archivedAt = new Date(2026, 11, 18, 14, 36).getTime();
 const READ_ONLY = 'this session is archived and read-only - unarchive it to keep working';
 const composer = () => screen.queryByRole('textbox', { name: 'Message Vis' }) as HTMLTextAreaElement | null;
 const dialog = () => screen.queryByRole('dialog', { name: 'Session archived' });
@@ -17,26 +18,31 @@ describe('an archived session', () => {
 
   it('has no composer, only the Unarchive bar', () => {
     const submitTurn = vi.fn();
-    renderSessionScreen({ session: sessionFixture({ archived_at: 1717 }), client: { submitTurn } });
+    renderSessionScreen({ session: sessionFixture({ archived_at: archivedAt }), client: { submitTurn } });
 
     expect(composer()).toBeNull();
-    expect(screen.getByRole('button', { name: 'Unarchive' })).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Unarchive' });
+    expect(button).toHaveClass('rounded-none');
+    expect(screen.getByRole('status', { name: 'Archived' })).toHaveTextContent(/^Dec 18, 2026 · 14:36$/);
+    expect(button.closest('[data-composer-card]')).toBeNull();
+    expect(screen.getByText('Dec 18, 2026 · 14:36')).toHaveAttribute('datetime', new Date(archivedAt).toISOString());
+    expect(screen.queryByText(/Describe a change/)).toBeNull();
     expect(dialog()).toBeNull();
     expect(submitTurn).not.toHaveBeenCalled();
   });
 
-  it('says so in the middle when the archive arrives, and Unarchive gives the draft back', async () => {
+  it('replaces the composer when the archive arrives, and Unarchive gives the draft back', async () => {
     let answer!: (row: ReturnType<typeof sessionFixture>) => void;
     const session = vi.fn(() => new Promise<ReturnType<typeof sessionFixture>>((resolve) => { answer = resolve; }));
     const setSessionArchived = vi.fn(() => Promise.resolve(sessionFixture({ archived_at: null })));
     renderSessionScreen({ session: sessionFixture(), client: { session, setSessionArchived } });
     fireEvent.input(composer()!, { target: { value: 'Keep going' } });
 
-    await act(async () => answer(sessionFixture({ archived_at: 1717 })));
+    await act(async () => answer(sessionFixture({ archived_at: archivedAt })));
 
-    const shown = await screen.findByRole('dialog', { name: 'Session archived' });
+    expect(dialog()).toBeNull();
     expect(composer()).toBeNull();
-    fireEvent.click(within(shown).getByRole('button', { name: 'Unarchive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive' }));
 
     await waitFor(() => expect(composer()).not.toBeNull());
     expect(composer()!.value).toBe('Keep going');
@@ -44,31 +50,55 @@ describe('an archived session', () => {
     expect(setSessionArchived).toHaveBeenCalledWith('s1', false);
   });
 
-  it('says so in the middle when the gateway refuses a message', async () => {
+  it('reads the archive time after a refused send and preserves the draft', async () => {
     const submitTurn = vi.fn(() =>
       Promise.reject(
         new GatewayError(409, READ_ONLY, { error: { type: 'session-archived', message: READ_ONLY } }),
       ),
     );
-    renderSessionScreen({ client: { submitTurn } });
+    const session = vi.fn().mockResolvedValueOnce(sessionFixture()).mockResolvedValue(sessionFixture({ archived_at: archivedAt }));
+    const setSessionArchived = vi.fn().mockResolvedValue(sessionFixture());
+    renderSessionScreen({ client: { submitTurn, session, setSessionArchived } });
     fireEvent.input(composer()!, { target: { value: 'Keep going' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Session archived' })).toBeInTheDocument();
+    expect(await screen.findByText('Dec 18, 2026 · 14:36')).toBeInTheDocument();
+    expect(dialog()).toBeNull();
+    expect(composer()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive' }));
     await waitFor(() => expect(composer()!.value).toBe('Keep going'));
   });
 
-  it('keeps the dialog open with the reason when Unarchive fails', async () => {
+  it('does not let a late timestamp read undo an Unarchive', async () => {
+    let finish!: (row: ReturnType<typeof sessionFixture>) => void;
+    const pending = new Promise<ReturnType<typeof sessionFixture>>((resolve) => { finish = resolve; });
+    const session = vi.fn().mockResolvedValueOnce(sessionFixture()).mockReturnValue(pending);
+    const submitTurn = vi.fn().mockRejectedValue(
+      new GatewayError(409, READ_ONLY, { error: { type: 'session-archived', message: READ_ONLY } }),
+    );
+    const setSessionArchived = vi.fn().mockResolvedValue(sessionFixture());
+    renderSessionScreen({ client: { submitTurn, session, setSessionArchived } });
+    fireEvent.input(composer()!, { target: { value: 'Keep going' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Unarchive' }));
+    await waitFor(() => expect(composer()).not.toBeNull());
+    await act(async () => finish(sessionFixture({ archived_at: archivedAt })));
+    expect(composer()!.value).toBe('Keep going');
+    expect(dialog()).toBeNull();
+  });
+
+  it('shows the reason in the footer when Unarchive fails', async () => {
     let answer!: (row: ReturnType<typeof sessionFixture>) => void;
     const session = vi.fn(() => new Promise<ReturnType<typeof sessionFixture>>((resolve) => { answer = resolve; }));
     const setSessionArchived = vi.fn(() => Promise.reject(new Error('Gateway unreachable')));
     renderSessionScreen({ session: sessionFixture(), client: { session, setSessionArchived } });
-    await act(async () => answer(sessionFixture({ archived_at: 1717 })));
+    await act(async () => answer(sessionFixture({ archived_at: archivedAt })));
 
-    const shown = await screen.findByRole('dialog', { name: 'Session archived' });
-    fireEvent.click(within(shown).getByRole('button', { name: 'Unarchive' }));
+    expect(dialog()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive' }));
 
-    expect(await within(shown).findByRole('alert')).toHaveTextContent('Gateway unreachable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gateway unreachable');
     expect(composer()).toBeNull();
   });
 });

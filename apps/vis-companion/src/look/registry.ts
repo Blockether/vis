@@ -37,7 +37,7 @@ export const SCENES: Record<string, Scene> = {
     load: async () => (await import('./paste-chip')).PasteChipScene,
   },
   SessionArchived: {
-    states: ['dialog', 'dialog-error', 'bar', 'bar-error', 'busy'],
+    states: ['bar', 'bar-error', 'busy'],
     load: async () => (await import('./session-archived')).SessionArchivedScene,
   },
   CouncilReply: {

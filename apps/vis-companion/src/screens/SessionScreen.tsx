@@ -82,7 +82,7 @@ import { useCommands } from '../lib/commands';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from '../lib/live-voice-owner';
 import { AppRevealContext, SessionAppsReadContext, SessionAppViewsContext } from '../components/AppAttachment';
 import { SessionAppSlot } from '../components/SessionAppSlot';
-import { SessionArchivedBar, SessionArchivedDialog } from '../components/SessionArchived';
+import { SessionArchivedBar } from '../components/SessionArchived';
 import { fileFolders } from '../lib/file-folders';
 import { useVisitState } from '../lib/review-memory';
 import { APP_REVEAL_WAIT_MS, pickedSessionApp, revealedApp, sessionApps, type AppReveal } from '../lib/app-surfaces';
@@ -1228,18 +1228,6 @@ export function SessionScreen({
   );
   const openingTranscript = useMemo(() => client.cachedTranscript(sid), [client, sid]);
   const [session, setSession] = useState<Session | null>(() => client.cachedSession(sid));
-  // An archived session is read-only: the gateway takes no new turn in it.
-  const isArchived = session !== null && sessionIsArchived(session);
-  const [isUnarchiving, setUnarchiving] = useState(false);
-  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
-  // The dialog stands in the middle when the archive arrives while the reader is here.
-  const [isArchivedDialogOpen, setArchivedDialogOpen] = useState(false);
-  const archiveRevisionRef = useRef(0);
-  // The row on screen, for the open read: it says whether the archive is news to the reader.
-  const shownSessionRef = useRef(session);
-  useEffect(() => {
-    shownSessionRef.current = session;
-  }, [session]);
   const [transcriptRows, setTurns] = useState<TranscriptTurn[]>(() => openingTranscript ?? []);
   const [filedViews, setFiledViews] = useState<{
     client: GatewayClient; sid: string; records: ReadonlyMap<string, FiledView>;
@@ -1259,6 +1247,12 @@ export function SessionScreen({
   // typed on the FIRST frame; the effect below covers the cold start, where
   // storage still has to be read.
   const draftMessageId = draftMessageKey(client.base, sid);
+  // An archived session is read-only: the gateway takes no new turn in it.
+  const [refusedDraft, setRefusedDraft] = useState<string | null>(null);
+  const isArchived = refusedDraft === draftMessageId || (session !== null && sessionIsArchived(session));
+  const [isUnarchiving, setUnarchiving] = useState(false);
+  const [unarchiveError, setUnarchiveError] = useState<{ key: string; message: string } | null>(null);
+  const archiveRevisionRef = useRef(0);
   // Dictated audio waiting for a transcript is filed under the SAME identity as
   // the draft message, because that is what it becomes: unsent words belonging
   // to this gateway's copy of this session.
@@ -3568,12 +3562,7 @@ export function SessionScreen({
           recovery?.proveQueueRead(ids, covered, bound);
           const archiveMoved = archiveRevision !== archiveRevisionRef.current;
           setSession((current) => archiveMoved ? { ...opened.session, archived_at: current?.archived_at } : opened.session);
-          // A session shown as active that the gateway says is archived: say so in the middle.
-          // Opening a session already known as archived shows the bar alone.
-          const shown = shownSessionRef.current;
-          if (!archiveMoved && shown && !sessionIsArchived(shown) && sessionIsArchived(opened.session)) {
-            setArchivedDialogOpen(true);
-          }
+          if (!archiveMoved) setRefusedDraft(null);
           if (modelRevision === modelPrefRevisionRef.current) {
             const pref = opened.model.model ?? null;
             client.noteSessionModel(sid, pref);
@@ -5030,28 +5019,41 @@ export function SessionScreen({
     });
   }
 
-  // The composer shows an archive refusal next to the restored text. The banner is at the
-  // top of the transcript, out of sight in a long session.
   function showSendRefusal(cause: unknown) {
-    if (isArchivedRefusal(cause)) {
-      setUnarchiveError(null);
-      setArchivedDialogOpen(true);
-    } else setError((cause as Error).message);
+    if (!isArchivedRefusal(cause)) {
+      setError((cause as Error).message);
+      return;
+    }
+    // A refusal gives no timestamp. Keep the draft hidden while we read the row.
+    setRefusedDraft(draftMessageId);
+    setUnarchiveError(null);
+    const visit = intakeGenerationRef.current;
+    const revision = ++archiveRevisionRef.current;
+    void client.session(sid).then((row) => {
+      if (visit !== intakeGenerationRef.current || revision !== archiveRevisionRef.current) return;
+      setSession(row);
+      setRefusedDraft(null);
+    }, () => {
+      // The footer still offers Unarchive offline.
+    });
   }
 
   // Unarchive is the way back to work: the gateway answers the row it stamped.
   async function unarchive() {
+    const visit = intakeGenerationRef.current;
     setUnarchiving(true);
     setUnarchiveError(null);
     try {
       const row = await client.setSessionArchived(sid, false);
+      if (visit !== intakeGenerationRef.current) return;
       archiveRevisionRef.current += 1;
       setSession(row);
-      setArchivedDialogOpen(false);
+      setRefusedDraft(null);
     } catch (cause) {
-      setUnarchiveError((cause as Error).message);
+      if (visit === intakeGenerationRef.current) setUnarchiveError({ key: draftMessageId, message: (cause as Error).message });
+    } finally {
+      setUnarchiving(false);
     }
-    setUnarchiving(false);
   }
 
   async function send() {
@@ -7016,6 +7018,8 @@ export function SessionScreen({
       isArchived,
       toggle: () => void client.setSessionArchived(sid, !isArchived).then((row) => {
         archiveRevisionRef.current += 1;
+        setRefusedDraft(null);
+        setUnarchiveError(null);
         setSession(row);
       }, (cause: Error) => setError(cause.message)),
     } : undefined,
@@ -7259,7 +7263,7 @@ export function SessionScreen({
                         {waitNote}
                       </p>
                     ) : null
-                  ) : !turns.length && !runningTurn ? (
+                  ) : !turns.length && !runningTurn && !isArchived ? (
                     <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
                       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
                       <div className="mt-4 max-w-md">
@@ -7341,7 +7345,7 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'border-t border-edge pt-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'border-t border-edge pt-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* The composer fills the footer edge to edge and top to bottom. The footer's
               top line is its one border; focus shows as an accent line inside it. It takes the
@@ -7375,6 +7379,16 @@ export function SessionScreen({
             {!isSubagent && (
               <>
 
+              {isArchived && (
+                <SessionArchivedBar
+                  archivedAt={session?.archived_at}
+                  isUnarchiving={isUnarchiving}
+                  error={unarchiveError?.key === draftMessageId ? unarchiveError.message : null}
+                  onUnarchive={() => void unarchive()}
+                />
+              )}
+              {/* Keep the draft mounted while the footer replaces the input controls. */}
+              <div className={isArchived ? 'hidden' : 'contents'} hidden={isArchived}>
               {isVoicePanelShown && (
                 <div className="mb-1.5 empty:hidden">
                   <LiveVoicePanel
@@ -7435,15 +7449,9 @@ export function SessionScreen({
                   onSelect={completeSlash}
                 />
 
-              {isArchived && (
-                <SessionArchivedBar isUnarchiving={isUnarchiving} error={unarchiveError} onUnarchive={() => void unarchive()} />
-              )}
-
-              {/* `data-chord-anchor`: the C-x band stands above this frame, as wide as it.
-                An archived session hides it but keeps it mounted, so the draft comes back. */}
+              {/* The C-x band stands above this frame, as wide as it. */}
               <div
                 data-chord-anchor
-                hidden={isArchived}
                 onDragEnter={handleDragOver}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
@@ -7800,15 +7808,8 @@ export function SessionScreen({
                 </div>
               </div>
               </div>
+              </div>
               </>
-            )}
-            {isArchivedDialogOpen && !isSubagent && (
-              <SessionArchivedDialog
-                isUnarchiving={isUnarchiving}
-                error={unarchiveError}
-                onUnarchive={() => void unarchive()}
-                onClose={() => setArchivedDialogOpen(false)}
-              />
             )}
           </footer>
         </section>

@@ -1,57 +1,37 @@
-import { ArchiveIcon } from 'lucide-react';
+import { ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
 
 type ArchivedProps = {
+  archivedAt?: number | null;
   isUnarchiving: boolean;
-  /** Why the last Unarchive failed. */
   error?: string | null;
   onUnarchive: () => void;
 };
 
-/** Says, in the middle of the session, that the session was archived while it was open. */
-export function SessionArchivedDialog({ isUnarchiving, error, onUnarchive, onClose }: ArchivedProps & { onClose: () => void }) {
-  return (
-    <Dialog
-      variant="fit"
-      within="session"
-      onOpenChange={onClose}
-      // A notice, not a sheet: it stands in the middle on a phone too, over a dimmed session.
-      className="items-center bg-black/40 px-4"
-    >
-      <DialogContent
-        title="Session archived"
-        onClose={onClose}
-        manageFocus
-        className="border border-dialog-edge pt-0 pb-0 shadow-float starting:translate-y-2"
-      >
-        <div className="space-y-3 p-3 font-mono text-ui text-dialog-foreground">
-          <p>This session was archived. Unarchive it to keep working.</p>
-          {error && (
-            <p role="alert" className="text-err-ink">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end">
-            <Button size="sm" autoFocus disabled={isUnarchiving} onClick={onUnarchive}>
-              {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
+const date = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-/** Stands where the composer stands while the session is archived. */
-export function SessionArchivedBar({ isUnarchiving, error, onUnarchive }: ArchivedProps) {
+export function SessionArchivedBar({ archivedAt, isUnarchiving, error, onUnarchive }: ArchivedProps) {
+  const at = archivedAt == null ? null : new Date(archivedAt);
   return (
-    <div className="flex min-h-11 items-center gap-2 border border-field-edge bg-panel-2 px-3 font-mono text-ui text-dialog-hint mouse:min-h-9">
-      <ArchiveIcon aria-hidden className="size-4 shrink-0" />
-      <span role={error ? 'alert' : undefined} className={`min-w-0 flex-1 truncate ${error ? 'text-err-ink' : ''}`}>
-        {error ?? 'Archived'}
-      </span>
-      <Button size="sm" variant="outline" disabled={isUnarchiving} onClick={onUnarchive}>
+    <div className="flex items-center gap-2.5 border-t border-edge bg-panel-2 px-4 py-3 font-mono text-body text-dialog-foreground">
+      <ArchiveIcon aria-hidden className="size-4 shrink-0 text-accent-ink" />
+      <div className="min-w-0 flex-1">
+        <div role="status" aria-label="Archived" className="text-ui text-dialog-hint">
+          {at && (
+            <time dateTime={at.toISOString()}>
+              {date.format(at)} · {clock.format(at)}
+            </time>
+          )}
+        </div>
+        {error && <p role="alert" className="break-words text-ui text-err-ink">{error}</p>}
+      </div>
+      <Button
+        className="inline-flex h-9 shrink-0 items-center gap-2 rounded-none px-3.5 text-body font-semibold sm:px-3.5 blockether-dark:border-accent-ink blockether-dark:bg-accent-ink"
+        disabled={isUnarchiving}
+        onClick={onUnarchive}
+      >
+        <ArchiveRestoreIcon aria-hidden className="size-4" />
         {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
       </Button>
     </div>
