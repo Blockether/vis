@@ -6945,6 +6945,7 @@ export function SessionScreen({
                 : 'Dictate message'
           }
           title="Dictate message"
+          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent"
         >
           <MicIcon />
         </Button>
@@ -6958,6 +6959,7 @@ export function SessionScreen({
           disabled={liveVoiceActive || isArchived}
           aria-label="Start hands-free voice"
           title="Hands-free voice"
+          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent"
         >
           <LiveVoiceIcon />
         </Button>
@@ -7714,16 +7716,16 @@ export function SessionScreen({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                  {/* Each control is a framed box like the model pill; its edge meets the text's. */}
-                  <div className="flex">
+                  {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
+                  <div className="flex items-center gap-4">
                   <ComposerAttachmentPicker
                     accept={attachmentIntake.accept}
                     disabled={attachmentIntake.disabled}
                     commands={attachmentCommands}
                   />
-                  </div>
                   {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
                   {renderVoiceControl()}
+                  </div>
                   {isActive && (nativeAudio || videoRoute) && (
                     <NativeRecorder
                       key={sid}
