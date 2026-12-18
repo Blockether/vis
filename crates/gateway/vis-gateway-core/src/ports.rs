@@ -1,5 +1,6 @@
 //! Facts and I/O supplied by a host.
 
+pub mod identity;
 mod inference;
 pub use inference::*;
 
