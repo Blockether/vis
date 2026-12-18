@@ -16,6 +16,8 @@ use std::path::Path;
 
 #[cfg(unix)]
 pub(crate) use owners::owners;
+#[cfg(unix)]
+pub(crate) use state::collect;
 
 #[cfg(not(unix))]
 pub(super) fn apply(_: &Path, _: &Path, _: &str, _: &Value) -> Result<Value, String> {

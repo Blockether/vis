@@ -1,6 +1,8 @@
 //! Persist checkpoints and content independently; restore only unchanged live files.
 
 use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
     ffi::CString,
     fs::File,
     io::{self, Read},
@@ -21,11 +23,80 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Stores hold a shared lock from the first scan through the last save. Skip a busy pool.
+pub(crate) fn collect(home: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let root = home.canonicalize()?.join("review");
+    let review = match safe::root(&root) {
+        Err(error) if missing(&error) => return Ok(()),
+        other => other?,
+    };
+    let objects = safe::subdir(&review, &CString::new("objects")?)?;
+    match objects.try_lock() {
+        Ok(()) => (),
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(std::fs::TryLockError::Error(error)) => return Err(error),
+    }
+    let journals = safe::subdir(&review, &CString::new("journals")?)?;
+    let mut live = BTreeSet::new();
+    // Any unreadable journal or incomplete directory listing must abort before deletion.
+    let path = root.join("journals");
+    let entries = std::fs::read_dir(&path)?;
+    let actual = std::fs::symlink_metadata(&path)?;
+    let pinned = journals.metadata()?;
+    if (actual.dev(), actual.ino()) != (pinned.dev(), pinned.ino()) {
+        return Err(io::Error::other(
+            "Review journals changed during collection",
+        ));
+    }
+    for entry in entries {
+        let name = entry?.file_name();
+        let key = name.as_encoded_bytes();
+        if !digest_name(key) {
+            continue;
+        }
+        let file = safe::input(&journals, &CString::new(key)?)?;
+        let journal: Journal = serde_json::from_reader(file)?;
+        live.extend(references(&journal).map(str::to_owned));
+    }
+    for name in safe::names(&objects, Instant::now() + Duration::from_secs(30))? {
+        if digest_name(name.as_bytes()) && !live.contains(name.to_str().map_err(io::Error::other)?)
+        {
+            safe::remove(&objects, &name)?;
+        }
+    }
+    Ok(())
+}
+
+fn digest_name(name: &[u8]) -> bool {
+    name.len() == 64 && name.iter().all(u8::is_ascii_hexdigit)
+}
+
+#[derive(Debug, Default)]
+struct Pending {
+    bytes: usize,
+    blobs: BTreeMap<String, Vec<u8>>,
+}
+
+fn references(journal: &Journal) -> impl Iterator<Item = &str> {
+    journal
+        .baseline
+        .values()
+        .chain(journal.steps.iter().flat_map(|step| {
+            step.changes
+                .values()
+                .flat_map(|change| change.before.iter().chain(&change.after))
+        }))
+        .filter(|blob| blob.kept)
+        .map(|blob| blob.digest.as_str())
+}
+
 #[derive(Debug)]
 pub(super) struct Store {
     pub(super) root: PathBuf,
     workspace: File,
     excluded: Option<PathBuf>,
+    pending: RefCell<Pending>,
     objects: File,
     journals: File,
 }
@@ -50,11 +121,13 @@ impl Store {
             let excluded = excluded.strip_prefix(&root).ok().map(Path::to_path_buf);
             let review = safe::dir(&safe::root(&home)?, "review")?;
             let objects = safe::dir(&review, "objects")?;
+            objects.lock_shared()?;
             let journals = safe::dir(&review, "journals")?;
             Ok(Self {
                 root,
                 workspace,
                 excluded,
+                pending: RefCell::default(),
                 objects,
                 journals,
             })
@@ -72,6 +145,22 @@ impl Store {
 
     pub(super) fn allowed(&self, path: &str) -> bool {
         safe::valid(path)
+            && !path.split('/').any(|part| {
+                matches!(
+                    part,
+                    ".todos"
+                        | ".cpcache"
+                        | "__pycache__"
+                        | ".pytest_cache"
+                        | ".mypy_cache"
+                        | ".ruff_cache"
+                )
+            })
+            && !["-wal", "-shm", "-journal"].iter().any(|suffix| {
+                path.strip_suffix(suffix).is_some_and(|db| {
+                    db.ends_with(".db") || db.ends_with(".sqlite") || db.ends_with(".sqlite3")
+                })
+            })
             && !self
                 .excluded
                 .as_ref()
@@ -92,8 +181,45 @@ impl Store {
     pub(super) fn save(&self, sid: &str, journal: &Journal) -> Result<(), String> {
         let name = c_name(&self.key(sid))?;
         let data = serde_json::to_vec(journal).map_err(|error| error.to_string())?;
-        safe::write(&self.journals, &name, 0o600, &data, || Ok(()))
-            .map_err(|error| error.to_string())
+        // Serialize publication and rollback across workspaces sharing this object pool.
+        let publish = || -> io::Result<()> {
+            let lock = safe::subdir(&self.journals, &CString::new(".")?)?;
+            lock.lock()?;
+            let mut pending = self.pending.borrow_mut();
+            let mut created = Vec::new();
+            let mut commit = || -> io::Result<()> {
+                for digest in references(journal).collect::<BTreeSet<_>>() {
+                    let Some(bytes) = pending.blobs.get(digest) else {
+                        continue;
+                    };
+                    let key = CString::new(digest)?;
+                    match safe::input(&self.objects, &key) {
+                        Ok(_) => continue,
+                        Err(error) if missing(&error) => (),
+                        Err(error) => return Err(error),
+                    }
+                    safe::write(&self.objects, &key, 0o600, bytes, || Ok(()))?;
+                    created.push(key);
+                }
+                safe::write(&self.journals, &name, 0o600, &data, || Ok(()))
+            };
+            if let Err(error) = commit() {
+                for key in created {
+                    safe::remove(&self.objects, &key)?;
+                }
+                return Err(error);
+            }
+            for key in created {
+                if let Some(bytes) = pending
+                    .blobs
+                    .remove(key.to_str().map_err(io::Error::other)?)
+                {
+                    pending.bytes -= bytes.len();
+                }
+            }
+            Ok(())
+        };
+        publish().map_err(|error| error.to_string())
     }
 
     fn git(&self) -> Command {
@@ -281,7 +407,7 @@ impl Store {
         match read() {
             Ok((blob, bytes)) => {
                 if let Some(bytes) = bytes {
-                    self.keep(&blob, &bytes)?;
+                    self.stage(&blob, bytes)?;
                 }
                 out.insert(path.into(), blob);
                 Ok(())
@@ -297,15 +423,29 @@ impl Store {
         }
     }
 
-    fn keep(&self, blob: &Blob, bytes: &[u8]) -> io::Result<()> {
-        let name = c_name(&blob.digest).map_err(io::Error::other)?;
-        match safe::input(&self.objects, &name) {
-            Ok(_) => Ok(()),
-            Err(error) if missing(&error) => {
-                safe::write(&self.objects, &name, 0o600, bytes, || Ok(()))
-            }
-            Err(error) => Err(error),
+    fn stage(&self, blob: &Blob, bytes: Vec<u8>) -> io::Result<()> {
+        let mut pending = self.pending.borrow_mut();
+        if pending.blobs.contains_key(&blob.digest) {
+            return Ok(());
         }
+        let name = CString::new(blob.digest.as_str())?;
+        // Never reuse a new object while another publisher can still roll it back.
+        self.journals.lock_shared()?;
+        let found = safe::input(&self.objects, &name);
+        self.journals.unlock()?;
+        match found {
+            Ok(_) => return Ok(()),
+            Err(error) if missing(&error) => (),
+            Err(error) => return Err(error),
+        }
+        if pending.bytes.saturating_add(bytes.len()) > 128 * 1024 * 1024 {
+            return Err(io::Error::other(
+                "Review snapshot exceeds 128 MiB of new content.",
+            ));
+        }
+        pending.bytes += bytes.len();
+        pending.blobs.insert(blob.digest.clone(), bytes);
+        Ok(())
     }
 
     pub(super) fn bytes(&self, blob: &Blob) -> Result<Option<Vec<u8>>, String> {

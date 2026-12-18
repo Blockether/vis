@@ -8,6 +8,67 @@ use serde_json::{Value, json};
 
 use super::{Step, apply, named_paths};
 
+#[test]
+fn volatile_state_is_not_checkpointed() {
+    let ws = Workspace::new();
+    let store = super::Store::open(&ws.home, &ws.root).unwrap();
+    for path in [
+        ".todos/issues.db",
+        ".todos/command_usage.jsonl",
+        "db.sqlite-wal",
+        "nested/.cpcache/a",
+        "nested/ops.db-journal",
+        "x.sqlite3-shm",
+        "app/__pycache__/a.pyc",
+    ] {
+        assert!(!store.allowed(path), "{path}");
+    }
+    for path in ["src/main.rs", "fixtures/example.sql", "db/schema.json"] {
+        assert!(store.allowed(path));
+    }
+}
+
+#[test]
+fn unpublished_snapshots_leave_no_objects() {
+    let ws = Workspace::new();
+    ws.write("a", "unique");
+    let store = super::Store::open(&ws.home, &ws.root).unwrap();
+    let snapshot = store.snapshot(None).unwrap();
+    let objects = ws.home.join("review/objects");
+    assert_eq!(fs::read_dir(&objects).unwrap().count(), 0);
+    fs::create_dir(ws.home.join("review/journals").join(store.key("s"))).unwrap();
+    assert!(store.save("s", &super::Journal::new(snapshot)).is_err());
+    assert_eq!(fs::read_dir(objects).unwrap().count(), 0);
+}
+
+#[test]
+fn collection_protects_active_steps_history_and_unreadable_journals() {
+    let ws = Workspace::new();
+    ws.write("a", "baseline");
+    let step = ws.step("s", None, "");
+    let objects = ws.home.join("review/objects");
+    let orphan = objects.join("a".repeat(64));
+    fs::write(&orphan, "unused").unwrap();
+    super::collect(&ws.home).unwrap();
+    assert!(orphan.exists());
+    ws.write("a", "intermediate");
+    step.finish().unwrap();
+    let step = ws.step("s", None, "");
+    ws.write("a", "latest");
+    step.finish().unwrap();
+    let invalid = ws.home.join("review/journals").join("b".repeat(64));
+    fs::write(&invalid, "bad").unwrap();
+    assert!(super::collect(&ws.home).is_err());
+    assert!(orphan.exists());
+    fs::remove_file(invalid).unwrap();
+    super::collect(&ws.home).unwrap();
+    assert!(!orphan.exists());
+    for value in ["baseline", "intermediate", "latest"] {
+        let digest = vis_codec::etag::sha256_hex(value.as_bytes());
+        assert_eq!(fs::read(objects.join(digest)).unwrap(), value.as_bytes());
+    }
+}
+
 struct Workspace {
     temp: PathBuf,
     home: PathBuf,
