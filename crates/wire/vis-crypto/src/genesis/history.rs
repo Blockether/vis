@@ -33,13 +33,6 @@ pub struct Record {
 
 impl Change {
     fn document(&self, id: IdentityId) -> Result<Vec<u8>, Invalid> {
-        if self.parents.is_empty()
-            || self.parents.len() > 128
-            || !self.parents.windows(2).all(|p| p[0] < p[1])
-            || !(1..=9_007_199_254_740_991).contains(&self.epoch)
-        {
-            return Err(Invalid);
-        }
         #[derive(Serialize)]
         struct Body {
             epoch: u64,
@@ -47,6 +40,13 @@ impl Change {
             identity: Object<Keys>,
             parents: Vec<String>,
             recovery: Option<Object<Keys>>,
+        }
+        if self.parents.is_empty()
+            || self.parents.len() > 128
+            || !self.parents.is_sorted_by(|a, b| a < b)
+            || !(1..=9_007_199_254_740_991).contains(&self.epoch)
+        {
+            return Err(Invalid);
         }
         serde_json::to_vec(&Body {
             epoch: self.epoch,
@@ -143,6 +143,19 @@ impl History {
         Some((node.epoch, &node.identity))
     }
 
+    fn check_unused_keys(&self, change: &Change, past: &BTreeSet<Head>) -> Result<(), Invalid> {
+        for head in past.iter().chain(&change.parents) {
+            let node = self.nodes.get(head).ok_or(Invalid)?;
+            if std::iter::once(&change.identity)
+                .chain(&change.recovery)
+                .any(|new| overlaps(new, &node.identity) || overlaps(new, &node.recovery))
+            {
+                return Err(Invalid);
+            }
+        }
+        Ok(())
+    }
+
     fn prior(&self, change: &Change) -> Result<(&PublicPair, Context), Invalid> {
         let recovery = change.recovery.is_some();
         if !recovery && change.parents.len() != 1 {
@@ -183,14 +196,7 @@ impl History {
         if change.parents.iter().any(|h| past.contains(h)) {
             return Err(Invalid);
         }
-        for head in past.iter().chain(&change.parents) {
-            let node = self.nodes.get(head).ok_or(Invalid)?;
-            for new in std::iter::once(&change.identity).chain(&change.recovery) {
-                if overlaps(new, &node.identity) || overlaps(new, &node.recovery) {
-                    return Err(Invalid);
-                }
-            }
-        }
+        self.check_unused_keys(change, &past)?;
         check(
             &change.identity,
             change.recovery.as_ref().unwrap_or(&first.recovery),

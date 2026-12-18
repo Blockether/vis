@@ -95,13 +95,45 @@ const RUNS: &[&[&str]] = &[&[
 
 type Counts = BTreeMap<String, BTreeMap<String, usize>>;
 
-fn main() -> io::Result<()> {
-    vis_dev::run(check)
+/// Run only on explicitly selected packages. Never lower a partial baseline.
+pub fn packages(root: &Path, names: &[&str]) -> io::Result<()> {
+    if names.is_empty()
+        || names.iter().any(|name| {
+            name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+    {
+        return Err(io::Error::other("usage: vis-lint-packages <package>..."));
+    }
+    let mut args = vec!["--locked", "--lib", "--bins"];
+    for name in names {
+        args.extend(["-p", name]);
+    }
+    let baseline: BTreeMap<String, Counts> =
+        serde_json::from_slice(&fs::read(root.join(BASELINE))?)?;
+    let os = std::env::consts::OS;
+    let allowed = baseline
+        .get(os)
+        .ok_or_else(|| io::Error::other(format!("No lint counts for {os}")))?;
+    let present = scan(root, None, &[&args], false)?;
+    reject_increases(os, &compare(allowed, &present).0)
+}
+
+fn reject_increases(os: &str, up: &[String]) -> io::Result<()> {
+    if up.is_empty() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "Lint count went up on {os}. Fix the new findings in non-test code:\n{}",
+        up.join("\n")
+    )))
 }
 
 /// `lint-ratchet [--lower] [--target <triple>]`. Each OS has its own counts:
 /// code under `cfg(target_os)` differs.
-fn check(root: &Path, args: &[&str]) -> io::Result<()> {
+pub fn workspace(root: &Path, args: &[&str]) -> io::Result<()> {
     let (lower, target) = match args {
         [] => (false, None),
         ["--lower"] => (true, None),
@@ -121,18 +153,13 @@ fn check(root: &Path, args: &[&str]) -> io::Result<()> {
             "{BASELINE} has no counts for {os}. Run the ratchet on {os} with --lower once."
         ))
     });
-    let present = scan(root, target)?;
+    let present = scan(root, target, RUNS, true)?;
     let (up, down) = match &allowed {
         Ok(allowed) => compare(allowed, &present),
         Err(_) if lower => (Vec::new(), Vec::new()),
         Err(error) => return Err(io::Error::other(error.to_string())),
     };
-    if !up.is_empty() {
-        return Err(io::Error::other(format!(
-            "Lint count went up on {os}. Fix the new findings in non-test code:\n{}",
-            up.join("\n")
-        )));
-    }
+    reject_increases(os, &up)?;
     if lower {
         baseline.insert(os.into(), present.clone());
         let mut bytes = serde_json::to_vec_pretty(&json!(baseline))?;
@@ -186,20 +213,25 @@ fn compare(allowed: &Counts, present: &Counts) -> (Vec<String>, Vec<String>) {
     (up, down)
 }
 
-fn scan(root: &Path, target: Option<&str>) -> io::Result<Counts> {
+fn scan(
+    root: &Path,
+    target: Option<&str>,
+    runs: &[&[&str]],
+    workspace: bool,
+) -> io::Result<Counts> {
     let mut flags = Vec::new();
     for lint in LINTS {
         flags.extend(["-W", lint]);
     }
-    let dir = vis_dev::build_dir(root).join("lint-ratchet");
+    let dir = workspace.then(|| crate::build_dir(root).join("lint-ratchet"));
     let mut seen = BTreeSet::new();
     let mut counts = Counts::new();
-    for run in RUNS {
+    for run in runs {
         // A separate dir under the build dir keeps the cache of the -D warnings Clippy run.
         let mut child = Command::new(env!("CARGO"))
             .args(["clippy", "--quiet", "--message-format=json"])
-            .arg("--target-dir")
-            .arg(&dir)
+            .args(dir.as_ref().map(|_| "--target-dir"))
+            .args(&dir)
             .args(
                 target
                     .map(|target| ["--target", target])

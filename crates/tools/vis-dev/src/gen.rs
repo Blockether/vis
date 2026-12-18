@@ -278,7 +278,7 @@ fn media(schema: &Value) -> std::io::Result<String> {
          pub(crate) const BY_EXTENSION: &[(&str, &str)] = &[\n",
     );
     for (extension, media) in rows {
-        let _ = writeln!(out, "    ({extension:?}, {media:?}),");
+        writeln!(out, "    ({extension:?}, {media:?}),").map_err(std::io::Error::other)?;
     }
     out.push_str("];\n");
     Ok(out)

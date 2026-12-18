@@ -117,17 +117,31 @@ if [ "$scope" = quick ]; then
     done
 
     # Include local commits, staged edits and untracked files, even in mixed changes.
-    changed=$(git diff --name-only --no-renames "$base" --)
-    new=$(git ls-files --others --exclude-standard)
     companion=0
     checks=0
-    while IFS= read -r path; do
+    packages=()
+    while IFS= read -r -d '' path; do
         case "$path" in
             apps/vis-companion/*) companion=1 ;;
+            crates/*.rs|crates/*/Cargo.toml)
+                dir=${path%/*}
+                while [[ $dir != crates && ! -f $dir/Cargo.toml ]]; do dir=${dir%/*}; done
+                [[ $dir != crates ]] && packages+=("${dir##*/}")
+                ;;
             .gitignore|bin/check|bin/test-check|bin/test-pre-push|.githooks/pre-push|rustfmt.toml|bin/check-layout|bin/check-reasons) checks=1 ;;
         esac
-    done <<< "$changed
-$new"
+    done < <(
+        git diff --name-only --no-renames -z "$base" --
+        git ls-files --others --exclude-standard -z
+    )
+    if (( ${#packages[@]} )); then
+        selected=()
+        while IFS= read -r name; do
+            if [[ $name == testkit ]]; then name=vis-testkit; fi
+            selected+=("$name")
+        done < <(printf '%s\n' "${packages[@]}" | LC_ALL=C sort -u)
+        cargo run -q --locked --bin vis-lint-packages -- "${selected[@]}"
+    fi
     if (( companion )); then
         (
             cd apps/vis-companion

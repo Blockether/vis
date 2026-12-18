@@ -1,4 +1,6 @@
 //! Common paths and arguments for standalone development binaries.
+pub mod lint_ratchet;
+
 use std::io;
 use std::path::{Path, PathBuf};
 

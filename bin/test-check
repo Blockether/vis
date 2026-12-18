@@ -15,6 +15,7 @@ export PATH="$repo/bin:$PATH"
 cat >bin/cargo <<'EOF'
 #!/bin/sh
 echo cargo "$@"
+if [ "$5" = vis-lint-packages ]; then exit 0; fi
 exit 42
 EOF
 cat >bin/npm <<'EOF'
@@ -49,6 +50,24 @@ quick() {
     echo "$out" | grep -q '^NOT RUN: workspace release windows'
 }
 quick
+mkdir -p crates/wire/sample/src crates/testkit
+printf '[package]\nname = "sample"\n' >crates/wire/sample/Cargo.toml
+printf '[package]\nname = "vis-testkit"\n' >crates/testkit/Cargo.toml
+touch crates/wire/sample/src/a.rs crates/wire/sample/src/b.rs
+git add crates/testkit/Cargo.toml
+quick
+echo "$out" | grep -q '^cargo run -q --locked --bin vis-lint-packages -- sample vis-testkit$'
+git rm -q -f crates/testkit/Cargo.toml
+git add crates/wire/sample
+commit
+git update-ref refs/remotes/origin/main HEAD
+touch 'crates/wire/sample/src/zażółć.rs'
+quick
+echo "$out" | grep -q '^cargo run -q --locked --bin vis-lint-packages -- sample$'
+rm 'crates/wire/sample/src/zażółć.rs'
+git rm -qr crates/wire/sample
+commit
+git update-ref refs/remotes/origin/main HEAD
 touch README.md
 quick
 rm README.md

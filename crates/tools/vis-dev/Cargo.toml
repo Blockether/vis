@@ -20,7 +20,11 @@ path = "src/changelog.rs"
 
 [[bin]]
 name = "vis-lint-ratchet"
-path = "src/lint_ratchet.rs"
+path = "src/lint_workspace.rs"
+
+[[bin]]
+name = "vis-lint-packages"
+path = "src/lint_packages.rs"
 
 [[bin]]
 name = "vis-runtime-names"
