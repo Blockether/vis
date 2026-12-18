@@ -27,22 +27,22 @@ use std::{
 #[cfg(not(target_arch = "aarch64"))]
 const DLL: (&str, &str) = (
     "visjail.dll",
-    "9cffc49f5c46b6e26dd05d40548e547cf4d260ca5906f718eb4c38328c65de09",
+    "9dc8223c53a5ae560b62eae3937861b852bf975da9fdc1dd66168eeb33ac95ab",
 );
 #[cfg(not(target_arch = "aarch64"))]
 const HELPER: (&str, &str) = (
     "visjail-ui.exe",
-    "124c6c3559295841e0f056cf37acf84a6e577379691a9c3a212081d039661fd0",
+    "0d015f95ad98f09ec671ff570bd0547fa19f51c13e32db1b0651d62e09ecacb9",
 );
 #[cfg(target_arch = "aarch64")]
 const DLL: (&str, &str) = (
     "visjail.dll",
-    "1a0cb3956757f6912013ec9bb82a439f45798d5de2fe3974df7483aaedaedd8e",
+    "d5dbb66b432590256e87482a608df709896c4e4fbf0d1c75bbf3ee43aaa7e086",
 );
 #[cfg(target_arch = "aarch64")]
 const HELPER: (&str, &str) = (
     "visjail-ui.exe",
-    "84767af3617ddcdf0ebacf7dc97444670a8c575bbcb7dfced59a3580f8bdc6d6",
+    "347b8693949960d82c139dc8014a11f318240a7b945910f2f5da3f48105cdd4c",
 );
 /// The release folder of the jail for this architecture.
 const PLATFORM: &str = if cfg!(target_arch = "aarch64") {
@@ -112,6 +112,8 @@ struct Context {
     lib: Arc<Library>,
     directory: PathBuf,
     context: i32,
+    /// The gateway proxy port that each spawn reaches through the relay; 0 for none.
+    proxy_port: i32,
     failed: bool,
     closed: bool,
 }
@@ -180,6 +182,7 @@ impl WindowsJail<Preparing> {
                 lib,
                 directory,
                 context,
+                proxy_port: 0,
                 failed: false,
                 closed: false,
             },
@@ -276,6 +279,15 @@ impl WindowsJail<Preparing> {
             inner: self.inner,
             state: PhantomData,
         })
+    }
+}
+
+impl WindowsJail<Sealed> {
+    /// Send each later spawn's network through the gateway proxy on `port`.
+    /// The provider starts a relay in the container and rewrites the proxy
+    /// address in the environment. Direct network stays closed.
+    pub fn route_proxy(&mut self, port: u16) {
+        self.inner.proxy_port = i32::from(port);
     }
 }
 
@@ -380,7 +392,7 @@ impl WindowsJail<Sealed> {
                     4 | request.mode,
                     request.rows,
                     request.columns,
-                    0,
+                    self.inner.proxy_port,
                     0,
                     ops.as_ptr(),
                     op_count,
@@ -393,7 +405,7 @@ impl WindowsJail<Sealed> {
             }
         } else {
             // SAFETY: strings and NUL-delimited blobs live through the call. The
-            // result contains four integers. Require CONFINED and no network ports.
+            // result contains four integers. Require CONFINED; only the proxy port, no inbound port.
             unsafe {
                 (self.inner.lib.symbols.spawn)(
                     request.args.as_ptr().cast(),
@@ -405,7 +417,7 @@ impl WindowsJail<Sealed> {
                     4 | request.mode,
                     request.rows,
                     request.columns,
-                    0,
+                    self.inner.proxy_port,
                     0,
                     result.as_mut_ptr(),
                     error.as_mut_ptr().cast(),

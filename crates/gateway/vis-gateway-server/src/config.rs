@@ -146,17 +146,10 @@ pub(crate) async fn read_config(
     Ok(config)
 }
 
-/// A Windows session command has no network, inbound ports or keychain.
-const NO_NETWORK: &str = "Session commands on Windows have no network, so this rule does not apply to them. Extension proxies use it.";
-
 /// Keys that a Windows gateway reads but does not apply to session commands.
-/// On macOS and Linux, the jail applies each of them.
-const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 7] = [
-    ("/jail/network/allowed_domains", None, NO_NETWORK),
-    ("/jail/network/denied_domains", None, NO_NETWORK),
-    ("/jail/network/exclude_domains", None, NO_NETWORK),
-    ("/jail/network/allow_private", None, NO_NETWORK),
-    ("/jail/network/rules", None, NO_NETWORK),
+/// On macOS and Linux, the jail applies each of them. Network rules apply on
+/// Windows too: session commands reach the network through the session proxy.
+const UNAPPLIED: [(&str, Option<serde_json::Value>, &str); 2] = [
     (
         "/jail/network/inbound_ports",
         None,
@@ -479,8 +472,6 @@ mod tests {
         // The macOS and Linux jails apply each key, and jail.enabled false is valid.
         let expected = if cfg!(windows) {
             vec![
-                warning("jail.network.allowed_domains"),
-                warning("jail.network.allow_private"),
                 warning("jail.network.inbound_ports"),
                 warning("jail.keychain"),
             ]

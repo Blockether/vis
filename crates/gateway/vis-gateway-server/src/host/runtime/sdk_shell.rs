@@ -594,12 +594,10 @@ mod native {
             grant.scope.scratch = Some(scratch.clone());
             let scope = grant.scope;
             let authority = Arc::new(LivePolicy(RwLock::new(source)));
-            #[cfg(unix)]
             let proxy =
                 crate::host::runtime::egress::session_proxy(authority.clone(), host.home.clone())
                     .await
                     .map_err(|_| unavailable())?;
-            #[cfg(unix)]
             let (environment, egress) = (
                 ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
                 crate::host::runtime::egress::egress(proxy.as_deref()),
@@ -629,8 +627,9 @@ mod native {
                     resources: resources.to_owned(),
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(ShellEnv::new(scope.home.clone())),
+                    environment: Box::new(environment),
                     descriptors: None,
+                    egress,
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),

@@ -267,16 +267,26 @@ fn open(resources: &Path, write: &[PathBuf], read: &[PathBuf]) -> io::Result<Win
     Ok(jail)
 }
 
-fn profile(scope: &Scope, live: &dyn Authority) -> Option<Profile> {
+fn profile(scope: &Scope, live: &dyn Authority, egress: Egress) -> Option<Profile> {
     live.policy().profile(
         std::slice::from_ref(&scope.root),
         scope.scratch.as_deref(),
-        Egress::Off,
+        egress,
     )
 }
 
-/// The Windows jail has no network. A proxy profile runs with no network,
-/// which is stricter than the proxy. Direct network access is refused.
+/// Seal a jail. A proxy profile reaches the gateway proxy through the
+/// provider's relay; every other network stays closed.
+fn seal(jail: WindowsJail, egress: &Egress) -> io::Result<WindowsJail<Sealed>> {
+    let mut jail = jail.seal()?;
+    if let Egress::Proxy { port, .. } = egress {
+        jail.route_proxy(*port);
+    }
+    Ok(jail)
+}
+
+/// The Windows jail reaches the network only through the gateway proxy.
+/// Direct network access is refused.
 fn offline(profile: &Profile) -> io::Result<()> {
     if profile.egress == Egress::Open {
         return Err(io::Error::new(
@@ -330,7 +340,10 @@ pub fn spawn_terminal(
     tty: bool,
 ) -> io::Result<TerminalChild> {
     offline(profile)?;
-    let mut context = open(&jail.resources, &profile.read_write, &profile.read_only)?.seal()?;
+    let mut context = seal(
+        open(&jail.resources, &profile.read_write, &profile.read_only)?,
+        &profile.egress,
+    )?;
     let mut process = context.spawn(&plain_command(&command), stdio(tty))?;
     // Without a terminal, the caller drops the input after any stdin bytes.
     let input = process
@@ -422,7 +435,7 @@ pub fn run_package_tool(jail: &Jail, tool: PackageTool<'_>) -> io::Result<serde_
     let refusal = |error| windows_python_jail_error(interpreter, error);
     let mut context = open(&jail.resources, &tool.profile.read_write, &read).map_err(refusal)?;
     let mut command = staged(&mut context, &command, Some(tool.package.root()))?;
-    let mut context = context.seal()?;
+    let mut context = seal(context, &tool.profile.egress)?;
     // The provider starts a process only in its private folders or a write
     // grant. The package root is read only, so the tool runs in the work folder.
     command.current_dir("");
@@ -521,7 +534,7 @@ pub fn spawn_pipe(jail: &Jail, command: Command, profile: &Profile) -> io::Resul
         Some(folder) => staged(&mut context, &command, Some(folder))?,
         None => plain_command(&command),
     };
-    let mut context = context.seal()?;
+    let mut context = seal(context, &profile.egress)?;
     let mut process = context.spawn(&command, WindowsStdio::Pipes)?;
     let (Some(stdin), Some(stdout)) = (process.stdin.take(), process.stdout.take()) else {
         return Err(io::Error::other("The jailed process has no pipes."));
@@ -678,7 +691,7 @@ impl vis_guest::native::Launcher for WorkerLauncher {
             return host_worker(command, &purpose, stdio);
         }
         let profile = match &self.source {
-            Source::Session(scope, live) => profile(scope, live.as_ref()),
+            Source::Session(scope, live) => profile(scope, live.as_ref(), Egress::Off),
             Source::Fixed(policy) => policy.profile(&[], None, Egress::Off),
             Source::Profile(profile) => Some(profile.clone()),
         };
@@ -708,7 +721,7 @@ impl vis_guest::native::Launcher for WorkerLauncher {
         let refusal = |error| windows_python_jail_error(interpreter, error);
         let mut jail = open(&self.resources, &write, &read).map_err(refusal)?;
         let command = staged(&mut jail, &command, self.package.as_deref())?;
-        let mut jail = jail.seal()?;
+        let mut jail = seal(jail, &profile.egress)?;
         let protocol = purpose.run_dir().is_some();
         let streams = if protocol {
             WindowsStdio::Pipes
@@ -1283,6 +1296,64 @@ mod conpty {
     }
 }
 
+/// Python 3.13 and newer give `os.mkdir(mode=0o700)`, and so `tempfile.mkdtemp`,
+/// an ACL for the user alone. An AppContainer process then cannot use the
+/// folder it made, which breaks pip and pytest. The shim keeps the default ACL.
+/// No AppContainer may open the NUL device, so `os.devnull` names a file of
+/// this process instead. Then the shim loads any other `sitecustomize`.
+const PYTHON_SHIM: &str = "\
+# Written by Vis for Python in the Windows jail.
+import os, sys
+
+_vis_mkdir = os.mkdir
+
+
+def _mkdir(path, mode=0o777, *, dir_fd=None):
+    return _vis_mkdir(path, 0o777 if mode == 0o700 else mode, dir_fd=dir_fd)
+
+
+os.mkdir = _mkdir
+_vis_here = os.path.dirname(os.path.abspath(__file__))
+try:
+    open(os.devnull, 'rb').close()
+except OSError:
+    import atexit
+    os.devnull = os.path.join(_vis_here, 'devnull-%d' % os.getpid())
+    atexit.register(lambda p=os.devnull: os.path.exists(p) and os.remove(p))
+import importlib.machinery, importlib.util
+
+_vis_spec = importlib.machinery.PathFinder.find_spec(
+    'sitecustomize', [p for p in sys.path if os.path.abspath(p or '.') != _vis_here]
+)
+if _vis_spec is not None and _vis_spec.loader is not None:
+    _vis_spec.loader.exec_module(importlib.util.module_from_spec(_vis_spec))
+";
+
+/// Write the Python shim below `scratch` and put it first on `PYTHONPATH`.
+fn python_shim(
+    scratch: &Path,
+    env: &mut std::collections::BTreeMap<String, String>,
+) -> io::Result<()> {
+    let dir = scratch.join("vis-python");
+    let file = dir.join("sitecustomize.py");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(PYTHON_SHIM) {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&file, PYTHON_SHIM)?;
+    }
+    let dir = dir.to_string_lossy().into_owned();
+    let key = env
+        .keys()
+        .find(|key| key.eq_ignore_ascii_case("PYTHONPATH"))
+        .cloned()
+        .unwrap_or_else(|| "PYTHONPATH".into());
+    let value = match env.get(&key).filter(|value| !value.is_empty()) {
+        Some(old) => format!("{dir};{old}"),
+        None => dir,
+    };
+    env.insert(key, value);
+    Ok(())
+}
+
 /// Run each model command in PowerShell 7 in a new jail context. The host
 /// grants the session root and the session scratch directory.
 #[expect(
@@ -1296,6 +1367,8 @@ pub struct JailedShell {
     pub environment: Box<dyn shell::Environment>,
     /// The session runtime process. Without it a launch refuses `pass_fds`.
     pub descriptors: Option<Arc<SessionHandles>>,
+    /// The network of each command: the session proxy, or none.
+    pub egress: Egress,
 }
 
 /// The session runtime process, as the only source of the handles that
@@ -1458,15 +1531,19 @@ impl crate::native::Launcher for JailedShell {
                 .ok_or_else(|| Error::tool("pass_fds: this session has no handle source."))?
                 .take(&request.pass_fds)?
         };
-        let profile = profile(&self.scope, self.authority.as_ref())
+        let profile = profile(&self.scope, self.authority.as_ref(), self.egress.clone())
             .ok_or_else(|| Error::tool("The shell jail is not enabled."))?;
-        let env = shell::resolve(
+        let mut env = shell::resolve(
             self.environment.as_ref(),
             caller,
             Path::new(&cwd.path),
             request,
             self.scope.scratch.as_deref(),
         )?;
+        if let Some(scratch) = &self.scope.scratch {
+            python_shim(scratch, &mut env)
+                .map_err(|error| Error::tool(format!("Python shim: {error}")))?;
+        }
         let program_files = std::env::var("ProgramFiles").ok();
         let argv = crate::powershell::request_argv(
             &crate::powershell::executable(program_files.as_deref()),
@@ -1487,8 +1564,10 @@ impl crate::native::Launcher for JailedShell {
             command = plain_command(&command);
         }
         let spawn = || -> io::Result<Spawned> {
-            let mut jail =
-                open(&self.resources, &profile.read_write, &profile.read_only)?.seal()?;
+            let mut jail = seal(
+                open(&self.resources, &profile.read_write, &profile.read_only)?,
+                &profile.egress,
+            )?;
             let handles: Vec<_> = passed
                 .iter()
                 .zip(&request.pass_fds)
@@ -1526,6 +1605,23 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::BufRead;
+
+    // Live report: pip in the Windows jail failed with "Permission denied"
+    // in the folder tempfile.mkdtemp had just made.
+    #[test]
+    fn python_gets_the_shim_first_on_its_path() {
+        let scratch = std::env::temp_dir().join(format!("vis-shim-{}", std::process::id()));
+        let mut env = std::collections::BTreeMap::from([("PythonPath".into(), "C:\\lib".into())]);
+        python_shim(&scratch, &mut env).unwrap();
+        let shim = scratch.join("vis-python");
+        let text = fs::read_to_string(shim.join("sitecustomize.py")).unwrap();
+        let _ = fs::remove_dir_all(&scratch);
+        assert!(text.contains("0o777 if mode == 0o700"));
+        assert!(text.contains("os.devnull = "));
+        assert!(!text.contains("sys.modules"));
+        assert_eq!(env.len(), 1);
+        assert_eq!(env["PythonPath"], format!("{};C:\\lib", shim.display()));
+    }
 
     #[test]
     fn launch_ops_map_to_the_jail_abi() {

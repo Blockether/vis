@@ -7,7 +7,6 @@ pub(in crate::host) mod catalog;
 pub(crate) mod checkpoint;
 mod digest;
 pub(crate) mod doctor;
-#[cfg(unix)]
 mod egress;
 mod extension_scope;
 pub(in crate::host) mod interpreter;
@@ -2264,7 +2263,6 @@ impl LazyWorker {
             context: SessionContext::default(),
             capabilities: None,
         });
-        #[cfg(unix)]
         let proxy = egress::session_proxy(authority.clone(), self.home.clone()).await?;
         #[cfg(unix)]
         let launcher: Box<dyn vis_tools::native::Launcher + Send> =
@@ -2298,7 +2296,10 @@ impl LazyWorker {
                     resources: jail,
                     scope: scope.clone(),
                     authority: authority.clone(),
-                    environment: Box::new(ShellEnv::new(scope.home.clone())),
+                    environment: Box::new(
+                        ShellEnv::new(scope.home.clone()).with_proxy(proxy.clone()),
+                    ),
+                    egress: egress::egress(proxy.as_deref()),
                 },
                 host: vis_tools::native::HostShell {
                     scope: scope.clone(),
@@ -2914,7 +2915,6 @@ fn jailed_path(home: &Path) -> String {
 /// names the proxy, and it keeps the proxy open while the shell lives.
 struct ShellEnv {
     home: PathBuf,
-    #[cfg(not(windows))]
     proxy: Vec<(String, String)>,
     _keep: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -2923,13 +2923,11 @@ impl ShellEnv {
     fn new(home: PathBuf) -> Self {
         Self {
             home,
-            #[cfg(not(windows))]
             proxy: Vec::new(),
             _keep: None,
         }
     }
 
-    #[cfg(unix)]
     fn with_proxy(mut self, proxy: Option<Arc<crate::host::extensions::Proxy>>) -> Self {
         if let Some(proxy) = proxy {
             self.proxy = egress::variables(&proxy).collect();
@@ -2978,6 +2976,7 @@ impl vis_tools::native::Environment for ShellEnv {
                 ]
                 .map(|(key, value)| (key.to_owned(), value)),
             );
+            values.extend(self.proxy.iter().cloned());
             Ok(values)
         }
         #[cfg(not(windows))]

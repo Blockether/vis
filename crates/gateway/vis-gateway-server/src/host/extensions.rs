@@ -16,7 +16,13 @@ mod approval;
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 pub(crate) mod loose_review;
-#[cfg(unix)]
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 pub(crate) use loose_review::worker::{Gate, Proxy, Verdict, gateway_ports};
 #[cfg(any(
     all(

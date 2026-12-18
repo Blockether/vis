@@ -55,33 +55,33 @@ Both load the pinned C library with arguments from `vis_guest::jail` (`linux.rs`
 
 ## Windows x64: copy-in and project grants
 
-Windows x64 and arm64 use [vis-jail v0.2.2][windows-jail] on Windows 11 or Server 2022 without a service or driver.
+Windows x64 and arm64 use [vis-jail v0.3.2][windows-jail] on Windows 11 or Server 2022 without a service or driver.
 
 | Area | Pinned Windows policy |
 | --- | --- |
-| Token and UI | A new AppContainer profile per context. The launch opts out of `ALL APPLICATION PACKAGES` (LPAC). `registryRead` is the only capability. Access follows Windows ACLs; the name does not prevent registry writes allowed by an object's ACL. Each context gets a private window station and desktop. Access to other UI objects still depends on Windows ACLs. |
+| Token and UI | A new AppContainer profile per context. A full AppContainer, not LPAC, so sockets work; the firewall still blocks every connection out of the container. `registryRead` is the only capability. Access follows Windows ACLs; the name does not prevent registry writes allowed by an object's ACL. Each context gets a private window station and desktop. Access to other UI objects still depends on Windows ACLs. |
 | Job Objects | A context job and a job for each launch both set `KILL_ON_JOB_CLOSE`. No CPU, memory, or active-process quota is set. The process is created suspended, assigned to both jobs, then resumed. Main-process reaping terminates its descendants. Both stop requests terminate the launch job; worker-only stop is not supported. |
 | Files and ACLs | A new, empty work folder on a local fixed drive contains `app`, `work` and `tmp`. The host copies staged application inputs into new relative paths. The library pins source objects and refuses reparse points, links, device names, network volumes and ambiguous paths. Staging does not change or copy source ACLs. First launch seals `app` for read and execute. The profile can write in `work` and `tmp`, which have private ACLs and low-integrity write labels. The Windows profile has its own folders and registry storage. |
 | Program and cwd | No PATH search. The provider checks absolute executables against the staged app, System32 and Program Files. A relative cwd starts under private `work`. The provider checks an absolute cwd against the private work folder or a granted root. |
-| Network and host authority | No direct or proxy-only mode, inbound port, credential-store grant, or Unix socket. A native caller can grant a checked local project root before seal. No Windows translation of Unix live-path policy exists. |
+| Network and host authority | No direct network, inbound port or credential-store grant. With a proxy port, a relay in the same AppContainer listens on loopback and forwards to a host Unix socket, which reaches the gateway proxy. The provider rewrites `127.0.0.1:<proxy>` in the environment to the relay port. A native caller can grant a checked local project root before seal. No Windows translation of Unix live-path policy exists. |
 | Environment | The complete explicit environment replaces the host environment. Names cannot be empty, contain an equals sign, or repeat ignoring case. The provider overrides `SystemRoot` with the OS Windows directory and `TEMP`, `TMP`, `LOCALAPPDATA` with private locations under `tmp`. The host adds `USERNAME` and `USERDOMAIN` from its process token and `COMPUTERNAME` from its environment when the command does not set them. |
 | Stdin and terminal | Standard pipes have separate stdout/stderr unless merged. ConPTY requires positive rows and columns up to 32767 and combines output in one duplex stream. The process inherits only the required desktop and stream handles. A package CLI gets stdin only when approved for the exact digest. |
 | Close | Terminate and wait for descendants; close pipes, console and desktop; remove the project grants and AppContainer profile. The work folder remains for the host to collect output. Retry a failed close. The jobs kill descendants on a host crash, but the work folder and profile can remain. |
 
-`WindowsJail::load` verifies `visjail.dll` and `visjail-ui.exe` against pinned hashes and sidecars. It loads a private copy with restricted DLL lookup and requires ABI 1, copy-in fields and `host_grant`. `WindowsJail<Preparing>` accepts `stage` and grants. `seal` returns `WindowsJail<Sealed>` for `spawn`, which returns `WorkerProcess` with Windows streams. The loader refuses Wine before any LPAC call. A failed jail blocks launch.
+`WindowsJail::load` verifies `visjail.dll` and `visjail-ui.exe` against pinned hashes and sidecars. It loads a private copy with restricted DLL lookup and requires ABI 1, copy-in fields and `host_grant`. `WindowsJail<Preparing>` accepts `stage` and grants. `seal` returns `WindowsJail<Sealed>` for `spawn`, which returns `WorkerProcess` with Windows streams. The loader refuses Wine before any AppContainer call. A failed jail blocks launch.
 
-`vis-tools` with `native` uses a fresh context for each session peer, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles run offline without TCP fallback.
+`vis-tools` with `native` uses a fresh context for each session peer, model shell, package tool, loose extension worker and hardened MCP stdio server. Direct network profiles fail. Proxy profiles reach the session proxy through the relay. Python in the model shell gets a `sitecustomize` shim: `os.devnull` names a scratch file, because no AppContainer can open NUL, and `os.mkdir(mode=0o700)` keeps the inherited ACL.
 
 Before seal, call `WindowsJail::grant_project_root` per approved absolute root. It grants a writable ACL and low-integrity label. Overlaps, drive roots and the Windows directory fail and prevent seal. Grant individual project roots and close the jail to revoke them. Unix held-inode rules use a different API.
 
 | Shell path | Behavior |
 | --- | --- |
-| `WindowsJail::spawn_powershell` | Confined PowerShell 7 under Program Files with `-NoProfile -NonInteractive -Command` and optional ConPTY. Maps `VIS:` to the cwd because LPAC cannot list its ancestors. |
+| `WindowsJail::spawn_powershell` | Confined PowerShell 7 under Program Files with `-NoProfile -NonInteractive -Command` and optional ConPTY. Maps `VIS:` to the cwd because the container cannot list its ancestors. |
 | Gateway `powershell` verb | `vis_tools::powershell` invokes `pwsh.exe` under Program Files with `-OutputFormat Text` and an encoded script. It maps `VIS:` and preserves exit status. System32 PowerShell 5.1 cannot launch in the jail. |
-| Identity | LPAC cannot query LSA. `whoami.exe` alone fails with “The handle is invalid” and `[Environment]::UserName` is empty. The jail omits `lpacIdentityServices` to withhold SSPI identity. The shell's `whoami` prints `domain\user` from `USERDOMAIN` and `USERNAME` without arguments and runs `whoami.exe` with them. Use `$env:USERNAME` in scripts. |
+| Identity | The container cannot query LSA. `whoami.exe` alone fails with “The handle is invalid” and `[Environment]::UserName` is empty. The jail omits `lpacIdentityServices` to withhold SSPI identity. The shell's `whoami` prints `domain\user` from `USERDOMAIN` and `USERNAME` without arguments and runs `whoami.exe` with them. Use `$env:USERNAME` in scripts. |
 | Staged programs | Outside System32 and Program Files, stage at `runtime/<name>`. The original directory is readable and first on `PATH` for DLLs and runtime homes such as Python's. Package tools start in private `work` because read-only roots cannot be a cwd. |
 | Final path | `GetFinalPathNameByHandle` returns access denied even in granted roots. Python `Path.resolve(strict=True)` fails. Resolve another way and check existence. |
 
 `.github/scripts/check --full` checks and lints installed Windows GNU LLVM targets. Install matching LLVM-MinGW and set the target Cargo linker and C compiler. Test LPAC, ACLs, desktops, console size, pipes and Job Object cleanup on real Windows with checked sidecars and a supported runtime per role. Wine can check refusal and non-jail paths.
 
-[windows-jail]: https://github.com/Blockether/vis-jail/blob/9ebe8038d206e8e90db3efbff389c2da8cdf6b63/visjail_windows.c
+[windows-jail]: https://github.com/Blockether/vis-jail/blob/56eeb18be41ddb03385df71da62771034193f9fc/visjail_windows.c

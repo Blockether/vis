@@ -46,6 +46,12 @@ pub fn proxy_available() -> bool {
     matches!(NAMESPACES.get_or_init(probe), Namespaces::Available)
 }
 
+/// The Windows provider reaches the gateway proxy through its in-container relay.
+#[cfg(windows)]
+pub fn proxy_available() -> bool {
+    true
+}
+
 /// Whether the kernel can enforce the namespace-free Linux jail's path policy.
 #[cfg(all(
     target_os = "linux",

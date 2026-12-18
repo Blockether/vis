@@ -7,8 +7,8 @@ The gateway uses installed runtime packages. A missing package fails without an 
 | Core and gateway | MSVC target. CI builds `vis`, runs portable tests, and checks a loopback text turn without a jail. | Native GNU target. | Native Darwin target. |
 | Path policy | Refuses with `Process denied: use WindowsJail on Windows; JailPolicy is not supported`. | Embedded bubblewrap from the pinned `libvisjail`. Applies read-only, writable, and denied path mounts. | Seatbelt from the pinned `libvisjail`. |
 | File doors | Leave Unix directory-descriptor file doors unmounted. Windows has no adapter. | Native Unix file doors. | Native Unix file doors. |
-| Child and PTY | Pinned copy-in LPAC provider with Windows Job Objects and pipe or ConPTY I/O. Native Windows proof is pending. | Confined pipe launch. No PTY adapter here. Stop the whole jail tree; worker-only stop is unsupported. | Confined pipe and PTY launch with a Seatbelt owner mark for descendant stop. |
-| Network | Copy-in launches deny direct and proxy network access. | Off uses a new network namespace; open uses host networking; proxy and the first inbound port use the native bridge. | Seatbelt network rules. |
+| Child and PTY | Pinned copy-in AppContainer provider with Windows Job Objects and pipe or ConPTY I/O. Native Windows proof is pending. | Confined pipe launch. No PTY adapter here. Stop the whole jail tree; worker-only stop is unsupported. | Confined pipe and PTY launch with a Seatbelt owner mark for descendant stop. |
+| Network | Copy-in launches deny direct network. Proxy goes through a relay in the AppContainer to a host socket. No inbound port. | Off uses a new network namespace; open uses host networking; proxy and the first inbound port use the native bridge. | Seatbelt network rules. |
 | Private files and discovery | Inherited filesystem ACL when there is no POSIX mode, as a fallback. No owner-only DACL adapter. Registry observes live PIDs with Win32 and uses a file lock. | Owner-only Unix mode on new secret files, POSIX record lock and live PID check. | Same Unix mode, lock and PID check. |
 | Paths | Registry uses native Windows paths. Unix file tools are not available. Session and extension peers use inherited pipes. | Unix paths and inherited pipes. | Unix paths and inherited pipes. |
 | Session package | Select `windows-x64` overrides. [Built-in runtime support](../resources/vis-docs/gateway-service.md#runtime-interpreters). | Select `linux-arm64` overrides. | Select `darwin-arm64` overrides. |
@@ -19,7 +19,7 @@ The journal uses Windows locks for sequence ranges and live markers. Cross-proce
 
 ## Windows jail
 
-The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job Object cleanup. The CI text turn runs without confinement. [Windows copy-in policy](subsystems/guest.md#windows-x64-copy-in-and-project-grants)
+The pinned Windows sidecar fixture checks staging, ACLs, streams, ConPTY and Job Object cleanup. The CI text turn runs without confinement. No AppContainer can open the NUL device. Python in the jailed shell gets a `sitecustomize` shim: `os.devnull` names a scratch file, and `os.mkdir(mode=0o700)` keeps the inherited ACL. [Windows copy-in policy](subsystems/guest.md#windows-x64-copy-in-and-project-grants)
 
 ## Linux jail
 
