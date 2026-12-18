@@ -294,7 +294,7 @@ import { cn } from '@/lib/utils';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
-  'inline-flex min-h-8 items-center gap-1.5 rounded-none border border-edge bg-input px-3 font-mono text-ui font-bold text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:min-h-7 mouse:px-2.5 mouse:text-meta mouse:after:content-none';
+  'inline-flex min-h-8 items-center gap-1.5 rounded-full border border-edge bg-input px-3 font-mono text-ui font-bold text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:min-h-7 mouse:px-2.5 mouse:text-meta mouse:after:content-none';
 
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 /** The share of the transcript's height that Page Up or Page Down moves, as Chromium pages it. */
@@ -4804,6 +4804,27 @@ export function SessionScreen({
       });
   }
 
+  /** Only an explicit chip deletion drops the last copy's payload. */
+  function dropDeletedAttachments(deletedText: string, text: string) {
+    const remaining = attachmentsRef.current.filter(({ reference }) =>
+      !reference || !deletedText.includes(reference) || text.includes(reference),
+    );
+    if (remaining.length === attachmentsRef.current.length) return;
+    setAttachments(remaining);
+    if (!remaining.some((item) => item.reference)) imageCounterRef.current = 0;
+  }
+
+  /** A paste replaces the selection, chips included, as typing does. */
+  function deleteComposerSelection(input: ComposerEditorElement) {
+    const start = input.selectionStart ?? 0;
+    const end = input.selectionEnd ?? start;
+    if (start === end) return;
+    const text = input.value.slice(0, start) + input.value.slice(end);
+    dropDeletedAttachments(input.value.slice(start, end), text);
+    setPrompt(text);
+    input.setSelectionRange(start, start);
+  }
+
   function handlePaste(event: ReactClipboardEvent<ComposerEditorElement>) {
     // Media paste (screenshots, copied pictures, a clip) — works on web and in
     // the iOS/Android WKWebView, which surface pasted media as clipboard files.
@@ -4813,6 +4834,7 @@ export function SessionScreen({
     );
     if (mediaFiles.length) {
       event.preventDefault();
+      deleteComposerSelection(event.currentTarget);
       void addBrowserFiles(mediaFiles);
       return;
     }
@@ -4824,6 +4846,7 @@ export function SessionScreen({
     const id = ++pasteCounterRef.current;
     const paste = createComposerPaste(id, content);
     const input = event.currentTarget;
+    deleteComposerSelection(input);
     const { text, caret } = insertPasteReference(input, paste, attachmentsRef.current);
     setPastes((current) => new Map(current).set(id, paste));
     setPrompt(text);
@@ -7368,7 +7391,7 @@ export function SessionScreen({
               )}
               {/* One card: the queue on top, the draft and its controls under it. Its own
                 ground and frame set it apart from the transcript; focus lights the frame. */}
-              <div data-composer-card className="border border-edge bg-input transition-colors focus-within:border-accent">
+              <div data-composer-card className="rounded-lg border border-edge bg-input transition-colors focus-within:border-accent">
               <QueuedTurnsTray
                 key={sid}
                 client={client}
@@ -7395,7 +7418,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-none border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-lg border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}
@@ -7500,16 +7523,7 @@ export function SessionScreen({
                     onEdit={(editor, deletedText) => {
                       const text = editor.value;
                       const position = editor.selectionStart;
-                      // Only an explicit chip deletion drops the last copy's payload.
-                      if (deletedText) {
-                        const remaining = attachmentsRef.current.filter(({ reference }) =>
-                          !reference || !deletedText.includes(reference) || text.includes(reference),
-                        );
-                        if (remaining.length !== attachmentsRef.current.length) {
-                          setAttachments(remaining);
-                          if (!remaining.some((item) => item.reference)) imageCounterRef.current = 0;
-                        }
-                      }
+                      if (deletedText) dropDeletedAttachments(deletedText, text);
                       const detached = detachLostReferences(text, attachmentsRef.current);
                       if (detached !== attachmentsRef.current) {
                         setAttachments(detached);

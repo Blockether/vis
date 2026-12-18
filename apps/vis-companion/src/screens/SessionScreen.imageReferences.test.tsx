@@ -81,6 +81,28 @@ it("separates a long paste from the image before it", async () => {
   expect(editor().value).toMatch(/^\[IMAGE #1\] \[Pasted #/);
 });
 
+// User report: select all, then paste a picture. The new chip must replace the old ones.
+it("replaces a selection of chips with a pasted image", async () => {
+  renderSessionScreen();
+  editor().focus();
+  await pasteImage();
+  fireEvent.paste(editor(), { clipboardData: { files: [], getData: () => "body".repeat(30) } });
+  editor().setSelectionRange(0, editor().value.length);
+  await pasteImage();
+  expect(editor().value).toBe("[IMAGE #1]");
+  expect(screen.queryByRole("button", { name: "Remove photo-1.png" })).not.toBeInTheDocument();
+});
+
+it("replaces a selected image with a long paste and drops its payload", async () => {
+  renderSessionScreen();
+  editor().focus();
+  await pasteImage();
+  editor().setSelectionRange(0, editor().value.length);
+  fireEvent.paste(editor(), { clipboardData: { files: [], getData: () => "body".repeat(30) } });
+  expect(editor().value).toMatch(/^\[Pasted #1: [^\]]+\]$/);
+  expect(screen.queryByRole("button", { name: "Remove photo-1.png" })).not.toBeInTheDocument();
+});
+
 it("anchors the caret in editable text after a pasted image and its visual space", async () => {
   renderSessionScreen();
   const field = editor();
