@@ -658,7 +658,7 @@ export const SessionRow = memo(function SessionRow({
             }
           : undefined
       }
-      className={`${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} [&+&]:border-t [&+&]:border-edge ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
+      className={`${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
     >
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
           with a caret. Metadata, status, and disclosure do not blink out around it. */}

@@ -45,6 +45,7 @@ import {
   ChevronIcon,
   CopyIcon,
   DotsIcon,
+  FolderIcon,
   FolderPlusIcon,
   NewGroupIcon,
   NewSessionIcon,
@@ -429,15 +430,15 @@ function SetHeader({
   return (
     <div
       ref={headerRef}
-      className={`sticky top-[var(--project-header-height,3.5rem)] z-5 flex flex-wrap items-center gap-x-2 gap-y-0 border-b border-edge-strong last:border-b-0 pl-4 mouse:static ${label === 'Groups' ? 'min-h-10 bg-set-groups mouse:min-h-8' : 'min-h-10 border-t bg-set-groups mouse:min-h-8'}`}
+      className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0 bg-panel pl-10 mouse:static mouse:min-h-7"
     >
       {/* Sessions is drawn as a group band without a colour: the loose rows are the set
           that belongs to no group. A 1px strong rule cuts it from the last group. */}
-      <span className={`flex items-center font-mono text-ui text-white ${label === 'Groups' ? 'font-medium' : 'font-bold'}`}>
+      <span className="flex items-center font-mono text-meta font-medium text-dialog-hint">
         {label}
         {selection && <SelectedCount count={selection.count} />}
       </span>
-      {isArchived && <span className="font-mono text-ui text-white">Archived</span>}
+      {isArchived && <span className="font-mono text-meta text-dialog-hint">Archived</span>}
       {/* The set menu follows its own page controls on the trailing edge. The pointer pager
           uses a 24px step beside the menu's 28px button; a 4px gap lines its chevron
           up with the session row disclosure without moving either icon off its target. */}
@@ -594,8 +595,6 @@ function GroupBand({
   color,
   status,
   isOpen,
-  isFirst,
-  hasVisibleRows,
   isRenaming,
   selection,
   onToggle,
@@ -607,8 +606,6 @@ function GroupBand({
   color: string | null;
   status: GroupStatusCounts;
   isOpen: boolean;
-  isFirst: boolean;
-  hasVisibleRows: boolean;
   isRenaming: boolean;
   selection?: SectionSelection;
   onToggle: () => void;
@@ -643,7 +640,7 @@ function GroupBand({
   // its own heading; otherwise the next group or set supplies that boundary.
   return (
     <div
-      className={`sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch border-t-edge border-b-edge-strong bg-set-groups mouse:static ${isFirst ? '' : 'border-t'} ${hasVisibleRows ? 'border-b' : ''}`}
+      className="sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
       onContextMenu={(event) => {
         if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
@@ -2394,7 +2391,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       <SessionRow
         key={session.id}
         session={session}
-        paper="set-sessions"
+        paper="panel"
         group={groupById.get(typeof session.group_id === 'string' ? session.group_id : '') ?? null}
         draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         conn={conn}
@@ -2579,8 +2576,8 @@ export const ProjectGroup = memo(function ProjectGroup({
         >
           {isRenamingProject && projectActions ? (
             <span className="flex min-w-0 flex-1 items-center pl-4 pr-2 mouse:pr-2.5">
-              <span aria-hidden className={`mr-2 ${LIST_MARK}`}>
-                <ChevronIcon open={isShowing} className="size-3.5 text-dialog-hint" />
+              <span aria-hidden className="mr-2 grid size-4 shrink-0 place-items-center">
+                <FolderIcon open={isShowing} />
               </span>
               <NameField
                 name={project}
@@ -2633,7 +2630,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         <CollapsibleContent open={paintsSets}>
           <div
             ref={rowsRef}
-            className="border-b border-edge bg-set-sessions"
+            className="bg-set-sessions pb-2"
           >
             {groupView.isPainted && (
               <div>
@@ -2659,7 +2656,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                     No archived groups in this project.
                   </p>
                 )}
-                {bands.map((band, index) => {
+                {bands.map((band) => {
                   const held = filed.byGroup.get(band.id) ?? NO_ROWS;
                   const isBandOpen = isGroupOpen(band.id);
                   return (
@@ -2673,8 +2670,6 @@ export const ProjectGroup = memo(function ProjectGroup({
                         color={band.color}
                         status={filed.statuses.get(band.id)!}
                         isOpen={isBandOpen}
-                        isFirst={index === 0}
-                        hasVisibleRows={isBandOpen && held.length > 0}
                         isRenaming={renamingGroupId === band.id}
                         selection={selecting === band.id ? sectionSelection : undefined}
                         onToggle={() => foldGroup(band.id, !isBandOpen)}

@@ -18,7 +18,7 @@ import {
 import { useClock } from '../lib/clock';
 import { shortAge } from '../lib/fleet';
 import type { PullPhase } from '../lib/pull-to-search';
-import { ChevronIcon, LoadingIcon, PlusIcon, SearchIcon } from './icons';
+import { ChevronIcon, FolderIcon, LoadingIcon, PlusIcon, SearchIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { cn } from '@/lib/utils';
@@ -37,8 +37,7 @@ const HEADER_TYPE = 'text-title';
  * Project headings stay taller than their groups and session rows.
  * A lower rule separates each sticky heading from the content below.
  */
-const HEADER_BAND =
-  'min-h-12 items-stretch z-10 border-b border-edge-strong [--dialog-hint:var(--footer-strong)]';
+const HEADER_BAND = 'min-h-10 items-stretch z-10 mouse:min-h-8';
 
 /**
  * The session list's pull gesture takes over the app bar with the action a release would take.
@@ -158,9 +157,7 @@ export function SectionHeader({
       className={`${HEADER_BAND} sticky top-0 flex ${
         isSelected
           ? 'bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-project-header))] [--hover:color-mix(in_srgb,var(--color-accent)_20%,var(--color-project-header))]'
-          : isExpanded
-          ? 'bg-project-header-active [--hover:color-mix(in_srgb,var(--fg)_4%,var(--color-project-header-active))]'
-          : 'bg-project-header [--hover:color-mix(in_srgb,var(--fg)_4%,var(--color-project-header))]'
+          : 'bg-panel [--hover:color-mix(in_srgb,var(--fg)_5%,var(--color-panel))]'
       } mouse:focus-within:bg-hover mouse:has-[[aria-haspopup=dialog][aria-expanded=true]]:bg-hover`}
       onContextMenu={onContextMenu}
     >
@@ -385,13 +382,12 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span className={`pointer-events-none relative mr-2 ${LIST_MARK}`}>
-        {disclosure && (
-          <ChevronIcon open={disclosure.isOpen} className="size-3.5 text-dialog-hint" />
-        )}
+      {/* A folder, open or shut, says both "project" and its fold. */}
+      <span className="pointer-events-none relative mr-2 grid size-4 shrink-0 place-items-center">
+        {disclosure && <FolderIcon open={disclosure.isOpen} />}
       </span>
       <span className="pointer-events-none relative min-w-0 flex-1" title={name}>
-        <span className="block truncate text-body font-bold text-white">
+        <span className="block truncate text-body font-medium text-white">
           {name}
         </span>
       </span>
