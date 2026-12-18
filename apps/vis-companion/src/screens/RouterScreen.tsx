@@ -284,30 +284,31 @@ export function ProviderRouterDialog({
           // A fixed height: a switch of provider moves no row.
           className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] text-ui text-fg"
         >
+          {/* Search spans the card above the providers and the models. */}
+          <div className="flex shrink-0 items-center border-b border-edge px-2 py-1.5 [&>*]:flex-1">
+            <Input
+              type="search"
+              // A touch screen would raise its keyboard over the list; a tap on
+              // the field still opens it.
+              autoFocus={hasHardwarePointer()}
+              enterKeyHint="go"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              icon={<SearchIcon className="size-4" />}
+              aria-label="Search models"
+              placeholder="Search models"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={onSearchKey}
+            />
+          </div>
           <div className="flex min-h-0 flex-1">
             <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge">
               {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
             </nav>
 
             <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex h-12 shrink-0 items-center border-b border-edge px-2 [&>*]:flex-1">
-                <Input
-                  type="search"
-                  // A touch screen would raise its keyboard over the list; a tap on
-                  // the field still opens it.
-                  autoFocus={hasHardwarePointer()}
-                  enterKeyHint="go"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  icon={<SearchIcon className="size-4" />}
-                  aria-label="Search models"
-                  placeholder="Search models"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={onSearchKey}
-                />
-              </div>
               {err && <Alert variant="destructive" className="m-3">{err.text}</Alert>}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
                 {providers === null ? (
@@ -418,7 +419,7 @@ export function ProviderRouterDialog({
         onClose={onClose}
       >
         {hasModels && (
-          <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-3 sm:px-4">
+          <div className="sticky top-0 z-10 shrink-0 border-b border-edge-strong bg-panel-2 px-3 py-2 sm:px-4">
             <Input
               type="search"
               enterKeyHint="go"

@@ -89,7 +89,7 @@ export function QueuedTurnsTray({
       {/* The queue joins the composer card's top edge, framed like the @file list: bold title, ruled rows. */}
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
-          <div className="flex items-center gap-1.5 px-3 py-2 font-mono text-meta font-bold text-dialog-foreground">
+          <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 font-mono text-meta font-bold text-dialog-hint">
             QUEUED
             {paused && (
               <Button
@@ -139,7 +139,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex min-h-9 items-center gap-3 border-t border-edge py-1.5 pr-3 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-3'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex min-h-9 items-center gap-3 border-t border-edge first:border-t-0 py-1.5 pr-3 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-3'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
