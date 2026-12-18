@@ -41,6 +41,13 @@ pub enum Effects {
     MayWrite,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Execution {
+    /// No model turn, REPL or general execution endpoint.
+    Direct,
+    Indirect,
+}
+
 /// One exact operation. Claims never imply one another or authorize retries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Descriptor<'a> {
@@ -53,8 +60,7 @@ pub struct Descriptor<'a> {
     pub output_schema: &'a Map<String, Value>,
     pub limits: Limits,
     pub effects: Effects,
-    /// No model turn, REPL or general execution endpoint.
-    pub direct: bool,
+    pub execution: Execution,
     pub deterministic: bool,
     pub idempotent: bool,
 }
@@ -181,7 +187,7 @@ impl Descriptor<'_> {
         let installation = installation?;
         let delegation = delegation?;
         let manifest = self.manifest;
-        if !self.direct
+        if self.execution != Execution::Direct
             || !exact(self.export_id)
             || !exact(self.operation)
             || [

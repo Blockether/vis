@@ -168,6 +168,15 @@ pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> 
         }
         map.insert("$defs".into(), Value::Object(definitions));
     }
+    add_prompt_and_context(extension, map)?;
+    metadata.sort_all_objects();
+    Ok(metadata)
+}
+
+fn add_prompt_and_context(
+    extension: &Extension,
+    map: &mut serde_json::Map<String, Value>,
+) -> Result<()> {
     if let Some(prompt) = &extension.prompt {
         map.insert("prompt".into(), json!(prompt));
     }
@@ -179,8 +188,7 @@ pub fn declaration(extension: &Extension, mut metadata: Value) -> Result<Value> 
             "An extension with tools needs a prompt.".into(),
         ));
     }
-    metadata.sort_all_objects();
-    Ok(metadata)
+    Ok(())
 }
 
 // A result is embedded in an extension document, so its local definitions become

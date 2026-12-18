@@ -270,14 +270,16 @@ impl LiveReadiness {
     /// Whether a session with these engines can run. A local or absent engine
     /// needs the local model; a provider engine must be one this gateway offers.
     pub fn admits(&self, asr_engine: Option<&str>, tts_engine: Option<&str>) -> bool {
-        let asr = match asr_engine.filter(|e| remote_engine(e)) {
-            Some(engine) => self.detector && self.asr_providers.iter().any(|e| e == engine),
-            None => self.asr,
-        };
-        let tts = match tts_engine.filter(|e| remote_engine(e)) {
-            Some(engine) => self.tts_providers.iter().any(|e| e == engine),
-            None => self.tts.is_some(),
-        };
+        let asr = asr_engine
+            .filter(|e| remote_engine(e))
+            .map_or(self.asr, |engine| {
+                self.detector && self.asr_providers.iter().any(|e| e == engine)
+            });
+        let tts = tts_engine
+            .filter(|e| remote_engine(e))
+            .map_or(self.tts.is_some(), |engine| {
+                self.tts_providers.iter().any(|e| e == engine)
+            });
         asr && tts
     }
 }

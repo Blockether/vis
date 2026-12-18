@@ -117,8 +117,10 @@ fn with_type(mut headers: Headers, content_type: &str) -> Headers {
 
 /// The sample rate of a RIFF WAV header, if it has one.
 fn wav_rate(wav: &[u8]) -> Option<u32> {
-    (wav.len() >= 28 && &wav[..4] == b"RIFF" && &wav[8..12] == b"WAVE")
-        .then(|| u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]))
+    if !wav.starts_with(b"RIFF") || wav.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    Some(u32::from_le_bytes(wav.get(24..28)?.try_into().ok()?))
 }
 
 fn transcribe_request(
@@ -234,7 +236,7 @@ fn transcript(api: Api, body: &[u8]) -> Result<String, ApiError> {
                 .or_else(|| output["sentence"]["text"].as_str())
                 .map(str::to_owned)
                 .or_else(|| {
-                    let content = &output["choices"][0]["message"]["content"];
+                    let content = &output["choices"].get(0)?["message"]["content"];
                     content.as_str().map(str::to_owned).or_else(|| {
                         content.as_array().map(|parts| {
                             parts

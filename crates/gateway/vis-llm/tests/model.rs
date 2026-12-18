@@ -505,46 +505,48 @@ async fn transient_failures_retry_before_using_the_second_provider() {
                 .to_string()
                 .contains("Hello from the scripted provider.")
         );
-        let notices = notices.0.borrow();
-        assert_eq!(notices.len(), 1, "{mode}: {notices:?}");
-        let retry = &notices[0];
-        assert_eq!(retry.provider, "unavailable");
-        assert_eq!(retry.next_provider, "unavailable");
-        assert_eq!(retry.category, category);
-        assert_eq!(retry.delay_ms, 10);
-        let records = trace.records.borrow();
-        let step = records
-            .iter()
-            .find_map(|record| match record {
-                Record::Step(step) => Some(step),
-                _ => None,
-            })
-            .unwrap();
-        assert!(step.is_llm_fallback());
-        assert_eq!(
-            step.selected_route.as_ref().unwrap().provider,
-            "unavailable"
-        );
-        assert_eq!(step.assistant.origin.as_ref().unwrap().provider, "scripted");
-        let events = step.routing_events();
-        assert_eq!(events.len(), 1);
-        let event = &events[0];
-        assert_eq!(event["event/type"], "llm.routing/provider-fallback");
-        assert_eq!(event["from-provider"], "unavailable");
-        assert_eq!(event["to-provider"], "scripted");
-        assert_eq!(
-            event["reason"],
-            if mode == "limited" {
-                "rate-limit-budget-exhausted"
-            } else {
-                "transient-error"
-            }
-        );
-        assert_eq!(
-            hub.routing.route_available("unavailable"),
-            mode != "limited"
-        );
-        assert!(hub.routing.route_available("scripted"));
+        {
+            let notices = notices.0.borrow();
+            assert_eq!(notices.len(), 1, "{mode}: {notices:?}");
+            let retry = &notices[0];
+            assert_eq!(retry.provider, "unavailable");
+            assert_eq!(retry.next_provider, "unavailable");
+            assert_eq!(retry.category, category);
+            assert_eq!(retry.delay_ms, 10);
+            let records = trace.records.borrow();
+            let step = records
+                .iter()
+                .find_map(|record| match record {
+                    Record::Step(step) => Some(step),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(step.is_llm_fallback());
+            assert_eq!(
+                step.selected_route.as_ref().unwrap().provider,
+                "unavailable"
+            );
+            assert_eq!(step.assistant.origin.as_ref().unwrap().provider, "scripted");
+            let events = step.routing_events();
+            assert_eq!(events.len(), 1);
+            let event = &events[0];
+            assert_eq!(event["event/type"], "llm.routing/provider-fallback");
+            assert_eq!(event["from-provider"], "unavailable");
+            assert_eq!(event["to-provider"], "scripted");
+            assert_eq!(
+                event["reason"],
+                if mode == "limited" {
+                    "rate-limit-budget-exhausted"
+                } else {
+                    "transient-error"
+                }
+            );
+            assert_eq!(
+                hub.routing.route_available("unavailable"),
+                mode != "limited"
+            );
+            assert!(hub.routing.route_available("scripted"));
+        }
         if mode == "limited" {
             // The cooled route sends nothing; the trace still names the fallback.
             let again = Turn::default();

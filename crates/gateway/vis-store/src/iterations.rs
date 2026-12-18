@@ -126,7 +126,7 @@ pub struct HistoryStep {
     pub duration_ms: Option<i64>,
     pub provider: Option<String>,
     pub model: Option<String>,
-    pub forms: Vec<serde_json::Value>,
+    pub forms: Vec<Value>,
 }
 
 /// Blocks of a turn's latest attempt, counted without reading them.

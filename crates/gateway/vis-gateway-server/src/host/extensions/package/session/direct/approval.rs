@@ -263,8 +263,8 @@ impl Cache {
         self.1.as_ref().unwrap().counts()
     }
 
+    #[cfg(test)]
     fn budget(&self, permit: &Permit) -> io::Result<Arc<Budget>> {
-        #[cfg(test)]
         if let Some(budget) = &self.1 {
             return Ok(budget.clone());
         }
@@ -316,7 +316,10 @@ impl Cache {
         drop(decision.guard(&review)?);
         Ok(Queued {
             deadline,
+            #[cfg(test)]
             budget: self.budget(&decision.binding.permit)?,
+            #[cfg(not(test))]
+            budget: super::quota::for_export(&decision.binding.permit)?,
             running: Mutex::new(true),
             decision: decision.clone(),
             review,

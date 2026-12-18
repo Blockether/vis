@@ -266,12 +266,12 @@ async fn listed(
     method: &str,
     key: &str,
 ) -> Vec<Value> {
-    match registry.call(owners, name, method, json!({}), false).await {
-        Ok(mut body) => match body[key].take() {
-            Value::Array(rows) => rows,
-            _ => Vec::new(),
-        },
-        Err(_) => Vec::new(),
+    let Ok(mut body) = registry.call(owners, name, method, json!({}), false).await else {
+        return Vec::new();
+    };
+    match body.get_mut(key).map(Value::take) {
+        Some(Value::Array(rows)) => rows,
+        _ => Vec::new(),
     }
 }
 

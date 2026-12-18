@@ -48,14 +48,11 @@ pub async fn read(
     let sid = crate::agents::resolve(g, actor, target.unwrap_or(actor)).await?;
     let facts = session(g, &sid).await?;
     let turns = range(query, facts.turn_count)?;
-    match query.search.as_deref() {
-        Some(words) => search(g, &facts, turns, words).await,
-        None => {
-            let selected =
-                query.turn.is_some() || query.from_turn.is_some() || query.to_turn.is_some();
-            index(g, &facts, turns, selected).await
-        }
+    if let Some(words) = query.search.as_deref() {
+        return search(g, &facts, turns, words).await;
     }
+    let selected = query.turn.is_some() || query.from_turn.is_some() || query.to_turn.is_some();
+    index(g, &facts, turns, selected).await
 }
 
 async fn session(g: &Gateway, sid: &str) -> Result<SessionFacts, ApiError> {
@@ -324,15 +321,19 @@ fn iteration_row(turn: i64, it: &Value, logs: &[HistoryLog]) -> Value {
             let full = mine
                 .iter()
                 .find(|log| log.kind == "runtime" && log.block == Some(block));
-            let stdout = form["stdout"].as_str().map(|text| match full {
-                Some(log) => handle(
-                    &Address::Log {
-                        name: log.name.clone(),
+            let stdout = form["stdout"].as_str().map(|text| {
+                full.map_or_else(
+                    || handle(&at("stdout"), text, None),
+                    |log| {
+                        handle(
+                            &Address::Log {
+                                name: log.name.clone(),
+                            },
+                            text,
+                            Some(log.chars),
+                        )
                     },
-                    text,
-                    Some(log.chars),
-                ),
-                None => handle(&at("stdout"), text, None),
+                )
             });
             let shells: Vec<Value> = mine
                 .iter()
@@ -610,14 +611,14 @@ pub async fn read_text(
 /// The characters of `text` from `from` whose JSON fits `PART_BYTES`.
 pub fn part(text: &str, from: usize) -> Value {
     let start = text.char_indices().nth(from).map_or(text.len(), |(i, _)| i);
-    let rest = &text[start..];
+    let rest = text.get(start..).unwrap_or_default();
     let mut bytes = 0;
     let mut end = rest.len();
     let mut count = 0;
     for (i, c) in rest.char_indices() {
         bytes += match c {
             '"' | '\\' => 2,
-            c if (c as u32) < 0x20 => 6,
+            c if c < ' ' => 6,
             c => c.len_utf8(),
         };
         if bytes > PART_BYTES {
@@ -627,7 +628,7 @@ pub fn part(text: &str, from: usize) -> Value {
         count += 1;
     }
     let next = (end < rest.len()).then_some(from + count);
-    json!({"text": &rest[..end], "next": next})
+    json!({"text": rest.get(..end).unwrap_or_default(), "next": next})
 }
 
 #[cfg(test)]

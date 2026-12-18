@@ -90,7 +90,7 @@ pub(super) fn prepare<'a>(
                     if free == 0 {
                         part.cache = None;
                     } else {
-                        free -= 1;
+                        free = free.saturating_sub(1);
                     }
                 }
             }

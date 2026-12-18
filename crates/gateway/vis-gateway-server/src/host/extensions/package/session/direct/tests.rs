@@ -5,7 +5,7 @@ pub(super) mod approval;
 #[cfg(target_os = "macos")]
 mod dispatch_tests;
 use vis_gateway_core::extensions::{
-    capabilities::{Effects, Helper, Limits, Manifest, Provider, Target},
+    capabilities::{Effects, Execution, Helper, Limits, Manifest, Provider, Target},
     packages::{Key, Scope},
 };
 
@@ -53,7 +53,7 @@ fn permit(
             concurrent_calls: one,
         },
         effects: Effects::Pure,
-        direct: true,
+        execution: Execution::Direct,
         deterministic: true,
         idempotent: true,
     };

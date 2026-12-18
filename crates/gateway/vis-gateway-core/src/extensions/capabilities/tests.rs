@@ -36,7 +36,7 @@ pub(super) fn fixture(test: impl FnOnce(Descriptor<'_>, Installation<'_>, Delega
             concurrent_calls: one,
         },
         effects: Effects::MayWrite,
-        direct: true,
+        execution: Execution::Direct,
         deterministic: false,
         idempotent: false,
     };
@@ -382,7 +382,7 @@ fn no_substitution_or_inferred_direct_execution() {
         let empty = Map::new();
         for invalid in [
             Descriptor {
-                direct: false,
+                execution: Execution::Indirect,
                 deterministic: true,
                 idempotent: true,
                 ..d
