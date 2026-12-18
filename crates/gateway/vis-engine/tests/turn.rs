@@ -1121,24 +1121,31 @@ fn ordinary_overflow_folds_only_settled_tool_pairs() {
             ..ToolResult::default()
         });
     }
+    let mut plan = plan();
+    let mut fact = text_message(Role::User, "App · review: open");
+    fact.parts.mark_context(1);
+    let gist = text_message(Role::User, "# ⋯ folded t1/i2 · keep this gist");
+    let base = std::sync::Arc::make_mut(&mut plan.base);
+    base.messages.insert(0, gist.clone());
+    base.messages.push(fact.clone());
     let result =
-        terminal(run_ready(run_turn(host.ports(&Ordinary), plan(), &Cancel::default())).unwrap());
+        terminal(run_ready(run_turn(host.ports(&Ordinary), plan, &Cancel::default())).unwrap());
     assert_eq!(host.requests.borrow().len(), 4);
     assert_eq!(result.iteration_count, 3);
     let requests = host.requests.borrow();
     let refused = &requests[2].request.messages;
     let retry = &requests[3].request.messages;
-    assert_eq!(retry[0], text_message(Role::User, "Hello"));
+    assert_eq!(retry[..3], [gist, text_message(Role::User, "Hello"), fact]);
     assert_eq!(
-        retry[1],
+        retry[3],
         text_message(
             Role::User,
             vis_engine::fold::transport_gist(vis_engine::fold::TransportReason::Overflow, 0, 1, 1)
         )
     );
-    assert_eq!(refused[2].parts.result_scope(), Some((1, 1)));
-    assert_eq!(retry[3].parts.result_scope(), Some((1, 2)));
-    assert_eq!(retry[2..], refused[3..]);
+    assert_eq!(refused[4].parts.result_scope(), Some((1, 1)));
+    assert_eq!(retry[5].parts.result_scope(), Some((1, 2)));
+    assert_eq!(retry[4..], refused[5..]);
     assert_eq!(host.invocations.borrow().len(), 2);
 }
 
@@ -1230,6 +1237,75 @@ fn context_overflow_uses_smallest_fitting_fold_without_charging_an_iteration() {
             "{input:?} / {limit:?}"
         );
         assert!(host.sleeps.borrow().is_empty(), "{expected}");
+    }
+}
+
+#[test]
+fn measured_overflow_without_a_fitting_projection_is_terminal() {
+    let mut error = failure(vis_llm_providers::error::FailureKind::ContextOverflow);
+    error.recovery.reported_input = Some(150);
+    error.recovery.reported_limit = Some(10);
+    let host = Scripted::new(vec![
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(error))]),
+        reply("unexpected"),
+    ]);
+    let result =
+        terminal(run_ready(run_turn(host.ports(&Overflow), plan(), &Cancel::default())).unwrap());
+    assert_eq!(host.requests.borrow().len(), 1);
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(result.content[0]["code"], "provider_context_overflow");
+}
+
+#[test]
+fn only_a_saved_overflow_projection_can_compact_again() {
+    struct RetryPolicy(bool);
+    impl Policy for RetryPolicy {
+        fn overflow_size(&self, request: &CallRequest) -> Option<(u64, usize)> {
+            Overflow.overflow_size(request)
+        }
+        fn overflow_projection(
+            &self,
+            request: &CallRequest,
+            n: usize,
+        ) -> Option<(u64, Vec<vis_llm_providers::canonical::Message>)> {
+            Overflow.overflow_projection(request, n)
+        }
+        async fn compact_overflow(
+            &self,
+            _: &dyn Provider,
+            _: &CallRequest,
+            retry: &mut vis_engine::driver::Overflow,
+        ) -> Result<(), RunError> {
+            retry.committed = self.0;
+            Ok(())
+        }
+    }
+    let refused = || {
+        Script::Frames(vec![ProviderFrame::Classified(Box::new(failure(
+            vis_llm_providers::error::FailureKind::ContextOverflow,
+        )))])
+    };
+    // The policy can produce several smaller projections. A second failure of
+    // uncommitted input must still go terminal rather than dropping more work.
+    for committed in [false, true] {
+        let host = Scripted::new(vec![refused(), refused(), reply("done")]);
+        let result = terminal(
+            run_ready(run_turn(
+                host.ports(&RetryPolicy(committed)),
+                plan(),
+                &Cancel::default(),
+            ))
+            .unwrap(),
+        );
+        assert_eq!(host.requests.borrow().len(), if committed { 3 } else { 2 });
+        assert_eq!(result.iteration_count, 1);
+        if !committed {
+            assert_eq!(result.status, Status::Failed);
+            assert_eq!(result.content[0]["code"], "provider_context_overflow");
+        } else {
+            assert_eq!(result.status, Status::Completed);
+        }
+        assert!(host.invocations.borrow().is_empty());
     }
 }
 
@@ -1694,6 +1770,20 @@ fn child_claim_refusal_keeps_the_last_report_without_another_request() {
 
 struct Budget;
 impl Policy for Budget {
+    fn project(&self, request: &mut CallRequest) {
+        request.cache = Some(Box::new(vis_engine::cache::Pending {
+            prior: None,
+            turn_position: 1,
+            stable_count: 0,
+            history_end: 1,
+            summaries: Vec::new(),
+            base: request.request.clone(),
+            standing: vis_engine::cache::Standing {
+                block: String::new(),
+                baseline: Default::default(),
+            },
+        }));
+    }
     fn operating_budget(&self, _: &CallRequest) -> Option<u64> {
         Some(100)
     }
@@ -1718,6 +1808,7 @@ fn operating_budget_triggers_a_fitting_projection_at_equality_before_send() {
         requests[0].request.messages,
         [text_message(Role::User, "Folded 1")]
     );
+    assert!(requests[0].cache.is_none());
     assert_eq!(requests[0].attempt, 0);
 }
 
