@@ -917,6 +917,54 @@ pub(super) async fn child_of(h: &Harness, parent: &str, checkpoint: Value) -> St
 }
 
 #[test]
+fn a_running_child_keeps_the_streamed_answer_as_progress() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script::default());
+        script.reply("CI is pending.");
+        script.hold("CI passed.");
+        let h = Harness::start(
+            &home,
+            "vis.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "{}",
+        )
+        .await;
+        let sid = h.session(Some("Leader")).await;
+        let child = child_of(&h, &sid, json!([])).await;
+        h.store
+            .agent_patch(child.clone(), json!({"status":"running"}))
+            .await
+            .unwrap();
+        let receipt = h.submit(&sid, json!({"request":"check CI"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        let path = format!("/v1/sessions/{sid}/turns/{tid}?include=trace");
+        h.until(async || script.calls.borrow().len() == 2).await;
+        let (_, pending) = h.call("GET", &path, Value::Null).await;
+        assert_eq!(pending["status"], "streaming");
+        h.store
+            .agent_patch(child, json!({"status":"completed"}))
+            .await
+            .unwrap();
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        let (_, done) = h.call("GET", &path, Value::Null).await;
+        h.stop().await;
+        for row in [&pending, &done] {
+            assert_eq!(
+                row["trace"]["iterations"][0]["assistant_prose"],
+                "CI is pending."
+            );
+        }
+        assert_eq!(done["content"][0]["markdown"], "CI passed.");
+    });
+}
+
+#[test]
 fn a_direct_child_retry_has_spawn_context_but_a_follow_up_has_child_history() {
     run(async {
         let home = Home::new();

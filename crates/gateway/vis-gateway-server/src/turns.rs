@@ -2610,10 +2610,11 @@ fn includes_context(messages: &[Message], iteration: u64, note: &str) -> bool {
     })
 }
 
-fn reject_answer(message: String) -> AnswerGate {
+// Council can delay completion after the client has already shown this text.
+fn continue_for_council(message: String) -> AnswerGate {
     AnswerGate::Continue {
         input: vec![text_message(Role::User, message)],
-        is_progress: false,
+        is_progress: true,
     }
 }
 
@@ -2644,7 +2645,7 @@ fn running_children_gate(
     if ids.is_empty() {
         return AnswerGate::Accept;
     }
-    reject_answer(format!(
+    continue_for_council(format!(
         "Subagents still run: {}. This turn cannot end while a subagent runs. \
          Wait for each one and check its result, or cancel it. Then give the final answer.",
         ids.join(", ")
@@ -2662,7 +2663,7 @@ fn open_requests_gate(open: &[i64], refused: &mut Option<Vec<i64>>) -> AnswerGat
         .map(|id| format!("#{id}"))
         .collect::<Vec<_>>()
         .join(", ");
-    reject_answer(format!(
+    continue_for_council(format!(
         "Council requests unanswered: {ids}. Publish reply_to=<id>; a refusal or blocker counts."
     ))
 }
@@ -3020,7 +3021,7 @@ impl driver::Policy for TurnPolicy {
             self.sid.clone()
         };
         let Ok(rows) = self.host.0.store.agent_list(owner).await else {
-            return reject_answer(
+            return continue_for_council(
                 "Could not check the subagents. Try the final answer again.".into(),
             );
         };
@@ -3618,7 +3619,7 @@ mod tests {
                     Role::User,
                     "Council requests unanswered: #4, #7. Publish reply_to=<id>; a refusal or blocker counts."
                 )],
-                is_progress: false,
+                is_progress: true,
             }
         );
         assert_eq!(
@@ -3670,7 +3671,7 @@ mod tests {
                     "Subagents still run: w, live. This turn cannot end while a subagent runs. \
                      Wait for each one and check its result, or cancel it. Then give the final answer."
                 )],
-                is_progress: false,
+                is_progress: true,
             }
         );
         assert_eq!(
