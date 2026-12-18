@@ -26,6 +26,8 @@ export function TeamBlockScene({ state, ready }: { state: string; ready: () => v
       if (state === 'open') document.querySelectorAll<HTMLElement>('section[aria-label=Subagents] button[aria-expanded=false]').forEach((b) => b.click());
       if (state === 'timeline') document.querySelectorAll<HTMLElement>('section[aria-label=Subagents] button[aria-label=Timeline]').forEach((b) => b.click());
       await frame();
+      // Wait out the fold motion, so the shot shows the whole table.
+      await Promise.all(document.getAnimations().map((animation) => animation.finished));
       await frame();
       ready();
     })();

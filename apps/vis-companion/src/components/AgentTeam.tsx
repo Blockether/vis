@@ -213,8 +213,8 @@ function StatusDots({ agents }: { agents: readonly Subagent[] }) {
 }
 
 /**
- * A team on one line: a status dot for each agent, then its time: `TEAM ●●● +2 more 3m 20s`. `action` stands at the
- * end of the line. `labelId` names the word and the time `${labelId}-team` and `${labelId}-time`, so a control can
+ * A team on one line: a status dot for each agent, `TEAM ●●● +2 more`, then its time at the right, like the time of a
+ * digest row. `action` stands after the time, at the end of the line. `labelId` names the word and the time `${labelId}-team` and `${labelId}-time`, so a control can
  * take them as its name.
  */
 export function TeamLine({ agents, clock, action, labelId }: { agents: readonly Subagent[]; clock?: TeamClock; action?: ReactNode; labelId?: string }) {
@@ -225,12 +225,12 @@ export function TeamLine({ agents, clock, action, labelId }: { agents: readonly 
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 max-sm:flex-nowrap">
         <span id={labelId && `${labelId}-team`} className="font-bold uppercase text-white">team</span>
         <StatusDots agents={agents} />
-        {time !== undefined && (
-          <span id={labelId && `${labelId}-time`} className="whitespace-nowrap text-dialog-hint tabular-nums" data-team-time>
-            {formatAgentTime(time)}
-          </span>
-        )}
       </span>
+      {time !== undefined && (
+        <span id={labelId && `${labelId}-time`} className="shrink-0 whitespace-nowrap text-dialog-hint tabular-nums" data-team-time>
+          {formatAgentTime(time)}
+        </span>
+      )}
       {action}
     </span>
   );
