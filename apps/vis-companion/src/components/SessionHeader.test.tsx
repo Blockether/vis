@@ -16,17 +16,30 @@ describe('SessionHeader', () => {
   it('keeps the title compact above a composer-strength divider on touch and mouse', () => {
     render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
     expect(screen.getByRole('banner')).toHaveClass('box-content', 'min-h-11', 'mouse:min-h-9', 'border-b', 'border-edge');
-    expect(screen.getByRole('heading').parentElement).toHaveClass('py-1', 'mouse:py-0');
+    expect(screen.getByRole('heading').closest('[data-session-title]')?.parentElement).toHaveClass('py-1', 'mouse:py-0');
+  });
+
+  // User request: like Codex, the session menu opens from a down chevron beside the title,
+  // always shown, not from a trailing kebab. A press on the title opens it too.
+  it('opens the session menu from a down chevron beside the title', () => {
+    render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
+    const heading = screen.getByRole('heading', { name: model.title });
+    const trigger = screen.getByRole('button', { name: /^Session actions/ });
+    expect(heading.nextElementSibling).toBe(trigger);
+    expect(trigger.querySelector('svg')).toHaveClass('lucide-chevron-right', '[&>path]:rotate-90');
+    expect(document.querySelector('.lucide-ellipsis-vertical')).toBeNull();
+    fireEvent.click(heading);
+    expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();
   });
 
   it('names the account the session runs on under the title', () => {
     render(<SessionHeader model={{ ...model, route: 'openai-codex@work/gpt-5' }} commands={{ toggleArtifacts: vi.fn() }} />);
-    expect(screen.getByRole('heading', { name: model.title }).nextElementSibling).toHaveTextContent('openai-codex@work/gpt-5');
+    expect(screen.getByRole('heading', { name: model.title }).closest('[data-session-title]')?.nextElementSibling).toHaveTextContent('openai-codex@work/gpt-5');
   });
 
   it('shows only the title when connected without a goal', () => {
     render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
-    expect(screen.getByRole('heading', { name: model.title }).nextElementSibling).toBeNull();
+    expect(screen.getByRole('heading', { name: model.title }).closest('[data-session-title]')?.nextElementSibling).toBeNull();
   });
 
   // Regression, user report (paraphrased): the trailing mark's dots ran across instead

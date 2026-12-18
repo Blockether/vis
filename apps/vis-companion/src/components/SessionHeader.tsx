@@ -14,8 +14,8 @@ import {
   AppIcon,
   CheckIcon,
   ClipIcon,
+  ChevronIcon,
   CopyIcon,
-  DotsIcon,
   DownloadIcon,
   GoalIcon,
   LivePanelIcon,
@@ -79,7 +79,7 @@ export type SessionHeaderCommands = Readonly<{
  */
 /**
  * The session's navigation and connection state. What this session IS — its id — and
- * what it has PRODUCED both stand behind one trailing kebab, so the band itself carries
+ * what it has PRODUCED both stand behind one chevron beside the title, so the band itself carries
  * only the sentence the screen is about. Behind it they are two rows, each a mark and
  * then a verb, in the same menu every row in the app hangs off the same mark.
  */
@@ -133,6 +133,12 @@ export function SessionHeader({
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
   const copyReset = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyReset.current), []);
+  // The menu hangs from the chevron, also when the title opened it.
+  const openMenu = () => {
+    if (!kebab.current) return;
+    commands.onMenuOpen?.();
+    setMenu(menuPosition(kebab.current.getBoundingClientRect(), MENU_WIDTH));
+  };
   const closeMenu = useCallback(() => {
     window.clearTimeout(copyReset.current);
     setCopy(null);
@@ -187,7 +193,17 @@ export function SessionHeader({
     >
       {navigation}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-3 py-1 mouse:py-0">
-        <h1 className="flex items-center text-body font-semibold text-white">
+        {/* Like Codex, the session menu hangs from a down chevron beside the title, always
+            shown. A press on the title opens it too; a path step keeps its own press. */}
+        <div className="flex min-w-0 items-center gap-1" data-session-title>
+        <h1
+          className="flex min-w-0 cursor-pointer items-center text-body font-semibold text-white"
+          onClick={(event) => {
+            // A path step and the goal mark keep their own press.
+            if ((event.target as HTMLElement).closest('button, a, [role="img"]')) return;
+            openMenu();
+          }}
+        >
           {/* A subagent session names its path from the leader instead of its title. ← and →
               move along it. */}
           {path ? (
@@ -201,6 +217,19 @@ export function SessionHeader({
           )}
           {goal && <GoalMark key={goal.id} goal={goal} />}
         </h1>
+        <Button
+          size="icon"
+          ref={kebab}
+          aria-label={menuLabel}
+          variant="ghost"
+          aria-haspopup="dialog"
+          aria-expanded={menu !== null}
+          className="shrink-0"
+          onClick={openMenu}
+        >
+          <ChevronIcon open className="size-3.5" />
+        </Button>
+        </div>
         {model.route && (
           <div className="truncate font-mono text-ui text-dialog-hint mouse:text-meta" title="The account this session runs on">
             {model.route}
@@ -214,20 +243,6 @@ export function SessionHeader({
         )}
       </div>
       <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
-        <Button
-          size="icon"
-          ref={kebab}
-          aria-label={menuLabel}
-          variant="ghost"
-                    aria-haspopup="dialog"
-          aria-expanded={menu !== null}
-          onClick={(event) => {
-            commands.onMenuOpen?.();
-            setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH));
-          }}
-        >
-          <DotsIcon className="size-3.5" />
-        </Button>
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>
