@@ -127,6 +127,14 @@ async fn check_compaction(input: u64) {
         assert!(prompt.contains(RECENT));
         assert_eq!(prompt.matches(FAILURE).count(), 1 - summaries);
         assert_eq!(prompt.matches(SUMMARY).count(), summaries);
+        assert_eq!(
+            call.request
+                .messages
+                .iter()
+                .filter(|m| m.parts.kind() == Some(MessageKind::ProactiveSummary))
+                .count(),
+            summaries
+        );
     }
     assert_eq!(usage.iteration_count, 5);
     assert_eq!(usage.input_tokens, i64::try_from(input).unwrap() + 1_000);
@@ -196,7 +204,18 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
         complete(&h, &sid, "What is next?").await;
         h.stop().await;
 
-        let prompt = serde_json::to_string(&script.calls.borrow()[3].request.messages).unwrap();
+        let calls = script.calls.borrow();
+        let messages = &calls[3].request.messages;
+        for kind in [MessageKind::EmergencySummary, MessageKind::FoldSummary] {
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| m.parts.kind() == Some(kind))
+                    .count(),
+                1
+            );
+        }
+        let prompt = serde_json::to_string(messages).unwrap();
         for kept in [
             SUMMARY,
             "No pending changes",

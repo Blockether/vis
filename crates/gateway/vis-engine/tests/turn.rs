@@ -17,8 +17,8 @@ use vis_engine::{
 };
 use vis_llm_providers::{
     canonical::{
-        CanonicalRequest, Content, FinalResponse, FinishReason, Part, Role, Route, StreamEvent,
-        StreamFailure, ToolCall, ToolDefinition, Usage,
+        CanonicalRequest, Content, FinalResponse, FinishReason, MessageKind, Part, Role, Route,
+        StreamEvent, StreamFailure, ToolCall, ToolDefinition, Usage,
     },
     ports::LocalFuture,
 };
@@ -1142,6 +1142,7 @@ fn ordinary_overflow_folds_only_settled_tool_pairs() {
             Role::User,
             vis_engine::fold::transport_gist(vis_engine::fold::TransportReason::Overflow, 0, 1, 1)
         )
+        .with_kind(MessageKind::EmergencyExcerpt)
     );
     assert_eq!(refused[4].parts.result_scope(), Some((1, 1)));
     assert_eq!(retry[5].parts.result_scope(), Some((1, 2)));
@@ -1890,7 +1891,10 @@ fn goal_progress_adds_continuation_and_completion_and_blocking_get_a_final_reply
         assert_eq!(goals.current.borrow().iterations_used, 1);
         assert_eq!(
             host.requests.borrow()[1].request.messages.last(),
-            Some(&text_message(Role::User, vis_engine::goal::CONTINUATION))
+            Some(
+                &text_message(Role::User, vis_engine::goal::CONTINUATION)
+                    .with_kind(MessageKind::RuntimeNotice)
+            )
         );
     }
 }

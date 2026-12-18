@@ -62,7 +62,7 @@ use vis_gateway_core::{
 };
 use vis_llm::cache_warmer::CacheWarmer;
 use vis_llm_providers::{
-    canonical::{self, Message, Role},
+    canonical::{self, Message, MessageKind, Role},
     ports::LocalFuture,
 };
 
@@ -682,7 +682,7 @@ impl NativeTurns {
                 this.open_council_context(&sid, &turn, execution.route.as_ref(), child.is_none()).await;
                 if prompt.is_none() {
                     let pos = base.messages.iter().take_while(|m| m.role == Role::System).count();
-                    base.messages.insert(pos, text_message(Role::System, agents::role_guide(child.is_some())));
+                    base.messages.insert(pos, text_message(Role::System, agents::role_guide(child.is_some())).with_kind(MessageKind::SystemInstruction));
                 }
             }
             let task_entry = turn.council_entry_id;
@@ -705,7 +705,7 @@ Delegated task #{entry_id} from your parent. Work only within its scope.
 {content}
 
 Give the result once, in your final answer. Send no reply to #{entry_id}.{verifier}"
-                )));
+                )).with_kind(MessageKind::CouncilMessage));
                 Some(entry_id)
             } else {
                 None
@@ -713,7 +713,7 @@ Give the result once, in your final answer. Send no reply to #{entry_id}.{verifi
             let history_end = base.messages.len();
             if turn.council_entry_id.is_none() {
                 base.messages
-                    .push(text_message(Role::User, &turn.input.request));
+                    .push(text_message(Role::User, &turn.input.request).with_kind(MessageKind::UserRequest));
             }
             let mut attachment_descriptors = Vec::new();
             if let Some(user) = base.messages.last_mut() {
@@ -2624,7 +2624,7 @@ fn includes_context(messages: &[Message], iteration: u64, note: &str) -> bool {
 // Council can delay completion after the client has already shown this text.
 fn continue_for_council(message: String) -> AnswerGate {
     AnswerGate::Continue {
-        input: vec![text_message(Role::User, message)],
+        input: vec![text_message(Role::User, message).with_kind(MessageKind::CouncilMessage)],
         is_progress: true,
     }
 }
@@ -3188,7 +3188,8 @@ impl driver::Policy for TurnPolicy {
                 self.due.replace(due);
             }
             if !message.is_empty() {
-                input.push(text_message(Role::User, message));
+                input
+                    .push(text_message(Role::User, message).with_kind(MessageKind::CouncilMessage));
             }
         }
         let mut state = self.state.lock().await;
@@ -3226,7 +3227,8 @@ impl driver::Policy for TurnPolicy {
         let _ = self.host.effects(&run.session_id, events).await;
         drop(state);
         for row in delivery {
-            let mut message = text_message(Role::User, row.input.request);
+            let mut message =
+                text_message(Role::User, row.input.request).with_kind(MessageKind::UserRequest);
             let mut descriptors = Vec::new();
             for mut attachment in row.input.attachments {
                 mark_audio(&mut attachment, &*self.accepts_audio);
@@ -3646,7 +3648,7 @@ mod tests {
                 input: vec![text_message(
                     Role::User,
                     "Council requests unanswered: #4, #7. Publish reply_to=<id>; a refusal or blocker counts."
-                )],
+                ).with_kind(super::MessageKind::CouncilMessage)],
                 is_progress: true,
             }
         );
@@ -3698,7 +3700,7 @@ mod tests {
                     Role::User,
                     "Subagents still run: w, live. This turn cannot end while a subagent runs. \
                      Wait for each one and check its result, or cancel it. Then give the final answer."
-                )],
+                ).with_kind(super::MessageKind::CouncilMessage)],
                 is_progress: true,
             }
         );

@@ -365,7 +365,7 @@ impl NativeStore {
         }
         self.call(move |w| {
             use vis_engine::transcript::text_message;
-            use vis_llm_providers::canonical::Role;
+            use vis_llm_providers::canonical::{MessageKind, Role};
             let saved = w.replay_history.remove(&sid).filter(|cached| {
                 cached.runtime_tool == runtime_tool && cached.source_key == source_key
             });
@@ -395,7 +395,13 @@ impl NativeStore {
                     .filter_map(|item| item["text"].as_str().or_else(|| item["markdown"].as_str()))
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                history.messages.push(text_message(Role::User, request));
+                let kind = match row.request_kind {
+                    db::RequestKind::User => MessageKind::UserRequest,
+                    db::RequestKind::Council => MessageKind::CouncilMessage,
+                };
+                history
+                    .messages
+                    .push(text_message(Role::User, request).with_kind(kind));
                 for step in steps.remove(&row.session_turn_id).into_iter().flatten() {
                     let iteration = step.position.max(0) as u64;
                     let start = history.messages.len();
@@ -413,7 +419,10 @@ impl NativeStore {
                     }
                 }
                 if !reply.trim().is_empty() {
-                    history.messages.push(text_message(Role::Assistant, reply));
+                    history.messages.push(
+                        text_message(Role::Assistant, reply)
+                            .with_kind(MessageKind::AssistantResponse),
+                    );
                 }
                 let notice = match row.status {
                     db::TurnStatus::Interrupted => Some("The previous turn was interrupted."),
@@ -421,7 +430,9 @@ impl NativeStore {
                     db::TurnStatus::Done | db::TurnStatus::Running => None,
                 };
                 if let Some(text) = notice {
-                    history.messages.push(text_message(Role::User, text));
+                    history
+                        .messages
+                        .push(text_message(Role::User, text).with_kind(MessageKind::RuntimeNotice));
                 }
                 if history.messages.len() <= vis_engine::cache::MESSAGE_LIMIT {
                     std::sync::Arc::make_mut(&mut history.fingerprints).extend(

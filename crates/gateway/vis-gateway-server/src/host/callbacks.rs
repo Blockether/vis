@@ -853,6 +853,7 @@ mod tests {
                 let ledger = Rc::new(vis_engine::fold::Ledger::default());
                 let count = Rc::new(std::cell::Cell::new(0));
                 let intent = |gist: &str| vis_engine::fold::Intent {
+                    compaction: None,
                     issued_turn: 2,
                     issued_iteration: Some(1),
                     turns: [1].into(),

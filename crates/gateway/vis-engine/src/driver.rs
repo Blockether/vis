@@ -23,8 +23,8 @@ use std::{
 use vis_codec::etag::sha256_hex;
 use vis_llm_providers::{
     canonical::{
-        CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, Role, Route,
-        StreamEvent, StreamFailure, ToolCall,
+        CacheTtl, CanonicalRequest, Content, FinalResponse, FinishReason, Message, MessageKind,
+        Role, Route, StreamEvent, StreamFailure, ToolCall,
     },
     error::Category,
     ports::LocalFuture,
@@ -368,9 +368,10 @@ pub trait Policy {
         for (span, _) in pairs.into_iter().rev() {
             projected.messages.drain(span);
         }
-        projected
-            .messages
-            .insert(first, text_message(Role::User, gist));
+        projected.messages.insert(
+            first,
+            text_message(Role::User, gist).with_kind(MessageKind::EmergencyExcerpt),
+        );
         let tokens = self.overflow_tokens(&projected);
         Some((tokens, projected.messages))
     }
@@ -1118,10 +1119,14 @@ impl<P: Policy> Driver<'_, P> {
         let exhausted = failure.classification.category == Category::OutputBudgetExhausted;
         let recover = exhausted && self.output_recovery.is_none();
         let follow_up = if recover {
-            vec![text_message(
-                Role::User,
-                failure.output_feedback(request.iteration, &self.plan.turn.presentation.request),
-            )]
+            vec![
+                text_message(
+                    Role::User,
+                    failure
+                        .output_feedback(request.iteration, &self.plan.turn.presentation.request),
+                )
+                .with_kind(MessageKind::RuntimeNotice),
+            ]
         } else {
             Vec::new()
         };
@@ -1207,13 +1212,18 @@ impl<P: Policy> Driver<'_, P> {
     ) -> Result<Settled, RunError> {
         let parse_start = self.ports.clock.wall_ms();
         normalize_calls(&mut reply.parts);
-        let assistant = Message {
+        let mut assistant = Message {
             role: Role::Assistant,
             parts: reply.parts.clone().into(),
             origin: reply.route.clone().or_else(|| request.route.clone()),
             finish: reply.finish.clone(),
         };
         let calls = self.invocations(&assistant);
+        assistant.parts.mark_kind(if calls.is_empty() {
+            MessageKind::AssistantResponse
+        } else {
+            MessageKind::ToolCall
+        });
         self.parse_observation(&calls, parse_start).await?;
         let mut step = Step {
             position: request.iteration,
@@ -1292,10 +1302,10 @@ impl<P: Policy> Driver<'_, P> {
             if gate == AnswerGate::Accept && candidate.is_some() && self.ports.policy.active_goal()
             {
                 AnswerGate::Continue {
-                    input: vec![text_message(
-                        Role::User,
-                        crate::prompt_text::goal_continuation(),
-                    )],
+                    input: vec![
+                        text_message(Role::User, crate::prompt_text::goal_continuation())
+                            .with_kind(MessageKind::RuntimeNotice),
+                    ],
                     is_progress: true,
                 }
             } else {

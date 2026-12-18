@@ -211,6 +211,7 @@ mod tests {
             history_end: 2,
             base: base.clone().into(),
             summaries: vec![Intent {
+                compaction: None,
                 issued_turn: 2,
                 issued_iteration: Some(1),
                 gist: Some("gist".into()),

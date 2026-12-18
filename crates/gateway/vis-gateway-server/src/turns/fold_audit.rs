@@ -234,6 +234,7 @@ mod tests {
         FoldSnapshot::new(
             1,
             vec![Intent {
+                compaction: None,
                 issued_turn: 2,
                 issued_iteration: Some(2),
                 gist: Some(gist.into()),

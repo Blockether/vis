@@ -383,6 +383,7 @@ fn child_prefix_reuses_handoff_only_for_the_same_runtime() {
             extension,
             checkpoint[1].clone(),
             text_message(Role::User, ";; -- CURRENT-SUBAGENT-CONTEXT --\nOwn state")
+                .with_kind(vis_llm_providers::canonical::MessageKind::ContextUpdate)
         ]
     );
 }

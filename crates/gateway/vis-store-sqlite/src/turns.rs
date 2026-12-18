@@ -278,7 +278,7 @@ impl SqliteStore {
     }
 }
 
-pub(crate) const HISTORY_FIELDS: &str = "q.id,q.created_at,ts.status,q.user_request,ts.content_json,
+pub(crate) const HISTORY_FIELDS: &str = "q.id,q.created_at,ts.status,q.user_request,q.request_kind,ts.content_json,
     (SELECT count(*) FROM session_turn_iteration WHERE session_turn_state_id=ts.id) iteration_count";
 
 pub(crate) fn turn_history_on(db: &Connection, id: &str) -> Result<Vec<TurnHistory>> {
@@ -303,6 +303,11 @@ pub(crate) fn read_history(r: &Row<'_>) -> rusqlite::Result<TurnHistory> {
         .transpose()
         .map_err(|e| crate::column_error(r, "content_json", e))?;
     Ok(TurnHistory {
+        request_kind: if r.get::<_, String>("request_kind")? == "user" {
+            RequestKind::User
+        } else {
+            RequestKind::Council
+        },
         turn_pos: 0,
         session_turn_id: r.get("id")?,
         created_at: r.get("created_at")?,

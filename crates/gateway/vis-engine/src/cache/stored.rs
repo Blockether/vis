@@ -229,6 +229,7 @@ mod tests {
     #[test]
     fn resumes_only_an_equal_nonempty_fold_ledger() {
         let summaries = vec![crate::fold::Intent {
+            compaction: None,
             issued_turn: 2,
             issued_iteration: Some(1),
             gist: Some("old work".into()),

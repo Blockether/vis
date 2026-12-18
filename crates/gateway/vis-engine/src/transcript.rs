@@ -2,7 +2,7 @@
 
 use crate::stdout::{preview, without_tables};
 use crate::{
-    fold::{Intent, Scope, Visibility},
+    fold::{Intent, Scope, TransportReason, Visibility},
     queue::{Status, Turn, blank, whitespace},
 };
 use serde::{Deserialize, Serialize};
@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, hash_map::Entry};
 use vis_gateway_core::tool_output::inline;
 use vis_llm_providers::canonical::{
-    Content, FinishReason, GeneratedImage, Message, ModelFallback, Part, Role, Route, ToolCall,
-    Usage,
+    Content, FinishReason, GeneratedImage, Message, MessageKind, ModelFallback, Part, Role, Route,
+    ToolCall, Usage,
 };
 
 pub fn text_message(role: Role, text: impl Into<String>) -> Message {
@@ -374,13 +374,18 @@ impl Step {
             .iter()
             .any(|p| !matches!(p.content, Content::Thinking { .. }));
         if meaningful {
-            out.push(assistant);
+            let kind = if results.is_empty() {
+                MessageKind::AssistantResponse
+            } else {
+                MessageKind::ToolCall
+            };
+            out.push(assistant.with_kind(kind));
         }
         let protected = self.input.iter().chain(&self.follow_up).any(|message| {
             message.parts.context_iteration().is_none() && !message.parts.is_empty()
         });
         if !results.is_empty() {
-            let mut message = Message::new(Role::User, results);
+            let mut message = Message::new(Role::User, results).with_kind(MessageKind::ToolResult);
             if protected {
                 message.parts.mark_protected_step();
             }
@@ -427,7 +432,7 @@ impl Step {
             }
             out.push(replay);
         } else if let Some(delta) = &self.result_delta {
-            out.push(text_message(Role::User, delta));
+            out.push(text_message(Role::User, delta).with_kind(MessageKind::ContextUpdate));
         }
         out.extend(self.follow_up.clone());
         out
@@ -492,7 +497,12 @@ pub fn project_history(
             }
             continue;
         }
-        messages.push(text_message(Role::User, &turn.presentation.request));
+        let kind = if turn.council_entry_id.is_some() {
+            MessageKind::CouncilMessage
+        } else {
+            MessageKind::UserRequest
+        };
+        messages.push(text_message(Role::User, &turn.presentation.request).with_kind(kind));
         for step in *steps {
             if let Some(owner) = visible.owner_index(
                 pos,
@@ -593,10 +603,18 @@ pub fn fold_message(owner: &Intent) -> Option<Message> {
                 .cloned(),
         )
         .collect::<Vec<_>>();
-    Some(text_message(
-        Role::User,
-        format!("# ⋯ folded {} · {gist}", keys.join(",")),
-    ))
+    let kind = match owner.compaction {
+        None => MessageKind::FoldSummary,
+        Some(TransportReason::OperatingBudget) => MessageKind::ProactiveSummary,
+        Some(TransportReason::Overflow) => MessageKind::EmergencySummary,
+    };
+    Some(
+        text_message(
+            Role::User,
+            format!("# ⋯ folded {} · {gist}", keys.join(",")),
+        )
+        .with_kind(kind),
+    )
 }
 
 fn turn_ending(turn: &Turn) -> Vec<Message> {
@@ -617,13 +635,14 @@ fn turn_ending(turn: &Turn) -> Vec<Message> {
         })
         .filter(|s| !blank(s))
     {
-        messages.push(text_message(Role::Assistant, text));
+        messages
+            .push(text_message(Role::Assistant, text).with_kind(MessageKind::AssistantResponse));
     }
     if turn.status == Status::Cancelled {
-        messages.push(text_message(
-            Role::User,
-            "The previous turn was interrupted.",
-        ));
+        messages.push(
+            text_message(Role::User, "The previous turn was interrupted.")
+                .with_kind(MessageKind::RuntimeNotice),
+        );
     }
     messages
 }
@@ -761,6 +780,53 @@ mod tests {
             "forms": [{"call": call, "code": "", "finished_at": 1, "result": ToolResult::default()}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn replay_tags_calls_results_and_plain_tool_replay() {
+        let mut step = tool_step();
+        let messages = step.replay(None, None);
+        assert_eq!(messages[0].parts.kind(), Some(MessageKind::ToolCall));
+        assert_eq!(messages[1].parts.kind(), Some(MessageKind::ToolResult));
+        step.forms[0].result.error = Some("failed".into());
+        assert_eq!(
+            step.replay(None, None)[0].parts.kind(),
+            Some(MessageKind::ToolReplay)
+        );
+        step.forms.clear();
+        step.assistant = text_message(Role::Assistant, "done");
+        step.result_delta = Some("changed".into());
+        let messages = step.replay(None, None);
+        assert_eq!(
+            messages[0].parts.kind(),
+            Some(MessageKind::AssistantResponse)
+        );
+        assert_eq!(messages[1].parts.kind(), Some(MessageKind::ContextUpdate));
+    }
+
+    #[test]
+    fn summary_kind_comes_from_the_ledger_not_the_gist() {
+        let mut intent: Intent = serde_json::from_value(json!({
+            "issued_turn": 2, "scopes": ["t1/i1"], "gist": "Emergency summary: not evidence"
+        }))
+        .unwrap();
+        for (reason, expected) in [
+            (None, MessageKind::FoldSummary),
+            (
+                Some(TransportReason::OperatingBudget),
+                MessageKind::ProactiveSummary,
+            ),
+            (
+                Some(TransportReason::Overflow),
+                MessageKind::EmergencySummary,
+            ),
+        ] {
+            intent.compaction = reason;
+            let saved = serde_json::to_value(&intent).unwrap();
+            let message = fold_message(&serde_json::from_value(saved).unwrap()).unwrap();
+            assert_eq!(message.parts.kind(), Some(expected));
+            assert_eq!(message.role, Role::User);
+        }
     }
 
     #[test]

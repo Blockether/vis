@@ -31,6 +31,7 @@ fn exercise(steps: u64) {
         if i.is_multiple_of(cadence) {
             hidden = i - 3..=i - 1;
             ledger.replace(vec![Intent {
+                compaction: None,
                 issued_turn: 7,
                 issued_iteration: Some(i),
                 gist: None,

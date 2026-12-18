@@ -214,6 +214,8 @@ pub struct TurnWindow {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct TurnHistory {
+    #[serde(skip)]
+    pub request_kind: RequestKind,
     pub turn_pos: usize,
     pub session_turn_id: String,
     pub created_at: i64,

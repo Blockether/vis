@@ -1,7 +1,7 @@
 //! Child turn decisions over facts from the Council store.
 
 use crate::{queue::blank, transcript::text_message};
-use vis_llm_providers::canonical::{Content, Message, Role};
+use vis_llm_providers::canonical::{Content, Message, MessageKind, Role};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChildBudget {
@@ -83,10 +83,13 @@ pub fn stable_prefix(
     system.extend(own_extension);
     system.extend_from_slice(tail);
     if let Some(text) = standing.filter(|s| !blank(s)) {
-        system.push(text_message(
-            Role::User,
-            format!(";; -- CURRENT-SUBAGENT-CONTEXT --\n{text}"),
-        ));
+        system.push(
+            text_message(
+                Role::User,
+                format!(";; -- CURRENT-SUBAGENT-CONTEXT --\n{text}"),
+            )
+            .with_kind(MessageKind::ContextUpdate),
+        );
     }
     Some(system)
 }

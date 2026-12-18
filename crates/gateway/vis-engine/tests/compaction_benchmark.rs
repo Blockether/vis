@@ -78,6 +78,7 @@ fn batch_folds(turn: u64) -> impl Iterator<Item = Intent> {
         .into_iter()
         .take(2 + usize::from(turn <= 42))
         .map(move |start| Intent {
+            compaction: None,
             issued_turn: turn,
             issued_iteration: Some(start + 3),
             turns: Default::default(),

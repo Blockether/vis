@@ -1191,6 +1191,26 @@ fn the_next_model_request_sees_measured_fold_pressure_until_it_clears() {
                 assert!(prompt.contains("session.fold("));
                 assert!(prompt.contains("without waiting"));
             }
+            assert!(
+                request
+                    .messages
+                    .iter()
+                    .any(|m| m.parts.kind() == Some(MessageKind::UserRequest))
+            );
+            assert!(
+                request
+                    .messages
+                    .iter()
+                    .any(|m| m.parts.kind() == Some(MessageKind::SystemInstruction))
+            );
+            assert_eq!(
+                request
+                    .messages
+                    .iter()
+                    .filter(|m| m.parts.kind() == Some(MessageKind::PressureHint))
+                    .count(),
+                usize::from(expected.is_some())
+            );
             let hints: Vec<_> = request
                 .messages
                 .iter()
@@ -2517,6 +2537,22 @@ fn image_rescue(compact: Option<&'static str>) {
             let summaries = script.summaries.borrow();
             assert_eq!(summaries.len(), 1);
             let helper = &summaries[0].request;
+            assert_eq!(
+                helper.messages[1].parts.kind(),
+                Some(MessageKind::ToolReplay)
+            );
+            let kind = if compact.is_some() {
+                MessageKind::EmergencySummary
+            } else {
+                MessageKind::EmergencyExcerpt
+            };
+            assert!(
+                calls[1]
+                    .request
+                    .messages
+                    .iter()
+                    .any(|m| m.parts.kind() == Some(kind))
+            );
             assert!(helper.tools.is_empty());
             let payload = serde_json::to_string(&helper.messages).unwrap();
             assert!(payload.contains("read()"));

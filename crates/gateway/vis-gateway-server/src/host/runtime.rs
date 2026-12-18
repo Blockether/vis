@@ -1133,6 +1133,7 @@ async fn settlement_counts_only_committed_folds_after_callback_cancellation() {
                 let reply = guard.publish(Some(count.clone()), async move {
                     wait.await.unwrap();
                     let intent = vis_engine::fold::Intent {
+                        compaction: None,
                         issued_turn: 2,
                         issued_iteration: Some(1),
                         turns: [1].into(),

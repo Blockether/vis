@@ -21,7 +21,7 @@ use vis_gateway_core::{
     Gateway,
     store::{SessionPatch, SettingOwner},
 };
-use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, Route};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, MessageKind, Role, Route};
 
 const MAX_CHARS: usize = 80;
 /// The model call has a hard limit, also when the transport does not stop.
@@ -313,7 +313,8 @@ fn title_call(
         Some(route),
         features,
         vec![
-            Message::new(Role::System, vec![text(SYSTEM_PROMPT), text(SCHEMA_PROMPT)]),
+            Message::new(Role::System, vec![text(SYSTEM_PROMPT), text(SCHEMA_PROMPT)])
+                .with_kind(MessageKind::SystemInstruction),
             Message::new(
                 Role::User,
                 vec![
@@ -323,7 +324,8 @@ fn title_call(
                     text(&format!("Assistant reply:\n{}", truncate(reply, 800))),
                     text(SCHEMA_POINTER),
                 ],
-            ),
+            )
+            .with_kind(MessageKind::ContextUpdate),
         ],
     ))
 }
@@ -465,8 +467,8 @@ pub async fn next_prompt(
         Some(route),
         serde_json::Map::from_iter([("provider_fallback".into(), json!(false))]),
         vec![
-            message(Role::System, instruction.into()),
-            message(Role::User, input.to_string()),
+            message(Role::System, instruction.into()).with_kind(MessageKind::SystemInstruction),
+            message(Role::User, input.to_string()).with_kind(MessageKind::ContextUpdate),
         ],
     );
     suggestion(&background_text(gw, titler, call).await?)

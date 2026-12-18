@@ -149,6 +149,7 @@ impl Parts {
 
     /// Local provenance. Neither providers nor user text can mark a boundary.
     pub fn mark_context(&mut self, iteration: u64) {
+        self.mark_kind(MessageKind::ContextUpdate);
         self.3 = Some(iteration);
     }
     pub fn context_iteration(&self) -> Option<u64> {
@@ -157,6 +158,7 @@ impl Parts {
 
     /// A failed or unpaired tool is replayed as plain text, not user input.
     pub fn mark_tool_replay(&mut self) {
+        self.mark_kind(MessageKind::ToolReplay);
         self.1 = true;
     }
 
@@ -223,6 +225,11 @@ pub struct Message {
 }
 
 impl Message {
+    pub fn with_kind(mut self, kind: MessageKind) -> Self {
+        self.parts.mark_kind(kind);
+        self
+    }
+
     pub fn new(role: Role, parts: Vec<Part>) -> Self {
         Self {
             role,

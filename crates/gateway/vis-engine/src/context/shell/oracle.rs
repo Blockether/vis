@@ -120,6 +120,7 @@ fn replay(model: &mut Model, line: &str) {
 
 fn hide(ledger: &Ledger, steps: &BTreeSet<u64>) {
     ledger.replace(vec![Intent {
+        compaction: None,
         issued_turn: 4,
         issued_iteration: None,
         gist: Some("shell state is not encoded here".into()),
@@ -377,6 +378,7 @@ fn repair_cost_follows_frames_not_folds() {
         }
         let intents: Vec<Intent> = (0..folds)
             .map(|index| Intent {
+                compaction: None,
                 issued_turn: 5,
                 issued_iteration: None,
                 gist: Some("shell state is not encoded here".into()),

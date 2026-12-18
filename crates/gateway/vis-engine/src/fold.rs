@@ -231,6 +231,9 @@ impl Range {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
+    /// Manual folds and older records carry no compaction reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<TransportReason>,
     pub issued_turn: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issued_iteration: Option<u64>,
@@ -348,6 +351,7 @@ pub fn select(
         .and_then(|s| trim_nonblank(&s).map(str::to_owned));
     Ok(Some(Fold {
         intent: Intent {
+            compaction: None,
             issued_turn: turn,
             issued_iteration: None,
             gist,
@@ -630,7 +634,8 @@ pub fn folded_turn_prefix(ledger: &[Intent]) -> u64 {
         .map_or(0, |(n, _)| n)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TransportReason {
     OperatingBudget,
     Overflow,
@@ -683,6 +688,7 @@ mod tests {
                 }
             }
             intents.push(Intent {
+                compaction: None,
                 issued_turn: 1 + next() % 6,
                 issued_iteration: None,
                 gist: Some("summary".into()),
@@ -722,6 +728,7 @@ mod tests {
         let mut scope = String::with_capacity(8192);
         scope.push_str("t1/i1");
         intents.push(Intent {
+            compaction: None,
             issued_turn: 2,
             issued_iteration: None,
             gist: Some(String::with_capacity(8192)),
@@ -753,6 +760,7 @@ mod tests {
             let folds = Ledger::default();
             let intents: Vec<_> = (1..=count)
                 .map(|turn| Intent {
+                    compaction: None,
                     issued_turn: count + 1,
                     issued_iteration: None,
                     gist: Some(format!("summary {turn}")),
@@ -803,6 +811,7 @@ mod tests {
     #[test]
     fn a_turn_issued_its_own_fold_keeps_its_steps_visible() {
         let ledger = [Intent {
+            compaction: None,
             issued_turn: 2,
             issued_iteration: Some(1),
             gist: Some("summary".into()),

@@ -9,7 +9,7 @@ use vis_gateway_core::prompt::{
     add_turn_rules, join_parts, normalized, system_section, turn_rules, wrap,
 };
 
-use vis_llm_providers::canonical::{CacheTtl, Message, Role, place_cache_breakpoints};
+use vis_llm_providers::canonical::{CacheTtl, Message, MessageKind, Role, place_cache_breakpoints};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Runtime {
@@ -198,7 +198,10 @@ pub fn project_turn_rules(
         .iter()
         .take_while(|m| m.role == Role::System)
         .count();
-    messages.insert(index, text_message(Role::System, &part.content));
+    messages.insert(
+        index,
+        text_message(Role::System, &part.content).with_kind(MessageKind::SystemInstruction),
+    );
     Some(Section {
         tag: "turn-rules",
         content: part.content.clone(),
@@ -209,7 +212,7 @@ pub fn project_turn_rules(
 pub fn messages(sections: &[Section]) -> Vec<Message> {
     sections
         .iter()
-        .map(|s| text_message(Role::System, &s.content))
+        .map(|s| text_message(Role::System, &s.content).with_kind(MessageKind::SystemInstruction))
         .collect()
 }
 

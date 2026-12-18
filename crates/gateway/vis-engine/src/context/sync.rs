@@ -214,6 +214,7 @@ mod tests {
         );
         sync.confirm(3, |_| true);
         ledger.replace(vec![Intent {
+            compaction: None,
             issued_turn: 4,
             issued_iteration: Some(4),
             gist: None,

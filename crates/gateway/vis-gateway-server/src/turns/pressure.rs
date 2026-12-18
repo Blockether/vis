@@ -194,7 +194,7 @@ impl TurnPolicy {
             request
                 .request_mut()
                 .messages
-                .push(text_message(Role::User, hint));
+                .push(text_message(Role::User, hint).with_kind(MessageKind::PressureHint));
         }
     }
 }
@@ -385,6 +385,7 @@ mod tests {
     #[test]
     fn recommends_only_settled_work_outside_saved_folds() {
         let saved = Intent {
+            compaction: None,
             issued_turn: 4,
             issued_iteration: None,
             gist: Some("keep".into()),

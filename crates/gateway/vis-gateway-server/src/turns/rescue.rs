@@ -11,7 +11,7 @@ use std::{
 };
 use vis_engine::{
     context::smallest_projection,
-    fold::{FoldSnapshot, Intent, Ledger, Scope},
+    fold::{FoldSnapshot, Intent, Ledger, Scope, TransportReason},
     transcript::{answer_text, fold_message},
 };
 use vis_llm_providers::canonical::{Route, Usage};
@@ -155,9 +155,11 @@ fn plan(
         for span in removed.iter().rev() {
             projected.messages.drain(span.clone());
         }
-        projected
-            .messages
-            .insert(first, text_message(Role::User, "Automatic summary: "));
+        projected.messages.insert(
+            first,
+            text_message(Role::User, "Automatic summary: ")
+                .with_kind(MessageKind::ProactiveSummary),
+        );
         let tokens = policy.overflow_tokens(&projected);
         let retry = Overflow {
             messages: projected.messages,
@@ -179,6 +181,11 @@ impl Evidence {
     fn summary_intent(&self, turn: u64, iteration: u64, emergency: bool, text: &str) -> Intent {
         let kind = if emergency { "Emergency" } else { "Automatic" };
         Intent {
+            compaction: Some(if emergency {
+                TransportReason::Overflow
+            } else {
+                TransportReason::OperatingBudget
+            }),
             issued_turn: turn,
             issued_iteration: Some(iteration),
             turns: Default::default(),
@@ -245,8 +252,8 @@ async fn summarize(
         request: CanonicalRequest {
             model: request.request.model.clone(),
             messages: vec![
-                text_message(Role::System, SUMMARY),
-                text_message(Role::User, records),
+                text_message(Role::System, SUMMARY).with_kind(MessageKind::SystemInstruction),
+                text_message(Role::User, records).with_kind(MessageKind::ToolReplay),
             ],
             max_tokens: Some(SUMMARY_TOKENS),
             stream: true,
@@ -367,7 +374,7 @@ impl TurnPolicy {
                         iteration,
                         json!(intent.scopes),
                         intent.gist.map(Value::String),
-                        expected,
+                        (expected, intent.compaction.ok_or_else(failed)?),
                     )
                     .await
                     .map_err(|_| failed())?
@@ -500,10 +507,13 @@ impl TurnPolicy {
             excerpt(&data.records, 768),
             data.references
         );
-        Ok(
-            replacement(self, request, retry, text_message(Role::User, text))
-                .map(Compaction::Excerpts),
+        Ok(replacement(
+            self,
+            request,
+            retry,
+            text_message(Role::User, text).with_kind(MessageKind::EmergencyExcerpt),
         )
+        .map(Compaction::Excerpts))
     }
 
     /// Charge the summary call to the turn. The next saved step carries its price and its
@@ -616,6 +626,14 @@ mod tests {
         for (emergency, kind) in [(false, "Automatic"), (true, "Emergency")] {
             let intent = data.summary_intent(3, 4, emergency, "done");
             assert_eq!(intent.issued_turn, 3);
+            assert_eq!(
+                fold_message(&intent).unwrap().parts.kind(),
+                Some(if emergency {
+                    MessageKind::EmergencySummary
+                } else {
+                    MessageKind::ProactiveSummary
+                })
+            );
             assert_eq!(intent.issued_iteration, Some(4));
             assert!(intent.turns.is_empty());
             assert_eq!(intent.scopes, BTreeSet::from([scope.to_string()]));

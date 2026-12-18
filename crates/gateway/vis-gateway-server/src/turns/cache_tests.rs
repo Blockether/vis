@@ -59,6 +59,7 @@ fn folding_moves_the_history_boundary_without_changing_raw_history() {
     let (mut call, prior, pending) = fixture();
     let raw = call.clone();
     let fold = Intent {
+        compaction: None,
         issued_turn: 2,
         issued_iteration: Some(1),
         gist: Some("summary".into()),

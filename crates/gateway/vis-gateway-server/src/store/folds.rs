@@ -273,7 +273,7 @@ impl NativeStore {
         iteration: u64,
         key: Value,
         gist: Option<Value>,
-        expected: db::FoldHead,
+        expected: (db::FoldHead, fold::TransportReason),
     ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
         self.save_fold(run, iteration, key, gist, Some(expected))
     }
@@ -284,7 +284,7 @@ impl NativeStore {
         iteration: u64,
         key: Value,
         gist: Option<Value>,
-        expected: Option<db::FoldHead>,
+        expected: Option<(db::FoldHead, fold::TransportReason)>,
     ) -> StoreFuture<'_, Result<(String, FoldSnapshot), FoldError>> {
         self.call(move |w| {
             let result = fold_session(
@@ -313,7 +313,7 @@ fn fold_session(
     iteration: u64,
     key: Value,
     gist: Option<Value>,
-    expected: Option<db::FoldHead>,
+    expected: Option<(db::FoldHead, fold::TransportReason)>,
 ) -> db::Result<Result<(String, FoldSnapshot), FoldError>> {
     let stale = || {
         refusal(
@@ -330,7 +330,8 @@ fn fold_session(
         Err(error) => return Ok(Err(error)),
     };
     // Compaction must use the ledger the model saw. append_fold checks it again under lock.
-    let expected = expected.unwrap_or(head);
+    let compaction = expected.map(|(_, reason)| reason);
+    let expected = expected.map_or(head, |(head, _)| head);
     if expected != head {
         return Ok(Err(stale()));
     }
@@ -393,6 +394,7 @@ fn fold_session(
         Err(error) => return Ok(Err(error)),
     };
     selection.intent.issued_iteration = Some(iteration);
+    selection.intent.compaction = compaction;
     if let Err(error) = validate_intent(&selection.intent) {
         return Ok(Err(error));
     }
@@ -595,7 +597,7 @@ mod tests {
                 2,
                 json!("t1/i1"),
                 Some(json!("model")),
-                Some(expected),
+                Some((expected, fold::TransportReason::OperatingBudget)),
             )
             .unwrap()
         };
@@ -874,6 +876,7 @@ mod tests {
             }),
         };
         let ledger = [Intent {
+            compaction: None,
             issued_turn: 2,
             issued_iteration: None,
             gist: Some("Second result".into()),
@@ -908,6 +911,7 @@ mod tests {
             }),
         };
         let ledger = [Intent {
+            compaction: None,
             issued_turn: 3,
             issued_iteration: None,
             gist: Some("Settled summary".into()),
@@ -925,10 +929,10 @@ mod tests {
         let mut expected = messages.clone();
         expected.splice(
             1..3,
-            [text_message(
-                Role::User,
-                "# ⋯ folded t1/*,t3/i1 · Settled summary",
-            )],
+            [
+                text_message(Role::User, "# ⋯ folded t1/*,t3/i1 · Settled summary")
+                    .with_kind(vis_llm_providers::canonical::MessageKind::FoldSummary),
+            ],
         );
         let visible = Visibility::new(&ledger);
         prior.project(&mut messages, &visible);
@@ -980,6 +984,7 @@ mod tests {
         let ledgers = [1usize, 100, 1000].map(|folds| {
             (0..folds)
                 .map(|index| Intent {
+                    compaction: None,
                     issued_turn: TURNS + 1,
                     issued_iteration: None,
                     gist: Some("summary".into()),

@@ -5,7 +5,7 @@ use vis_engine::{
     driver::Run,
     fold::{FoldSnapshot, Scope},
 };
-use vis_llm_providers::canonical::{Content, Message, Part, Role};
+use vis_llm_providers::canonical::{Content, Message, MessageKind, Part, Role};
 
 const MAX_IMAGES: usize = 16;
 const MAX_BASE64_BYTES: usize = 8 * 1024 * 1024;
@@ -86,7 +86,7 @@ impl ImageReplay {
         request
             .request_mut()
             .messages
-            .push(Message::new(Role::User, parts));
+            .push(Message::new(Role::User, parts).with_kind(MessageKind::ContextUpdate));
         request.cache = None;
     }
 
@@ -580,7 +580,7 @@ mod tests {
                 3,
                 json!(["t1/i2"]),
                 Some(json!("second")),
-                head,
+                (head, vis_engine::fold::TransportReason::OperatingBudget),
             )
         };
         assert!(
@@ -613,6 +613,7 @@ mod tests {
         append(&db, &run, vec![image("second")]);
         let folds = Ledger::default();
         let hide = |scope: &str| Intent {
+            compaction: None,
             issued_turn: 1,
             issued_iteration: None,
             turns: Default::default(),
@@ -677,6 +678,7 @@ mod tests {
         assert_eq!(labels(&plan(&db, &run, 1, &[])).len(), 7);
         for (turns, scopes) in [(vec![1], vec![]), (vec![], vec!["t1/i1".into()])] {
             let fold = Intent {
+                compaction: None,
                 issued_turn: 2,
                 issued_iteration: None,
                 turns: turns.into_iter().collect(),
@@ -985,6 +987,7 @@ mod tests {
         append(&db, &run, vec![]);
         check(&db, 5, "t1/i4");
         let fold = Intent {
+            compaction: None,
             issued_turn: 1,
             issued_iteration: None,
             turns: Default::default(),
@@ -1049,6 +1052,7 @@ mod tests {
         append(&db, &run, vec![]);
         assert!(plan(&db, &run, 2, &[]).images.is_empty());
         let fold = Intent {
+            compaction: None,
             issued_turn: 1,
             issued_iteration: None,
             turns: Default::default(),

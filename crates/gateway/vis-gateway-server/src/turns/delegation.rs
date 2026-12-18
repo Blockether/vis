@@ -2,7 +2,7 @@
 use super::{Message, Role, text_message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vis_llm_providers::canonical::{Content, Part};
+use vis_llm_providers::canonical::{Content, MessageKind, Part};
 
 const SYSTEM_HEADER: &str = ";; -- SYSTEM-PROMPT --\n";
 const SCOPED_HEADER: &str = ";; -- TURN-SYSTEM-CONTEXT --\n";
@@ -142,7 +142,11 @@ pub(super) fn delegation_history(
     }
     rules.extend(child_context);
     rules.extend(child_snapshot);
-    rules.extend(checkpoint.dialogue.map(|s| text_message(Role::User, s)));
+    rules.extend(
+        checkpoint
+            .dialogue
+            .map(|s| text_message(Role::User, s).with_kind(MessageKind::DelegatedContext)),
+    );
     rules
 }
 

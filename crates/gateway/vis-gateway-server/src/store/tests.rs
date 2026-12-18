@@ -133,7 +133,7 @@ async fn failed_turn_replays_request_and_saved_result_before_notice() {
 
 async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
     use vis_engine::transcript::text_message;
-    use vis_llm_providers::canonical::Role;
+    use vis_llm_providers::canonical::{MessageKind, Role};
     let home = Shadow::new();
     let (store, opened, worker) = NativeStore::start(":memory:".into(), home.0.clone()).unwrap();
     opened.await.unwrap().unwrap();
@@ -160,10 +160,16 @@ async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
         .unwrap();
     let messages = &history.messages;
     assert_eq!(messages.len(), 4);
-    assert_eq!(messages[0], text_message(Role::User, "First question"));
+    assert_eq!(
+        messages[0],
+        text_message(Role::User, "First question").with_kind(MessageKind::UserRequest)
+    );
     assert_eq!(messages[1].role, Role::Assistant);
     assert!(messages[2].parts.iter().any(|p| matches!(&p.content, vis_llm_providers::canonical::Content::ToolResult {text,..} if text.contains("saved result"))));
-    assert_eq!(messages[3], text_message(Role::User, notice));
+    assert_eq!(
+        messages[3],
+        text_message(Role::User, notice).with_kind(MessageKind::RuntimeNotice)
+    );
     drop(store);
     worker.join().unwrap();
 }
