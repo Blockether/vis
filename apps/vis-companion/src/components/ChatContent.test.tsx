@@ -116,6 +116,9 @@ it('keeps the header to who and when and puts copy and fork icons under both mes
       const copy = within(actions).getByRole('button', { name: 'Copy message' });
       fireEvent.click(copy);
     }
+    for (const article of view.container.querySelectorAll('article[data-transcript-message]')) {
+      expect(article.querySelectorAll('[data-message-actions]')).toHaveLength(1);
+    }
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {
     view.unmount();

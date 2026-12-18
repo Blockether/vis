@@ -38,11 +38,13 @@ describe('goal usage footer', () => {
     expect(line).not.toHaveClass('wrap-anywhere');
   });
 
-  // Regression: copy and fork sat beside the stats and squeezed them.
-  it('puts copy and fork above the stats', () => {
+  // Regression: copy and fork sat beside the stats and squeezed them, then showed twice.
+  it('puts one small copy and fork group on the stats line, before the stats', () => {
     const view = render(<AssistantMessage turn={goalTurn} onFork={() => {}} />);
-    const actions = view.container.querySelector('[data-message-actions]');
-    expect(actions?.nextElementSibling?.tagName).toBe('FOOTER');
+    const groups = view.container.querySelectorAll('[data-message-actions]');
+    expect(groups).toHaveLength(1);
+    expect(groups[0].nextElementSibling?.tagName).toBe('FOOTER');
+    for (const button of groups[0].querySelectorAll('button')) expect(button).toHaveClass('size-5');
   });
 
   it('shows the measured generation rate before cost on a completed reply', () => {

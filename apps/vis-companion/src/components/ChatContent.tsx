@@ -5324,9 +5324,11 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
-const messageAction = 'text-dialog-hint hover:text-accent-ink';
+// Small icons with a 36px invisible reach, so a tap still lands.
+const messageAction =
+  'relative size-5 min-h-0 min-w-0 p-0 text-dialog-hint after:absolute after:-inset-2 after:content-[""] hover:text-accent-ink mouse:size-5 [&_svg]:size-2.5';
 
-/** Copy and fork as quiet icons under a message, so the header keeps only who and when. */
+/** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, onFork, isForking = false }: {
   text: string;
   onFork?: () => void;
@@ -5334,7 +5336,7 @@ function MessageActions({ text, onFork, isForking = false }: {
 }) {
   if (!text && !onFork) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1" data-message-actions>
+    <div className="flex shrink-0 items-center gap-1.5" data-message-actions>
       {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
       {onFork && (
         <Button
@@ -5346,7 +5348,7 @@ function MessageActions({ text, onFork, isForking = false }: {
           aria-label="Fork from this turn"
           title={isForking ? 'Forking...' : 'Fork from this turn'}
         >
-          <span className="fork-mark size-3" aria-hidden />
+          <span className="fork-mark size-2.5" aria-hidden />
         </Button>
       )}
     </div>
@@ -5691,8 +5693,8 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {(meta || (!inFlight && (copyText || onFork))) && (
-          <div className="mt-5 flex min-w-0 flex-col items-end gap-1">
-            {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
+          <div className="mt-2 flex min-w-0 items-center justify-between gap-3">
+            {!inFlight ? <MessageActions text={copyText} onFork={onFork} isForking={isForking} /> : <span />}
             {meta && (
               <footer className="min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
                 <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
@@ -6707,7 +6709,7 @@ function UserMessageActions({ parts }: { parts: UserMessagePart[] }) {
   const copyText = userCopyText(parts);
   if (!copyText) return null;
   return (
-    <div className="mt-1 flex justify-end">
+    <div className="mt-1 flex">
       <MessageActions text={copyText} />
     </div>
   );
