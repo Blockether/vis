@@ -83,6 +83,7 @@ fn overlaps(a: &PublicPair, b: &PublicPair) -> bool {
 
 #[derive(Debug)]
 pub struct History {
+    pub(super) kind: super::Kind,
     id: IdentityId,
     nodes: BTreeMap<Head, Node>,
     heads: BTreeSet<Head>,
@@ -106,6 +107,7 @@ impl History {
             recovery: Arc::new(genesis.recovery),
         };
         let mut state = Self {
+            kind: genesis.kind,
             id,
             nodes: BTreeMap::from([(seal, node)]),
             heads: BTreeSet::from([seal]),

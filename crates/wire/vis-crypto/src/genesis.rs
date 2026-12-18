@@ -1,6 +1,7 @@
 //! Genesis binds one signing pair and one independent recovery pair. Both
 //! must prove possession at epoch zero. No optional or fallback recovery mode.
 pub mod history;
+pub mod profile;
 
 use crate::jws::{Context, Invalid, Object, PublicPair, Purpose, decode};
 use crate::{Ed25519, IdentityId, Material, MlDsa65, PublicKey, Scheme};

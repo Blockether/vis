@@ -1,5 +1,7 @@
 #[path = "genesis/history.rs"]
 mod history;
+#[path = "genesis/profile.rs"]
+mod profile;
 
 use serde_json::{Value, json};
 use vis_crypto::{

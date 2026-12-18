@@ -21,6 +21,7 @@ pub enum Purpose {
     GrantStatus,
     NewIdentityKey,
     NewRecoveryKey,
+    Profile,
 }
 
 impl Purpose {
@@ -35,6 +36,7 @@ impl Purpose {
             Self::GrantStatus => "vis-grant-status+jws",
             Self::NewIdentityKey => "vis-new-identity-key+jws",
             Self::NewRecoveryKey => "vis-new-recovery-key+jws",
+            Self::Profile => "vis-profile+jws",
         }
     }
 }

@@ -1,7 +1,7 @@
 use super::{Genesis, IdentityId, Kind, body, pair, proofs};
 use vis_crypto::genesis::history::{Head, History, Journal, Record};
 
-struct Store {
+pub(super) struct Store {
     id: IdentityId,
     seal: Option<Head>,
     writes: usize,
@@ -25,26 +25,25 @@ impl Journal for Store {
     }
 }
 fn genesis() -> Genesis {
+    genesis_for(Kind::Human)
+}
+fn genesis_for(kind: Kind) -> Genesis {
     let root = pair(1, 2);
     let kit = pair(3, 4);
     let doc = body(
-        Kind::Human,
+        kind,
         &root.public_keys().unwrap(),
         &kit.public_keys().unwrap(),
     )
     .unwrap();
     let (a, b) = proofs(&doc, &root, &kit);
-    Genesis::verify(
-        Kind::Human,
-        IdentityId::from_genesis(&doc).unwrap(),
-        &doc,
-        &a,
-        &b,
-    )
-    .unwrap()
+    Genesis::verify(kind, IdentityId::from_genesis(&doc).unwrap(), &doc, &a, &b).unwrap()
 }
 fn start() -> (History, Store) {
-    let g = genesis();
+    start_for(Kind::Human)
+}
+pub(super) fn start_for(kind: Kind) -> (History, Store) {
+    let g = genesis_for(kind);
     let id = g.id();
     let store = Store {
         id,
