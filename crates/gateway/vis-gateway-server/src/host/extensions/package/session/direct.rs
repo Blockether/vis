@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) mod approval;
+pub(super) mod dispatch;
 use approval::Queued;
 use std::process::Command;
 use vis_gateway_core::extensions::capabilities::{
@@ -165,30 +166,16 @@ impl NativeLauncher for Leaf {
     }
 }
 
-/// Only for the host dispatcher. Keep the approved private snapshot alive for
-/// the entire call. The review callback must check the same principal, grant,
-/// boundary and active package at each use, including on the spawn thread.
-/// Deliver synchronously under the decision lock; never reenter the cache.
-pub(super) async fn invoke(
+/// No session worker, pool, provider or private extension namespace is reachable.
+async fn execute(
     snapshot: &Snapshot,
     resources: &Path,
-    queued: Queued,
+    queued: Arc<Queued>,
     call: CallId,
-    raw: &[u8],
-    deliver: impl FnOnce(Value) -> io::Result<()>,
-) -> io::Result<()> {
-    let queued = Arc::new(queued);
+    arguments: Object,
+) -> io::Result<Value> {
     queued.check().map_err(|_| denied())?;
     let permit = queued.permit();
-    let arguments = typed::input(
-        &permit.arguments,
-        &permit.input,
-        &permit.output,
-        permit.limits,
-        raw,
-        queued.token(),
-    )
-    .ok_or_else(denied)?;
     let entry = snapshot.native_entry.as_ref().ok_or_else(denied)?;
     let bytes = fs::read(snapshot.root.join("vis-extension.json")).map_err(|_| denied())?;
     if snapshot
@@ -207,8 +194,6 @@ pub(super) async fn invoke(
             .declaration
             .get("permissions")
             .is_some_and(|v| v.as_object().is_none_or(|o| !o.is_empty()))
-        || !declared_tools(&snapshot.declaration)
-            .any(|(group, tool)| group.is_none() && tool["id"] == permit.operation)
         || native::entry(&snapshot.root, &snapshot.implementation).map_err(|_| denied())? != *entry
     {
         return Err(denied());
@@ -249,7 +234,8 @@ pub(super) async fn invoke(
             package: None,
             environment: None,
             package_dir: ".".into(),
-            declaration: snapshot.declaration.as_object().ok_or_else(denied)?.clone(),
+            // Do not pass the package prompt, settings or other bindings.
+            declaration: Object::from_iter([("tools".into(), json!([{"id": permit.operation}]))]),
             implementation: snapshot.implementation.clone(),
             prepared: Object::new(),
             origin: None,
@@ -258,7 +244,9 @@ pub(super) async fn invoke(
         })
         .await
         .map_err(|_| denied())?;
-    if bound.grants.is_some() || bound.prompt.is_some() || !bound.bound.contains(&permit.operation)
+    if bound.grants.is_some()
+        || bound.prompt.is_some()
+        || bound.bound.as_slice() != std::slice::from_ref(&permit.operation)
     {
         return Err(denied());
     }
@@ -273,10 +261,7 @@ pub(super) async fn invoke(
         })
         .await
         .map_err(|_| denied())?;
-    let approved =
-        typed::output(&permit.output, permit.limits, &result, queued.token()).ok_or_else(denied)?;
-    let _guard = queued.guard().map_err(|_| denied())?;
-    deliver(approved)
+    typed::output(&permit.output, permit.limits, &result, queued.token()).ok_or_else(denied)
 }
 
 #[cfg(test)]

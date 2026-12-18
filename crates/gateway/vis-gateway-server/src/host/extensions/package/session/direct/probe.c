@@ -52,14 +52,26 @@ int main(int argc, char **argv, char **env) {
     }
     puts("{\"id\":1,\"value\":{\"protocol_version\":1,\"capabilities\":[]}}");
     receive("bind");
+    if (strstr(line, "canary") || strstr(line, "prompt") || strstr(line, "environment") ||
+        strstr(line, "source_dir") || strstr(line, "private-tool")) return 15;
+#ifdef EXTRA_BINDING
+    puts("{\"id\":2,\"value\":{\"bound\":[\"echo\",\"private-tool\"]}}");
+#else
     puts("{\"id\":2,\"value\":{\"bound\":[\"echo\"]}}");
+#endif
     receive("echo");
+    if (strstr(line, "canary") || strstr(line, "private-tool")) return 16;
+    int direct = strstr(line, "\"direct\"") != NULL;
     mark("called");
     char *field = strstr(line, "\"pid\":");
     if (!field) return 14;
     int result = can_read(atoi(field + 6));
     if (result != 0) return 14;
     mark("private");
+    // The host can revoke after a real tool start, before any response.
+    if (direct) {
+        while (access("release", F_OK) != 0) usleep(1000);
+    }
     if (strstr(line, "private_id")) {
         puts("{\"id\":3,\"value\":91347}");
         fflush(stdout);
@@ -67,7 +79,7 @@ int main(int argc, char **argv, char **env) {
     }
     const char *services[] = {"host-exec", "shell", "background", "mcp", "extension", "fs.read"};
     for (int i = 0; i < 6; i++) {
-        printf("{\"id\":%d,\"op\":\"host_call\",\"call\":\"probe\",\"service\":\"%s\",\"payload\":{}}\n", i+1, services[i]);
+        printf("{\"id\":%d,\"op\":\"host_call\",\"call\":\"%s\",\"service\":\"%s\",\"payload\":{}}\n", i+1, direct ? "direct" : "probe", services[i]);
         receive("tool_not_bound");
     }
     puts("{\"id\":3,\"value\":\"done\"}");

@@ -4,10 +4,10 @@ mod automation;
 mod commands;
 #[cfg(unix)]
 #[cfg_attr(
-    not(test),
+    not(all(test, target_os = "macos")),
     expect(
         dead_code,
-        reason = "the direct worker stays private until dispatch admission is wired"
+        reason = "the local dispatcher stays private until all admission controls are wired"
     )
 )]
 mod direct;

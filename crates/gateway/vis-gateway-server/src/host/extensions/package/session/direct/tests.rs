@@ -2,6 +2,8 @@ use super::approval::{Authority, Cache, Current, Resource, Review};
 use super::*;
 use vis_gateway_core::membership::Actor;
 pub(super) mod approval;
+#[cfg(target_os = "macos")]
+mod dispatch_tests;
 use vis_gateway_core::extensions::{
     capabilities::{Effects, Helper, Limits, Manifest, Provider, Target},
     packages::{Key, Scope},
@@ -46,7 +48,7 @@ fn permit(
         limits: Limits {
             input_bytes: 64.try_into().unwrap(),
             output_bytes: 6.try_into().unwrap(),
-            timeout_ms: one,
+            timeout_ms: 10_000.try_into().unwrap(),
             calls: one,
             concurrent_calls: one,
         },
@@ -216,6 +218,7 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             .unwrap()
             .success()
     );
+    dispatch_tests::exercise(&resources, &probe, sibling.id()).await;
     for (case, revoke) in [
         ("admit", 3),
         ("spawn", 4),
@@ -286,26 +289,32 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
         cache.approve(review().unwrap(), 50, &review).unwrap();
         let queued = cache.queue(review).unwrap();
         let mut delivered = None;
-        let result = invoke(
-            &snapshot,
-            if case == "missing" {
-                &build.0
-            } else {
-                &resources
-            },
-            queued,
-            CallId(if case == "private_id" { case } else { "probe" }.into()),
-            &serde_json::to_vec(&if case == "malformed" {
-                json!({"pid":"1"})
-            } else {
-                json!({"pid":sibling.id()})
-            })
-            .unwrap(),
-            |value| {
-                delivered = Some(value);
-                Ok(())
-            },
-        )
+        let result = async {
+            let pending = dispatch::Pending::prepare(
+                queued,
+                &snapshot,
+                if case == "missing" {
+                    &build.0
+                } else {
+                    &resources
+                },
+                &serde_json::to_vec(&if case == "malformed" {
+                    json!({"pid":"1"})
+                } else {
+                    json!({"pid":sibling.id()})
+                })
+                .unwrap(),
+            )?;
+            pending
+                .run(CallId(
+                    if case == "private_id" { case } else { "probe" }.into(),
+                ))
+                .await?
+                .finish(|value| {
+                    delivered = Some(value);
+                    Ok(())
+                })
+        }
         .await;
         let run = snapshot.scratch.0.join("direct");
         for name in [
