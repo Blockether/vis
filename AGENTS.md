@@ -23,31 +23,31 @@
 - Lint exception -> `#[expect(lint, reason = "...")]`; the reason names the invariant.
 - Repo path at run time -> look up the workspace `Cargo.toml` from the current directory, never
   `env!("CARGO_MANIFEST_DIR")`.
-- Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`;
-  commit its outputs in the same commit.
 - External runtime or `vis-jail` change -> push upstream first, then update its pin under `contract/engine/`.
 - Release or deploy only when asked (`docs/RELEASE.md`).
 
 ## Checks
-- Check only what you changed. Rust -> `rs.check` and `rs.run_tests` for the touched crates.
-  Companion -> `npm run typecheck` in `apps/vis-companion`. Python runtime -> its tests in `test/`.
-- Do not run `cargo ... --workspace`, `.github/scripts/check --workspace`, `.github/scripts/check --full` or `vis-lint-ratchet`
-  locally. CI runs them on every push. CI red in your crate -> fix it.
-- One shared `target/`. No private target dirs, `git archive` copies or `CARGO_TARGET_DIR`: each one
-  builds the whole workspace again. Logs and scratch files go to `/tmp`, not `target/`.
+- Rust -> `rs.check` and `rs.run_tests` with `package` set to each touched crate; `rs.format` on the
+  changed `.rs` files.
+- Companion -> `js.check` and `js.run_tests` with `cwd="apps/vis-companion"`.
+- Python runtime -> `py.check` and `py.run_tests` with `cwd="crates/gateway/vis-python-runtime"`.
+- Edit in `contract/schema/`, `contract/engine/` or another `vis-gen` input -> `cargo run --bin vis-gen`
+  in `bash`; commit its outputs in the same commit.
+- Workspace checks and `.github/scripts/` -> CI. Each run on `main` ends and takes every commit pushed
+  during the run before.
+- One shared `target/`. Logs and scratch files -> `/tmp`.
 - Check fails in code you did not touch -> name the file and the check in the answer;
   `council.owners([path])` names who changed it, `council.publish(..., ping={"paths": [path]})` tells them.
-- Never `--no-verify`. Never report "all checks pass" for checks you did not run.
+- Answer -> name each check you ran and each one you could not run.
 
 ## Shared checkout
-- Many sessions edit one checkout on `main`. Keep other sessions' edits, even in the same file.
-- Trunk: local `main` in ~/vis is `origin/main`, and `HEAD` moves with every commit. No branches,
-  worktrees, private index or `git commit-tree`.
-- Asked to change files -> once your checks pass, `git commit -o <your paths>` on local `main`
-  (never `git add -A`), then `git push`. Rejected -> `git pull --rebase --autostash`, rerun the
-  affected tests, push again.
-- End of turn -> no unpushed commits and no finished uncommitted work.
-- Never `git reset --hard`, `git checkout -- .` or `git stash drop` on other sessions' changes.
+- Many sessions edit one checkout on `main`. Keep other sessions' edits, even in the same file;
+  undo only your own paths with `git restore <your paths>`.
+- Trunk: local `main` in ~/vis is `origin/main`; `HEAD` moves with every commit.
+- Checks pass -> `git commit -o <your paths>` on local `main`, then `git push`. Rejected ->
+  `git pull --rebase --autostash`, rerun the affected checks, push again.
+- Pushed -> end the turn; the answer says CI is pending. CI red in your crate -> fix it.
+- End of turn -> every finished change is pushed.
 - Your push moves or deletes a file that another session edits -> `council.publish` with the path and
   the step it needs, `ping={"paths": [path]}`.
 
