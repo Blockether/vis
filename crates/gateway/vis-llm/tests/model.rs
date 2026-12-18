@@ -545,6 +545,26 @@ async fn transient_failures_retry_before_using_the_second_provider() {
             mode != "limited"
         );
         assert!(hub.routing.route_available("scripted"));
+        if mode == "limited" {
+            // The cooled route sends nothing; the trace still names the fallback.
+            let again = Turn::default();
+            let result = run(&again, &hub, "Script text turn.", &Cancel::default()).await;
+            assert!(matches!(result, RunResult::Terminal(_)), "{result:?}");
+            let records = again.records.borrow();
+            let step = records
+                .iter()
+                .find_map(|record| match record {
+                    Record::Step(step) => Some(step),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(step.is_llm_fallback());
+            let events = step.routing_events();
+            assert_eq!(events.len(), 1, "{events:?}");
+            assert_eq!(events[0]["reason"], "provider-unavailable");
+            assert_eq!(events[0]["from-provider"], "unavailable");
+            assert_eq!(events[0]["to-provider"], "scripted");
+        }
         assert_eq!(configured.provider, "unavailable");
         for preferred in [None, Some(&configured)] {
             let preview = hub.routing.preview_fallback(preferred);

@@ -1238,6 +1238,7 @@ impl ModelDriver {
         );
         let mut last = None;
         let mut pending = None;
+        let mut skipped = None;
         let mut trace = Vec::new();
         let mut tried = BTreeSet::new();
         for (index, pick) in order.iter().enumerate() {
@@ -1282,6 +1283,16 @@ impl ModelDriver {
                                 fallback_event(from, pick, failed, self.0.clock.wall_ms(), elapsed)
                             },
                         );
+                        // A route the router refused sent nothing, but the switch is still a fallback.
+                        let event = event.or_else(|| {
+                            skipped.take().map(|from: &Pick| {
+                                serde_json::json!({"event/type":"llm.routing/provider-fallback",
+                                    "reason":"provider-unavailable",
+                                    "from-provider":from.provider,"from-model":from.model,
+                                    "to-provider":pick.provider,"to-model":pick.model,
+                                    "at-ms":self.0.clock.wall_ms(),"error":"Provider unavailable"})
+                            })
+                        });
                         trace.extend(event);
                     },
                 )
@@ -1328,8 +1339,11 @@ impl ModelDriver {
                     if sent {
                         pending = Some((pick, self.now().saturating_sub(start)));
                         last = Some(failed);
-                    } else if last.is_none() {
-                        last = Some(failed);
+                    } else {
+                        skipped.get_or_insert(pick);
+                        if last.is_none() {
+                            last = Some(failed);
+                        }
                     }
                 }
             }
