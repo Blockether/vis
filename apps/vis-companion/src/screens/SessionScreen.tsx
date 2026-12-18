@@ -4638,7 +4638,9 @@ export function SessionScreen({
   const attachmentCommands: ComposerAttachmentCommands = {
     addBrowserFiles,
     pickNative: pickNativeAttachments,
-    record: isActive && videoRoute ? (kind) => startRecording.current?.(kind) : undefined,
+    record: isActive && (nativeAudio || videoRoute) ? (kind) => startRecording.current?.(kind) : undefined,
+    recordAudio: nativeAudio,
+    recordVideo: !!videoRoute,
     recordingDisabled: recordingDisabled || nativeBusy,
   };
   function replaceComposerToken(token: string, replacement: string) {
@@ -6862,17 +6864,17 @@ export function SessionScreen({
     void requestHandsFreeVoiceRef.current();
   }, [talk, voiceSupported]);
 
+  // Recorded audio for a model comes from the + menu. The microphone only dictates.
   const recordAudio = nativeAudio && voicePhase === 'idle';
-  const tapMic = () => recordAudio ? startRecording.current?.('audio') : void toggleVoice();
   const renderVoiceControl = () => (
     <>
-      {(voiceSupported || recordAudio) && (
+      {voiceSupported && (
         <Button
           variant={voicePhase === 'recording' ? 'composer-recording' : voiceStarting ? 'composer-starting' : 'composer'}
           onMouseDown={keepKeyboard}
           onPointerDown={(event) => {
             dictationPressedRef.current = false;
-            if (event.button !== 0 || nativeAudio || recordingRef.current || dictationPressRef.current || !voiceSupported) return;
+            if (event.button !== 0 || recordingRef.current || dictationPressRef.current || !voiceSupported) return;
             const press = new Promise<boolean>((resolve) => { dictationPressRef.current = resolve; });
             void toggleVoice(press);
           }}
@@ -6888,21 +6890,17 @@ export function SessionScreen({
               dictationPressedRef.current = false;
               return;
             }
-            tapMic();
+            void toggleVoice();
           }}
-          disabled={
-            liveVoiceActive ||
-            voicePhase === 'transcribing' ||
-            (recordAudio ? attachmentIntake.disabled || nativeBusy || isArchived : voiceModel?.status === 'downloading')
-          }
+          disabled={liveVoiceActive || voicePhase === 'transcribing' || voiceModel?.status === 'downloading'}
           aria-label={
-            recordAudio ? 'Record audio' : voiceStarting
+            voiceStarting
               ? 'Starting microphone'
               : voicePhase === 'recording'
                 ? 'Finish dictation'
                 : 'Dictate message'
           }
-          title={recordAudio ? 'Record audio' : 'Dictate message'}
+          title="Dictate message"
         >
           <MicIcon />
         </Button>
@@ -7678,7 +7676,6 @@ export function SessionScreen({
                   />
                   </div>
 
-                  <div data-composer-rule aria-hidden="true" className="-mx-3 border-t border-edge" />
                   <div className="flex items-center gap-1.5">
                   {/* Each control is a framed box like the model pill; its edge meets the text's. */}
                   <div className="flex">
@@ -7688,7 +7685,7 @@ export function SessionScreen({
                     commands={attachmentCommands}
                   />
                   </div>
-                  {/* The microphone records native audio or dictates; live voice sits beside it. */}
+                  {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
                   {renderVoiceControl()}
                   {isActive && (nativeAudio || videoRoute) && (
                     <NativeRecorder
@@ -7708,19 +7705,15 @@ export function SessionScreen({
                   )}
                   <div className="min-w-0 flex-1" />
                   <ComposerResponseControls controls={responseControls} />
-                  {/* The action rail keeps a CONSTANT footprint. Send and stop used to
-                    mount and unmount independently, so starting a turn, typing during
-                    one, or a turn simply ending resized the textarea under the caret.
-                    Both squares are always laid out; only the stop button's contents
-                    come and go.
-
-                    The stop affordance still retires the moment the cancel is
+                  {/* The stop affordance retires the moment the cancel is
                     accepted: the running-turn bubble then carries the single "Vis is
                     cancelling" line, and the finished turn carries "Cancelled by
                     user." — one state at a time, never a button offering to cancel a
                     cancel. */}
+                  {/* Stop shows only while a turn runs; the draft has its own row, so the
+                    rail may change width without moving the caret. */}
+                  {activeWork && !runningTurn?.cancelling && (
                   <div className="grid size-8 shrink-0 place-items-center mouse:size-7">
-                    {activeWork && !runningTurn?.cancelling && (
                       <Button
                         variant="composer-stop"
                         onMouseDown={keepKeyboard}
@@ -7729,14 +7722,8 @@ export function SessionScreen({
                       >
                         <StopIcon className="size-3 text-err" />
                       </Button>
-                    )}
-                    {/* Idle, the stop stays as a grey mark, so the row has no hole. */}
-                    {!(activeWork && !runningTurn?.cancelling) && (
-                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center text-muted opacity-40">
-                        <StopIcon className="size-3" />
-                      </span>
-                    )}
                   </div>
+                  )}
                   <Button
                     variant="composer-send"
                     // The one filled control in the card: send is the main action.
