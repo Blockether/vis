@@ -63,7 +63,8 @@ export function ComposerResponseControls({
     'toggle-thinking-summary': controls.thinking && !controls.thinking.busy && controls.thinking.toggle,
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
-  // The logo names the provider, so the chip shows only the model.
+  // The logo names the provider, so the chip shows only the model. No right padding:
+  // the words end on the right edge of the send button above.
   const name = model.value.slice(model.value.lastIndexOf('/') + 1);
   return (
     <ButtonBase
@@ -75,7 +76,7 @@ export function ComposerResponseControls({
       onClick={(event) => model.choose(event.currentTarget)}
       aria-label="Change provider and model"
       title={model.title}
-      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 px-1.5 text-ui text-dialog-foreground transition-colors hover:text-white mouse:h-7"
+      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 pr-0 pl-1.5 text-ui text-dialog-foreground transition-colors hover:text-white mouse:h-7"
     >
       {model.mark}
       <span className="truncate">{name}</span>
