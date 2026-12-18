@@ -182,17 +182,29 @@ impl LocalFiles {
         Ok(Self { dir, owner })
     }
 
-    fn publish(&self, temp: &CStr) -> Result<(), StoreError> {
+    fn publish(&self, temp: &CStr, destination: &CStr) -> Result<(), StoreError> {
         let fd = self.dir.as_raw_fd();
         // SAFETY: both names are live C strings relative to the pinned directory.
         let result = unsafe {
             #[cfg(target_os = "macos")]
             {
-                libc::renameatx_np(fd, temp.as_ptr(), fd, FILE.as_ptr(), libc::RENAME_EXCL)
+                libc::renameatx_np(
+                    fd,
+                    temp.as_ptr(),
+                    fd,
+                    destination.as_ptr(),
+                    libc::RENAME_EXCL,
+                )
             }
             #[cfg(target_os = "linux")]
             {
-                libc::renameat2(fd, temp.as_ptr(), fd, FILE.as_ptr(), libc::RENAME_NOREPLACE)
+                libc::renameat2(
+                    fd,
+                    temp.as_ptr(),
+                    fd,
+                    destination.as_ptr(),
+                    libc::RENAME_NOREPLACE,
+                )
             }
         };
         if result == 0 {
@@ -232,7 +244,14 @@ impl IdentityFiles for LocalFiles {
         Sealed::from_ciphertext(data.to_vec()).map(Some)
     }
     fn create(&self, envelope: &Prepared) -> Result<(), StoreError> {
-        let envelope = envelope.for_owner(self.owner)?;
+        let data = envelope.for_owner(self.owner)?.ciphertext();
+        let size = u32::try_from(data.len()).map_err(|_| Corrupt)?;
+        self.install(FILE, &[self.owner.tag(), &size.to_be_bytes(), data])
+    }
+}
+
+impl LocalFiles {
+    fn install(&self, name: &CStr, parts: &[&[u8]]) -> Result<(), StoreError> {
         private(&self.dir, true)?;
         let fd = self.dir.as_raw_fd();
         let mut random = [0; 16];
@@ -243,14 +262,11 @@ impl IdentityFiles for LocalFiles {
             .map_err(|_| Unreadable)?;
         let result = (|| {
             private(&file, false)?;
-            let data = envelope.ciphertext();
-            let size = u32::try_from(data.len()).map_err(|_| Corrupt)?;
-            file.write_all(self.owner.tag())
-                .and_then(|()| file.write_all(&size.to_be_bytes()))
-                .and_then(|()| file.write_all(data))
-                .and_then(|()| file.sync_all())
-                .map_err(|_| Unreadable)?;
-            self.publish(&temp)
+            for part in parts {
+                file.write_all(part).map_err(|_| Unreadable)?;
+            }
+            file.sync_all().map_err(|_| Unreadable)?;
+            self.publish(&temp, name)
         })();
         if result.is_err() {
             // SAFETY: only remove our exclusive temporary name in the pinned directory.

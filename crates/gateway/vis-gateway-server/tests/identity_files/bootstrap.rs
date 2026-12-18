@@ -1,7 +1,7 @@
 use super::{Gateway, Home, Human, LocalFiles, fs, key};
 use vis_gateway_core::ports::identity::StoreError;
 use vis_gateway_server::identity_files::{
-    bootstrap::{Enrollment, Installation, Slot, initialize},
+    bootstrap::{Enrollment, Installation, Slot, Startup, initialize},
     protection::{Policy, Protection, Secrets},
 };
 
@@ -84,4 +84,115 @@ fn remote_installation_never_acquires_local_owner() {
     assert!(launch(&mut pins, &g, Some(&h)).is_err());
     assert_eq!(fs::read_dir(&h.0).unwrap().count(), 0);
     assert_eq!(launch(&mut pins, &g, None).unwrap(), remote);
+}
+
+fn disk(g: &Home, h: Option<&Home>, first: bool) -> Result<Installation, StoreError> {
+    let (a, b) = (key(1), key(2));
+    let policy = Policy {
+        ml_dsa65: Protection::Software,
+        ed25519: Protection::Software,
+    };
+    let gateway = LocalFiles::open(&g.0, Gateway)?;
+    let gs = Secrets::headless(Gateway, [1; 32], policy, &a)?;
+    let human = h.map(|h| LocalFiles::open(&h.0, Human)).transpose()?;
+    let hs = Secrets::headless(Human, [2; 32], policy, &b)?;
+    Startup {
+        home: &g.0,
+        gateway: Slot {
+            files: &gateway,
+            secrets: &gs,
+        },
+        local: human.as_ref().map(|files| Slot {
+            files,
+            secrets: &hs,
+        }),
+        allow_first_use: first,
+    }
+    .open(&g.0)
+}
+
+#[test]
+fn simultaneous_upgrade_publishes_one_pair_and_restart_requires_both() {
+    let g = Home::new("upgrade-g");
+    let h = Home::new("upgrade-h");
+    assert!(disk(&g, Some(&h), false).is_err());
+    let barrier = std::sync::Barrier::new(2);
+    let start = || {
+        barrier.wait();
+        disk(&g, Some(&h), true).unwrap()
+    };
+    let ids = std::thread::scope(|s| {
+        let other = s.spawn(start);
+        let ids = start();
+        assert_eq!(other.join().unwrap(), ids);
+        ids
+    });
+    assert_ne!(ids.owner, Some(ids.gateway));
+    assert_eq!(disk(&g, Some(&h), false).unwrap(), ids);
+    let path = h.0.join("identity.sealed");
+    fs::remove_file(&path).unwrap();
+    assert!(disk(&g, Some(&h), true).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
+fn remote_or_unpinned_slot_cannot_be_claimed() {
+    let g = Home::new("pin-g");
+    let h = Home::new("pin-h");
+    assert!(disk(&g, Some(&g), true).is_err());
+    let remote = disk(&g, None, true).unwrap();
+    assert_eq!(remote.owner, None);
+    assert!(disk(&g, Some(&h), true).is_err());
+    assert_eq!(disk(&g, None, false).unwrap(), remote);
+    let path = g.0.join("installation.pins");
+    fs::write(&path, [0; 33]).unwrap();
+    assert!(disk(&g, None, true).is_err());
+    fs::remove_file(&path).unwrap();
+    assert!(disk(&g, Some(&h), true).is_err());
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(&h.0).unwrap().count(), 0);
+}
+
+#[test]
+fn gateway_start_initializes_before_runtime() {
+    const CHILD: &str = "VIS_TEST_BOOTSTRAP_START";
+    if let Some(root) = std::env::var_os(CHILD) {
+        assert_eq!(std::env::var_os("VIS_HOME").as_ref(), Some(&root));
+        assert_eq!(std::env::var_os("TMPDIR").as_ref(), Some(&root));
+        assert_eq!(std::env::var("VIS_LOGIN_ENV").unwrap(), "0");
+        let g = Home::new("cli-gateway");
+        let h = Home::new("cli-human");
+        // Stop before opening a listener. The parent owns the temporary trees.
+        let args = ["gateway", "start", "--host", "127.0.0.1", "--port", "0"];
+        vis_gateway_server::main_with_startup(args.map(str::to_owned).into(), |home| {
+            assert_eq!(
+                home,
+                std::path::Path::new(&std::env::var_os("VIS_HOME").unwrap())
+            );
+            let first = disk(&g, Some(&h), true).unwrap();
+            assert_eq!(disk(&g, Some(&h), false).unwrap(), first);
+            fs::write(home.join("ready"), b"ok").unwrap();
+            Err(std::io::Error::other("stop after bootstrap"))
+        })
+        .unwrap();
+        panic!("start bypassed the hook");
+    }
+    let home = Home::new("cli-home");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "bootstrap::gateway_start_initializes_before_runtime",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("HOME", &home.0)
+        .env("VIS_HOME", &home.0)
+        .env("TMPDIR", &home.0)
+        .env("VIS_LOGIN_ENV", "0")
+        .env(CHILD, &home.0)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("stop after bootstrap"), "{stderr}");
+    assert_eq!(fs::read(home.0.join("ready")).unwrap(), b"ok");
 }

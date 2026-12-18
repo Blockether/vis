@@ -9,6 +9,9 @@ use vis_crypto::{
 use vis_gateway_core::ports::identity::{IdentityFiles, IdentitySecrets, StoreError};
 use zeroize::Zeroizing;
 
+mod registry;
+pub use registry::Startup;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Installation {
     pub gateway: IdentityId,
@@ -94,18 +97,29 @@ impl Slot<'_> {
         Ok(())
     }
     fn open(&self, kind: Kind, expected: Option<IdentityId>) -> Result<IdentityId, StoreError> {
-        let record = match self.files.load()? {
-            Some(record) => record,
-            None if expected.is_some() => return Err(Corrupt),
-            None => {
-                if self.secrets.lookup()?.is_none() {
-                    self.secrets.provision()?;
-                }
-                let handle = self.secrets.lookup()?.ok_or(Locked)?;
-                let prepared = handle.wrap(generate(kind)?)?;
-                self.files.create(&prepared)?;
-                self.files.load()?.ok_or(Corrupt)?
+        self.open_checked(kind, expected, expected.map(|_| true))
+    }
+
+    fn open_checked(
+        &self,
+        kind: Kind,
+        expected: Option<IdentityId>,
+        occupied: Option<bool>,
+    ) -> Result<IdentityId, StoreError> {
+        let existing = self.files.load()?;
+        if occupied.is_some_and(|required| required != existing.is_some()) {
+            return Err(Corrupt);
+        }
+        let record = if let Some(record) = existing {
+            record
+        } else {
+            if self.secrets.lookup()?.is_none() {
+                self.secrets.provision()?;
             }
+            let handle = self.secrets.lookup()?.ok_or(Locked)?;
+            let prepared = handle.wrap(generate(kind)?)?;
+            self.files.create(&prepared)?;
+            self.files.load()?.ok_or(Corrupt)?
         };
         let handle = self.secrets.lookup()?.ok_or(Locked)?;
         let id = verify(kind, handle.unlock(&record)?.expose())?;
