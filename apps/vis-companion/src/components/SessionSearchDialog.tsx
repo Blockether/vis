@@ -97,7 +97,8 @@ export function SessionSearchDialog({
         <div className="min-w-0 flex-1">
           <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
         </div>
-        <CloseButton aria-label="Close search" onClick={onClose} />
+        {/* With a mouse, Escape closes the search, so the X is only for touch, which has no Escape. */}
+        <CloseButton aria-label="Close search" onClick={onClose} className="mouse:hidden" />
       </div>
       {/* One flat list under the field, as wide as the sidebar. */}
       <div
