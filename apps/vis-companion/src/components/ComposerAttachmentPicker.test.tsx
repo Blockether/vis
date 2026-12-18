@@ -11,7 +11,7 @@ describe('composer attachment picker', () => {
     vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: vi.fn() } });
     const record = vi.fn();
     render(<ComposerAttachmentPicker accept="video/*" disabled={false} isNative
-      commands={{ addBrowserFiles: vi.fn(), pickNative: vi.fn(), record }} />);
+      commands={{ addBrowserFiles: vi.fn(), pickNative: vi.fn(), record, recordVideo: true }} />);
     fireEvent.click(screen.getByRole('button', { name: /Attach a photo/ }));
     expect(screen.getByText('Take a photo')).toBeTruthy();
     expect(screen.getByText('Record video')).toBeTruthy();

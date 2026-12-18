@@ -6994,7 +6994,7 @@ export function SessionScreen({
     'live-panel': panelViews.length > 0 && (() => { setSideTab('live'); setPickedAppId(null); setPanelChoice(!(isPanelOpen && selectedTab === 'live')); }),
     'session-apps': menuApps.length > 0 && askApps,
     providers: onManageProviders && (() => onManageProviders()),
-    'toggle-voice-recording': (recordAudio || voiceSupported) && tapMic,
+    'toggle-voice-recording': voiceSupported && (() => void toggleVoice()),
     'toggle-voice-conversation': voiceSupported && (() => void switchVoiceMode()),
     'session-settings': () => setSettingsOpen(true),
     'export-session': canExport && (() => askExport()),

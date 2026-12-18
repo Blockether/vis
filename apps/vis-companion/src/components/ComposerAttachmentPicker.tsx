@@ -3,7 +3,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { CameraIcon, ClipIcon, ImageIcon, PlusIcon, RecordScreenIcon, RecordVideoIcon } from './icons';
+import { CameraIcon, ClipIcon, ImageIcon, MicIcon, PlusIcon, RecordScreenIcon, RecordVideoIcon } from './icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 
@@ -11,7 +11,12 @@ export type ComposerAttachmentSource = 'camera' | 'media' | 'files';
 
 export type ComposerAttachmentCommands = {
   addBrowserFiles: (files: File[]) => void | Promise<void>;
-  record?: (kind: 'camera' | 'screen') => void;
+  /** Records a file for a model that takes it. The microphone button only dictates. */
+  record?: (kind: 'audio' | 'camera' | 'screen') => void;
+  /** The model takes recorded audio. */
+  recordAudio?: boolean;
+  /** Some model takes recorded video. */
+  recordVideo?: boolean;
   recordingDisabled?: boolean;
   pickNative: (source: ComposerAttachmentSource) => void | Promise<void>;
 };
@@ -43,7 +48,7 @@ export function ComposerAttachmentPicker({
     ? 'Attach a photo, clip, recording or file'
     : 'Choose photos, clips, recordings or files';
 
-  function record(kind: 'camera' | 'screen') {
+  function record(kind: 'audio' | 'camera' | 'screen') {
     setMenuOpen(false);
     commands.record?.(kind);
   }
@@ -116,7 +121,11 @@ export function ComposerAttachmentPicker({
                   inputRef.current?.click();
                 }} />
               )}
-              {commands.record && (
+              {commands.record && commands.recordAudio && (
+                <DropdownMenuItem title="Record audio" icon={<MicIcon />} disabled={commands.recordingDisabled}
+                  onSelect={() => record('audio')} />
+              )}
+              {commands.record && commands.recordVideo && (
                 <>
                   <DropdownMenuItem title="Record video" icon={<RecordVideoIcon />} disabled={commands.recordingDisabled}
                     onSelect={() => record('camera')} />

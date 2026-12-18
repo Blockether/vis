@@ -9,7 +9,7 @@ vi.mock('../lib/native-recording', () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderRecorder(video = false) {
+function renderRecorder(video = false, voice = false) {
   vi.stubGlobal('URL', class extends URL {
     static createObjectURL() { return 'blob:recording'; }
     static revokeObjectURL() {}
@@ -22,7 +22,7 @@ function renderRecorder(video = false) {
       model_details: [{ name: 'video-model', recording_inputs: ['video'] }] },
   ];
   const caps = { features: {
-    voice: { enabled: false, model: { status: 'unavailable' } },
+    voice: voice ? { enabled: true, model: { status: 'ready' } } : { enabled: false, model: { status: 'unavailable' } },
     attachments: { enabled: true, max_files: 4, max_file_bytes: 4096, max_audio_bytes: 4096,
       max_video_bytes: 4096, media_types: ['audio/wav', 'video/mp4'] },
   } };
@@ -48,10 +48,12 @@ it('keeps file uploads but hides recording on an insecure page', async () => {
   expect(screen.queryAllByRole('button', { name: /^Record / })).toHaveLength(0);
 });
 
-it('records with no voice service and sends native audio without dictation', async () => {
+it('records audio from the + menu and sends it without dictation', async () => {
   const { submitTurn, transcribeVoice, stageTurnAttachment } = renderRecorder();
-  fireEvent.click(await screen.findByRole('button', { name: 'Record audio' }));
-  expect(screen.queryByLabelText('Record video')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Record audio' })).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose photos, clips, recordings or files' }));
+  expect(screen.queryByText('Record video')).toBeNull();
+  fireEvent.click(screen.getByText('Record audio'));
   fireEvent.click(await screen.findByText('Attach recording'));
   await waitFor(() => expect(stageTurnAttachment).toHaveBeenCalled());
   fireEvent.click(screen.getByLabelText('Send message'));
@@ -78,4 +80,13 @@ it('names the other provider and switches only when attaching video', async () =
   await waitFor(() => expect(stageTurnAttachment).toHaveBeenCalledWith('s1', expect.objectContaining({
     media_type: 'video/mp4', native_input: true,
   })));
+});
+
+// Reported: on a model that takes audio the microphone opened a recorder instead of dictating.
+it('keeps the microphone for dictation on a model that takes audio', async () => {
+  renderRecorder(false, true);
+  const mic = await screen.findByRole('button', { name: 'Dictate message' });
+  fireEvent.click(mic);
+  expect(screen.queryByText('Recording audio')).toBeNull();
+  expect(screen.queryByText('Attach recording')).toBeNull();
 });
