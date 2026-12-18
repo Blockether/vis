@@ -94,8 +94,6 @@ import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { PasteEditor } from '../components/PasteEditor';
 import { NativeRecorder } from '../components/NativeRecorder';
-import { JustifiedProse } from '../components/JustifiedProse';
-import { PROSE } from '../components/ui/text';
 import { SlashCatalog } from '../components/CommandChip';
 import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
 import { type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
@@ -293,7 +291,7 @@ import { cn } from '@/lib/utils';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
-  'inline-flex min-h-8 items-center gap-1.5 rounded-none border border-edge bg-input px-3 font-mono text-ui font-bold text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:min-h-7 mouse:px-2.5 mouse:text-meta mouse:after:content-none';
+  'inline-flex min-h-6 items-center gap-1 rounded-none border border-edge bg-input px-2 font-mono text-meta font-bold text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:min-h-7 mouse:gap-1.5 mouse:px-2.5 mouse:after:content-none';
 
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 /** The share of the transcript's height that Page Up or Page Down moves, as Chromium pages it. */
@@ -7492,28 +7490,13 @@ export function SessionScreen({
                   </div>
                 )}
 
-                {showPrediction && (
-                  <ButtonBase
-                    type="button"
-                    className="app-focus-ring flex w-full items-center gap-2 border-b border-edge py-1.5 pr-5 pl-2.5 text-left text-muted hover:bg-hover mouse:py-1"
-                    aria-label={`Suggestion: ${prediction}`}
-                    title={prediction}
-                    onClick={acceptPrediction}
-                  >
-                    <span data-suggestion className="min-w-0 flex-1">
-                      <span className="block text-chip font-semibold text-accent-ink">Suggestion</span>
-                      <JustifiedProse as="span" className={`${PROSE} line-clamp-2 break-words text-meta italic leading-4 text-fg mouse:line-clamp-1`}>
-                        {prediction}
-                      </JustifiedProse>
-                    </span>
-                  </ButtonBase>
-                )}
-
                 {/* The draft on top; attach and voice on the left under it, then the
                   model, stop and send on the right. 12px at the sides, 8px above and below.
                   A full-width rule parts the draft from the controls. */}
                 <div className="flex flex-col gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
-                  <div className="min-w-0">
+                  {/* A suggestion is ghost text in the empty box, as in Codex. Box and ghost
+                    share one grid cell, so the box grows to the ghost's height. */}
+                  <div className="grid min-w-0">
                   <ComposerEditor
                     editorRef={composerRef}
                     marks={composerMarks}
@@ -7521,7 +7504,9 @@ export function SessionScreen({
                     commands={markCommands}
                     disabled={voicePhase === 'recording' || (voicePhase === 'transcribing' && !!voicePreview) || isArchived}
                     placeholder={
-                      voicePhase === 'recording'
+                      showPrediction
+                        ? ''
+                        : voicePhase === 'recording'
                         ? 'Listening…'
                         : voiceStarting
                           ? 'Starting microphone…'
@@ -7544,7 +7529,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-body leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
+                    className="col-start-1 row-start-1 block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-body leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}
@@ -7721,6 +7706,26 @@ export function SessionScreen({
                       }
                     }}
                   />
+                  {showPrediction && (
+                    <span
+                      data-suggestion
+                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-2 pr-1 text-body leading-4 text-dialog-hint mouse:py-1.5"
+                    >
+                      {prediction}{' '}
+                      {/* One box: inline-block keeps it from breaking over two lines. Touch has no
+                        Tab, so the pill itself accepts; a tap on the ghost only focuses the box. */}
+                      <ButtonBase
+                        type="button"
+                        className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-1.5 py-0.5 align-[1px] text-chip leading-3 text-dialog-hint hover:text-dialog-foreground"
+                        aria-label={`Suggestion: ${prediction}`}
+                        onMouseDown={keepKeyboard}
+                        onClick={acceptPrediction}
+                      >
+                        <span className="mouse:hidden">Tap to accept</span>
+                        <span className="hidden mouse:inline">Tab to accept</span>
+                      </ButtonBase>
+                    </span>
+                  )}
                   </div>
 
                   {/* No control carries a box of its own: one gap spaces both groups. */}
