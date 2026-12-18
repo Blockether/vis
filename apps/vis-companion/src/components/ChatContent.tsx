@@ -5691,7 +5691,8 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {(meta || (!inFlight && (copyText || onFork))) && (
-          <div className="mt-5 flex min-w-0 items-center justify-end gap-2">
+          <div className="mt-5 flex min-w-0 flex-col items-end gap-1">
+            {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
               <footer className="min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
                 <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
@@ -5707,7 +5708,6 @@ export const AssistantMessage = memo(function AssistantMessage({
                 )}
               </footer>
             )}
-            {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
           </div>
         )}
       </div>

@@ -38,6 +38,13 @@ describe('goal usage footer', () => {
     expect(line).not.toHaveClass('wrap-anywhere');
   });
 
+  // Regression: copy and fork sat beside the stats and squeezed them.
+  it('puts copy and fork above the stats', () => {
+    const view = render(<AssistantMessage turn={goalTurn} onFork={() => {}} />);
+    const actions = view.container.querySelector('[data-message-actions]');
+    expect(actions?.nextElementSibling?.tagName).toBe('FOOTER');
+  });
+
   it('shows the measured generation rate before cost on a completed reply', () => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, request: 'Hello', tokens_per_second: 42.56 }} />);
     expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70 · 42.6 tok/s · ~$0.0123');
