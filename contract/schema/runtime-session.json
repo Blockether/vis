@@ -160,6 +160,7 @@
         "tool_result_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
         "pending_invokes": {"type": "integer", "minimum": 1, "maximum": 16},
         "metadata_bytes": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "configure_bytes": {"type": "integer", "minimum": 1, "maximum": 262144},
         "display_bytes": {"type": "integer", "minimum": 1, "maximum": 65536},
         "state_bytes": {"type": "integer", "minimum": 1, "maximum": 268435456},
         "output_bytes": {"type": "integer", "minimum": 1, "maximum": 8388608},
@@ -177,6 +178,7 @@
         "tool_result_bytes",
         "pending_invokes",
         "metadata_bytes",
+        "configure_bytes",
         "display_bytes",
         "state_bytes",
         "output_bytes",
@@ -352,7 +354,7 @@
         }
       },
       "required": ["id", "op", "revision", "context", "tools"],
-      "description": "Replace context and tools atomically while idle. A collision fails the update."
+      "description": "Replace context and tools atomically while idle. A collision fails the update. The encoded frame fits configure_bytes."
     },
     "eval": {
       "type": "object",

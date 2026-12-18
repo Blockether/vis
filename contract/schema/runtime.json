@@ -697,17 +697,6 @@
           "type": "boolean",
           "description": "If true, use an existing guest function. Do not bind a new RPC function."
         },
-        "prefix": {
-          "type": "array",
-          "description": "For an MCP tool, call the tool in item 0. Put the server id and exact tool name before the user arguments.",
-          "prefixItems": [
-            {"const": "mcp_call"},
-            {"type": "string", "minLength": 1},
-            {"type": "string", "minLength": 1}
-          ],
-          "minItems": 3,
-          "items": false
-        },
         "keywords": {
           "type": "boolean",
           "description": "If true, send the last named argument map as kwargs."

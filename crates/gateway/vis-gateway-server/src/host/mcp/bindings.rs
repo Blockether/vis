@@ -1,0 +1,366 @@
+//! Bind each MCP tool the model may see as a native call: `server.tool(...)`.
+
+use crate::host::callbacks::McpTool;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    pin::Pin,
+    task::Poll,
+    time::Duration,
+};
+use vis_gateway_core::{
+    mcp::{self, Registry},
+    store::SettingOwner,
+};
+
+const KEYWORDS: &str = "False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try type while with yield nil";
+const BUILTINS: &str = "abs all any ascii bin bool breakpoint bytearray bytes callable chr classmethod compile complex delattr dict dir divmod enumerate eval exec filter float format frozenset getattr globals hasattr hash help hex id input int isinstance issubclass iter len list locals map max memoryview min next object oct open ord pow property range repr reversed round set setattr slice sorted staticmethod str sum super tuple vars zip";
+const RESERVED: &str = "ctx gather mcp print println session vis clojure user";
+/// Doc bytes that keep the full text. Past it a doc keeps its summary and
+/// parameters, so the configure frame stays within `configure_bytes`.
+const DOC_BUDGET: usize = 128 << 10;
+/// A server without a cached catalog gets this long to list its tools.
+const DISCOVERY: Duration = Duration::from_secs(3);
+const SUMMARY_CHARS: usize = 160;
+const FIELD_CHARS: usize = 240;
+
+fn contains(words: &str, name: &str) -> bool {
+    words.split_ascii_whitespace().any(|word| word == name)
+}
+
+fn identifier(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// A name every runtime can bind as is: a letter first, then letters, digits or `_`.
+fn attribute(name: &str) -> bool {
+    name.len() <= 64
+        && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !contains(KEYWORDS, name)
+}
+
+/// An MCP argument name that can be a parameter as is.
+fn parameter(name: &str) -> bool {
+    name.len() <= 64
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && !name.starts_with("__")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !contains(KEYWORDS, name)
+}
+
+/// The namespace of a server: its name, or `mcp_<name>` when that name is taken.
+pub(in crate::host) fn server_alias(name: &str, taken: &BTreeSet<String>) -> Option<String> {
+    let alias = identifier(name);
+    let free = |alias: &str| {
+        attribute(alias)
+            && !contains(BUILTINS, alias)
+            && !contains(RESERVED, alias)
+            && !taken.contains(alias)
+    };
+    if free(&alias) {
+        return Some(alias);
+    }
+    let alias = format!("mcp_{alias}");
+    free(&alias).then_some(alias)
+}
+
+/// Map each binding name to one MCP tool. An exact name wins; an alias that two
+/// tools share binds neither.
+fn tool_names<'a>(rows: &[&'a Value]) -> BTreeMap<String, &'a Value> {
+    let exact: BTreeMap<&str, &Value> = rows
+        .iter()
+        .filter_map(|row| Some((row["name"].as_str()?, *row)))
+        .collect();
+    let mut candidates = BTreeMap::<String, Vec<&Value>>::new();
+    for (name, row) in &exact {
+        let alias = identifier(name);
+        if attribute(&alias) {
+            candidates.entry(alias).or_default().push(row);
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(alias, rows)| {
+            let row = match (exact.get(alias.as_str()), rows.as_slice()) {
+                (Some(row), _) | (None, [row]) => *row,
+                _ => return None,
+            };
+            Some((alias, row))
+        })
+        .collect()
+}
+
+fn clip(text: &str, chars: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= chars {
+        return text;
+    }
+    let mut out: String = text.chars().take(chars.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
+fn type_text(schema: &Value) -> String {
+    if let Some(values) = schema["enum"].as_array() {
+        let values: Vec<_> = values.iter().take(8).map(Value::to_string).collect();
+        return format!("one of {}", values.join(", "));
+    }
+    match &schema["type"] {
+        Value::String(kind) if kind == "array" => {
+            let item = type_text(&schema["items"]);
+            if item == "any" {
+                "array".into()
+            } else {
+                format!("array of {item}")
+            }
+        }
+        Value::String(kind) => kind.clone(),
+        Value::Array(kinds) => kinds
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" | "),
+        _ => "any".into(),
+    }
+}
+
+/// Build one binding from an MCP tool row.
+fn binding(alias: &str, name: &str, row: &Value) -> McpTool {
+    let schema = &row["inputSchema"];
+    let required: BTreeSet<&str> = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let empty = Map::new();
+    let properties = schema["properties"].as_object().unwrap_or(&empty);
+    let mut first = Vec::new();
+    let mut later = Vec::new();
+    let mut fields = Vec::new();
+    let mut open =
+        !schema["additionalProperties"].is_null() && schema["additionalProperties"] != false;
+    for (field, property) in properties {
+        let need = required.contains(field.as_str());
+        let note = clip(
+            property["description"].as_str().unwrap_or_default(),
+            FIELD_CHARS,
+        );
+        let kind = type_text(property);
+        let flag = if need { ", required" } else { "" };
+        let line = if note.is_empty() {
+            format!("- {field} ({kind}{flag})")
+        } else {
+            format!("- {field} ({kind}{flag}): {note}")
+        };
+        fields.push(line);
+        if !parameter(field) {
+            open = true;
+        } else if need {
+            first.push(json!({"name":field,"kind":"positional_or_keyword","required":true}));
+        } else {
+            later.push(json!({"name":field,"kind":"keyword_only","required":false}));
+        }
+    }
+    let rest = open.then(|| {
+        ["extra", "extra_args", "more_args"]
+            .into_iter()
+            .find(|name| !properties.contains_key(*name))
+            .unwrap_or("vis_extra")
+            .to_owned()
+    });
+    let mut params = first;
+    params.extend(later);
+    if let Some(rest) = &rest {
+        params.push(json!({"name":rest,"kind":"var_keyword","required":false}));
+    }
+    let description = row["description"].as_str().unwrap_or_default().trim();
+    let title = description.lines().next().unwrap_or_default();
+    let summary = if title.is_empty() {
+        format!("MCP tool {name}.")
+    } else {
+        clip(title, SUMMARY_CHARS)
+    };
+    let mut detail = String::new();
+    if description.len() > title.len() || summary.ends_with("...") {
+        detail.push_str(description);
+        detail.push_str("\n\n");
+    }
+    if !fields.is_empty() {
+        detail.push_str("Parameters:\n");
+        detail.push_str(&fields.join("\n"));
+        detail.push_str("\n\n");
+    }
+    if let Some(rest) = &rest {
+        detail.push_str(&format!(
+            "Pass other MCP arguments as keywords or with **{rest}.\n\n"
+        ));
+    }
+    detail.push_str(&format!(
+        "MCP tool {name} of server {alias}. Returns a map: content, is_error and structured_content."
+    ));
+    McpTool {
+        id: String::new(),
+        server: String::new(),
+        tool: name.to_owned(),
+        params,
+        summary,
+        detail,
+        rest,
+    }
+}
+
+/// Bind every MCP tool the model may see, as `server.tool`. Names in `taken`
+/// stay with their owners: the server then binds as `mcp_<server>`.
+pub(in crate::host) async fn tool_bindings(
+    registry: &Registry,
+    owners: &[SettingOwner],
+    taken: &BTreeSet<String>,
+) -> Vec<McpTool> {
+    let servers: Vec<_> = registry
+        .effective(owners)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, (_, def))| registry.enabled(owners, def))
+        .collect();
+    let catalogs = join_all(
+        servers
+            .iter()
+            .map(|(name, (source, def))| {
+                Box::pin(async move {
+                    if let Some(conn) = registry.cached_catalog(owners, source, def) {
+                        return conn.catalog().tools.clone();
+                    }
+                    let list = registry.call(owners, name, "tools/list", json!({}), false);
+                    match tokio::time::timeout(DISCOVERY, list).await {
+                        Ok(Ok(mut body)) => match body["tools"].take() {
+                            Value::Array(rows) => rows,
+                            _ => Vec::new(),
+                        },
+                        _ => Vec::new(),
+                    }
+                }) as Pin<Box<dyn Future<Output = Vec<Value>> + '_>>
+            })
+            .collect(),
+    )
+    .await;
+    let mut taken = taken.clone();
+    let mut out = Vec::new();
+    for ((server, _), rows) in servers.iter().zip(catalogs) {
+        let Some(alias) = server_alias(server, &taken) else {
+            continue;
+        };
+        taken.insert(alias.clone());
+        let visible: Vec<&Value> = rows
+            .iter()
+            .filter(|row| mcp::visible_to(row, "model"))
+            .collect();
+        for (name, row) in tool_names(&visible) {
+            let Some(tool) = row["name"].as_str() else {
+                continue;
+            };
+            let mut bound = binding(&alias, tool, row);
+            bound.id = format!("{alias}.{name}");
+            bound.server.clone_from(server);
+            out.push(bound);
+        }
+    }
+    let total: usize = out.iter().map(|tool| tool.detail.len()).sum();
+    if total > DOC_BUDGET {
+        for tool in &mut out {
+            if let Some(at) = tool.detail.find("Parameters:\n") {
+                tool.detail.drain(..at);
+            }
+        }
+    }
+    out
+}
+
+async fn join_all<'a, T>(mut work: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>) -> Vec<T> {
+    let mut done: Vec<Option<T>> = work.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (future, slot) in work.iter_mut().zip(done.iter_mut()) {
+            if slot.is_none() {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => *slot = Some(value),
+                    Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    done.into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_bind_under_their_server_with_exact_names_first() {
+        let rows = ["alias-one", "alias+one", "exact-name", "exact_name", "Class", "class"]
+            .map(|name| json!({"name":name,"inputSchema":{"properties":{"id":{"type":"string"}},"required":["id"]}}));
+        let rows: Vec<_> = rows.iter().collect();
+        let names: Vec<_> = tool_names(&rows).into_keys().collect();
+        assert_eq!(names, ["Class", "exact_name"]);
+        let taken = BTreeSet::from(["council".to_owned()]);
+        for (server, expected) in [
+            ("list", Some("mcp_list")),
+            ("council", Some("mcp_council")),
+            ("imcp", Some("imcp")),
+            ("ordinary-server", Some("ordinary_server")),
+            ("1password", Some("mcp_1password")),
+        ] {
+            assert_eq!(
+                server_alias(server, &taken).as_deref(),
+                expected,
+                "{server}"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_fields_become_parameters_and_odd_names_stay_open() {
+        let row = json!({
+            "name": "messages_fetch",
+            "description": "Fetch messages.\nMore text.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat": {"type": "string", "description": "Chat id"},
+                    "limit": {"type": "integer"},
+                    "from": {"type": "string"},
+                    "page.size": {"type": "integer"}
+                },
+                "required": ["chat"]
+            }
+        });
+        let tool = binding("imcp", "messages_fetch", &row);
+        assert_eq!(tool.summary, "Fetch messages.");
+        assert_eq!(
+            tool.params,
+            [
+                json!({"name":"chat","kind":"positional_or_keyword","required":true}),
+                json!({"name":"limit","kind":"keyword_only","required":false}),
+                json!({"name":"extra","kind":"var_keyword","required":false}),
+            ]
+        );
+        assert_eq!(tool.rest.as_deref(), Some("extra"));
+        assert!(tool.detail.contains("- chat (string, required): Chat id"));
+        assert!(tool.detail.contains("More text."));
+    }
+}

@@ -437,6 +437,43 @@ print(*result)
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "files hits 1 hello [0]\n", result)
 
+    def test_mcp_tools_bind_natively_past_the_metadata_limit(self):
+        host = self.host()
+        doc = "Fetch messages.\n\n" + "x" * 2000
+        tools = [
+            {
+                "id": f"imcp.tool_{n}",
+                "path": ["imcp", f"tool_{n}"],
+                "params": [],
+                "doc": doc,
+            }
+            for n in range(60)
+        ]
+        tools.append(
+            {
+                "id": "imcp.messages_fetch",
+                "path": ["imcp", "messages_fetch"],
+                "params": [
+                    {"name": "chat", "kind": "positional_or_keyword", "required": True},
+                    {"name": "limit", "kind": "keyword_only", "required": False},
+                    {"name": "extra", "kind": "var_keyword", "required": False},
+                ],
+                "doc": doc,
+            }
+        )
+        configure = dict(self.valid["configure"], id=4, revision=2, tools=tools)
+        self.assertGreater(len(json.dumps(configure)), 64 << 10)
+        host.send(configure)
+        self.assertEqual(host.read(), {"id": 4, "value": {}})
+        code = "r = await imcp.messages_fetch('c1', limit=5)\nprint(r)"
+        self.evaluate(host, 5, code, revision=2)
+        request = host.read()
+        self.assertEqual(request["tool"], "imcp.messages_fetch")
+        self.assertEqual(request["args"], {"chat": "c1", "limit": 5})
+        host.send({"id": request["id"], "value": "ok"})
+        result, output = self.terminal(host, 5)
+        self.assertEqual(output, "ok\n", result)
+
     def test_prompt_teaches_public_file_shell_and_async_calls(self):
         descriptor = json.loads((ROOT / "package/session/vis-runtime.json").read_text())
         prompts = descriptor["session"]["prompts"]

@@ -81,6 +81,7 @@ limits!(
     tool_result_bytes,
     pending_invokes,
     metadata_bytes,
+    configure_bytes,
     display_bytes,
     state_bytes,
     output_bytes,

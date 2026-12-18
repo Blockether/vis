@@ -175,8 +175,6 @@ fn council_call(name: &str, council: bool, subagents: bool) -> bool {
     }
 }
 
-const PACKAGE_MCP_CALL: &str = "session.mcp_call";
-
 fn council_options(tool: &str) -> &'static [&'static str] {
     match tool {
         "council.ask" | "council.ask_budget" | "council.ask_files" => &["reply_timeout"],
@@ -212,7 +210,6 @@ pub(super) fn reserved(name: &str) -> bool {
         history::TOOL,
         history::TEXT_TOOL,
         PACKAGE_FOLD,
-        PACKAGE_MCP_CALL,
         vis_guest::native::SESSION_ASK_FORM,
     ]
     .iter()
@@ -233,6 +230,8 @@ pub(super) struct Bindings {
     pub task_door: bool,
     pub fold: Option<FoldBinding>,
     pub mcp: Option<Vec<SettingOwner>>,
+    /// One native binding per MCP tool the model may see, as `server.tool`.
+    pub mcp_tools: Vec<McpTool>,
     /// The MCP roots of the session, each `{"uri","name"}`.
     pub mcp_roots: Vec<Value>,
     /// The model of the turn, for an MCP sampling request.
@@ -244,6 +243,69 @@ pub(super) struct Bindings {
 }
 
 pub(super) use tasks::Handles as TaskHandles;
+
+/// An MCP tool bound as a native call.
+#[derive(Clone, Debug)]
+pub(in crate::host) struct McpTool {
+    /// The binding name, `server.tool`.
+    pub id: String,
+    /// The canonical MCP server name.
+    pub server: String,
+    /// The exact MCP tool name.
+    pub tool: String,
+    /// `{"name","kind","required"}` rows from the input schema.
+    pub params: Vec<Value>,
+    /// The first doc line.
+    pub summary: String,
+    /// The rest of the doc.
+    pub detail: String,
+    /// The keyword parameter that holds arguments without a parameter of their own.
+    pub rest: Option<String>,
+}
+
+impl McpTool {
+    fn declaration(&self) -> ToolBinding {
+        ToolBinding {
+            tool: self.id.clone(),
+            contract: vis_guest::runtime::Object::from_iter([(
+                "parameters".into(),
+                Value::Array(self.params.clone()),
+            )]),
+            summary: format!("{}\n\n{}", self.summary, self.detail),
+            public_contract: None,
+        }
+    }
+
+    /// The MCP arguments of one call. Keywords in `rest` join the named ones.
+    fn arguments(&self, args: HostArguments) -> Result<Value, ApiError> {
+        let invalid = || {
+            ApiError::new(
+                400,
+                "invalid-arguments",
+                format!("Pass {} its MCP arguments by name.", self.id),
+            )
+        };
+        if !args.args.is_empty() {
+            return Err(invalid());
+        }
+        let mut named = args.kwargs.unwrap_or_default();
+        if let Some(rest) = &self.rest
+            && let Some(extra) = named.remove(rest)
+        {
+            let Value::Object(extra) = extra else {
+                return Err(invalid());
+            };
+            for (key, value) in extra {
+                if named.insert(key, value).is_some() {
+                    return Err(invalid());
+                }
+            }
+        }
+        // An optional parameter left out arrives as no key or as null.
+        named.retain(|_, value| !value.is_null());
+        Ok(Value::Object(named))
+    }
+}
 
 pub(super) struct FoldBinding {
     pub store: crate::store::NativeStore,
@@ -299,11 +361,6 @@ impl Bindings {
             .iter()
             .filter(|(name, _, _)| council_call(name, self.council, self.subagents))
             .map(|(name, fields, summary)| (*name, *fields, *summary))
-            .chain(self.mcp.is_some().then_some((
-                PACKAGE_MCP_CALL,
-                &["server"][..],
-                "Call an admitted MCP server.",
-            )))
             .chain(self.goal.then_some((
                 GOAL,
                 &["status"][..],
@@ -331,14 +388,6 @@ impl Bindings {
                 {
                     fields.push(json!({"name":"gist","required":false}));
                 }
-                if name == PACKAGE_MCP_CALL
-                    && let Some(fields) = contract["parameters"].as_array_mut()
-                {
-                    fields.extend(
-                        ["tool", "arguments", "exact"]
-                            .map(|key| json!({"name":key,"required":false})),
-                    );
-                }
                 ToolBinding {
                     tool: name.into(),
                     contract,
@@ -350,6 +399,7 @@ impl Bindings {
             .chain(self.history.then(history::binding))
             .chain(self.history.then(history::text_binding))
             .chain(self.extension_tools())
+            .chain(self.mcp_tools.iter().map(McpTool::declaration))
             .collect()
     }
 }
@@ -640,10 +690,10 @@ async fn dispatch(
     if secret_call(name) {
         return secrets::call(gw, sid, activation, name, arguments(name, args)?).await;
     }
-    let mcp = name == PACKAGE_MCP_CALL;
+    let mcp = bindings.mcp_tools.iter().find(|tool| tool.id == name);
     let client = bindings.tools.iter().any(|tool| tool.tool == name);
     let extension = bindings.installed.as_ref().filter(|ext| ext.contains(name));
-    if mcp || client || extension.is_some() {
+    if mcp.is_some() || client || extension.is_some() {
         if !gw.services().turns.active_activation(sid, activation) {
             return Err(ApiError::new(
                 409,
@@ -651,11 +701,11 @@ async fn dispatch(
                 "This callback requires the active session.",
             ));
         }
-        if mcp {
+        if let Some(tool) = mcp {
             let owners = bindings.mcp.as_deref().ok_or_else(|| {
                 ApiError::new(403, "mcp/forbidden", "MCP is not bound in the session.")
             })?;
-            let args = super::mcp::package_args(args)?;
+            let arguments = tool.arguments(args)?;
             let context = super::mcp::FormContext {
                 gateway: Rc::downgrade(gw),
                 sid,
@@ -664,7 +714,8 @@ async fn dispatch(
                 roots: &bindings.mcp_roots,
                 model: bindings.mcp_sampling.as_deref(),
             };
-            return super::mcp::guest_call(&gw.services().mcp, owners, args, context).await;
+            return super::mcp::tool_call(&gw.services().mcp, owners, tool, arguments, context)
+                .await;
         }
         if !client && let Some(extension) = extension {
             return extension.call(name, args).await;

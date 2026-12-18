@@ -16,6 +16,14 @@ mod process;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
+pub(super) mod bindings;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 mod form;
 #[cfg(any(
     all(
@@ -536,182 +544,33 @@ fn url_host(url: &str) -> Option<String> {
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-pub(super) async fn guest_call(
+pub(super) async fn tool_call(
     registry: &Registry,
     owners: &[SettingOwner],
-    args: vis_guest::HostArguments,
+    binding: &super::callbacks::McpTool,
+    mut arguments: Value,
     context: FormContext<'_>,
 ) -> Result<Value, ApiError> {
-    let invalid = invalid_args;
-    let server = args
-        .args
-        .first()
-        .and_then(Value::as_str)
-        .and_then(mcp::canonical_name)
-        .ok_or_else(invalid)?;
+    let server = binding.server.as_str();
     let (gateway, sid) = (context.gateway.clone(), context.sid.to_owned());
-    let input = Some(&form::Form::new(context, &server) as &dyn mcp::CallInput);
-    if !(1..=4).contains(&args.args.len()) || args.kwargs.as_ref().is_some_and(|m| !m.is_empty()) {
-        return Err(invalid());
-    }
-    let mut arguments = args
-        .args
-        .get(2)
-        .filter(|v| v.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let tool = args.args.get(1);
-    let exact = args.args.get(3);
-    let name = match exact {
-        Some(fields) => {
-            let mut named = fields.as_object().cloned().ok_or_else(invalid)?;
-            // One positional map is allowed for keys that cannot be keywords.
-            let positional = args
-                .args
-                .get(2)
-                .and_then(Value::as_array)
-                .filter(|a| a.len() <= 1)
-                .ok_or_else(invalid)?;
-            if let Some(fields) = positional.first() {
-                for (key, value) in fields.as_object().ok_or_else(invalid)? {
-                    if named.insert(key.clone(), value.clone()).is_some() {
-                        return Err(invalid());
-                    }
-                }
-            }
-            arguments = named.into();
-            if let Some([_, prompt]) = tool
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .filter(|a| matches!(a, [kind, _] if kind == "prompt"))
-            {
-                let prompt = prompt.as_str().ok_or_else(invalid)?;
-                let body = registry
-                    .call_with_input(
-                        owners,
-                        &server,
-                        "prompts/get",
-                        json!({"name":prompt,"arguments":arguments}),
-                        false,
-                        input,
-                    )
-                    .await?;
-                return method_result(&server, "prompts/get", body);
-            }
-            Some(tool.and_then(Value::as_str).ok_or_else(invalid)?)
-        }
-        None => tool
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty()),
-    };
-    restore_secrets(registry, owners, &server, &gateway, &sid, &mut arguments).await?;
-    let catalog = registry
-        .call(owners, &server, "tools/list", json!({}), false)
-        .await?;
-    let rows = catalog["tools"].as_array().map_or(&[][..], Vec::as_slice);
-    let Some(name) = name else {
-        let rows: Vec<_> = rows.iter().map(|row| json!({"name":row["name"],"description":row["description"],"input_schema":row["inputSchema"]})).collect();
-        return Ok(json!({"op":"mcp/call","server":server,"tools":rows}));
-    };
-    let row = rows.iter().find(|row| row["name"] == name);
-    let method = matches!(
-        name,
-        "resources/list"
-            | "resources/templates/list"
-            | "resources/read"
-            | "prompts/list"
-            | "prompts/get"
-    );
-    if row.is_none() && exact.is_none() && method {
-        let body = registry
-            .call_with_input(owners, &server, name, arguments, false, input)
-            .await?;
-        return method_result(&server, name, body);
-    }
+    let form = form::Form::new(context, server);
+    restore_secrets(registry, owners, server, &gateway, &sid, &mut arguments).await?;
     let reply = registry
         .call_with_input(
             owners,
-            &server,
+            server,
             "tools/call",
-            json!({"name": name, "arguments":arguments}),
+            json!({"name": binding.tool, "arguments": arguments}),
             false,
-            input,
+            Some(&form as &dyn mcp::CallInput),
         )
         .await?;
     let is_error = reply["isError"] == true;
-    let mut result = json!({"op":"mcp/call","server":server,"tool":name,"content":reply["content"],"is_error":is_error});
+    let mut result = json!({"op":"mcp/call","server":server,"tool":binding.tool,"content":reply["content"],"is_error":is_error});
     if let Some(content) = reply.get("structuredContent") {
         result["structured_content"] = content.clone();
     }
-    if is_error && let Some(schema) = row.and_then(|r| r.get("inputSchema")) {
-        result["input_schema"] = schema.clone();
-    }
     Ok(result)
-}
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-fn method_result(server: &str, method: &str, mut body: Value) -> Result<Value, ApiError> {
-    if !body.is_object() {
-        return Err(mcp::fault(
-            400,
-            "mcp/invalid-server",
-            "Expected an MCP result object.",
-        ));
-    }
-    body["op"] = "mcp/call".into();
-    body["server"] = server.into();
-    body["method"] = method.into();
-    Ok(body)
-}
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-fn invalid_args() -> ApiError {
-    mcp::fault(
-        400,
-        "mcp/arguments",
-        "Give the MCP server, tool and arguments.",
-    )
-}
-
-#[cfg(any(
-    all(
-        any(target_os = "macos", target_os = "linux"),
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-pub(super) fn package_args(
-    mut call: vis_guest::HostArguments,
-) -> Result<vis_guest::HostArguments, ApiError> {
-    if !call.args.is_empty() {
-        return Err(invalid_args());
-    }
-    let mut fields = call.kwargs.take().ok_or_else(invalid_args)?;
-    let server = fields.remove("server").ok_or_else(invalid_args)?;
-    let tool = fields.remove("tool").unwrap_or(Value::Null);
-    let args = fields.remove("arguments").unwrap_or_else(|| json!({}));
-    let exact = fields.remove("exact").unwrap_or(Value::Bool(false));
-    if !fields.is_empty() || !args.is_object() || !exact.is_boolean() {
-        return Err(invalid_args());
-    }
-    call.args = if exact == true {
-        vec![server, tool, json!([]), args]
-    } else {
-        vec![server, tool, args]
-    };
-    Ok(call)
 }
 
 /// Set or remove one server. A hand-edited file can hold `mcp: 1`. Then leave the

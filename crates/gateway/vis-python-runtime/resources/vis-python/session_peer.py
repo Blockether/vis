@@ -65,6 +65,7 @@ LIMITS = {
     "tool_result_bytes": 1 << 20,
     "pending_invokes": 16,
     "metadata_bytes": 64 << 10,
+    "configure_bytes": 256 << 10,
     "display_bytes": 64 << 10,
     "state_bytes": 256 << 20,
     "output_bytes": 8 << 20,
@@ -248,7 +249,7 @@ def validate(frame, limits):
     elif op == "configure":
         number(frame["revision"], 1, MAX_ID)
         require(type(frame["context"]) is dict and type(frame["tools"]) is list)
-        require(len(encode(frame)) <= limits["metadata_bytes"])
+        require(len(encode(frame)) <= limits["configure_bytes"])
         for tool in frame["tools"]:
             shape(tool, {"id", "path", "params"}, {"doc"})
             string(tool["id"], 128)

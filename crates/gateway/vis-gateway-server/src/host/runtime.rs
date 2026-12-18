@@ -2090,8 +2090,14 @@ impl LazyWorker {
                 ledger: Rc::clone(&self.folds),
                 count: Rc::clone(&self.fold_count),
             });
-            bindings.mcp = configured.then_some(owners);
             bindings.mcp_sampling.clone_from(&self.sampling);
+            bindings.installed = Some(scope.extensions.clone());
+            if configured {
+                let taken = bound_roots(&bindings);
+                bindings.mcp_tools =
+                    super::mcp::bindings::tool_bindings(&gw.services().mcp, &owners, &taken).await;
+                bindings.mcp = Some(owners);
+            }
         }
         bindings.installed = Some(scope.extensions.clone());
         bindings
@@ -2664,6 +2670,29 @@ fn state_reads(state: &Path) -> Vec<PathBuf> {
 
 /// Whether an entry of the state directory holds a credential, a key, the secrets or
 /// the database. Unreadable names count as credentials.
+/// The first name of every binding but MCP, as a runtime binds it. A session
+/// service binds as its member and its domain, such as `ls` or `app`.
+fn bound_roots(bindings: &super::callbacks::Bindings) -> std::collections::BTreeSet<String> {
+    let rows = bindings::with_session_services(bindings.declarations(), true);
+    let services = bindings::session_services(true);
+    rows.iter()
+        .chain(&services)
+        .flat_map(|row| {
+            let name = row.tool.replace('-', "_").replace('/', ".");
+            let mut parts = name.split('.');
+            let root = parts.next().unwrap_or_default().to_owned();
+            let member = if root == "session" {
+                parts.next().unwrap_or_default().to_owned()
+            } else {
+                String::new()
+            };
+            let domain = member.split('_').next().unwrap_or_default().to_owned();
+            [root, member, domain]
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 fn credential(name: &str) -> bool {
     const NAMES: &[&str] = &[
         "secret.key",

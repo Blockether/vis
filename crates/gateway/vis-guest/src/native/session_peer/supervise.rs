@@ -576,7 +576,7 @@ impl Session {
             ("tools".into(), tools),
         ]));
         if revision <= self.core.state().revision
-            || !wire::fits(&fields, limits.metadata_bytes, limits.depth)
+            || !wire::fits(&fields, limits.configure_bytes, limits.depth)
         {
             return Err(wire::invalid("invalid configure revision or metadata size").into());
         }
