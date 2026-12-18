@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { globSync, readFileSync } from 'node:fs';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { Button, CloseButton, InlineButton } from './button';
 import { Item } from './item';
@@ -19,6 +19,20 @@ it('keeps the cursor on the control, including over its icon', () => {
   for (const control of container.children) {
     expect(control).toHaveClass('cursor-pointer', 'disabled:cursor-not-allowed', 'aria-disabled:cursor-not-allowed', '[&_svg]:pointer-events-none');
   }
+});
+
+// Regression: Chromium starts no text selection on a focusable element, so a drag
+// that began on a paste chip in a message selected nothing.
+it('drops the inline button tab stop during a mouse press, so a drag selects text', () => {
+  const view = render(<InlineButton onPress={() => {}}>Pasted #1</InlineButton>);
+  const chip = view.getByRole('button');
+  expect(chip).toHaveClass('select-text');
+  fireEvent.pointerDown(chip, { pointerType: 'mouse', button: 0 });
+  expect(chip).not.toHaveAttribute('tabindex');
+  fireEvent.pointerUp(window);
+  expect(chip).toHaveAttribute('tabindex', '0');
+  fireEvent.pointerDown(chip, { pointerType: 'touch', button: 0 });
+  expect(chip).toHaveAttribute('tabindex', '0');
 });
 
 it('keeps native and inline buttons in the shared button component', () => {

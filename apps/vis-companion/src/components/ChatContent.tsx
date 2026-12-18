@@ -93,6 +93,7 @@ import { captionsFor, parseSubtitles, subtitleSegments } from '../lib/subtitles'
 import {
   Button,
   CloseButton,
+  InlineButton,
   LoadMore,
 } from '@/components/ui/button';
 import { THINKING_LABEL } from '@/components/ui/classes';
@@ -6409,7 +6410,7 @@ function InlineChip({
   // A press pins the peek unless the chip opens its own viewer.
   const [pinned, setPinned] = useState(false);
   useHoldChunk(at !== null);
-  const chipRef = useRef<HTMLButtonElement>(null);
+  const chipRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const close = () => {
@@ -6446,10 +6447,9 @@ function InlineChip({
   };
   return (
     <span data-paste={kind === 'paste' ? '' : undefined} data-image={kind === 'image' ? '' : undefined} data-council={kind === 'council' ? '' : undefined} className={kind === 'council' && !muted ? 'inline max-sm:min-w-0' : 'inline'}>
-      <Button variant="plain" nativeClick
+      <InlineButton
         aria-label={replyIcon ? label : undefined}
         ref={chipRef}
-        type="button"
         aria-haspopup="dialog"
         aria-expanded={at !== null}
         onPointerEnter={(event) => {
@@ -6458,7 +6458,8 @@ function InlineChip({
           later(at ? 0 : HOVER_OPEN_MS, () => setAt(place(chip)));
         }}
         onPointerLeave={leave}
-        onClick={(event) => {
+        onPress={() => {
+          const chip = chipRef.current;
           window.clearTimeout(hoverTimer.current);
           if (onOpen) {
             close();
@@ -6469,7 +6470,8 @@ function InlineChip({
             close();
             return;
           }
-          setAt(place(event.currentTarget));
+          if (!chip) return;
+          setAt(place(chip));
           setPinned(true);
         }}
         className={kind === 'council'
@@ -6478,7 +6480,7 @@ function InlineChip({
       >
         {icon}
         {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
-      </Button>
+      </InlineButton>
       {hidden}
       <Popover open={at !== null} onOpenChange={(open) => !open && close()}>
         <PopoverContent

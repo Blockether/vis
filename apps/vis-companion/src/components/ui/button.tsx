@@ -41,9 +41,24 @@ export const ButtonBase = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
   return <Component ref={ref} className={cn(buttonControlClass, className)} {...props} />;
 });
 
-// A native button is an atomic box. File paths in prose must wrap with the line.
-export function InlineButton({ onPress, className, ...props }: HTMLAttributes<HTMLSpanElement> & {
+/** Restores the tab stop that a mouse press dropped. */
+function dropTabStopUntilRelease(control: HTMLElement) {
+  control.removeAttribute('tabindex');
+  const restore = () => {
+    control.tabIndex = 0;
+    window.removeEventListener('pointerup', restore, true);
+    window.removeEventListener('pointercancel', restore, true);
+  };
+  window.addEventListener('pointerup', restore, true);
+  window.addEventListener('pointercancel', restore, true);
+}
+
+// A native button is an atomic box. File paths and chips in prose must wrap with the line.
+// Chromium starts no text selection on a focusable element, so a mouse press drops the
+// tab stop until release: a drag that starts here selects, like the words around it.
+export function InlineButton({ onPress, className, onPointerDown, ...props }: HTMLAttributes<HTMLSpanElement> & {
   onPress: () => void;
+  ref?: Ref<HTMLSpanElement>;
 }) {
   const press = (event: SyntheticEvent) => {
     event.preventDefault();
@@ -55,7 +70,11 @@ export function InlineButton({ onPress, className, ...props }: HTMLAttributes<HT
       {...props}
       role="button"
       tabIndex={0}
-      className={cn(buttonControlClass, className)}
+      className={cn(buttonControlClass, 'select-text', className)}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        if (event.pointerType === 'mouse' && event.button === 0) dropTabStopUntilRelease(event.currentTarget);
+      }}
       onClick={press}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') press(event);

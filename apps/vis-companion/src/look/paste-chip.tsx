@@ -30,7 +30,7 @@ export function PasteChipScene({ state, ready }: { state: string; ready: () => v
   useEffect(() => {
     void (async () => {
       await frame();
-      if (state === 'open') document.querySelector<HTMLElement>('[data-paste] button')?.click();
+      if (state === 'open') document.querySelector<HTMLElement>('[data-paste] [role=button]')?.click();
       await frame();
       await frame();
       ready();
