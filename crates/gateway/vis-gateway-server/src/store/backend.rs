@@ -5,7 +5,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "artifact access stays private until publication and read grants are enforced"
+        reason = "artifact access stays private until Council publication is wired"
     )
 )]
 pub(super) mod artifacts;

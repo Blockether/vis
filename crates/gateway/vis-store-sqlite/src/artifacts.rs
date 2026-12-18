@@ -109,7 +109,12 @@ impl Artifacts {
 
     /// Only the immediate successor can commit. Do not expose whether a blob
     /// already existed. A failed insert rolls back both rows.
-    pub fn insert(&mut self, r: Revision<'_>, bytes: &[u8]) -> Result<()> {
+    pub fn insert(
+        &mut self,
+        r: Revision<'_>,
+        bytes: &[u8],
+        still_allowed: impl FnOnce() -> bool,
+    ) -> Result<()> {
         r.validate()?;
         r.verify(bytes)?;
         let tx = self
@@ -144,8 +149,32 @@ impl Artifacts {
         if inserted != 1 {
             return Err(Error::Invalid("Artifact revision not stored"));
         }
+        // Hashing and waiting for SQLite may outlast a grant.
+        if !still_allowed() {
+            return Err(Error::Invalid("Artifact access denied"));
+        }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Confirm only a pre-authorized list entry. Do not load its content.
+    pub fn contains(&self, r: Revision<'_>) -> Result<bool> {
+        r.validate()?;
+        Ok(self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM revision WHERE gateway=? AND publisher=? AND scope=?
+             AND name=? AND revision=? AND media_type=? AND digest=? AND size=?)",
+            params![
+                r.gateway,
+                r.publisher,
+                r.scope,
+                r.name,
+                r.revision.get(),
+                r.media_type,
+                r.digest,
+                r.size
+            ],
+            |row| row.get(0),
+        )?)
     }
 
     /// Require the full trusted descriptor, not a lookup by content hash.

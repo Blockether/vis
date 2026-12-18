@@ -1,12 +1,14 @@
-//! Private storage only. Call on the store worker after checking access to the
-//! source and destination. Never resolve a path or a URL from a publication.
-use std::path::Path;
-use vis_gateway_core::council::artifact::{Descriptor, MAX_BYTES, Snapshot};
+//! Private, single-owner store worker. Serialize authority changes with these
+//! calls, including synchronous delivery. No URL, digest or path is a grant.
+use std::{num::NonZeroU64, path::Path, sync::Arc};
+use vis_gateway_core::{
+    council::artifact::{Descriptor, MAX_BYTES, Snapshot},
+    membership::Actor,
+};
+use vis_store::{Error, Result};
 use vis_store_sqlite::artifacts::{Artifacts, Revision};
 
 const _: () = assert!(MAX_BYTES == vis_store_sqlite::artifacts::MAX_BYTES);
-
-pub(in crate::store) struct Archive(Artifacts);
 
 fn revision<'a>(scope: &'a str, descriptor: &'a Descriptor) -> Revision<'a> {
     let (gateway, publisher) = descriptor.publisher();
@@ -22,56 +24,190 @@ fn revision<'a>(scope: &'a str, descriptor: &'a Descriptor) -> Revision<'a> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::store) enum Action {
+    Publish,
+    List,
+    Fetch,
+}
+
+/// One trusted, attenuated resource row. For publication the source is the
+/// selected snapshot. For list/fetch it is the published immutable revision,
+/// never its author's original file. Never merge partial grants across rows.
+pub(in crate::store) struct Grant {
+    pub subject: String,
+    pub scope: String,
+    pub membership: NonZeroU64,
+    pub descriptor: Descriptor,
+    pub source_read: bool,
+    pub action: Action,
+    pub expires_at: u64,
+}
+
+/// Verified credential and active membership in this exact scope. The host
+/// supplies the allowed operation, not a verb copied from the request.
+pub(in crate::store) struct Access<'a> {
+    pub actor: Actor<'a>,
+    pub scope: &'a str,
+    pub membership: Option<NonZeroU64>,
+    pub allowed: Action,
+    pub expires_at: u64,
+}
+
+/// Single use. Bind pending work to this archive and authority generation.
+pub(in crate::store) struct Request {
+    generation: Arc<()>,
+    subject: String,
+    scope: String,
+    membership: NonZeroU64,
+    allowed: Action,
+    expires_at: u64,
+}
+
+pub(in crate::store) struct Archive {
+    db: Artifacts,
+    gateway: String,
+    generation: Arc<()>,
+    grants: Vec<Grant>,
+}
+
+fn denied() -> Error {
+    Error::Invalid("Artifact access denied")
+}
+
+fn live(expires_at: u64) -> bool {
+    let now = crate::server::wall_ms();
+    now != 0 && now < expires_at
+}
+
 impl Archive {
-    pub(in crate::store) fn open(private_dir: &Path) -> vis_store::Result<Self> {
-        Ok(Self(Artifacts::open(private_dir)?))
+    pub(in crate::store) fn open(private_dir: &Path, gateway: &str) -> Result<Self> {
+        Ok(Self {
+            db: Artifacts::open(private_dir)?,
+            gateway: gateway.into(),
+            generation: Arc::new(()),
+            grants: Vec::new(),
+        })
     }
-    pub(in crate::store) fn insert(
+
+    /// Replace from trusted rows on every access change, including removal,
+    /// rejoin and credential revocation. An unavailable snapshot means no grants.
+    pub(in crate::store) fn replace(&mut self, grants: Vec<Grant>) {
+        self.generation = Arc::new(());
+        self.grants = grants;
+    }
+
+    pub(in crate::store) fn admit(&self, access: Access<'_>) -> Result<Request> {
+        let Actor::User { audience, subject } = access.actor else {
+            return Err(denied());
+        };
+        if audience != self.gateway
+            || !live(access.expires_at)
+            || [subject, audience, access.scope].iter().any(|id| {
+                id.is_empty()
+                    || id.len() > 256
+                    || id.trim() != *id
+                    || id.chars().any(char::is_control)
+            })
+        {
+            return Err(denied());
+        }
+        Ok(Request {
+            generation: self.generation.clone(),
+            subject: subject.into(),
+            scope: access.scope.into(),
+            membership: access.membership.ok_or_else(denied)?,
+            allowed: access.allowed,
+            expires_at: access.expires_at,
+        })
+    }
+
+    fn matching<'a>(
+        &'a self,
+        request: &'a Request,
+        action: Action,
+    ) -> Result<impl Iterator<Item = &'a Grant>> {
+        if !Arc::ptr_eq(&self.generation, &request.generation)
+            || request.allowed != action
+            || !live(request.expires_at)
+        {
+            return Err(denied());
+        }
+        Ok(self.grants.iter().filter(move |g| {
+            let (gateway, publisher) = g.descriptor.publisher();
+            gateway == self.gateway
+                && (action != Action::Publish || publisher == request.subject)
+                && g.subject == request.subject
+                && g.scope == request.scope
+                && g.membership == request.membership
+                && g.source_read
+                && g.action == action
+                && live(g.expires_at)
+        }))
+    }
+
+    fn deadline(&self, request: &Request, action: Action, descriptor: &Descriptor) -> Result<u64> {
+        self.matching(request, action)?
+            .find(|g| &g.descriptor == descriptor)
+            .map(|g| g.expires_at.min(request.expires_at))
+            .ok_or_else(denied)
+    }
+
+    pub(in crate::store) fn publish(
         &mut self,
-        scope: &str,
+        request: Request,
         snapshot: &Snapshot,
-    ) -> vis_store::Result<()> {
-        Ok(self
-            .0
-            .insert(revision(scope, snapshot.descriptor()), snapshot.bytes())?)
+    ) -> Result<()> {
+        let deadline = self.deadline(&request, Action::Publish, snapshot.descriptor())?;
+        Ok(self.db.insert(
+            revision(&request.scope, snapshot.descriptor()),
+            snapshot.bytes(),
+            || live(deadline),
+        )?)
     }
-    pub(in crate::store) fn read(
+
+    pub(in crate::store) fn list(
         &self,
-        scope: &str,
+        request: Request,
+        deliver: impl FnOnce(Vec<Descriptor>),
+    ) -> Result<()> {
+        let mut visible = Vec::new();
+        let mut deadline = request.expires_at;
+        for grant in self.matching(&request, Action::List)? {
+            if !visible.contains(&grant.descriptor)
+                && self
+                    .db
+                    .contains(revision(&request.scope, &grant.descriptor))?
+            {
+                visible.push(grant.descriptor.clone());
+                deadline = deadline.min(grant.expires_at);
+            }
+        }
+        if !live(deadline) {
+            return Err(denied());
+        }
+        deliver(visible);
+        Ok(())
+    }
+
+    pub(in crate::store) fn fetch(
+        &self,
+        request: Request,
         descriptor: &Descriptor,
-    ) -> vis_store::Result<Option<Vec<u8>>> {
-        Ok(self.0.read(revision(scope, descriptor))?)
+        deliver: impl FnOnce(Vec<u8>),
+    ) -> Result<()> {
+        let deadline = self.deadline(&request, Action::Fetch, descriptor)?;
+        let bytes = self
+            .db
+            .read(revision(&request.scope, descriptor))?
+            .ok_or_else(denied)?;
+        if !live(deadline) {
+            return Err(denied());
+        }
+        deliver(bytes);
+        Ok(())
     }
 }
 
 #[cfg(test)]
-#[test]
-fn exact_revisions_outlive_the_source_and_the_worker() {
-    use vis_gateway_core::membership::Actor;
-    let (_, dir) = crate::host::runtime::scratch::create("vis-ext-").unwrap();
-    let (old, new) = {
-        let actor = Actor::User {
-            audience: "gateway",
-            subject: "owner",
-        };
-        let mut archive = Archive::open(&dir).unwrap();
-        let first = Snapshot::first(
-            "gateway",
-            actor,
-            "data.bin",
-            "application/octet-stream",
-            b"\0old",
-        )
-        .unwrap();
-        let next = first.next(actor, "text/plain", b"new").unwrap();
-        archive.insert("space:a", &first).unwrap();
-        archive.insert("space:a", &next).unwrap();
-        (first.descriptor().clone(), next.descriptor().clone())
-    };
-    let archive = Archive::open(&dir).unwrap();
-    assert_eq!(archive.read("space:a", &old).unwrap().unwrap(), b"\0old");
-    assert_eq!(archive.read("space:a", &new).unwrap().unwrap(), b"new");
-    assert!(archive.read("space:b", &old).unwrap().is_none());
-    drop(archive);
-    std::fs::remove_dir_all(dir).unwrap();
-}
+mod tests;

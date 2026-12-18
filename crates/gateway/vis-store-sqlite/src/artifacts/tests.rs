@@ -74,11 +74,11 @@ fn reject_wrong_size_digest_and_revision_before_publish() {
         },
         Revision { scope: "", ..r },
     ] {
-        assert!(db.insert(wrong, b"abc").is_err());
+        assert!(db.insert(wrong, b"abc", || true).is_err());
     }
     assert_eq!(counts(&db), (0, 0));
     let mut stale = dir.open();
-    db.insert(r, b"abc").unwrap();
+    db.insert(r, b"abc", || true).unwrap();
     assert!(
         stale
             .insert(
@@ -86,7 +86,8 @@ fn reject_wrong_size_digest_and_revision_before_publish() {
                     digest: &sha256(b"def"),
                     ..r
                 },
-                b"def"
+                b"def",
+                || true
             )
             .is_err()
     );
@@ -101,12 +102,15 @@ fn interrupted_publication_rolls_back_the_new_blob() {
     let r = key(&digest);
     let mut db = dir.open();
     db.0.execute_batch("CREATE TEMP TRIGGER interrupt BEFORE INSERT ON revision BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap();
-    assert!(db.insert(r, b"abc").is_err());
+    assert!(db.insert(r, b"abc", || true).is_err());
     drop(db);
     let mut reopened = dir.open();
     assert_eq!(counts(&reopened), (0, 0));
     assert!(reopened.read(r).unwrap().is_none());
-    reopened.insert(r, b"abc").unwrap();
+    assert!(reopened.insert(r, b"abc", || false).is_err());
+    assert!(!reopened.contains(r).unwrap());
+    assert_eq!(counts(&reopened), (0, 0));
+    reopened.insert(r, b"abc", || true).unwrap();
 }
 
 #[test]
@@ -115,14 +119,14 @@ fn dedup_never_shares_metadata_or_crosses_a_partition() {
     let mut db = dir.open();
     let digest = sha256(b"abc");
     let r = key(&digest);
-    db.insert(r, b"abc").unwrap();
+    db.insert(r, b"abc", || true).unwrap();
     let alias = Revision {
         name: "alias.bin",
         media_type: "application/octet-stream",
         ..r
     };
     assert!(db.read(alias).unwrap().is_none());
-    db.insert(alias, b"abc").unwrap();
+    db.insert(alias, b"abc", || true).unwrap();
     assert_eq!(counts(&db), (1, 2));
     assert!(
         db.read(Revision {
@@ -147,7 +151,7 @@ fn dedup_never_shares_metadata_or_crosses_a_partition() {
         },
     ] {
         assert!(db.read(other).unwrap().is_none());
-        db.insert(other, b"abc").unwrap();
+        db.insert(other, b"abc", || true).unwrap();
         assert!(
             db.read(Revision {
                 name: alias.name,
@@ -167,12 +171,15 @@ fn corrupted_content_is_neither_returned_nor_reused() {
     let mut db = dir.open();
     let digest = sha256(b"abc");
     let r = key(&digest);
-    db.insert(r, b"abc").unwrap();
+    db.insert(r, b"abc", || true).unwrap();
     for corrupt in [b"xyz".as_slice(), b"ab"] {
         db.0.execute("UPDATE content SET bytes=?", [corrupt])
             .unwrap();
         assert!(!matches!(db.read(r), Ok(Some(_))));
-        assert!(db.insert(Revision { name: "alias", ..r }, b"abc").is_err());
+        assert!(
+            db.insert(Revision { name: "alias", ..r }, b"abc", || true)
+                .is_err()
+        );
         assert_eq!(counts(&db), (1, 1));
     }
 }
