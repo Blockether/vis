@@ -7504,9 +7504,10 @@ export function SessionScreen({
                   </ButtonBase>
                 )}
 
-                {/* The draft on top; the action row under it, in the same card. */}
+                {/* Draft and send on top; attach, voice and the model under them. */}
                 <div className="flex flex-col p-1.5 mouse:p-1">
-                  <div className="relative min-w-0">
+                  <div className="flex items-start gap-1 mouse:gap-2">
+                  <div className="relative min-w-0 flex-1">
                   <ComposerEditor
                     editorRef={composerRef}
                     marks={composerMarks}
@@ -7723,36 +7724,6 @@ export function SessionScreen({
                   />
                   </div>
 
-                  {/* The action row: attach on the left; model, voice, stop and send on the
-                    right. 32px boxes 4px apart, the touch reach of every ComposerButton. */}
-                  <div className="flex items-center gap-1 mouse:gap-2">
-                  <ComposerAttachmentPicker
-                    accept={attachmentIntake.accept}
-                    disabled={attachmentIntake.disabled}
-                    commands={attachmentCommands}
-                  />
-                  <div className="min-w-0 flex-1" />
-                  <ComposerResponseControls controls={responseControls} />
-
-                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
-                  {renderVoiceControl()}
-                  {isActive && (nativeAudio || videoRoute) && (
-                    <NativeRecorder
-                      key={sid}
-                      trigger={startRecording}
-                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
-                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
-                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
-                      audio={recordAudio}
-                      video={!!videoRoute}
-                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
-                      disabled={recordingDisabled}
-                      onFile={attachRecording}
-                      onError={setComposerNotice}
-                      onBusy={setRecorderBusy}
-                    />
-                  )}
-
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during
                     one, or a turn simply ending resized the textarea under the caret.
@@ -7793,6 +7764,34 @@ export function SessionScreen({
                   >
                     <SendIcon className="size-3.5" />
                   </Button>
+                  </div>
+
+                  <div className="flex items-center gap-1 mouse:gap-2">
+                  <ComposerAttachmentPicker
+                    accept={attachmentIntake.accept}
+                    disabled={attachmentIntake.disabled}
+                    commands={attachmentCommands}
+                  />
+                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
+                  {renderVoiceControl()}
+                  {isActive && (nativeAudio || videoRoute) && (
+                    <NativeRecorder
+                      key={sid}
+                      trigger={startRecording}
+                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
+                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
+                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
+                      audio={recordAudio}
+                      video={!!videoRoute}
+                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
+                      disabled={recordingDisabled}
+                      onFile={attachRecording}
+                      onError={setComposerNotice}
+                      onBusy={setRecorderBusy}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1" />
+                  <ComposerResponseControls controls={responseControls} />
                   </div>
                 </div>
               </div>
