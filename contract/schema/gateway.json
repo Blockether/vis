@@ -14048,6 +14048,7 @@
       "x-vis-shell-argument-errors": {
         "shell-cwd-outside-roots": "Shell cwd is outside the allowed filesystem roots.",
         "shell-cwd-not-found": "Shell cwd does not exist.",
+        "shell-program-not-found": "Shell program was not found on the child PATH.",
         "shell-cwd-not-directory": "Shell cwd is not a directory.",
         "shell-env-invalid-name": "Shell env requires valid environment variable names.",
         "shell-env-blocked-name": "Shell env cannot set a variable that runs code before the process jail."

@@ -43,6 +43,18 @@ impl Processes for Fake<'_> {
         Ok(())
     }
     fn start(&self, _: &Caller, r: &ShellRequest) -> Result<Started, Error> {
+        if r.command == "vis-no-jail-profile" {
+            return Err(Error::file(
+                "FileNotFoundError",
+                "compile profile: missing parent",
+            ));
+        }
+        if r.command == "vis-no-such-program" {
+            return Err(Error::file(
+                "FileNotFoundError",
+                crate::shell::PROGRAM_NOT_FOUND,
+            ));
+        }
         self.timeout_ms.set(r.timeout_ms);
         self.request.replace(Some(r.clone()));
         Ok(Started {
@@ -613,6 +625,50 @@ fn sdk_shell_missing_cwd_is_public() {
     assert_eq!(
         body,
         json!({"error":{"message":"Shell cwd does not exist.","is_public":true,"type":"shell-cwd-not-found"}})
+    );
+}
+
+// E2E report: py.check said "Shell cwd does not exist." when a program was missing.
+#[test]
+fn sdk_shell_missing_program_names_the_program() {
+    use super::tests::TestFile;
+    use vis_gateway_core::services::ShellCall;
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, vec![]);
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools =
+        Tools::new(&file, &super::tests::TestPolicy, &id).with_processes(&process, &clock);
+    let start = ShellStart::new("vis-no-such-program");
+    let error = tools
+        .sdk_shell(&caller("owner"), ShellCall::Start(start), || false)
+        .unwrap_err();
+    let body = error.envelope();
+    assert_schema("gateway", "error_response", &body);
+    assert_eq!(
+        body,
+        json!({"error":{"message":"Shell program was not found: vis-no-such-program","is_public":true,"type":"shell-program-not-found"}})
+    );
+}
+
+// E2E report: a jail profile error said "Shell cwd does not exist." without a cwd.
+#[test]
+fn sdk_shell_launch_failure_keeps_its_message() {
+    use super::tests::TestFile;
+    use vis_gateway_core::services::ShellCall;
+    let id = Ids::default();
+    let clock = Time(Cell::new(0));
+    let process = rig(&clock, vec![]);
+    let file = TestFile(RefCell::new(Vec::new()), None);
+    let mut tools =
+        Tools::new(&file, &super::tests::TestPolicy, &id).with_processes(&process, &clock);
+    let start = ShellStart::new("vis-no-jail-profile");
+    let error = tools
+        .sdk_shell(&caller("owner"), ShellCall::Start(start), || false)
+        .unwrap_err();
+    assert_eq!(
+        error.envelope(),
+        json!({"error":{"message":"The Shell process could not start: compile profile: missing parent","is_public":true,"type":"invalid-request"}})
     );
 }
 

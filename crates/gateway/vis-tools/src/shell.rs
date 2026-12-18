@@ -1285,6 +1285,8 @@ fn input_flag(value: Option<&Value>, key: &str, default: bool) -> Result<bool, E
 }
 
 const STREAM_CHUNK: usize = 64 * 1024;
+/// The launch error of a program that is not on the child `PATH`.
+pub(crate) const PROGRAM_NOT_FOUND: &str = "Program not found.";
 
 fn read_bytes(snap: &ProcessSnapshot, opts: &Map<String, Value>) -> Result<Value, Error> {
     use base64::Engine as _;
@@ -1894,6 +1896,8 @@ pub(crate) fn sdk(
     match request {
         ShellCall::Start(body) => {
             let jailed = body.is_jailed;
+            let command = body.command.clone();
+            let cwd = body.cwd.clone();
             let Ok(Value::Object(mut opts)) = serde_json::to_value(body) else {
                 return Err(sdk_error(Error::tool(
                     "The Shell request must be an object.",
@@ -1912,7 +1916,20 @@ pub(crate) fn sdk(
             )
             .map_err(|error| {
                 let (code, message) = match error.kind {
+                    // A missing program is not a missing directory.
+                    Some("FileNotFoundError") if error.message == PROGRAM_NOT_FOUND => {
+                        let message = format!("Shell program was not found: {command}");
+                        return ApiError::new(400, "shell-program-not-found", &message)
+                            .public(&message);
+                    }
                     Some("FileNotFoundError") => {
+                        // Without a cwd the launch itself failed: keep its own message.
+                        if cwd.is_none() {
+                            let message =
+                                format!("The Shell process could not start: {}", error.message);
+                            return ApiError::new(400, "invalid-request", &message)
+                                .public(&message);
+                        }
                         ("shell-cwd-not-found", "Shell cwd does not exist.")
                     }
                     Some("NotADirectoryError") => {

@@ -54,7 +54,7 @@ fn program(
     Err(if denied {
         Error::file("PermissionError", "Program is not executable.")
     } else {
-        Error::file("FileNotFoundError", "Program not found.")
+        Error::file("FileNotFoundError", crate::shell::PROGRAM_NOT_FOUND)
     })
 }
 
