@@ -5324,9 +5324,9 @@ function TapTime({ date }: { date: Date }) {
   );
 }
 
-// Small icons with a 36px invisible reach, so a tap still lands.
+// As tall as the stats line (16px); an invisible 40px reach keeps a tap landing.
 const messageAction =
-  'relative size-5 min-h-0 min-w-0 p-0 text-dialog-hint after:absolute after:-inset-2 after:content-[""] hover:text-accent-ink mouse:size-5 [&_svg]:size-2.5';
+  'relative size-4 min-h-0 min-w-0 p-0 text-dialog-hint after:absolute after:-inset-3 after:content-[""] hover:text-accent-ink mouse:size-4 [&_svg]:size-2 sm:[&_svg]:size-2.5';
 
 /** Copy and fork as small icons right under a message; the header keeps only who and when. */
 function MessageActions({ text, onFork, isForking = false }: {
@@ -5348,7 +5348,7 @@ function MessageActions({ text, onFork, isForking = false }: {
           aria-label="Fork from this turn"
           title={isForking ? 'Forking...' : 'Fork from this turn'}
         >
-          <span className="fork-mark size-2.5" aria-hidden />
+          <span className="fork-mark size-2 sm:size-2.5" aria-hidden />
         </Button>
       )}
     </div>
@@ -5693,10 +5693,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {(meta || (!inFlight && (copyText || onFork))) && (
-          <div className="mt-2 flex min-w-0 flex-col items-start gap-1">
+          <div className="mt-2 flex min-w-0 items-center gap-3">
             {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
-              <footer className="min-w-0 max-w-full self-end text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
+              <footer className="ml-auto min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
                 <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
                   {footerSummary(meta)}
                 </div>

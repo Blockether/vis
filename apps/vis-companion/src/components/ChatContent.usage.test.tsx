@@ -38,14 +38,18 @@ describe('goal usage footer', () => {
     expect(line).not.toHaveClass('wrap-anywhere');
   });
 
-  // Regression: copy and fork sat beside the stats and squeezed them on phones, then showed twice.
-  it('puts one small copy and fork group on its own row, above the stats', () => {
+  // User request 2026-12-18: copy and fork showed twice, then took a row of their own.
+  // One group shares the stats line and is no taller than it; the stats truncate, not wrap.
+  it('puts one copy and fork group on the stats line, as tall as that line', () => {
     const view = render(<AssistantMessage turn={goalTurn} onFork={() => {}} />);
     const groups = view.container.querySelectorAll('[data-message-actions]');
     expect(groups).toHaveLength(1);
-    expect(groups[0].nextElementSibling?.tagName).toBe('FOOTER');
-    expect(groups[0].parentElement).toHaveClass('flex-col', 'items-start');
-    for (const button of groups[0].querySelectorAll('button')) expect(button).toHaveClass('size-5');
+    const footer = groups[0].nextElementSibling;
+    expect(footer?.tagName).toBe('FOOTER');
+    expect(footer).toHaveClass('leading-4', 'min-w-0', 'ml-auto');
+    expect(groups[0].parentElement).toHaveClass('flex', 'items-center');
+    expect(groups[0].parentElement).not.toHaveClass('flex-col');
+    for (const button of groups[0].querySelectorAll('button')) expect(button).toHaveClass('size-4', 'mouse:size-4');
   });
 
   it('shows the measured generation rate before cost on a completed reply', () => {
