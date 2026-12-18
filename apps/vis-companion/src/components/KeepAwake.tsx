@@ -14,10 +14,13 @@ const choices = [
 const states = { active: 'Active', inactive: 'Inactive', unavailable: 'Unavailable' };
 const label = 'Keep computer awake';
 
+/** The last state per gateway. A new screen mounts a new control; it shows this until it reads again. */
+const lastStatus = new Map<string, GatewayStatus['keep_awake']>();
+
 export function KeepAwake({ client }: { client: GatewayClient }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<string>();
-  const [status, setStatus] = useState<GatewayStatus['keep_awake']>();
+  const [status, setStatus] = useState<GatewayStatus['keep_awake']>(() => lastStatus.get(client.base));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [about, setAbout] = useState<string>();
@@ -50,9 +53,11 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
         if (signal.aborted) return;
         if (result && !result.keep_awake) {
           setOpen(false);
+          lastStatus.delete(client.base);
           setStatus(undefined);
           return;
         }
+        if (result?.keep_awake) lastStatus.set(client.base, result.keep_awake);
         setStatus(result?.keep_awake);
       }
       timer = setTimeout(() => void refresh(), open ? 1500 : 15000);

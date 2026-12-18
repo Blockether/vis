@@ -50,6 +50,15 @@ it('keeps the percentage visible and marks the last known reading', async () => 
   expect(screen.getAllByText('40%')).toHaveLength(2);
 });
 
+it('keeps the sleep control while a new screen mounts it', async () => {
+  const { status } = setup();
+  await screen.findByRole('button', { name: 'Keep computer awake' });
+  cleanup();
+  status.mockReturnValue(new Promise(() => {}));
+  render(<UsageBar client={new GatewayClient({ url: 'http://usage.example.com' })} sessionId="other" onManage={vi.fn()} />);
+  expect(screen.getByRole('button', { name: 'Keep computer awake' })).toBeTruthy();
+});
+
 it('omits the sleep control when the gateway has no sleep support', async () => {
   setup(false);
   await screen.findByText('40%');
