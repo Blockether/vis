@@ -137,6 +137,53 @@ fn installation_and_delegation_cannot_make_a_tool_exportable() {
 }
 
 #[test]
+fn delegated_export_oracle_checks_every_hop() {
+    use Helper::{ArbitraryExecution, ForwardedTool, Jailed, LocalUnjailed};
+    // Only the all-jailed route with both independent approvals is allowed.
+    // Include each unsafe hop alone first so a failure has a minimal replay.
+    fixture(|d, install, mut grant| {
+        for boundary in [Boundary::OtherUserLocal, Boundary::Federated] {
+            grant.boundary = boundary;
+            for depth in 1..=3 {
+                for route in 0..4usize.pow(depth) {
+                    let helpers: Vec<_> = (0..depth)
+                        .map(|hop| {
+                            [Jailed, LocalUnjailed, ArbitraryExecution, ForwardedTool]
+                                [(route >> (2 * hop)) & 3]
+                        })
+                        .collect();
+                    let tool = ToolReview {
+                        helpers: Some(&helpers),
+                        ..reviewed(d)
+                    };
+                    for mask in 0..8 {
+                        let context = Context {
+                            boundary,
+                            jail_configured: true,
+                            jail_available: mask & 4 != 0,
+                        };
+                        let actual = d.export(
+                            Some(&tool),
+                            (mask & 1 != 0).then_some(&install),
+                            (mask & 2 != 0).then_some(&grant),
+                            context,
+                        );
+                        let expected = match (route, mask) {
+                            (0, 7) => Some(Isolation::Jailed),
+                            _ => None,
+                        };
+                        assert_eq!(
+                            actual, expected,
+                            "tools.export {boundary:?} {helpers:?} grants+backend={mask:03b}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn a_jailed_worker_cannot_launder_an_unsafe_helper() {
     fixture(|d, install, mut grant| {
         for boundary in [

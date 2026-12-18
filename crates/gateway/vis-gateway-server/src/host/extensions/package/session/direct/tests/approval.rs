@@ -124,6 +124,49 @@ fn every_layer_must_independently_cover_the_same_call() {
 }
 
 #[test]
+fn approval_history_oracle() {
+    // Reverting a change cannot resurrect either an old ticket or its slot.
+    // A changed revision remains a valid live grant in its own right.
+    for (index, layer) in Layer::ALL.into_iter().enumerate() {
+        for length in 1..=4 {
+            for history in 0..(1 << length) {
+                let mut cache = Cache::isolated();
+                cache.approve(valid(10)().unwrap(), 50, &valid(10)).unwrap();
+                // Independent slots: a cache miss must not invalidate the ticket under test.
+                use std::sync::atomic::{AtomicU64, Ordering};
+                let mut tickets = Cache::isolated();
+                tickets
+                    .approve(valid(10)().unwrap(), 50, &valid(10))
+                    .unwrap();
+                let revision = Arc::new(AtomicU64::new(1));
+                let current = revision.clone();
+                let review = live(
+                    move |_, authority| {
+                        authority.grants.get_mut(&layer).unwrap().revision =
+                            NonZeroU64::new(current.load(Ordering::Relaxed)).unwrap();
+                    },
+                    11,
+                );
+                let queued = tickets.queue(review.clone()).unwrap();
+                for step in 0..length {
+                    revision.store(1 + ((history >> step) & 1), Ordering::Relaxed);
+                    assert!(review().is_ok());
+                    let expected = history & ((1 << (step + 1)) - 1) == 0;
+                    let case =
+                        format!("tools.queue layer={index} history={history:04b} step={step}");
+                    assert_eq!(
+                        cache.queue(review.clone()).is_ok(),
+                        expected,
+                        "cache: {case}"
+                    );
+                    assert_eq!(queued.check().is_ok(), expected, "ticket: {case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn cache_hits_require_the_exact_reviewed_binding() {
     let mut cache = Cache::default();
     let review = valid(10);

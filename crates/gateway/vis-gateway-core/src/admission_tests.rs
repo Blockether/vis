@@ -1,4 +1,6 @@
 //! Exercise real dispatch with fixture identities, never a production credential format.
+mod oracle;
+
 use super::*;
 use crate::{
     services::{Events, Services},
@@ -13,6 +15,7 @@ use std::{
 pub(super) struct Principal {
     audience: String,
     subject: &'static str,
+    role: Option<crate::membership::Role>,
     client: &'static str,
     binding: &'static str,
 }
@@ -39,6 +42,7 @@ fn verify(req: &Request) -> Result<Principal, ApiError> {
         Some("Bearer a") => alice("local"),
         Some("Bearer b") => bob("local"),
         Some("Bearer foreign") => alice("remote"),
+        Some("Bearer foreign-b") => bob("remote"),
         Some("Bearer alternate-key") => Principal {
             binding: "key-c",
             ..alice("local")
@@ -57,13 +61,17 @@ fn verify(req: &Request) -> Result<Principal, ApiError> {
 
 impl Principal {
     pub(super) fn owns(&self, sid: &str) -> bool {
-        use crate::membership::{Action, Actor, Role, allows};
+        use crate::membership::{Action, Actor, allows};
         let owner = match sid {
             A => alice("local"),
             B => bob("local"),
             _ => return false,
         };
-        let members = [("alice", Role::Admin), ("bob", Role::Member)].into();
+        let members = self
+            .role
+            .map(|role| (self.subject, role))
+            .into_iter()
+            .collect();
         allows(
             "local",
             &members,
@@ -102,6 +110,7 @@ fn alice(audience: &str) -> Principal {
     Principal {
         audience: audience.into(),
         subject: "alice",
+        role: Some(crate::membership::Role::Admin),
         client: "phone",
         binding: "key-a",
     }
@@ -111,6 +120,7 @@ fn bob(audience: &str) -> Principal {
     Principal {
         audience: audience.into(),
         subject: "bob",
+        role: Some(crate::membership::Role::Member),
         client: "desktop",
         binding: "key-b",
     }
