@@ -195,7 +195,9 @@ pub trait Events {
 }
 
 /// Step replay emits one assistant message followed by all its results.
-fn settled_pairs(messages: &[Message]) -> impl Iterator<Item = (std::ops::Range<usize>, usize)> {
+pub fn settled_pairs(
+    messages: &[Message],
+) -> impl Iterator<Item = (std::ops::Range<usize>, usize)> {
     messages.windows(2).enumerate().filter_map(|(index, pair)| {
         let [assistant, results] = pair else {
             return None;
@@ -234,6 +236,8 @@ pub struct Overflow {
     pub messages: Vec<Message>,
     pub removed: Vec<std::ops::Range<usize>>,
     pub limit: u64,
+    /// A further overflow may compact again only after a semantic fold was saved.
+    pub committed: bool,
 }
 
 /// The host refreshes boundaries and supplies requests for the exact provider route.
@@ -860,6 +864,7 @@ impl<P: Policy> Driver<'_, P> {
             .flatten()
         {
             call.request_mut().messages = messages;
+            call.cache = None;
             call.history = None;
         }
         if let Some(ttl) = self.plan.cache_ttl {
@@ -908,6 +913,7 @@ impl<P: Policy> Driver<'_, P> {
             } else {
                 size.saturating_sub(1)
             },
+            committed: false,
         })
     }
 
@@ -932,6 +938,7 @@ impl<P: Policy> Driver<'_, P> {
         let mut recovery_attempt = 0;
         let mut routing_attempt = 0;
         let mut overflow_attempt = 0;
+        let mut transient_overflow = false;
         loop {
             self.prepared_cache = None;
             self.ports.policy.before_send(request);
@@ -1006,6 +1013,9 @@ impl<P: Policy> Driver<'_, P> {
                     },
                 };
             if failure.classification.category == Category::ContextLengthExceeded {
+                if transient_overflow {
+                    return Ok(Asked::Failed(Box::new(failure)));
+                }
                 let repaired = self.overflow(request, &failure, overflow_attempt);
                 let Some(mut retry) = repaired else {
                     return Ok(Asked::Failed(Box::new(failure)));
@@ -1022,6 +1032,7 @@ impl<P: Policy> Driver<'_, P> {
                     return Ok(Asked::Cancelled);
                 };
                 compacted?;
+                transient_overflow = !retry.committed;
                 initial.get_or_insert_with(|| request.clone());
                 request.request_mut().messages = retry.messages;
                 request.cache = None;

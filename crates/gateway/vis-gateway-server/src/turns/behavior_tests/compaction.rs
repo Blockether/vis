@@ -25,9 +25,25 @@ async fn measured_session(home: &Home, input: u64) -> (Harness, Rc<Script>, Stri
     .await;
     let sid = h.session(Some("Test results")).await;
     let db = vis_store_sqlite::SqliteStore::open(home.0.join("compact.db")).unwrap();
+    seed_two_pairs(&db, &sid);
+    // Measure the full replay through the provider before testing the next send.
+    script.reply("Clean.");
+    complete(&h, &sid, "Is the branch clean?").await;
+    let pressure = db.session_pressure(&sid).unwrap();
+    assert!(!pressure.stale);
+    let sample = pressure.measurement.unwrap();
+    assert_eq!(sample["latest_measured_input_tokens"], input);
+    assert_eq!(sample["auto_compress_above"], CAP);
+    assert_eq!(script.calls.borrow().len(), 1);
+    script.measured.set(Some(500));
+    script.rates.replace(Some(json!({"input":3,"output":15})));
+    (h, script, sid)
+}
+
+fn seed_two_pairs(db: &vis_store_sqlite::SqliteStore, sid: &str) {
     let turn = db
         .turn_create(&vis_store::NewTurn {
-            session_id: sid.clone(),
+            session_id: sid.into(),
             user_request: Some("Run the suite and check the branch".into()),
             ..Default::default()
         })
@@ -54,19 +70,6 @@ async fn measured_session(home: &Home, input: u64) -> (Harness, Rc<Script>, Stri
         },
     )
     .unwrap();
-
-    // Measure the full replay through the provider before testing the next send.
-    script.reply("Clean.");
-    complete(&h, &sid, "Is the branch clean?").await;
-    let pressure = db.session_pressure(&sid).unwrap();
-    assert!(!pressure.stale);
-    let sample = pressure.measurement.unwrap();
-    assert_eq!(sample["latest_measured_input_tokens"], input);
-    assert_eq!(sample["auto_compress_above"], CAP);
-    assert_eq!(script.calls.borrow().len(), 1);
-    script.measured.set(Some(500));
-    script.rates.replace(Some(json!({"input":3,"output":15})));
-    (h, script, sid)
 }
 
 async fn complete(h: &Harness, sid: &str, request: &str) {
@@ -132,11 +135,100 @@ async fn check_compaction(input: u64) {
 }
 
 #[test]
+fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
+    run(async {
+        let home = Home::new();
+        let script = Rc::new(Script {
+            overflow_first: true,
+            compact: Some(SUMMARY),
+            ..Default::default()
+        });
+        script.measured.set(Some(500));
+        let h = Harness::start(
+            &home,
+            "compact.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("Test results")).await;
+        let db = vis_store_sqlite::SqliteStore::open(home.0.join("compact.db")).unwrap();
+        seed_two_pairs(&db, &sid);
+        script.hold("Done.");
+        let receipt = h.submit(&sid, json!({"request":REQUEST})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        h.until(async || script.calls.borrow().len() == 2).await;
+        let retry = script.calls.borrow()[1].clone();
+        assert_eq!(retry.attempt, 1);
+        let before = serde_json::to_string(&retry.request.messages).unwrap();
+        assert!(before.contains(SUMMARY));
+        assert!(before.contains(RECENT));
+        assert!(!before.contains(FAILURE));
+        drop(retry);
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+
+        script.hold("Done.");
+        let receipt = h.submit(&sid, json!({"request":"Review the branch"})).await;
+        let tid = receipt["turn_id"].as_str().unwrap();
+        h.until(async || script.calls.borrow().len() == 3).await;
+        let call = script.calls.borrow()[2].clone();
+        let (_, updated) = h
+            .store
+            .fold_session(
+                call.run,
+                call.iteration,
+                json!("t1/i2"),
+                Some(json!("No pending changes")),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.intents().len(), 2);
+        script.release.notify_one();
+        h.until(async || status(&h, &sid, tid).await == "completed")
+            .await;
+        script.reply("Done.");
+        complete(&h, &sid, "What is next?").await;
+        h.stop().await;
+
+        let prompt = serde_json::to_string(&script.calls.borrow()[3].request.messages).unwrap();
+        for kept in [
+            SUMMARY,
+            "No pending changes",
+            REQUEST,
+            "Run the suite and check the branch",
+        ] {
+            assert_eq!(prompt.matches(kept).count(), 1, "{kept}");
+        }
+        assert!(!prompt.contains(RECENT));
+        assert!(!prompt.contains(FAILURE));
+    });
+}
+
+#[test]
 fn competing_fold_during_summary_prevents_stale_dispatch() {
+    competing_fold(false);
+}
+
+#[test]
+fn competing_fold_during_failed_summary_prevents_stale_dispatch() {
+    competing_fold(true);
+}
+
+fn competing_fold(fail: bool) {
     run(async {
         let home = Home::new();
         let (h, script, sid) = measured_session(&home, CAP).await;
-        script.hold(SUMMARY);
+        if fail {
+            script.hold_then_fail();
+        } else {
+            script.hold(SUMMARY);
+        }
         script.reply("Done.");
         let receipt = h.submit(&sid, json!({"request":REQUEST})).await;
         let tid = receipt["turn_id"].as_str().unwrap();

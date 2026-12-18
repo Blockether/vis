@@ -121,28 +121,9 @@ fn candidates_allow_assistant_text_but_preserve_mixed_user_results() {
 
 fn candidates(messages: &[Message], current_turn: u64) -> Vec<Range<usize>> {
     let unique = unique_scopes(messages);
-    let mut pairs = Vec::new();
-    for (index, pair) in messages.windows(2).enumerate() {
-        let [call, result] = pair else { continue };
-        if call.role != Role::Assistant || result.role != Role::User || result.parts.is_empty() {
-            continue;
-        }
-        let calls = call.parts.iter().filter_map(|part| {
-            let Content::ToolCall(tool) = &part.content else {
-                return None;
-            };
-            Some(Some(&tool.id))
-        });
-        let results = result.parts.iter().map(|part| {
-            let Content::ToolResult { id, .. } = &part.content else {
-                return None;
-            };
-            Some(id)
-        });
-        if calls.eq(results) {
-            pairs.push(index..index.saturating_add(pair.len()));
-        }
-    }
+    let mut pairs: Vec<_> = driver::settled_pairs(messages)
+        .map(|(span, _)| span)
+        .collect();
     let scope = |span: &Range<usize>| messages.get(span.clone())?.last()?.parts.result_scope();
     if pairs
         .last()
@@ -182,6 +163,7 @@ fn plan(
             messages: projected.messages,
             removed,
             limit,
+            committed: false,
         };
         (tokens, (tokens <= limit).then_some(retry))
     })?
@@ -333,7 +315,35 @@ fn check_snapshot(ledger: &Ledger, snapshot: &FoldSnapshot) -> Result<(), RunErr
     Ok(())
 }
 
+enum Compaction {
+    Saved(Vec<Message>),
+    Excerpts(Vec<Message>),
+}
+
 impl TurnPolicy {
+    async fn check_saved_snapshot(
+        &self,
+        ledger: &Rc<Ledger>,
+        snapshot: &FoldSnapshot,
+    ) -> Result<(), RunError> {
+        // A failed summary still needs the head check provided by the save CAS
+        // on success. A different writer may not share this local ledger.
+        let _publication = crate::store::folds::publication(ledger).await;
+        let head = self
+            .host
+            .0
+            .store
+            .saved_folds(self.sid.clone())
+            .await
+            .map_err(|_| RunError::Store("Cannot check the context fold.".into()))?
+            .map_err(save_error)?
+            .committed_head();
+        if head != snapshot.committed_head() {
+            return Err(RunError::StaleRun);
+        }
+        check_snapshot(ledger, snapshot)
+    }
+
     async fn save_rescue(
         &self,
         ledger: &Rc<Ledger>,
@@ -379,7 +389,9 @@ impl TurnPolicy {
         let Some(retry) = plan(self, &request.request, cap, self.turn_position) else {
             return Ok(());
         };
-        if let Some(mut messages) = self.compact(provider, request, &retry, false).await? {
+        if let Some(Compaction::Saved(mut messages)) =
+            self.compact(provider, request, &retry, false).await?
+        {
             if let Some(ttl) = request
                 .request
                 .messages
@@ -402,8 +414,13 @@ impl TurnPolicy {
         request: &CallRequest,
         retry: &mut Overflow,
     ) -> Result<(), RunError> {
-        if let Some(messages) = self.compact(provider, request, retry, true).await? {
-            retry.messages = messages;
+        match self.compact(provider, request, retry, true).await? {
+            Some(Compaction::Saved(messages)) => {
+                retry.messages = messages;
+                retry.committed = true;
+            }
+            Some(Compaction::Excerpts(messages)) => retry.messages = messages,
+            None => (),
         }
         protect_survivors(&request.request.messages, &mut retry.messages);
         Ok(())
@@ -415,7 +432,7 @@ impl TurnPolicy {
         request: &CallRequest,
         retry: &Overflow,
         emergency: bool,
-    ) -> Result<Option<Vec<Message>>, RunError> {
+    ) -> Result<Option<Compaction>, RunError> {
         let Some(ledger) = &self.folds else {
             return Ok(None);
         };
@@ -424,11 +441,13 @@ impl TurnPolicy {
         if snapshot.committed_head().is_none() {
             return Ok(None);
         }
-        let Some(data) = Evidence::collect(
+        let data = Evidence::collect(
             &request.request.messages,
             &retry.removed,
             &self.images.borrow(),
-        ) else {
+        );
+        let Some(data) = data else {
+            self.check_saved_snapshot(ledger, &snapshot).await?;
             return Ok(None);
         };
         let key = data.key(snapshot.revision());
@@ -455,9 +474,10 @@ impl TurnPolicy {
                 && let Some(messages) = replacement(self, request, retry, message)
             {
                 self.save_rescue(ledger, request, intent, &snapshot).await?;
-                return Ok(Some(messages));
+                return Ok(Some(Compaction::Saved(messages)));
             }
         }
+        self.check_saved_snapshot(ledger, &snapshot).await?;
         self.failed_compaction.set(Some(key));
         if !emergency {
             return Ok(None);
@@ -467,12 +487,10 @@ impl TurnPolicy {
             excerpt(&data.records, 768),
             data.references
         );
-        Ok(replacement(
-            self,
-            request,
-            retry,
-            text_message(Role::User, text),
-        ))
+        Ok(
+            replacement(self, request, retry, text_message(Role::User, text))
+                .map(Compaction::Excerpts),
+        )
     }
 
     /// Charge the summary call to the turn. The next saved step carries its price and its
