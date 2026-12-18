@@ -415,8 +415,9 @@
      its own ground puts it one step UNDER the sheet in both directions: #f3ece4
      behind a #faf3eb sheet in light, #14161c behind a #161820 one in dark. */
   --color-page: var(--page, color-mix(in oklab, var(--fg) 3%, var(--bg)));
-  /* Floating layers use a solid offset in the same shadow ink as TUI dialogs. */
-  --shadow-float: 4px 4px 0 var(--dialog-shadow);
+  /* Floating layers stand on their border alone. The solid offset shadow read as
+     clutter (user decision), so every menu, dialog and tooltip drops it. */
+  --shadow-float: none;
   --font-sans: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
   --font-mono: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
 }
