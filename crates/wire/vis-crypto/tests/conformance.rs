@@ -76,8 +76,8 @@ impl Suite {
         }
     }
 }
-#[test]
-fn replay_shared_wire_bytes() {
+#[cfg_attr(test, test)]
+pub(crate) fn replay_shared_wire_bytes() {
     let suite = suite();
     let keys = suite.trusted();
     assert_eq!(suite.cases.len(), 20);
@@ -91,8 +91,8 @@ fn replay_shared_wire_bytes() {
         assert_eq!(result.is_ok(), case.valid, "{}", case.name);
     }
 }
-#[test]
-fn deterministic_signing_matches_both_epochs() {
+#[cfg_attr(test, test)]
+pub(crate) fn deterministic_signing_matches_both_epochs() {
     let suite = suite();
     let keys = SigningPair {
         ml: SecretSeed::import(Algorithm::MlDsa65, Material::Seed, vec![1; 32]).unwrap(),
@@ -126,8 +126,8 @@ fn deterministic_signing_matches_both_epochs() {
         }
     }
 }
-#[test]
-fn shared_limits_are_inclusive() {
+#[cfg_attr(test, test)]
+pub(crate) fn shared_limits_are_inclusive() {
     let suite = suite();
     let b = &suite.bounds;
     let case = suite.cases.iter().find(|c| c.name == "valid").unwrap();
