@@ -26,12 +26,22 @@ function blockTitle(form: TranscriptForm | undefined): string {
 // in the expanded terminal, even when the provider supplied no heading.
 function shellTitle(command: string): string {
   const start = command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
+  const commit = /(?:^|&&|;|\n)\s*git\s+commit\b/.test(start);
+  const push = /(?:^|&&|;|\n)\s*git\s+push\b/.test(start);
+  if (commit && push) return 'Committing and pushing changes';
+  if (commit) return 'Committing changes';
+  if (push) return 'Pushing changes';
+  if (/^git\s+add\b/.test(start)) return 'Staging changes';
   if (/^git\s+status\b/.test(start)) return 'Checking Git status';
   if (/^git\s+log\b/.test(start)) return 'Reading commit history';
   if (/^git\s+diff\b/.test(start)) return 'Reviewing changes';
   if (/^(?:rg|grep|find)\b/.test(start)) return 'Searching files';
   if (/^(?:cargo test|npm test|pytest|vitest)\b/.test(start)) return 'Running tests';
-  return 'Running a command';
+  if (/^(?:cargo check|npm run typecheck)\b/.test(start)) return 'Checking types';
+  if (/^(?:cargo build|npm run build)\b/.test(start)) return 'Building the project';
+  if (/^(?:cat|head|tail|sed -n)\b/.test(start)) return 'Reading files';
+  const program = /^([a-zA-Z][\w.-]{0,30})(?=\s|$)/.exec(start)?.[1];
+  return program ? `Running ${program}` : 'Shell command';
 }
 
 function activityTitle(row: ActivityRow | undefined): string {

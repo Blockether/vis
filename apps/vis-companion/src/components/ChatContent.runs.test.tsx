@@ -37,9 +37,9 @@ describe('gateway runs', () => {
     );
     const first = '**Checking the SDK**\n\nRead the package file.';
     const view = render(trace('Plain prose stays folded.'));
-    expect(view.getByRole('button', { name: /Checking Git status.*1 external action/ })).toBeVisible();
+    expect(view.getByRole('button', { name: /Checking Git status.*1 command/ })).toBeVisible();
     view.rerender(trace(first + '\n\n**Bumping'));
-    const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 external action/ });
+    const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 command/ });
     expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
     expect(digest.parentElement).toHaveTextContent('49ms');
     expect(digest.nextElementSibling).toHaveClass('border-l');
@@ -62,10 +62,24 @@ describe('gateway runs', () => {
       } }],
     };
     const view = render(<IterationTrace whole iterations={[step]} />);
-    const digest = view.getByRole('button', { name: /Sprawdzanie stanu repozytorium.*1 external action/ });
+    const digest = view.getByRole('button', { name: /Sprawdzanie stanu repozytorium.*1 command/ });
     expect(digest).not.toHaveTextContent('git status');
     view.rerender(<IterationTrace whole iterations={[{ ...step, forms: [{ ...step.forms![0], source: 'run()' }] }]} />);
     expect(view.getByRole('button', { name: /Checking Git status/ })).not.toHaveTextContent('cd ~/vis');
+  });
+
+  it('names Git commands without showing arguments or the generic shell caption', () => {
+    const step: TranscriptIteration = {
+      id: 'git', forms: [{ source: 'run()', activity: {
+        state: 'succeeded', counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+        rows: [{ id: 'g', sequence: 1, operation: 'bash', presenter: 'shell', signal: 'external',
+          state: 'succeeded', summary: 'cd ~/vis && git add file && git commit -m private && git push',
+          resources: [], evidence: [] }],
+      } }],
+    };
+    const view = render(<IterationTrace whole iterations={[step]} />);
+    const digest = view.getByRole('button', { name: /Committing and pushing changes.*1 command/ });
+    expect(digest).not.toHaveTextContent('private');
   });
 
   it('uses the gateway edit label without a model heading and switches to the attached image', () => {

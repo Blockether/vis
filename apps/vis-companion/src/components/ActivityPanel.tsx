@@ -69,40 +69,39 @@ function activityStepHeadline(row: ActivityRow): string {
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
   readonly text: string;
-  /**
-   * The phone's abbreviation (`3 mut`), a prefix of `text`: a narrow band hides the rest
-   * of the word and keeps its counts on one line, while the words stay whole for a copy.
-   */
+  /** The phone's abbreviation, such as 3 mut or 2 cmd. */
   readonly short?: string;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
 }
 
-/**
- * WHAT THE ITERATION COST THE REPOSITORY, and the whole of what a closed band says.
- *
- * Four kinds and no fifth: these are the four the wire classifies and the
- * four a reader budgets differently — what CHANGED the repository, what only
- * looked at it, what checked it, and what reached OUTSIDE the machine. `generic`
- * is none of them and stays uncounted, because "something else happened" is not
- * a number anyone can act on.
- *
- * Show only nonzero counters. Omit kinds that did not occur.
- *
- * Verification counters count calls, not individual tests. Their results stay
- * in the steps rather than adding a failure count to this summary.
- *
- * Colour repeats each noun and never carries it — mutations in the accent, reads
- * in the theme's cool ink, checks in the margin's own, external actions in the
- * theme's special ink — so a reader who cannot separate two hues loses nothing.
- */
+// Local shell jobs also carry the external signal. Count a job once across
+// receipts, even if a later read or wait shares its handle. Without a handle
+// two identical commands can be distinct runs.
+function externalCounts(rows: ActivityRow[]) {
+  const handles = new Set<string>();
+  let commands = 0;
+  let external = 0;
+  for (const row of rows) {
+    if (row.signal !== 'external') continue;
+    if (row.presenter !== 'shell') {
+      external++;
+      continue;
+    }
+    const handle = row.handle_id ?? row.presentation?.handle_id;
+    if (handle) handles.add(handle);
+    else commands++;
+  }
+  return { commands: commands + handles.size, external };
+}
+
 export function activityCostParts(activity?: ActivityProjection): readonly ActivityCostPart[] {
   const rows = activity?.rows ?? [];
   const tally = (signal: string) => rows.filter((row) => row.signal === signal).length;
   const noun = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? '' : 's'}`;
   const observations = tally('observation');
   const verifications = tally('verification');
-  const external = tally('external');
+  const { commands, external } = externalCounts(rows);
   const mutations = tally('mutation');
   return [
     ...(mutations
@@ -120,14 +119,11 @@ export function activityCostParts(activity?: ActivityProjection): readonly Activ
     ...(verifications
       ? [{ text: noun(verifications, 'verification'), short: `${verifications} ver`, tone: '' }]
       : []),
+    ...(commands
+      ? [{ text: noun(commands, 'command'), short: `${commands} cmd`, tone: 'text-code-syntax-special' }]
+      : []),
     ...(external
-      ? [
-          {
-            text: noun(external, 'external action'),
-            short: `${external} ext`,
-            tone: 'text-code-syntax-special',
-          },
-        ]
+      ? [{ text: `${external} external`, short: `${external} ext`, tone: 'text-code-syntax-special' }]
       : []),
   ];
 }
@@ -149,8 +145,17 @@ export function ActivityTally({
         <Fragment key={part.text}>
           {index ? ' · ' : null}
           <span className={part.tone || undefined}>
-            {part.short ?? part.text}
-            {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
+            {part.short && !part.text.startsWith(part.short) ? (
+              <>
+                <span className="sm:hidden">{part.short}</span>
+                <span className="max-sm:hidden">{part.text}</span>
+              </>
+            ) : (
+              <>
+                {part.short ?? part.text}
+                {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
+              </>
+            )}
           </span>
         </Fragment>
       ))}

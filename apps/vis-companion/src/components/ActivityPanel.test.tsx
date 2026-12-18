@@ -5,7 +5,7 @@
 // that is the Live View rail, and it is a different file for that reason.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ActivityPanel, activityCostParts } from './ActivityPanel';
+import { ActivityPanel, ActivityTally, activityCostParts } from './ActivityPanel';
 import activityFixture from '../../../../contract/fixtures/activity.json';
 import argumentCases from '../../../../contract/fixtures/activity-arguments.json';
 import { ACTIVITY_LONG_RUNNING, ACTIVITY_TREE_CHANGES } from '../dev/story-data';
@@ -631,7 +631,7 @@ describe('what the iteration cost', () => {
     ['mutation', '1 mutation', '1 mut'],
     ['observation', '1 observation', '1 obs'],
     ['verification', '1 verification', '1 ver'],
-    ['external', '1 external action', '1 ext'],
+    ['external', '1 external', '1 ext'],
     ['generic', '', ''],
   ] as const)('hides zero counters for %s activity on web and phone', (signal, text, short) => {
     const projection = activityProjection();
@@ -667,7 +667,28 @@ describe('what the iteration cost', () => {
     ).toEqual(['1 mutation', '1 verification']);
   });
 
-  it('counts the calls that reached outside the machine', () => {
+  it('counts shell handles once and keeps other external calls separate', () => {
+    const projection = activityProjection();
+    const external = { ...projection.rows[0], operation: 'gh_watch', signal: 'external' as const };
+    const shell = { ...external, presenter: 'shell' as const, operation: 'bash', summary: 'git status' };
+    const parts = activityCostParts({
+      ...projection,
+      rows: [
+        { ...shell, id: 'a', handle_id: 'job-1' },
+        { ...shell, id: 'b', handle_id: 'job-1', operation: '_bash_wait' },
+        { ...shell, id: 'c', handle_id: 'job-2' },
+        { ...shell, id: 'd' },
+        external,
+      ],
+    });
+    expect(parts.map((part) => part.text)).toEqual(['3 commands', '1 external']);
+    const { container } = render(<ActivityTally parts={parts} />);
+    const phone = container.cloneNode(true) as HTMLElement;
+    phone.querySelectorAll('.max-sm\\:hidden').forEach((node) => node.remove());
+    expect(phone).toHaveTextContent(/^3 cmd · 1 ext$/);
+  });
+
+  it('counts non-shell calls tagged external', () => {
     const projection = activityProjection();
     const [first, ...rest] = projection.rows;
     const parts = activityCostParts({
@@ -675,7 +696,7 @@ describe('what the iteration cost', () => {
       rows: [{ ...first, signal: 'external' as const }, ...rest],
     });
 
-    expect(parts.map((part) => part.text)).toEqual(['1 verification', '1 external action']);
+    expect(parts.map((part) => part.text)).toEqual(['1 verification', '1 external']);
   });
 
   // Regression, user report: under a digest row that counts the same work, the band
