@@ -27,7 +27,7 @@ export const collapsibleTriggerVariants = cva(
     compoundVariants: [
       { size: 'default', variant: ['step', 'branch', 'thinking'], className: 'min-h-8 mouse:min-h-6 text-ui' },
       { size: 'default', variant: ['muted', 'caption', 'chronology'], className: 'min-h-8 mouse:min-h-6 text-chip' },
-      { size: 'default', variant: 'execution', className: 'relative min-h-9 text-ui mouse:min-h-7 after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:after:inset-y-0' },
+      { size: 'default', variant: 'execution', className: 'relative min-h-7 text-ui mouse:min-h-6 after:absolute after:inset-x-0 after:-inset-y-2 after:-z-10 after:content-[""] mouse:after:inset-y-0' },
       { bleed: true, variant: ['step', 'thinking', 'muted', 'branch', 'chronology', 'execution'], className: 'w-[calc(100%_+_0.5rem)]' },
       { bleed: false, variant: ['step', 'thinking', 'muted', 'branch', 'chronology', 'execution'], className: 'w-full' },
     ],

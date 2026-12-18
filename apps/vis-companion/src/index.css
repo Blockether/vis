@@ -1085,11 +1085,11 @@ iframe[data-scaled-preview] {
   background-size: 100% 14px;
   background-repeat: no-repeat;
 }
-/* A closed step row is 28px around one 16px line; its touch target grows outside the layout.
+/* A closed step row is 24px around one 16px line; its touch target grows outside the layout.
    Above a team card, its blank lower half widens the gap. The row gives it back, so the card
    stands as far from the step text as from the answer. */
 [data-before-card] > section:last-child > [data-digest-row]:last-child {
-  margin-bottom: calc((var(--text-ui--line-height) - 1.75rem) / 2);
+  margin-bottom: calc((var(--text-ui--line-height) - 1.5rem) / 2);
 }
 [data-kind='add'] .diff-word {
   --diff-word-tint: var(--color-diff-add-word);

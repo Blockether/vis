@@ -136,8 +136,10 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(actions.parentElement).toHaveClass('mt-2');
     // User report: on a phone the headers, their gaps and the text were too big.
     expect(request).toHaveClass('pt-6', 'mouse:pt-[2lh]');
-    expect(requestHeader).toHaveClass('min-h-8', 'mouse:min-h-7');
-    expect(answerHeader).toHaveClass('min-h-8', 'mb-1', 'mouse:mb-2');
+    // Follow-up: the gap between a header and its text was still too big, also with a mouse.
+    expect(requestHeader).toHaveClass('min-h-6', 'mb-0.5');
+    expect(answerHeader).toHaveClass('min-h-6', 'mb-0.5');
+    expect(requestHeader).not.toHaveClass('mouse:min-h-7');
     expect(request.querySelector('[data-search-text]')).toHaveClass('text-ui', 'mouse:text-title');
     expect(answer.querySelector('.bg-answer')).toHaveClass('text-ui', 'mouse:text-title');
     fireEvent.click(within(actions).getByRole('button', { name: 'Copy message' }));
@@ -2192,7 +2194,9 @@ describe('steps between progress notes', () => {
     const rows = [...painted.container.querySelectorAll<HTMLElement>('button[data-step-digest]')];
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      expect(row).toHaveClass('min-h-7', 'after:-inset-y-2', 'mouse:after:inset-y-0');
+      expect(row).toHaveClass('min-h-6', 'after:-inset-y-2.5', 'mouse:after:inset-y-0');
+      // User screenshot: a titled digest broke its counts onto a second line on a phone.
+      expect(row).not.toHaveClass('max-sm:flex-wrap');
       expect(row).not.toHaveClass('min-h-11');
       expect(row.parentElement).toHaveClass('isolate');
       const section = row.closest('section')!;

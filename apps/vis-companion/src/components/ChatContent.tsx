@@ -1567,7 +1567,7 @@ const ToolCard = memo(function ToolCard({
         data-code-result
         className={`min-w-0 px-3 text-meta text-code-error-result ${embedded ? '' : 'bg-result pb-1'}`}
       >
-        <div className="flex min-h-8 items-center gap-2">
+        <div className="flex min-h-7 items-center gap-2 mouse:min-h-6">
           <CollapsibleTrigger
             open={resultOpen}
             variant="execution"
@@ -1702,7 +1702,7 @@ const FailedCards = memo(function FailedCards({ cards }: { cards: TranscriptForm
         data-code-result
         className={`min-w-0 border-l border-edge-strong px-3 text-meta text-code-error-result${open ? ' pb-1' : ''}`}
       >
-        <div className="flex min-h-8 items-center gap-2">
+        <div className="flex min-h-7 items-center gap-2 mouse:min-h-6">
           <CollapsibleTrigger
             open={open}
             variant="execution"
@@ -1773,7 +1773,7 @@ const CollapsibleFormCode = memo(function CollapsibleFormCode({
   const interruptionLabel = interrupted ? <Text variant="tally"> (interrupted)</Text> : null;
   return (
     <section className="relative z-0 min-w-0 border-l border-edge-strong px-3" data-execution-code>
-      <div className="flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7">
+      <div className="flex min-h-7 min-w-0 items-center gap-2 mouse:min-h-6">
         {showCode ? (
           <CollapsibleTrigger
             open={expanded}
@@ -2344,7 +2344,7 @@ export const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 border-l border-edge-strong px-3 py-2 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 border-l border-edge-strong px-3 py-1 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
@@ -2355,7 +2355,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           open={expanded}
           variant="thinking"
           inlineChevron
-          className="mb-1"
+          className="mb-0.5 min-h-7 mouse:min-h-6"
           tally={!expanded ? <Text variant="tally"> +{hiddenRows} more</Text> : undefined}
           data-search-toggle
           onClick={() => setExpandRequested((value) => !value)}
@@ -2363,7 +2363,7 @@ export const ThinkingBand = memo(function ThinkingBand({
           <span className="min-w-0 truncate">THINKING</span>
         </CollapsibleTrigger>
       ) : (
-        <div className={`mb-1 flex min-h-8 items-center mouse:min-h-6 ${THINKING_LABEL}`}>THINKING</div>
+        <div className={`mb-0.5 flex min-h-7 items-center mouse:min-h-6 ${THINKING_LABEL}`}>THINKING</div>
       )}
       {/* Sentences that normalization makes into paragraphs keep a 4px gap, not a blank line;
           consecutive authored lines in a paragraph keep zero gap. The collapsed
@@ -3323,10 +3323,10 @@ function StepDigest({
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`relative ${title ? 'flex-1 max-sm:flex-wrap max-sm:gap-y-0' : 'w-auto!'} min-h-7 after:absolute after:inset-x-0 after:-inset-y-2 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative ${title ? 'flex-1' : 'w-auto!'} min-h-6 after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
-          <span className={title ? 'min-w-0 sm:ml-auto max-sm:basis-full max-sm:pl-5' : 'min-w-0'}>
+          <span className={title ? 'ml-auto shrink-0 pl-2' : 'min-w-0'}>
             <ActivityTally parts={parts} />
           </span>
         )}
@@ -3342,7 +3342,7 @@ function StepDigest({
         onClick={onToggle}
       >
         {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name="terminal" />}
-        {title && <span className="min-w-0 truncate text-code-duration max-sm:max-w-[calc(100%-2.5rem)]">{title}</span>}
+        {title && <span className="min-w-0 truncate text-code-duration">{title}</span>}
       </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
@@ -3740,7 +3740,7 @@ const TraceSegment = memo(function TraceSegment({
       // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
       // A run without a note starts at its digest row, whose inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-1' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-1' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
@@ -3757,13 +3757,13 @@ const TraceSegment = memo(function TraceSegment({
       )}
       {!digest && thinking && <ThinkingBand railed>{thinking}</ThinkingBand>}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} data-search-parts={block.id} className="py-2.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
+        <div key={block.id} data-search-parts={block.id} className="py-1.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
           <ContentBlockView block={block} />
         </div>
       ))}
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
-        <div className="py-2.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
+        <div className="py-1.5 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
           <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
@@ -3786,7 +3786,7 @@ const TraceSegment = memo(function TraceSegment({
           glued to its own results), so the ONLY whitespace in the stack
           falls BETWEEN calls. */}
       {shownChunks.length > 0 && (
-        <div className="grid min-w-0 gap-2.5">
+        <div className="grid min-w-0 gap-1.5">
           {shownChunks.map((chunk) => {
             return (
               <div key={chunk.key} className="relative min-w-0">
@@ -4042,7 +4042,7 @@ export const IterationTrace = memo(function IterationTrace({
   }, [liveViews, segments, showCode]);
   if (!segments.length) return null;
   const list = (
-      <div ref={rail} className="mb-2.5 flex flex-col gap-2.5" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
+      <div ref={rail} className="mb-1.5 flex flex-col gap-1.5" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
@@ -5706,7 +5706,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
-        className={`mb-1 mouse:mb-2 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-8 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:min-h-7 mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
           <span className="max-sm:truncate max-sm:shrink-0 max-sm:max-w-1/3">{agentName}</span>
@@ -6800,7 +6800,7 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-1 flex min-h-8 flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:min-h-7 mouse:text-ui">
+    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-between gap-2 font-mono text-meta leading-4 font-bold text-you-role mouse:text-ui">
       <div className="flex items-center gap-4">
         <span>You</span>
         <MessageActions text={userCopyText(parts)} />
