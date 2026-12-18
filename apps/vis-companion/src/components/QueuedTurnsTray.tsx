@@ -90,7 +90,7 @@ export function QueuedTurnsTray({
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
           <div className="flex items-center gap-1.5 bg-dialog-title px-3 py-2 font-mono text-meta font-bold text-dialog-title-foreground">
-            QUEUED · {queued.length}
+            QUEUED
             {paused && (
               <Button
                 variant="meta-picker"
@@ -182,13 +182,14 @@ export function QueuedTurnsTray({
                         <span className="shrink-0 text-meta text-accent-ink">next iter</span>
                       )}
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
-                      {/* The trash leads, far from Send: a slip must not remove a message. */}
+                    <div className="ml-auto flex shrink-0 items-center gap-4">
+                      {/* No boxes: the row gap spaces the icons. The trash leads, far from Send: a slip must not remove a message. */}
                       <Button
                         size="icon"
                         aria-label={`Remove queued message ${index + 1}`}
                         title="Remove from the queue"
                         variant="remove"
+                        className="size-auto! mouse:size-auto! enabled:hover:bg-transparent [&_svg]:size-3.5"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -205,6 +206,7 @@ export function QueuedTurnsTray({
                         aria-label={`Edit queued message ${index + 1}`}
                         title="Edit queued message"
                         variant="outline"
+                        className="size-auto! mouse:size-auto! enabled:hover:bg-transparent [&_svg]:size-3.5"
                         disabled={actionsDisabled}
                         onClick={() => {
                           markBusy(item.turnId, true);
@@ -234,6 +236,7 @@ export function QueuedTurnsTray({
                           }
                           title={isMarked ? 'Keep for the turn end' : 'Send at the next step'}
                           variant={isMarked ? 'default' : 'outline'}
+                          className="size-auto! mouse:size-auto! enabled:hover:bg-transparent [&_svg]:size-3.5"
                           disabled={actionsDisabled}
                           onClick={() => {
                             const deliver = isMarked ? 'turn_end' : 'next_iteration';
@@ -247,7 +250,7 @@ export function QueuedTurnsTray({
                           <SendIcon className="size-3.5" />
                         </Button>
                       ) : (
-                        running && <span aria-hidden="true" className="size-8 shrink-0 mouse:size-7" />
+                        running && <span aria-hidden="true" className="size-3.5 shrink-0" />
                       )}
                     </div>
                   </li>
