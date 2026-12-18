@@ -259,6 +259,30 @@ For an app that stays open after the block, use `from blockether.vis import ui` 
 `attach(ui.app(...))`. To wait in the block, call `wait(app.changed())`, then `app.events()`.
 [App components and Send](live-views.md#apps)
 
+### Visualize in Companion
+
+Companion shows an interactive HTML preview in the chat for an agent attachment
+named `*.visualize.html` with media type `text/html`.
+
+```python
+chart = """<label>Hours <input type="range" min="1" max="8" value="3"
+  oninput="this.nextElementSibling.value = this.value * 60 + ' min'">
+  <output>180 min</output></label>"""
+attach(chart.encode("utf-8"), filename="hours.visualize.html", kind="doc",
+       media_type="text/html")
+```
+
+Keep CSS, scripts and data in the fragment. The inline frame blocks external
+resources. Open the file row for a larger view. It starts with fresh state.
+
+For a design comparison, put two or more named sections at the top level.
+Companion adds arrows, a counter and a menu. Switching keeps each section's state.
+
+```html
+<section data-variant="Compact">Scan · 49 ms</section>
+<section data-variant="Detailed">Scan · 2 checks · 49 ms</section>
+```
+
 ## Runtime locations
 
 The runtime package holds the session peer and Python sources. The interpreter is installed

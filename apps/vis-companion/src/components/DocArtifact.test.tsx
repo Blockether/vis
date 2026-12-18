@@ -355,6 +355,30 @@ describe('DocPreview', () => {
       />,
     );
 
+  it('only previews Visualize HTML from an agent inline', async () => {
+    const fetch = vi.fn(async () => new Response('<button>Next</button>'));
+    vi.stubGlobal('fetch', fetch);
+    const tile = (name: string, agent = true, mime = 'text/html; charset=utf-8') => (
+      <DocPreview name={name} mime={mime} url="blob:chart" failed={false}
+        versions={agent ? [{ iteration_id: 'step', index: 0 }] : undefined}
+        onNeeded={() => undefined} />
+    );
+    const name = 'chart.visualize.html';
+    const view = render(tile('report.html'));
+    view.rerender(tile(name, false));
+    view.rerender(tile(name, true, 'text/plain'));
+    expect(fetch).not.toHaveBeenCalled();
+    view.rerender(tile(name));
+    await waitFor(() => expect(view.container.querySelector('iframe')).toBeTruthy());
+    const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
+    expect(frame.title).toBe(name);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    const page = frame.getAttribute('srcdoc') ?? '';
+    expect(page).toContain("default-src 'none'");
+    expect(page).toContain('<button>Next</button>');
+    expect(screen.getByRole('button', { name: 'Open ' + name })).toBeTruthy();
+  });
+
   it('names the artifact without painting a byte of it', () => {
     const html = preview();
     expect(text(html)).toContain('report.pdf');

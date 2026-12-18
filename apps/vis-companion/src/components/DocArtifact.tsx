@@ -21,6 +21,7 @@ import { type DocumentChrome, MarkdownArtifact } from './MarkdownArtifact';
 import { DiffArtifact } from './DiffArtifact';
 import { CodeArtifact } from './CodeArtifact';
 import { PdfReader } from './PdfArtifact';
+import { Visualization } from './Visualization';
 import { TextFrame } from './TextArtifact';
 import { ChevronIcon } from './icons';
 import { useFileActions } from './Media';
@@ -422,6 +423,10 @@ export const DocFrame = memo(function DocFrame({
   );
 });
 
+function isVisualization(name: string, mime: string): boolean {
+  return name.endsWith('.visualize.html') && mime.split(';')[0].trim().toLowerCase() === 'text/html';
+}
+
 /** The artifact's own bytes: a note read by the app, anything else in a frame. */
 function DocBody({
   name,
@@ -442,6 +447,7 @@ function DocBody({
         {failed ? 'Cannot load this document.' : 'Loading…'}
       </Text>
     );
+  if (isVisualization(name, mime)) return <Visualization key={url} name={name} url={url} fill />;
   // Code reads with line numbers, colours and line comments, as in the file panel.
   if (isCodeMedia(mime, name)) return <CodeArtifact source={url} name={name} chrome={({ body }) => <>{body}</>} />;
   // Markdown and plain text are read by the APP: an iframe would paint
@@ -674,10 +680,8 @@ export const DocOverlay = memo(function DocOverlay({
  * tenths of the card was dead paper a finger could land on for nothing. A row
  * that opens needs no `Open` beside it; the `›` says where the press goes.
  *
- * The bytes are NOT painted here. A note embedded in place stood taller than the
- * turn that produced it — the reader scrolled a whole document to reach the next
- * line of the conversation — and a PDF beside it did the same in a 60vh frame.
- * The transcript states what was produced; reading it is one tap away.
+ * Only agent Visualize files get a bounded inline preview. User uploads
+ * have no iteration history and always wait for a press.
  */
 export const DocPreview = memo(function DocPreview({
   name,
@@ -745,6 +749,9 @@ export const DocPreview = memo(function DocPreview({
         ) : null}
         <ChevronIcon className="size-3 shrink-0 text-footer-muted opacity-70" />
       </Item>
+      {latest?.iteration_id && url && !failed && isVisualization(name, mime) && (
+        <Visualization key={url} name={name} url={url} />
+      )}
       {/* The opened document is a SCREEN, not a part of the transcript: it is
           portalled out of the turn, so the composer strip the session screen pins
           to the bottom cannot paint on top of it — into the viewport-pinned shell
