@@ -15,6 +15,7 @@ const SELECTORS: &[&str] = &[
     "offset",
     "limit",
     "log",
+    "text_offset",
 ];
 
 pub(super) fn binding() -> ToolBinding {
@@ -26,7 +27,9 @@ pub(super) fn binding() -> ToolBinding {
          index (default): list turns. read_session(turn=1) returns the answer and error previews in turn.iterations.\n\
          read_session(view=\"blocks\", turn=1, iteration=2): code and output. Optional block. Positions start at 1.\n\
          limit and offset (0, then next_offset) page turns, iterations within a selected turn in blocks, or search matches.\n\
-         usage: session totals. logs: list files or pass log, offset, limit.",
+         usage: session totals. logs: list files or pass log, offset, limit.\n\
+         A page that would be too large comes back smaller: follow next_offset. A single long\n\
+         text pages with text_offset=page[\"text_next_offset\"] while it is not null.",
     )
 }
 
@@ -55,9 +58,10 @@ fn arguments(args: HostArguments) -> Result<Arguments, ApiError> {
         .map(|(key, value)| {
             let value = match (key.as_str(), value) {
                 ("search" | "view" | "log", Value::String(value)) => value,
-                ("turn" | "iteration" | "block" | "offset" | "limit", Value::Number(value)) => {
-                    value.to_string()
-                }
+                (
+                    "turn" | "iteration" | "block" | "offset" | "limit" | "text_offset",
+                    Value::Number(value),
+                ) => value.to_string(),
                 _ => return Err(bad(&format!("Invalid read_session selector: {key}."))),
             };
             Ok((key, value))
@@ -100,46 +104,84 @@ pub(super) async fn read(
             "Reading history requires an active session block.",
         ));
     }
-    let (id, fields) = arguments(args)?;
-    let page = vis_gateway_core::read_agent_history(gw, actor, id.as_deref(), &fields).await?;
+    let (id, mut fields) = arguments(args)?;
+    let text_offset = fields
+        .remove("text_offset")
+        .map_or(Ok(0), |value| value.parse::<usize>())
+        .map_err(|_| {
+            ApiError::new(
+                400,
+                "invalid-request",
+                "text_offset must be a whole number.",
+            )
+        })?;
     // A tool reply has its own byte limit, even when sent as a blob.
-    fit(
-        page,
-        vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes,
-    )
-}
-
-/// Halve the longest text until the page fits the reply limit, so a read never
-/// fails on size. A shortened page carries `truncated: true`.
-fn fit(mut page: Value, bytes: usize) -> Result<Value, ApiError> {
-    const MARK: &str = "… [cut to fit]";
+    let bytes = vis_guest::native::session_peer::wire::Limits::default().tool_result_bytes;
     loop {
-        let size = serde_json::to_vec(&page).map_or(usize::MAX, |data| data.len());
-        if size <= bytes {
+        let page = vis_gateway_core::read_agent_history(gw, actor, id.as_deref(), &fields).await?;
+        if size(&page) <= bytes && text_offset == 0 {
             return Ok(page);
         }
-        let text = longest(&mut page)
-            .filter(|text| text.chars().count() > 2 * MARK.len())
-            .ok_or_else(|| ApiError::new(413, "history-too-large", "History page is too large."))?;
-        let keep = text.chars().count() / 2;
-        let cut = text
-            .char_indices()
-            .nth(keep)
-            .map_or(text.len(), |(at, _)| at);
-        text.truncate(cut);
-        text.push_str(MARK);
-        if let Some(map) = page.as_object_mut() {
-            map.insert("truncated".into(), Value::Bool(true));
+        // Fewer turns, iterations, matches or answer characters per page; the
+        // page's own next_offset points at the rest.
+        let limit = fields.get("limit").and_then(|v| v.parse::<i64>().ok());
+        let shown = limit.unwrap_or(DEFAULT_LIMIT);
+        if size(&page) > bytes && shown > 1 && text_offset == 0 {
+            fields.insert("limit".into(), (shown / 2).max(1).to_string());
+            continue;
         }
+        return window(page, text_offset, bytes);
     }
 }
 
-fn longest(value: &mut Value) -> Option<&mut String> {
+/// The page size `read_session` uses when a call gives no limit.
+const DEFAULT_LIMIT: i64 = 6;
+/// Texts longer than this are paged by `text_offset`; shorter ones stay whole.
+const LONG_TEXT: usize = 2000;
+
+fn size(page: &Value) -> usize {
+    serde_json::to_vec(page).map_or(usize::MAX, |data| data.len())
+}
+
+/// Show each long text from `offset` in the widest window that fits `bytes`.
+/// `text_next_offset` names the next window while any long text goes on.
+fn window(page: Value, offset: usize, bytes: usize) -> Result<Value, ApiError> {
+    let mut width = LONG_TEXT.max(bytes);
+    loop {
+        let mut shown = page.clone();
+        let mut more = false;
+        slice(&mut shown, offset, width, &mut more);
+        if let Some(map) = shown.as_object_mut() {
+            map.insert("text_offset".into(), offset.into());
+            map.insert(
+                "text_next_offset".into(),
+                more.then(|| offset + width).into(),
+            );
+        }
+        if size(&shown) <= bytes {
+            return Ok(shown);
+        }
+        if width <= 64 {
+            return Err(ApiError::new(
+                413,
+                "history-too-large",
+                "This history page holds too many texts. Select one turn and iteration.",
+            ));
+        }
+        width /= 2;
+    }
+}
+
+fn slice(value: &mut Value, offset: usize, width: usize, more: &mut bool) {
     match value {
-        Value::String(text) => Some(text),
-        Value::Array(items) => items.iter_mut().filter_map(longest).max_by_key(|t| t.len()),
-        Value::Object(map) => map.values_mut().filter_map(longest).max_by_key(|t| t.len()),
-        _ => None,
+        Value::String(text) if text.chars().count() > LONG_TEXT => {
+            let count = text.chars().count();
+            *more |= offset + width < count;
+            *text = text.chars().skip(offset).take(width).collect();
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| slice(v, offset, width, more)),
+        Value::Object(map) => map.values_mut().for_each(|v| slice(v, offset, width, more)),
+        _ => {}
     }
 }
 
@@ -160,16 +202,27 @@ mod tests {
     // User report: view="blocks" with turn and iteration failed with
     // "History is too large", the same hint it gave.
     #[test]
-    fn large_pages_shrink_to_fit_instead_of_failing() {
-        let small = json!({"code": "print(1)"});
-        assert_eq!(fit(small.clone(), 1000).unwrap(), small);
-        let page = json!({"code": "x".repeat(5000), "output": "y".repeat(20000), "turn": 6});
-        let fitted = fit(page, 4000).unwrap();
-        assert!(serde_json::to_vec(&fitted).unwrap().len() <= 4000);
-        assert_eq!(fitted["truncated"], true);
-        assert_eq!(fitted["turn"], 6);
-        assert!(fitted["output"].as_str().unwrap().ends_with("[cut to fit]"));
-        assert_eq!(fit(json!(vec![1; 100]), 10).unwrap_err().status, 413);
+    fn long_texts_page_by_text_offset_and_lose_nothing() {
+        let output: String = (0..30_000)
+            .map(|i| char::from(b'a' + (i % 26) as u8))
+            .collect();
+        let page = json!({"turn": 6, "id": "x".repeat(100), "output": output.clone()});
+        let mut read = String::new();
+        let mut offset = 0;
+        loop {
+            let shown = window(page.clone(), offset, 8000).unwrap();
+            assert!(size(&shown) <= 8000);
+            assert_eq!(shown["turn"], 6);
+            assert_eq!(shown["id"], "x".repeat(100));
+            read.push_str(shown["output"].as_str().unwrap());
+            match shown["text_next_offset"].as_u64() {
+                Some(next) => offset = usize::try_from(next).unwrap(),
+                None => break,
+            }
+        }
+        assert_eq!(read, output);
+        let many = json!(vec!["y".repeat(LONG_TEXT); 400]);
+        assert_eq!(window(many, 0, 1000).unwrap_err().status, 413);
     }
 
     #[test]

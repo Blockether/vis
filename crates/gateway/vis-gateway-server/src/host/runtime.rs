@@ -2428,6 +2428,12 @@ fn turn_scratch() -> io::Result<(Namespace, PathBuf)> {
     Ok((Namespace(id), scratch))
 }
 
+/// Whether `path` lies in `dir`, comparing real paths (/tmp is /private/tmp on macOS).
+#[cfg(unix)]
+fn under(path: &Path, dir: &Path) -> bool {
+    canonicalize(path).map_or_else(|_| path.starts_with(dir), |real| real.starts_with(dir))
+}
+
 /// System temp as a session root, writable unless the policy closes it.
 /// Shell output is served by task ID, never by a log directory grant.
 fn worker_temp(_state: &Path, policy: &Policy) -> Vec<(PathBuf, RootMode)> {
@@ -2435,7 +2441,7 @@ fn worker_temp(_state: &Path, policy: &Policy) -> Vec<(PathBuf, RootMode)> {
     let mut paths: Vec<PathBuf> = Vec::new();
     #[cfg(unix)]
     if let Ok(tmp) = canonicalize("/tmp")
-        && !_state.starts_with(&tmp)
+        && !under(_state, &tmp)
     {
         paths.push(tmp);
     }
@@ -2618,7 +2624,7 @@ pub(super) fn filesystem_policy(
     // Scratch files go to /tmp. Keep it closed when gateway state lives in it.
     #[cfg(unix)]
     if let Ok(tmp) = canonicalize("/tmp")
-        && !state.starts_with(&tmp)
+        && !under(state, &tmp)
         && !policy.read_write.contains(&tmp)
     {
         policy.read_write.push(tmp);
