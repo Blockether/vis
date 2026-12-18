@@ -16,6 +16,8 @@ it.each(['list', 'tools', 'paths'] as const)('shows the label and description of
   };
   render(<ValueSetting toggle={toggle} busy={false} onSave={vi.fn()} />);
   expect(screen.getAllByText('Turned-off tools')).toHaveLength(1);
+  expect(screen.queryByText('These tools are off.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /^About / }));
   expect(screen.getAllByText('These tools are off.')).toHaveLength(1);
 });
 

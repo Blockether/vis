@@ -1,0 +1,46 @@
+import { useId, useState } from 'react';
+import { menuPosition, type MenuPosition } from '../../lib/anchored-menu';
+import { InfoIcon } from '../icons';
+import { Button } from './button';
+import { MENU_WIDTH } from './menu-sizes';
+import { Popover, PopoverContent } from './popover';
+import { Text } from './text';
+
+export function SettingInfo({ label, hint }: { label: string; hint?: string }) {
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const id = useId();
+  if (!hint) return null;
+  const name = `About ${label}`;
+  return (
+    <Popover open={!!at} onOpenChange={() => setAt(null)}>
+      <Button
+        type="button"
+        variant="plain"
+        nativeClick
+        className="grid size-7 shrink-0 place-items-center text-dialog-hint hover:text-white focus-visible:text-white"
+        aria-label={name}
+        aria-expanded={!!at}
+        aria-describedby={at ? id : undefined}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setAt(at ? null : menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH));
+        }}
+        onKeyDown={(event) => {
+          if (at && event.key === 'Escape') {
+            event.stopPropagation();
+            event.preventDefault();
+            setAt(null);
+          }
+          if (event.key === 'Tab') setAt(null);
+        }}
+      >
+        <InfoIcon className="size-3.5" />
+      </Button>
+      {at && (
+        <PopoverContent id={id} role="note" size="menu" label={name} at={at} className="overflow-y-auto bg-panel-2 p-3">
+          <Text variant="description" className="break-words">{hint}</Text>
+        </PopoverContent>
+      )}
+    </Popover>
+  );
+}

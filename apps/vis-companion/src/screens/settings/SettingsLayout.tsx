@@ -1,3 +1,4 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { SettingsHeader } from './SettingsSection';
@@ -14,17 +15,13 @@ export function FormLabel({
   children: ReactNode;
 }) {
   return (
-    <label className="block space-y-1">
-      <Text variant="label" className="block">
-        {label}
-      </Text>
-      {children}
-      {hint && (
-        <Text variant="description" className="block">
-          {hint}
-        </Text>
-      )}
-    </label>
+    <div className="grid min-w-0 grid-cols-[fit-content(90%)_1fr] items-center gap-y-1">
+      <label className="contents">
+        <Text variant="label" className="break-words">{label}</Text>
+        <span className="col-span-2 row-start-2 min-w-0">{children}</span>
+      </label>
+      <SettingInfo label={label} hint={hint} />
+    </div>
   );
 }
 

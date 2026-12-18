@@ -61,7 +61,12 @@ describe('simplified thinking modes in the Application column', () => {
     vi.spyOn(GatewayClient.prototype, 'setting').mockReturnValue(new Promise(() => {}));
     await openApplication();
     expect(screen.getByText('Simplified thinking modes')).toBeVisible();
+    expect(screen.queryByText(/Offer quick, balanced and deep/)).toBeNull();
+    const info = screen.getByRole('button', { name: 'About Simplified thinking modes' });
+    await userEvent.click(info);
     expect(screen.getByText(/Offer quick, balanced and deep/)).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByText(/Offer quick, balanced and deep/)).toBeNull();
     expect(screen.queryByRole('switch', { name: /Simplified thinking modes/ })).toBeNull();
   });
 
@@ -94,6 +99,7 @@ describe('simplified thinking modes in the Application column', () => {
       name: 'Simplified thinking modes: on',
     });
     expect(read).toHaveBeenCalledWith('simplified_thinking_modes', expect.any(AbortSignal));
+    await userEvent.click(screen.getByRole('button', { name: 'About Simplified thinking modes' }));
     expect(screen.getByText('Step through quick, balanced and deep.')).toBeVisible();
 
     await userEvent.click(on);

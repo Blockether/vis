@@ -1,3 +1,4 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -148,15 +149,9 @@ function ListHeader({
 }) {
   return (
     <legend className="flex w-full items-center justify-between gap-2">
-      <span className="min-w-0">
-        <Text variant="label" className="block truncate">
-          {children}
-        </Text>
-        {hint && (
-          <Text variant="description" className="mt-0.5 block">
-            {hint}
-          </Text>
-        )}
+      <span className="flex min-w-0 items-center">
+        <Text variant="label" className="truncate">{children}</Text>
+        <SettingInfo label={label} hint={hint} />
       </span>
       <Button size="icon" variant="ghost" aria-label={label} title={label} onClick={(event) => onAdd(event.currentTarget)}>
         <PlusIcon className="size-4" />
@@ -176,7 +171,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
   const bodyId = useId();
   return (
     <fieldset className="min-w-0 space-y-3">
-      <legend className="w-full">
+      <legend className="flex w-full items-center">
         <Button
           variant="plain"
           nativeClick
@@ -189,17 +184,13 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
             <Text variant="label" ink="inherit" className="block">
               {setting.label}<SettingTag />
             </Text>
-            {setting.description && (
-              <Text variant="description" className="mt-0.5 block">
-                {setting.description}
-              </Text>
-            )}
           </span>
           {/* The chevron stands on the trailing rail of the add marks under it. */}
           <span className="flex size-8 shrink-0 items-center justify-center mouse:size-7">
             <ChevronIcon open={isOpen} className="size-3 text-dialog-hint" />
           </span>
         </Button>
+        <SettingInfo label={setting.label} hint={setting.description} />
       </legend>
       <CollapsibleContent open={isOpen} id={bodyId} className="space-y-3 ps-3 sm:ps-4">
         {children}
@@ -391,13 +382,9 @@ function ToggleRow({
 }) {
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <Text variant="label" className="block">
-          {label}
-        </Text>
-        <Text variant="description" className="block">
-          {hint}
-        </Text>
+      <div className="flex min-w-0 flex-1 items-center">
+        <Text variant="label">{label}</Text>
+        <SettingInfo label={name} hint={hint} />
       </div>
       <Switch size={density === 'compact' ? 'sm' : 'default'} label={name} checked={isOn} disabled={disabled} onCheckedChange={onClick} />
     </div>

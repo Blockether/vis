@@ -1,3 +1,4 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { useContext, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -160,11 +161,9 @@ export function PresetsField({
 
   return (
     <div className="flex min-w-0 flex-col gap-3 px-3 py-2 sm:px-4">
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-        {toggle.description && (
-          <Text as="p" variant="description" className="mt-0.5 break-words">{toggle.description}</Text>
-        )}
+        <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
       <div className="flex min-w-0 items-center gap-2 mouse:gap-1">

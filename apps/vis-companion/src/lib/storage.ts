@@ -4,6 +4,7 @@
 // connection (url + token) plus the active connection id are stored here so the
 // app reconnects to the SAME gateway the TUI/other channels use.
 
+import { appearance, type Appearance } from './appearance';
 import { Preferences } from '@capacitor/preferences';
 import { bridged } from './bridge';
 import { forgetNotifyVerdict } from './notify-verdict';
@@ -226,6 +227,28 @@ export async function getPrimaryConnection(): Promise<GatewayConn | null> {
   const primary = conns.find((c) => c.url === stored || c.url === legacy) ?? conns[0];
   if (primary.url !== stored) await setPrimaryUrl(primary.url);
   return primary;
+}
+
+const APPEARANCE_KEY = 'vis.appearance';
+
+export function loadAppearance(): Appearance {
+  return appearance(localGet(APPEARANCE_KEY));
+}
+
+export async function getAppearance(): Promise<Appearance> {
+  return appearance(await getRaw(APPEARANCE_KEY));
+}
+
+export async function saveAppearance(value: Appearance): Promise<void> {
+  await setRaw(APPEARANCE_KEY, JSON.stringify(value));
+}
+
+export function watchAppearance(receive: (value: Appearance) => void): () => void {
+  const hear = (event: StorageEvent) => {
+    if (event.key === null || event.key === APPEARANCE_KEY) receive(loadAppearance());
+  };
+  globalThis.addEventListener?.('storage', hear);
+  return () => globalThis.removeEventListener?.('storage', hear);
 }
 
 /**

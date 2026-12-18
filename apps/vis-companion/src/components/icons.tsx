@@ -15,6 +15,7 @@ import {
   Brain,
   Coffee,
   CircleHelp,
+  Info,
   Unplug,
   FileDiff,
   CodeXml,
@@ -233,6 +234,10 @@ export function PairLinkIcon({ className }: { className?: string }) {
 
 export function PairIcon({ className }: { className?: string }) {
   return <Mark icon={ArrowRight} className={className} />;
+}
+
+export function InfoIcon({ className }: { className?: string }) {
+  return <Mark icon={Info} className={className} />;
 }
 
 /** Opens an explanation. A ringed question mark, not a `?` set in the body font. */

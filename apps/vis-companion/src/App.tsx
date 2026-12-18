@@ -1780,7 +1780,7 @@ function AppNameRow({ onSettings, onMachines, onSearch }: {
   };
   return (
     <div data-app-name className="flex min-h-11 items-center gap-2 pr-2 pl-4 mouse:min-h-9 mouse:pr-1.5">
-      <button
+      <Button variant="plain"
         ref={trigger}
         type="button"
         aria-label={`${name} menu`}
@@ -1791,7 +1791,7 @@ function AppNameRow({ onSettings, onMachines, onSearch }: {
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-3.5 shrink-0 text-dialog-hint" />
-      </button>
+      </Button>
       <Button
         size="icon"
         variant="ghost"

@@ -228,7 +228,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
       data-tauri-drag-region={isWindowTop || undefined}
       className={cn(
         dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions }),
-        band && 'bg-panel-2 text-foreground',
+        band && 'min-h-9 bg-panel-2 text-foreground mouse:min-h-8',
         className,
       )}
     >

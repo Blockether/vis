@@ -10,7 +10,7 @@ export const dropdownMenuContentVariants = cva('', {
   defaultVariants: { size: 'default' },
 });
 
-export const dropdownMenuLabelText = 'px-3 py-2 font-mono text-chip font-bold uppercase tracking-[0.08em]';
+export const dropdownMenuLabelText = 'px-2 py-1 font-mono text-chip font-bold uppercase tracking-[0.08em]';
 
 // loud -> default, quiet -> muted, accent -> accent.
 export const dropdownMenuLabelVariants = cva('', {
@@ -21,13 +21,13 @@ export const dropdownMenuLabelVariants = cva('', {
       accent: 'border-b border-accent bg-accent text-accent-foreground',
     },
     hasClose: {
-      true: 'flex min-h-12 shrink-0 items-stretch mouse:min-h-9',
+      true: 'flex min-h-9 shrink-0 items-stretch mouse:min-h-7',
       false: 'truncate',
     },
   },
   compoundVariants: [
     { hasClose: false, variant: ['default', 'muted'], class: dropdownMenuLabelText },
-    { hasClose: false, variant: 'accent', class: 'px-3 py-2 font-mono text-ui font-bold' },
+    { hasClose: false, variant: 'accent', class: 'px-2 py-1 font-mono text-ui font-bold' },
   ],
   defaultVariants: { variant: 'default', hasClose: false },
 });
@@ -37,8 +37,8 @@ export const dropdownMenuItemVariants = cva('', {
   variants: {
     variant: { default: null, destructive: null, back: null },
     size: {
-      default: 'group/menu-item flex min-h-11 items-center gap-2 pl-3 pt-2 text-left transition-colors duration-150 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none mouse:min-h-9',
-      sm: 'flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:bg-hover mouse:min-h-7',
+      default: 'group/menu-item flex min-h-8 items-center gap-1.5 pl-2 pt-1 text-left transition-colors duration-150 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none mouse:min-h-7',
+      sm: 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:bg-hover mouse:min-h-7',
     },
     hasAction: { true: null, false: null },
   },
@@ -46,9 +46,9 @@ export const dropdownMenuItemVariants = cva('', {
     { size: 'default', variant: 'default', class: 'focus-visible:bg-hover' },
     { size: 'default', variant: 'destructive', class: 'focus-visible:bg-err-surface' },
     // The border takes 1px of the bottom padding so a centered badge stays on a whole pixel.
-    { size: 'default', hasAction: false, class: 'w-full border-b border-edge pb-[7px] pr-3' },
-    { size: 'default', hasAction: true, class: 'min-w-0 flex-1 pb-2 pr-0.5' },
-    { size: 'sm', variant: ['default', 'destructive'], class: 'py-1.5 enabled:hover:bg-hover disabled:opacity-50' },
+    { size: 'default', hasAction: false, class: 'w-full border-b border-edge pb-[3px] pr-2' },
+    { size: 'default', hasAction: true, class: 'min-w-0 flex-1 pb-1 pr-0.5' },
+    { size: 'sm', variant: ['default', 'destructive'], class: 'py-1 enabled:hover:bg-hover disabled:opacity-50' },
     { size: 'sm', variant: 'default', class: 'text-white' },
     { size: 'sm', variant: 'destructive', class: 'text-err-ink' },
     { size: 'sm', variant: 'back', class: 'text-dialog-hint hover:bg-hover' },

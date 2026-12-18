@@ -1,3 +1,4 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
 import { homeifyPath } from '../../lib/path';
@@ -151,15 +152,9 @@ export function StringSetting({
         }
       }}
     >
-      <div className="min-w-0">
-        <Text as="p" variant="label" className="break-words">
-          {toggle.label}<SettingTag />
-        </Text>
-        {toggle.description && (
-          <Text as="p" variant="description" className="mt-0.5 break-words">
-            {toggle.description}
-          </Text>
-        )}
+      <div className="flex min-w-0 items-center">
+        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
+        <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {multiline ? <textarea aria-label={toggle.label} value={draft} disabled={busy || disabled}
         className="min-h-24 w-full rounded-md border border-field-edge bg-input p-2 font-mono text-meta"
@@ -249,15 +244,9 @@ export function SecretSetting({
     );
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-2 sm:px-4">
-      <div className="min-w-0">
-        <Text as="p" variant="label" className="break-words">
-          {toggle.label}<SettingTag />
-        </Text>
-        {toggle.description && (
-          <Text as="p" variant="description" className="mt-0.5 break-words">
-            {toggle.description}
-          </Text>
-        )}
+      <div className="flex min-w-0 items-center">
+        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
+        <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* On a phone the actions take their own line, so the label keeps the width. */}
       <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-2 sm:col-span-1">
@@ -400,15 +389,9 @@ export function ValueSetting({
     >
       {/* A list's own legend holds the label, the description and its add action. */}
       {!ownsLegend(toggle) && (
-        <div>
-          <Text as="p" variant="label">
-            {toggle.label}<SettingTag />
-          </Text>
-          {toggle.description && (
-            <Text as="p" variant="description" className="mt-0.5">
-              {toggle.description}
-            </Text>
-          )}
+        <div className="flex min-w-0 items-center">
+          <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
+          <SettingInfo label={toggle.label} hint={toggle.description} />
         </div>
       )}
       {/* Safari counts a flex-item fieldset's legend twice in its height; a block parent avoids it. */}
@@ -563,18 +546,17 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
           <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
         ) : (
-          <div className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] ${head || toggle.type === 'boolean' ? 'items-center' : 'items-start'} gap-x-4 gap-y-2 px-3 py-2 sm:px-4`}>
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-1 sm:px-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="break-words">{toggle.label}</Text>
+                {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
                   <span className="bg-thinking-surface px-1 font-mono text-ui text-warn">Experimental</span>
                 )}
                 <SettingTag />
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
               </div>
-              {/* The row that names an extension omits the shared Auto/On/Off explanation. */}
-              {!head && toggle.description && <Text as="p" variant="description" className="mt-0.5 break-words">{toggle.description}</Text>}
             </div>
             {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={onToggle} />}
             {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void onPick(value)} />}

@@ -1,9 +1,10 @@
+import { SettingInfo } from '@/components/ui/setting-info';
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
 import { useBrand } from '../lib/brand';
-import { paintThemePref } from '../lib/theme';
+import { paintAppearance, paintThemePref } from '../lib/theme';
 import {
   setCodeShown,
   setStepsSummarized,
@@ -14,6 +15,9 @@ import {
   DEFAULT_SPEECH_PREFS,
   getSpeechPrefs,
   getThemePref,
+  loadAppearance,
+  saveAppearance,
+  watchAppearance,
   setThemePref,
   watchThemePref,
 } from '../lib/storage';
@@ -24,7 +28,6 @@ import {
   FileTreeIcon,
   LogIcon,
   MinusIcon,
-  PaletteIcon,
   PlusIcon,
   ProjectsIcon,
   SearchIcon,
@@ -33,14 +36,15 @@ import {
   ThinkingIcon,
   AddressIcon,
 } from '../components/icons';
-import { AUTO_THEME_PREF, THEMES } from '../lib/themes.generated';
+import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { CloseButton, Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { ItemChoiceCell } from '@/components/ui/item';
+import { AppearanceRows } from './settings/AppearanceRows';
+import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
@@ -54,10 +58,10 @@ import {
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { MachineSettings, machineSections, searchMachine, type MachineSection } from './settings/MachineSettings';
 import { machineLabel } from '../lib/fleet';
-import { SettingsBandsOpen, SettingsCards, SettingsPanel } from './settings/SettingsLayout';
+import { SettingsBandsOpen, SettingsCards } from './settings/SettingsLayout';
 
 /** One page of the settings screen: this device's own, the paired machines, or a machine section. */
-type Page = 'app:general' | 'app:theme' | 'app:diagnostics' | 'machines' | MachineSection;
+type Page = 'app:general' | 'app:diagnostics' | 'machines' | MachineSection;
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 /** Icon for one settings page in the section list. */
@@ -72,7 +76,6 @@ function pageIcon(id: Page) {
     extensions: AppsIcon,
     machines: AddressIcon,
     'app:general': SettingsIcon,
-    'app:theme': PaletteIcon,
     'app:diagnostics': LogIcon,
   };
   return icons[id] ?? SettingsIcon;
@@ -154,6 +157,7 @@ export function SettingsDialog({
   const showCode = useCodeShown();
   const local = useLocalEngine();
   const summarizeSteps = useStepsSummarized();
+  const [appearance, setAppearance] = useState(loadAppearance);
   const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
   // A white label with a theme has one palette, so there is nothing to choose.
   const hasBrandTheme = useBrand().theme !== undefined;
@@ -195,6 +199,7 @@ export function SettingsDialog({
 
   // A choice in another tab: `main.tsx` paints it, and this marks it as the current one.
   useEffect(() => watchThemePref(setPref), []);
+  useEffect(() => watchAppearance(setAppearance), []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -405,20 +410,18 @@ export function SettingsDialog({
       : []),
   ].filter((row) => hit(row.label, row.description ?? ''));
   const isEngineShown = hit('Vis on this computer', 'update');
-  const isAutoThemeShown = hit('Theme', 'Auto', 'Follows the system');
-  const themeChoices = THEMES.filter((choice) => hit('Theme', choice.label));
-  const isThemeShown = !hasBrandTheme && (isAutoThemeShown || themeChoices.length > 0);
+  const shown = appearanceMatches(needle, hasBrandTheme);
+  const hasAppearance = shown.theme || shown.font || shown.accent;
   const isDiagnosticsShown = hit('Diagnostics');
   const isAppEmpty =
     Boolean(needle) &&
     !(local.engine && isEngineShown) &&
     appRows.length === 0 &&
-    !isThemeShown &&
+    !hasAppearance &&
     !isDiagnosticsShown;
 
   const sectionTitle = (id: Page) =>
     id === 'app:general' ? 'General'
-      : id === 'app:theme' ? 'Appearance'
         : id === 'app:diagnostics' ? 'Diagnostics'
           : id === 'machines' ? 'Machines'
             : sections.find((section) => section.id === id)?.title ?? 'General';
@@ -467,6 +470,20 @@ export function SettingsDialog({
           No application settings match “{search.trim()}”.
         </Text>
       )}
+      {hasAppearance && (
+        <AppearanceRows
+          show={shown}
+          theme={pref}
+          busy={pending !== null}
+          value={appearance}
+          onTheme={chooseTheme}
+          onChange={(next) => {
+            setAppearance(next);
+            paintAppearance(next);
+            void saveAppearance(next).catch((error: Error) => setErr(error.message));
+          }}
+        />
+      )}
       <div className="min-w-0 divide-y divide-edge bg-panel empty:hidden">
         {/* Only the desktop app has this state: Vis on this computer and its update. */}
         {local.engine && isEngineShown && (
@@ -490,55 +507,18 @@ export function SettingsDialog({
             className={
               row.isStacked
                 ? 'space-y-3 px-3 py-3 sm:px-4'
-                : 'flex items-center justify-between gap-4 px-3 py-3 sm:px-4'
+                : 'flex items-center justify-between gap-2 px-3 py-1 sm:px-4'
             }
           >
-            <div className="min-w-0 space-y-1">
-              <Text as="p" variant="label">
-                {row.label}
-              </Text>
-              {row.description && (
-                <Text as="p" variant="description">
-                  {row.description}
-                </Text>
-              )}
+            <div className="flex min-w-0 items-center">
+              <Text as="p" variant="label">{row.label}</Text>
+              <SettingInfo label={row.label} hint={row.description} />
             </div>
             {row.control}
           </div>
         ))}
       </div>
     </>
-  );
-  const appTheme = isThemeShown && (
-    <SettingsPanel title="Theme">
-      <div className="grid grid-cols-1 gap-px bg-edge">
-        {/* NO MODE COLUMN. Every theme is named `Blockether Light`, `Solarized
-            Dark`, `Vis Light`, so a trailing `light`/`dark` restated the last word
-            of its own row six times down the list. The name is the whole answer. */}
-        {isAutoThemeShown && (
-          <ItemChoiceCell
-            title="Auto"
-            sub="Follows the system"
-            variant="list"
-            selected={pref === AUTO_THEME_PREF}
-            isLeaf
-            disabled={pending?.startsWith('theme:') ?? false}
-            onClick={() => void chooseTheme(AUTO_THEME_PREF)}
-          />
-        )}
-        {themeChoices.map((choice) => (
-          <ItemChoiceCell
-            key={choice.id}
-            title={choice.label}
-            variant="list"
-            selected={pref === choice.id}
-            isLeaf
-            disabled={pending?.startsWith('theme:') ?? false}
-            onClick={() => void chooseTheme(choice.id)}
-          />
-        ))}
-      </div>
-    </SettingsPanel>
   );
   const appDiagnostics = isDiagnosticsShown && (
     <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
@@ -632,7 +612,6 @@ export function SettingsDialog({
       <div className="divide-y divide-edge-strong">
         {machinesList((conn) => machineSettings(conn))}
         {appGeneral}
-        {appTheme}
         {appDiagnostics}
       </div>
     </SettingsBandsOpen.Provider>
@@ -640,7 +619,6 @@ export function SettingsDialog({
     <SettingsBandsOpen.Provider key={page} value={bandsOpen || page !== 'machines'}>
      <SettingsCards.Provider value={page !== 'machines'}>
       {page === 'app:general' ? appGeneral
-        : page === 'app:theme' ? appTheme
           : page === 'app:diagnostics' ? appDiagnostics
             : page === 'machines' ? machinesList()
               // A machine that has not answered shows its row, with its retry, not an empty page.
@@ -734,7 +712,6 @@ export function SettingsDialog({
                 {navGroup('Application', (
                   <>
                     {navItem('app:general')}
-                    {!hasBrandTheme && navItem('app:theme')}
                     {navItem('app:diagnostics')}
                   </>
                 ))}

@@ -1,5 +1,6 @@
 import { currentBrand } from './brand';
-import { loadThemePrefSync } from './storage';
+import type { Appearance } from './appearance';
+import { loadAppearance, loadThemePrefSync } from './storage';
 import {
   AUTO_THEME_PREF,
   AUTO_THEMES,
@@ -43,6 +44,7 @@ export function applyTheme(theme: ThemeChoice): void {
   for (const [name, color] of Object.entries(colors)) root.style.setProperty(name, color);
   brandColors = Object.keys(colors);
 
+  paintAppearance(loadAppearance());
   const chrome = colors['--bg'] ?? theme.chrome;
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeMeta && themeMeta.content !== chrome) themeMeta.content = chrome;
@@ -95,4 +97,13 @@ export function followSystemTheme(): () => void {
  */
 export function paintStoredTheme(): ThemeChoice {
   return paintThemePref(loadThemePrefSync());
+}
+
+
+export function paintAppearance({ font, accent }: Appearance): void {
+  const { dataset } = document.documentElement;
+  if (font === 'jetbrains') delete dataset.font;
+  else dataset.font = font;
+  if (accent === 'default' || currentBrand().theme) delete dataset.accent;
+  else dataset.accent = accent;
 }
