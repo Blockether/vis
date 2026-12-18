@@ -4274,7 +4274,15 @@ export function SessionScreen({
           // grown composer and simply stays there: following is silently broken
           // until the next chunk snaps the view back by the whole accumulated
           // gap. Re-pin in the frame it grew — one line, not a leap.
-          if (!shellMoved) composerOnly = !followingRef.current;
+          // The footer grew (queue, draft): a reader at the end stays at the end.
+          if (!shellMoved) {
+            const wasAtEnd = box.scrollHeight - box.scrollTop - previous <= 64;
+            if (!followingRef.current && wasAtEnd && previous > height && !readerOwnsScroll()) {
+              followingRef.current = true;
+              followEnd(box);
+            }
+            composerOnly = !followingRef.current;
+          }
           else if (followingRef.current && !submitScrollActiveRef.current && !readerOwnsScroll()) {
             // Pin in THIS callback, not in the frame after it. A
             // `ResizeObserver` still runs before the browser paints, so writing
