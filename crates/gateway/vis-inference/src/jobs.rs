@@ -84,48 +84,71 @@ impl Jobs {
         let jobs = self.clone();
         tokio::task::spawn_blocking(move || {
             jobs.advance(&id, "preparing", 0, None, None);
-            let result = match work {
-                SpeechBatch::Transcribe {
-                    wav,
-                    engine,
-                    preserve_audio,
-                } => {
-                    jobs.advance(&id, "transcribing", 0, None, None);
-                    worker
-                        .transcribe(&engine, &wav, preserve_audio, |progress| {
-                            if progress < 100 {
-                                jobs.advance(&id, "transcribing", progress, None, None);
-                            }
-                        })
-                        .map(|row| (row, None))
-                }
-                SpeechBatch::Synthesize(request) => {
-                    jobs.advance(&id, "synthesizing", 0, None, None);
-                    worker.synthesize(&request, |progress| {
-                        jobs.advance(&id, "synthesizing", progress, None, None);
-                    }).map(|(rate, audio)| (json!({"audio":{
-                        "media_type":"audio/wav", "bytes":audio.bytes.len(), "sample_rate":rate
-                    }}), Some(audio)))
-                }
-            };
-            match result {
-                Ok((row, audio)) => jobs.advance(&id, "done", 100, Some(row), audio),
-                Err(error) => jobs.advance(&id, "failed", 0, Some(json!({"error":error})), None),
-            }
+            let result = jobs.run_local(&id, &worker, work);
+            jobs.finish(&id, result.map_err(|error| json!(error)));
         });
         Ok(row)
     }
 
-    /// Run `work` on a provider engine. The provider reports no progress.
+    fn run_local(
+        &self,
+        id: &str,
+        worker: &Worker,
+        work: SpeechBatch,
+    ) -> Result<(Value, Option<Audio>), String> {
+        match work {
+            SpeechBatch::Transcribe {
+                wav,
+                engine,
+                preserve_audio,
+            } => {
+                self.advance(id, "transcribing", 0, None, None);
+                worker
+                    .transcribe(&engine, &wav, preserve_audio, |progress| {
+                        if progress < 100 {
+                            self.advance(id, "transcribing", progress, None, None);
+                        }
+                    })
+                    .map(|row| (row, None))
+            }
+            SpeechBatch::Synthesize(request) => {
+                self.advance(id, "synthesizing", 0, None, None);
+                worker
+                    .synthesize(&request, |progress| {
+                        self.advance(id, "synthesizing", progress, None, None);
+                    })
+                    .map(|(rate, audio)| {
+                        (
+                            json!({"audio":{
+                        "media_type":"audio/wav", "bytes":audio.bytes.len(), "sample_rate":rate
+                    }}),
+                            Some(audio),
+                        )
+                    })
+            }
+        }
+    }
+
+    fn finish(&self, id: &str, result: Result<(Value, Option<Audio>), Value>) {
+        match result {
+            Ok((row, audio)) => self.advance(id, "done", 100, Some(row), audio),
+            Err(error) => self.advance(id, "failed", 0, Some(json!({"error": error})), None),
+        }
+    }
+
+    /// Run `work` on a provider engine. The provider reports no progress. When
+    /// it fails and a local engine is installed, the local engine does the work;
+    /// the row then names that engine and the provider error under `fallback`.
     pub(crate) fn submit_remote(
         self: &Arc<Self>,
         remote: std::rc::Rc<dyn RemoteSpeech>,
+        worker: Arc<Worker>,
         work: SpeechBatch,
     ) -> Result<Value, ApiError> {
         let (id, row) = self.admit(&work)?;
         let jobs = self.clone();
         tokio::task::spawn_local(async move {
-            let result = match work {
+            let result = match work.clone() {
                 SpeechBatch::Transcribe { engine, wav, .. } => {
                     jobs.advance(&id, "transcribing", 0, None, None);
                     remote
@@ -142,13 +165,35 @@ impl Jobs {
                     })
                 }
             };
-            match result {
-                Ok((row, audio)) => jobs.advance(&id, "done", 100, Some(row), audio),
-                Err(error) => {
-                    let error = error.envelope()["error"]["message"].clone();
-                    jobs.advance(&id, "failed", 0, Some(json!({"error": error})), None)
-                }
-            }
+            let error = match result {
+                Ok(done) => return jobs.finish(&id, Ok(done)),
+                Err(error) => error.envelope()["error"]["message"].clone(),
+            };
+            let Some(local) = local_fallback(&worker, work) else {
+                return jobs.finish(&id, Err(error));
+            };
+            let engine = match &local {
+                SpeechBatch::Transcribe { engine, .. } => engine.clone(),
+                SpeechBatch::Synthesize(request) => request.engine.clone(),
+            };
+            let run = jobs.clone();
+            let task_id = id.clone();
+            let result =
+                tokio::task::spawn_blocking(move || run.run_local(&task_id, &worker, local))
+                    .await
+                    .unwrap_or_else(|_| Err("The local speech engine failed".into()));
+            let result = result
+                .map(|(mut row, audio)| {
+                    row["fallback"] = json!({"engine": engine, "error": error});
+                    (row, audio)
+                })
+                .map_err(|local| {
+                    json!(format!(
+                        "{}; local {engine}: {local}",
+                        error.as_str().unwrap_or("The provider failed")
+                    ))
+                });
+            jobs.finish(&id, result);
         });
         Ok(row)
     }
@@ -227,5 +272,28 @@ impl Jobs {
             let next = (row["is_done"] != true).then_some((None, updates));
             Some((row, next))
         }))
+    }
+}
+
+/// The same work on an installed local engine, or `None` when none is installed.
+pub(crate) fn local_fallback(worker: &Worker, work: SpeechBatch) -> Option<SpeechBatch> {
+    let ready = worker.live_readiness();
+    match work {
+        SpeechBatch::Transcribe {
+            wav,
+            preserve_audio,
+            ..
+        } => ready.asr.then(|| SpeechBatch::Transcribe {
+            engine: crate::asr::ENGINE.into(),
+            wav,
+            preserve_audio,
+        }),
+        SpeechBatch::Synthesize(request) => ready.tts.map(|engine| {
+            SpeechBatch::Synthesize(vis_gateway_core::ports::SpeechWork {
+                engine: engine.into(),
+                voice: None,
+                ..request
+            })
+        }),
     }
 }

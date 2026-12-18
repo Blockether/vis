@@ -450,7 +450,9 @@ impl Inference for NativeInference {
                 SpeechBatch::Synthesize(work) => &work.engine,
             };
             match self.remote_for(engine) {
-                Some(remote) => self.jobs.submit_remote(remote?.clone(), work),
+                Some(remote) => self
+                    .jobs
+                    .submit_remote(remote?.clone(), self.work.clone(), work),
                 None => self.jobs.submit(self.work.clone(), work),
             }
         })
@@ -459,9 +461,20 @@ impl Inference for NativeInference {
     fn synthesize(&self, request: SpeechWork) -> ApiFuture<'_, Audio> {
         let work = self.work.clone();
         Box::pin(async move {
-            if let Some(remote) = self.remote_for(&request.engine) {
-                return remote?.synthesize(request).await;
-            }
+            let request = match self.remote_for(&request.engine) {
+                None => request,
+                Some(remote) => {
+                    let error = match remote?.synthesize(request.clone()).await {
+                        Ok(audio) => return Ok(audio),
+                        Err(error) => error,
+                    };
+                    // The provider failed: speak with an installed local engine.
+                    match jobs::local_fallback(&work, SpeechBatch::Synthesize(request)) {
+                        Some(SpeechBatch::Synthesize(local)) => local,
+                        _ => return Err(error),
+                    }
+                }
+            };
             blocking(move || work.synthesize(&request, |_| {}))
                 .await
                 .map(|(_, audio)| audio)
@@ -550,6 +563,67 @@ mod tests {
 
     /// A download of an opt-in model that is not on disk yet takes on new terms; every
     /// other asset downloads on its own.
+    #[test]
+    fn a_failed_provider_without_local_engines_reports_the_provider_error() {
+        struct Down;
+        impl RemoteSpeech for Down {
+            fn engines(&self, _: Direction) -> Vec<SpeechEngine> {
+                Vec::new()
+            }
+            fn transcribe(
+                &self,
+                _: String,
+                _: Vec<u8>,
+                _: Option<String>,
+            ) -> ApiFuture<'_, String> {
+                Box::pin(async { Err(ApiError::new(502, "x", "quota").public("quota")) })
+            }
+            fn synthesize(&self, _: SpeechWork) -> ApiFuture<'_, Audio> {
+                Box::pin(async { Err(ApiError::new(502, "x", "quota").public("quota")) })
+            }
+        }
+        let home = std::env::temp_dir().join(format!("vis-remote-down-{}", std::process::id()));
+        let port = NativeInference::open(&home);
+        port.bind_remote(Rc::new(Down));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        let (spoken, row) = local.block_on(&runtime, async {
+            let spoken = port
+                .synthesize(SpeechWork {
+                    engine: "openai/gpt-4o-mini-tts".into(),
+                    voice: None,
+                    text: "Hi".into(),
+                    seed: None,
+                    language: None,
+                })
+                .await;
+            let job = port
+                .submit(SpeechBatch::Transcribe {
+                    engine: "openai-codex/transcribe".into(),
+                    wav: b"RIFF".to_vec(),
+                    preserve_audio: false,
+                })
+                .await
+                .unwrap();
+            let id = job["id"].as_str().unwrap().to_owned();
+            let mut row = Value::Null;
+            for _ in 0..200 {
+                row = port.speech_job(id.clone()).await.unwrap().unwrap();
+                if row["is_done"] == true {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            (spoken, row)
+        });
+        assert!(spoken.is_err());
+        assert_eq!(row["phase"], "failed");
+        assert_eq!(row["error"], "quota");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn provider_engines_join_the_catalog_and_take_their_own_work() {
         use std::cell::RefCell;
