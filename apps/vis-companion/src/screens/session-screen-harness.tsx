@@ -101,6 +101,8 @@ export function renderSessionScreen({
     // Retaining an attachment hands back the RELEASE, synchronously.
     retainAttachment: () => () => {},
     attachmentUrl: () => Promise.resolve(null),
+    // The model picker listens for quota reads; the release is synchronous.
+    onProviderLimits: () => () => {},
     ...clientOverrides,
   };
   // With no read already in flight, a cold open's `openingTranscript` IS a newest-page

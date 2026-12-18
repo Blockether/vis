@@ -1,11 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useRef } from 'react';
 
-import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { FastIcon, ReasoningIcon, ThinkingIcon, VerbosityIcon } from './icons';
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import { Button } from '@/components/ui/button';
 
 type CycleControl = {
@@ -44,108 +40,6 @@ export type ComposerResponseControlsModel = {
   speed?: CycleControl;
 };
 
-/**
- * With simplified thinking modes off, the reasoning chip opens the list of levels,
- * and a tap on a row picks that level. A provider can offer six or more exact levels.
- */
-function ReasoningChoice({ control }: { control: ChoiceControl }) {
-  const [menu, setMenu] = useState<MenuPosition | null>(null);
-  const close = useCallback(() => setMenu(null), []);
-  // C-x m r opens the same list under the chip.
-  const anchor = useId();
-  useCommands({
-    'pick-reasoning':
-      !control.busy &&
-      (() => {
-        const chip = document.querySelector(`[data-command-anchor="${CSS.escape(anchor)}"]`);
-        if (chip) setMenu(menuPosition(chip.getBoundingClientRect(), MENU_WIDTH));
-      }),
-  });
-  // Escape belongs to the open list. The screen under it reads Escape as "cancel
-  // the running turn", so the list catches the key first.
-  useEffect(() => {
-    if (!menu) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [menu, close]);
-
-  return (
-    <>
-      <Button
-        variant="meta-picker"
-        size="sm"
-        className="shrink-0"
-        data-command-anchor={anchor}
-        onClick={(event) =>
-          setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
-        }
-        disabled={control.busy}
-        aria-busy={control.busy}
-        aria-haspopup="dialog"
-        aria-expanded={menu !== null}
-        aria-live="polite"
-        aria-label={`${control.label} — ${control.value}, choose a level`}
-        title={`${control.label}: ${control.value} — choose a level`}
-      >
-        <ReasoningIcon className="size-3" />
-        <span
-          key={control.value}
-          className="inline-block animate-chip-swap motion-reduce:animate-none"
-        >
-          {control.value}
-        </span>
-      </Button>
-      {menu && (
-        <DropdownMenu open onOpenChange={close}><DropdownMenuContent label={control.label} at={menu}>
-          {control.choices.map((choice) => (
-            <DropdownMenuItem
-              key={choice}
-              title={choice}
-              badge={choice === control.value ? 'current' : undefined}
-              onSelect={() => {
-                close();
-                if (choice !== control.value) void control.choose(choice);
-              }}
-            />
-          ))}
-        </DropdownMenuContent></DropdownMenu>
-      )}
-    </>
-  );
-}
-
-/** The simplified modes have three levels, so a tap on the chip steps to the next one. */
-function ReasoningCycle({ control }: { control: CycleControl }) {
-  useCommands({ 'pick-reasoning': !control.busy && control.cycle });
-  return (
-    <Button
-      variant="meta"
-      size="sm"
-      className="shrink-0"
-      onClick={() => void control.cycle()}
-      disabled={control.busy}
-      aria-busy={control.busy}
-      aria-live="polite"
-      aria-label={`${control.label} — ${control.value}, tap for the next level`}
-      title={`${control.label}: ${control.value} — tap to cycle`}
-    >
-      <ReasoningIcon className="size-3" />
-      <span
-        key={control.value}
-        className="inline-block animate-chip-swap motion-reduce:animate-none"
-      >
-        {control.value}
-      </span>
-    </Button>
-  );
-}
-
 /** A phone shows only the model, so the chips beside it keep their room. */
 function ModelName({ value }: { value: string }) {
   const cut = value.lastIndexOf('/') + 1;
@@ -157,16 +51,22 @@ function ModelName({ value }: { value: string }) {
   );
 }
 
-/** Provider and response knobs that apply to the next submitted turn. */
+/** The model of the next turn. Its picker holds the other knobs. */
 export function ComposerResponseControls({
   controls,
 }: {
   controls: ComposerResponseControlsModel;
 }) {
   const modelButton = useRef<HTMLButtonElement>(null);
-  // The C-x m keys run the same controls as the chips.
+  // Only the model shows here. Its picker holds reasoning, verbosity, thinking and
+  // speed; the C-x m keys still step them without opening it.
+  const reasoning = controls.reasoning;
   useCommands({
     'pick-model': () => controls.model.choose(modelButton.current),
+    'pick-reasoning':
+      reasoning &&
+      !reasoning.busy &&
+      ('cycle' in reasoning ? reasoning.cycle : () => controls.model.choose(modelButton.current)),
     'cycle-verbosity': controls.verbosity && !controls.verbosity.busy && controls.verbosity.cycle,
     'toggle-thinking-summary': controls.thinking && !controls.thinking.busy && controls.thinking.toggle,
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
@@ -189,73 +89,6 @@ export function ComposerResponseControls({
       >
         <ModelName value={controls.model.value} />
       </Button>
-
-      {controls.reasoning && (
-        <>
-          {'cycle' in controls.reasoning ? (
-            <ReasoningCycle control={controls.reasoning} />
-          ) : (
-            <ReasoningChoice control={controls.reasoning} />
-          )}
-        </>
-      )}
-
-      {controls.verbosity && (
-        <>
-          <Button
-            variant="meta"
-            size="sm"
-            className="shrink-0"
-            onClick={() => void controls.verbosity?.cycle()}
-            disabled={controls.verbosity.busy}
-            aria-busy={controls.verbosity.busy}
-            aria-live="polite"
-            aria-label={`${controls.verbosity.label} — ${controls.verbosity.value}, tap for the next level`}
-            title={`${controls.verbosity.label}: ${controls.verbosity.value} — tap to cycle`}
-          >
-            <VerbosityIcon className="size-3" />
-            {controls.verbosity.value}
-          </Button>
-        </>
-      )}
-
-      {controls.thinking && (
-        <>
-          <Button
-            variant="meta"
-            size="sm"
-            className="shrink-0"
-            onClick={() => void controls.thinking?.toggle()}
-            disabled={controls.thinking.busy}
-            aria-busy={controls.thinking.busy}
-            aria-pressed={controls.thinking.enabled}
-            aria-label={`Thinking summary — ${controls.thinking.enabled ? 'on' : 'off'}`}
-            title={`Thinking summary: ${controls.thinking.enabled ? 'on' : 'off'}`}
-          >
-            <ThinkingIcon className="size-3" />
-            {controls.thinking.enabled ? 'summarized' : 'omitted'}
-          </Button>
-        </>
-      )}
-
-      {controls.speed && (
-        <>
-          <Button
-            variant="meta"
-            size="sm"
-            className="shrink-0"
-            onClick={() => void controls.speed?.cycle()}
-            disabled={controls.speed.busy}
-            aria-busy={controls.speed.busy}
-            aria-live="polite"
-            aria-label={`${controls.speed.label} — ${controls.speed.value}`}
-            title={`${controls.speed.label}: ${controls.speed.value} — tap to cycle`}
-          >
-            <FastIcon className="size-3" />
-            {controls.speed.value}
-          </Button>
-        </>
-      )}
 
     </div>
   );

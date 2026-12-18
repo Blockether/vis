@@ -46,6 +46,38 @@ const toggle = (id: string, label: string, value: string, choices: string[]) => 
 
 afterEach(() => vi.unstubAllGlobals());
 
+type User = ReturnType<typeof userEvent.setup>;
+const SESSION_TARGET = { scope: 'session', target_id: 's1' };
+
+/** Open the model picker; its foot holds the next-turn knobs. */
+async function openPicker(user: User) {
+  if (!screen.queryByRole('dialog', { name: 'Model' })) {
+    await user.click(screen.getByRole('button', { name: 'Change provider and model' }));
+  }
+  return screen.getByRole('dialog', { name: 'Model' });
+}
+
+/** The knob group named `label` in the open picker, or null. */
+function knob(label: string) {
+  const dialog = screen.queryByRole('dialog', { name: 'Model' });
+  return dialog ? within(dialog).queryByRole('group', { name: label }) : null;
+}
+
+/** The chosen value of a picker knob, or null when the knob is absent. */
+function knobValue(label: string) {
+  const group = knob(label);
+  return group ? within(group).queryByRole('button', { pressed: true })?.textContent ?? null : null;
+}
+
+async function pick(user: User, label: string, value: string) {
+  const group = await waitFor(() => {
+    const found = knob(label);
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  await user.click(within(group).getByRole('button', { name: value }));
+}
+
 // User report 2026-12-02: the header told the session runtime, which is not news to the user.
 it('does not show the session runtime in the header', () => {
   const runtimeId = 'fixture';
@@ -100,7 +132,9 @@ describe('composer response controls', () => {
     expect(screen.getByRole('textbox', { name: 'Message Vis' })).not.toHaveFocus();
   });
 
-  it('orders reasoning, verbosity, then speed and cycles verbosity', async () => {
+  // User report: the reasoning, thinking summary and speed chips crowded the composer.
+  // Only the model shows there; its picker holds the next-turn knobs.
+  it('shows only the model under the composer and the knobs in its picker', async () => {
     const user = userEvent.setup();
     const reasoning = toggle('reasoning_level', 'Reasoning effort', 'balanced', [
       'low',
@@ -129,39 +163,30 @@ describe('composer response controls', () => {
       },
     });
 
-    const speedButton = await screen.findByRole('button', { name: 'Speed — normal' });
-    const verbosityButton = await screen.findByRole('button', {
-      name: /verbosity — low, tap for the next level/i,
-    });
-    const reasoningButton = screen.getByRole('button', { name: /reasoning effort — balanced/i });
-    // Each chip LEADS WITH A MARK: `◇`, `≡` and `»` used to stand in for
-    // one, in the body face, beside real icons.
-    expect(reasoningButton).toHaveTextContent('balanced');
-    expect(verbosityButton).toHaveTextContent('low');
-    expect(speedButton).toHaveTextContent('normal');
-    expect(
-      reasoningButton.compareDocumentPosition(verbosityButton) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(
-      verbosityButton.compareDocumentPosition(speedButton) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const dialog = await openPicker(user);
+    await waitFor(() => expect(knobValue('Speed')).toBe('normal'));
+    expect(knobValue('Reasoning effort')).toBe('balanced');
+    expect(knobValue('Verbosity')).toBe('low');
+    const order = within(dialog)
+      .getAllByRole('group')
+      .map((group) => group.getAttribute('aria-label'))
+      .filter((name) => ['Reasoning effort', 'Verbosity', 'Speed'].includes(name ?? ''));
+    expect(order).toEqual(['Reasoning effort', 'Speed', 'Verbosity']);
     // The GPT model has no thinking display, so its cached toggle stays hidden.
-    expect(screen.queryByRole('button', { name: /thinking summary/i })).not.toBeInTheDocument();
-    await user.click(verbosityButton);
+    expect(knob('Thinking summary')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(reasoning effort|verbosity|speed|thinking summary) —/i })).toBeNull();
 
-    expect(setSetting).toHaveBeenCalledWith('verbosity', 'cycle', undefined, { scope: 'session', target_id: 's1' });
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /verbosity — medium/i })).toBeInTheDocument(),
-    );
+    await pick(user, 'Verbosity', 'medium');
+    expect(setSetting).toHaveBeenCalledWith('verbosity', 'value', 'medium', SESSION_TARGET);
+    await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
   });
 
-  it('cycles Codex speed for this session', async () => {
+  it('picks Codex speed for this session', async () => {
     const user = userEvent.setup();
     const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
     let speed = toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']);
-    const setSetting = vi.fn(async () => {
-      const next = (speed.choices.indexOf(speed.value) + 1) % speed.choices.length;
-      speed = { ...speed, value: speed.choices[next]! };
+    const setSetting = vi.fn(async (_id: string, _action: string, value: string) => {
+      speed = { ...speed, value };
       return speed;
     });
     renderSessionScreen({
@@ -174,21 +199,19 @@ describe('composer response controls', () => {
       },
     });
 
-    for (const [index, value] of ['normal', 'fast', 'ultrafast', 'normal'].entries()) {
-      const button = await screen.findByRole('button', { name: `Speed — ${value}` });
-      if (index < 3) await user.click(button);
+    await openPicker(user);
+    for (const value of ['fast', 'ultrafast', 'normal']) {
+      await pick(user, 'Speed', value);
+      await waitFor(() => expect(knobValue('Speed')).toBe(value));
     }
     expect(setSetting).toHaveBeenCalledTimes(3);
-    expect(setSetting).toHaveBeenLastCalledWith(speed.id, 'cycle', undefined, {
-      scope: 'session',
-      target_id: 's1',
-    });
+    expect(setSetting).toHaveBeenLastCalledWith(speed.id, 'value', 'normal', SESSION_TARGET);
   });
 
   it.each([
     ['verbosity', 'Verbosity', ['low', 'medium', 'high']],
     ['codex_fast_mode', 'Speed', ['normal', 'fast', 'ultrafast']],
-  ] as const)('previews %s while saving, rolls back a refusal, and uses the gateway reply', async (id, label, choices) => {
+  ] as const)('keeps %s on a refusal and shows the gateway reply', async (id, label, choices) => {
     const user = userEvent.setup();
     const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
     const fleet = [routerProvider(codex.provider)];
@@ -209,24 +232,20 @@ describe('composer response controls', () => {
         setSetting,
       },
     });
-    const name = (value: string) => new RegExp(`^${label} — ${value}`);
-    const chip = (value: string) => screen.getByRole('button', { name: name(value) });
 
-    await user.click(await screen.findByRole('button', { name: name(choices[0]) }));
-    expect(chip(choices[1])).toBeDisabled();
-    expect(chip(choices[1])).toHaveAttribute('aria-busy', 'true');
-    expect(setSetting).toHaveBeenCalledWith(id, 'cycle', undefined, { scope: 'session', target_id: 's1' });
+    await openPicker(user);
+    await pick(user, label, choices[1]);
+    expect(setSetting).toHaveBeenCalledWith(id, 'value', choices[1], SESSION_TARGET);
     await act(async () => { refuse(new Error('Setting refused.')); });
-    expect(chip(choices[0])).toBeEnabled();
-    expect(screen.getByText('Setting refused.')).toBeVisible();
+    expect(knobValue(label)).toBe(choices[0]);
+    expect(screen.getByText('Setting refused.')).toBeInTheDocument();
 
-    await user.click(chip(choices[0]));
-    expect(chip(choices[1])).toBeDisabled();
+    await pick(user, label, choices[1]);
     await act(async () => { confirm({ ...setting, value: choices[2] }); });
-    expect(chip(choices[2])).toBeEnabled();
+    expect(knobValue(label)).toBe(choices[2]);
   });
 
-  it('does not apply an old cycle reply to another session', async () => {
+  it('does not apply an old reply to another session', async () => {
     const user = userEvent.setup();
     const codex = { provider: 'openai-codex', model: 'gpt-6-astra' };
     const setting = toggle('codex_fast_mode', 'Speed', 'normal', ['normal', 'fast', 'ultrafast']);
@@ -241,14 +260,13 @@ describe('composer response controls', () => {
         setSetting: () => confirmed,
       },
     });
-    const normal = { name: 'Speed — normal' };
-    await user.click(await screen.findByRole('button', normal));
-    expect(screen.getByRole('button', { name: 'Speed — fast' })).toBeDisabled();
+    await openPicker(user);
+    await pick(user, 'Speed', 'fast');
 
     view.rerenderSession('s2');
-    expect(await screen.findByRole('button', normal)).toBeEnabled();
     await act(async () => { confirm({ ...setting, value: 'fast' }); });
-    expect(screen.getByRole('button', normal)).toBeEnabled();
+    await openPicker(user);
+    await waitFor(() => expect(knobValue('Speed')).toBe('normal'));
   });
 
   describe('thinking summary switch', () => {
@@ -291,7 +309,8 @@ describe('composer response controls', () => {
       const user = userEvent.setup();
       let fail!: (error: Error) => void;
       const { view } = renderWithThinking(() => new Promise((_, reject) => { fail = reject; }));
-      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
+      await openPicker(user);
+      await pick(user, 'Thinking summary', 'omitted');
       view.rerenderSession('s2');
       await act(async () => fail(new Error('The store operation failed.')));
       expect(screen.queryByText('The store operation failed.')).not.toBeInTheDocument();
@@ -302,21 +321,17 @@ describe('composer response controls', () => {
       const setSetting = vi.fn(() => Promise.resolve({ ...thinking, enabled: false }));
       renderWithThinking(setSetting);
 
-      const thinkingButton = await screen.findByRole('button', { name: /thinking summary — on/i });
-      const reasoningButton = screen.getByRole('button', { name: /reasoning effort — balanced/i });
-      expect(thinkingButton).toHaveTextContent('summarized');
-      expect(
-        reasoningButton.compareDocumentPosition(thinkingButton) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-      await user.click(thinkingButton);
+      const dialog = await openPicker(user);
+      await waitFor(() => expect(knobValue('Thinking summary')).toBe('summarized'));
+      const order = within(dialog)
+        .getAllByRole('group')
+        .map((group) => group.getAttribute('aria-label'))
+        .filter((name) => ['Reasoning effort', 'Thinking summary'].includes(name ?? ''));
+      expect(order).toEqual(['Reasoning effort', 'Thinking summary']);
+      await pick(user, 'Thinking summary', 'omitted');
 
-      expect(setSetting).toHaveBeenCalledWith('thinking_summary', 'value', false, {
-        scope: 'session',
-        target_id: 's1',
-      });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: /thinking summary — off/i })).toHaveTextContent('omitted'),
-      );
+      expect(setSetting).toHaveBeenCalledWith('thinking_summary', 'value', false, SESSION_TARGET);
+      await waitFor(() => expect(knobValue('Thinking summary')).toBe('omitted'));
     });
 
     // Regression, user report: switching summarized and omitted was very slow. The word
@@ -332,11 +347,12 @@ describe('composer response controls', () => {
       );
       renderWithThinking(setSetting);
 
-      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
-      expect(screen.getByRole('button', { name: /thinking summary — off/i })).toHaveTextContent('omitted');
+      await openPicker(user);
+      await pick(user, 'Thinking summary', 'omitted');
+      expect(knobValue('Thinking summary')).toBe('omitted');
 
       await act(async () => fail(new Error('Gateway refused the setting')));
-      expect(screen.getByRole('button', { name: /thinking summary — on/i })).toHaveTextContent('summarized');
+      expect(knobValue('Thinking summary')).toBe('summarized');
       expect(await screen.findByText('Gateway refused the setting')).toBeInTheDocument();
     });
 
@@ -345,9 +361,10 @@ describe('composer response controls', () => {
       const save = vi.fn().mockRejectedValueOnce(new Error('Storage is full.'))
         .mockResolvedValue({ ...thinking, enabled: false });
       renderWithThinking(save);
-      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
+      await openPicker(user);
+      await pick(user, 'Thinking summary', 'omitted');
       expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: /thinking summary — on/i }));
+      await pick(user, 'Thinking summary', 'omitted');
       await waitFor(() => expect(screen.queryByText('Storage is full.')).not.toBeInTheDocument());
     });
 
@@ -355,8 +372,10 @@ describe('composer response controls', () => {
       const user = userEvent.setup();
       const save = vi.fn().mockRejectedValue(new Error('Storage is full.'));
       renderWithThinking(save);
-      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
+      await openPicker(user);
+      await pick(user, 'Thinking summary', 'omitted');
       expect(await screen.findByText('Storage is full.')).toBeInTheDocument();
+      await user.keyboard('{Escape}');
       await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
       expect(screen.queryByText('Storage is full.')).not.toBeInTheDocument();
       expect(save).toHaveBeenCalledTimes(1);
@@ -373,19 +392,20 @@ describe('composer response controls', () => {
       );
       const gateway = new GatewayClient({ url: 'http://gateway.example.com' });
       const { settingReads } = renderWithThinking(gateway.setSetting.bind(gateway));
-      await user.click(await screen.findByRole('button', { name: /thinking summary — on/i }));
-      await screen.findByRole('button', { name: /thinking summary — off/i });
+      await openPicker(user);
+      await pick(user, 'Thinking summary', 'omitted');
+      await waitFor(() => expect(knobValue('Thinking summary')).toBe('omitted'));
       settingReads.mockClear();
 
-      await user.click(screen.getByRole('button', { name: /thinking summary — off/i }));
+      await pick(user, 'Thinking summary', 'summarized');
       await act(async () => {});
 
       expect(settingReads).not.toHaveBeenCalled();
     });
   });
 
-  // Simplified modes step with one tap. With them off, the chip lists the exact levels,
-  // so a tap never jumps past the wanted one.
+  // The picker lists quick, balanced and deep while simplified modes are on, and the
+  // model's exact levels while they are off.
   describe('reasoning level list', () => {
     const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     const exactModel = routerProvider('openai-codex', {
@@ -443,8 +463,10 @@ describe('composer response controls', () => {
     // Regression: Settings turned off simplified thinking modes, and the open session
     // kept its quick, balanced and deep cycle until it was reopened.
     it('lists the exact levels at once when Settings turns simplified thinking modes off', async () => {
+      const user = userEvent.setup();
       const settings = renderWithReasoning(true, vi.fn());
-      await screen.findByRole('button', { name: 'Reasoning effort — balanced, tap for the next level' });
+      await openPicker(user);
+      await waitFor(() => expect(knobValue('Reasoning effort')).toBe('balanced'));
 
       const off = {
         id: 'simplified_thinking_modes',
@@ -464,42 +486,34 @@ describe('composer response controls', () => {
         vi.unstubAllGlobals();
       }
 
-      expect(await screen.findByRole('button', { name: 'Thinking level — xhigh, choose a level' })).toBeVisible();
+      await openPicker(user);
+      await waitFor(() => expect(knobValue('Thinking level')).toBe('xhigh'));
     });
 
     it('reads simplified thinking modes from the gateway, not from the session', async () => {
+      const user = userEvent.setup();
       renderWithReasoning(true, vi.fn());
-      await screen.findByRole('button', { name: 'Reasoning effort — balanced, tap for the next level' });
+      await openPicker(user);
+      await waitFor(() => expect(knobValue('Reasoning effort')).toBe('balanced'));
       const reads = settingReads.mock.calls.filter(([id]) => id === 'simplified_thinking_modes');
       expect(reads.length).toBeGreaterThan(0);
       for (const [, , target] of reads) expect(target).toBeUndefined();
       const levels = settingReads.mock.calls.filter(([id]) => id === 'reasoning_level');
       expect(levels[0]?.[2]).toEqual(expect.objectContaining({ scope: 'session' }));
     });
-    it('steps to the next of quick, balanced and deep while simplified thinking modes are on', async () => {
+
+    it('picks quick, balanced or deep while simplified thinking modes are on', async () => {
       const user = userEvent.setup();
       const setSetting = vi.fn((id: string) =>
         Promise.resolve(toggle(id, 'Reasoning effort', 'deep', ['quick', 'balanced', 'deep'])),
       );
       renderWithReasoning(true, setSetting);
 
-      await user.click(
-        await screen.findByRole('button', {
-          name: 'Reasoning effort — balanced, tap for the next level',
-        }),
-      );
+      await openPicker(user);
+      await pick(user, 'Reasoning effort', 'deep');
 
-      // One tap steps to the next level; no list opens.
-      expect(screen.queryByRole('dialog', { name: 'Reasoning effort' })).toBeNull();
-      expect(setSetting).toHaveBeenCalledWith('reasoning_level', 'cycle', undefined, {
-        scope: 'session',
-        target_id: 's1',
-      });
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: /reasoning effort — deep/i }),
-        ).toBeInTheDocument(),
-      );
+      expect(setSetting).toHaveBeenCalledWith('reasoning_level', 'value', 'deep', SESSION_TARGET);
+      await waitFor(() => expect(knobValue('Reasoning effort')).toBe('deep'));
     });
 
     it('lists the exact levels of the model while simplified thinking modes are off', async () => {
@@ -510,26 +524,17 @@ describe('composer response controls', () => {
       renderWithReasoning(false, setSetting);
 
       // The saved `max` is above every rung of this model: the next turn sends `xhigh`.
-      await user.click(
-        await screen.findByRole('button', {
-          name: 'Thinking level — xhigh, choose a level',
-        }),
-      );
-      const list = screen.getByRole('dialog', { name: 'Thinking level' });
+      await openPicker(user);
+      await waitFor(() => expect(knobValue('Thinking level')).toBe('xhigh'));
       expect(
-        within(list)
+        within(knob('Thinking level')!)
           .getAllByRole('button')
           .map((row) => row.textContent),
-      ).toEqual(['low', 'medium', 'high', 'xhighcurrent']);
-      await user.click(within(list).getByRole('button', { name: 'low' }));
+      ).toEqual(['low', 'medium', 'high', 'xhigh']);
+      await pick(user, 'Thinking level', 'low');
 
-      expect(setSetting).toHaveBeenCalledWith('reasoning_effort', 'value', 'low', {
-        scope: 'session',
-        target_id: 's1',
-      });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: /thinking level — low/i })).toBeInTheDocument(),
-      );
+      expect(setSetting).toHaveBeenCalledWith('reasoning_effort', 'value', 'low', SESSION_TARGET);
+      await waitFor(() => expect(knobValue('Thinking level')).toBe('low'));
     });
   });
   // Regression, reported session b30f87ac-f20e-4d7f-9fd2-416788d10527:
@@ -568,7 +573,7 @@ describe('composer response controls', () => {
     expect(options?.turnFeatures).toBeUndefined();
   });
 
-  // Response chips edit the session; cached UI values must not override submission snapshots.
+  // Picker knobs edit the session; cached UI values must not override submission snapshots.
   it.each(['openai-codex', 'github-copilot', 'custom-responses'])(
     'shows chosen Astra verbosity for %s without resending it on immediate or queued turns',
     async (provider) => {
@@ -585,28 +590,25 @@ describe('composer response controls', () => {
           router: () => Promise.resolve(fleet),
           cachedSetting: (id: string) => (id === 'verbosity' ? verbosity : null),
           setting: (id: string) => Promise.resolve(id === 'verbosity' ? verbosity : null),
-          setSetting: vi.fn(async () => {
-            const choices = verbosity.choices;
-            verbosity = {
-              ...verbosity,
-              value: choices[(choices.indexOf(verbosity.value) + 1) % choices.length]!,
-            };
+          setSetting: vi.fn(async (_id: string, _action: string, value: string) => {
+            verbosity = { ...verbosity, value };
             return verbosity;
           }),
           submitTurn,
         },
       });
-      for (const [index, level] of ['low', 'medium', 'high', 'low'].entries()) {
-        const chip = await screen.findByRole('button', {
-          name: `Verbosity — ${level}, tap for the next level`,
-        });
+      for (const [index, [level, next]] of [['low', 'medium'], ['medium', 'high'], ['high', 'low']].entries()) {
+        await openPicker(user);
+        await waitFor(() => expect(knobValue('Verbosity')).toBe(level));
+        await pick(user, 'Verbosity', next!);
+        await waitFor(() => expect(knobValue('Verbosity')).toBe(next));
+        await user.keyboard('{Escape}');
         await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), `answer ${index}`);
         await user.click(
           screen.getByRole('button', { name: index ? 'Queue message' : 'Send message' }),
         );
         await waitFor(() => expect(submitTurn).toHaveBeenCalledTimes(index + 1));
         expect(submitTurn.mock.calls[index]?.[2]?.extraBody).toBeUndefined();
-        await user.click(chip);
       }
     },
   );
@@ -671,7 +673,8 @@ describe('composer response controls', () => {
     await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6-astra'));
   });
 
-  it('shows the model and response controls on the first frame without a settings read', async () => {
+  it('shows the model and the picker knobs without a settings read', async () => {
+    const user = userEvent.setup();
     const gateway = new GatewayClient({ url: 'http://created-model.example.com' });
     const codex = { provider: 'openai-codex', model: 'gpt-6.3-astra' };
     const fetchMock = vi.fn().mockResolvedValue(Response.json({
@@ -705,9 +708,10 @@ describe('composer response controls', () => {
     });
     expect(screen.getByRole('button', { name: 'Change provider and model' }))
       .toHaveTextContent('openai-codex/gpt-6.3-astra');
-    expect(screen.getByRole('button', { name: /reasoning effort — balanced/i })).toBeVisible();
-    expect(screen.getByRole('button', { name: /verbosity — low/i })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Speed — normal' })).toBeVisible();
+    await openPicker(user);
+    expect(knobValue('Reasoning effort')).toBe('balanced');
+    expect(knobValue('Verbosity')).toBe('low');
+    expect(knobValue('Speed')).toBe('normal');
     expect(settingsItems).not.toHaveBeenCalled();
   });
 
@@ -803,11 +807,9 @@ describe('composer response controls', () => {
         ),
       );
       const expected = model === 'gpt-6-astra' ? { text: { verbosity: 'high' } } : undefined;
-      await waitFor(() =>
-        expect(Boolean(screen.queryByRole('button', { name: /verbosity — high/i }))).toBe(
-          Boolean(expected),
-        ),
-      );
+      await openPicker(user);
+      await waitFor(() => expect(knobValue('Verbosity') === 'high').toBe(Boolean(expected)));
+      await user.keyboard('{Escape}');
       await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), `answer ${index}`);
       await user.click(
         screen.getByRole('button', { name: index ? 'Queue message' : 'Send message' }),
@@ -837,7 +839,7 @@ describe('composer response controls', () => {
       if (offline && init?.method !== 'POST' && path.endsWith(failedPath)) throw new TypeError('Network unavailable');
       if (path.endsWith('/v1/router')) return Response.json({ providers: fleet });
       if (path.endsWith('/v1/settings') && init?.method === 'POST') {
-        expect(JSON.parse(String(init.body))).toMatchObject({ id: 'verbosity', action: 'cycle' });
+        expect(JSON.parse(String(init.body))).toMatchObject({ id: 'verbosity', action: 'value' });
         verbosity = { ...verbosity, value: 'medium' };
         return Response.json(verbosity);
       }
@@ -878,7 +880,6 @@ describe('composer response controls', () => {
     if (failedPath !== '/v1/settings') expect(settingsReads()).toHaveLength(1);
     const settingsBeforeRecovery = settingsReads().length;
     expect(fetcher.mock.calls.some(([url]) => new URL(url).pathname.endsWith(failedPath))).toBe(true);
-    expect(screen.queryByRole('button', { name: /verbosity/i })).not.toBeInTheDocument();
     offline = false;
     act(() => {
       if (recovery === 'reconnect') {
@@ -890,10 +891,11 @@ describe('composer response controls', () => {
         window.dispatchEvent(new Event('online'));
       }
     });
-    const chip = await screen.findByRole('button', { name: /verbosity — low/i });
+    await openPicker(user);
+    await waitFor(() => expect(knobValue('Verbosity')).toBe('low'));
     if (recovery === 'wake') expect(settingsReads()).toHaveLength(settingsBeforeRecovery + 1);
-    await user.click(chip);
-    await screen.findByRole('button', { name: /verbosity — medium/i });
+    await pick(user, 'Verbosity', 'medium');
+    await waitFor(() => expect(knobValue('Verbosity')).toBe('medium'));
     // A later failed refresh must retain the recovered, chosen value.
     gateway.invalidateRouter();
     offline = true;
@@ -904,7 +906,9 @@ describe('composer response controls', () => {
         attempts,
       ),
     );
-    expect(screen.getByRole('button', { name: /verbosity — medium/i })).toBeInTheDocument();
+    await openPicker(user);
+    expect(knobValue('Verbosity')).toBe('medium');
+    await user.keyboard('{Escape}');
     await user.type(screen.getByRole('textbox', { name: 'Message Vis' }), 'hello');
     await user.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
@@ -914,6 +918,7 @@ describe('composer response controls', () => {
   // Regression, session e2a68329-6a26-4cc7-a9f2-8b91a318a65d: each session open read every
   // response control twice, once at mount and again when the event socket first connected.
   it('reads the controls again only after a dropped connection comes back', async () => {
+    const user = userEvent.setup();
     const pref = { provider: 'github-copilot', model: 'gpt-6-astra' };
     const fleet = [routerProvider(pref.provider)];
     const verbosity = toggle('verbosity', 'Verbosity', 'low', ['low', 'medium', 'high']);
@@ -951,7 +956,8 @@ describe('composer response controls', () => {
         },
       },
     });
-    await screen.findByRole('button', { name: /verbosity — low/i });
+    await openPicker(user);
+    await waitFor(() => expect(knobValue('Verbosity')).toBe('low'));
     expect(verbosityReads()).toBe(1);
     emit(true);
     await act(async () => {});
@@ -998,6 +1004,7 @@ describe('composer response controls', () => {
     expect(gateway.cachedDefaultModel('s2')).not.toEqual(own);
   });
   it('enables verbosity when an uncached fleet arrives for the default model', async () => {
+    const user = userEvent.setup();
     let resolveRouter!: (fleet: RouterProvider[]) => void;
     const router = new Promise<RouterProvider[]>((resolve) => {
       resolveRouter = resolve;
@@ -1013,13 +1020,15 @@ describe('composer response controls', () => {
         setting: (id: string) => Promise.resolve(id === 'verbosity' ? verbosity : null),
       },
     });
-    expect(screen.queryByRole('button', { name: /verbosity/i })).not.toBeInTheDocument();
+    await openPicker(user);
+    expect(knob('Verbosity')).toBeNull();
     await act(async () => {
       resolveRouter([routerProvider(pref.provider)]);
     });
-    expect(await screen.findByRole('button', { name: /verbosity — high/i })).toBeInTheDocument();
+    await waitFor(() => expect(knobValue('Verbosity')).toBe('high'));
   });
   it('does not let an initial model read overwrite a newer gateway model event', async () => {
+    const user = userEvent.setup();
     let resolveSessionModel!: (pref: { provider: string; model: string }) => void;
     const sessionModel = vi.fn(
       () =>
@@ -1043,20 +1052,19 @@ describe('composer response controls', () => {
       subscriptions: hub,
     });
 
-    expect(await screen.findByRole('button', { name: 'Speed — fast' })).toBeInTheDocument();
+    await openPicker(user);
+    await waitFor(() => expect(knobValue('Speed')).toBe('fast'));
     hub.emit({
       type: 'session.model_updated',
       provider: 'anthropic-coding-plan',
       model: 'claude-opus-5',
     } as never);
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /^Speed —/ })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(knob('Speed')).toBeNull());
 
     await act(async () => {
       resolveSessionModel(codex);
       await Promise.resolve();
     });
-    expect(screen.queryByRole('button', { name: /^Speed —/ })).not.toBeInTheDocument();
+    expect(knob('Speed')).toBeNull();
   });
 });
