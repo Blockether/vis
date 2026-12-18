@@ -1,5 +1,5 @@
 //! Provider-side export policy, not a wire format or an invocation grant.
-//! Use current host records only. Caller grants and tool safety are separate gates.
+//! Use current host records only. Caller grants are a separate gate.
 
 use super::packages::Key;
 use serde_json::Map;
@@ -83,6 +83,41 @@ pub enum Isolation {
     LocalUnjailed,
 }
 
+/// Classify the resolved target, not its public name or a caller claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    OwnedOperation,
+    ArbitraryExecution,
+    ForwardedTool,
+}
+
+/// Independent provider review of the exact active tool. Absence of a review
+/// (including an unknown target) denies export even for installed tools.
+#[derive(Debug)]
+pub struct ToolReview<'a> {
+    pub reviewed: Descriptor<'a>,
+    pub exportable: bool,
+    pub target: Target,
+    /// Complete set of reachable helpers, including indirect calls. None means
+    /// unknown; an empty slice means the operation has no helpers.
+    pub helpers: Option<&'a [Helper]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Helper {
+    Jailed,
+    LocalUnjailed,
+    ArbitraryExecution,
+    ForwardedTool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Context {
+    pub boundary: Boundary,
+    pub jail_configured: bool,
+    pub jail_available: bool,
+}
+
 fn exact(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -104,7 +139,33 @@ impl Descriptor<'_> {
     /// A jailed plan still requires successful confinement at launch. Never retry
     /// without it. None denies the export, including missing approval records.
     #[must_use]
-    pub fn isolation(
+    pub fn export(
+        &self,
+        tool: Option<&ToolReview<'_>>,
+        installation: Option<&Installation<'_>>,
+        delegation: Option<&Delegation<'_>>,
+        context: Context,
+    ) -> Option<Isolation> {
+        let tool = tool?;
+        if !tool.exportable || tool.target != Target::OwnedOperation || tool.reviewed != *self {
+            return None;
+        }
+        let isolation = self.isolation(
+            installation,
+            delegation,
+            context.boundary,
+            context.jail_configured,
+            context.jail_available,
+        )?;
+        let safe = tool.helpers?.iter().all(|helper| match helper {
+            Helper::Jailed => context.jail_available,
+            Helper::LocalUnjailed => isolation == Isolation::LocalUnjailed,
+            Helper::ArbitraryExecution | Helper::ForwardedTool => false,
+        });
+        safe.then_some(isolation)
+    }
+
+    fn isolation(
         &self,
         installation: Option<&Installation<'_>>,
         delegation: Option<&Delegation<'_>>,

@@ -52,6 +52,129 @@ fn fixture(test: impl FnOnce(Descriptor<'_>, Installation<'_>, Delegation<'_>)) 
     );
 }
 
+fn reviewed(d: Descriptor<'_>) -> ToolReview<'_> {
+    ToolReview {
+        reviewed: d,
+        exportable: true,
+        target: Target::OwnedOperation,
+        helpers: Some(&[]),
+    }
+}
+
+#[test]
+fn installation_and_delegation_cannot_make_a_tool_exportable() {
+    fixture(|d, install, grant| {
+        let local = Context {
+            boundary: grant.boundary,
+            jail_configured: false,
+            jail_available: true,
+        };
+        let tool = reviewed(d);
+        let plan =
+            |review: Option<&ToolReview<'_>>| d.export(review, Some(&install), Some(&grant), local);
+        assert_eq!(plan(Some(&tool)), Some(Isolation::LocalUnjailed));
+        assert_eq!(plan(None), None);
+        assert_eq!(d.export(Some(&tool), Some(&install), None, local), None);
+        assert_eq!(d.export(Some(&tool), None, Some(&grant), local), None);
+        for denied in [
+            ToolReview {
+                exportable: false,
+                ..tool
+            },
+            ToolReview {
+                target: Target::ArbitraryExecution,
+                ..tool
+            },
+            ToolReview {
+                target: Target::ForwardedTool,
+                ..tool
+            },
+            ToolReview {
+                helpers: None,
+                ..tool
+            },
+            reviewed(Descriptor {
+                operation: "another",
+                ..d
+            }),
+            reviewed(Descriptor {
+                manifest: Manifest {
+                    sha256: [9; 32],
+                    ..d.manifest
+                },
+                ..d
+            }),
+        ] {
+            assert_eq!(plan(Some(&denied)), None);
+        }
+        for wildcard in [
+            Descriptor {
+                operation: "append.*",
+                ..d
+            },
+            Descriptor {
+                export_id: "*",
+                ..d
+            },
+        ] {
+            let broad = Delegation {
+                reviewed: wildcard,
+                ..grant
+            };
+            assert_eq!(
+                wildcard.export(
+                    Some(&reviewed(wildcard)),
+                    Some(&install),
+                    Some(&broad),
+                    local
+                ),
+                None
+            );
+        }
+    });
+}
+
+#[test]
+fn a_jailed_worker_cannot_launder_an_unsafe_helper() {
+    fixture(|d, install, mut grant| {
+        for boundary in [
+            Boundary::OtherUserLocal,
+            Boundary::Federated,
+            Boundary::SameUserLocal,
+        ] {
+            grant.boundary = boundary;
+            let plan = |helpers: &[Helper], configured, available| {
+                let tool = ToolReview {
+                    helpers: Some(helpers),
+                    ..reviewed(d)
+                };
+                let context = Context {
+                    boundary,
+                    jail_configured: configured,
+                    jail_available: available,
+                };
+                d.export(Some(&tool), Some(&install), Some(&grant), context)
+            };
+            assert_eq!(plan(&[Helper::Jailed], true, true), Some(Isolation::Jailed));
+            assert_eq!(plan(&[Helper::Jailed], false, false), None);
+            for unsafe_hop in [
+                Helper::ArbitraryExecution,
+                Helper::ForwardedTool,
+                Helper::LocalUnjailed,
+            ] {
+                let chain = [Helper::Jailed, unsafe_hop];
+                assert_eq!(plan(&chain, true, true), None);
+                let local =
+                    boundary == Boundary::SameUserLocal && unsafe_hop == Helper::LocalUnjailed;
+                assert_eq!(
+                    plan(&chain, false, true),
+                    local.then_some(Isolation::LocalUnjailed)
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn only_same_user_local_can_opt_out_of_jail() {
     fixture(|d, install, mut grant| {
