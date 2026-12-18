@@ -7,7 +7,8 @@ client it is awaited. Every object is also a dict, so `json.dumps` works.
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 PRIVATE_OP = "Session._history_text"
 
@@ -57,7 +58,8 @@ class Matches(list):
     words: list[str]
     matched_words: int
     turns_scanned: int
-    count: int
+    # Search replies expose a numeric count, not the list method.
+    count: int  # pyright: ignore[reportIncompatibleMethodOverride]
 
 
 def _sync_reader(call: Callable[[dict], Any]) -> Callable[[str], str]:

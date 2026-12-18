@@ -62,12 +62,23 @@ def test_history_reads_the_index_and_whole_texts():
     assert requests[-1] == (route, {"from_turn": ["1"], "to_turn": ["2"], "search": ["typo"]})
 
 
+def test_search_matches_are_a_list_with_a_numeric_count():
+    from blockether.vis._entities import history
+
+    raw = {"matches": [{"position": 1}], "count": 1}
+    found = history.convert(raw, None, None, "sync")
+    assert isinstance(found, list)
+    assert found == raw["matches"]
+    assert found.count == raw["count"]
+    assert json.dumps(found) == json.dumps(raw["matches"])
+
+
 def test_a_summary_turn_points_to_its_blocks():
     from blockether.vis._entities import history
 
     found = history.convert({"session": {"id": SID}, "turns": [{"position": 1}]}, None, None, "sync")
     with pytest.raises(AttributeError, match=r"history\(turn=N\)"):
-        found.turns[0].iterations
+        _ = found.turns[0].iterations
 
 
 def test_history_takes_no_old_views():

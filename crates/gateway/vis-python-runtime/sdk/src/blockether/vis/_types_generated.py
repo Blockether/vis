@@ -4172,6 +4172,7 @@ class VoiceLiveCapabilitiesEnginesAsr(TypedDict):
     engine: NotRequired[str]
     sample_rate: NotRequired[int]
     max_samples: NotRequired[int]
+    providers: NotRequired[list[str]]
     languages: NotRequired[list[str]]
     concurrency: NotRequired[int]
     abort_bound_ms: NotRequired[int | None]
@@ -4181,6 +4182,7 @@ class VoiceLiveCapabilitiesEnginesTts(TypedDict):
     available: bool
     engine: NotRequired[str]
     sample_rate: NotRequired[int]
+    providers: NotRequired[list[str]]
     max_characters: NotRequired[int]
     concurrency: NotRequired[int]
     abort_bound_ms: NotRequired[int | None]
