@@ -9,7 +9,7 @@ export const inlineChip = cva(
       editing: { false: 'mouse:align-middle' },
       split: { true: '', false: 'gap-1 px-[5px]' },
       tone: {
-        default: 'bg-code text-accent-ink',
+        default: 'text-accent-ink',
         goal: 'bg-ok/10 text-ok-ink',
         plan: 'bg-link/10 text-you-message-foreground',
         review: 'bg-machine-purple/10 text-you-message-foreground',
@@ -17,6 +17,11 @@ export const inlineChip = cva(
         clear: 'bg-err/10 text-err-ink',
       },
     },
+    // The request itself uses bg-code, so its chips need a separate fill.
+    compoundVariants: [
+      { tone: 'default', editing: true, className: 'bg-code' },
+      { tone: 'default', editing: false, className: 'bg-accent-surface' },
+    ],
     defaultVariants: { editing: false, split: false, tone: 'default' },
   },
 );

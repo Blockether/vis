@@ -121,7 +121,9 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(answer.firstElementChild!.querySelector('.ml-auto')).toBeNull();
     const requestActions = requestHeader.querySelector('[data-message-actions]') as HTMLElement;
     expect(requestHeader).toHaveClass('justify-start');
-    expect(requestActions.previousElementSibling).toHaveTextContent('T28');
+    expect(requestActions.previousElementSibling).toHaveTextContent('You');
+    expect(requestActions.nextElementSibling).toHaveClass('ml-auto');
+    expect(requestActions.nextElementSibling).toHaveTextContent('T28');
     expect(request.lastElementChild!.querySelector('[data-message-actions]')).toBeNull();
     fireEvent.click(within(requestHeader).getByRole('button', { name: 'Copy message' }));
 
@@ -476,8 +478,8 @@ it('keeps a request with an image in the same square column as a named reply', (
   const [request, reply] = view.container.querySelectorAll('article[data-transcript-message]');
   expect(request).toHaveClass('bg-code', 'rounded-none');
   expect(request.firstElementChild).toHaveTextContent('You');
-  expect(request.querySelector('.ml-auto, .rounded-2xl')).toBeNull();
-  expect(request.querySelector('[data-image]')).toBeTruthy();
+  expect(request.querySelector('[data-search-text] .ml-auto, .rounded-2xl')).toBeNull();
+  expect(request.querySelector('[data-image] [role=button]')).toHaveClass('bg-accent-surface');
   expect(reply.firstElementChild).toHaveTextContent('Ada');
 });
 

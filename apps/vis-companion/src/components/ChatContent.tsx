@@ -6758,8 +6758,10 @@ function UserMessageHeading({ position, createdAt, parts }: {
   return (
     <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-start gap-2 font-mono text-meta leading-4 font-bold text-code-syntax-number mouse:text-ui">
       <span>You</span>
-      <TurnStamp compact={compact} position={position} createdAt={createdAt} />
       <MessageActions text={userCopyText(parts)} />
+      <div className="ml-auto">
+        <TurnStamp compact={compact} position={position} createdAt={createdAt} />
+      </div>
     </div>
   );
 }
