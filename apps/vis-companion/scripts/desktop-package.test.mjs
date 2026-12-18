@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { checkDesktopDist, checkDesktopPake, runAuditedPake } from './desktop-license.mjs';
 import {
   desktopTargets,
   assetName,
@@ -58,6 +59,11 @@ vi.mock('node:fs', async (importOriginal) => {
     }),
   };
 });
+vi.mock('./desktop-license.mjs', () => ({
+  checkDesktopDist: vi.fn(),
+  checkDesktopPake: vi.fn(),
+  runAuditedPake: vi.fn((cli, args, options) => spawnSync(process.execPath, [cli, ...args], options)),
+}));
 vi.mock('./version.mjs', () => ({ appDir: '/app', syncPackageVersion: vi.fn(() => '1.0.0') }));
 
 beforeEach(() => {
@@ -349,6 +355,45 @@ describe('desktop release platforms', () => {
     existsSync.mockReturnValue(true);
   });
 
+  it('stops before preparing Pake when the actual dist fails the scan', () => {
+    checkDesktopDist.mockImplementationOnce(() => { throw new Error('Rejected dist'); });
+    expect(() => packageDesktop({ platform: 'linux', arch: 'x64' })).toThrow('Rejected dist');
+    expect(checkDesktopDist).toHaveBeenCalledWith('/app');
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(renameSync).not.toHaveBeenCalled();
+  });
+
+  it('rejects the Pake npm tree before running Pake', () => {
+    checkDesktopPake.mockImplementationOnce(() => { throw new Error('Rejected Pake lock'); });
+    expect(() => packageDesktop({ platform: 'linux', arch: 'x64', log: vi.fn() })).toThrow('Rejected Pake lock');
+    expect(checkDesktopPake).toHaveBeenCalledWith(join('/app', 'build', 'desktop-tools'));
+    expect(runAuditedPake).not.toHaveBeenCalled();
+    expect(renameSync).not.toHaveBeenCalled();
+  });
+
+  it('rejects a changed Pake npm tree before accepting an installer', () => {
+    checkDesktopPake.mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw new Error('Pake npm tree changed'); });
+    expect(() => packageDesktop({ platform: 'win32', arch: 'x64', log: vi.fn() })).toThrow('Pake npm tree changed');
+    expect(checkDesktopPake).toHaveBeenCalledTimes(2);
+    const [before, after] = checkDesktopPake.mock.invocationCallOrder;
+    expect(runAuditedPake.mock.invocationCallOrder[0]).toBeGreaterThan(before);
+    expect(runAuditedPake.mock.invocationCallOrder[0]).toBeLessThan(after);
+    expect(renameSync).not.toHaveBeenCalled();
+  });
+
+  it('rejects a replaced Pake npm lock even if both trees pass the scan', () => {
+    checkDesktopPake.mockReturnValueOnce('original').mockReturnValueOnce('replacement');
+    expect(() => packageDesktop({ platform: 'win32', arch: 'x64', log: vi.fn() })).toThrow('Pake npm lock changed');
+    expect(renameSync).not.toHaveBeenCalled();
+  });
+
+  it('does not recover a Windows installer without Cargo audit evidence', () => {
+    runAuditedPake.mockImplementationOnce(() => { throw new Error('Missing Cargo evidence'); });
+    expect(() => packageDesktop({ platform: 'win32', arch: 'arm64', log: vi.fn() })).toThrow('Missing Cargo evidence');
+    expect(copyFileSync.mock.calls.some(([source]) => String(source).endsWith('_arm64_en-US.msi'))).toBe(false);
+    expect(renameSync).not.toHaveBeenCalled();
+  });
+
   it('uses an absolute reusable Cargo target outside the build tool installation', () => {
     vi.stubEnv('CARGO_TARGET_DIR', '');
     packageDesktop({ platform: 'linux', arch: 'x64', log: vi.fn() });
@@ -394,6 +439,7 @@ describe('desktop release platforms', () => {
     expect(renameSync.mock.calls.map(([source]) => basename(source))).toEqual(['Vis.dmg']);
     expect(spawnSync).toHaveBeenCalledTimes(2);
     expect(spawnSync.mock.calls[1][1]).toContain('--multi-arch');
+    expect(runAuditedPake.mock.calls[0][3]).toEqual(['aarch64-apple-darwin', 'x86_64-apple-darwin']);
   });
 
   it('takes the signed Windows ARM64 MSI when Pake cannot find it', () => {
@@ -422,6 +468,8 @@ describe('desktop release platforms', () => {
     const [installCommand, installArgs] = spawnSync.mock.calls[0];
     expect(installCommand).toBe(process.execPath);
     expect(installArgs).toContain('pake-cli@3.15.7');
+    expect(installArgs).toEqual(expect.arrayContaining(['--save', '--save-exact', '--package-lock=true', '--lockfile-version=3']));
+    expect(installArgs).not.toContain('--no-save');
     expect(installArgs).toContain(join('/app', 'build', 'desktop-tools'));
     const [command, args, options] = spawnSync.mock.calls[1];
     expect(command).toBe(process.execPath);

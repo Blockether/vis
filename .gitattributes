@@ -1,3 +1,7 @@
 # Generated files: keep our side in a merge, then run `cargo run --bin vis-gen` (.github/scripts/check sets the driver).
 *.gen.* merge=vis-gen
 *_gen.rs merge=vis-gen
+
+# Companion license evidence compares these bytes across packaging hosts.
+apps/vis-companion/package-lock.json text eol=lf
+apps/vis-companion/public/** text=auto eol=lf

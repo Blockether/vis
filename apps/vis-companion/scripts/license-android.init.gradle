@@ -1,0 +1,131 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import groovy.json.JsonOutput
+import groovy.xml.XmlSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.attributes.Attribute
+import org.gradle.api.attributes.Category
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+
+def sha256(InputStream input) {
+    def hash = MessageDigest.getInstance('SHA-256')
+    byte[] buffer = new byte[16384]
+    for (int n; (n = input.read(buffer)) != -1;) hash.update(buffer, 0, n)
+    hash.digest().encodeHex().toString()
+}
+
+boolean archive(String name) { name ==~ /(?i).*\.(aar|jar|zip|apk)/ }
+boolean library(String name) { archive(name) || name ==~ /(?i).*\.(so(\.[\w.-]+)?|dex|a|o|dll|dylib|wasm)/ }
+
+void collectEntry(String path, InputStream input, Map entries, int depth) {
+    if (!library(path)) return
+    if (depth > 8 || entries.containsKey(path)) throw new GradleException("Invalid nested Android archive entry: ${path}")
+    if (!archive(path)) {
+        entries[path] = sha256(input)
+        return
+    }
+    byte[] bytes = input.readAllBytes()
+    entries[path] = sha256(new ByteArrayInputStream(bytes))
+    new ZipInputStream(new ByteArrayInputStream(bytes)).withCloseable { zip ->
+        for (def entry; (entry = zip.nextEntry) != null;) {
+            if (!entry.directory) collectEntry("${path}!/${entry.name}", zip, entries, depth + 1)
+            zip.closeEntry()
+        }
+    }
+}
+
+Map inspectArtifact(File file) {
+    def entries = [:]
+    if (archive(file.name)) {
+        new ZipFile(file).withCloseable { zip ->
+            zip.entries().each { entry ->
+                // classes.jar is the AAR's own classes, not an embedded library.
+                if (!entry.directory && file.name.toLowerCase(Locale.ROOT).endsWith('.aar') && entry.name == 'classes.jar') {
+                    zip.getInputStream(entry).withCloseable { input -> collectEntry(entry.name, input, entries, 0) }
+                    entries.remove('classes.jar')
+                } else if (!entry.directory) {
+                    zip.getInputStream(entry).withCloseable { input -> collectEntry(entry.name, input, entries, 0) }
+                }
+            }
+        }
+    } else if (!library(file.name)) throw new GradleException("Unsupported Android artifact: ${file.name}")
+    [name: file.name, path: file.canonicalPath, sha256: file.withInputStream { sha256(it) }, embedded: entries]
+}
+
+def artifactViews(runtime) {
+    def external = runtime.incoming.artifactView {
+        componentFilter { !(it instanceof ProjectComponentIdentifier) }
+    }.artifacts
+    // Android projects publish other runtime variants (classes, resources, lint).
+    // Request the AAR rather than resolving an ambiguous, untyped artifact view.
+    def android = runtime.incoming.artifactView {
+        componentFilter { it instanceof ProjectComponentIdentifier }
+        attributes.attribute(Attribute.of('artifactType', String), 'aar')
+    }.artifacts
+    [external, android]
+}
+
+def registerGraph(project, String taskName, String classpath) {
+    project.tasks.register(taskName) {
+        dependsOn { artifactViews(project.configurations.getByName(classpath))*.artifactFiles }
+        doLast {
+            def output = project.providers.gradleProperty('visLicenseOutput').get()
+            def runtime = project.configurations.getByName(classpath)
+            def result = runtime.incoming.resolutionResult
+            def unresolved = result.allDependencies.findAll { it instanceof UnresolvedDependencyResult }
+            if (unresolved) throw new GradleException("Unresolved Android dependencies: ${unresolved*.attempted}")
+
+            def modules = []
+            def projects = []
+            result.allComponents.each { component ->
+                def id = component.id
+                if (id instanceof ModuleComponentIdentifier) {
+                    modules.add([id: id, platform: !component.variants.empty && component.variants.every { variant ->
+                        variant.attributes.getAttribute(Category.CATEGORY_ATTRIBUTE)?.name in [Category.REGULAR_PLATFORM, Category.ENFORCED_PLATFORM]
+                    }])
+                } else if (id instanceof ProjectComponentIdentifier && id != result.root.id) {
+                    if (!id.build.currentBuild) throw new GradleException("Unreviewed included build: ${id}")
+                    projects.add([id: id.projectPath, dir: project.rootProject.project(id.projectPath).projectDir.canonicalPath])
+                } else if (id != result.root.id) {
+                    throw new GradleException("Unknown Android component: ${id}")
+                }
+            }
+            // File dependencies do not appear in the component graph. Refuse them.
+            def artifacts = []
+            artifactViews(runtime).collectMany { it.artifacts }.each { artifact ->
+                def id = artifact.id.componentIdentifier
+                if (!(id instanceof ModuleComponentIdentifier || id instanceof ProjectComponentIdentifier)) {
+                    throw new GradleException("Unaccounted Android artifact: ${artifact.file.name}")
+                }
+                if (!artifact.file.isFile()) throw new GradleException("Android artifact is not a regular file: ${artifact.file}")
+                artifacts.add([id: id instanceof ProjectComponentIdentifier ? id.projectPath : id.displayName] + inspectArtifact(artifact.file))
+            }
+            def poms = project.dependencies.createArtifactResolutionQuery()
+                .forComponents(modules*.id).withArtifacts(MavenModule, MavenPomArtifact).execute()
+                .resolvedComponents.collectEntries { component ->
+                    def licenses = component.getArtifacts(MavenPomArtifact).findResults { pom ->
+                        if (!pom.hasProperty('file')) return null
+                        // XmlSlurper disallows DOCTYPE by default.
+                        new XmlSlurper().parse(pom.file).licenses.license.name*.text()
+                    }.flatten().unique()
+                    [(component.id): licenses]
+                }
+            new File(output).text = JsonOutput.toJson([
+                artifacts: artifacts,
+                modules: modules.collect { module -> [id: module.id.displayName, platform: module.platform, licenses: poms[module.id] ?: []] },
+                projects: projects,
+            ])
+        }
+    }
+}
+
+// Run after Capacitor sync and Android preparation.
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    registerGraph(project, 'visLicenseGraph', 'releaseRuntimeClasspath')
+    registerGraph(project, 'visDebugLicenseGraph', 'debugRuntimeClasspath')
+}

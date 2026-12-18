@@ -1,0 +1,23 @@
+// Check the selected runtime graph before Gradle creates the APK or AAB.
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    def variant = project.providers.gradleProperty('visPackageVariant').get()
+    def tasksByVariant = [
+        debug: [graph: 'visDebugLicenseGraph', entry: 'assembleDebug', pack: 'packageDebug'],
+        release: [graph: 'visLicenseGraph', entry: 'bundleRelease', pack: 'packageReleaseBundle'],
+    ]
+    def selected = tasksByVariant[variant]
+    if (!selected) throw new GradleException("Unsupported Android package variant: ${variant}")
+
+    def app = project.rootProject.projectDir.parentFile
+    def check = project.tasks.register('visCheckAndroidPackage', Exec) {
+        dependsOn(selected.graph)
+        workingDir(app)
+        commandLine('node', 'scripts/license-check.mjs', 'android',
+            project.providers.gradleProperty('visLicenseOutput').get(),
+            "native/android/${variant}-license-evidence.json")
+    }
+    project.tasks.matching { it.name in [selected.entry, selected.pack] }.configureEach {
+        dependsOn(check)
+    }
+}

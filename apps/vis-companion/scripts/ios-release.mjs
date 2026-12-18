@@ -15,10 +15,10 @@
  *   npm run release:ios:store                 # build + archive + export + upload
  *   npm run release:ios:store -- --no-upload  # stop at the .ipa (no App Store Connect call)
  *   npm run release:ios:store -- --build 4711          # recovery-only build override
- *   npm run release:ios:store -- --skip-web   # reuse dist/ and the last `cap sync`
+ *   npm run release:ios:store -- --skip-web   # reuse dist/ and sync it again
  *   npm run release:ios:store -- --prepare    # web + cap sync + stamp versions, then STOP
  *   npm run release:ios:store -- --prepare --dev  # same, but aps-environment=development
- *                                             # (archive by hand in Xcode: Product > Archive)
+ *                                             # (local Xcode testing only)
  *   npm run release:ios:store -- --audience internal   # team only: skip the public-link group
  *   npm run release:ios:store -- --audience all        # the default, spelled out: every tester
  *                                             # audience — internal groups AND public TestFlight
@@ -128,17 +128,6 @@ try {
   die(err.message);
 }
 
-const needsIosScaffold = !existsSync(projectDir);
-
-if (needsIosScaffold) {
-  if (has('skip-web')) {
-    die('no iOS project to reuse with --skip-web; run a normal release once to scaffold it');
-  }
-  console.log('· no ios/ — scaffolding it with `cap add ios`');
-  run('npm', ['run', 'build']);
-  run('npx', ['cap', 'add', 'ios']);
-}
-
 const outDir = join(appDir, 'build', 'ios');
 const archivePath = join(outDir, `Vis-${marketingVersion}-${buildNumber}.xcarchive`);
 const ipaDir = join(outDir, `export-${marketingVersion}-${buildNumber}`);
@@ -164,10 +153,15 @@ const notes = has('no-notes')
 if (notes.text)
   console.log(`\nWhat to Test${notes.reused ? ' (from CHANGELOG.md)' : ''}:\n${notes.text}\n`);
 
-if (!has('skip-web')) {
-  if (!needsIosScaffold) run('npm', ['run', 'build']);
-  run('npx', ['cap', 'sync', 'ios']);
+if (!has('skip-web')) run('npm', ['run', 'build']);
+else console.log('· --skip-web: reusing dist/ and syncing it again');
+
+run('node', ['scripts/license-check.mjs', 'dist']);
+if (!existsSync(projectDir)) {
+  console.log('· no ios/ — scaffolding it with `cap add ios`');
+  run('npx', ['cap', 'add', 'ios']);
 }
+run('npx', ['cap', 'sync', 'ios']);
 
 // `ios/` is gitignored and an existing one is never regenerated, so a machine
 // that ever built the old native viewport bridge still has the class stamped into
@@ -281,11 +275,30 @@ const infoPlist = join(projectDir, 'App', 'Info.plist');
 if (has('prepare')) {
   console.log(
     `\n✓ prepared ${marketingVersion} (${buildNumber}).\n` +
-      `  Open:    open ${join(projectDir, 'App.xcworkspace')}\n` +
-      '  Archive: scheme App, destination "Any iOS Device (arm64)", Product > Archive\n',
+      `  Open: open ${join(projectDir, 'App.xcodeproj')}\n` +
+      '  Native dependencies are not screened in --prepare mode. Use the release script to archive for distribution.\n',
   );
   process.exit(0);
 }
+
+// Resolve from the project we archive, then use its exact pins and checkouts for the build.
+const projectArgs = [
+  '-project', 'App.xcodeproj',
+  '-scheme', 'App',
+  '-configuration', 'Release',
+  '-destination', 'generic/platform=iOS',
+];
+const sourcePackages = mkdtempSync(join(tmpdir(), 'vis-ios-packages-'));
+process.once('exit', () => rmSync(sourcePackages, { recursive: true, force: true }));
+const packageArgs = ['-clonedSourcePackagesDirPath', sourcePackages];
+run('xcodebuild', [...projectArgs, ...packageArgs, '-resolvePackageDependencies'], { cwd: projectDir });
+run('node', [
+  'scripts/license-check.mjs',
+  'ios',
+  join(projectDir, 'App.xcodeproj', 'project.xcworkspace', 'xcshareddata', 'swiftpm', 'Package.resolved'),
+  'native/ios/license-evidence.json',
+  join(sourcePackages, 'checkouts'),
+]);
 
 // App Store Connect API key: also lets xcodebuild create signing assets itself.
 const keyId = secret('VIS_ASC_KEY_ID', 'vis-ios', 'asc_key_id');
@@ -377,14 +390,11 @@ writeFileSync(exportOptions, exportOptionsPlist({ teamId, ...signing, signingIde
 console.log(`· wrote ${exportOptions} (${signing.signingStyle} signing)`);
 
 const archiveArgs = [
-  '-project',
-  'App.xcodeproj',
-  '-scheme',
-  'App',
-  '-configuration',
-  'Release',
-  '-destination',
-  'generic/platform=iOS',
+  ...projectArgs,
+  ...packageArgs,
+  '-disableAutomaticPackageResolution',
+  '-onlyUsePackageVersionsFromResolvedFile',
+  '-skipPackageUpdates',
   '-archivePath',
   archivePath,
   // Nothing left to resolve once every bundle is signed by hand — and nothing

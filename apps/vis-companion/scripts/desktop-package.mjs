@@ -40,6 +40,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDesktopDist, checkDesktopPake, runAuditedPake } from './desktop-license.mjs';
 import { appDir, syncPackageVersion } from './version.mjs';
 
 export const PAKE_VERSION = '3.15.7';
@@ -205,8 +206,7 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
     }
   }
   const pakeDir = join(toolsDir, 'node_modules', 'pake-cli');
-  // Pake installs its own packages inside its directory at the first build, and npm
-  // cannot install over them. A kept directory with the pinned Pake needs no install.
+  // Reuse the pinned install. Release packaging also verifies its lock and installed tree.
   if (!hasPake(pakeDir)) {
     const install = spawnSync(
       npmCli ? process.execPath : 'npm',
@@ -215,8 +215,10 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
         'install',
         '--prefix',
         toolsDir,
-        '--no-save',
-        '--package-lock=false',
+        '--save',
+        '--save-exact',
+        '--package-lock=true',
+        '--lockfile-version=3',
         `pake-cli@${PAKE_VERSION}`,
       ],
       { stdio: 'inherit', env },
@@ -317,6 +319,14 @@ export function prepareDesktopHost({ npmCli, toolsDir, env, windowsSigning = fal
   return join(pakeDir, 'dist', 'cli.js');
 }
 
+/** Required evidence, not options for Cargo. Pake and Tauri choose the actual build flags. */
+function releaseCargoTargets(platform, arch) {
+  const rustArch = arch === 'arm64' ? 'aarch64' : 'x86_64';
+  if (platform === 'darwin') return ['aarch64-apple-darwin', 'x86_64-apple-darwin'];
+  if (platform === 'win32') return [`${rustArch}-pc-windows-msvc`];
+  return [`${rustArch}-unknown-linux-gnu`];
+}
+
 /** Package release installers or the local dev app; return the asset paths written. */
 export function packageDesktop({
   platform = process.platform,
@@ -337,6 +347,7 @@ export function packageDesktop({
   if (!live && !existsSync(join(distDir, 'index.html'))) {
     throw new Error(`${distDir} has no index.html — run \`npm run build\` first`);
   }
+  if (!dev) checkDesktopDist(appDir);
   const version = syncPackageVersion({ quiet: true });
   const outDir = live
     ? join(appDir, 'build', 'desktop-live')
@@ -366,9 +377,11 @@ export function packageDesktop({
       delete env[name];
     }
   }
+  // Dev Pake can install its own packages; keep that tree out of the release audit.
+  const toolsDir = join(appDir, 'build', dev ? 'desktop-dev-tools' : 'desktop-tools');
   const pakeCli = prepareDesktopHost({
     npmCli,
-    toolsDir: join(appDir, 'build', 'desktop-tools'),
+    toolsDir,
     env,
     windowsSigning: platform === 'win32' && !dev,
     live,
@@ -387,11 +400,17 @@ export function packageDesktop({
         : null;
     if (armMsi) rmSync(armMsi, { force: true });
     log(`▸ pake ${args.join(' ')}`);
-    const run = spawnSync(process.execPath, [pakeCli, ...args], {
-      cwd: outDir,
-      stdio: 'inherit',
-      env,
-    });
+    let run;
+    if (dev) {
+      run = spawnSync(process.execPath, [pakeCli, ...args], { cwd: outDir, stdio: 'inherit', env });
+    } else {
+      const npmLock = checkDesktopPake(toolsDir);
+      try {
+        run = runAuditedPake(pakeCli, args, { cwd: outDir, env }, releaseCargoTargets(platform, arch));
+      } finally {
+        if (checkDesktopPake(toolsDir) !== npmLock) throw new Error('Pake npm lock changed during packaging');
+      }
+    }
     if (run.error) throw run.error;
     if (run.status !== 0 && armMsi && existsSync(armMsi)) {
       copyFileSync(armMsi, produced);

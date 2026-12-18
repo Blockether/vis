@@ -32,7 +32,7 @@
  *   npm run release:android:store -- --no-upload           # stop at the signed .aab
  *   npm run release:android:store -- --draft               # upload, do not release
  *   npm run release:android:store -- --rollout 0.1         # staged 10% (production/beta)
- *   npm run release:android:store -- --skip-web            # reuse dist/ and the last cap sync
+ *   npm run release:android:store -- --skip-web            # reuse dist/ and sync it again
  *   npm run release:android:store -- --reuse-existing --build 2861 # promote without re-upload
  *   npm run release:android:store -- --tracks              # just print what each track serves
  *
@@ -42,7 +42,8 @@
  * Nothing is ever written to a file in this repo.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { androidPublishRefusal } from './android-publish-freeze.mjs';
@@ -197,18 +198,15 @@ if (reuseExisting) {
 
 // ── build ─────────────────────────────────────────────────────────────────────────────
 
-if (!has('skip-web')) {
-  run('npm', ['run', 'build']);
-  if (!existsSync(androidDir)) {
-    console.log('· no android/ — scaffolding it with `cap add android`');
-    run('npx', ['cap', 'add', 'android']);
-  }
-  run('npx', ['cap', 'sync', 'android']);
-} else if (!existsSync(androidDir)) {
-  die('no Android project to reuse with --skip-web; run a normal release once to scaffold it');
-} else {
-  console.log('· --skip-web: reusing dist/ and the last cap sync');
+if (!has('skip-web')) run('npm', ['run', 'build']);
+else console.log('· --skip-web: reusing dist/ and syncing it again');
+
+run('node', ['scripts/license-check.mjs', 'dist']);
+if (!existsSync(androidDir)) {
+  console.log('· no android/ — scaffolding it with `cap add android`');
+  run('npx', ['cap', 'add', 'android']);
 }
+run('npx', ['cap', 'sync', 'android']);
 
 // Materialises google-services.json AND the release keystore from the keychain, and
 // stamps the signing config + versions into the generated Gradle project.
@@ -221,7 +219,16 @@ if (!javaHome) die(jdkHelp());
 if (javaHome !== process.env.JAVA_HOME) console.log(`\n· JDK ${JDK} for Gradle: ${javaHome}`);
 
 const gradlew = join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
-run(gradlew, ['--no-daemon', 'bundleRelease'], {
+const graphDir = mkdtempSync(join(tmpdir(), 'vis-android-graph-'));
+process.once('exit', () => rmSync(graphDir, { recursive: true, force: true }));
+run(gradlew, [
+  '--no-daemon',
+  '-I', '../scripts/license-android.init.gradle',
+  '-I', '../scripts/android-package.init.gradle',
+  `-PvisLicenseOutput=${join(graphDir, 'runtime.json')}`,
+  '-PvisPackageVariant=release',
+  ':app:bundleRelease',
+], {
   cwd: androidDir,
   env: { ...process.env, JAVA_HOME: javaHome },
 });

@@ -249,6 +249,12 @@ jobs:
           cache: npm
           cache-dependency-path: apps/vis-companion/package-lock.json
       - run: npm ci
+      - name: Test Companion license checks
+        run: npm test -- scripts/license-check.test.mjs
+      - name: Check packaged Companion web assets
+        run: |
+          node scripts/version.mjs
+          node scripts/license-check.mjs web-builds "$RUNNER_TEMP/companion-license"
       - name: Type check the Companion
         run: npm run typecheck
   full-check:

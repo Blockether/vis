@@ -61,10 +61,13 @@ jobs:
           npm ci
           npm run build
           test -s dist/index.html
+          test -s node_modules/.vis-licenses/production.json
       - uses: actions/upload-artifact@v4
         with:
           name: companion-frontend
-          path: apps/vis-companion/dist/
+          path: |
+            apps/vis-companion/dist/
+            apps/vis-companion/node_modules/.vis-licenses/production.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -181,7 +184,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: companion-frontend
-          path: apps/vis-companion/dist/
+          path: apps/vis-companion/
+
+      - name: Verify the transferred desktop bundle
+        run: node scripts/license-check.mjs dist
 
       - name: Package Linux with Pake
         if: runner.os == 'Linux'
