@@ -55,6 +55,10 @@ pub struct PublicPair {
     pub ed: PublicKey<Ed25519>,
 }
 
+/// ```compile_fail
+/// use vis_crypto::jws::SigningPair;
+/// fn export(pair: &SigningPair) { let _ = serde_json::to_vec(pair); }
+/// ```
 #[derive(Debug)]
 pub struct SigningPair {
     pub ml: SecretSeed<MlDsa65>,
@@ -197,15 +201,19 @@ impl SigningPair {
 
     pub fn sign(&self, context: Context, document: &[u8]) -> Result<Vec<u8>, Invalid> {
         let payload = payload(context, document)?;
-        let (ml, ed) = self.keys()?;
-        let [pq, classical] = public(&ml, &ed).headers(context);
-        // Pure ML-DSA with empty context (RFC 9964), deterministic signing.
-        let a = ml
-            .try_sign(format!("{pq}.{payload}").as_bytes())
-            .map_err(|_| Invalid)?;
-        let b: ed::Signature = ed
-            .try_sign(format!("{classical}.{payload}").as_bytes())
-            .map_err(|_| Invalid)?;
+        // Keep only public data alive during encoding.
+        let (pq, classical, a, b) = {
+            let (ml, ed) = self.keys()?;
+            let [pq, classical] = public(&ml, &ed).headers(context);
+            // Pure ML-DSA with empty context (RFC 9964), deterministic signing.
+            let a = ml
+                .try_sign(format!("{pq}.{payload}").as_bytes())
+                .map_err(|_| Invalid)?;
+            let b: ed::Signature = ed
+                .try_sign(format!("{classical}.{payload}").as_bytes())
+                .map_err(|_| Invalid)?;
+            (pq, classical, a, b)
+        };
         let signatures = [
             Entry {
                 protected: pq,

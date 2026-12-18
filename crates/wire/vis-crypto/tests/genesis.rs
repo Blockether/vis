@@ -1,5 +1,7 @@
 #[path = "genesis/history.rs"]
 mod history;
+#[path = "genesis/private_material.rs"]
+mod private_material;
 #[path = "genesis/profile.rs"]
 mod profile;
 

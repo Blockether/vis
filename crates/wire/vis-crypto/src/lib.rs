@@ -188,6 +188,10 @@ impl<A: Scheme> Fingerprint<A> {
 /// use vis_crypto::{SecretSeed, Ed25519};
 /// fn wrong(seed: &SecretSeed<Ed25519>) { seed.fingerprint(); }
 /// ```
+/// ```compile_fail
+/// use vis_crypto::{SecretSeed, Ed25519};
+/// fn export(seed: &SecretSeed<Ed25519>) { let _ = serde_json::to_vec(seed); }
+/// ```
 pub struct SecretSeed<A: Scheme> {
     bytes: Zeroizing<Vec<u8>>,
     _scheme: PhantomData<A>,
