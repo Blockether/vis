@@ -186,7 +186,7 @@ fn help_flag(s: &str) -> bool {
     matches!(s, "--help" | "-h")
 }
 
-fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
+fn globals(args: Vec<String>) -> Result<(Globals, Vec<String>, Vec<String>), String> {
     let mut globals = Globals::default();
     let mut out = Vec::new();
     let mut run = Vec::new();
@@ -215,6 +215,9 @@ fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
             _ => None,
         };
         if let Some(slot) = slot {
+            if inline.is_none() && args.peek().is_none_or(|value| value.starts_with("--")) {
+                return Err(format!("Expected a value for {flag}"));
+            }
             *slot = Some(
                 inline
                     .map(str::to_owned)
@@ -244,7 +247,7 @@ fn globals(args: Vec<String>) -> (Globals, Vec<String>, Vec<String>) {
             }
         }
     }
-    (globals, out, run)
+    Ok((globals, out, run))
 }
 
 /// The output of `completion ARGS` for the command `program`.
@@ -267,7 +270,15 @@ pub fn completion_command(program: &str, args: &[String]) -> Output {
 }
 
 pub fn parse(args: impl IntoIterator<Item = String>) -> (Globals, Command) {
-    let (globals, args, run) = globals(args.into_iter().collect());
+    let (globals, args, run) = match globals(args.into_iter().collect()) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return (
+                Globals::default(),
+                Command::Display(Output::user_error(error)),
+            );
+        }
+    };
     let command = if let Some(id) = &globals.runtime
         && (id.len() > 40
             || !id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -464,10 +475,11 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
     let mut extra = Vec::new();
     let mut pairs = Vec::new();
     let infer = spec.path == ["infer"];
+    let start = spec.path == ["gateway", "start"];
     let mut input = args.iter().peekable();
     while let Some(word) = input.next() {
         if let Some(name) = word.strip_prefix("--") {
-            let (name, inline) = if infer {
+            let (name, inline) = if infer || (start && name.starts_with("identity=")) {
                 name.split_once('=')
                     .map_or((name, None), |(n, v)| (n, Some(v)))
             } else {
@@ -478,14 +490,14 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
                     Some("true")
                 } else {
                     inline.or_else(|| {
-                        if infer && input.peek().is_some_and(|s| s.starts_with("--")) {
+                        if (infer || start) && input.peek().is_some_and(|s| s.starts_with("--")) {
                             None
                         } else {
                             input.next().map(String::as_str)
                         }
                     })
                 };
-                if infer && value.is_none() {
+                if (infer || start) && value.is_none() {
                     return Err(LeafError::Usage(format!("--{name} needs a value")));
                 }
                 pairs.push((arg, value));
@@ -556,7 +568,7 @@ fn parse_leaf(spec: &Spec, args: &[String]) -> Result<Arguments, LeafError> {
             .values
             .insert(arg.name, value.map(str::to_owned))
             .is_some()
-            && infer
+            && (infer || (start && arg.name == "identity"))
         {
             return Err(LeafError::Usage(format!("Use --{} once", arg.name)));
         }

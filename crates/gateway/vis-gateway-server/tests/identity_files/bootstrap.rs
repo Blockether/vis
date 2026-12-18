@@ -87,6 +87,15 @@ fn remote_installation_never_acquires_local_owner() {
 }
 
 fn disk(g: &Home, h: Option<&Home>, first: bool) -> Result<Installation, StoreError> {
+    with_host(g, h, first, |host| host.open(&g.0))
+}
+
+fn with_host<T>(
+    g: &Home,
+    h: Option<&Home>,
+    first: bool,
+    action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     let (a, b) = (key(1), key(2));
     let policy = Policy {
         ml_dsa65: Protection::Software,
@@ -96,7 +105,7 @@ fn disk(g: &Home, h: Option<&Home>, first: bool) -> Result<Installation, StoreEr
     let gs = Secrets::headless(Gateway, [1; 32], policy, &a)?;
     let human = h.map(|h| LocalFiles::open(&h.0, Human)).transpose()?;
     let hs = Secrets::headless(Human, [2; 32], policy, &b)?;
-    Startup {
+    action(Startup {
         home: &g.0,
         gateway: Slot {
             files: &gateway,
@@ -107,8 +116,59 @@ fn disk(g: &Home, h: Option<&Home>, first: bool) -> Result<Installation, StoreEr
             secrets: &hs,
         }),
         allow_first_use: first,
+    })
+}
+
+#[test]
+fn malformed_flags_never_hide_a_requested_identity() {
+    for tail in [
+        "--gateway --identity=local",
+        "--gateway-token --identity=remote",
+        "--runtime --identity disabled",
+        "--token-file --identity=local",
+        "--host --identity=remote",
+        "--identity",
+        "--identity local --identity disabled",
+    ] {
+        let (_, cmd) = vis_cli::parse(
+            format!("gateway start {tail}")
+                .split_whitespace()
+                .map(str::to_owned),
+        );
+        assert!(
+            matches!(cmd, vis_cli::Command::Display(out) if out.code != 0),
+            "{tail}"
+        );
     }
-    .open(&g.0)
+}
+
+#[test]
+fn startup_mode_never_overrides_the_host_or_pins() {
+    use vis_gateway_server::IdentityMode::{Auto, Disabled, Local, Remote};
+    let g = Home::new("mode-g");
+    let h = Home::new("mode-h");
+    let run = |local, mode| {
+        with_host(&g, if local { Some(&h) } else { None }, true, |host| {
+            host.start(&g.0, mode)
+        })
+    };
+    let guard = run(true, Disabled);
+    assert!(guard.is_ok());
+    let dir = fs::File::open(&g.0).unwrap();
+    assert!(matches!(
+        dir.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(guard);
+    assert!(run(true, Remote).is_err());
+    assert!(run(false, Local).is_err());
+    assert_eq!(fs::read_dir(&g.0).unwrap().count(), 0);
+    assert!(run(true, Auto).unwrap().is_none());
+    let first = disk(&g, Some(&h), false).unwrap();
+    assert!(run(true, Local).unwrap().is_none());
+    assert!(run(false, Remote).is_err());
+    assert!(run(true, Disabled).is_err());
+    assert_eq!(disk(&g, Some(&h), false).unwrap(), first);
 }
 
 #[test]
@@ -163,8 +223,17 @@ fn gateway_start_initializes_before_runtime() {
         let g = Home::new("cli-gateway");
         let h = Home::new("cli-human");
         // Stop before opening a listener. The parent owns the temporary trees.
-        let args = ["gateway", "start", "--host", "127.0.0.1", "--port", "0"];
-        vis_gateway_server::main_with_startup(args.map(str::to_owned).into(), |home| {
+        let args = [
+            "gateway",
+            "start",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--identity=local",
+        ];
+        vis_gateway_server::main_with_startup(args.map(str::to_owned).into(), |home, mode| {
+            assert_eq!(mode, vis_gateway_server::IdentityMode::Local);
             assert_eq!(
                 home,
                 std::path::Path::new(&std::env::var_os("VIS_HOME").unwrap())

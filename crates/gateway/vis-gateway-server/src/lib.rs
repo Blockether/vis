@@ -215,14 +215,40 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
-    main_with_startup(args, |_| Ok(()))
+    main_with_startup(args, |_, mode| match mode {
+        IdentityMode::Auto | IdentityMode::Disabled => Ok(()),
+        IdentityMode::Local | IdentityMode::Remote => Err(io::Error::other(
+            "Identity mode requires a protected host store",
+        )),
+    })
+}
+
+/// A request, never proof of installation ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityMode {
+    Auto,
+    Local,
+    Remote,
+    Disabled,
+}
+
+impl IdentityMode {
+    fn parse(args: &vis_cli::Arguments) -> Result<Self, &'static str> {
+        match args.value("identity") {
+            None | Some("auto") => Ok(Self::Auto),
+            Some("local") => Ok(Self::Local),
+            Some("remote") => Ok(Self::Remote),
+            Some("disabled") => Ok(Self::Disabled),
+            _ => Err("Expected --identity auto, local, remote or disabled"),
+        }
+    }
 }
 
 /// The trusted launcher supplies protected storage for the selected home.
 /// Without a backend the legacy entry point never enrolls an identity.
 pub fn main_with_startup(
     args: Vec<String>,
-    startup: impl FnMut(&std::path::Path) -> io::Result<()>,
+    startup: impl FnMut(&std::path::Path, IdentityMode) -> io::Result<()>,
 ) -> io::Result<()> {
     #[cfg(any(
         all(
@@ -361,7 +387,7 @@ fn runtime_ids() -> Vec<(String, String)> {
 fn runtime_ids() -> Vec<(String, String)> {
     Vec::new()
 }
-impl<F: FnMut(&std::path::Path) -> io::Result<()>> vis_cli::Local for NativeLocal<F> {
+impl<F: FnMut(&std::path::Path, IdentityMode) -> io::Result<()>> vis_cli::Local for NativeLocal<F> {
     fn execute(
         &mut self,
         globals: &vis_cli::Globals,
@@ -446,7 +472,11 @@ impl<F: FnMut(&std::path::Path) -> io::Result<()>> vis_cli::Local for NativeLoca
             Ok(options) => options,
             Err(err) => return vis_cli::Output::user_error(err),
         };
-        match serve(options, &mut self.0) {
+        let mode = match IdentityMode::parse(&args) {
+            Ok(mode) => mode,
+            Err(message) => return vis_cli::Output::user_error(message),
+        };
+        match serve(options, |home| (self.0)(home, mode)) {
             Ok(()) => vis_cli::Output::default(),
             Err(err) => vis_cli::Output {
                 code: 1,

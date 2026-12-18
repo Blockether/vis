@@ -1,6 +1,7 @@
 //! The host supplies private, installation-specific directories. A missing
 //! registry is not permission to adopt an existing slot or remote enrollment.
 use super::{Custodian, Installation, Kind, Slot, StoreError};
+use crate::IdentityMode;
 use crate::identity_files::{READ, open_at, private};
 use StoreError::{Conflict, Corrupt, Unreadable};
 use std::{
@@ -50,19 +51,51 @@ fn pins(dir: &File) -> Result<Option<Vec<u8>>, StoreError> {
 impl Startup<'_> {
     /// Both TUI-launched and standalone gateway starts reach the same hook.
     pub fn run(&self, args: Vec<String>) -> io::Result<()> {
-        crate::main_with_startup(args, |home| {
-            self.open(home)
-                .map(|_| ())
-                .map_err(|_| io::Error::other("identity startup failed"))
-        })
+        // Keep both directory locks until a disabled server has stopped.
+        let mut lease = None;
+        let result = crate::main_with_startup(args, |home, mode| {
+            lease = self
+                .start(home, mode)
+                .map_err(|_| io::Error::other("identity startup failed"))?;
+            Ok(())
+        });
+        drop(lease);
+        result
     }
 
-    pub fn open(&self, home: &Path) -> Result<Installation, StoreError> {
-        if !home.is_absolute() || home != self.home {
-            return Err(Conflict);
+    /// The caller must retain the disabled-mode lease until shutdown.
+    #[must_use = "retain the lease for the lifetime of the server"]
+    pub fn start(
+        &self,
+        home: &Path,
+        mode: IdentityMode,
+    ) -> Result<Option<(File, Option<File>)>, StoreError> {
+        match mode {
+            IdentityMode::Local if self.local.is_none() => return Err(Conflict),
+            IdentityMode::Remote if self.local.is_some() => return Err(Conflict),
+            IdentityMode::Disabled => {
+                if !self.allow_first_use || home != self.home || !home.is_absolute() {
+                    return Err(Conflict);
+                }
+                let locks = self.lock_slots()?;
+                if pins(&locks.0)?.is_some() || self.gateway.files.load()?.is_some() {
+                    return Err(Conflict);
+                }
+                if let Some(owner) = &self.local
+                    && owner.files.load()?.is_some()
+                {
+                    return Err(Conflict);
+                }
+                return Ok(Some(locks));
+            }
+            IdentityMode::Local | IdentityMode::Remote | IdentityMode::Auto => {}
         }
+        self.open(home).map(|_| None)
+    }
+
+    fn lock_slots(&self) -> Result<(File, Option<File>), StoreError> {
         self.gateway.check(Custodian::Gateway)?;
-        let (gateway, _owner) = if let Some(slot) = &self.local {
+        Ok(if let Some(slot) = &self.local {
             slot.check(Custodian::Human)?;
             let a = self.gateway.files.dir.metadata().map_err(|_| Unreadable)?;
             let b = slot.files.dir.metadata().map_err(|_| Unreadable)?;
@@ -77,7 +110,14 @@ impl Startup<'_> {
             }
         } else {
             (lock(&self.gateway)?, None)
-        };
+        })
+    }
+
+    pub fn open(&self, home: &Path) -> Result<Installation, StoreError> {
+        if !home.is_absolute() || home != self.home {
+            return Err(Conflict);
+        }
+        let (gateway, _owner) = self.lock_slots()?;
         let prior = pins(&gateway)?;
         let mode = u8::from(self.local.is_some());
         if let Some(bytes) = &prior {

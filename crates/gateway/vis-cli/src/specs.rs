@@ -879,11 +879,19 @@ pub(super) const SPECS: &[Spec] = &[
         path: &["gateway", "start"],
         doc: "Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.",
         usage: Some(
-            "vis-agent gateway start [--port 7890] [--host 127.0.0.1] [--token-file PATH] [--pair] [--advertise URL]",
+            "vis-agent gateway start [--identity auto|local|remote|disabled] [--port 7890] [--host 127.0.0.1] [--token-file PATH] [--pair] [--advertise URL]",
         ),
         raw: false,
         runnable: true,
         args: &[
+            Arg {
+                name: "identity",
+                doc: "Identity mode: auto (host policy), local (gateway and owner), remote (gateway only), disabled (legacy). Cannot replace an enrollment.",
+                kind: Kind::Text,
+                flag: true,
+                required: false,
+                variadic: false,
+            },
             Arg {
                 name: "port",
                 doc: "TCP port to listen on (default 7890).",
