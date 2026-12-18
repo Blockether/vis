@@ -92,6 +92,10 @@ impl std::fmt::Debug for Secrets<'_> {
 }
 
 impl<'a> Secrets<'a> {
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn owner(&self) -> Custodian {
+        self.slot.owner
+    }
     pub fn platform(
         platform: &'a Platform,
         owner: Custodian,

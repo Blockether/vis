@@ -215,6 +215,15 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
+    main_with_startup(args, |_| Ok(()))
+}
+
+/// The trusted launcher supplies protected storage for the selected home.
+/// Without a backend the legacy entry point never enrolls an identity.
+pub fn main_with_startup(
+    args: Vec<String>,
+    startup: impl FnMut(&std::path::Path) -> io::Result<()>,
+) -> io::Result<()> {
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -244,7 +253,7 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
         // The installer uses this marker to distinguish an untagged executable.
         release_tag().unwrap_or("dev"),
         &mut client::Client { temp },
-        &mut NativeLocal,
+        &mut NativeLocal(startup),
     )?;
     if code != 0 {
         std::process::exit(i32::from(code));
@@ -254,7 +263,7 @@ pub fn main_with(args: Vec<String>) -> io::Result<()> {
 
 mod model_cli;
 
-struct NativeLocal;
+struct NativeLocal<F>(F);
 
 #[cfg(any(
     all(
@@ -352,7 +361,7 @@ fn runtime_ids() -> Vec<(String, String)> {
 fn runtime_ids() -> Vec<(String, String)> {
     Vec::new()
 }
-impl vis_cli::Local for NativeLocal {
+impl<F: FnMut(&std::path::Path) -> io::Result<()>> vis_cli::Local for NativeLocal<F> {
     fn execute(
         &mut self,
         globals: &vis_cli::Globals,
@@ -437,7 +446,7 @@ impl vis_cli::Local for NativeLocal {
             Ok(options) => options,
             Err(err) => return vis_cli::Output::user_error(err),
         };
-        match serve(options) {
+        match serve(options, &mut self.0) {
             Ok(()) => vis_cli::Output::default(),
             Err(err) => vis_cli::Output {
                 code: 1,
@@ -449,12 +458,16 @@ impl vis_cli::Local for NativeLocal {
 }
 
 /// Take the login shell environment, then run the gateway until it stops.
-fn serve(options: Options) -> io::Result<()> {
+fn serve(
+    options: Options,
+    startup: impl FnOnce(&std::path::Path) -> io::Result<()>,
+) -> io::Result<()> {
     // SAFETY: the gateway runtime and its threads start after this.
     #[cfg(unix)]
     unsafe {
         login_env::adopt();
     }
+    startup(&options.home)?;
     let rt = gateway_runtime()?;
     shell_profile::init(
         #[cfg(windows)]

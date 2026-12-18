@@ -4739,6 +4739,7 @@ dependencies = [
  "vis-codec",
  "vis-config",
  "vis-contract",
+ "vis-crypto",
  "vis-engine",
  "vis-events",
  "vis-gateway-core",

@@ -1,6 +1,8 @@
 //! One pre-provisioned private directory per custodian. The host chooses the
 //! absolute physical path; never derive a person's root from the gateway home.
 //! Framing is not authentication. Authenticate with `WrappingKey::unlock`.
+#[cfg(feature = "identity-bootstrap")]
+pub mod bootstrap;
 pub mod protection;
 mod wrapping;
 use StoreError::{Corrupt, Unreadable};

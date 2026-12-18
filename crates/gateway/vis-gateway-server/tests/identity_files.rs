@@ -1,4 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(feature = "identity-bootstrap")]
+#[path = "identity_files/bootstrap.rs"]
+mod bootstrap;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
