@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 import { useBackLayer } from '../../lib/edge-back';
-import { CheckIcon, ChevronIcon } from '../icons';
+import { CheckIcon, DropdownChevronIcon } from '../icons';
 import { selectVariants } from './select-variants';
 import { showOption, useAnchoredLayer } from './use-anchored-layer';
 
@@ -299,7 +299,7 @@ export const Select = forwardRef<
         {asChild ? children : (
           <>
             <span className="min-w-0 truncate text-left">{label}</span>
-            <ChevronIcon open className={cn('size-3 shrink-0', isOpen && 'rotate-180')} />
+            <DropdownChevronIcon className={cn('size-3.5 shrink-0 text-dialog-hint transition-transform duration-150 motion-reduce:transition-none', isOpen && 'rotate-180')} />
           </>
         )}
       </ButtonBase>

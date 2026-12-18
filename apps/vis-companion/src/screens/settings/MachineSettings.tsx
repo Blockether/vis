@@ -162,7 +162,7 @@ export function StringSetting({
         )}
       </div>
       {multiline ? <textarea aria-label={toggle.label} value={draft} disabled={busy || disabled}
-        className="min-h-24 w-full border border-field-edge bg-input p-2 font-mono text-meta"
+        className="min-h-24 w-full rounded-md border border-field-edge bg-input p-2 font-mono text-meta"
         onChange={(event) => setDraft(event.target.value)} /> : <div className="w-40 sm:w-56">
         <Input
           aria-label={toggle.label}
@@ -1545,7 +1545,7 @@ export function McpServersPanel({
               value={args}
               onChange={(event) => setArgs(event.target.value)}
               placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/path'}
-              className="min-h-24 w-full resize-y border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-24 w-full resize-y rounded-md border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
             />
           </FormLabel>
           <FormLabel label="Working directory (optional)">
@@ -1569,7 +1569,7 @@ export function McpServersPanel({
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
-              className="min-h-20 w-full resize-y border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-20 w-full resize-y rounded-md border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
             />
           </FormLabel>
         </>
@@ -1616,7 +1616,7 @@ export function McpServersPanel({
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
-              className="min-h-20 w-full resize-y border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
+              className="min-h-20 w-full resize-y rounded-md border border-field-edge bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none mouse:text-ui"
             />
           </FormLabel>
         </>

@@ -292,6 +292,11 @@ export function ChevronIcon({
   );
 }
 
+/** The closed-list mark of a dropdown: one small chevron pointing down. */
+export function DropdownChevronIcon({ className }: { className?: string }) {
+  return <Mark icon={ChevronDown} className={className} />;
+}
+
 /** Start a new conversation with a compose mark, not a playback control. */
 export function NewSessionIcon({ className }: { className?: string }) {
   return <Mark icon={SquarePen} className={className} />;

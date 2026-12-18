@@ -265,7 +265,7 @@ export function ProviderRouterDialog({
           setQuery('');
           setExpanded(id);
         }}
-        className="app-focus-ring flex h-10 w-full shrink-0 items-center justify-center text-fg hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+        className="app-focus-ring mx-auto my-0.5 flex size-9 shrink-0 items-center justify-center rounded-md text-fg hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
       >
         {mark}
       </ButtonBase>
@@ -314,7 +314,7 @@ export function ProviderRouterDialog({
                   <p className="px-4 py-3 text-muted">Loading models…</p>
                 ) : words.length > 0 ? (
                   matches.length > 0 ? (
-                    <ul aria-label="Matching models">
+                    <ul aria-label="Matching models" className="px-1.5 py-1">
                       {matches.map(({ provider, model }) => (
                         <li key={`${provider.id}:${model}`}>
                           <PanelRow
@@ -335,7 +335,7 @@ export function ProviderRouterDialog({
                 ) : current ? (
                   <>
                     {detail?.isAlarm && <p className="px-4 pt-2 pb-1 text-meta text-warn">{detail.text}</p>}
-                    <ul aria-label={`${current.label} models`}>
+                    <ul aria-label={`${current.label} models`} className="px-1.5 py-1">
                       {current.models.flatMap((model) => [
                         <li key={model}>
                           <PanelRow
@@ -373,7 +373,7 @@ export function ProviderRouterDialog({
                 <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-2">
                   <Icon className="size-3.5 text-muted" />
                   <span className="text-muted max-sm:sr-only">{knob.label}</span>
-                  <div className="flex">
+                  <div className="flex gap-0.5">
                     {knob.choices.map((choice) => (
                       <ButtonBase
                         key={choice}
@@ -381,7 +381,7 @@ export function ProviderRouterDialog({
                         disabled={knob.busy}
                         aria-pressed={choice === knob.value}
                         onClick={() => void knob.choose(choice)}
-                        className="app-focus-ring h-7 px-2.5 capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+                        className="app-focus-ring h-7 rounded-md px-2.5 capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
                       >
                         {choice}
                       </ButtonBase>
@@ -570,7 +570,7 @@ function PanelRow({
       disabled={isBusy}
       aria-pressed={isActive}
       onClick={onPick}
-      className="group app-focus-ring flex min-h-9 w-full items-center gap-3 px-4 text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+      className="group app-focus-ring flex min-h-9 w-full items-center gap-3 rounded-md px-2.5 text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
     >
       {mark}
       <span className="min-w-0 flex-1 truncate" title={model}>{model}</span>

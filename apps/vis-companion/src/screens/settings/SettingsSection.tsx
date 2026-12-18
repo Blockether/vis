@@ -127,7 +127,7 @@ export function SettingsChoiceGroup({
         isNested
           ? 'border-l border-t border-edge-strong bg-panel'
           : isFramed
-            ? 'border border-edge-strong'
+            ? 'overflow-hidden rounded-lg border border-edge'
             : ''
       }`}
     >
@@ -136,7 +136,7 @@ export function SettingsChoiceGroup({
           isNested
             ? 'border-b border-edge-strong pl-6 pr-3'
             : isFramed
-              ? 'border-b border-edge-strong px-3'
+              ? 'border-b border-edge px-3'
               : 'px-3'
         }`}
       >

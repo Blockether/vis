@@ -232,7 +232,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
   const [isOpen, setOpen] = useState(isAdded);
   const bodyId = useId();
   return (
-    <div className="border border-edge-strong">
+    <div className="overflow-hidden rounded-lg border border-edge">
       <CollapsibleTrigger
         open={isOpen}
         aria-controls={isOpen ? bodyId : undefined}
