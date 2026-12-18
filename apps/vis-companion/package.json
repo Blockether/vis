@@ -25,7 +25,7 @@
     "typecheck": "node scripts/gen-gateway-vocabulary.mjs --check && node scripts/gen-live-vocabulary.mjs --check && tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:transcript": "vitest run --project unit src/components/ChatContent src/components/TranscriptRows src/components/TranscriptOutline src/screens/SessionScreen",
+    "test:transcript": "vitest run --project unit src/components/ChatContent src/components/TranscriptRows src/screens/SessionScreen",
     "test:frames": "node scripts/frame-suite.mjs",
     "test:turn-scroll": "node scripts/check-turn-scroll.mjs",
     "test:spacing": "node scripts/check-transcript-spacing.mjs",

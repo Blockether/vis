@@ -22,13 +22,6 @@ export function transcriptColumnClass({ empty }: { empty: boolean }): string {
   }`;
 }
 
-/** The transcript shows its outline rail from two turns. */
-export const OUTLINE_MIN_TURNS = 2;
-
-/** Overlay the right edge of the column, inside the safe area. */
-export const OUTLINE_RAIL_CLASS =
-  'pointer-events-none absolute inset-0 z-10 mx-auto hidden sm:flex max-w-3xl items-center justify-end pr-[env(safe-area-inset-right)] mouse:max-w-6xl';
-
 /**
  * One persisted turn of a transcript: the request, then the answer. The HTML export draws the same row.
  */

@@ -1,15 +1,9 @@
 /**
- * The transcript outline: one row for each turn of a session, oldest first.
- *
- * A long session hides its own beginning. To find the third prompt back, the reader
- * has to scroll past every answer after it. The outline names each turn by the words
- * that opened it and marks the turn on screen, so the reader can go straight back to
- * it (Blockether/vis#316).
+ * One line for each turn of a session: the words that opened it, the start of its
+ * answer and its state. Also finds the turn rows of a transcript column.
  */
-import { EDGE_MARGIN, type Viewport } from './anchored-menu';
 import { councilRequestContent } from './council-request';
 import { parseUserMessage } from './paste';
-import { isAtBottom } from './reading-position';
 import type { ContentBlock, CouncilRequest, RequestKind } from './types';
 
 /** One turn in the outline. */
@@ -30,23 +24,11 @@ export interface OutlineEntry {
 /** The state of a turn's answer, as the outline preview names it. */
 export type OutlineStatus = 'done' | 'running' | 'queued' | 'waiting' | 'cancelled' | 'forked' | 'failed';
 
-/** The most lines the rail paints. In a longer session, turns share a line. */
-export const RAIL_MAX_LINES = 12;
-
-/** A narrow screen. There the rail stands over the text and hides until the reader needs it. */
+/** A narrow screen. */
 export const NARROW_SCREEN = '(width < 40rem)';
-
-/** How long a narrow screen shows the rail after the last scroll or tap, in milliseconds. */
-export const RAIL_SHOW_MS = 1500;
 
 /** Where a jump puts the top of a turn, below the top edge of the scroller. */
 export const JUMP_MARGIN = 16;
-
-/**
- * How far below the top edge of the scroller a turn must reach to be the turn on
- * screen. It is more than `JUMP_MARGIN`, so a turn that a jump put at the top counts.
- */
-const READING_INSET = 32;
 
 /** The longest label that is kept. The row truncates long before this. */
 const LABEL_MAX = 160;
@@ -56,18 +38,6 @@ const LABEL_MAX = 160;
  * such as a log or a file, reads as its summary: `[Pasted #1: 60 lines, 1.1KB]`.
  */
 const SHORT_PASTE_MAX = 500;
-
-/** The space between the rail and the card that it opens. */
-const RAIL_GAP = 8;
-
-/** The width of the outline card, in pixels. A narrow screen paints it narrower. */
-export const OUTLINE_WIDTH = 288;
-
-/** The tallest that the outline card grows, in pixels. A longer outline scrolls in it. */
-const CARD_MAX_HEIGHT = 420;
-
-/** Where the outline card stands, the width that it paints and the height that it can use. */
-export type OutlinePlace = { left: number; top: number; width: number; maxHeight: number };
 
 /** The token that the composer puts in a prompt for each image, such as `[IMAGE #1]`. */
 const IMAGE_TOKEN = /\[IMAGE #\d+\]/i;
@@ -260,43 +230,6 @@ export function outlineEntry(turn: {
   };
 }
 
-/**
- * The outline of the whole session: the list from the gateway, then each held turn
- * that the list does not name. Such a turn started after the gateway read its list.
- * A listed turn takes the state of its held row, which follows the live turn. It takes
- * the answer of that row when the list has none.
- */
-export function mergeOutline(
-  listed: readonly OutlineEntry[],
-  held: readonly OutlineEntry[],
-): OutlineEntry[] {
-  const rows = new Map(held.map((entry) => [entry.id, entry]));
-  const merged = listed.map((entry) => {
-    const row = rows.get(entry.id);
-    if (!row) return entry;
-    const answer = entry.answer || row.answer;
-    const status = row.status ?? entry.status;
-    return answer === entry.answer && status === entry.status ? entry : { ...entry, answer, status };
-  });
-  const known = new Set(listed.map((entry) => entry.id));
-  return [...merged, ...held.filter((entry) => !known.has(entry.id))];
-}
-
-/**
- * The rail for a session of `total` turns: the number of lines, and the line that
- * holds turn `current` (`-1` for none). Each line is one turn until the session has
- * more than `max` turns. Then the turns share the lines in equal parts.
- */
-export function railLines(
-  total: number,
-  current: number,
-  max = RAIL_MAX_LINES,
-): { count: number; active: number } {
-  const count = Math.max(0, Math.min(total, max));
-  if (count === 0 || current < 0 || current >= total) return { count, active: -1 };
-  return { count, active: Math.min(count - 1, Math.floor((current * count) / total)) };
-}
-
 /** The turns and turn chunks that are direct children of `host`, in order. */
 function rowsAndChunks(host: Element): HTMLElement[] {
   // Only the direct children are read. A `:scope >` query still visits each element of
@@ -317,121 +250,5 @@ export function transcriptRows(column: Element | null): HTMLElement[] {
   );
 }
 
-/** The first of `rows` whose bottom edge is below `line`, else the last one. */
-function crossing(rows: HTMLElement[], line: number): HTMLElement {
-  // The rows stand in document order, so their bottom edges only grow.
-  let low = 0;
-  let high = rows.length - 1;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (rows[middle].getBoundingClientRect().bottom > line) high = middle;
-    else low = middle + 1;
-  }
-  return rows[low];
-}
-
-/**
- * The id of the turn on screen: the first turn that reaches below the top edge of
- * the scroller, or the last turn when the end is on screen. The turns are the direct
- * children of `column` that carry `data-turn-id`, or of its `data-turn-chunk` children.
- * The search measures a chunk before any turn in it: a turn inside a skipped chunk
- * would lay the whole chunk out.
- */
-export function readingTurnId(viewport: HTMLElement, column: HTMLElement | null): string | null {
-  let rows = column ? rowsAndChunks(column) : [];
-  const atBottom = isAtBottom(viewport);
-  const line = viewport.getBoundingClientRect().top + READING_INSET;
-  for (;;) {
-    if (rows.length === 0) return null;
-    const row = atBottom ? rows[rows.length - 1] : crossing(rows, line);
-    if (row.dataset.turnChunk === undefined) return row.dataset.turnId ?? null;
-    rows = rowsAndChunks(row);
-    // A chunk far from the reader stands empty; it stands for its first turn.
-    if (rows.length === 0) return row.dataset.firstTurn ?? null;
-  }
-}
-
-/**
- * Where the outline card stands: left of the rail, centred on it, inside the
- * screen. `height` is the natural height of the card, or an estimate before the
- * card is measured. The card never grows past the cap that it paints.
- */
-export function outlinePanelPosition(
-  rail: { top: number; bottom: number; left: number },
-  width: number,
-  height: number,
-  viewport: Viewport,
-): OutlinePlace {
-  const painted = viewport.width <= 0 ? width : Math.min(width, viewport.width - 2 * EDGE_MARGIN);
-  const rightmost = viewport.width <= 0 ? Infinity : viewport.width - EDGE_MARGIN - painted;
-  const left = Math.round(
-    Math.max(EDGE_MARGIN, Math.min(rail.left - RAIL_GAP - painted, rightmost)),
-  );
-  if (viewport.height <= 0) {
-    return { left, top: Math.round(rail.top), width: painted, maxHeight: CARD_MAX_HEIGHT };
-  }
-  const maxHeight = Math.min(CARD_MAX_HEIGHT, viewport.height - 2 * EDGE_MARGIN);
-  const tall = Math.min(height, maxHeight);
-  const lowest = viewport.height - EDGE_MARGIN - tall;
-  const centred = (rail.top + rail.bottom) / 2 - tall / 2;
-  const top = Math.round(Math.max(EDGE_MARGIN, Math.min(centred, lowest)));
-  return { left, top, width: painted, maxHeight };
-}
-
-/** The width of the answer preview, in pixels. A narrow screen paints it narrower. */
+/** The width of the Council answer preview, in pixels. */
 export const PREVIEW_WIDTH = 320;
-
-/** The narrowest preview that is worth its place. With less room, no preview shows. */
-const PREVIEW_MIN_WIDTH = 200;
-
-/** The box that a preview describes: a row of the card, or a finger on the rail. */
-export type PreviewAnchor = { left: number; top: number; bottom: number };
-
-/** Where the answer preview stands, and the width that it paints. */
-export type PreviewPlace = { left: number; top: number; width: number };
-
-/**
- * Where the answer preview stands: left of its anchor, centred on it, inside the
- * screen. `height` is the measured height of the preview. The result is `null` when
- * the screen has no room for the preview left of the anchor.
- */
-export function previewPosition(
-  anchor: PreviewAnchor,
-  height: number,
-  viewport: Viewport,
-): PreviewPlace | null {
-  const width = Math.floor(Math.min(PREVIEW_WIDTH, anchor.left - RAIL_GAP - EDGE_MARGIN));
-  if (width < PREVIEW_MIN_WIDTH) return null;
-  const centred = (anchor.top + anchor.bottom) / 2 - height / 2;
-  const lowest = viewport.height <= 0 ? centred : viewport.height - EDGE_MARGIN - height;
-  return {
-    left: Math.round(anchor.left - RAIL_GAP - width),
-    top: Math.round(Math.max(EDGE_MARGIN, Math.min(centred, lowest))),
-    width,
-  };
-}
-
-/** The shortest finger travel that moves a scrub on the rail by one turn, in pixels. */
-const SCRUB_STEP_MIN = 6;
-
-/** The longest finger travel that moves a scrub on the rail by one turn, in pixels. */
-const SCRUB_STEP_MAX = 32;
-
-/**
- * The finger travel that moves a scrub on the rail by one turn. `reach` is the travel
- * that crosses the whole session. A finger can hit each step of a short session, and
- * it can still tell the steps of a long session apart.
- */
-export function scrubStep(reach: number, total: number): number {
-  return Math.min(SCRUB_STEP_MAX, Math.max(SCRUB_STEP_MIN, reach / Math.max(1, total)));
-}
-
-/**
- * The turn that a scrub names, as an index into a list of `count` turns. The scrub
- * starts at `start` and moves one turn for each `step` of `travel`: up to older
- * turns, down to newer turns. It stops at the ends of the list.
- */
-export function scrubIndex(start: number, travel: number, step: number, count: number): number {
-  if (count <= 0) return -1;
-  return Math.max(0, Math.min(count - 1, start + Math.round(travel / step)));
-}

@@ -26,8 +26,6 @@ import {
   UserMessage,
 } from '../components/ChatContent';
 import {
-  OUTLINE_MIN_TURNS,
-  OUTLINE_RAIL_CLASS,
   StoredTurnRow,
   TRANSCRIPT_SCROLLER_CLASS,
   transcriptColumnClass,
@@ -97,7 +95,6 @@ import { FilePanel } from '../components/FilePanel';
 import { fileComment, type FileComment } from '../lib/file-comments';
 import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
-import { TranscriptOutline } from '../components/TranscriptOutline';
 import { PasteEditor } from '../components/PasteEditor';
 import { NativeRecorder } from '../components/NativeRecorder';
 import { JustifiedProse } from '../components/JustifiedProse';
@@ -239,7 +236,7 @@ import {
   readerRetreatedFrom,
   shouldOfferLatest,
 } from '../lib/reading-position';
-import { JUMP_MARGIN, isLeaderCancelNotice, outlineEntry, transcriptRows as rowsOfColumn } from '../lib/transcript-outline';
+import { JUMP_MARGIN, isLeaderCancelNotice, transcriptRows as rowsOfColumn } from '../lib/transcript-outline';
 import type {
   ContentBlock,
   GatewayCapabilities,
@@ -6768,42 +6765,6 @@ export function SessionScreen({
     syncJump,
   ]);
 
-  // The outline names each turn that this screen holds, and the running turn last.
-  const runningRequest = runningTurn?.request;
-  const runningRequestKind = runningTurn?.requestKind;
-  const runningCouncil = runningTurn?.council;
-  const runningAttachments = runningTurn?.attachments;
-  const runningStatus = runningTurn?.status;
-  const outlineEntries = useMemo(() => {
-    const held = paintableTurns.map(outlineEntry);
-    if (runningTurnId)
-      held.push(
-        outlineEntry({
-          turn_id: runningTurnId,
-          request: runningRequest,
-          request_kind: runningRequestKind,
-          council: runningCouncil,
-          attachments: runningAttachments,
-          status: runningStatus,
-        }),
-      );
-    return held;
-  }, [
-    paintableTurns,
-    runningTurnId,
-    runningRequest,
-    runningRequestKind,
-    runningCouncil,
-    runningAttachments,
-    runningStatus,
-  ]);
-  const outlineTotal = earlierRemaining + outlineEntries.length;
-  const showsOutline = !loading && outlineTotal >= OUTLINE_MIN_TURNS;
-  const readOutline = (signal: AbortSignal) =>
-    client
-      .forkPoints(sid, signal)
-      .then((points) => (points ?? []).map(outlineEntry));
-
   // How long the finger stays down before the mode flips. Long enough that a tap
   // is never a switch, short enough that the switch is not a wait.
   const VOICE_MODE_HOLD_MS = 450;
@@ -7302,20 +7263,6 @@ export function SessionScreen({
                 </>
               </div>
             </div>
-            {showsOutline && (
-              <div className={OUTLINE_RAIL_CLASS}>
-                <TranscriptOutline
-                  key={sid}
-                  className="pointer-events-auto"
-                  entries={outlineEntries}
-                  total={outlineTotal}
-                  readAll={earlierRemaining > 0 ? readOutline : undefined}
-                  scroller={scrollRef}
-                  column={transcriptRef}
-                  onJump={jumpToTurn}
-                />
-              </div>
-            )}
             {pickedApp?.slot === 'chat' && (
               <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="chat" onClose={closeApp} />
             )}

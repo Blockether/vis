@@ -4,13 +4,10 @@ import { agentStep, LEADER_STEP, PathStep, type AgentStep } from '../components/
 import { agentsByTurn, storedLeaderLane, TurnAgents } from '../components/AgentTeam';
 import { SessionStatsPanel } from '../components/SessionList';
 import {
-  OUTLINE_MIN_TURNS,
-  OUTLINE_RAIL_CLASS,
   StoredTurnRow,
   TRANSCRIPT_SCROLLER_CLASS,
   transcriptColumnClass,
 } from '../components/TranscriptRows';
-import { TranscriptOutline } from '../components/TranscriptOutline';
 import { SyntaxCodeBlock } from '../components/ChatContent';
 import { ChevronIcon } from '../components/icons';
 import { Button } from '@/components/ui/button';
@@ -27,7 +24,7 @@ import {
   type SessionExport,
   type TranscriptExport as TranscriptExportData,
 } from '../lib/transcript-export';
-import { answerMarkdown, JUMP_MARGIN, outlineEntry } from '../lib/transcript-outline';
+import { answerMarkdown, JUMP_MARGIN } from '../lib/transcript-outline';
 import type { TranscriptIteration } from '../lib/types';
 import { SessionRootsContext } from '../lib/session-roots';
 
@@ -149,9 +146,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
     () => [session.root],
     [session.root],
   );
-  const outline = useMemo(() => turns.map(outlineEntry), [turns]);
   const teams = useMemo(() => agentsByTurn(data.agents), [data.agents]);
-  const showsOutline = turns.length >= OUTLINE_MIN_TURNS;
   const [showsMetrics, setShowsMetrics] = useState(false);
   const [showsFailures, setShowsFailures] = useState(false);
   const failures = useMemo(() => failedToolCalls(turns, data.failed_tools), [turns, data.failed_tools]);
@@ -242,18 +237,6 @@ function SessionTranscript({ data, client, top, onOpen }: {
             ))}
           </div>
         </div>
-        {showsOutline && (
-          <div className={OUTLINE_RAIL_CLASS}>
-            <TranscriptOutline
-              className="pointer-events-auto"
-              entries={outline}
-              total={outline.length}
-              scroller={scrollRef}
-              column={columnRef}
-              onJump={jumpToTurn}
-            />
-          </div>
-        )}
       </div>
     </SessionRootsContext.Provider>
   );

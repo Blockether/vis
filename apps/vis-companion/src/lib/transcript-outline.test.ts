@@ -1,25 +1,14 @@
 import councilWake from '../../../../contract/fixtures/council-wake.json';
 import { describe, expect, it } from 'vitest';
 
-import { EDGE_MARGIN } from './anchored-menu';
 import { pasteSummary } from './paste';
 import {
   answerExcerpt,
-  mergeOutline,
   outlineEntry,
   outlineStatus,
-  previewPosition,
   promptLabel,
-  readingTurnId,
   transcriptRows,
-  scrubIndex,
-  scrubStep,
-  type OutlineEntry,
-  type OutlineStatus,
 } from './transcript-outline';
-
-/** A desktop window with room for the card and its preview. */
-const DESKTOP = { width: 1440, height: 900 };
 
 /** A paste as the composer sends it: a fence with its summary, then its content. */
 const pasted = (id: number, content: string) =>
@@ -164,118 +153,6 @@ describe('outlineStatus', () => {
     expect(outlineStatus('completed', 'cancelled')).toBe('cancelled');
     expect(outlineStatus(undefined, 'cancelled')).toBe('cancelled');
     expect(outlineStatus('streaming', 'cancelled')).toBe('running');
-  });
-});
-
-describe('mergeOutline', () => {
-  const entry = (id: string, answer: string, status: OutlineStatus | null = null): OutlineEntry => ({
-    id,
-    label: id.toUpperCase(),
-    answer,
-    status,
-    isCouncil: false,
-  });
-
-  it('fills a missing listed answer from the held row and appends new held rows', () => {
-    expect(
-      mergeOutline(
-        [entry('a', ''), entry('b', 'listed')],
-        [entry('a', 'held a'), entry('b', 'held b'), entry('c', '')],
-      ),
-    ).toEqual([entry('a', 'held a'), entry('b', 'listed'), entry('c', '')]);
-  });
-
-  it('takes the state of the held row, which follows the live turn', () => {
-    expect(
-      mergeOutline(
-        [entry('a', 'x', 'running'), entry('b', 'y', 'done')],
-        [entry('a', 'x', 'done'), entry('b', 'y')],
-      ),
-    ).toEqual([entry('a', 'x', 'done'), entry('b', 'y', 'done')]);
-  });
-});
-
-describe('previewPosition', () => {
-  it('stands left of its anchor, centred on it', () => {
-    expect(previewPosition({ left: 700, top: 300, bottom: 336 }, 120, DESKTOP)).toEqual({
-      left: 372,
-      top: 258,
-      width: 320,
-    });
-  });
-
-  it('stays inside the screen at both ends', () => {
-    expect(previewPosition({ left: 700, top: 880, bottom: 890 }, 200, DESKTOP)?.top).toBe(
-      900 - EDGE_MARGIN - 200,
-    );
-    expect(previewPosition({ left: 700, top: 0, bottom: 10 }, 200, DESKTOP)?.top).toBe(EDGE_MARGIN);
-  });
-
-  it('paints narrower on a narrow screen, and not at all without room', () => {
-    expect(previewPosition({ left: 300, top: 300, bottom: 336 }, 120, DESKTOP)).toEqual({
-      left: EDGE_MARGIN,
-      top: 258,
-      width: 280,
-    });
-    expect(previewPosition({ left: 215, top: 300, bottom: 336 }, 120, DESKTOP)).toBeNull();
-  });
-});
-
-describe('scrub', () => {
-  it.each([
-    [32, 5],
-    [10, 40],
-    [6, 1000],
-    [32, 0],
-  ])('uses step %i px for %i turns', (expected, turns) => {
-    expect(scrubStep(400, turns)).toBe(expected);
-  });
-
-  it.each([
-    [10, -26, 20, 7],
-    [10, 4, 20, 10],
-    [2, -100, 20, 0],
-    [18, 100, 20, 19],
-    [0, 0, 0, -1],
-  ])('moves from index %i by %i px in a list of %i turns', (index, distance, turns, expected) => {
-    expect(scrubIndex(index, distance, 10, turns)).toBe(expected);
-  });
-});
-
-describe('readingTurnId', () => {
-  /** A turn of the transcript column, with the edges that a browser gives it. */
-  const turn = (id: string, top: number, bottom: number) =>
-    ({ dataset: { turnId: id }, getBoundingClientRect: () => ({ top, bottom }) }) as unknown as HTMLElement;
-  const column = (...turns: HTMLElement[]) => ({ children: turns }) as unknown as HTMLElement;
-  /** A scroller with its top edge at 100px, scrolled to `scrollTop` in 3000px of content. */
-  const scroller = (scrollTop: number) =>
-    ({ scrollTop, scrollHeight: 3000, clientHeight: 800, getBoundingClientRect: () => ({ top: 100 }) }) as unknown as HTMLElement;
-
-  it('names the first turn that reaches below the top of the scroller', () => {
-    expect(readingTurnId(scroller(0), column(turn('t1', 100, 600), turn('t2', 600, 1200)))).toBe('t1');
-    // t1 ends 20px below the top edge, inside the inset, so the reader is in t2.
-    const turns = column(turn('t1', -400, 120), turn('t2', 120, 900), turn('t3', 900, 1600));
-    expect(readingTurnId(scroller(1000), turns)).toBe('t2');
-  });
-
-  it('names the last turn when the end of the transcript is on screen', () => {
-    expect(readingTurnId(scroller(2200), column(turn('t1', 100, 600), turn('t2', 600, 900)))).toBe('t2');
-  });
-
-  it('measures a chunk before a turn in it', () => {
-    // A turn inside a skipped chunk lays the whole chunk out when it is measured.
-    const measured: string[] = [];
-    const row = (id: string, top: number, bottom: number) =>
-      ({ dataset: { turnId: id }, getBoundingClientRect: () => (measured.push(id), { top, bottom }) }) as unknown as HTMLElement;
-    const chunk = (id: string, top: number, bottom: number, ...turns: HTMLElement[]) =>
-      ({ dataset: { turnChunk: '' }, children: turns, getBoundingClientRect: () => (measured.push(id), { top, bottom }) }) as unknown as HTMLElement;
-    const transcript = column(
-      chunk('c1', -2000, -500, row('t1', -2000, -1000), row('t2', -1000, -500)),
-      chunk('c2', -500, 900, row('t3', -500, 120), row('t4', 120, 900)),
-    );
-    expect(readingTurnId(scroller(1000), transcript)).toBe('t4');
-    expect(measured.filter((id) => id.startsWith('t'))).not.toContain('t1');
-    expect(readingTurnId(scroller(2200), transcript)).toBe('t4');
   });
 });
 
