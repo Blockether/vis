@@ -1,6 +1,6 @@
 import { SettingInfo } from '@/components/ui/setting-info';
 import { useContext, useId, useState } from 'react';
-import { ChevronIcon } from '@/components/icons';
+import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/icons';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
@@ -18,6 +18,7 @@ import type { SettingValue, Toggle } from '../../lib/types';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '../RouterScreen';
 import { ModelPriorityEditor, profiles } from './ModelPriorityEditor';
+import { SettingsDisclosure } from './SettingsSection';
 import { SettingMachine, SettingTag } from './SettingField';
 
 /** The presets every gateway offers, from `contract/engine/model-presets.json`. */
@@ -68,7 +69,17 @@ export function ModelsField({
       )}
     </>
   );
-  if (asPanel) return content;
+  if (asPanel) {
+    const Icon = toggle.id === 'subagent_models' ? SubagentsIcon : AgentIcon;
+    return (
+      <div>
+        <SettingsDisclosure icon={<Icon className="size-4" />} label={toggle.label}
+          value={value.mode === 'custom' ? summary ?? 'Custom' : `Recommended · ${summary}`}
+          isOpen={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)} />
+        <CollapsibleContent id={body} open={expanded} className="pl-[26px]">{content}</CollapsibleContent>
+      </div>
+    );
+  }
   return (
     <div className="min-w-0">
       <Item aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)}>

@@ -26,7 +26,7 @@ function open(client: Pick<GatewayClient, 'decisionModels' | 'loadDecisionModel'
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-it('expands just the model row whose actions were requested', async () => {
+it('shows direct icon actions and mutes missing models without a status label', async () => {
   const loadDecisionModel = vi.fn();
   open({
     decisionModels: async () => ({ models: [cold, { ...ready, model_ref: 'other' }] }),
@@ -34,24 +34,14 @@ it('expands just the model row whose actions were requested', async () => {
     testDecisionModel: vi.fn(),
   });
 
-  expect(screen.queryByRole('button', { name: /d3-edge Not installed/ })).toBeNull();
-  const first = await screen.findByRole('button', { name: /d3-edge Not installed/ });
-  const second = screen.getByRole('button', { name: /other Loaded/ });
-  expect(first).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('button', { name: 'Download and load d3-edge' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Test other' })).toBeNull();
-
-  fireEvent.click(first);
-  expect(first).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByRole('button', { name: 'Download and load d3-edge' })).toBeVisible();
-  expect(second).toHaveAttribute('aria-expanded', 'false');
+  const download = await screen.findByRole('button', { name: 'Download and load d3-edge' });
+  expect(download).toBeVisible();
+  expect(download.textContent).toBe('');
+  expect(screen.getByText('d3-edge')).toHaveClass('text-dialog-hint');
+  expect(screen.getByText('d3-edge')).not.toHaveClass('text-white');
+  expect(screen.queryByText('Not installed')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Test other' })).toBeVisible();
   expect(loadDecisionModel).not.toHaveBeenCalled();
-
-  fireEvent.click(second);
-  expect(screen.getByRole('button', { name: 'Test other' })).toBeVisible();
-  fireEvent.click(first);
-  expect(screen.queryByRole('button', { name: 'Download and load d3-edge' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Test other' })).toBeVisible();
 });
 
 it('downloads a catalog model, retries a failed load and runs an inference against that model', async () => {
@@ -62,11 +52,10 @@ it('downloads a catalog model, retries a failed load and runs an inference again
   const testDecisionModel = vi.fn().mockResolvedValue({ answers: { intent: { choice: 'question' } } });
   open({ decisionModels: async () => ({ models: [cold] }), loadDecisionModel, testDecisionModel });
 
-  fireEvent.click(await screen.findByRole('button', { name: /d3-edge Not installed/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Download and load d3-edge' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Disk is full');
   fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
-  expect(screen.getByText('Downloading and loading…')).toBeVisible();
+  expect(screen.getByText('Downloading…')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Test d3-edge' })).toBeNull();
   await act(async () => finish(ready));
   expect(screen.getByText('Loaded')).toBeVisible();
@@ -90,13 +79,12 @@ it('asks for consent separately before downloading each Liquid model', async () 
   }));
   open({ decisionModels: async () => ({ models: [cold, omni, three] }), loadDecisionModel, testDecisionModel: vi.fn() });
   const user = userEvent.setup();
-  expect(await screen.findByRole('button', { name: /d3-edge Not installed/ })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Download and load d3-edge' })).toBeVisible();
 
-  await user.click(screen.getByRole('button', { name: /d1-omni-600M Not installed/ }));
+  await user.click(screen.getByRole('button', { name: 'Download and load d1-omni-600M' }));
   expect(screen.getByRole('link', { name: 'LFM Open License' })).toHaveAttribute('href', omni.license_url);
   expect(screen.getByText(notice)).toBeVisible();
   const downloadOmni = () => user.click(screen.getByRole('button', { name: 'Download and load d1-omni-600M' }));
-  await downloadOmni();
   expect(screen.getByRole('group', { name: /Accept LFM Open License.*d1-omni-600M/ })).toBeVisible();
   expect(loadDecisionModel).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
@@ -107,11 +95,10 @@ it('asks for consent separately before downloading each Liquid model', async () 
   await user.click(screen.getByRole('button', { name: 'Accept and download' }));
   expect(loadDecisionModel).toHaveBeenCalledExactlyOnceWith(omni.model_ref, true);
 
-  const disclosure = screen.getByRole('button', { name: /d1-3B Not installed/ });
+  const disclosure = screen.getByRole('button', { name: 'Download and load d1-3B' });
+  const row = within(disclosure.closest('[data-decision-model]')!);
   await user.click(disclosure);
-  const row = within(disclosure.parentElement!);
   expect(row.getByRole('link', { name: 'LFM Open License' })).toHaveAttribute('href', three.license_url);
-  await user.click(screen.getByRole('button', { name: 'Download and load d1-3B' }));
   expect(loadDecisionModel).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: 'Accept and download' }));
   expect(loadDecisionModel).toHaveBeenLastCalledWith(three.model_ref, true);
@@ -127,12 +114,10 @@ it('loads installed Liquid and uninstalled D3 without asking for consent', async
     loadDecisionModel,
     testDecisionModel: vi.fn(),
   });
-  fireEvent.click(await screen.findByRole('button', { name: /d3-edge Not installed/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Download and load d3-edge' }));
-  await screen.findByRole('button', { name: /d3-edge Loaded/ });
-  fireEvent.click(screen.getByRole('button', { name: /d1-3B Installed/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Download and load d3-edge' }));
+  await screen.findByRole('button', { name: 'Test d3-edge' });
   fireEvent.click(screen.getByRole('button', { name: 'Load d1-3B' }));
-  await screen.findByRole('button', { name: /d1-3B Loaded/ });
+  await screen.findByRole('button', { name: 'Test d1-3B' });
   expect(loadDecisionModel.mock.calls).toEqual([['d3-edge'], ['d1-3B']]);
 });
 
@@ -152,7 +137,6 @@ it('retries a catalog error, finds a model by ref and refreshes its idle residen
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByText('Loaded')).toBeVisible();
   expect(screen.queryByText('other')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /d3-edge Loaded/ }));
   await act(() => vi.advanceTimersByTimeAsync(5_000));
   expect(screen.getByText('Installed · not loaded')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Load d3-edge' })).toBeVisible();

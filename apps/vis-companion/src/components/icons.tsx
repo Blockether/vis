@@ -48,6 +48,10 @@ import {
   KeyRound,
   Wrench,
   Rocket,
+  Bot,
+  Network,
+  Plug,
+  LogIn,
   FlaskConical,
   Music,
   BookOpen,
@@ -446,6 +450,26 @@ export function ImageIcon({ className }: { className?: string }) {
 }
 
 /** Dictation. */
+export function AgentIcon({ className }: { className?: string }) {
+  return <Mark icon={Bot} className={className} />;
+}
+
+export function SubagentsIcon({ className }: { className?: string }) {
+  return <Mark icon={Network} className={className} />;
+}
+
+export function ProviderIcon({ className }: { className?: string }) {
+  return <Mark icon={Plug} className={className} />;
+}
+
+export function SignInIcon({ className }: { className?: string }) {
+  return <Mark icon={LogIn} className={className} />;
+}
+
+export function TestModelIcon({ className }: { className?: string }) {
+  return <Mark icon={FlaskConical} className={className} />;
+}
+
 export function GenerationIcon({ className }: { className?: string }) {
   return <Mark icon={Box} className={className} />;
 }

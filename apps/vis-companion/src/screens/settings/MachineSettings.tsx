@@ -2,7 +2,6 @@ import { SettingInfo } from '@/components/ui/setting-info';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
 import { homeifyPath } from '../../lib/path';
-import { Tabs } from '@/components/ui/tabs';
 import { SwipeActions, type SwipeAction } from '../../components/SwipeActions';
 
 import {
@@ -61,7 +60,7 @@ import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { matchesEngineModel } from './engine-model-search';
-import { EngineGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
+import { SettingsGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, splitExtensionSkills, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
@@ -604,7 +603,12 @@ export function machineSections(groups: readonly ToggleGroup[] | null): { id: Ma
     ...(found?.extensions.length ? [{ id: 'extensions' as const, title: 'Extensions' }] : []),
   ];
 }
-const settingsTabBar = { className: 'flex min-h-9 items-stretch bg-panel-2' };
+
+const behaviorLabels: Record<string, string> = {
+  provider_fallback: 'Provider fallback',
+  vision_fallback_describe: 'Image descriptions',
+  refusal_fallback: 'Refusal fallback',
+};
 
 function routingLabel(row: Toggle) {
   if (row.id === 'model_routing') return 'Agents';
@@ -653,7 +657,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
       const rows = group.toggles.filter((row) => !soundRows.includes(row) && !speechRows.includes(row));
       const toggles = (group.id === 'providers' ? hit(MODELS_TITLE, 'Behavior') : hit(group.title)) || (isSkillGroup(group) && hit('Skills'))
         ? rows
-        : filterSettings(rows, (toggle) => hit(toggle.label, toggle.description ?? ''));
+        : filterSettings(rows, (toggle) => hit(toggle.label, behaviorLabels[toggle.id] ?? '', toggle.description ?? ''));
       return { ...group, toggles };
     })
     .filter((group) => !needle || group.toggles.length > 0);
@@ -892,8 +896,6 @@ export function MachineSettings({
   // with one banner made the sheet jump to full height and back.
   const isNoMatch = isReady && isEmpty;
   const filtered = Boolean(needle && needle !== 'engines');
-  const [routeId, setRouteId] = useState('model_routing');
-  const route = modelRows.find((row) => row.id === routeId) ?? modelRows[0];
   const isPage = (id: MachineSection) => !only || only === id;
 
   return (
@@ -932,18 +934,18 @@ export function MachineSettings({
             <SettingsSection title="Engines">
               <div className="space-y-3 py-2">
                 {isSpeechShown && (
-                  <EngineGroup title="Speech">
+                  <SettingsGroup title="Speech">
                     <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
-                  </EngineGroup>
+                  </SettingsGroup>
                 )}
                 {(isGenerationShown || isDecisionShown) && (
-                  <EngineGroup title="Models">
+                  <SettingsGroup title="Models">
                     {isGenerationShown && <GenerationModelsPanel key={`generation-${filtered}`} defaultOpen={filtered} client={client} />}
                     {isDecisionShown && <DecisionModelsPanel key={`decision-${filtered}`} defaultOpen={filtered} client={client} search={decisionSearch} />}
-                  </EngineGroup>
+                  </SettingsGroup>
                 )}
                 {(speechOptions.length > 0 || engineRows.length > 0) && (
-                  <EngineGroup title="Resources">
+                  <SettingsGroup title="Resources">
                     {rowList(speechOptions.map((row) => ({
                       ...row, label: voiceLabel(row),
                     })))}
@@ -954,7 +956,7 @@ export function MachineSettings({
                         ))}
                       </IdleTimeout>
                     )}
-                  </EngineGroup>
+                  </SettingsGroup>
                 )}
               </div>
             </SettingsSection>
@@ -968,14 +970,10 @@ export function MachineSettings({
               machine={gateway.id ?? gateway.url}
               contextSessionId={contextSessionId}
               focusProviderId={focusProviderId}
-              routing={route && (
-                <Tabs label="Routing" selected={route.id} onSelect={setRouteId}
-                  choices={modelRows.map((row) => ({ id: row.id, label: routingLabel(row) }))}
-                  className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch' }}>
-                  {settingRow({ ...route, label: routingLabel(route) })}
-                </Tabs>
-              )}
-              behavior={providers && settingRows(providers)}
+              routing={modelRows.length > 0 && rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
+              behavior={providers && rowList(providers.toggles.map((row) => ({
+                ...row, label: behaviorLabels[row.id] ?? row.label,
+              })))}
             />
           )}
         </>
@@ -1966,12 +1964,6 @@ function ModelsPanel({
   // `ProviderNotice`; only what has no row left to live in surfaces here.
   const fleetErr = unscopedMessage(err, providers);
   const fleetNote = unscopedMessage(note, providers);
-  const [tab, setTab] = useState('providers');
-  const choices = [];
-  if (showAccounts) choices.push({ id: 'providers', label: 'Providers' });
-  if (behavior) choices.push({ id: 'behavior', label: 'Behavior' });
-  if (routing) choices.push({ id: 'routing', label: 'Routing' });
-  const active = choices.some(({ id }) => id === tab) ? tab : choices[0]?.id;
   const accounts = (
     <div>
       {(fleetErr || fleetNote) && (
@@ -1980,11 +1972,6 @@ function ModelsPanel({
           {fleetNote && <Alert variant="success">{fleetNote.text}</Alert>}
         </div>
       )}
-
-      {/* WHAT CAN STILL BE ADDED OPENS HERE, directly under the verb that asked
-          for it and above the accounts it is about to join — not in a dialog
-          standing on the dialog this panel already lives in. */}
-      {isAdding && <AddProviderPicker auth={auth} onClose={() => setIsAdding(false)} />}
 
       {providers === null && (
         <p className="py-4 text-center">
@@ -1999,28 +1986,18 @@ function ModelsPanel({
       )}
 
       <ProviderRows auth={auth} focusId={focusProviderId} />
+      <AddProviderButton auth={auth} isOpen={isAdding} onToggle={() => setIsAdding(!isAdding)} />
+      {isAdding && <AddProviderPicker auth={auth} onClose={() => setIsAdding(false)} />}
     </div>
   );
 
   return (
-    <SettingsSection
-      title={MODELS_TITLE}
-      defaultOpen={defaultOpen}
-      /* THE VERB RIDES THE BAND THAT NAMES WHAT IT ADDS, and it renders nothing
-         until the gateway has said something is addable — so the band asks for it
-         unconditionally and `AddProviderButton` answers with its own silence. */
-      action={active === 'providers' && (
-        <AddProviderButton
-          auth={auth}
-          isOpen={isAdding}
-          onToggle={() => setIsAdding((open) => !open)}
-        />
-      )}
-    >
-      <Tabs label={MODELS_TITLE} choices={choices} selected={active} onSelect={setTab}
-        className="space-y-0" bar={settingsTabBar}>
-        {active === 'routing' ? routing : active === 'behavior' ? behavior : accounts}
-      </Tabs>
+    <SettingsSection title={MODELS_TITLE} defaultOpen={defaultOpen}>
+      <div className="space-y-3 py-2">
+        {showAccounts && <SettingsGroup title="Providers">{accounts}</SettingsGroup>}
+        {routing && <SettingsGroup title="Routing">{routing}</SettingsGroup>}
+        {behavior && <SettingsGroup title="Behavior">{behavior}</SettingsGroup>}
+      </div>
     </SettingsSection>
   );
 }

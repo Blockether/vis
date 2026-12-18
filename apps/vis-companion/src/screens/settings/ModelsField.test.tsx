@@ -62,7 +62,7 @@ it('separates provider accounts, routing and behavior in Models', async () => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
     revision: 'models-1', groups: [{ id: 'providers', title: 'Providers', toggles: [routing, fixture.row as unknown as Toggle,
-      { id: 'fallback', type: 'boolean', label: 'Automatic provider fallback', enabled: true }] }],
+      { id: 'provider_fallback', type: 'boolean', label: 'Automatic provider fallback', enabled: true }] }],
   });
   vi.spyOn(GatewayClient.prototype, 'router').mockResolvedValue(fleet);
   vi.spyOn(GatewayClient.prototype, 'mcpServers').mockResolvedValue([]);
@@ -71,19 +71,17 @@ it('separates provider accounts, routing and behavior in Models', async () => {
   const providers = await screen.findByRole('button', { name: 'Show Models' });
   expect(screen.queryByText('Routing')).toBeNull();
   await user.click(providers);
-  expect(screen.getByRole('tab', { name: 'Providers', selected: true })).toBeVisible();
-  expect(screen.queryByText('Automatic provider fallback')).toBeNull();
-  await user.click(screen.getByRole('tab', { name: 'Behavior' }));
-  expect(screen.getByText('Automatic provider fallback')).toBeVisible();
-  await user.click(screen.getByRole('tab', { name: 'Routing' }));
-  expect(screen.queryByText('Automatic provider fallback')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Show Routing' })).toBeNull();
-  expect(screen.getByRole('tab', { name: 'Agents', selected: true })).toHaveClass('bg-accent');
+  for (const name of ['Providers', 'Routing', 'Behavior']) {
+    expect(screen.getByRole('heading', { name })).toBeVisible();
+  }
+  expect(screen.queryByRole('tablist', { name: 'Models' })).toBeNull();
+  expect(screen.getByText('Provider fallback')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /^Agents / }));
   expect(screen.queryByText(/^Your main agent/)).toBeNull();
   await user.click(screen.getByRole('button', { name: 'About Agents' }));
   expect(screen.getByText(/^Your main agent/)).toBeVisible();
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('tab', { name: 'Subagents' }));
+  await user.click(screen.getByRole('button', { name: /^Subagents / }));
   expect(screen.queryByText(/^Your main agent/)).toBeNull();
   expect(screen.getByRole('tablist', { name: 'Subagents' })).toBeVisible();
   expect(screen.queryByText(/^Subagents handle tasks/)).toBeNull();

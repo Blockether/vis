@@ -22,7 +22,6 @@ import { Alert } from '@/components/ui/alert';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { settingsRowHeight } from '@/components/ui/classes';
 import { ItemConfirm, Item } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import {
@@ -32,7 +31,8 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleXIcon,
-  MinusIcon,
+  ProviderIcon,
+  SignInIcon,
   PlusIcon,
   RefreshIcon,
   ReconnectIcon,
@@ -1344,37 +1344,21 @@ export function AddProviderButton({
   if (presets === null || presets.length === 0) return null;
 
   return (
-    /* The + and − share the disclosure rail of the provider rows below. */
     <Button
-      size="icon"
-      variant="ghost"
-      align="trailing"
+      variant="plain"
+      className="flex min-h-9 w-full items-center gap-2.5 px-3 text-left hover:text-accent-ink sm:px-4"
       aria-label={isOpen ? 'Hide the providers this machine can add' : 'Add a provider'}
-      title={isOpen ? 'Hide the providers this machine can add' : 'Add a provider to this machine'}
       aria-expanded={isOpen}
       onClick={onToggle}
     >
-      {isOpen ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
+      <PlusIcon className="size-4 text-dialog-hint" />
+      <Text variant="label">More providers</Text>
+      <Text variant="meta" className="ml-auto">{presets.length} available</Text>
+      <ChevronIcon open={isOpen} className="size-3 text-dialog-hint" />
     </Button>
   );
 }
 
-/**
- * WHAT THIS MACHINE CAN STILL BE GIVEN, as a band of the Providers panel.
- *
- * The panel mounts this only while `AddProviderButton` holds it open, so every
- * opening starts at the list again. A local runtime is the one preset that asks
- * a question first — LM Studio and Ollama listen wherever that machine put them,
- * so the address is editable before the add, and resolved THERE, not on this
- * device.
- *
- * The rows are COMPACT and the band is one step of paper up from the panel:
- * these are offers standing above the accounts that already exist, not the
- * subject of the panel, and they read as work in progress between the verb that
- * opened them and the list they are about to join. It explains itself to nobody
- * — the column this panel stands in already names the machine whose config an
- * add is written into, so the offers open straight into the list.
- */
 export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClose: () => void }) {
   const { presets, pending } = auth;
   const [chosen, setChosen] = useState<ProviderPreset | null>(null);
@@ -1437,14 +1421,13 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
 
   return (
     <AddProviderBand>
-      <div className="space-y-2 px-3 pb-3 sm:px-4">
+      <div className="min-w-0">
         {presets.map((preset) => {
           const adding = pending === `add:${preset.id}`;
           return (
             <Item
               key={preset.id}
-              variant="outline"
-              size="sm"
+              className="min-h-9 py-0"
               disabled={adding}
               onClick={() => {
                 if (preset.is_local) {
@@ -1475,20 +1458,8 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
   );
 }
 
-/**
- * THE OFFERS STAND IN THEIR OWN NAMED, TINTED BLOCK. `bg-panel-2` equals the panel
- * in the shipped themes, so the offers read as more accounts. Reported over a
- * phone screenshot: the plus's list must look apart from the active providers.
- */
 function AddProviderBand({ children }: { children: ReactNode }) {
-  return (
-    <section className="bg-level-project">
-      <Text as="h5" variant="group" className="block px-3 pb-2 pt-3 sm:px-4">
-        Add a provider
-      </Text>
-      {children}
-    </section>
-  );
+  return <div className="pl-[26px]">{children}</div>;
 }
 
 /** The simplified thinking levels, lightest first. */
@@ -1620,13 +1591,13 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
   }, [isFocusShown]);
 
   return (
-    // No rows leave this div empty; hidden, it adds no second rule under its band's divider.
-    <div className="divide-y divide-edge empty:hidden">
+    <div className="empty:hidden">
       {rows.map((provider) => {
         const authed = isProviderAuthed(provider);
         const rejected = providerAuthState(provider) === 'rejected';
         const isProbing = pending === `status:${provider.id}`;
         const mark = providerQuotaMark(provider);
+        const plan = provider.label.match(/^(.+) \((Subscription|Token Plan)\)$/);
         const limits = provider.limits?.dynamic?.limits ?? [];
         const unlimitedOnly = limits.length > 0 && limits.every((row) => row.is_unlimited);
         // Accounts live in the fold, so a provider that reports them always opens.
@@ -1725,12 +1696,12 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 !authed && (
                   <span className="flex items-center pe-3 sm:pe-4">
                     <Button
-                      variant="meta"
-                      size="sm"
+                      variant="plain"
+                      className="grid size-9 place-items-center"
                       aria-label={`${rejected ? 'Connect' : 'Sign in to'} ${provider.label}`}
                       onClick={() => void auth.signIn(provider)}
                     >
-                      {rejected ? 'Connect' : 'Sign in'}
+                      <SignInIcon className="size-4" />
                     </Button>
                   </span>
                 )
@@ -1741,7 +1712,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   ref={provider.id === focusId ? focusRef : undefined}
                   selected={provider.id === focusId}
                   aria-current={provider.id === focusId || undefined}
-                  className={`${settingsRowHeight} min-w-0 gap-3 py-0`}
+                  className="min-h-9 min-w-0 gap-2.5 py-0"
                   disabled={authed && !canExpand}
                   aria-expanded={canExpand ? isOpen : undefined}
                   aria-controls={isOpen ? panelId : undefined}
@@ -1759,11 +1730,12 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                     if (!isOpen) void auth.recheck(provider.id);
                   }}
                 >
+                  <ProviderIcon className="size-4 text-dialog-hint" />
                   <ProviderSummary
-                    provider={provider}
+                    provider={plan && authed ? { ...provider, label: plan[1] } : provider}
                     detail={rejected ? providerStatusLine(provider) : undefined}
                     isAlarm={rejected}
-                    mark={authed ? (mark ?? '') : null}
+                    mark={authed ? [plan?.[2], mark].filter(Boolean).join(' · ') : null}
                     isOpen={canExpand ? isOpen : undefined}
                   />
                 </Item>
@@ -1773,7 +1745,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               <div
                 role="region"
                 aria-label={`${provider.label} limits`}
-                className="space-y-2 border-t border-edge-strong bg-panel-2 p-3"
+                className="ml-[26px] space-y-2 px-3 py-2 sm:px-4"
               >
                 <Text as="p" variant="section">
                   Limits

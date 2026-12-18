@@ -229,7 +229,7 @@ export function SettingsDisclosure({
   );
 }
 
-export function EngineGroup({ title, children }: { title: string; children: ReactNode }) {
+export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
       <Text as="h3" variant="group" className="flex h-7 items-center px-3 sm:px-4">{title}</Text>
