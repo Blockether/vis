@@ -1,5 +1,5 @@
 //! Epoch-zero admission snapshot, not an execution token. Use a private, persistent
-//! database per gateway. The host must serialize dispatch with authority changes.
+//! database per gateway. The host must serialize dispatch with authority and key changes.
 use ring::rand::{SecureRandom, SystemRandom};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
@@ -7,6 +7,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+use vis_crypto::IdentityId;
 use vis_crypto::delegation::{Chain, Checked, Right, Status};
 use vis_crypto::jws::SigningPair;
 
@@ -15,9 +16,10 @@ const WINDOW_MS: u64 = 5000;
 #[derive(Debug)]
 pub struct Authority<'a>(Connection, &'a dyn Checkpoint);
 
-/// One durable, linearizable register per gateway outside the SQLite rollback
-/// domain. Provision `empty_checkpoint()` only at trusted first enrollment.
-/// Missing, uncertain or unsynchronized state MUST return false, even on a no-op.
+/// Trusted host state outside the SQLite rollback domain. Provision the durable,
+/// linearizable register per gateway with `empty_checkpoint()` only at trusted
+/// first enrollment. Missing, uncertain or unsynchronized state MUST fail,
+/// even on a no-op.
 pub trait Checkpoint: std::fmt::Debug {
     /// Atomically replace the current digest with a fresh random fence, returning
     /// (previous, fence). On failure block all access until trusted resync.
@@ -25,6 +27,11 @@ pub trait Checkpoint: std::fmt::Debug {
     fn reserve(&self) -> Option<([u8; 32], [u8; 32])>;
 
     fn compare_exchange(&self, expected: [u8; 32], next: [u8; 32]) -> bool;
+
+    /// Read synchronized identity state for all parties in one linearizable
+    /// snapshot. IDs may repeat. Return false for any unknown, frozen or rotated
+    /// identity, or if freshness is uncertain. Genesis proof is not live state.
+    fn all_live_at_epoch_zero(&self, parties: &[IdentityId]) -> bool;
 }
 
 fn digest(time: u64) -> Sha256 {
@@ -110,6 +117,10 @@ impl<'a> Authority<'a> {
         chain: &Chain<'_>,
         run: impl FnOnce(&mut Self) -> rusqlite::Result<Option<T>>,
     ) -> Option<T> {
+        let parties: Vec<_> = chain.links().iter().flat_map(Checked::parties).collect();
+        if !self.1.all_live_at_epoch_zero(&parties) {
+            return None;
+        }
         let mut token = [0; 32];
         SystemRandom::new().fill(&mut token).ok()?;
         self.fence(&token).ok()?;
@@ -130,11 +141,12 @@ impl<'a> Authority<'a> {
         for link in chain.links() {
             allowed &= !Self::denied(&tx, link).ok()?;
         }
-        if commit(tx, self.1, prior).ok()? && allowed {
-            result
-        } else {
-            None
+        // Clear the fence even when a key change invalidates the result.
+        if !commit(tx, self.1, prior).ok()? || !allowed {
+            return None;
         }
+        let result = result?;
+        self.1.all_live_at_epoch_zero(&parties).then_some(result)
     }
 
     fn fence(&mut self, token: &[u8; 32]) -> rusqlite::Result<()> {
@@ -245,7 +257,7 @@ impl<'a> Authority<'a> {
     }
 
     /// Sign only for a complete, locally verified path. The host supplies
-    /// synchronized key custody and time and serializes issuance with revocation.
+    /// synchronized key custody and time and serializes issuance with authority changes.
     pub fn answer(
         &mut self,
         chain: &Chain<'_>,

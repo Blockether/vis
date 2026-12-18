@@ -1,3 +1,6 @@
+#[path = "genesis/history.rs"]
+mod history;
+
 use serde_json::{Value, json};
 use vis_crypto::{
     Algorithm, IdentityId, Material, PublicKey, SecretSeed, canonicalize,

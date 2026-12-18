@@ -19,6 +19,8 @@ pub enum Purpose {
     Delegation,
     Revocation,
     GrantStatus,
+    NewIdentityKey,
+    NewRecoveryKey,
 }
 
 impl Purpose {
@@ -31,6 +33,8 @@ impl Purpose {
             Self::Delegation => "vis-grant+jws",
             Self::Revocation => "vis-revocation+jws",
             Self::GrantStatus => "vis-grant-status+jws",
+            Self::NewIdentityKey => "vis-new-identity-key+jws",
+            Self::NewRecoveryKey => "vis-new-recovery-key+jws",
         }
     }
 }

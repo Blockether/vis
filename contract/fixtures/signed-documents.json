@@ -38,6 +38,8 @@
     "vis-recovery+jws",
     "vis-grant+jws",
     "vis-revocation+jws",
-    "vis-grant-status+jws"
+    "vis-grant-status+jws",
+    "vis-new-identity-key+jws",
+    "vis-new-recovery-key+jws"
   ]
 }

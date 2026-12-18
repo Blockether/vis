@@ -1,6 +1,7 @@
 //! One signed grant at the genesis key epoch. The caller pins the parties and
 //! exact terms independently. A checked link is not an authorization decision:
-//! trust the root, check the full chain and refresh revocation before use.
+//! trust the root, check the full chain and refresh revocation and key state.
+use crate::IdentityId;
 use crate::genesis::{Genesis, Kind};
 use crate::jws::{Context, Invalid, Purpose, SigningPair};
 use base64ct::{Base64UrlUnpadded as Url, Encoding};
@@ -65,6 +66,15 @@ pub struct Checked<'a> {
 impl Checked<'_> {
     pub fn id(&self) -> &[u8; 32] {
         &self.id
+    }
+
+    /// Stable IDs of the issuer, subject and enforcing gateway, in that order.
+    pub fn parties(&self) -> [IdentityId; 3] {
+        [
+            self.grant.issuer.id(),
+            self.grant.subject.id(),
+            self.grant.audience.id(),
+        ]
     }
 }
 

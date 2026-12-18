@@ -1,32 +1,53 @@
-use std::{cell::Cell, fs, path::Path};
-use vis_store_sqlite::authority::{Checkpoint, empty_checkpoint};
-#[derive(Debug)]
-struct Anchor(Cell<Option<[u8; 32]>>);
-impl Checkpoint for Anchor {
-    fn reserve(&self) -> Option<([u8; 32], [u8; 32])> {
-        use ring::rand::{SecureRandom, SystemRandom};
-        let prior = self.0.take()?;
-        let mut fence = [0; 32];
-        SystemRandom::new().fill(&mut fence).ok()?;
-        self.0.set(Some(fence));
-        Some((prior, fence))
-    }
-
-    fn compare_exchange(&self, expected: [u8; 32], next: [u8; 32]) -> bool {
-        if self.0.get() != Some(expected) {
-            return false;
-        }
-        self.0.set(Some(next));
-        true
-    }
-}
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fs,
+    path::Path,
+};
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
     delegation::{Chain, ChainPolicy, Checked, Grant, Right, Status},
     genesis::{Genesis, Kind, body},
     jws::{Context, Purpose, SigningPair},
 };
-use vis_store_sqlite::authority::{Authority, Reply};
+use vis_store_sqlite::authority::{Authority, Checkpoint, Reply, empty_checkpoint};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Epoch {
+    Live(u64),
+    Frozen,
+}
+
+#[derive(Debug)]
+struct Anchor {
+    digest: Cell<Option<[u8; 32]>>,
+    epochs: RefCell<HashMap<IdentityId, Epoch>>,
+}
+impl Checkpoint for Anchor {
+    fn reserve(&self) -> Option<([u8; 32], [u8; 32])> {
+        use ring::rand::{SecureRandom, SystemRandom};
+        let prior = self.digest.take()?;
+        let mut fence = [0; 32];
+        SystemRandom::new().fill(&mut fence).ok()?;
+        self.digest.set(Some(fence));
+        Some((prior, fence))
+    }
+
+    fn compare_exchange(&self, expected: [u8; 32], next: [u8; 32]) -> bool {
+        if self.digest.get() != Some(expected) {
+            return false;
+        }
+        self.digest.set(Some(next));
+        true
+    }
+
+    fn all_live_at_epoch_zero(&self, parties: &[IdentityId]) -> bool {
+        let epochs = self.epochs.borrow();
+        parties
+            .iter()
+            .all(|id| epochs.get(id) == Some(&Epoch::Live(0)))
+    }
+}
 
 fn party(n: u8, kind: Kind) -> (Genesis, SigningPair) {
     let pair = |seed| SigningPair {
@@ -69,7 +90,7 @@ const READ: Right<'static> = Right {
     action: "read",
     delegable: false,
 };
-fn fixture(name: &str, run: impl FnOnce(&Path, &Chain<'_>, &SigningPair, &SigningPair)) {
+fn fixture(name: &str, run: impl FnOnce(&Path, &Anchor, &Chain<'_>, &SigningPair, &SigningPair)) {
     let dir = std::env::temp_dir().join(format!("vis-authority-{name}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let (a, ka) = party(1, Kind::Human);
@@ -108,7 +129,16 @@ fn fixture(name: &str, run: impl FnOnce(&Path, &Chain<'_>, &SigningPair, &Signin
     }
     .verify(&c, 10, &[(root, &w), (child, &u)])
     .unwrap();
-    run(&dir.join("state.db"), &chain, &ka, &kg);
+    let anchor = Anchor {
+        digest: Cell::new(Some(empty_checkpoint())),
+        epochs: RefCell::new(HashMap::from([
+            (a.id(), Epoch::Live(0)),
+            (b.id(), Epoch::Live(0)),
+            (c.id(), Epoch::Live(0)),
+            (g.id(), Epoch::Live(0)),
+        ])),
+    };
+    run(&dir.join("state.db"), &anchor, &chain, &ka, &kg);
     fs::remove_dir_all(dir).unwrap();
 }
 fn live(link: &Checked<'_>, keys: &SigningPair, challenge: [u8; 32], observed_at: u64) -> Reply {
@@ -119,9 +149,8 @@ fn live(link: &Checked<'_>, keys: &SigningPair, challenge: [u8; 32], observed_at
 }
 #[test]
 fn fresh_gateway_proof_per_ancestor_not_an_online_phone() {
-    fixture("live", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("live", |path, anchor, chain, issuer, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = &chain.links()[0];
         let mut answers = Vec::new();
         assert!(db.admits_remote(
@@ -195,9 +224,8 @@ fn fresh_gateway_proof_per_ancestor_not_an_online_phone() {
 }
 #[test]
 fn rollback_cannot_revive_expired_grant() {
-    fixture("time", |path, chain, _, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("time", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let mut clock = [9999, 10000].into_iter();
         assert!(!db.admits_remote(
             chain,
@@ -207,18 +235,17 @@ fn rollback_cannot_revive_expired_grant() {
             |link, c| Some(live(link, gateway, c, 9999))
         ));
         drop(db);
-        let mut db = Authority::open(path, &anchor).unwrap();
+        let mut db = Authority::open(path, anchor).unwrap();
         assert!(!db.admits_remote(chain, READ, &[READ], || Some(9999), |_, _| panic!()));
     });
 }
 #[test]
 fn denial_survives_restart_and_old_backup_needs_resync() {
-    fixture("restore", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
+    fixture("restore", |path, anchor, chain, issuer, gateway| {
         let root = &chain.links()[0];
         let denial = root.sign_revocation(issuer).unwrap();
         let backup = path.with_extension("backup");
-        let mut db = Authority::open(path, &anchor).unwrap();
+        let mut db = Authority::open(path, anchor).unwrap();
         assert!(db.admits_remote(
             chain,
             READ,
@@ -228,14 +255,14 @@ fn denial_survives_restart_and_old_backup_needs_resync() {
         ));
         drop(db);
         fs::copy(path, &backup).unwrap();
-        let mut db = Authority::open(path, &anchor).unwrap();
+        let mut db = Authority::open(path, anchor).unwrap();
         assert!(!db.revoke(&chain.links()[1], &denial));
         for i in 0..2 {
             let mut broken: serde_json::Value = serde_json::from_slice(&denial).unwrap();
             broken["signatures"].as_array_mut().unwrap().remove(i);
             assert!(!db.revoke(root, &serde_json::to_vec(&broken).unwrap()));
         }
-        let mut writer = Authority::open(path, &anchor).unwrap();
+        let mut writer = Authority::open(path, anchor).unwrap();
         assert!(!db.admits_remote(
             chain,
             READ,
@@ -251,15 +278,15 @@ fn denial_survives_restart_and_old_backup_needs_resync() {
         assert!(writer.revoke(root, &denial));
         drop(writer);
         drop(db);
-        let mut db = Authority::open(path, &anchor).unwrap();
+        let mut db = Authority::open(path, anchor).unwrap();
         assert!(!db.admits_remote(chain, READ, &[READ], || Some(21), |_, _| panic!()));
         // The stale snapshot may not even request a live proof. Replace it
         // with the synchronized snapshot and verify its denial after resync.
-        let mut restored = Authority::open(&backup, &anchor).unwrap();
+        let mut restored = Authority::open(&backup, anchor).unwrap();
         assert!(!restored.admits_remote(chain, READ, &[READ], || Some(21), |_, _| panic!()));
         drop(restored);
         fs::copy(path, &backup).unwrap();
-        assert!(!Authority::open(&backup, &anchor).unwrap().admits_remote(
+        assert!(!Authority::open(&backup, anchor).unwrap().admits_remote(
             chain,
             READ,
             &[READ],
@@ -271,9 +298,8 @@ fn denial_survives_restart_and_old_backup_needs_resync() {
 
 #[test]
 fn signed_time_survives_incomplete_refresh() {
-    fixture("incomplete", |path, chain, _, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("incomplete", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         assert!(!db.admits_remote(
             chain,
             READ,
@@ -282,7 +308,7 @@ fn signed_time_survives_incomplete_refresh() {
             |l, c| { (l.id() == chain.links()[0].id()).then(|| live(l, gateway, c, 10000)) }
         ));
         drop(db);
-        assert!(!Authority::open(path, &anchor).unwrap().admits_remote(
+        assert!(!Authority::open(path, anchor).unwrap().admits_remote(
             chain,
             READ,
             &[READ],
@@ -294,12 +320,11 @@ fn signed_time_survives_incomplete_refresh() {
 
 #[test]
 fn stale_signer_cannot_refresh_an_ancestor() {
-    fixture("signer", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
+    fixture("signer", |path, anchor, chain, issuer, gateway| {
         let backup = path.with_extension("backup");
         let root = &chain.links()[0];
         let denial = root.sign_revocation(issuer).unwrap();
-        let mut current = Authority::open(path, &anchor).unwrap();
+        let mut current = Authority::open(path, anchor).unwrap();
         assert!(
             current
                 .answer(chain, gateway, root.id(), [3; 32], || Some(20))
@@ -307,12 +332,8 @@ fn stale_signer_cannot_refresh_an_ancestor() {
         );
         drop(current);
         fs::copy(path, &backup).unwrap();
-        assert!(
-            Authority::open(path, &anchor)
-                .unwrap()
-                .revoke(root, &denial)
-        );
-        let mut stale = Authority::open(&backup, &anchor).unwrap();
+        assert!(Authority::open(path, anchor).unwrap().revoke(root, &denial));
+        let mut stale = Authority::open(&backup, anchor).unwrap();
         assert!(
             stale
                 .answer(chain, gateway, root.id(), [4; 32], || Some(20))
@@ -330,15 +351,14 @@ fn stale_signer_cannot_refresh_an_ancestor() {
 
 #[test]
 fn missing_checkpoint_blocks_even_unchanged_state() {
-    fixture("missing", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("missing", |path, anchor, chain, issuer, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = &chain.links()[0];
         assert!(
             db.answer(chain, gateway, root.id(), [1; 32], || Some(20))
                 .is_some()
         );
-        anchor.0.set(None);
+        anchor.digest.set(None);
         assert!(
             db.answer(chain, gateway, root.id(), [2; 32], || Some(20))
                 .is_none()
@@ -350,9 +370,8 @@ fn missing_checkpoint_blocks_even_unchanged_state() {
 
 #[test]
 fn failed_commit_after_checkpoint_requires_resync() {
-    fixture("commit", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("commit", |path, anchor, chain, issuer, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = &chain.links()[0];
         let raw = rusqlite::Connection::open(path).unwrap();
         raw.execute_batch(
@@ -363,13 +382,13 @@ fn failed_commit_after_checkpoint_requires_resync() {
         .unwrap();
         assert!(!db.revoke(root, &root.sign_revocation(issuer).unwrap()));
         drop(db);
-        assert_ne!(anchor.0.get(), Some(empty_checkpoint()));
+        assert_ne!(anchor.digest.get(), Some(empty_checkpoint()));
         assert_eq!(
             raw.query_row("SELECT count(*) FROM revoked", [], |r| r.get::<_, usize>(0))
                 .unwrap(),
             0
         );
-        let mut reopened = Authority::open(path, &anchor).unwrap();
+        let mut reopened = Authority::open(path, anchor).unwrap();
         assert!(
             reopened
                 .answer(chain, gateway, root.id(), [3; 32], || Some(20))
@@ -387,9 +406,8 @@ fn failed_updates_block_refresh_and_signing_after_restart() {
             "AFTER UPDATE ON watermark WHEN NEW.observed_at=10000",
         ),
     ] {
-        fixture(name, |path, chain, issuer, gateway| {
-            let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-            let mut db = Authority::open(path, &anchor).unwrap();
+        fixture(name, |path, anchor, chain, issuer, gateway| {
+            let mut db = Authority::open(path, anchor).unwrap();
             let raw = rusqlite::Connection::open(path).unwrap();
             raw.execute_batch(&format!(
                 "CREATE TRIGGER broken {trigger} BEGIN SELECT RAISE(FAIL,'blocked'); END;"
@@ -413,7 +431,7 @@ fn failed_updates_block_refresh_and_signing_after_restart() {
             assert!(received);
             drop(db);
             raw.execute_batch("DROP TRIGGER broken").unwrap();
-            let mut db = Authority::open(path, &anchor).unwrap();
+            let mut db = Authority::open(path, anchor).unwrap();
             assert!(
                 !db.admits_remote(
                     chain,
@@ -434,9 +452,8 @@ fn failed_updates_block_refresh_and_signing_after_restart() {
 
 #[test]
 fn busy_writer_before_denial_requires_resync() {
-    fixture("busy", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("busy", |path, anchor, chain, issuer, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = &chain.links()[0];
         let proof = root.sign_revocation(issuer).unwrap();
         let raw = rusqlite::Connection::open(path).unwrap();
@@ -444,7 +461,7 @@ fn busy_writer_before_denial_requires_resync() {
         assert!(!db.revoke(root, &proof));
         drop(db);
         raw.execute_batch("ROLLBACK").unwrap();
-        let mut reopened = Authority::open(path, &anchor).unwrap();
+        let mut reopened = Authority::open(path, anchor).unwrap();
         assert!(
             reopened
                 .answer(chain, gateway, root.id(), [7; 32], || Some(20))
@@ -456,16 +473,15 @@ fn busy_writer_before_denial_requires_resync() {
 
 #[test]
 fn first_denial_write_failure_requires_resync() {
-    fixture("firstwrite", |path, chain, issuer, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("firstwrite", |path, anchor, chain, issuer, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = &chain.links()[0];
         let raw = rusqlite::Connection::open(path).unwrap();
         raw.execute_batch("CREATE TRIGGER broken BEFORE INSERT ON revoking BEGIN SELECT RAISE(FAIL,'blocked'); END;").unwrap();
         assert!(!db.revoke(root, &root.sign_revocation(issuer).unwrap()));
         drop(db);
         raw.execute_batch("DROP TRIGGER broken").unwrap();
-        let mut reopened = Authority::open(path, &anchor).unwrap();
+        let mut reopened = Authority::open(path, anchor).unwrap();
         assert!(
             reopened
                 .answer(chain, gateway, root.id(), [7; 32], || Some(20))
@@ -483,9 +499,8 @@ fn first_denial_write_failure_requires_resync() {
 
 #[test]
 fn signer_checks_the_entire_path_at_response_time() {
-    fixture("expiredchild", |path, chain, _, gateway| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("expiredchild", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = chain.links()[0].id();
         assert!(
             db.answer(chain, gateway, root, [1; 32], || Some(9999))
@@ -500,9 +515,8 @@ fn signer_checks_the_entire_path_at_response_time() {
 
 #[test]
 fn failed_write_is_not_acknowledged() {
-    fixture("write", |path, chain, issuer, _| {
-        let anchor = Anchor(Cell::new(Some(empty_checkpoint())));
-        let mut db = Authority::open(path, &anchor).unwrap();
+    fixture("write", |path, anchor, chain, issuer, _| {
+        let mut db = Authority::open(path, anchor).unwrap();
         let root = &chain.links()[0];
         let proof = root.sign_revocation(issuer).unwrap();
         let raw = rusqlite::Connection::open(path).unwrap();
@@ -516,4 +530,90 @@ fn failed_write_is_not_acknowledged() {
         raw.execute_batch("DROP TRIGGER broken").unwrap();
         assert!(db.revoke(root, &proof));
     });
+}
+
+#[test]
+fn unknown_frozen_or_rotated_party_blocks_both_paths() {
+    fixture("inactive-party", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
+        let root = chain.links()[0].id();
+        let parties: Vec<_> = anchor.epochs.borrow().keys().copied().collect();
+        for id in parties {
+            for state in [None, Some(Epoch::Frozen), Some(Epoch::Live(1))] {
+                if let Some(state) = state {
+                    anchor.epochs.borrow_mut().insert(id, state);
+                } else {
+                    anchor.epochs.borrow_mut().remove(&id);
+                }
+                assert!(
+                    db.answer(chain, gateway, root, [1; 32], || panic!("sampled time"))
+                        .is_none(),
+                    "{id:?} at {state:?}"
+                );
+                assert!(!db.admits_remote(
+                    chain,
+                    READ,
+                    &[READ],
+                    || panic!("sampled time"),
+                    |_, _| panic!("refreshed status")
+                ));
+                anchor.epochs.borrow_mut().insert(id, Epoch::Live(0));
+            }
+        }
+        assert!(
+            db.answer(chain, gateway, root, [2; 32], || Some(20))
+                .is_some()
+        );
+    });
+}
+
+#[test]
+fn epoch_change_while_answering_discards_live_proof() {
+    fixture("rotate-signer", |path, anchor, chain, _, gateway| {
+        let mut db = Authority::open(path, anchor).unwrap();
+        let root = &chain.links()[0];
+        let (context, _) = root.live_document([1; 32], 20).unwrap();
+        let sampled = Cell::new(false);
+        assert!(
+            db.answer(chain, gateway, root.id(), [1; 32], || {
+                sampled.set(true);
+                anchor
+                    .epochs
+                    .borrow_mut()
+                    .insert(context.signer, Epoch::Live(1));
+                Some(20)
+            })
+            .is_none()
+        );
+        assert!(sampled.get());
+    });
+}
+
+#[test]
+fn epoch_change_during_last_refresh_blocks_admission() {
+    fixture(
+        "freeze-admission",
+        |path, anchor, chain, issuer, gateway| {
+            let mut db = Authority::open(path, anchor).unwrap();
+            let root = &chain.links()[0];
+            let id = root.parties()[0];
+            let mut refreshed = 0;
+            assert!(!db.admits_remote(
+                chain,
+                READ,
+                &[READ],
+                || Some(20),
+                |link, challenge| {
+                    let reply = live(link, gateway, challenge, 20);
+                    refreshed += 1;
+                    if link.id() != root.id() {
+                        anchor.epochs.borrow_mut().insert(id, Epoch::Frozen);
+                    }
+                    Some(reply)
+                }
+            ));
+            assert_eq!(refreshed, chain.links().len());
+            assert!(db.revoke(root, &root.sign_revocation(issuer).unwrap()));
+        },
+    );
 }
