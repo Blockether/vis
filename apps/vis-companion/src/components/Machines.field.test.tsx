@@ -93,3 +93,14 @@ describe('one field takes whatever the terminal printed', () => {
     );
   });
 });
+
+it('keeps pairing available while the terminal instructions are folded', () => {
+  render(<AddMachine onAdd={vi.fn()} />);
+  expect(field()).toBeVisible();
+  const help = screen.getByRole('button', { name: 'How to get a pairing link' });
+  expect(help).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull();
+  fireEvent.click(help);
+  expect(screen.getAllByRole('button', { name: 'Copy command' })).toHaveLength(2);
+  expect(field()).toBeVisible();
+});

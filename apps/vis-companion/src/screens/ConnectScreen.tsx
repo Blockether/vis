@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { GatewayConn } from '../lib/types';
 import { Alert } from '@/components/ui/alert';
-import { CloseButton } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
 import {
@@ -81,7 +81,7 @@ export function ConnectScreen({
     engine !== null && !(engine.kind === 'running' && isLocalPaired(conns, gatewayId));
 
   return (
-    <div className="mx-auto w-full max-w-[1400px] space-y-8 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-4 transition-[opacity,translate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-1.5 starting:opacity-0 motion-reduce:transition-none sm:space-y-8 sm:px-6 sm:py-6">
+    <div className="mx-auto w-full max-w-2xl space-y-8 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-4 transition-[opacity,translate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-1.5 starting:opacity-0 motion-reduce:transition-none sm:px-6 sm:py-12">
       {notice && (
         <Alert
           variant="destructive"
@@ -93,7 +93,7 @@ export function ConnectScreen({
       {conns.length > 0 && (
         <section>
           <PageHeading title="Machines">
-            {onClose && <CloseButton aria-label="Close machines" size="sm" onClick={onClose} />}
+            {onClose && <Button variant="link" onClick={onClose}>Back to sessions</Button>}
           </PageHeading>
           <div className="border border-edge-strong bg-panel">
             <MachineRows
@@ -130,11 +130,7 @@ export function ConnectScreen({
           that is itself still fading in. */}
       <section>
         <PageHeading title="Add a machine" />
-        {/* The same plane the machines stand on: a heading, then ONE edge around what it
-            heads. Bare on the page, the steps had no visible end and no visible start. */}
-        <div className="border border-edge-strong bg-panel p-4 sm:p-5">
-          <AddMachine onAdd={onAdd} />
-        </div>
+        <AddMachine onAdd={onAdd} />
       </section>
     </div>
   );

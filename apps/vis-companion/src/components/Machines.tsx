@@ -30,7 +30,7 @@ import { warm } from '../lib/warm';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { CollapsibleContent } from '@/components/ui/collapsible';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
 import { ItemConfirm, Item } from '@/components/ui/item';
@@ -780,8 +780,14 @@ export function MachineRows({
                       </Text>
                     )}
                   </span>
+                  {isOnline && actionLabel && (
+                    <span className="flex shrink-0 items-center gap-1.5 text-ok-ink">
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+                      <Text variant="meta" ink="inherit">Online</Text>
+                    </span>
+                  )}
                   {isOnline && hv.ms != null && (
-                    <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
+                    <span className={`${actionLabel ? 'hidden sm:inline' : ''} shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
                       <Text variant="meta" ink="inherit">
                         {`${hv.ms}ms`}
                       </Text>
@@ -1079,58 +1085,32 @@ function PairingProgress({
   );
 }
 
-/**
- * ONE STEP OF THE PAIRING PAGE: a mono ordinal in the mark column and, on the shared
- * left edge beside it, the step's name and whatever it holds — prose, a command, the
- * field. The ordinal is the only mark; the order IS the explanation.
- */
-function PairStep({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+function PairHelp() {
+  const [open, setOpen] = useState(false);
+  const id = useId();
   return (
-    <li
-      className={`grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 ${
-        n > 1 ? '@3xl:border-l @3xl:border-edge-strong @3xl:pl-6' : ''
-      }`}
-    >
-      <span
-        aria-hidden="true"
-        className="pt-px font-mono text-body font-black tabular-nums text-accent-ink"
-      >
-        {n}
-      </span>
-      <div className="min-w-0 space-y-2">
-        <Text as="h3" variant="heading">
-          {title}
-        </Text>
-        {children}
-      </div>
-    </li>
+    <div className="mt-2">
+      <CollapsibleTrigger open={open} onOpenChange={setOpen} aria-controls={id} variant="muted" size="lg">
+        How to get a pairing link
+      </CollapsibleTrigger>
+      <CollapsibleContent id={id} open={open}>
+        {() => (
+          <div className="space-y-2 pt-2">
+            <Text as="p" variant="description">On the other machine, run this in the terminal.</Text>
+            <PairCommand value="vis-agent gateway pair" />
+            <Text as="p" variant="description">If the gateway is stopped, start it with pairing enabled.</Text>
+            <PairCommand value="vis-agent gateway start --host 0.0.0.0 --require-token --pair" />
+            <Text as="p" variant="description">
+              Copy the full vis://gateway link below the QR code. Keep it private.
+            </Text>
+          </div>
+        )}
+      </CollapsibleContent>
+    </div>
   );
 }
 
-/**
- * ONE WAY IN, on a phone: the choice's name on the shared left edge and what it
- * holds under it. No ordinal — the two ways are alternatives, not an order.
- */
-function PairChoice({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="min-w-0 space-y-2">
-      <Text as="h3" variant="heading">
-        {title}
-      </Text>
-      {children}
-    </section>
-  );
-}
-
-/**
- * A COMMAND TO RUN SOMEWHERE ELSE, and the one way to take it there. It is the copy
- * chip beside a mono line, never a code block a finger has to select: the reader is
- * on the phone or at this screen, and the terminal is on the other machine.
- */
-export function PairCommand({ value, isInline = false }: { value: string; isInline?: boolean }) {
-  if (isInline) {
-    return <code className="font-mono text-accent-ink">{value}</code>;
-  }
+function PairCommand({ value }: { value: string }) {
   return (
     <div className="flex items-center gap-2 border border-field-edge bg-input py-1 pl-3 pr-1">
       {/* A narrow column wraps the command, and a browser will break a word at the
@@ -1314,15 +1294,12 @@ export function AddMachine({
       )
     : 0;
 
-  // The field and its verb stay one row at every width: a hint standing between them
-  // read as a third option. What else the field takes is said ABOVE it, as prose —
-  // inside the placeholder, "or" looked like part of the address.
   const field = (
     <div className="flex items-start gap-2">
       <div className="min-w-0 flex-1 space-y-2">
         <Input
           aria-label="Pairing link or machine address"
-          placeholder="vis://gateway?url=…&amp;token=…"
+          placeholder="vis://gateway… or 10.0.0.5:7890"
           value={payload}
           onChange={(event) => setPayload(event.target.value)}
           onKeyDown={(event) => {
@@ -1372,73 +1349,12 @@ export function AddMachine({
         </Suspense>
       )}
 
-      {/* THE PAGE IS THE INSTRUCTIONS. Where a camera faces the terminal — a phone in the
-          hand — the page is a DECISION between the two ways the code gets here: scan it,
-          or paste the link. Where there is no camera it is three numbered steps in the
-          order they happen: the command on the other machine, how its answer gets here,
-          and the field that takes it — stacked on one left edge in a column, side by
-          side on a page; the component's own width says which, not the viewport. */}
-      {canScan ? (
-        <div className="min-w-0 space-y-4">
-          <PairChoice title="Scan the QR code">
-            <Text as="p" variant="description">
-              On the machine that runs vis, <PairCommand value="vis-agent gateway pair" isInline />{' '}
-              shows it in the terminal.
-            </Text>
-            <Button
-              variant="default"
-              className="w-full"
-              onClick={() => setScanning(true)}
-              disabled={busy}
-            >
-              Scan QR
-            </Button>
-          </PairChoice>
-          <div aria-hidden="true" className="flex items-center gap-3">
-            <span className="h-px flex-1 bg-edge-strong" />
-            <Text variant="meta">or</Text>
-            <span className="h-px flex-1 bg-edge-strong" />
-          </div>
-          <PairChoice title="I have a pairing link">
-            <Text as="p" variant="description">
-              The line under the QR code, or a machine address like{' '}
-              <code className="font-mono text-white">10.0.0.5:7890</code>.
-            </Text>
-            {field}
-          </PairChoice>
-        </div>
-      ) : (
-        <ol className="min-w-0 space-y-5 @3xl:grid @3xl:grid-cols-3 @3xl:gap-x-6 @3xl:space-y-0">
-          <PairStep n={1} title="On the machine that runs vis">
-            <Text as="p" variant="description">
-              Start the gateway where this device can reach it. It prints a QR code and a pairing
-              link.
-            </Text>
-            <PairCommand value="vis-agent gateway start --host 0.0.0.0 --require-token --pair" />
-            <Text as="p" variant="description">
-              Already running? <PairCommand value="vis-agent gateway pair" isInline /> prints the
-              same code again.
-            </Text>
-          </PairStep>
-
-          <PairStep n={2} title="Copy the link it printed">
-            <Text as="p" variant="description">
-              Under the QR code the terminal prints one line that starts with{' '}
-              <code className="font-mono text-white">vis://gateway</code>. Copy that whole line and
-              paste it below.
-            </Text>
-          </PairStep>
-
-          <PairStep n={3} title="Pair">
-            <Text as="p" variant="description">
-              Paste the link, or a machine address like{' '}
-              <code className="font-mono text-white">10.0.0.5:7890</code> — LAN, Tailscale or a
-              Cloudflare tunnel.
-            </Text>
-            {field}
-          </PairStep>
-        </ol>
+      {canScan && (
+        <Button className="mb-3 w-full" onClick={() => setScanning(true)} disabled={busy}>
+          Scan QR
+        </Button>
       )}
+      {field}
 
       {run && (
         <PairingProgress
@@ -1453,6 +1369,7 @@ export function AddMachine({
           <Alert variant={({ ok: 'success', warn: 'warning', err: 'destructive' } as const)[msg.kind]}>{msg.text}</Alert>
         </div>
       )}
+      <PairHelp />
     </div>
   );
 }
