@@ -56,22 +56,6 @@ import { SwipeActions, type SwipeAction } from './SwipeActions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 
-/**
- * THE MACHINES THIS DEVICE IS PAIRED WITH, AND THE WAY TO ADD ONE — two pieces,
- * not a screen.
- *
- * They used to be welded into `ConnectScreen`, which the shell reached only when
- * nothing was paired or the active gateway had died. Everywhere else the list of
- * machines was a switcher of bare names inside Settings, and pairing was a button
- * there that CLOSED the dialog and navigated to that screen. So the answer to
- * "which machines does this app know, and how do I add one?" lived behind a door
- * the app bar did not have — reported as: this should open when I click the cog.
- *
- * The pieces live here so the cog's Settings dialog and the unpaired/offline screen
- * render the SAME list and the SAME pairing controls, with one probe implementation
- * behind both.
- */
-
 // The QR scanner drags in jsqr (~250 kB of source, a fifth of the launch chunk)
 // plus the getUserMedia/canvas plumbing, and it is only ever mounted after an
 // explicit tap on "Scan". Keep it out of the launch chunk and warm it on idle
@@ -521,7 +505,7 @@ export function MachineRows({
   health,
   onPick,
   onRetry,
-  actionLabel,
+  showSettings = false,
   alignMenuWithHeader = false,
   onMakePrimary,
   onRename,
@@ -545,8 +529,8 @@ export function MachineRows({
   onPick: (conn: GatewayConn) => void;
   /** Recheck only this machine without selecting it or opening settings. */
   onRetry?: (conn: GatewayConn) => void | Promise<void>;
-  /** Accessible name for the settings icon on the connection screen. */
-  actionLabel?: string;
+  /** The row opens the machine settings instead of expanding in place. */
+  showSettings?: boolean;
   /** Settings rows align the menu mark with the section action above. */
   alignMenuWithHeader?: boolean;
   /** Rank this machine first: the app opens on it, and the row wears `PRIMARY`. */
@@ -555,11 +539,7 @@ export function MachineRows({
   onRename?: (conn: GatewayConn, label: string | undefined) => void | Promise<void>;
   /** Deletes this machine's address and token from this device. */
   onForget?: (conn: GatewayConn) => void | Promise<void>;
-  /**
-   * Bind this machine to one of the addresses it answers on. Present only where a
-   * machine can be MANAGED, so `ConnectScreen`'s list — where a row is a place to
-   * go — carries no `Address` verb.
-   */
+  /** Bind the machine to a reachable address. */
   onSelectAddress?: (conn: GatewayConn, url: string, pinned: boolean) => void | Promise<void>;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -636,7 +616,7 @@ export function MachineRows({
   if (kept.size !== keptPanels.size || [...kept].some((key) => !keptPanels.has(key)))
     setKeptPanels(kept);
   return (
-    <div className={actionLabel ? 'space-y-1' : 'divide-y divide-edge'}>
+    <div className={showSettings ? 'space-y-1' : 'divide-y divide-edge'}>
       {conns.map((conn, index) => {
         const hv = healthView(health[conn.url]);
         const name = machineLabel(conn);
@@ -674,10 +654,6 @@ export function MachineRows({
             />
           );
 
-        // THE VERBS OF THIS MACHINE, waiting under its own row's trailing edge and
-        // reached by sliding it. A verb exists only when its handler does, so
-        // `ConnectScreen`'s list carries none and never slides; the rank verb is
-        // missing from the machine that already holds the rank.
         const isOnline = hv.state === 'online';
         const isChecking = hv.state === 'checking';
         const isStatic = isOnline && Boolean(renderPanel) && !isFleet;
@@ -686,7 +662,7 @@ export function MachineRows({
         const Row = isStatic ? 'div' : Item;
         // The open row and the "you are here" row wear one paper: a list does one of
         // the two, and a machine standing out of it looks the same either way.
-        const isMarked = isOpen || (!actionLabel && conn.url === selectedUrl);
+        const isMarked = isOpen || (!showSettings && conn.url === selectedUrl);
         const isPrimaryMark = isFleet && conn.url === primaryUrl;
         const panelId = `${listId}-machine-${index}`;
         // Is there a route to CHOOSE? One address and no pin is simply "the address".
@@ -748,7 +724,7 @@ export function MachineRows({
                   className={
                     isStatic
                       ? 'flex min-h-12 min-w-0 items-center gap-3 px-3 py-2 sm:px-4'
-                      : actionLabel
+                      : showSettings
                         ? 'min-w-0 gap-3 enabled:active:bg-input focus-visible:bg-input focus-visible:underline'
                         : 'min-w-0 gap-3'
                   }
@@ -762,7 +738,7 @@ export function MachineRows({
                   aria-expanded={isOnline && renderPanel && isFleet ? isOpen : undefined}
                   aria-controls={isOpen && isFleet ? panelId : undefined}
                 >
-                  {actionLabel && <MachineIcon className="size-4 shrink-0 text-dialog-hint" />}
+                  {showSettings && <MachineIcon className="size-4 shrink-0 text-dialog-hint" />}
                   {/* A machine that does not answer says so in its own name: the name takes
                       the state ink, and the state follows it in brackets, as a rank does. */}
                   <span
@@ -790,14 +766,14 @@ export function MachineRows({
                       </Text>
                     )}
                   </span>
-                  {isOnline && actionLabel && (
+                  {isOnline && showSettings && (
                     <span className="flex shrink-0 items-center gap-1.5 text-ok-ink">
                       <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
                       <Text variant="meta" ink="inherit">Online</Text>
                     </span>
                   )}
                   {isOnline && hv.ms != null && (
-                    <span className={`${actionLabel ? 'hidden sm:inline' : ''} shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
+                    <span className={`${showSettings ? 'hidden sm:inline' : ''} shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
                       <Text variant="meta" ink="inherit">
                         {`${hv.ms}ms`}
                       </Text>
@@ -805,10 +781,10 @@ export function MachineRows({
                   )}
                   {!isOnline ? (
                     <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
-                  ) : actionLabel ? (
-                    <span title={actionLabel} className="shrink-0 text-dialog-hint">
+                  ) : showSettings ? (
+                    <span title="Settings" className="shrink-0 text-dialog-hint">
                       <SettingsIcon className="size-4" />
-                      <span className="sr-only">{actionLabel}</span>
+                      <span className="sr-only">Settings</span>
                     </span>
                   ) : renderPanel && isFleet ? (
                     <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />

@@ -11,7 +11,6 @@ const state = (over: Partial<ShellState> = {}): ShellState => ({
   isSessionReady: true,
   isIncompatible: false,
   hasConn: true,
-  tab: 'sessions',
   ...over,
 });
 
@@ -23,19 +22,13 @@ function everyState(): ShellState[] {
     for (const isSessionReady of bools)
       for (const isIncompatible of bools)
         for (const hasConn of bools)
-          for (const tab of ['sessions', 'connect'] as const)
-            out.push({ isSessionOpen, isSessionReady, isIncompatible, hasConn, tab });
+          out.push({ isSessionOpen, isSessionReady, isIncompatible, hasConn });
   return out;
 }
 
 describe('shell screen', () => {
-  // The reported failure: the app was killed, then relaunched by tapping a
-  // notification. The cold start routed to `connect` before the saved machines
-  // were loaded, the notification then opened its session, and the shell drew
-  // the Machines screen with the header and tab bar gone — "Saved machines"
-  // under the status bar clock, no way back.
-  it('opens the notification session even while the Machines tab is selected', () => {
-    expect(shellScreen(state({ isSessionOpen: true, tab: 'connect' }))).toBe('session');
+  it('keeps a ready notification session above the settings fallback', () => {
+    expect(shellScreen(state({ isSessionOpen: true }))).toBe('session');
   });
 
   it('opens the notification session before the machine list has loaded', () => {
@@ -48,19 +41,16 @@ describe('shell screen', () => {
     }
   });
 
-  it('keeps the tabs in charge while nothing is open', () => {
-    expect(shellScreen(state({ tab: 'connect' }))).toBe('connect');
-    expect(shellScreen(state({ tab: 'sessions' }))).toBe('sessions');
-    expect(shellScreen(state({ hasConn: false }))).toBe('connect');
+  it('shows settings only when no machine is available', () => {
+    expect(shellScreen(state({}))).toBe('sessions');
+    expect(shellScreen(state({ hasConn: false }))).toBe('settings');
   });
 
   it('reports an incompatible gateway with the chrome intact', () => {
     expect(shellScreen(state({ isIncompatible: true }))).toBe('incompatible');
     expect(shellScreen(state({ isSessionOpen: true, isIncompatible: true }))).toBe('incompatible');
     expect(isShellChromeVisible('incompatible')).toBe(true);
-    // The Machines tab still wins over a version mismatch: it is where the user
-    // fixes the pairing.
-    expect(shellScreen(state({ isIncompatible: true, tab: 'connect' }))).toBe('connect');
+    expect(shellScreen(state({ isIncompatible: true, hasConn: false }))).toBe('settings');
   });
 
   it('falls back to the list when an open session has no transport yet', () => {
@@ -72,7 +62,7 @@ describe('shell screen', () => {
 // bar stays over both and the session's own header is the transcript's.
 describe('the desk split', () => {
   it('splits exactly the two screens that stand side by side', () => {
-    const screens = ['connect', 'incompatible', 'session', 'sessions'] as const;
+    const screens = ['settings', 'incompatible', 'session', 'sessions'] as const;
     expect(screens.filter((s) => isShellSplit(s, true))).toEqual(['session', 'sessions']);
     expect(screens.filter((s) => isShellSplit(s, false))).toEqual([]);
   });

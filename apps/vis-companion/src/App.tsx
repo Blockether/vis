@@ -114,7 +114,6 @@ import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice
 import { listedGlobalApps, useGlobalApps } from './lib/global-apps';
 import { canOpenApp } from './lib/app-view';
 import type { LiveView } from './lib/live-view';
-import { ConnectScreen } from './screens/ConnectScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
 import { IncompatibleScreen } from './screens/IncompatibleScreen';
 import {
@@ -123,7 +122,6 @@ import {
   parseSessionDeepLink,
   screenKey,
   sessionHash,
-  tabHash,
 } from './lib/router';
 import { requestMcpAppOpen } from './lib/mcp-app';
 import { parseTalkLink, talkConnection, type TalkLink } from './lib/talk';
@@ -164,8 +162,6 @@ import {
 import { EmptyPane } from './screens/EmptyPane';
 import { ScopedSettingsScreen, warmScopedSettings } from './screens/settings/ScopedSettingsScreen';
 import { pushIntentFrom, resolvePushIntent, type PushIntent } from './lib/push-intent';
-
-type Tab = 'sessions' | 'connect';
 
 /** How long a parked share still steers navigation on the next launch. */
 const RESUMABLE_SHARE_MS = 5 * 60 * 1000;
@@ -390,7 +386,6 @@ export function App({ launch = null }: AppProps = {}) {
   const [conns, setConns] = useState<GatewayConn[]>(loadConnectionsSync);
   const [active, setActive] = useState<GatewayConn | null>(null);
   const [primary, setPrimary] = useState<GatewayConn | null>(null);
-  const [tab, setTab] = useState<Tab>('sessions');
   // Why a `vis-agent web` launch did not connect this browser, shown on Machines.
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   // The share still owed a session. The SHELL holds it because the list is the
@@ -416,6 +411,7 @@ export function App({ launch = null }: AppProps = {}) {
   // A Talk link waits here until the launch route is applied.
   const [talkIntent, setTalkIntent] = useState<TalkLink | null>(null);
   const [settingsDestination, setSettingsDestination] = useState<{
+    machines?: boolean;
     providerMachineUrl?: string;
     /** The provider row that machine settings focus, from a Sign in button (#406). */
     providerId?: string;
@@ -445,9 +441,6 @@ export function App({ launch = null }: AppProps = {}) {
     setScopedSettings({ client: scopedClient, target });
   }, []);
   const [ready, setReady] = useState(false);
-  // Set when the sessions screen finds the active gateway unreachable. While it
-  // holds a message there is nothing to navigate, so the shell shows Machines
-  // only — no Sessions tab, no session list shaped like an error page.
   const [offline, setOffline] = useState<string | null>(null);
   // A Wi-Fi → mobile handoff keeps `navigator.onLine` true, so it does not emit
   // the browser's `online` event. A failed request therefore explicitly kicks
@@ -543,7 +536,7 @@ export function App({ launch = null }: AppProps = {}) {
     setConns(next);
     setOffline(null);
     setActive(makeActive ? conn : await getPrimaryConnection());
-    if (makeActive) setTab('sessions');
+    setLaunchNotice(null);
   }, []);
 
   // The desktop app alone: start the gateway of Vis on this computer, then pair with
@@ -707,12 +700,8 @@ export function App({ launch = null }: AppProps = {}) {
     setOffline(null);
     revealChooser();
     const conn = active ?? (await getPrimaryConnection());
-    if (!conn) {
-      setTab('connect');
-      return;
-    }
+    if (!conn) return;
     setActive(conn);
-    setTab('sessions');
   }, [active, revealChooser]);
 
   // Dropping the share: the staged copies go with it, or a shared memo stays on
@@ -775,12 +764,8 @@ export function App({ launch = null }: AppProps = {}) {
           void openGatewaySession(conn, route.sid);
           return;
         }
-        setOpenTarget(null);
-        setTab('connect');
-        return;
       }
       setOpenTarget(null);
-      setTab(route.name === 'connect' ? 'connect' : 'sessions');
     },
     [conns, active, openGatewaySession],
   );
@@ -837,7 +822,7 @@ export function App({ launch = null }: AppProps = {}) {
     const gwId = conns.find((c) => c.url === openTarget?.conn.url)?.id ?? openTarget?.conn.id;
     const desired = openTarget
       ? sessionHash(openTarget.sid, gwId)
-      : tabHash(tab === 'connect' ? 'connect' : 'sessions');
+      : '#/';
     const current = window.location.hash || '#/';
     if (current === desired) return;
     // Opening a session is this app's ONE forward navigation, so it is the one
@@ -852,7 +837,7 @@ export function App({ launch = null }: AppProps = {}) {
       return;
     }
     history.replaceState(null, '', desired);
-  }, [openTarget, tab, ready, routeApplied, conns]);
+  }, [openTarget, ready, routeApplied, conns]);
 
   // Leaving a session is a history STEP, not a state reset: entering pushed an
   // entry, so popping it is what keeps the address bar, the back gesture and the
@@ -929,15 +914,12 @@ export function App({ launch = null }: AppProps = {}) {
         const conn = await connectWebLaunch(window.location.origin, launch);
         await refresh();
         setActive(conn);
-        setTab('sessions');
         // The first route reads the address: a launch that names a session opens it.
         if (launch.open) window.history.replaceState(window.history.state, '', launch.open);
       } catch (error) {
         await refresh();
         setLaunchNotice(error instanceof Error ? error.message : String(error));
-        // The first route reads the address, so name Machines there too.
-        window.history.replaceState(window.history.state, '', tabHash('connect'));
-        setTab('connect');
+        window.history.replaceState(window.history.state, '', '#/');
       }
     };
     void boot().finally(reveal);
@@ -1461,17 +1443,11 @@ export function App({ launch = null }: AppProps = {}) {
   const hasConn = conns.length > 0 && !!active && !blocked;
   const isIncompatible = !!sessionConn && !!compat && !compat.isCompatible;
 
-  // One decision drives both halves of the shell: which screen fills it, and
-  // therefore whether the shell still owns the header and the tab bar. Deciding
-  // those apart is what let a session opened from a notification — a cold start
-  // parks the shell on `connect` before the saved machines load — render the
-  // Machines screen stripped of its chrome, riding under the status bar.
   const shellView = shellScreen({
     isSessionOpen: !!openTarget,
     isSessionReady: !!client && !!subscriptions,
     isIncompatible,
     hasConn,
-    tab,
   });
 
   useEffect(() => {
@@ -1487,10 +1463,6 @@ export function App({ launch = null }: AppProps = {}) {
       }
       if (openTarget) {
         goBack();
-        return;
-      }
-      if (tab !== 'sessions' && conns.length > 0 && active) {
-        setTab('sessions');
         return;
       }
       try {
@@ -1517,9 +1489,7 @@ export function App({ launch = null }: AppProps = {}) {
   const isSidebarUp = isSidebarShown || searching;
   const isSplit = isShellSplit(shellView, isDesk, isSidebarUp);
   const isChromeVisible = isShellChromeVisible(shellView, isDesk);
-  // Keep the fleet list alive while Machines is open, not only while a session is open.
-  // Changing tabs should change visibility, never the list's component identity: its cached
-  // rows, scope, scroll position, and expanded projects are already the user's frame.
+  // Keep the list mounted under settings to preserve its scroll position.
   const sessionsMounted = routeApplied && conns.length > 0 && !!active;
   const sessionsVisible = isSplit ||
     (!openTarget && shellView === 'sessions' && (!isDesk || isSidebarUp));
@@ -1581,7 +1551,7 @@ export function App({ launch = null }: AppProps = {}) {
         {sidebarToggle}
         {arrows}
       </div>
-      <AppNameRow onSettings={openSettings} onMachines={() => setTab('connect')} onSearch={sessionsMounted ? openSearch : null} />
+      <AppNameRow onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} onSearch={sessionsMounted ? openSearch : null} />
     </div>
   );
   const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
@@ -1666,20 +1636,6 @@ export function App({ launch = null }: AppProps = {}) {
                 </div>
               </div>
             )}
-            {shellView === 'connect' && (
-              <ConnectScreen
-                conns={conns}
-                active={active}
-                primary={primary}
-                onAdd={addConnection}
-                onSettings={openSettings}
-                offlineError={blocked ? offline : null}
-                notice={launchNotice}
-                onDismissNotice={() => setLaunchNotice(null)}
-                onRetry={() => setOffline(null)}
-                onClose={hasConn ? () => setTab('sessions') : undefined}
-              />
-            )}
             {shellView === 'incompatible' && sessionConn && compat && (
               <IncompatibleScreen compat={compat} conn={sessionConn} />
             )}
@@ -1731,13 +1687,17 @@ export function App({ launch = null }: AppProps = {}) {
             />
           )}
 
-          {settingsDestination && (
+          {(settingsDestination || shellView === 'settings' || launchNotice) && (
             <SettingsDialog
               gateways={conns}
+              startOnMachines={shellView === 'settings' || !!launchNotice || settingsDestination?.machines}
+              notice={launchNotice}
+              onDismissNotice={() => setLaunchNotice(null)}
+              recovery={blocked ? { url: active?.url, onRecovered: () => setOffline(null) } : undefined}
               primaryUrl={primary?.url}
-              providerMachineUrl={settingsDestination.providerMachineUrl}
-              providerId={settingsDestination.providerId}
-              machineUrl={settingsDestination.machineUrl}
+              providerMachineUrl={settingsDestination?.providerMachineUrl}
+              providerId={settingsDestination?.providerId}
+              machineUrl={settingsDestination?.machineUrl}
               contextSession={openTarget ? { url: openTarget.conn.url, sid: openTarget.sid } : undefined}
               onAddMachine={addConnection}
               onMakePrimary={async (conn) => {
@@ -1746,7 +1706,6 @@ export function App({ launch = null }: AppProps = {}) {
                 setActive(conn);
                 setOpenTarget(null);
                 setOffline(null);
-                setTab('sessions');
               }}
               onRename={async (conn, label) => {
                 const updated = { ...conn, label };
@@ -1758,7 +1717,10 @@ export function App({ launch = null }: AppProps = {}) {
                 await refresh();
               }}
               onSelectAddress={selectMachineAddress}
-              onClose={() => setSettingsDestination(null)}
+              onClose={shellView === 'settings' ? undefined : () => {
+                setLaunchNotice(null);
+                setSettingsDestination(null);
+              }}
             />
           )}
           {client && (

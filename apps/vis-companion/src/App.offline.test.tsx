@@ -11,19 +11,44 @@ import { renderApp } from './app-harness';
 const DEAD = 'http://192.168.0.241:7890';
 
 describe('the app against a gateway that answers nothing', () => {
-  it('parks on the machines screen, where connections can still be managed', async () => {
+  it('opens machine settings for an unreachable gateway', async () => {
     const view = renderApp({
       machines: [{ label: 'tower', url: DEAD }],
       unreachable: [DEAD],
     });
     try {
-      // The pairing screen IS the way out: the dead machine is listed (its
-      // settings reachable) and another one can be added.
-      await waitFor(() => expect(screen.getByText('Add a machine')).toBeVisible());
+      await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeVisible());
+      expect(screen.getByRole('button', { name: 'Add a machine' })).toBeInTheDocument();
       expect(screen.getAllByText('tower').length).toBeGreaterThan(0);
     } finally {
       view.unmount();
       view.restore();
     }
   });
+});
+
+it('opens sessions for a saved machine even when the previous URL was #/connect', async () => {
+  window.history.replaceState(null, '', '#/connect');
+  const view = renderApp({ machines: [{ label: 'tower' }] });
+  try {
+    expect(await screen.findByRole('button', { name: 'New project on tower' })).toBeVisible();
+    expect(window.location.hash).toBe('#/');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally {
+    view.unmount();
+    view.restore();
+    window.history.replaceState(null, '', '#/');
+  }
+});
+
+it('offers pairing inside Settings on a fresh install', async () => {
+  const view = renderApp({ machines: [{ label: 'tower' }], initiallyPaired: false });
+  try {
+    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Pairing link or machine address' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Close Settings' })).toBeNull();
+  } finally {
+    view.unmount();
+    view.restore();
+  }
 });

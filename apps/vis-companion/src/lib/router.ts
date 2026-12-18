@@ -7,7 +7,6 @@
 //
 // Shape:
 //   #/                                  → sessions navigator
-//   #/connect                           → gateways
 //   #/s/<sid>?gw=<gateway-id>           → open session <sid> on gateway <gw>
 //   #/s/<sid>?app=<iteration-id>/<n>    → and open its MCP App attachment full screen
 //
@@ -18,7 +17,6 @@
 
 export type Route =
   | { name: 'sessions' }
-  | { name: 'connect' }
   | { name: 'session'; sid: string; gw?: string; app?: string };
 
 /** Parse `window.location.hash` into a Route. Unknown hashes → sessions. */
@@ -27,7 +25,6 @@ export function parseRoute(hash: string): Route {
   if (!raw || raw === '/' || raw === '') return { name: 'sessions' };
   const [pathPart, queryPart = ''] = raw.split('?');
   const segs = pathPart.split('/').filter(Boolean);
-  if (segs[0] === 'connect') return { name: 'connect' };
   if (segs[0] === 's' && segs[1]) {
     const params = new URLSearchParams(queryPart);
     const gw = params.get('gw');
@@ -72,11 +69,6 @@ export function parseSessionDeepLink(url: string): string | null {
   if (!sid) return null;
   const gw = new URLSearchParams(queryPart).get('gw');
   return sessionHash(sid, gw ?? undefined);
-}
-
-/** Build the hash for a top-level tab. */
-export function tabHash(tab: 'sessions' | 'connect'): string {
-  return tab === 'connect' ? '#/connect' : '#/';
 }
 
 /**

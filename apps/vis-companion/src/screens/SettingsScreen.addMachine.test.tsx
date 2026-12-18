@@ -40,7 +40,7 @@ const open = (onClose: () => void = () => {}) =>
   renderOpenBands(<SettingsDialog gateways={[MACHINE]} onAddMachine={async () => {}} onClose={onClose} />);
 
 /** The one field every way of pairing ends in. */
-const field = () => screen.queryByPlaceholderText(/vis:\/\/gateway/);
+const field = () => screen.queryByRole('textbox', { name: 'Pairing link or machine address' });
 
 describe('adding a machine from the settings dialog', () => {
   it('gives Escape to the form first and to Settings after it', async () => {
@@ -48,6 +48,7 @@ describe('adding a machine from the settings dialog', () => {
     open(onClose);
     await userEvent.click(screen.getByRole('button', { name: 'Add a machine' }));
 
+    expect(field()).toBeVisible();
     await userEvent.keyboard('{Escape}');
     expect(field()).toBeNull();
     expect(onClose).not.toHaveBeenCalled();

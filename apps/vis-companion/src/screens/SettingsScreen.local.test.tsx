@@ -26,18 +26,16 @@ it('offers the running gateway of this computer beside a machine that is offline
   (window as DesktopWindow).__TAURI__ = { core: { invoke: host } };
   vi.resetModules();
   const engine = await import('../lib/local-engine');
-  const { ConnectScreen } = await import('./ConnectScreen');
+  const { SettingsDialog } = await import('./SettingsScreen');
   await engine.bootLocalEngine();
 
   const stale = { url: 'http://127.0.0.1:7911' };
   await act(async () => {
     render(
-      <ConnectScreen
-        conns={[stale]}
-        active={null}
-        primary={stale}
-        onAdd={async () => {}}
-        onSettings={() => {}}
+      <SettingsDialog
+        gateways={[stale]}
+        startOnMachines
+        onAddMachine={async () => {}}
       />,
     );
   });

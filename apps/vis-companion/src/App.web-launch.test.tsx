@@ -83,6 +83,7 @@ describe('vis-agent web launch', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(view!.getByText(/is not the one that `vis-agent web` started/)).toBeVisible();
-    expect(window.location.hash).toBe('#/connect');
+    expect(window.location.hash).toBe('#/');
+    expect(view!.getByRole('dialog', { name: 'Settings' })).toBeVisible();
   });
 });

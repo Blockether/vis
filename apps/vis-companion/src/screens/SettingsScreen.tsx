@@ -107,6 +107,10 @@ export function SettingsDialog({
   providerMachineUrl,
   providerId,
   machineUrl,
+  startOnMachines = false,
+  recovery,
+  notice,
+  onDismissNotice,
   onAddMachine,
   onMakePrimary,
   onRename,
@@ -139,7 +143,11 @@ export function SettingsDialog({
    * the machine's own address line — and never on another machine's.
    */
   onSelectAddress?: (conn: GatewayConn, url: string, pinned: boolean) => void | Promise<void>;
-  onClose: () => void;
+  startOnMachines?: boolean;
+  recovery?: { url?: string; onRecovered: () => void };
+  notice?: string | null;
+  onDismissNotice?: () => void;
+  onClose?: () => void;
   /** The session open behind this dialog: its machine locks the rows that session's own scopes decide. */
   contextSession?: { url: string; sid: string };
 }) {
@@ -152,9 +160,7 @@ export function SettingsDialog({
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
   const [pending, setPending] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  // Pairing opens INSIDE this dialog, as the first band of the machines column:
-  // see the panel under that column's heading, and the band's ＋ that is its only door.
-  const [isAdding, setIsAdding] = useState(false);
+  const [isAdding, setIsAdding] = useState(startOnMachines && gateways.length === 0);
   const addRef = useRef<HTMLDivElement | null>(null);
   // One search for both columns: the application rows and each machine's own settings.
   const [search, setSearch] = useState('');
@@ -207,7 +213,7 @@ export function SettingsDialog({
         setIsAdding(false);
         return;
       }
-      onClose();
+      onClose?.();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -265,8 +271,8 @@ export function SettingsDialog({
   });
   const selected = gateways.find((conn) => machineId(conn) === selectedId) ?? gateways[0];
   const [page, setPage] = useState<Page>(() =>
-    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
-  const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
+    startOnMachines ? 'machines' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
+  const [isPageShown, setIsPageShown] = useState(Boolean(startOnMachines || providerMachineUrl || machineUrl));
   // Each machine's catalog names its sections; a cached one draws the list at once.
   const [machineGroups, setMachineGroups] = useState<Record<string, readonly ToggleGroup[]>>({});
   const selectedClient = useMemo(() => selected && new GatewayClient(selected), [selected]);
@@ -277,7 +283,7 @@ export function SettingsDialog({
   // Diagnostics is its own page, so it opens with its facts shown.
   const [diagOpen, setDiagOpen] = useState(true);
 
-  const { health, retry } = useFleetHealth(gateways);
+  const { health, retry } = useFleetHealth(gateways, recovery);
 
   // A search hides a machine whose catalog keeps nothing. The dialog reads each online
   // machine's catalog once when a search starts. A machine that has not answered,
@@ -432,7 +438,7 @@ export function SettingsDialog({
           clearSearchText();
           choose(id);
         }}
-        className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:bg-hover focus-visible:outline-none aria-[current=page]:bg-hover aria-[current=page]:text-foreground mouse:min-h-9"
+        className="flex min-h-11 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground mouse:min-h-9"
       >
         <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
@@ -554,24 +560,28 @@ export function SettingsDialog({
   // PAIRING OPENS ON THE MACHINES PAGE, never as a second dialog over this one.
   const machinesList = (renderPanel?: (conn: GatewayConn) => ReactNode) => (
     <>
+      {startOnMachines && !needle && local.engine && !isLocalPaired(gateways, local.gatewayId) && (
+        <div className="px-3 py-3 sm:px-4">
+          <ThisComputer engine={local.engine} isUpdateShown={false} {...ENGINE_VERBS}
+            onConnect={local.isGatewayOpen ? connectEngine : undefined} />
+        </div>
+      )}
       {isAdding && (
-        <div ref={addRef}>
-          <SettingsPanel title="Add a machine" defaultOpen>
-            <div className="p-3 sm:p-4">
-              <AddMachine
-                onAdd={async (conn, makeActive) => {
-                  await onAddMachine(conn, makeActive);
-                  setIsAdding(false);
-                }}
-              />
-            </div>
-          </SettingsPanel>
+        <div ref={addRef} className="space-y-3 p-3 sm:p-4">
+          <Text as="h3" variant="label">Add a machine</Text>
+          <AddMachine
+            onAdd={async (conn, makeActive) => {
+              await onAddMachine(conn, makeActive);
+              setIsAdding(false);
+            }}
+          />
         </div>
       )}
       {gateways.length > 0 ? (
         <MachineRows
           conns={shownMachines}
           alignMenuWithHeader
+          showSettings={!renderPanel}
           openUrls={openUrls}
           primaryUrl={primaryUrl}
           health={health}
@@ -586,7 +596,7 @@ export function SettingsDialog({
           onSelectAddress={onSelectAddress}
           renderPanel={renderPanel}
         />
-      ) : (
+      ) : !isAdding && (
         <Text as="p" variant="description" className="px-4 py-4 text-center">
           No paired machines.
         </Text>
@@ -598,6 +608,7 @@ export function SettingsDialog({
       )}
     </>
   );
+  const addInHeader = isPageShown && page === 'machines' && !needle;
   const addMachineButton = (
     <Button
       size="icon"
@@ -643,7 +654,7 @@ export function SettingsDialog({
     // The app's ONE dialog component, as a screen over the whole window: sections on
     // the left, one section on the right. On a phone the list and the section take
     // turns, and the band's back returns to the list.
-    <Dialog variant="screen" onOpenChange={onClose}>
+    <Dialog variant="screen" onOpenChange={() => onClose?.()}>
       <DialogContent
         title="Settings"
         onClose={onClose}
@@ -660,9 +671,15 @@ export function SettingsDialog({
               </span>
               {needle ? 'Search' : sectionTitle(page)}
             </Text>
+            {addInHeader && <span className="ml-auto px-3">{addMachineButton}</span>}
           </span>
         )}
       >
+        {notice && (
+          <Alert variant="destructive" dismiss={onDismissNotice ? { label: 'Dismiss', onClick: onDismissNotice } : undefined}>
+            {notice}
+          </Alert>
+        )}
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           <nav
             aria-label="Settings sections"
@@ -680,6 +697,7 @@ export function SettingsDialog({
                 action={search && <CloseButton aria-label="Clear settings search" onClick={clearSearch} />}
                 aria-label="Search settings"
                 placeholder="Search  /"
+                inputClassName="border-0 focus:ring-0"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 onKeyDown={(event) => {
@@ -712,7 +730,7 @@ export function SettingsDialog({
                     {navItem('machines', gateways.length === 1 && selected ? machineLabel(selected) : 'All machines')}
                     {sections.map((section) => navItem(section.id, section.title))}
                   </>
-                ), addMachineButton)}
+                ), !addInHeader && addMachineButton)}
                 {navGroup('Application', (
                   <>
                     {navItem('app:general')}
