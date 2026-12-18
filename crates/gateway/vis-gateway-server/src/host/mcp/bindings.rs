@@ -1,6 +1,7 @@
-//! Bind each MCP tool the model may see as a native call: `server.tool(...)`.
+//! Bind each MCP tool the model may see as a native call: `server.tool(...)`,
+//! and each prompt as `server.prompts.name(...)`.
 
-use crate::host::callbacks::McpTool;
+use crate::host::callbacks::{McpKind, McpTool};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -131,9 +132,35 @@ fn type_text(schema: &Value) -> String {
     }
 }
 
-/// Build one binding from an MCP tool row.
-fn binding(alias: &str, name: &str, row: &Value) -> McpTool {
-    let schema = &row["inputSchema"];
+/// The input schema of an MCP prompt: each argument is a string.
+fn prompt_schema(row: &Value) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for argument in row["arguments"].as_array().into_iter().flatten() {
+        let Some(name) = argument["name"].as_str() else {
+            continue;
+        };
+        properties.insert(
+            name.to_owned(),
+            json!({"type":"string","description":argument["description"]}),
+        );
+        if argument["required"] == true {
+            required.push(json!(name));
+        }
+    }
+    json!({"type":"object","properties":properties,"required":required})
+}
+
+/// Build one binding from an MCP tool or prompt row.
+fn binding(alias: &str, name: &str, row: &Value, kind: McpKind) -> McpTool {
+    let prompt_input;
+    let schema = match kind {
+        McpKind::Tool => &row["inputSchema"],
+        McpKind::Prompt => {
+            prompt_input = prompt_schema(row);
+            &prompt_input
+        }
+    };
     let required: BTreeSet<&str> = schema["required"]
         .as_array()
         .into_iter()
@@ -181,10 +208,18 @@ fn binding(alias: &str, name: &str, row: &Value) -> McpTool {
     if let Some(rest) = &rest {
         params.push(json!({"name":rest,"kind":"var_keyword","required":false}));
     }
-    let description = row["description"].as_str().unwrap_or_default().trim();
+    let description = row["description"]
+        .as_str()
+        .or_else(|| row["title"].as_str())
+        .unwrap_or_default()
+        .trim();
     let title = description.lines().next().unwrap_or_default();
+    let what = match kind {
+        McpKind::Tool => "tool",
+        McpKind::Prompt => "prompt",
+    };
     let summary = if title.is_empty() {
-        format!("MCP tool {name}.")
+        format!("MCP {what} {name}.")
     } else {
         clip(title, SUMMARY_CHARS)
     };
@@ -203,13 +238,19 @@ fn binding(alias: &str, name: &str, row: &Value) -> McpTool {
             "Pass other MCP arguments as keywords or with **{rest}.\n\n"
         ));
     }
-    detail.push_str(&format!(
-        "MCP tool {name} of server {alias}. Returns a map: content, is_error and structured_content."
-    ));
+    detail.push_str(&match kind {
+        McpKind::Tool => format!(
+            "MCP tool {name} of server {alias}. Returns a map: content, is_error and structured_content."
+        ),
+        McpKind::Prompt => format!(
+            "MCP prompt {name} of server {alias}. Returns a map: description, messages and text, the messages with their roles."
+        ),
+    });
     McpTool {
         id: String::new(),
         server: String::new(),
         tool: name.to_owned(),
+        kind,
         params,
         summary,
         detail,
@@ -217,8 +258,26 @@ fn binding(alias: &str, name: &str, row: &Value) -> McpTool {
     }
 }
 
-/// Bind every MCP tool the model may see, as `server.tool`. Names in `taken`
-/// stay with their owners: the server then binds as `mcp_<server>`.
+/// Read the rows of one MCP list without a cached catalog: empty on refusal.
+async fn listed(
+    registry: &Registry,
+    owners: &[SettingOwner],
+    name: &str,
+    method: &str,
+    key: &str,
+) -> Vec<Value> {
+    match registry.call(owners, name, method, json!({}), false).await {
+        Ok(mut body) => match body[key].take() {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Bind every MCP tool the model may see, as `server.tool`, and every prompt,
+/// as `server.prompts.name`. Names in `taken` stay with their owners: the
+/// server then binds as `mcp_<server>`.
 pub(in crate::host) async fn tool_bindings(
     registry: &Registry,
     owners: &[SettingOwner],
@@ -237,24 +296,26 @@ pub(in crate::host) async fn tool_bindings(
             .map(|(name, (source, def))| {
                 Box::pin(async move {
                     if let Some(conn) = registry.cached_catalog(owners, source, def) {
-                        return conn.catalog().tools.clone();
+                        let catalog = conn.catalog();
+                        return (catalog.tools.clone(), catalog.prompts.clone());
                     }
-                    let list = registry.call(owners, name, "tools/list", json!({}), false);
-                    match tokio::time::timeout(DISCOVERY, list).await {
-                        Ok(Ok(mut body)) => match body["tools"].take() {
-                            Value::Array(rows) => rows,
-                            _ => Vec::new(),
-                        },
-                        _ => Vec::new(),
-                    }
-                }) as Pin<Box<dyn Future<Output = Vec<Value>> + '_>>
+                    let lists = async {
+                        let tools = listed(registry, owners, name, "tools/list", "tools").await;
+                        let prompts =
+                            listed(registry, owners, name, "prompts/list", "prompts").await;
+                        (tools, prompts)
+                    };
+                    tokio::time::timeout(DISCOVERY, lists)
+                        .await
+                        .unwrap_or_default()
+                }) as Pin<Box<dyn Future<Output = (Vec<Value>, Vec<Value>)> + '_>>
             })
             .collect(),
     )
     .await;
     let mut taken = taken.clone();
     let mut out = Vec::new();
-    for ((server, _), rows) in servers.iter().zip(catalogs) {
+    for ((server, _), (rows, prompts)) in servers.iter().zip(catalogs) {
         let Some(alias) = server_alias(server, &taken) else {
             continue;
         };
@@ -263,12 +324,27 @@ pub(in crate::host) async fn tool_bindings(
             .iter()
             .filter(|row| mcp::visible_to(row, "model"))
             .collect();
+        let prompts: Vec<&Value> = prompts.iter().collect();
+        let prompts = tool_names(&prompts);
         for (name, row) in tool_names(&visible) {
+            // `server.prompts` is the namespace of the prompts.
+            if name == "prompts" && !prompts.is_empty() {
+                continue;
+            }
             let Some(tool) = row["name"].as_str() else {
                 continue;
             };
-            let mut bound = binding(&alias, tool, row);
+            let mut bound = binding(&alias, tool, row, McpKind::Tool);
             bound.id = format!("{alias}.{name}");
+            bound.server.clone_from(server);
+            out.push(bound);
+        }
+        for (name, row) in prompts {
+            let Some(prompt) = row["name"].as_str() else {
+                continue;
+            };
+            let mut bound = binding(&alias, prompt, row, McpKind::Prompt);
+            bound.id = format!("{alias}.prompts.{name}");
             bound.server.clone_from(server);
             out.push(bound);
         }
@@ -284,7 +360,9 @@ pub(in crate::host) async fn tool_bindings(
     out
 }
 
-async fn join_all<'a, T>(mut work: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>) -> Vec<T> {
+pub(super) async fn join_all<'a, T>(
+    mut work: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>,
+) -> Vec<T> {
     let mut done: Vec<Option<T>> = work.iter().map(|_| None).collect();
     std::future::poll_fn(|cx| {
         let mut pending = false;
@@ -349,7 +427,7 @@ mod tests {
                 "required": ["chat"]
             }
         });
-        let tool = binding("imcp", "messages_fetch", &row);
+        let tool = binding("imcp", "messages_fetch", &row, McpKind::Tool);
         assert_eq!(tool.summary, "Fetch messages.");
         assert_eq!(
             tool.params,
@@ -360,7 +438,38 @@ mod tests {
             ]
         );
         assert_eq!(tool.rest.as_deref(), Some("extra"));
+        assert_eq!(tool.kind, McpKind::Tool);
         assert!(tool.detail.contains("- chat (string, required): Chat id"));
         assert!(tool.detail.contains("More text."));
+    }
+
+    #[test]
+    fn prompt_arguments_become_string_parameters() {
+        let row = json!({
+            "name": "review",
+            "description": "Review code.",
+            "arguments": [
+                {"name": "code", "description": "The code", "required": true},
+                {"name": "style"}
+            ]
+        });
+        let prompt = binding("linear", "review", &row, McpKind::Prompt);
+        assert_eq!(
+            prompt.params,
+            [
+                json!({"name":"code","kind":"positional_or_keyword","required":true}),
+                json!({"name":"style","kind":"keyword_only","required":false}),
+            ]
+        );
+        assert!(
+            prompt
+                .detail
+                .contains("- code (string, required): The code")
+        );
+        assert!(
+            prompt
+                .detail
+                .contains("MCP prompt review of server linear.")
+        );
     }
 }

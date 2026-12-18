@@ -775,6 +775,16 @@ environment first. The first loaded version serves all, so use compatible depend
 MCP servers give Vis tools and content. The UI, API, and `vis-agent mcp add --scope user`
 save to `~/.vis/state.yml`. Edit definitions from other files at their source.
 
+In a session, each server is a name, as in `await linear.get_issue(id="LIN-1")`:
+
+- A tool is `server.tool(...)`. Required fields can go by position.
+- A prompt is `server.prompts.name(...)`. It returns its messages and their `text`.
+- A resource is an attachment with source `mcp` and id `mcp:<server>:<uri>`.
+  `list_attachments()` lists them, and `read_attachment(id)` reads one. A template
+  URI reads the same way.
+
+A server name that is taken, such as `list`, becomes `mcp_list`.
+
 ### Add a server from the CLI
 
 Check `.mcp.json` in untrusted repositories before starting Vis. Vis reads the Claude Code

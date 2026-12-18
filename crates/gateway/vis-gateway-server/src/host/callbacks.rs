@@ -244,15 +244,25 @@ pub(super) struct Bindings {
 
 pub(super) use tasks::Handles as TaskHandles;
 
-/// An MCP tool bound as a native call.
+/// What an MCP binding calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::host) enum McpKind {
+    /// `tools/call`.
+    Tool,
+    /// `prompts/get`.
+    Prompt,
+}
+
+/// An MCP tool or prompt bound as a native call.
 #[derive(Clone, Debug)]
 pub(in crate::host) struct McpTool {
-    /// The binding name, `server.tool`.
+    /// The binding name, `server.tool` or `server.prompts.name`.
     pub id: String,
     /// The canonical MCP server name.
     pub server: String,
-    /// The exact MCP tool name.
+    /// The exact MCP tool or prompt name.
     pub tool: String,
+    pub kind: McpKind,
     /// `{"name","kind","required"}` rows from the input schema.
     pub params: Vec<Value>,
     /// The first doc line.
@@ -706,6 +716,9 @@ async fn dispatch(
                 ApiError::new(403, "mcp/forbidden", "MCP is not bound in the session.")
             })?;
             let arguments = tool.arguments(args)?;
+            if tool.kind == McpKind::Prompt {
+                return super::mcp::prompt_call(&gw.services().mcp, owners, tool, arguments).await;
+            }
             let context = super::mcp::FormContext {
                 gateway: Rc::downgrade(gw),
                 sid,

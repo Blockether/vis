@@ -32,6 +32,14 @@ mod form;
     ),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
+pub(super) mod resources;
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 mod sampling;
 #[cfg(any(
     all(
@@ -575,6 +583,89 @@ pub(super) async fn tool_call(
     Ok(result)
 }
 
+#[cfg(any(
+    all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+/// Get one MCP prompt. MCP prompt arguments are strings: other values go as JSON.
+pub(super) async fn prompt_call(
+    registry: &Registry,
+    owners: &[SettingOwner],
+    binding: &super::callbacks::McpTool,
+    arguments: Value,
+) -> Result<Value, ApiError> {
+    let server = binding.server.as_str();
+    let arguments: serde_json::Map<String, Value> = arguments
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            (key.clone(), Value::String(text))
+        })
+        .collect();
+    let reply = registry
+        .call(
+            owners,
+            server,
+            "prompts/get",
+            json!({"name": binding.tool, "arguments": arguments}),
+            false,
+        )
+        .await?;
+    let messages = reply["messages"].as_array().cloned().unwrap_or_default();
+    let text = messages
+        .iter()
+        .map(|message| {
+            format!(
+                "{}: {}",
+                message["role"].as_str().unwrap_or("user"),
+                content_text(&message["content"])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok(json!({
+        "op": "mcp/prompt",
+        "server": server,
+        "prompt": binding.tool,
+        "description": reply["description"],
+        "messages": messages,
+        "text": text,
+    }))
+}
+
+/// One content of a prompt message as text: a text, the text of a resource,
+/// or `[type mimeType]` for anything else.
+fn content_text(content: &Value) -> String {
+    if let Some(parts) = content.as_array() {
+        return parts
+            .iter()
+            .map(content_text)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    if content["type"] == "text" {
+        return content["text"].as_str().unwrap_or_default().to_owned();
+    }
+    if let Some(text) = content["resource"]["text"].as_str() {
+        return text.to_owned();
+    }
+    let kind = content["type"].as_str().unwrap_or_default();
+    let what = content["mimeType"]
+        .as_str()
+        .or_else(|| content["resource"]["uri"].as_str())
+        .unwrap_or_default();
+    let words: Vec<_> = [kind, what].into_iter().filter(|w| !w.is_empty()).collect();
+    format!("[{}]", words.join(" "))
+}
+
 /// Set or remove one server. A hand-edited file can hold `mcp: 1`. Then leave the
 /// file as it is: validation refuses it, and the request fails without a panic.
 fn put_server(raw: &mut Value, name: String, server: Option<Value>) {
@@ -609,6 +700,27 @@ fn put_server(raw: &mut Value, name: String, server: Option<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_contents_read_as_text_as_in_the_old_client() {
+        assert_eq!(content_text(&json!({"type":"text","text":"hi"})), "hi");
+        assert_eq!(
+            content_text(&json!({"type":"resource","resource":{"uri":"u://a","text":"body"}})),
+            "body"
+        );
+        assert_eq!(
+            content_text(&json!({"type":"image","mimeType":"image/png","data":"x"})),
+            "[image image/png]"
+        );
+        assert_eq!(
+            content_text(&json!({"type":"resource","resource":{"uri":"u://a","blob":"eA=="}})),
+            "[resource u://a]"
+        );
+        assert_eq!(
+            content_text(&json!([{"type":"text","text":"a"},{"type":"text","text":"b"}])),
+            "a\n\nb"
+        );
+    }
 
     #[test]
     fn every_var_in_a_string_expands_as_in_vis() {

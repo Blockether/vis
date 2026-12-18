@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::mcp::resources as mcp_resources;
 use std::{num::NonZeroU64, time::Instant};
 use vis_gateway_core::views::Owner;
 use vis_guest::native::{session_arguments, session_result};
@@ -82,6 +83,8 @@ impl Services {
             "session.app_open" | "session.app_operation" => {
                 return self.app(request, tool, args).await;
             }
+            "session.list_attachments" => return self.list_attachments(&request, args).await,
+            "session.get_attachment" => return self.get_attachment(&request, args).await,
             "session.read_attachment" => return self.read_attachment(&request, args).await,
             "session.view_media" => return self.view_media(&request, Value::Object(args)).await,
             "session.shell_wait" => return self.shell_wait(&request, args).await,
@@ -112,6 +115,101 @@ impl Services {
         self.native_call(&request, tool, args).await
     }
 
+    /// The session's attachments, then the resources of its MCP servers.
+    async fn list_attachments(&self, request: &Request<'_>, args: Object) -> Answer {
+        let filename = args
+            .get("filename")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut result = self
+            .native_call(request, "session.list_attachments", args)
+            .await?;
+        if let (Some(owners), Some(rows)) =
+            (self.dispatch.bindings.mcp.as_deref(), result.as_array_mut())
+        {
+            let mut more = mcp_resources::rows(&request.gw.services().mcp, owners).await;
+            if let Some(filename) = &filename {
+                more.retain(|row| row["filename"] == filename.as_str());
+            }
+            self.scope.recheck(request.scope)?;
+            rows.extend(more);
+        }
+        Ok(result)
+    }
+
+    /// The MCP resource that `target` names: its `mcp:<server>:<uri>` id, or
+    /// with `by_name` its filename. `None` for any other target.
+    async fn mcp_resource(
+        &self,
+        request: &Request<'_>,
+        args: &Object,
+        by_name: bool,
+    ) -> Result<Option<Value>, ApiError> {
+        let Some(owners) = self.dispatch.bindings.mcp.as_deref() else {
+            return Ok(None);
+        };
+        let target = args.get("target").unwrap_or(&Value::Null);
+        let Some(id) = target
+            .as_str()
+            .or_else(|| target["id"].as_str())
+            .or_else(|| target["filename"].as_str())
+        else {
+            return Ok(None);
+        };
+        let registry = &request.gw.services().mcp;
+        if mcp_resources::target(id).is_some() {
+            return mcp_resources::locate(registry, owners, id).await.map(Some);
+        }
+        if !by_name {
+            return Ok(None);
+        }
+        Ok(mcp_resources::rows(registry, owners)
+            .await
+            .into_iter()
+            .find(|row| row["filename"] == id))
+    }
+
+    async fn get_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
+        if let Some(row) = self.mcp_resource(request, &args, false).await? {
+            return Ok(row);
+        }
+        let probe = args.clone();
+        match self
+            .native_call(request, "session.get_attachment", args)
+            .await
+        {
+            Err(error) => match self.mcp_resource(request, &probe, true).await {
+                Ok(Some(row)) => Ok(row),
+                _ => Err(error),
+            },
+            result => result,
+        }
+    }
+
+    /// The base64 bytes of one attachment: of the session, or of an MCP resource.
+    async fn attachment_bytes(&self, request: &Request<'_>, args: Object) -> Answer {
+        let resource = |row: Value| async move {
+            let owners = self.dispatch.bindings.mcp.as_deref().ok_or_else(invalid)?;
+            let data = mcp_resources::read(&request.gw.services().mcp, owners, &row).await?;
+            self.scope.recheck(request.scope)?;
+            Ok(Value::String(data))
+        };
+        if let Some(row) = self.mcp_resource(request, &args, false).await? {
+            return resource(row).await;
+        }
+        let probe = args.clone();
+        match self
+            .native_call(request, "session.read_attachment", args)
+            .await
+        {
+            Err(error) => match self.mcp_resource(request, &probe, true).await {
+                Ok(Some(row)) => resource(row).await,
+                _ => Err(error),
+            },
+            result => result,
+        }
+    }
+
     async fn read_attachment(&self, request: &Request<'_>, args: Object) -> Answer {
         // Base64 is ASCII. Leave room for the envelope under the 1 MiB result
         // limit and keep each cursor single-use and local to this eval.
@@ -125,9 +223,7 @@ impl Services {
             let id = cursor.as_u64().ok_or_else(invalid)?;
             reads.borrow_mut().remove(&id).ok_or_else(invalid)?
         } else {
-            let result = self
-                .native_call(request, "session.read_attachment", args)
-                .await?;
+            let result = self.attachment_bytes(request, args).await?;
             let Value::String(data) = result else {
                 return Ok(result);
             };
