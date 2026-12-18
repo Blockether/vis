@@ -1,6 +1,7 @@
 """Configure thin Python stubs; the host owns dispatch and schemas."""
 
 import asyncio
+import base64
 import builtins
 import inspect
 import keyword
@@ -131,7 +132,10 @@ async def read_attachment(invoke, revision, args):
     while True:
         value = await invoke(revision, "session.read_attachment", args)
         if not isinstance(value, dict) or "__vis_attachment_next__" not in value:
-            return "".join([*parts, value]) if parts else value
+            encoded = "".join([*parts, value]) if parts else value
+            if not isinstance(encoded, str):
+                return encoded
+            return session_display.Data(base64.b64decode(encoded))
         parts.append(value["data"])
         args = {"target": {"__vis_attachment_next__": value["__vis_attachment_next__"]}}
 

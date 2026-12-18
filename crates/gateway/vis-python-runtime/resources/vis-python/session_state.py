@@ -62,7 +62,8 @@ def encode(item, budget, depth=0, memo=None):
     ):
         budget.charge(len(str(item)))
         return item
-    if kind is bytes and len(item) <= budget.maximum * 3 // 4:
+    # A read that prints as a summary is bytes all the same.
+    if isinstance(item, bytes) and len(item) <= budget.maximum * 3 // 4:
         budget.charge(12 + (len(item) + 2) // 3 * 4)
         return ["bytes", base64.b64encode(item).decode("ascii")]
     if memo is None:

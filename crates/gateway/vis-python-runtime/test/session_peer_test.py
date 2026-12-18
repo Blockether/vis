@@ -1378,7 +1378,7 @@ print(a,b,c,d,sep=chr(10))""",
         result, output = self.terminal(host, 5)
         self.assertEqual(output, "file\nhistory\nopened\n['show']\n", result)
 
-    def test_attachment_chunks_return_one_base64_string(self):
+    def test_attachment_chunks_return_bytes_that_print_short(self):
         host = self.host()
         tool = {
             "id": "session.read_attachment",
@@ -1397,7 +1397,7 @@ print(a,b,c,d,sep=chr(10))""",
         second = host.read()
         self.assertEqual(second.get("args"), {"target": cursor})
         host.send({"id": second["id"], "value": "ZA=="})
-        self.assertEqual(self.terminal(host, 5)[1], "YWJjZA==\n")
+        self.assertEqual(self.terminal(host, 5)[1], "abcd\n")
 
     def test_public_shell_yields_a_live_task(self):
         host = self.shell_host()

@@ -463,6 +463,51 @@ class ToolSummaryTest(unittest.TestCase):
             repr(session_display.result("get_attachment", dict(ATTACHMENT))),
         )
 
+    def test_a_read_prints_its_text_or_its_size(self):
+        text = session_display.Data(b"hello\nworld")
+        self.assertEqual("hello\nworld", str(text))
+        self.assertEqual("hello", text.decode().splitlines()[0])
+        self.assertEqual(b"hello\nworld", text)
+        long = session_display.Data("\n".join(map(str, range(50))).encode())
+        lines = str(long).splitlines()
+        self.assertEqual(session_display.MAX_LINES, len(lines))
+        self.assertEqual("… 31 more lines, 139 B; .decode() reads all", lines[-1])
+        binary = session_display.Data(b"\xff" * 2048)
+        self.assertEqual("<2 KB binary data>", repr(binary))
+        self.assertEqual(binary, pickle.loads(pickle.dumps(binary)))
+        encoded = session_state.encode(session_display.Data(b"ab"), Budget())
+        self.assertEqual(b"ab", session_state.decode(encoded, Budget()))
+
+    def test_an_mcp_answer_prints_its_text_by_op(self):
+        value = {
+            "op": "mcp/call",
+            "server": "docs",
+            "tool": "publish",
+            "content": [
+                {"type": "text", "text": "found 2"},
+                {"type": "image", "mimeType": "image/png", "data": "AAAA"},
+                {"type": "resource", "resource": {"uri": "note://1", "text": "body"}},
+            ],
+            "is_error": False,
+        }
+        result = session_bindings.result("docs.publish", value)
+        self.assertEqual("found 2\n[image · image/png · 3 B]\nbody", repr(result))
+        self.assertEqual("docs", result["server"])
+        failed = dict(value, content=[{"type": "text", "text": "boom"}], is_error=True)
+        self.assertEqual("error: boom", repr(session_display.result("docs.x", failed)))
+        structured = dict(value, content=[], structured_content={"n": 1})
+        self.assertEqual('{"n": 1}', repr(session_display.result("docs.x", structured)))
+        prompt = {
+            "op": "mcp/prompt",
+            "server": "docs",
+            "prompt": "review",
+            "description": "Review a change",
+            "messages": [],
+            "text": "user: look at x",
+        }
+        printed = repr(session_display.result("docs.prompts.review", prompt))
+        self.assertEqual("Review a change\nuser: look at x", printed)
+
     def test_a_long_answer_keeps_the_head_and_names_the_rest(self):
         rows = [dict(ATTACHMENT, id=f"a{n}", filename=f"f{n}.txt") for n in range(30)]
         lines = repr(session_display.result("list_attachments", rows)).splitlines()

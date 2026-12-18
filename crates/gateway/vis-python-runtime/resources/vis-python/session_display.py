@@ -11,6 +11,8 @@ Language results carry their own summary in `text`. Legacy renderers build
 the summary when the value prints, so either prints what it holds now.
 """
 
+import json
+
 SEPARATOR = " · "
 MAX_LINES = 20
 MAX_LINE = 200
@@ -54,6 +56,21 @@ class Printed(dict):
         return Printed, (dict(self), self._tool)
 
 
+class Data(bytes):
+    # ONE attachment read. It IS the bytes, so `.decode()`, slicing, length and
+    # `==` behave as for any bytes; only a print reads differently: the text,
+    # held to the line budget, or the size of binary data, never a dump.
+    __slots__ = ()
+
+    def __repr__(self):
+        return data_summary(self)
+
+    __str__ = __repr__
+
+    def __reduce__(self):
+        return Data, (bytes(self),)
+
+
 class Rows(list):
     # ONE tool result that is a list of rows and prints as one line per row. It
     # IS the whole list, so indexing, iteration, `json.dumps` and comparison
@@ -93,9 +110,11 @@ def render(tool, value):
     """The summary text for one value of `tool`, or None when nothing fits.
 
     A print never raises: a value whose shape a renderer does not expect prints
-    as the ordinary repr it had before the summary existed.
+    as the ordinary repr it had before the summary existed. An MCP result is
+    known by its `op`, so a server tool named like a Vis verb keeps its print.
     """
-    renderer = RENDERERS.get(name(tool))
+    op = value.get("op") if isinstance(value, dict) else None
+    renderer = OPS.get(op) if op in OPS else RENDERERS.get(name(tool))
     if renderer is None:
         return None
     try:
@@ -641,6 +660,73 @@ def shell_wait(done, pending):
         gone = len(lines) - MAX_LINES
         lines = lines[:MAX_LINES] + [f"… {gone} more tasks"]
     return "\n".join(lines)
+
+
+def data_summary(data):
+    """A text read prints as its text; binary data prints as its size."""
+    try:
+        text = bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+    if text is None or "\x00" in text:
+        return f"<{size(len(data))} binary data>"
+    lines = text.splitlines()
+    if len(lines) > MAX_LINES:
+        rest = len(lines) - (MAX_LINES - 1)
+        return clipped("\n".join(lines[: MAX_LINES - 1])) + (
+            f"\n… {rest} more lines, {size(len(data))}; .decode() reads all"
+        )
+    return clipped(text)
+
+
+def mcp_block(block):
+    """One MCP content block: its text, or what it is and how big."""
+    if not isinstance(block, dict):
+        return shown(block)
+    if block.get("type") == "text":
+        return text_of(block.get("text"))
+    inner = block.get("resource") if isinstance(block.get("resource"), dict) else {}
+    if isinstance(inner.get("text"), str):
+        return inner["text"]
+    data = block.get("data") or inner.get("blob")
+    parts = [
+        text_of(block.get("type")),
+        text_of(block.get("mimeType") or inner.get("mimeType")),
+        text_of(block.get("uri") or inner.get("uri")),
+        size(len(data) * 3 // 4) if isinstance(data, str) else "",
+    ]
+    return "[" + line_of(*parts) + "]"
+
+
+def bounded_text(text, field):
+    """Text held to the line budget, the tail named by its field."""
+    lines = text.strip().splitlines()
+    if len(lines) > MAX_LINES:
+        rest = len(lines) - (MAX_LINES - 1)
+        lines = lines[: MAX_LINES - 1] + [f'… {rest} more lines in result["{field}"]']
+    return "\n".join(lines)
+
+
+def mcp_call(value):
+    """An MCP tool answer: the text of its content, an error marked."""
+    blocks = value["content"] if isinstance(value.get("content"), list) else []
+    text = "\n".join(part for part in map(mcp_block, blocks) if part)
+    field = "content"
+    if not text.strip() and "structured_content" in value:
+        text = json.dumps(value["structured_content"], ensure_ascii=False)
+        field = "structured_content"
+    text = bounded_text(text, field) or "(no content)"
+    return f"error: {text}" if value.get("is_error") is True else text
+
+
+def mcp_prompt(value):
+    """An MCP prompt: its messages as text, after its description."""
+    body = bounded_text(text_of(value.get("text")), "text")
+    head = one_line(value.get("description"))
+    return "\n".join(part for part in (head, body) if part)
+
+
+OPS = {"mcp/call": mcp_call, "mcp/prompt": mcp_prompt}
 
 
 RENDERERS = {
