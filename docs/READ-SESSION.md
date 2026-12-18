@@ -1,6 +1,15 @@
 # read_session
 
-Status: proposal. Nothing here is built yet.
+Status: approved. Being built.
+
+## Decisions
+
+- Events are a field, not a view: `Session.events` and `Turn.events`, read with
+  `await x.read()`.
+- `session.read_text` stays hidden. The model knows only `await x.read()`.
+- The prompt guide `history` and the `read_session` binding description both
+  name `await x.read()`. A model that does not know it would print handles and
+  stop.
 
 One tool reads a session: `read_session`. It returns an index. Long texts and
 logs come as handles that Python reads on demand. Printing the result shows a
