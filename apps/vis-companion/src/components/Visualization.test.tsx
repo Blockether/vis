@@ -71,3 +71,42 @@ it('replays the latest settings in an expanded preview and stops updating closed
   edits.connect(expanded as unknown as Window);
   expect(expanded.postMessage).toHaveBeenCalledTimes(1);
 });
+
+it('restores a revision after closing every frame, including hidden groups and resets', () => {
+  const key = 'session:iteration:0';
+  const frame = {postMessage: vi.fn()};
+  const first = previewEdits(key);
+  const close = first.connect(frame as unknown as Window);
+  first.edit({group: 0, field: 0, value: '#cc2233'});
+  first.edit({variant: 1});
+  first.edit({group: 1, field: 0, value: 35});
+  first.edit({group: 1, field: 1, value: false});
+  close();
+  frame.postMessage.mockClear();
+  previewEdits('session:iteration:1').connect(frame as unknown as Window)();
+  previewEdits('other:iteration:0').connect(frame as unknown as Window)();
+  expect(frame.postMessage).not.toHaveBeenCalled();
+  const reopened = previewEdits(key);
+  const detach = reopened.connect(frame as unknown as Window);
+  expect(frame.postMessage.mock.calls.map(([message]) => message.visualEdit)).toEqual([
+    {group: 0, field: 0, value: '#cc2233'}, {variant: 1},
+    {group: 1, field: 0, value: 35}, {group: 1, field: 1, value: false},
+  ]);
+  reopened.edit({group: 1, reset: true});
+  detach();
+  frame.postMessage.mockClear();
+  previewEdits(key).connect(frame as unknown as Window)();
+  expect(frame.postMessage).toHaveBeenCalledTimes(2);
+});
+
+it('keeps controls live when the browser refuses storage', () => {
+  const blocked = () => { throw new Error('Storage disabled'); };
+  vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked });
+  const edits = previewEdits('blocked');
+  const frame = {postMessage: vi.fn()};
+  const close = edits.connect(frame as unknown as Window);
+  edits.edit({group: 0, field: 0, value: 30});
+  edits.edit({group: 0, reset: true});
+  expect(frame.postMessage).toHaveBeenCalledTimes(2);
+  close();
+});

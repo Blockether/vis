@@ -69,7 +69,7 @@ import {
 } from '../lib/artifacts';
 import type { SessionArtifact } from '../lib/artifacts';
 import { ArtifactLinkContext } from '../lib/artifact-links';
-import { VisualizationPrompt } from '../lib/visualization-prompt';
+import { PreviewSession, VisualizationPrompt } from '../lib/visualization-prompt';
 import { CodeCommentsContext } from '../components/CodeArtifact';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
@@ -7865,7 +7865,9 @@ export function SessionScreen({
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
               <SessionLinksContext.Provider value={client}>
                 <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
-                  <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                  <PreviewSession.Provider value={draftMessageId}>
+                    <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                  </PreviewSession.Provider>
                 </VisualizationPrompt.Provider>
               </SessionLinksContext.Provider>
             </ReviewPathContext>

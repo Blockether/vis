@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ArtifactsSheet, previewBlocks, previewLines } from './ArtifactsSheet';
 import type { GatewayClient } from '../lib/gateway';
 import type { SessionArtifact } from '../lib/artifacts';
+import { PreviewSession, previewEdits } from '../lib/visualization-prompt';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { dismissTopLayer } from '../lib/edge-back';
 import { buildZip } from '../lib/zip-harness';
@@ -208,6 +209,36 @@ describe('the artifacts sheet', () => {
     expect(view.baseElement.textContent?.match(/MD/g)).toHaveLength(1);
     view.unmount();
     vi.unstubAllGlobals();
+  });
+
+  it('opens a visualization with the settings saved in the transcript', async () => {
+    readable();
+    const page = artifact({ kind: 'doc', name: 'player.visualize.html', media: 'HTML', mediaType: 'text/html' });
+    const edits = previewEdits(JSON.stringify(['session', page.key]));
+    edits.edit({ variant: 1 });
+    const view = render(
+      <PreviewSession.Provider value="session">
+        <ArtifactsSheet client={client} sid="s1" artifacts={[page]} onClose={() => {}} />
+      </PreviewSession.Provider>,
+    );
+    try {
+      await userEvent.setup().click(screen.getByRole('button', { name: /Open player/ }));
+      const source = await waitFor(() => {
+        const frame = view.baseElement.querySelector<HTMLIFrameElement>('iframe[title="Visualization"]');
+        expect(frame?.contentWindow).toBeTruthy();
+        return frame!.contentWindow!;
+      });
+      const post = vi.spyOn(source, 'postMessage');
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          source, data: { visualControls: { variants: ['Compact', 'Full'], active: 0, groups: [] } },
+        }));
+      });
+      expect(post).toHaveBeenCalledWith({visualEdit: {variant: 1}}, '*');
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps empty artifact filters reachable by keyboard', () => {

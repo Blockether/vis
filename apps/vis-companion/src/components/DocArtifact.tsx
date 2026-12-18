@@ -1,7 +1,7 @@
-import { memo, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { PreviewEdits, previewEdits } from '../lib/visualization-prompt';
+import { PreviewEdits, PreviewSession, previewEdits } from '../lib/visualization-prompt';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import {
@@ -676,8 +676,9 @@ export const DocOverlay = memo(function DocOverlay({
   });
 });
 
-function PreviewScope({ children }: { children: ReactNode }) {
-  const [edits] = useState(previewEdits);
+export function PreviewScope({ revision, children }: { revision: string; children: ReactNode }) {
+  const session = useContext(PreviewSession);
+  const edits = useMemo(() => previewEdits(session ? JSON.stringify([session, revision]) : undefined), [session, revision]);
   return <PreviewEdits.Provider value={edits}>{children}</PreviewEdits.Provider>;
 }
 
@@ -784,5 +785,8 @@ export const DocPreview = memo(function DocPreview({
         )}
     </>
   );
-  return visual ? <PreviewScope key={url}>{content}</PreviewScope> : content;
+  const cut = versions?.[shownAt] ?? latest;
+  if (!visual || !cut?.iteration_id) return content;
+  const identity = cut.iteration_id + ':' + cut.index;
+  return <PreviewScope key={identity} revision={identity}>{content}</PreviewScope>;
 });

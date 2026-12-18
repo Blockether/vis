@@ -36,6 +36,7 @@ import {
   isSubtitleMedia,
   isTableMedia,
   isTextMedia,
+  isVisualization,
   isXlsxMedia,
   isZipMedia,
   pageBySize,
@@ -47,7 +48,8 @@ import type { GatewayClient } from '../lib/gateway';
 import { spreadsheetOpenVerb } from '../lib/artifact-open';
 import { useBackLayer } from '../lib/edge-back';
 import { DataTable, parseCsv } from './DataTable';
-import { DocFrame } from './DocArtifact';
+import { DocFrame, PreviewScope } from './DocArtifact';
+import { Visualization } from './Visualization';
 import { ImageViewer } from './ImageViewer';
 import { MarkdownArtifact } from './MarkdownArtifact';
 import { CodeArtifact } from './CodeArtifact';
@@ -1092,13 +1094,34 @@ function ArtifactDetail({
       />
     );
   }
+  return <PageDetail artifact={artifact} share={share} url={url} onClose={onClose}
+    revision={shownIteration ? shownIteration + ':' + shownIndex : undefined} onAgentNote={saveNote} />;
+}
+
+function PageDetail({ artifact, share, url, revision, onAgentNote, onClose }: {
+  artifact: SessionArtifact;
+  share: { blob: Blob; name: string; mediaType: string };
+  url: string;
+  revision?: string;
+  onAgentNote: (text: string) => void;
+  onClose: () => void;
+}) {
+  if (revision && isVisualization(artifact.name, artifact.mediaType)) {
+    return (
+      <DetailOverlay name="Visualization" share={share} onClose={onClose} fill>
+        <PreviewScope key={revision} revision={revision}>
+          <Visualization name="Visualization" source={artifact.name} url={url} fill onClose={onClose} />
+        </PreviewScope>
+      </DetailOverlay>
+    );
+  }
   return (
     <DetailOverlay name={artifact.name} share={share} onClose={onClose} fill>
       <DocFrame
         url={url}
         mime={artifact.mediaType}
         name={artifact.name}
-        onAgentNote={shownIteration ? saveNote : undefined}
+        onAgentNote={revision ? onAgentNote : undefined}
       />
     </DetailOverlay>
   );
