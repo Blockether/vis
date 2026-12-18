@@ -265,7 +265,7 @@ export function ProviderRouterDialog({
           setQuery('');
           setExpanded(id);
         }}
-        className="app-focus-ring mx-auto my-0.5 flex size-9 shrink-0 items-center justify-center rounded-md text-fg hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+        className="app-focus-ring mx-auto my-0.5 flex size-9 shrink-0 items-center justify-center rounded-md text-fg hover:bg-hover/60 aria-pressed:bg-hover"
       >
         {mark}
       </ButtonBase>
@@ -284,31 +284,32 @@ export function ProviderRouterDialog({
           // A fixed height: a switch of provider moves no row.
           className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] text-ui text-fg"
         >
-          {/* Search spans the card above the providers and the models. */}
-          <div className="flex shrink-0 items-center border-b border-edge px-2 py-1.5 [&>*]:flex-1">
-            <Input
-              type="search"
-              // A touch screen would raise its keyboard over the list; a tap on
-              // the field still opens it.
-              autoFocus={hasHardwarePointer()}
-              enterKeyHint="go"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              icon={<SearchIcon className="size-4" />}
-              aria-label="Search models"
-              placeholder="Search models"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={onSearchKey}
-            />
-          </div>
           <div className="flex min-h-0 flex-1">
-            <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge">
+            <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-1">
               {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
             </nav>
 
             <div className="flex min-w-0 flex-1 flex-col">
+              {/* Search stands over the models only: a bare field with one rule under it. */}
+              <div className="shrink-0 px-3 pt-2">
+                <Input
+                  type="search"
+                  // A touch screen would raise its keyboard over the list; a tap on
+                  // the field still opens it.
+                  autoFocus={hasHardwarePointer()}
+                  enterKeyHint="go"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  icon={<SearchIcon className="size-4" />}
+                  inputClassName="rounded-none border-0 border-b border-edge bg-transparent focus:border-accent focus:ring-0"
+                  aria-label="Search models"
+                  placeholder="Search models"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={onSearchKey}
+                />
+              </div>
               {err && <Alert variant="destructive" className="m-3">{err.text}</Alert>}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
                 {providers === null ? (
@@ -382,7 +383,7 @@ export function ProviderRouterDialog({
                         disabled={knob.busy}
                         aria-pressed={choice === knob.value}
                         onClick={() => void knob.choose(choice)}
-                        className="app-focus-ring h-7 rounded-md px-2.5 capitalize hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+                        className="app-focus-ring h-7 rounded-md px-2.5 capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
                       >
                         {choice}
                       </ButtonBase>
@@ -571,12 +572,17 @@ function PanelRow({
       disabled={isBusy}
       aria-pressed={isActive}
       onClick={onPick}
-      className="group app-focus-ring flex min-h-9 w-full items-center gap-3 rounded-md px-2.5 text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-60"
+      className="app-focus-ring flex min-h-9 w-full items-center gap-3 rounded-md px-2.5 text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8"
     >
       {mark}
-      <span className="min-w-0 flex-1 truncate" title={model}>{model}</span>
-      {aside && <span className="shrink-0 text-meta text-muted group-aria-pressed:text-current/70">{aside}</span>}
-      <InputMarks inputs={inputs} className="text-muted group-aria-pressed:text-current/70" />
+      <span className="min-w-0 truncate" title={model}>{model}</span>
+      {/* The pin is a quiet tick by the name, as in Codex, not a filled row. */}
+      <span className="flex w-4 shrink-0 text-accent-ink" aria-hidden>
+        {isActive && <CheckIcon className="size-3.5" />}
+      </span>
+      <span className="flex-1" />
+      {aside && <span className="shrink-0 text-meta text-muted">{aside}</span>}
+      <InputMarks inputs={inputs} className="text-muted" />
     </ButtonBase>
   );
 }

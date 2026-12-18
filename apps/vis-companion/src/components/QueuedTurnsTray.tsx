@@ -86,7 +86,7 @@ export function QueuedTurnsTray({
 
   return (
     <>
-      {/* The queue joins the composer card's top edge, framed like the @file list: bold title, ruled rows. */}
+      {/* The queue joins the composer card's top edge, styled like the @file list: bold title, rounded rows, no rules. */}
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
           <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 font-mono text-meta font-bold uppercase text-dialog-foreground">
@@ -106,7 +106,7 @@ export function QueuedTurnsTray({
                 <ChevronIcon className="size-4" />
               </Button>
             )}
-                        {/* User decision: one markable row has its own button, so this one starts at two. */}
+            {/* User decision: one markable row has its own button, so this one starts at two. */}
             {markable.length > 1 && (
               <Button
                 variant="default"
@@ -129,7 +129,7 @@ export function QueuedTurnsTray({
             tabIndex={0}
             className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*2.75rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
           >
-            <ul role="list" className="m-0 list-none p-0">
+            <ul role="list" className="m-0 list-none px-1.5 pb-1.5">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
@@ -139,7 +139,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex min-h-9 items-center gap-3 border-t border-edge first:border-t-0 py-1.5 pr-3 transition-opacity duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-3'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex min-h-9 items-center gap-3 rounded-md py-1.5 pr-2.5 hover:bg-hover/60 mouse:min-h-7 mouse:py-0.5 transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
