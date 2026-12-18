@@ -6824,7 +6824,6 @@ export function SessionScreen({
     const visit = voiceVisitRef.current;
     voiceHandoffRef.current = handoff;
     if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
-    setComposerNotice('Finishing microphone setup…');
     liveVoicePanel.warm();
     speechOutput.stop();
     if (recordingRef.current) {
