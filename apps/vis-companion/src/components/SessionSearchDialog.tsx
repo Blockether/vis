@@ -93,7 +93,7 @@ export function SessionSearchDialog({
       data-slot="sidebar-search"
       className="absolute inset-0 z-30 flex min-h-0 flex-col bg-panel"
     >
-      <div className="flex shrink-0 items-center gap-3 border-b border-edge-strong bg-panel-2 py-2 pl-3 pr-2">
+      <div className="flex shrink-0 items-center gap-3 border-b border-edge-strong bg-panel-2 py-2 pl-3 pr-3">
         <div className="min-w-0 flex-1">
           <SearchField inputRef={inputRef} value={query} onValue={onQuery} onKeyDown={onFieldKey} />
         </div>
@@ -139,6 +139,8 @@ function SearchField({
       placeholder="Search titles and messages…"
       aria-label="Search session titles and messages"
       icon={<SearchIcon className="size-3" />}
+      // The caret already says where typing goes; the accent ring only shouted it.
+      inputClassName="focus:border-field-edge focus:ring-0"
     />
   );
 }
