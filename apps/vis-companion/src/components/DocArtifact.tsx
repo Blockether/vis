@@ -1,6 +1,7 @@
 import { memo, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { PreviewEdits, previewEdits } from '../lib/visualization-prompt';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import {
@@ -436,11 +437,13 @@ function DocBody({
   url,
   failed,
   onAgentNote,
+  onClose,
 }: {
   name: string;
   mime: string;
   url: string | null;
   failed: boolean;
+  onClose: () => void;
   onAgentNote?: (text: string) => void;
 }) {
   if (failed || !url)
@@ -449,7 +452,7 @@ function DocBody({
         {failed ? 'Cannot load this document.' : 'Loading…'}
       </Text>
     );
-  if (isVisualization(name, mime)) return <Visualization key={url} name="Visualization" url={url} fill />;
+  if (isVisualization(name, mime)) return <Visualization key={url} name="Visualization" source={name} url={url} fill onClose={onClose} />;
   // Code reads with line numbers, colours and line comments, as in the file panel.
   if (isCodeMedia(mime, name)) return <CodeArtifact source={url} name={name} chrome={({ body }) => <>{body}</>} />;
   // Markdown and plain text are read by the APP: an iframe would paint
@@ -669,9 +672,14 @@ export const DocOverlay = memo(function DocOverlay({
   return chrome({
     actions: null,
     note: '',
-    body: <DocBody name={name} mime={mime} url={url} failed={failed} onAgentNote={onAgentNote} />,
+    body: <DocBody onClose={onClose} name={name} mime={mime} url={url} failed={failed} onAgentNote={onAgentNote} />,
   });
 });
+
+function PreviewScope({ children }: { children: ReactNode }) {
+  const [edits] = useState(previewEdits);
+  return <PreviewEdits.Provider value={edits}>{children}</PreviewEdits.Provider>;
+}
 
 /**
  * ONE document in the transcript: a row of a {@link DocStack}, and the row IS the
@@ -732,10 +740,10 @@ export const DocPreview = memo(function DocPreview({
   const visual = latest?.iteration_id && isVisualization(name, mime);
   const revisionLine = revision ? `v${revision}` : '';
 
-  return (
+  const content = (
     <>
       {visual ? (
-        <VisualizationPreview url={url} failed={failed} open={open} />
+        <VisualizationPreview source={name} url={url} failed={failed} open={open} />
       ) : (
         <Item onClick={open} title={name} aria-label={`Open ${name}`}>
           <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-warn">
@@ -776,4 +784,5 @@ export const DocPreview = memo(function DocPreview({
         )}
     </>
   );
+  return visual ? <PreviewScope key={url}>{content}</PreviewScope> : content;
 });

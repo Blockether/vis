@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '../lib/visualization-settings';
 import { SettingsHeader, SettingsItemList } from '../screens/settings/SettingsSection';
-import { ViewOptionsIcon } from './icons';
+import { ChevronIcon, MessageIcon, ViewOptionsIcon } from './icons';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { RangeSlider } from './ui/range-slider';
 import { Switch } from './ui/switch';
 import { Text } from './ui/text';
-import { Toggle } from './ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 
 function Choices({ label, value, options, change }: {
@@ -53,26 +52,43 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
   }
 }
 
-export function VisualizationControls({ view, edit, inline }: {
+export function VisualizationControls({ view, edit, prepare }: {
   view: VisualControls;
   edit: (edit: VisualEdit) => void;
-  inline: boolean;
+  prepare?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (!view.groups.length && view.variants.length < 2) return null;
+  const count = view.variants.length;
+  const move = (offset: number) => edit({ variant: (view.active + offset + count) % count });
+  if (!view.groups.length && count < 2 && !prepare) return null;
   return (
-    <div className="max-h-[45dvh] shrink-0 overflow-auto border-b border-edge">
-      <div className={`flex min-h-11 items-center gap-2 py-1 pl-2 ${inline ? 'pr-12' : 'pr-2'}`}>
-        {view.variants.length > 1 && (
-          <Choices label="Variant" value={String(view.active)}
-            options={view.variants.map((label, index) => ({ label, value: String(index) }))}
-            change={value => edit({ variant: Number(value) })} />
+    <div className="max-h-[45dvh] shrink-0 overflow-auto border-t border-edge">
+      <div className="grid min-h-11 grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center">
+        {prepare && (
+          <Button variant="ghost" size="icon" className="size-11 justify-self-center"
+            aria-label="Add to prompt" title="Add to prompt" onClick={prepare}>
+            <MessageIcon className="size-4" />
+          </Button>
+        )}
+        {count > 1 && (
+          <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center">
+            <Button variant="ghost" size="icon" className="size-11" aria-label="Previous variant" onClick={() => move(-1)}>
+              <ChevronIcon back className="size-3" />
+            </Button>
+            <span aria-live="polite" className="flex min-w-0 items-center gap-2 font-mono text-meta">
+              <span className="shrink-0 tabular-nums text-muted">{view.active + 1} / {count}</span>
+              <span className="truncate text-white" title={view.variants[view.active]}>{view.variants[view.active]}</span>
+            </span>
+            <Button variant="ghost" size="icon" className="size-11" aria-label="Next variant" onClick={() => move(1)}>
+              <ChevronIcon className="size-3" />
+            </Button>
+          </nav>
         )}
         {view.groups.length > 0 && (
-          <Toggle className="ml-auto" pressed={open} onPressedChange={setOpen}
-            aria-label="Design settings" aria-expanded={open} title="Design settings">
+          <Button variant="ghost" size="icon" className="col-start-3 row-start-1 size-11 aria-expanded:text-accent-ink"
+            onClick={() => setOpen(!open)} aria-label="Design settings" aria-expanded={open} title="Design settings">
             <ViewOptionsIcon className="size-4" />
-          </Toggle>
+          </Button>
         )}
       </div>
       {open && view.groups.map(group => (

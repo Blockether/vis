@@ -2,6 +2,7 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { Visualization } from './Visualization';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -9,7 +10,10 @@ afterEach(() => vi.unstubAllGlobals());
 it('uses Vis controls outside the frame and accepts settings only from its own preview', async () => {
   vi.stubGlobal('fetch', async () => new Response('<p>Preview</p>'));
   const user = userEvent.setup();
-  render(<Visualization url="blob:preview" name="Visualization" />);
+  const prepare = vi.fn();
+  render(<VisualizationPrompt.Provider value={prepare}>
+    <Visualization url="blob:preview" name="Visualization" />
+  </VisualizationPrompt.Provider>);
   const frame = await screen.findByTitle('Visualization') as HTMLIFrameElement;
   const source = frame.contentWindow!;
   const post = vi.spyOn(source, 'postMessage');
@@ -26,12 +30,44 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   send({ ...controls, groups: [null] }, source);
   expect(screen.queryByRole('radio')).toBeNull();
   send(controls, source);
-  await user.click(screen.getByRole('radio', { name: 'Full' }));
+  await user.click(screen.getByRole('button', { name: 'Next variant' }));
   expect(post).toHaveBeenCalledWith({ visualEdit: { variant: 1 } }, '*');
+  send({ ...controls, active: 1 }, source);
+  expect(screen.getByText('Full')).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Design settings' }));
+  expect(screen.getByRole('button', { name: 'Design settings' }).className).toContain('text-accent-ink');
   await user.click(screen.getByRole('switch'));
   expect(post).toHaveBeenCalledWith({ visualEdit: { group: 0, field: 0, value: true } }, '*');
   await user.click(screen.getByRole('radio', { name: 'Right' }));
   expect(post).toHaveBeenCalledWith({ visualEdit: { group: 0, field: 1, value: 'right' } }, '*');
   expect(screen.queryByRole('combobox')).toBeNull();
+  expect(prepare).not.toHaveBeenCalled();
+  send({ ...controls, active: 1, groups: [{id: 0, label: 'Player', fields: [
+    {id: 0, type: 'range', label: 'Size', value: 31, min: 12, max: 36, step: 1, unit: 'px'},
+    {id: 1, type: 'color', label: 'Ink', value: '#ff0011'},
+  ]}] }, source);
+  await user.click(screen.getByRole('button', { name: 'Add to prompt' }));
+  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*Player.*31px.*#ff0011/s));
+});
+
+it('replays the latest settings in an expanded preview and stops updating closed frames', () => {
+  const edits = previewEdits();
+  const inline = {postMessage: vi.fn()};
+  const expanded = {postMessage: vi.fn()};
+  edits.connect(inline as unknown as Window);
+  edits.edit({variant: 1});
+  edits.edit({group: 0, field: 0, value: 22});
+  edits.edit({group: 0, field: 0, value: 35});
+  const close = edits.connect(expanded as unknown as Window);
+  expect(expanded.postMessage.mock.calls).toEqual([
+    [{visualEdit: {variant: 1}}, '*'],
+    [{visualEdit: {group: 0, field: 0, value: 35}}, '*'],
+  ]);
+  close();
+  edits.edit({group: 0, reset: true});
+  expect(expanded.postMessage).toHaveBeenCalledTimes(2);
+  expect(inline.postMessage).toHaveBeenLastCalledWith({visualEdit: {group: 0, reset: true}}, '*');
+  expanded.postMessage.mockClear();
+  edits.connect(expanded as unknown as Window);
+  expect(expanded.postMessage).toHaveBeenCalledTimes(1);
 });

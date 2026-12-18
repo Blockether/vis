@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { designPrompt, PreviewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { VISUALIZATION_SHELL } from '../lib/visualization';
 
@@ -8,7 +9,8 @@ import { isVisualControls, type VisualControls } from '../lib/visualization-sett
 import { VisualizationControls } from './VisualizationControls';
 import { FullScreenIcon } from './icons';
 
-export function VisualizationPreview({ url, failed, open }: {
+export function VisualizationPreview({ url, failed, open, source }: {
+  source: string;
   url: string | null;
   failed: boolean;
   open: () => void;
@@ -20,7 +22,7 @@ export function VisualizationPreview({ url, failed, open }: {
           {failed ? 'Cannot load visualization.' : 'Loading visualization…'}
         </Text>
       ) : (
-        <Visualization key={url} name="Visualization" url={url} />
+        <Visualization key={url} source={source} name="Visualization" url={url} />
       )}
       <Button
         variant="ghost"
@@ -37,7 +39,15 @@ export function VisualizationPreview({ url, failed, open }: {
 }
 
 /** Only preview height and local design controls cross the sandbox boundary. */
-export function Visualization({ name, url, fill = false }: { name: string; url: string; fill?: boolean }) {
+export function Visualization({ name, url, source = name, fill = false, onClose }: {
+  name: string;
+  source?: string;
+  url: string;
+  fill?: boolean;
+  onClose?: () => void;
+}) {
+  const prepare = useContext(VisualizationPrompt);
+  const shared = useContext(PreviewEdits);
   const frame = useRef<HTMLIFrameElement>(null);
   const [page, setPage] = useState<string>();
   const [controls, setControls] = useState<VisualControls>();
@@ -55,7 +65,9 @@ export function Visualization({ name, url, fill = false }: { name: string; url: 
       });
     const receive = (event: MessageEvent) => {
       if (!frame.current?.contentWindow || event.source !== frame.current.contentWindow) return;
-      if (isVisualControls(event.data?.visualControls)) setControls(event.data.visualControls);
+      if (isVisualControls(event.data?.visualControls)) {
+        setControls(event.data.visualControls);
+      }
       const next = event.data?.visualHeight;
       if (Number.isFinite(next)) setHeight(Math.max(80, Math.min(720, Math.ceil(next))));
     };
@@ -66,11 +78,15 @@ export function Visualization({ name, url, fill = false }: { name: string; url: 
     };
   }, [url]);
 
+  const ready = !!controls;
+  useEffect(() => {
+    const target = frame.current?.contentWindow;
+    if (target && ready) return shared?.connect(target);
+  }, [ready, shared]);
+
   if (page === '') return <p role="alert">Could not load preview.</p>;
   return page ? (
     <>
-      {controls && <VisualizationControls view={controls} inline={!fill}
-        edit={visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*')} />}
       <iframe
         ref={frame}
         title={name}
@@ -81,6 +97,14 @@ export function Visualization({ name, url, fill = false }: { name: string; url: 
         height={height}
         className={fill ? 'min-h-0 w-full flex-1 border-0' : 'block max-h-[75dvh] w-full border-0'}
       />
+      {controls && (
+        <VisualizationControls view={controls}
+          edit={shared?.edit ?? (visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*'))}
+          prepare={prepare ? () => {
+            prepare(designPrompt(source, controls));
+            onClose?.();
+          } : undefined} />
+      )}
     </>
   ) : null;
 }

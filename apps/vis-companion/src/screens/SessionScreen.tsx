@@ -69,6 +69,7 @@ import {
 } from '../lib/artifacts';
 import type { SessionArtifact } from '../lib/artifacts';
 import { ArtifactLinkContext } from '../lib/artifact-links';
+import { VisualizationPrompt } from '../lib/visualization-prompt';
 import { CodeCommentsContext } from '../components/CodeArtifact';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
@@ -6273,11 +6274,18 @@ export function SessionScreen({
   const [fileComments, setFileComments] = useState<FileComment[]>([]);
   const addFileComment = (comment: Omit<FileComment, 'id'>) => setFileComments((comments) => [...comments, fileComment(comment)]);
   const dropFileComment = (id: string) => setFileComments((comments) => comments.filter((comment) => comment.id !== id));
-  const promptFileComments = (text: string) => {
+  const appendToPrompt = useCallback((text: string) => {
     setPrompt((current) => [current.trimEnd(), text].filter(Boolean).join('\n\n'));
-    setFileComments([]);
     requestAnimationFrame(() => composerRef.current?.focus());
+  }, [setPrompt]);
+  const promptFileComments = (text: string) => {
+    appendToPrompt(text);
+    setFileComments([]);
   };
+  const promptDesign = useCallback((text: string) => {
+    closeArtifacts();
+    appendToPrompt(text);
+  }, [appendToPrompt, closeArtifacts]);
   // Every live view is now a view. Protocol 7 gave Activity to the form that
   // produced it, so no picture below the transcript is a Python slot's twin and
   // nothing has to be held back from the rail to avoid painting it twice.
@@ -7856,7 +7864,9 @@ export function SessionScreen({
           <ProviderSettingsContext.Provider value={onManageProviders}>
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
               <SessionLinksContext.Provider value={client}>
-                <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
+                  <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                </VisualizationPrompt.Provider>
               </SessionLinksContext.Provider>
             </ReviewPathContext>
           </ProviderSettingsContext.Provider>
