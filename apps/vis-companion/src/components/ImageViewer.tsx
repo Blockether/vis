@@ -416,7 +416,7 @@ export function ImageViewer({
 
   const viewer = (
     <div
-      className="fixed inset-0 z-[100] isolate bg-ink text-white"
+      className="fixed inset-0 z-[100] isolate bg-ink/80 text-white [--card-h:100dvh] [--card-w:100vw] sm:[--card-h:min(100dvh-3rem,960px)] sm:[--card-w:min(100vw-3rem,1440px)]"
       role="dialog"
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
@@ -426,7 +426,7 @@ export function ImageViewer({
           picture pans until a pen is picked), undo and redo top right, the nib on
           the left edge, the inks along the bottom and the check that keeps the
           edit bottom right. Every corner is square, like the rest of the app. */}
-      <div className="absolute inset-0 overflow-hidden bg-panel sm:inset-3 sm:border sm:border-edge-strong sm:shadow-float">
+      <div className="absolute inset-0 overflow-hidden bg-panel sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[var(--card-h)] sm:w-[var(--card-w)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:border sm:border-edge-strong sm:shadow-float">
         <div className="sr-only" aria-live="polite">
           {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
         </div>
@@ -458,11 +458,14 @@ export function ImageViewer({
             viewport declares itself unselectable too, not only the sheet over the
             picture. */}
         <div
+          data-slot="viewer-stage"
           className={cn(
-            'absolute inset-0 grid cursor-grab place-items-center pt-[calc(3.5rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pb-16 sm:pt-16',
+            // THE WORK AREA HAS AN EDGE. The picture pans, zooms and takes ink
+            // inside this box only; the bars and sliders sit outside it.
+            'absolute inset-x-14 top-[calc(3.5rem+env(safe-area-inset-top))] grid cursor-grab place-items-center border border-edge bg-panel-2 p-3 active:cursor-grabbing sm:inset-x-20 sm:top-14 sm:bottom-16',
             editable
-              ? 'px-14 pb-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:10rem] [--side:7rem] sm:px-20 sm:[--chrome:9.5rem] sm:[--side:11rem]'
-              : 'px-14 pb-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:7.5rem] [--side:7rem] sm:px-20 sm:[--chrome:9.5rem] sm:[--side:11rem]',
+              ? 'bottom-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:11.5rem] [--side:8.5rem] sm:[--chrome:9rem] sm:[--side:11.5rem]'
+              : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:9rem] [--side:8.5rem] sm:[--chrome:9rem] sm:[--side:11.5rem]',
             ZOOM_FRAME_CLASS,
           )}
           {...handlers}
@@ -475,7 +478,7 @@ export function ImageViewer({
               alt={shown.name}
               draggable={false}
               onLoad={fitAnnotations}
-              className="block max-h-[calc(100dvh-var(--chrome)-env(safe-area-inset-top))] max-w-[calc(100vw-var(--side))] select-none object-contain sm:max-h-[calc(100dvh-var(--chrome))]"
+              className="block max-h-[calc(var(--card-h)-var(--chrome)-env(safe-area-inset-top))] max-w-[calc(var(--card-w)-var(--side))] select-none object-contain sm:max-h-[calc(var(--card-h)-var(--chrome))]"
             />
             {editable ? (
               <AnnotationLayer
@@ -519,7 +522,7 @@ export function ImageViewer({
               <ToolPicker tool={tool} onTool={setTool} />
             </div>
           ) : null}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center">
             {editable ? (
               <HistoryButtons
                 canUndo={canUndo}
@@ -581,9 +584,9 @@ export function ImageViewer({
               <ColorPicker color={penColor} onColor={setPenColor} />
             </div>
           ) : null}
-          <div className="flex items-center gap-1 sm:order-1 sm:flex-1">
+          <div className="flex items-center gap-5 mouse:gap-4 sm:order-1 sm:flex-1">
             {gallery ? (
-              <div className="flex" role="group" aria-label="Pictures">
+              <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="Pictures">
                 <Button type="button" size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
                   <ChevronIcon back />
                 </Button>
@@ -613,7 +616,12 @@ export function ImageViewer({
                 Undo trim
               </Button>
             )}
-            <div className="ml-auto flex shrink-0 items-center gap-1 sm:order-3">
+            {/* Copy and the file verbs share one row and one rhythm: the file cells are
+                band buttons, so their band box and padding are taken off here. */}
+            <div
+              data-slot="viewer-file-actions"
+              className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-4 sm:order-3 [&>button]:w-auto [&>button]:self-center [&>button]:px-0"
+            >
               <Button
                 type="button"
                 size="icon"
@@ -625,7 +633,6 @@ export function ImageViewer({
               >
                 <CopyIcon />
               </Button>
-              {/* Copy and the file verbs leave the same way, so they share one corner. */}
               {file.cells}
             </div>
           </div>
