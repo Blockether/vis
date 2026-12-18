@@ -63,7 +63,7 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
       ref={listRef}
     >
       {files && (
-        <div ref={headerRef} className="sticky top-0 z-10 bg-panel px-3 pt-2 pb-1 font-mono text-meta font-bold text-dialog-hint">
+        <div ref={headerRef} className="sticky top-0 z-10 bg-panel px-3 pt-2 pb-1 font-mono text-meta font-bold uppercase text-dialog-foreground">
           Attach a file
         </div>
       )}
@@ -76,14 +76,14 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
               onClick={() => props.onSelect(file)}
             >
               <code
-                className={`truncate font-mono text-ui font-semibold ${
+                className={`truncate font-mono text-meta font-semibold ${
                   index === selectedIndex ? 'text-accent-foreground' : 'text-accent-ink'
                 }`}
               >
                 {file.name}
               </code>
               <span
-                className={`shrink-0 font-mono text-chip ${
+                className={`shrink-0 font-mono text-meta ${
                   index === selectedIndex ? 'text-accent-foreground' : 'text-dialog-hint'
                 }`}
               >
