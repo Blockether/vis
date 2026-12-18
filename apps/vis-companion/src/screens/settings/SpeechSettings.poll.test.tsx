@@ -50,7 +50,7 @@ it('links the actual Supertonic licence once before and during acceptance', asyn
   } as unknown as GatewayClient;
   const view = render(<SpeechEnginesPanel client={client} prefs={DEFAULT_SPEECH_PREFS} onChange={async () => DEFAULT_SPEECH_PREFS} />);
   try {
-    fireEvent.click(screen.getByRole('button', { name: /^TTS/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Text to speech/ }));
     fireEvent.click(screen.getByRole('button', { name: /^Settings for Supertonic/ }));
     const engine = within(view.container.querySelector('[data-speech-engine="supertonic"]') as HTMLElement);
     const download = await engine.findByRole('button', { name: 'Download Supertonic model' });

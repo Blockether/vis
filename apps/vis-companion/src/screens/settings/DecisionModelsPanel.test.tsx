@@ -20,7 +20,7 @@ const ready: DecisionModel = {
 
 function open(client: Pick<GatewayClient, 'decisionModels' | 'loadDecisionModel' | 'testDecisionModel'>, search = '') {
   render(<SettingsSection title="Engines" defaultOpen>
-    <DecisionModelsPanel client={client} search={search} />
+    <DecisionModelsPanel defaultOpen client={client} search={search} />
   </SettingsSection>);
 }
 
@@ -182,7 +182,7 @@ it('moves speech options and independent model timeouts out of General without m
   expect(match.isDecisionShown).toBe(true);
 });
 
-it('switches engine tabs without showing the other settings', async () => {
+it('keeps engine summaries visible when expanding models and timeouts', async () => {
   vi.spyOn(GatewayClient.prototype, 'cachedSettings').mockReturnValue(null);
   vi.spyOn(GatewayClient.prototype, 'settings').mockResolvedValue({
     revision: 'tabs', groups: [{ id: 'engines', title: 'Engines', toggles: [
@@ -190,17 +190,22 @@ it('switches engine tabs without showing the other settings', async () => {
     ] }],
   });
   vi.spyOn(GatewayClient.prototype, 'capabilities').mockResolvedValue({ features: {} } as Awaited<ReturnType<GatewayClient['capabilities']>>);
+  vi.spyOn(GatewayClient.prototype, 'decisionModels').mockResolvedValue({ models: [ready] });
+  vi.spyOn(GatewayClient.prototype, 'generationModels').mockResolvedValue({ backends: [], models: [] });
   renderOpenBands(<MachineSettings
     gateway={{ url: 'http://tabs-test.example.com' }} speechPrefs={DEFAULT_SPEECH_PREFS}
     onSpeechChange={async () => DEFAULT_SPEECH_PREFS} search="Engines"
   />);
-  const tabs = within(await screen.findByRole('tablist', { name: 'Engines' }));
-  expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Speech', 'Generation', 'Decision', 'Idle timeout']);
-  expect(tabs.getByRole('tab', { selected: true })).toHaveTextContent('Speech');
+  const idle = await screen.findByRole('button', { name: /Idle timeout/ });
+  expect(screen.queryByRole('tablist', { name: 'Engines' })).toBeNull();
+  expect(await screen.findByRole('button', { name: /Generation 0 models/ })).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(await screen.findByRole('button', { name: /Decision 1 model/ }));
+  expect(screen.getByText('Loaded')).toBeVisible();
+  expect(screen.getByText('Loaded').closest('.bg-input')).toBeNull();
   expect(screen.queryByText('D3 Edge idle timeout')).toBeNull();
-  fireEvent.click(tabs.getByRole('tab', { name: 'Idle timeout' }));
+  fireEvent.click(idle);
   expect(screen.getByRole('combobox', { name: 'D3 Edge idle timeout' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: /^ASR/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /Speech to text/ })).toBeVisible();
 });
 
 it('saves the decision and speech idle choices by their own gateway setting IDs', async () => {

@@ -122,6 +122,10 @@ import {
   type LucideIcon,
   MessageSquareMore,
   Maximize2,
+  Box,
+  Workflow,
+  Timer,
+  MemoryStick,
   Mic,
   MicOff,
   MonitorDot,
@@ -442,6 +446,22 @@ export function ImageIcon({ className }: { className?: string }) {
 }
 
 /** Dictation. */
+export function GenerationIcon({ className }: { className?: string }) {
+  return <Mark icon={Box} className={className} />;
+}
+
+export function DecisionIcon({ className }: { className?: string }) {
+  return <Mark icon={Workflow} className={className} />;
+}
+
+export function TimerIcon({ className }: { className?: string }) {
+  return <Mark icon={Timer} className={className} />;
+}
+
+export function MemoryIcon({ className }: { className?: string }) {
+  return <Mark icon={MemoryStick} className={className} />;
+}
+
 export function MicIcon({ className }: { className?: string }) {
   return <Mark icon={Mic} className={className} />;
 }

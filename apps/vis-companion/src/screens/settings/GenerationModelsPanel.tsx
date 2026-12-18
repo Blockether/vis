@@ -4,11 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import type { GatewayClient } from '../../lib/gateway';
 import type { GenerationCatalog } from '../../lib/types';
-import { SettingsItemList } from './SettingsSection';
+import { GenerationIcon, RefreshIcon } from '../../components/icons';
+import { ModelDisclosure, SettingsItemList } from './SettingsSection';
 
 type Client = Pick<GatewayClient, 'generationModels'>;
 
-// The gateway runs one probe at a time, even if the tab closes mid-request.
+// The gateway runs one probe at a time, even if the panel closes mid-request.
 const probes = new WeakMap<Client, Promise<GenerationCatalog>>();
 
 function readCatalog(client: Client) {
@@ -34,9 +35,10 @@ function modelLabel(model: GenerationCatalog['models'][number], catalog: Generat
     ? 'GGUF with media projector' : 'GGUF · projector present, media unavailable';
 }
 
-export function GenerationModelsPanel({ client }: { client: Client }) {
+export function GenerationModelsPanel({ defaultOpen = false, client }: { defaultOpen?: boolean; client: Client }) {
   const [catalog, setCatalog] = useState<GenerationCatalog | null>(null);
   const [failed, setFailed] = useState(false);
+  const [expanded, setExpanded] = useState(defaultOpen);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
@@ -57,47 +59,57 @@ export function GenerationModelsPanel({ client }: { client: Client }) {
   }, [client, refresh]);
 
   return (
-    <SettingsItemList>
-      {catalog?.backends.length === 0 && (
-        <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation backends detected.</Text>
-      )}
-      {catalog?.backends.map((backend) => (
-        <div key={backend.id} className="px-3 [overflow-wrap:anywhere] sm:px-4">
-          <div className="flex min-h-9 flex-wrap items-center gap-2">
-            <span>{backend.id === 'mlx' ? 'MLX' : backend.id} · {backend.available ? 'ready' : 'unavailable'}</span>
-            <SettingInfo label={backend.id} hint={backendHint(backend)} />
-            <Text variant="description" className="ml-auto">Devices: {backend.devices.join(', ') || 'none detected'}</Text>
+    <>
+      <ModelDisclosure icon={<GenerationIcon className="size-4" />} label="Generation"
+        count={catalog?.models.length} failed={failed}
+        isOpen={expanded} onClick={() => setExpanded(!expanded)} />
+      {expanded && (
+        <SettingsItemList className="pl-[26px]">
+          {catalog?.backends.length === 0 && (
+            <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation backends detected.</Text>
+          )}
+          {catalog?.backends.map((backend) => (
+            <div key={backend.id} className="flex min-h-9 items-center px-3 sm:px-4">
+              <Text variant="label">{backend.id === 'mlx' ? 'MLX' : backend.id}</Text>
+              <SettingInfo label={backend.id} hint={(
+                <>
+                  {backendHint(backend)}
+                  <span className="block">Devices: {backend.devices.join(', ') || 'none detected'}</span>
+                  {backend.reason && <span className="block">{backend.reason}</span>}
+                </>
+              )} />
+              <Text variant="meta" className="ml-auto">{backend.available ? 'Ready' : 'Unavailable'}</Text>
+            </div>
+          ))}
+          {catalog?.models.length === 0 && (
+            <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation models found.</Text>
+          )}
+          {catalog?.models.map((model) => (
+            <div key={`model:${model.id}`} className="flex min-h-9 flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
+              <span className="break-all">{model.id}</span>
+              <Text variant="description">{modelLabel(model, catalog)}</Text>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
+            {failed || !catalog ? (
+              <Text role="status" variant="description">{failed ? 'Could not list generation models.' : 'Checking generation models…'}</Text>
+            ) : (
+              <span className="flex items-center">
+                <Text variant="label">Model files</Text>
+                <SettingInfo label="Model files" hint={(
+                  <>
+                    Ready means the backend is available. This check does not test model weights.<br />
+                    In the gateway home, use one folder per model:<br />
+                    llama.cpp: add <code>models/generation/&lt;id&gt;/model.gguf</code>. For media, add the matching <code>mmproj.gguf</code> beside it.<br />
+                    MLX (Apple Silicon, text only): put <code>config.json</code>, <code>tokenizer.json</code>, <code>tokenizer_config.json</code> and the <code>*.safetensors</code> weights in <code>models/generation/&lt;id&gt;/</code>.
+                  </>
+                )} />
+              </span>
+            )}
+            <Button variant="plain" className="grid size-9 place-items-center text-dialog-hint hover:text-white" aria-label={failed ? 'Retry' : 'Refresh'} disabled={!catalog && !failed} onClick={() => setRefresh((n) => n + 1)}><RefreshIcon /></Button>
           </div>
-          {backend.reason && <Text as="p" variant="description">{backend.reason}</Text>}
-        </div>
-      ))}
-      {catalog?.models.length === 0 && (
-        <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation models found.</Text>
+        </SettingsItemList>
       )}
-      {catalog?.models.map((model) => (
-        <div key={`model:${model.id}`} className="flex min-h-9 flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
-          <span className="break-all">{model.id}</span>
-          <Text variant="description">{modelLabel(model, catalog)}</Text>
-        </div>
-      ))}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-        {failed || !catalog ? (
-          <Text role="status" variant="description">{failed ? 'Could not list generation models.' : 'Checking generation models…'}</Text>
-        ) : (
-          <span className="flex items-center">
-            <Text variant="label">Model files</Text>
-            <SettingInfo label="Model files" hint={(
-              <>
-                Ready means the backend is available. This check does not test model weights.<br />
-                In the gateway home, use one folder per model:<br />
-                llama.cpp: add <code>models/generation/&lt;id&gt;/model.gguf</code>. For media, add the matching <code>mmproj.gguf</code> beside it.<br />
-                MLX (Apple Silicon, text only): put <code>config.json</code>, <code>tokenizer.json</code>, <code>tokenizer_config.json</code> and the <code>*.safetensors</code> weights in <code>models/generation/&lt;id&gt;/</code>.
-              </>
-            )} />
-          </span>
-        )}
-        <Button size="panel" variant="outline" disabled={!catalog && !failed} onClick={() => setRefresh((n) => n + 1)}>{failed ? 'Retry' : 'Refresh'}</Button>
-      </div>
-    </SettingsItemList>
+    </>
   );
 }

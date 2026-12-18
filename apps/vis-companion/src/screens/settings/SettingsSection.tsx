@@ -50,7 +50,7 @@ export function SettingsChoiceDisclosure({
         aria-expanded={isOpen}
         aria-controls={controls}
         onClick={onToggle}
-        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.75rem] bg-input text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent mouse:grid-cols-[minmax(0,1fr)_2.5rem]"
+        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.75rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent mouse:grid-cols-[minmax(0,1fr)_2.5rem]"
       >
         <span className="flex min-w-0 items-center gap-3 px-3">
           <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
@@ -83,7 +83,7 @@ export function SettingsChoiceDisclosure({
         className={cn(
           iconControlClass,
           SETTINGS_CHOICE_DISCLOSURE_CLASS,
-          isSelected ? 'bg-accent text-accent-foreground' : 'bg-input text-dialog-hint enabled:hover:text-white',
+          isSelected ? 'bg-accent text-accent-foreground' : 'text-dialog-hint enabled:hover:text-white',
         )}
       >
         <ChevronIcon open={isOpen} className="size-3 shrink-0" />
@@ -193,20 +193,15 @@ export function SettingsHeader({
   );
 }
 
-/**
- * A SETTINGS DIRECTION THAT OPENS its concrete choices.
- *
- * The row keeps the setting name and current value visible while closed, and the one
- * trailing chevron names the hidden list. It is a whole-row target because ASR and TTS
- * are destinations, not tiny icon actions beside inert copy.
- */
 export function SettingsDisclosure({
+  icon,
   label,
   value,
   isOpen,
   className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
+  icon: ReactNode;
   label: string;
   value: string;
   isOpen: boolean;
@@ -216,9 +211,11 @@ export function SettingsDisclosure({
       variant="plain"
       nativeClick
       className={cn(SETTINGS_DISCLOSURE_CLASS, className)}
+      aria-label={`${label} ${value}`}
       aria-expanded={isOpen}
       {...props}
     >
+      <span className="mr-0.5 shrink-0 text-dialog-hint">{icon}</span>
       <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
         <Text variant="label" ink="inherit" className="block">
           {label}
@@ -230,4 +227,26 @@ export function SettingsDisclosure({
       <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
     </Button>
   );
+}
+
+export function EngineGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title}>
+      <Text as="h3" variant="group" className="flex h-7 items-center px-3 sm:px-4">{title}</Text>
+      {children}
+    </section>
+  );
+}
+
+function modelCount(count: number | undefined, failed: boolean) {
+  if (failed) return 'Unavailable';
+  if (count === undefined) return 'Checking…';
+  return count === 1 ? '1 model' : `${count} models`;
+}
+
+export function ModelDisclosure({ count, failed, ...props }: Omit<Parameters<typeof SettingsDisclosure>[0], 'value'> & {
+  count?: number;
+  failed: boolean;
+}) {
+  return <SettingsDisclosure {...props} value={modelCount(count, failed)} />;
 }

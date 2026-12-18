@@ -31,6 +31,9 @@ import type {
 } from '../../lib/types';
 import {
   ArrowOutIcon,
+  FastIcon,
+  MemoryIcon,
+  TimerIcon,
   CircleSlashIcon,
   PencilIcon,
   PlayIcon,
@@ -58,7 +61,7 @@ import { SpeechEnginesPanel, type SaveSpeechPrefs } from './SpeechSettings';
 import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { matchesEngineModel } from './engine-model-search';
-import { SettingsItemList } from './SettingsSection';
+import { EngineGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
 import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, splitExtensionSkills, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
@@ -549,6 +552,8 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-9 items-center gap-x-2 gap-y-1 px-3 sm:px-4">
             <div className="min-w-0">
               <div className="flex items-center">
+                {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-2.5 size-4 text-dialog-hint" />}
+                {toggle.id === 'speech_preload_model' && <FastIcon className="mr-2.5 size-4 text-dialog-hint" />}
                 <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
                 {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
@@ -629,15 +634,16 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const sounds = hit('Notifications') ? soundRows : filterSettings(soundRows, (row) => hit(row.label, row.description ?? ''));
   const speechRows = catalog.flatMap((group) => group.toggles)
     .filter((row) => row.id === 'speech_model_memory' || row.id === 'speech_preload_model');
-  const showSpeechGroup = hit('Engines') || hit('Speech engines', 'voice', 'ASR', 'TTS');
-  const speechOptions = showSpeechGroup ? speechRows : filterSettings(speechRows, (row) => hit(row.label, row.description ?? ''));
+  const showSpeechGroup = hit('Engines') || hit('Speech engines', 'Speech to text', 'Text to speech', 'voice', 'ASR', 'TTS');
+  const speechOptions = showSpeechGroup || hit('Resources') ? speechRows :
+    filterSettings(speechRows, (row) => hit(row.label, voiceLabel(row), row.description ?? ''));
   // The timeout ID carries the model ref, so search can keep a machine before reading residency.
   const idlePrefix = 'engine_idle_';
   const engineModelMatches = (row: Toggle) => row.id.startsWith(idlePrefix) &&
     matchesEngineModel(row.id.slice(idlePrefix.length), needle);
   const engineGroup = catalog.find((group) => group.id === 'engines');
   const engineOptions = engineGroup?.toggles.filter((row) => !speechRows.includes(row)) ?? [];
-  const engineRows = hit('Engines') || hit('Idle timeout per model') ? engineOptions :
+  const engineRows = hit('Engines') || hit('Idle timeout per model', 'Resources') ? engineOptions :
     filterSettings(engineOptions, (row) => hit(row.label, row.description ?? '', row.id) || engineModelMatches(row));
   const showDecisionGroup = hit('Engines') || hit('Decision models', 'System One', 'SystemOne');
   const isDecisionShown = showDecisionGroup || engineOptions.some(engineModelMatches);
@@ -662,12 +668,12 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   // Panels without setting rows stand in a search only when their own name matches.
   const extensions = (hit('Extensions') ? sections : shown).filter(isExtensionGroup);
   const isNotificationsShown = hit('Notifications') || sounds.length > 0;
-  const isSpeechShown = showSpeechGroup || speechOptions.length > 0;
+  const isSpeechShown = showSpeechGroup;
   const isGenerationShown = hit(
     'Engines', 'Generation models', 'GGUF', 'multimodal', 'llama.cpp', 'libmtmd',
     'MLX', 'safetensors', 'Metal', 'CUDA', 'CPU', 'backends',
   );
-  const isEnginesShown = isSpeechShown || isGenerationShown || isDecisionShown || engineRows.length > 0;
+  const isEnginesShown = isSpeechShown || speechOptions.length > 0 || isGenerationShown || isDecisionShown || engineRows.length > 0;
   const isProvidersShown = hit(MODELS_TITLE, 'Providers') || Boolean(providers?.toggles.length) || modelRows.length > 0;
   const isMcpShown = hit('MCP servers');
   const generalRows = general?.toggles.filter((toggle) => !toggle.is_experimental) ?? [];
@@ -879,19 +885,13 @@ export function MachineSettings({
   const {
     needle, general, providers, modelRows, voice, skills, extensions, otherGroups, generalRows, experimentalRows,
     sounds, isNotificationsShown, isSpeechShown, isProvidersShown, isMcpShown,
-    isGeneralShown, isEmpty, speechOptions, engineRows, isDecisionShown, isGenerationShown, decisionSearch,
+    isGeneralShown, isEmpty, speechOptions, engineRows, isEnginesShown, isDecisionShown, isGenerationShown, decisionSearch,
   } = searchMachine(groups ?? [], search);
   // The sections mount only once this machine has answered with its catalog. On a phone the
   // sheet is as tall as its content, so a full stack of sections that a refusal then replaces
   // with one banner made the sheet jump to full height and back.
   const isNoMatch = isReady && isEmpty;
-  const [engineTab, setEngineTab] = useState('speech');
-  const engineChoices = [];
-  if (isSpeechShown) engineChoices.push({ id: 'speech', label: 'Speech' });
-  if (isGenerationShown) engineChoices.push({ id: 'generation', label: 'Generation' });
-  if (isDecisionShown) engineChoices.push({ id: 'decision', label: 'Decision' });
-  if (engineRows.length) engineChoices.push({ id: 'idle', label: 'Idle timeout' });
-  const engine = engineChoices.find(({ id }) => id === engineTab) ?? engineChoices[0];
+  const filtered = Boolean(needle && needle !== 'engines');
   const [routeId, setRouteId] = useState('model_routing');
   const route = modelRows.find((row) => row.id === routeId) ?? modelRows[0];
   const isPage = (id: MachineSection) => !only || only === id;
@@ -928,25 +928,35 @@ export function MachineSettings({
             )}
           </SettingsSection>
           )}
-          {engine && isPage('engines') && (
+          {isEnginesShown && isPage('engines') && (
             <SettingsSection title="Engines">
-              <Tabs label="Engines" choices={engineChoices} selected={engine.id} onSelect={setEngineTab}
-                className="space-y-0" bar={settingsTabBar}>
-                {engine.id === 'speech' && (
-                  <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange}>
-                    {rowList(speechOptions)}
-                  </SpeechEnginesPanel>
+              <div className="space-y-3 py-2">
+                {isSpeechShown && (
+                  <EngineGroup title="Speech">
+                    <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
+                  </EngineGroup>
                 )}
-                {engine.id === 'generation' && <GenerationModelsPanel client={client} />}
-                {engine.id === 'decision' && <DecisionModelsPanel client={client} search={decisionSearch} />}
-                {engine.id === 'idle' && (
-                  <SettingsItemList>
-                    {engineRows.map((row) => (
-                      <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
-                    ))}
-                  </SettingsItemList>
+                {(isGenerationShown || isDecisionShown) && (
+                  <EngineGroup title="Models">
+                    {isGenerationShown && <GenerationModelsPanel key={`generation-${filtered}`} defaultOpen={filtered} client={client} />}
+                    {isDecisionShown && <DecisionModelsPanel key={`decision-${filtered}`} defaultOpen={filtered} client={client} search={decisionSearch} />}
+                  </EngineGroup>
                 )}
-              </Tabs>
+                {(speechOptions.length > 0 || engineRows.length > 0) && (
+                  <EngineGroup title="Resources">
+                    {rowList(speechOptions.map((row) => ({
+                      ...row, label: voiceLabel(row),
+                    })))}
+                    {engineRows.length > 0 && (
+                      <IdleTimeout key={String(filtered)} defaultOpen={filtered}>
+                        {engineRows.map((row) => (
+                          <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
+                        ))}
+                      </IdleTimeout>
+                    )}
+                  </EngineGroup>
+                )}
+              </div>
             </SettingsSection>
           )}
           {/* Only a route from the model picker opens the band; else the bands context decides. */}
@@ -2013,4 +2023,19 @@ function ModelsPanel({
       </Tabs>
     </SettingsSection>
   );
+}
+
+function IdleTimeout({ defaultOpen, children }: { defaultOpen: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <>
+      <SettingsDisclosure icon={<TimerIcon className="size-4" />} label="Idle timeout" value="Per engine"
+        isOpen={open} onClick={() => setOpen(!open)} />
+      {open && <SettingsItemList className="pl-[26px]">{children}</SettingsItemList>}
+    </>
+  );
+}
+
+function voiceLabel(row: Toggle) {
+  return row.id === 'speech_model_memory' ? 'Voice memory limit' : 'Preload voice model';
 }

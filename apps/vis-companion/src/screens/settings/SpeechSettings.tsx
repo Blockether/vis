@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
 import type {
@@ -19,7 +19,7 @@ import {
 } from '../../lib/storage';
 import { speechOutput } from '../../lib/speech';
 import { startWavRecording, type WavRecording } from '../../lib/voice';
-import { DownloadIcon, MicIcon, PlayIcon, StopIcon, TrashIcon } from '../../components/icons';
+import { DownloadIcon, MicIcon, SpeakerIcon, PlayIcon, StopIcon, TrashIcon } from '../../components/icons';
 import {
   bestDeviceVoices,
   deviceVoices,
@@ -832,12 +832,10 @@ export function SpeechEnginesPanel({
   client,
   prefs,
   onChange,
-  children,
 }: {
   client: GatewayClient;
   prefs: SpeechPrefs;
   onChange: SaveSpeechPrefs;
-  children?: ReactNode;
 }) {
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
     client.cachedCapabilities(),
@@ -1098,7 +1096,6 @@ export function SpeechEnginesPanel({
 
   return (
     <div>
-      {children}
       {err && (
         <div className="p-3 sm:p-4">
           <Alert variant="destructive">{err}</Alert>
@@ -1106,19 +1103,20 @@ export function SpeechEnginesPanel({
       )}
       <div>
         <SettingsDisclosure
-          label="ASR"
+          icon={<MicIcon className="size-4" />}
+          label="Speech to text"
           value={asrLabel}
           isOpen={open === 'asr'}
           aria-controls="speech-asr-engines"
           onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
         />
-        <CollapsibleContent open={open === 'asr'} id="speech-asr-engines">
+        <CollapsibleContent className="pl-[26px]" open={open === 'asr'} id="speech-asr-engines">
           {asrEngines.length > 0 ? (
             <SettingsItemList>
               {asrEngines.map((engine) => {
                 const reading = listening[engine.id] ?? null;
                 return (
-                  <div key={engine.id} className="grid bg-input">
+                  <div key={engine.id} className="grid">
                     <ItemChoiceCell
                       title={gatewayEngineLabel(engine)}
                       sub={engineWord(reading)}
@@ -1153,16 +1151,17 @@ export function SpeechEnginesPanel({
       </div>
       <div>
         <SettingsDisclosure
-          label="TTS"
+          icon={<SpeakerIcon className="size-4" />}
+          label="Text to speech"
           value={ttsLabel}
           isOpen={open === 'tts'}
           aria-controls="speech-tts-engines"
           onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
         />
-        <CollapsibleContent open={open === 'tts'} id="speech-tts-engines">
+        <CollapsibleContent className="pl-[26px]" open={open === 'tts'} id="speech-tts-engines">
           <section role="group" aria-label="TTS engines" className="min-w-0">
             <SettingsItemList>
-              <div data-speech-engine="device" className="grid bg-input">
+              <div data-speech-engine="device" className="grid">
                 <SettingsChoiceDisclosure
                   title="This device"
                   sub={chosenDeviceVoice?.label ?? 'system TTS'}
@@ -1285,7 +1284,7 @@ export function SpeechEnginesPanel({
                 const isSettingsOpen = openTtsSettings.has(engine.id);
                 const settingsId = `speech-tts-settings-${engine.id}`;
                 return (
-                  <div key={engine.id} data-speech-engine={engine.id} className="grid bg-input">
+                  <div key={engine.id} data-speech-engine={engine.id} className="grid">
                     <SettingsChoiceDisclosure
                       title={gatewayEngineLabel(engine)}
                       sub={engineWord(reading)}

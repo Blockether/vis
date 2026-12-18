@@ -13,7 +13,7 @@ const vision = { id: 'vision', backend: 'llama.cpp', projector: true, available:
 
 function openPanel(generationModels: () => Promise<GenerationCatalog>) {
   render(<SettingsSection title="Engines" defaultOpen>
-    <GenerationModelsPanel client={{ generationModels }} />
+    <GenerationModelsPanel defaultOpen client={{ generationModels }} />
   </SettingsSection>);
 }
 
@@ -23,9 +23,9 @@ it('finishes the same catalog probe when returning to Generation before it resol
     .mockImplementationOnce(() => new Promise<GenerationCatalog>((resolve) => { finish = resolve; }))
     .mockRejectedValue(new Error('Generation catalog busy'));
   const client = { generationModels };
-  const view = render(<GenerationModelsPanel client={client} />);
+  const view = render(<GenerationModelsPanel defaultOpen client={client} />);
   view.unmount();
-  render(<GenerationModelsPanel client={client} />);
+  render(<GenerationModelsPanel defaultOpen client={client} />);
   finish({ backends: [llama], models: [vision] });
   expect(await screen.findByText('vision')).toBeVisible();
   expect(generationModels).toHaveBeenCalledOnce();
@@ -45,6 +45,7 @@ it('refreshes an empty catalog and shows detected devices and media support', as
   expect(screen.getByText('GGUF · text only')).toBeVisible();
   expect(screen.getByText('vision')).toBeVisible();
   expect(screen.getByText('GGUF with media projector')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'About llama.cpp' }));
   expect(screen.getByText('Devices: cpu, metal')).toBeVisible();
 });
 
@@ -56,10 +57,11 @@ it('keeps GGUF text available without media and explains unavailable MLX', async
     ],
     models: [vision, { id: 'apple', backend: 'mlx', projector: false, available: false }],
   }));
-  expect(await screen.findByText('llama.cpp · ready')).toBeVisible();
+  expect(await screen.findByText('Ready')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'About llama.cpp' }));
   expect(screen.getByText(/libmtmd/)).toBeVisible();
   expect(screen.getByText('GGUF · projector present, media unavailable')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'About mlx' }));
   expect(screen.getByText('Missing MLX runtime')).toBeVisible();
   expect(screen.getByText('MLX safetensors · backend unavailable')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'About Model files' }));

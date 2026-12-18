@@ -183,7 +183,7 @@ describe('the speech-engines band', () => {
     const { client, asked } = machine();
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /ASR/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Speech to text/ }));
     const whisper = await screen.findByRole('button', { name: /Whisper \(gateway\)/ });
     fireEvent.click(whisper);
 
@@ -206,7 +206,7 @@ describe('the speech-engines band', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     const engines = await screen.findByRole('group', { name: 'TTS engines' });
     const device = choice(/This device/)!;
     const zonos = choice(/ZONOS3-Mini \(gateway\)/)!;
@@ -231,7 +231,7 @@ describe('the speech-engines band', () => {
       expect((await getSpeechPrefs()).deviceVoice).toBe('com.apple.voice.premium.en-US.Samantha'),
     );
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /TTS.*This device · Samantha/ })).toBeVisible(),
+      expect(screen.getByRole('button', { name: /Text to speech.*This device · Samantha/ })).toBeVisible(),
     );
     fireEvent.click(zonos);
 
@@ -258,7 +258,7 @@ describe('the speech-engines band', () => {
     vi.stubGlobal('SpeechSynthesisUtterance', DevicePreviewUtterance);
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     const engines = await screen.findByRole('group', { name: 'TTS engines' });
     fireEvent.click(within(engines).getByRole('button', { name: 'Settings for This device' }));
 
@@ -287,7 +287,7 @@ describe('the speech-engines band', () => {
     });
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     fireEvent.click(
       await screen.findByRole('button', { name: 'Settings for ZONOS3-Mini (gateway)' }),
     );
@@ -319,7 +319,7 @@ describe('the speech-engines band', () => {
     });
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /TTS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Text to speech/ }));
     fireEvent.click(
       await screen.findByRole('button', { name: 'Settings for Supertonic (gateway)' }),
     );
@@ -363,7 +363,7 @@ describe('the speech-engines band', () => {
     );
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /ASR/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Speech to text/ }));
     await waitFor(() => expect(asked).toContain('asr:whisper-local:read'));
     expect(choice(/GigaAM \(gateway\)/)?.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(await screen.findByRole('button', { name: 'Download Whisper model' }));
@@ -380,7 +380,7 @@ describe('the speech-engines band', () => {
     });
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /ASR/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Speech to text/ }));
     expect(
       (await screen.findAllByText('the archive did not match its checksum')).length,
     ).toBeGreaterThan(0);
@@ -400,9 +400,9 @@ describe('the speech-engines band', () => {
     );
     renderOpenBands(<Harness client={client} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /ASR/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Speech to text/ }));
     expect(await screen.findByText(/could not load its native library/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /TTS/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Text to speech/ }));
     await waitFor(() => expect(choice(/This device/)).toBeVisible());
   });
 });
