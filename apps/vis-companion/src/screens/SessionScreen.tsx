@@ -7504,7 +7504,7 @@ export function SessionScreen({
 
                 {/* Draft and send on top; attach, voice and the model under them. */}
                 <div className="flex flex-col p-1.5 mouse:p-1">
-                  <div className="flex items-start gap-1 mouse:gap-2">
+                  <div className="flex items-start gap-1.5">
                   <div className="relative min-w-0 flex-1">
                   <ComposerEditor
                     editorRef={composerRef}
@@ -7747,6 +7747,8 @@ export function SessionScreen({
                   </div>
                   <Button
                     variant="composer-send"
+                    // The one filled control in the card: send is the main action.
+                    className="bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:bg-transparent disabled:text-muted"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and
@@ -7764,7 +7766,8 @@ export function SessionScreen({
                   </Button>
                   </div>
 
-                  <div className="flex items-center gap-1 mouse:gap-2">
+                  {/* One gap in both rows, so + and the microphone sit as stop and send do. */}
+                  <div className="flex items-center gap-1.5">
                   <ComposerAttachmentPicker
                     accept={attachmentIntake.accept}
                     disabled={attachmentIntake.disabled}
