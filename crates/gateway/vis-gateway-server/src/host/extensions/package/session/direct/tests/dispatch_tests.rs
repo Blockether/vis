@@ -76,6 +76,7 @@ fn reject_other_bindings(resources: &Path, probe: &Path, raw: &[u8]) {
         ("tools", json!([{"id":"echo"},{"id":"private-tool"}])),
         ("groups", json!([{"namespace":"private"}])),
         ("hooks", json!([{"id":"private"}])),
+        ("context", json!({"handler":"context"})),
         ("prompt", json!({"handler":"prompt"})),
     ] {
         let mut frozen = snapshot(probe);

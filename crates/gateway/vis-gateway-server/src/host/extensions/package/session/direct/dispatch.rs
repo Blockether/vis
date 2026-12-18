@@ -95,6 +95,7 @@ impl<'a> Pending<'a> {
                         .get(key)
                         .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
                 })
+            || manifest.get("prompt").is_some_and(|text| !text.is_string())
             || ["activation", "context"]
                 .iter()
                 .any(|key| manifest[*key].is_object())
