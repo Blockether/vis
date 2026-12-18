@@ -7237,7 +7237,8 @@ export function SessionScreen({
             className={`relative z-10 shrink-0 pb-[var(--safe-bottom,env(safe-area-inset-bottom))] ${isSubagent ? '' : 'border-t border-edge-strong'} bg-ink pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* The composer fills the footer edge to edge and top to bottom. The footer's
-              top line is its one border; focus shows as an accent line inside it. */}
+              top line is its one border; focus shows as an accent line inside it. It takes the
+              footer's ground, so the card, the footer and the buttons read as one surface. */}
             {/* Anchored to the footer's top edge, so it always clears the queue
               tray and composer no matter how tall they grow. Hidden while a
               completion list occupies the same strip. */}
@@ -7335,7 +7336,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-none border-0 bg-input transition-colors focus-within:shadow-[inset_0_2px_0_var(--color-accent)] ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-none border-0 bg-transparent transition-colors focus-within:shadow-[inset_0_2px_0_var(--color-accent)] ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}
