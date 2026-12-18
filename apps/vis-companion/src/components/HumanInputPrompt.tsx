@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react';
+import { RangeSlider } from './ui/range-slider';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSessionActive } from '../lib/session-active';
 import { viewFlexChildClass } from '../lib/view-layout';
 import {
@@ -52,22 +53,6 @@ import {
   type HumanInputRequest,
   type HumanInputValues,
 } from '../lib/human-input';
-
-/**
- * The range field's square track and thumb, with a finger-sized target. The input fills
- * its row, so the whole row takes a press; only the track paints the 4px line.
- */
-function RangeSlider({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <span className={`flex min-h-11 min-w-0 items-center mouse:min-h-7 ${className}`}>
-      <input
-        type="range"
-        className="w-full min-w-0 cursor-pointer appearance-none self-stretch rounded-none bg-transparent accent-accent disabled:cursor-not-allowed [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:bg-edge [&::-moz-range-track]:h-1 [&::-moz-range-track]:bg-edge [&::-webkit-slider-thumb]:-mt-1.5 [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-none [&::-webkit-slider-thumb]:border-0 [&::-webkit-slider-thumb]:bg-accent [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-accent"
-        {...props}
-      />
-    </span>
-  );
-}
 
 /** Keep non-secret answers in memory when the operator leaves an open request. */
 const humanInputDrafts = new Map<string, Map<string, HumanInputValues>>();

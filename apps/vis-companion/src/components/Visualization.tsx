@@ -4,6 +4,8 @@ import { VISUALIZATION_SHELL } from '../lib/visualization';
 
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
+import { isVisualControls, type VisualControls } from '../lib/visualization-settings';
+import { VisualizationControls } from './VisualizationControls';
 import { FullScreenIcon } from './icons';
 
 export function VisualizationPreview({ url, failed, open }: {
@@ -23,21 +25,22 @@ export function VisualizationPreview({ url, failed, open }: {
       <Button
         variant="ghost"
         size="icon"
-        className="absolute right-0 top-0"
+        className="absolute right-0 top-0 flex size-11 items-center justify-center"
         aria-label="Expand visualization"
         title="Expand visualization"
         onClick={open}
       >
-        <FullScreenIcon className="size-3.5" />
+        <FullScreenIcon className="size-4" />
       </Button>
     </div>
   );
 }
 
-/** Local controls only. The frame can ask for space but has no app bridge. */
+/** Only preview height and local design controls cross the sandbox boundary. */
 export function Visualization({ name, url, fill = false }: { name: string; url: string; fill?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [page, setPage] = useState<string>();
+  const [controls, setControls] = useState<VisualControls>();
   const [height, setHeight] = useState(320);
 
   useEffect(() => {
@@ -50,29 +53,34 @@ export function Visualization({ name, url, fill = false }: { name: string; url: 
       .catch(() => {
         if (alive) setPage('');
       });
-    const resize = (event: MessageEvent) => {
+    const receive = (event: MessageEvent) => {
       if (!frame.current?.contentWindow || event.source !== frame.current.contentWindow) return;
+      if (isVisualControls(event.data?.visualControls)) setControls(event.data.visualControls);
       const next = event.data?.visualHeight;
       if (Number.isFinite(next)) setHeight(Math.max(80, Math.min(720, Math.ceil(next))));
     };
-    window.addEventListener('message', resize);
+    window.addEventListener('message', receive);
     return () => {
       alive = false;
-      window.removeEventListener('message', resize);
+      window.removeEventListener('message', receive);
     };
   }, [url]);
 
   if (page === '') return <p role="alert">Could not load preview.</p>;
   return page ? (
-    <iframe
-      ref={frame}
-      title={name}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      loading="lazy"
-      srcDoc={page}
-      height={height}
-      className={fill ? 'min-h-0 w-full flex-1 border-0' : 'block max-h-[75dvh] w-full border-0'}
-    />
+    <>
+      {controls && <VisualizationControls view={controls} inline={!fill}
+        edit={visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*')} />}
+      <iframe
+        ref={frame}
+        title={name}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        srcDoc={page}
+        height={height}
+        className={fill ? 'min-h-0 w-full flex-1 border-0' : 'block max-h-[75dvh] w-full border-0'}
+      />
+    </>
   ) : null;
 }

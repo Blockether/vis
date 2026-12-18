@@ -48,7 +48,7 @@ Use two or more top-level sibling sections. No wrapper around the sections.
     <section data-variant="Detailed">...</section>
 
 Give each a short, distinct name and a similar height. Change the layout or
-interaction meaningfully. Companion adds the arrows, counter and menu, and
+interaction meaningfully. Companion adds named variant buttons and
 keeps local state while switching. Do not draw another picker.
 
 ## Design settings
@@ -81,4 +81,4 @@ Use one group per component. Keep the container mounted. Inside a variant,
 bind to that section or a descendant. Outside the sections, controls apply
 across variants. Changes and reset update the object before calling onChange.
 Keep rendering free of side effects. Use at most 12 settings per group and
-12 choices per menu. Use the reader's language for labels and variant names.
+12 choices per group of buttons. Use the reader's language for labels and variant names.
