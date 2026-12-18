@@ -925,7 +925,8 @@ iframe[data-scaled-preview] {
   }
 
   ::selection {
-    background: var(--primary);
+    /* WebKit dims an opaque selection colour; 99% keeps it equal to selected chips. */
+    background: color-mix(in srgb, var(--primary) 99%, transparent);
     color: var(--primary-fg);
   }
 

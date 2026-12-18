@@ -674,7 +674,8 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.contentEditable = 'false';
   host.dataset.mark = token;
   host.dataset.key = key;
-  host.className = 'inline-flex max-w-full select-none align-top data-[selected]:outline-2 data-[selected]:outline-accent';
+  // A selected chip reads as selected text: the selection colour fills it, its own paint steps aside.
+  host.className = 'inline-flex max-w-full select-none align-top data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:**:bg-transparent data-[selected]:**:text-inherit data-[selected]:**:decoration-current';
   return host;
 }
 
