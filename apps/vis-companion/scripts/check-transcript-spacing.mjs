@@ -27,6 +27,16 @@ try {
         assert.ok(await tabs.count());
         assert.ok(await tabs.evaluateAll((lists) => lists.every((list) => list.scrollWidth <= list.clientWidth)),
           `${device}: step tabs overflow`);
+        const aligned = await tabs.getByRole('tab').evaluateAll((buttons, phone) =>
+          buttons.length > 0 && buttons.every((button) => {
+            const icon = button.querySelector('svg')?.getBoundingClientRect();
+            const label = button.querySelector('span')?.getBoundingClientRect();
+            if (!icon?.width || !label?.width) return false;
+            return phone
+              ? icon.bottom <= label.top && Math.abs(icon.x + icon.width / 2 - label.x - label.width / 2) < 1
+              : icon.right <= label.left && Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2) < 1;
+          }), device === 'phone');
+        assert.ok(aligned, `${device}: step icons and labels are misaligned`);
         assert.equal(await page.locator('[data-code-body]').count(), 0);
       }
       if (state === 'expanded') {

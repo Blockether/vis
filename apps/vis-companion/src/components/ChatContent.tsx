@@ -66,7 +66,7 @@ import {
   type SplitPiece,
 } from '../lib/markdown-trees';
 import { digestCaption } from '../lib/digest-caption';
-import { AlertIcon, AppIcon, NewGroupIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
+import { AlertIcon, AppIcon, NewGroupIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
 import {
@@ -3143,8 +3143,8 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
     { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
     { id: 'code', label: 'Code', available: code, icon: <AppIcon name="code" className="size-3.5" /> },
-    { id: 'results', label: 'Raw results', shortLabel: 'Results', available: results, icon: <AppIcon name="terminal" className="size-3.5" /> },
-    { id: 'failures', label: 'Failures', shortLabel: 'Errors', available: failures.length, count: failures.length, icon: <AlertIcon className="size-3.5" /> },
+    { id: 'results', label: 'Output', available: results, icon: <OutputIcon className="size-3.5" /> },
+    { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon className="size-3.5" /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
   const tabbed = tabs.length > 1 || failures.length > 0;

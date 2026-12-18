@@ -47,14 +47,19 @@ describe('execution grouping', () => {
       }],
     }]} />);
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
-    expect(view.getAllByRole('tab')).toHaveLength(5);
+    const tabs = view.getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      'Activity', 'Thinking', 'Code', 'Output', 'Failures',
+    ]);
+    for (const tab of tabs) expect(tab.querySelector('svg')).toBeTruthy();
+    expect(tabs[3].querySelector('svg.lucide-file-text')).toBeTruthy();
     const code = view.getByRole('tab', { name: 'Code' });
     expect(code).toHaveTextContent(/^Code$/);
     expect(code).not.toHaveAttribute('title');
-    const results = view.getByRole('tab', { name: 'Raw results' });
+    const results = view.getByRole('tab', { name: 'Output' });
     expect(results).not.toHaveTextContent(/\d/);
     expect(results).not.toHaveAttribute('title');
-    expect(view.getByRole('tab', { name: 'Failures' })).toHaveTextContent('1');
+    expect(view.getByRole('tab', { name: 'Failures' })).toHaveTextContent(/^Failures$/);
     fireEvent.click(code);
     expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('fail()');
     expect(view.getByRole('tabpanel')).not.toHaveTextContent(/python|2 lines|File unavailable/i);
@@ -62,7 +67,7 @@ describe('execution grouping', () => {
     fireEvent.click(view.getByRole('tab', { name: 'Failures' }));
     expect(view.getByText('File unavailable')).toBeVisible();
     expect(view.getByRole('tabpanel')).not.toHaveTextContent(/private|fail\(\)|42/);
-    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     expect(view.getByText('42')).toBeVisible();
     expect(view.queryByText('File unavailable')).toBeNull();
   });
@@ -72,7 +77,7 @@ describe('execution grouping', () => {
       op: 'bash', stdout: 'partial output', error: { message: 'Stopped early' },
     }])} />);
     expect(view.queryByRole('tab', { name: 'Code' })).toBeNull();
-    expect(view.getByRole('tab', { name: 'Raw results', selected: true })).toBeVisible();
+    expect(view.getByRole('tab', { name: 'Output', selected: true })).toBeVisible();
     expect(view.getByText('partial output')).toBeVisible();
     fireEvent.click(view.getByRole('tab', { name: 'Failures' }));
     expect(view.getByText('Stopped early')).toBeVisible();
@@ -103,13 +108,13 @@ describe('execution grouping', () => {
     expect(view.queryByText(/private.html/)).toBeNull();
   });
 
-  it('opens raw results without mounting source and omits unavailable tabs', () => {
+  it('opens output without mounting source and omits unavailable tabs', () => {
     const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
       source: 'print(42)', stdout: '42', activity: activity('succeeded', 'Search'),
     }])} />);
     expect(view.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
     expect(view.queryByRole('tab', { name: 'Thinking' })).toBeNull();
-    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     expect(view.getByText('42')).toBeVisible();
     expect(view.container.querySelector('[data-code-body]')).toBeNull();
     fireEvent.click(view.getByRole('tab', { name: 'Code' }));
@@ -234,7 +239,7 @@ describe('execution grouping', () => {
           }
         />,
       );
-      expect(view.getByRole('tab', { name: 'Raw results', selected: true })).not.toHaveTextContent(/\d/);
+      expect(view.getByRole('tab', { name: 'Output', selected: true })).not.toHaveTextContent(/\d/);
       const body = view.container.querySelector('[data-code-result]')!;
       expect(body.textContent).toContain('first output');
       expect(body.textContent).toContain('last output');
@@ -251,7 +256,7 @@ describe('execution grouping', () => {
     const first = { source: 'first()', stdout: 'first output\n', duration_ms: 10 };
     const second = { source: 'second()' };
     const view = renderOpenSteps(<IterationTrace whole live iterations={iterations([first, second])} />);
-    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     view.rerender(
       <IterationTrace
         whole
@@ -259,7 +264,7 @@ describe('execution grouping', () => {
         iterations={iterations([first, { ...second, stdout: 'last output\n', duration_ms: 20 }])}
       />,
     );
-    expect(view.getByRole('tab', { name: 'Raw results', selected: true })).not.toHaveTextContent(/\d/);
+    expect(view.getByRole('tab', { name: 'Output', selected: true })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
     fireEvent.click(view.getByRole('tab', { name: 'Code' }));
@@ -280,17 +285,17 @@ describe('execution grouping', () => {
     );
     // Regression #181: the failure count stays visible while reading output.
     const toggle = view.getByRole('tab', { name: 'Failures' });
-    expect(toggle).toHaveTextContent('1');
+    expect(toggle).toHaveTextContent(/^Failures$/);
     expect(view.queryByText('Operation failed')).toBeNull();
     expect(view.container.textContent).not.toContain('fail()');
-    expect(view.getByRole('tab', { name: 'Raw results' })).not.toHaveTextContent(/\d/);
+    expect(view.getByRole('tab', { name: 'Output' })).not.toHaveTextContent(/\d/);
     expect(view.container.textContent).toContain('first output');
     expect(view.container.textContent).toContain('last output');
     fireEvent.click(view.getByRole('tab', { name: 'Code' }));
     expect(view.queryByText('Operation failed')).toBeNull();
     fireEvent.click(toggle);
     expect(view.getByText('Operation failed')).toBeVisible();
-    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     expect(view.queryByText('Operation failed')).toBeNull();
   });
 
@@ -317,7 +322,7 @@ describe('execution grouping', () => {
     // User report: CODE carried a time and a copy icon. Only the digest row says the time.
     expect(band.textContent).not.toContain('57ms');
     expect(view.queryByRole('button', { name: 'Copy code' })).toBeNull();
-    fireEvent.click(view.getByRole('tab', { name: 'Raw results' }));
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     expect(view.container.querySelector('[data-code-result]')?.textContent).toBe('out-42\nout-43');
     expect(view.container.querySelector('[data-execution-code]')).toBeNull();
     fireEvent.click(view.getByRole('tab', { name: 'Activity' }));
