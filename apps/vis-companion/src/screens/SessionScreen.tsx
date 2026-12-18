@@ -7335,7 +7335,7 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'max-sm:border-t max-sm:border-edge max-sm:pt-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* The composer fills the footer edge to edge and top to bottom. The footer's
               top line is its one border; focus shows as an accent line inside it. It takes the

@@ -70,10 +70,10 @@ describe('composer response controls', () => {
     // User report: framed buttons clashed with the framed card; the model sits flat, a rule between name and level.
     expect(model).not.toHaveClass('border');
     expect(model.querySelector('[data-model-rule]')).toBeInTheDocument();
-    // User report: on a phone the pill crowded the row. There it shows the logo alone.
-    expect(within(model).getByText('Claude Opus 5.5')).toHaveClass('max-sm:hidden');
+    // User report: a phone needs the model name beside the logo; only the level drops.
+    expect(within(model).getByText('Claude Opus 5.5')).not.toHaveClass('max-sm:hidden');
     expect(within(model).getByText('Balanced')).toHaveClass('max-sm:hidden');
-    expect(model).toHaveClass('max-sm:w-8');
+    expect(model).not.toHaveClass('max-sm:w-8');
   });
 
   it.each([

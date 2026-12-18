@@ -85,7 +85,7 @@ export function ComposerResponseControls({
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
   // The logo names the provider, so the pill shows only the model. A thin rule parts
-  // the name from the level.
+  // the name from the level; a phone keeps the logo and the name and drops the level.
   const name = modelName(model.value.slice(model.value.lastIndexOf('/') + 1));
   const level = reasoning && reasoning.value[0]!.toUpperCase() + reasoning.value.slice(1);
   return (
@@ -98,10 +98,10 @@ export function ComposerResponseControls({
       onClick={(event) => model.choose(event.currentTarget)}
       aria-label="Change provider and model"
       title={model.title}
-      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center justify-center gap-1.5 rounded-none bg-transparent px-3 text-ui max-sm:w-8 max-sm:px-0 text-dialog-foreground transition-colors hover:bg-hover hover:text-white mouse:h-7"
+      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center justify-center gap-1.5 rounded-none bg-transparent px-3 text-ui max-sm:px-1.5 text-dialog-foreground transition-colors hover:bg-hover hover:text-white mouse:h-7"
     >
       {model.mark}
-      <span className="truncate font-medium max-sm:hidden">{name}</span>
+      <span className="truncate font-medium">{name}</span>
       {level && <>
         <span data-model-rule aria-hidden="true" className="h-3 w-px shrink-0 bg-edge max-sm:hidden" />
         <span className="shrink-0 text-dialog-hint max-sm:hidden">{level}</span>
