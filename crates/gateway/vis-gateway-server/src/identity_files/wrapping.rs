@@ -58,6 +58,10 @@ fn binding(owner: Custodian, slot: &[u8; 32]) -> Aad<Vec<u8>> {
 }
 
 impl WrappingKey {
+    pub(super) fn fingerprint(&self) -> ring::digest::Digest {
+        ring::digest::digest(&ring::digest::SHA256, &self.0)
+    }
+
     pub fn import(bytes: Vec<u8>) -> Result<Self, StoreError> {
         let key = Zeroizing::new(bytes);
         if key.len() != CHACHA20_POLY1305.key_len() {

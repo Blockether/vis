@@ -54,6 +54,10 @@ vis-policy = { path = "../vis-policy" }
 [target.'cfg(all(any(target_os = "macos", target_os = "linux"), any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
 vis-tools = { path = "../vis-tools", features = ["native"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "=0.10.1"
+security-framework-sys = { version = "=2.17.0", features = ["OSX_10_15"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
 vis-guest = { path = "../vis-guest", features = ["native"] }

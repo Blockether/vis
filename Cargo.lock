@@ -4720,6 +4720,7 @@ dependencies = [
 name = "vis-gateway-server"
 version = "1.9.0"
 dependencies = [
+ "core-foundation",
  "getrandom 0.3.4",
  "http-body-util",
  "hyper",
@@ -4729,6 +4730,7 @@ dependencies = [
  "notify 8.2.2",
  "qrcode",
  "ring",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "tokio",

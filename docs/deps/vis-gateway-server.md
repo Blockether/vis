@@ -2,6 +2,8 @@
 
 | Dependency | Use | Size cost |
 | --- | --- | --- |
+| `core-foundation` | Own Keychain query values and results | Existing locked crate, small macOS wrappers |
+| `security-framework-sys` | Store device-local wrapping keys without prompts | Existing locked bindings to the macOS system framework |
 | `zeroize` | Clear identity wrapping keys and plaintext buffers on drop | Existing locked crate; small buffer wipe routines on Unix |
 | `vis-python-runtime` | Check the system interpreter probe | Probe text and decoder only |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
