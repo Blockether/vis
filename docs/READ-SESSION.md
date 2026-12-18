@@ -24,7 +24,11 @@ short index; the object itself holds every field for Python to walk.
 ## Rules
 
 1. Session history has one implementation, in `vis-gateway-core/src/history.rs`.
-   The HTTP route `/inspect` and its views go away.
+   The HTTP route `/inspect` and its views go away. In their place,
+   `GET /v1/sessions/:sid/history?turn=&from_turn=&to_turn=&search=` returns the
+   same index, and `GET /v1/sessions/:sid/history/text?ref=&from=` reads a handle.
+   The SDK has `Session.history(...)` with the same objects; `text.read()` is
+   sync in the sync client and awaited in `aio`.
 2. `read_session` sends metadata and handles, never a long text.
 3. A handle reads its full text with `await handle.read()`. The model never
    sees an offset, a limit or a slice.
@@ -212,7 +216,7 @@ flowchart LR
 
 | Place | Change |
 |---|---|
-| `vis-gateway-core/src/routes/transcripts/inspect.rs` | Delete: `/inspect`, views, `selectors`, `block_cursor`, `page_iterations`, `select_blocks`, `detail`, search paging. |
+| `vis-gateway-core/src/routes/transcripts/inspect.rs` | Deleted. `routes/transcripts/history.rs` serves `/history`, `/history/text` and `trajectory.json`. |
 | `vis-gateway-core/src/history.rs` (new) | `Session`, `Turn`, `Iteration`, `Block`, `Shell`, `Routing`, text handles; `index`, `search`, `read_text`. |
 | `vis-store`, `vis-store-sqlite` | Read metadata with text lengths and no content; read one text by address. Today `transcript()` loads whole turns with stdout. |
 | `vis-gateway-server/src/host/callbacks/history.rs` | Arguments `id, turn, from_turn, to_turn, search`; binding `session.read_text`. Delete `window`, `slice`, limit halving and `text_offset`. |
@@ -220,8 +224,7 @@ flowchart LR
 | `vis-gateway-server/src/session_logs.rs` | Routing failures by iteration; runtime and shell files by block. |
 | `vis-python-runtime/resources/vis-python/session_history.py` | `Session`, `Turn`, `Iteration`, `Block`, `Text`, `Matches`: dot access, `read()`, renderers. |
 | `contract/schema/gateway.json`, `sdk.json`, `runtime-session.json`, fixtures | Drop `/inspect`; add the reply shape and `read_text`; run `cargo run --bin vis-gen`. |
-| SDK `_outside.py`, `_host_protocol.py`, generated types | New signatures. |
-| `apps/vis-tui/crates/vis-tui/tests/ui/media.rs` | Drop the `/inspect` use. |
+| SDK `_entities/history.py`, `_entities/session.py`, `_routes.py`, generated types | `Session.history`; private op `Session._history_text` reads a handle. |
 | guide `history` in `vis-python-runtime/package/session/vis-runtime.json` | Three lines: the calls, `await x.read()`, `search`. |
 
 ## What goes away without a replacement

@@ -1447,17 +1447,35 @@ class Routes:
         return response.json()
 
     @_sync_route
-    def get_session_inspect(
+    def get_session_history(
         self,
         session_id: str,
         *,
         query: Query = _EMPTY_QUERY,
         timeout: float | None = None,
-    ) -> _Exchange[_types.SessionInspect]:
-        """GET /v1/sessions/:sid/inspect — json response."""
+    ) -> _Exchange[_types.SessionHistory]:
+        """GET /v1/sessions/:sid/history — json response."""
         response = yield _request(
             "GET",
-            "/v1/sessions/:sid/inspect",
+            "/v1/sessions/:sid/history",
+            path={"sid": session_id},
+            query=query,
+            timeout=timeout,
+        )
+        return response.json()
+
+    @_sync_route
+    def get_session_history_text(
+        self,
+        session_id: str,
+        *,
+        query: Query = _EMPTY_QUERY,
+        timeout: float | None = None,
+    ) -> _Exchange[_types.HistoryText]:
+        """GET /v1/sessions/:sid/history/text — json response."""
+        response = yield _request(
+            "GET",
+            "/v1/sessions/:sid/history/text",
             path={"sid": session_id},
             query=query,
             timeout=timeout,

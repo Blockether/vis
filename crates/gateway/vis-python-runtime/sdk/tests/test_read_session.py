@@ -1,71 +1,75 @@
-"""Session inspection preserves the gateway record and request options."""
+"""Session.history returns the read_session index; text handles read whole."""
 
+import inspect
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from blockether.vis import Client, Session, errors, testing
 from test_client import compatible, endpoint
 
+SID = "6fccb4a2-bf20-448c-ac4f-9d170983c0f3"
+REF = json.dumps(["turn", SID, 1, "t1", "answer"])
+ANSWER = "a" * 1500 + "END"
 
-def test_answers_the_host_read_as_one_string_keyed_dict():
-    requests = []
-    data = {
-        "session": {"id": "6fccb4a2-bf20-448c-ac4f-9d170983c0f3"},
-        "transcript": {"turns": [{"position": 1, "user_request": "Fix the typo."}]},
+
+def index():
+    return {
+        "session": {"id": SID, "title": "Fix", "turn_count": 1},
+        "turns": [
+            {
+                "position": 1,
+                "id": "t1",
+                "answer": {"$text": {"ref": REF, "chars": len(ANSWER), "preview": ANSWER[:160]}},
+                "iterations": [],
+            }
+        ],
     }
 
+
+def gateway(requests):
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
         url = urlsplit(path)
-        if url.path.endswith("/inspect"):
-            requests.append((url.path, parse_qs(url.query)))
-            return 200, data
-        return 200, {"id": data["session"]["id"]}
+        query = parse_qs(url.query)
+        if url.path.endswith("/history/text"):
+            requests.append((url.path, query))
+            start = int(query["from"][0])
+            end = start + 1000
+            return 200, {"text": ANSWER[start:end], "next": end if end < len(ANSWER) else None}
+        if url.path.endswith("/history"):
+            requests.append((url.path, query))
+            return 200, index()
+        return 200, {"id": SID}
 
-    with endpoint(respond) as (url, _), Client.gateway(url):
-        session = Session.get(data["session"]["id"])
-        assert session.inspect() == data
-        session.inspect(
-            view="blocks",
-            turn=2,
-            iteration=4,
-            block=1,
-            offset=2,
-            limit=3,
-            search="typo",
-        )
-        session.inspect(view="logs", log="shell-1.log", offset=10, limit=20)
-    route = f"/v1/sessions/{data['session']['id']}/inspect"
-    assert requests == [
-        (route, {"view": ["index"]}),
-        (
-            route,
-            {
-                "view": ["blocks"],
-                "turn": ["2"],
-                "iteration": ["4"],
-                "block": ["1"],
-                "offset": ["2"],
-                "limit": ["3"],
-                "search": ["typo"],
-            },
-        ),
-        (
-            route,
-            {
-                "view": ["logs"],
-                "log": ["shell-1.log"],
-                "offset": ["10"],
-                "limit": ["20"],
-            },
-        ),
-    ]
+    return respond
+
+
+def test_history_reads_the_index_and_whole_texts():
+    requests = []
+    with endpoint(gateway(requests)) as (url, _), Client.gateway(url):
+        session = Session.get(SID)
+        found = session.history(turn=1)
+        assert found.turns[0].answer.chars == len(ANSWER)
+        assert found["turns"][0]["position"] == 1
+        assert found.turns[0].answer.read() == ANSWER
+        session.history(from_turn=1, to_turn=2, search="typo")
+    route = f"/v1/sessions/{SID}/history"
+    assert requests[0] == (route, {"turn": ["1"]})
+    assert [r[1]["from"] for r in requests[1:-1]] == [["0"], ["1000"]]
+    assert all(r[1]["ref"] == [REF] for r in requests[1:-1])
+    assert requests[-1] == (route, {"from_turn": ["1"], "to_turn": ["2"], "search": ["typo"]})
+
+
+def test_history_takes_no_old_views():
+    params = set(inspect.signature(Session.history).parameters) - {"self"}
+    assert params == {"turn", "from_turn", "to_turn", "search"}
 
 
 def test_refuses_outside_a_vis_session():
     with testing.LocalBackend().bind(), pytest.raises(errors.NoSession):
-        Session.current().inspect()
+        Session.current().history()
 
 
 @pytest.mark.parametrize("status", [404, 400])
@@ -73,14 +77,12 @@ def test_refuses_what_the_gateway_route_refuses(status):
     def respond(method, path, body):
         if result := compatible(method, path, body):
             return result
-        if urlsplit(path).path.endswith("/inspect"):
-            return status, {
-                "error": {"code": "bad-selector", "message": "Unknown selector"}
-            }
+        if urlsplit(path).path.endswith("/history"):
+            return status, {"error": {"code": "bad-selector", "message": "Unknown selector"}}
         return 200, {"id": "S"}
 
     with endpoint(respond) as (url, _), Client.gateway(url):
         session = Session.get("S")
         with pytest.raises(errors.GatewayError) as refused:
-            session.inspect()
+            session.history()
     assert refused.value.status == status

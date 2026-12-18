@@ -993,36 +993,31 @@
         "host_mode": "background"
       },
       {
-        "id": "Session.inspect",
+        "id": "Session.history",
         "kind": "method",
         "scope": "session",
         "params": [
-          "view",
           "turn",
-          "iteration",
-          "block",
-          "log",
-          "offset",
-          "limit",
+          "from_turn",
+          "to_turn",
           "search"
         ],
-        "returns": "SessionInspect",
+        "returns": "SessionHistory",
         "stream": false,
-        "route": "GET /v1/sessions/:sid/inspect",
+        "route": "GET /v1/sessions/:sid/history",
         "path": {
           "sid": "self.id"
         },
         "query": [
-          "view",
           "turn",
-          "iteration",
-          "block",
-          "log",
-          "offset",
-          "limit",
+          "from_turn",
+          "to_turn",
           "search"
         ],
         "body": null,
+        "related_routes": [
+          "GET /v1/sessions/:sid/history/text"
+        ],
         "host_mode": "background"
       },
       {

@@ -197,7 +197,7 @@ impl Address {
         Ok(address)
     }
 
-    fn sid(&self) -> &str {
+    pub fn sid(&self) -> &str {
         match self {
             Self::Turn { sid, .. } | Self::Block { sid, .. } | Self::Log { sid, .. } => sid,
         }

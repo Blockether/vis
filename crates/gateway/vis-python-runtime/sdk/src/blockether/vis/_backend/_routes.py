@@ -1104,6 +1104,14 @@ class RouteBackend:
         return route, _EventRelay(args["on_event"], validators)
 
     @staticmethod
+    def _history_text_route(args: Args) -> RouteRequest:
+        """One part of a history text handle; `Text.read()` asks for it."""
+        query = {"ref": args["ref"], "from": args.get("from") or 0}
+        return RouteRequest(
+            "GET", "/v1/sessions/:sid/history/text", {"sid": args["sid"]}, query, None
+        )
+
+    @staticmethod
     def _view_verdict_route(args: Args) -> RouteRequest:
         view = args["self"]
         params = {"view-id": view["id"]}
@@ -1505,6 +1513,8 @@ class RouteBackend:
                 return self._request(*self._view_watch_route(op, args, binding), None)
         if op == "View._validated":
             return self._request(*self._view_verdict_route(args), None)
+        if op == "Session._history_text":
+            return self._request(*self._history_text_route(args), None)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return self._local(op, args, binding)
@@ -1598,6 +1608,8 @@ class RouteBackend:
                 )
         if op == "View._validated":
             return await self._arequest(*self._view_verdict_route(args), None)
+        if op == "Session._history_text":
+            return await self._arequest(*self._history_text_route(args), None)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return await self._alocal(op, args, binding)

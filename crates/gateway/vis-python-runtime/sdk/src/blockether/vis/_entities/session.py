@@ -23,7 +23,6 @@ from blockether.vis.types import (
     SessionAgent,
     SessionArtifacts,
     SessionGoal,
-    SessionInspect,
     SessionMatch,
     SessionOrigin,
     SessionTeam,
@@ -73,6 +72,12 @@ def _page(raw: dict, maker: Maker) -> Page[Session]:
 def _model(raw: Any, maker: Maker) -> _models.SessionModel:
     cls = _models.SessionModel
     return raw if isinstance(raw, cls) else cls.from_wire(raw)
+
+
+def _history(raw: Any, maker: Maker) -> Any:
+    from . import history
+
+    return history.convert(raw, maker.binding.backend, maker.binding, maker.flavor)
 
 
 def _group(raw: Any, maker: Maker) -> Group | None:
@@ -377,24 +382,21 @@ class Session(Entity):
         """
         ...
 
-    @operation("Session.inspect", kind="method")
-    def inspect(
+    @operation("Session.history", kind="method", result=_history)
+    def history(
         self,
         *,
-        view: str = "index",
         turn: int | None = None,
-        iteration: int | None = None,
-        block: int | None = None,
-        log: str | None = None,
-        offset: int | None = None,
-        limit: int | None = None,
+        from_turn: int | None = None,
+        to_turn: int | None = None,
         search: str | None = None,
-    ) -> SessionInspect:
-        """Inspect a part of the session history.
+    ) -> Any:
+        """Read the history of this session, as the sandbox `read_session` does.
 
-        `view="logs"` lists the log files of the session. Add `log` with a name
-        from that list to read one log file. With `log`, `offset` and `limit`
-        count bytes, not rows.
+        The index holds turns, iterations, blocks, shells and routing failures.
+        `turn` or `from_turn` and `to_turn` select turns; `search` returns
+        matching lines. Long texts are handles: `text.read()` returns the whole
+        text (`await text.read()` in the async client).
         """
         ...
 

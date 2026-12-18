@@ -118,7 +118,7 @@ Complete records arrive in `content.block.started` then `content.block.completed
 | Resume a paused queue | No typed call | `client.routes.post_session_resume_queue(session_id)` |
 | Search sessions | `Session.list(search, ...)` | `client.routes.get_sessions_search(query=...)` |
 | List sessions | `Session.list(...)` | `client.routes.get_sessions(query=...)` |
-| Inspect the record of a session | `Session.get(session_id).inspect(...)` | `client.routes.get_session_inspect(session_id, query=...)` |
+| Read the history of a session | `Session.get(session_id).history(...)` | `client.routes.get_session_history(session_id, query=...)` |
 | List the turns that a fork can keep | No typed call | `client.routes.get_session_forks(session_id)` |
 | Fork a session | `session.fork(...)` | `client.routes.post_session_forks(session_id, body=...)` |
 | List groups | `Group.list(...)` | `client.routes.get_session_groups(query=...)` |
@@ -609,32 +609,31 @@ Pages follow the global `session_order` setting, and each page names it in `orde
 | `project_id` | Restricts the list to one saved project |
 | `include_empty` | `true` also lists the sessions with no title, no turns, and no running turn. The default is `false`. Another value gets 400 with the type `invalid-request` |
 
-### Inspect the record of a session
+### Read the history of a session
 
 ```python
-found = Session.get(session_id).inspect(search="release notes")
-for match in found["matches"]:
-    print(match["turn"], match["text"])
-turn = Session.get(session_id).inspect(turn=2)["turn"]
-print(turn["answer"])
+history = Session.get(session_id).history()
+print(history)                      # a short index of turns
+last = history.turns[-1]
+answer = last.answer.read()         # the whole text
+for match in Session.get(session_id).history(search="release notes"):
+    print(match.turn, match.text)
 ```
 
-The result matches [`Session.inspect` in an extension](extension-api.md#find-and-read-sessions). Unsupported parameters for a view return 400 `invalid-request`.
+`history()` returns the same index as [`read_session`](python-sandbox.md) in the sandbox:
+turns, iterations, and blocks. `request`, `answer`, `code`, `stdout`, `error`, and shell
+`output` are text handles with `chars` and `preview`. `read()` returns the whole text. With the
+async client, `await text.read()`.
 
 | Parameter | Effect |
 |---|---|
-| `view` | `index`, `blocks`, `diagnosis`, `usage`, `council`, `events`, `full`, or `logs`. The default is `index` |
-| `turn`, `iteration`, `block` | Select one turn, one iteration of the turn, and one block of the iteration. Positions start at 1 |
-| `log` | With `view="logs"`, the `log` name of one file from the list. Pass it in the `query` of `client.routes.get_session_inspect()` |
-| `offset`, `limit` | Select the next part of a long answer, of block output, or of a list. With `log`, they count bytes |
-| `search` | Words to find in the views `index` and `blocks`. The answer then has `matches` |
+| `turn` | One turn. Positions start at 1 |
+| `from_turn`, `to_turn` | A range of turns |
+| `search` | Words to find. The answer is a list of matches with `turn`, `iteration`, `block`, `part`, `line`, `text`, and a `source` handle |
 
-`view="logs"` reads [log files](logging.md#find-the-right-file) from disk. Maintenance can delete files after you list them.
-
-| Query | Result |
-|---|---|
-| Without `log` | Bash and routing logs, newest first. `log`, `kind`, `bytes`, `modified_at`. 50 files per page by default, up to 200. |
-| With `log` | `log.text` from byte `offset`, 16 KB by default and up to 64 KB. `log.next_offset` starts the next page or is `null` at the end. |
+Other parameters return 400 `invalid-request`. A block lists the `shells` it started, with
+`state`, `exit`, and `output`. An iteration lists its routing failures in `routing`. Raw events
+stay in `~/.vis/gateway/events/<session>.ndjson`, logs in [`~/.vis/logs`](logging.md#find-the-right-file).
 
 ## Fork a session
 
@@ -861,7 +860,7 @@ If an incomplete export raises `ProtocolError`, read the history again and retry
 |---|---|
 | `Session.read`, `Session.update` | New handle with current or updated fields. |
 | `Session.goal`, `Session.cancel` | Start a goal or cancel active work. |
-| `Session.turns`, `Session.inspect` | List turns or read a view of the stored record. |
+| `Session.turns`, `Session.history` | List turns or read the history index with text handles. |
 | `Session.fork`, `Session.delete` | Copy through a saved turn or delete the session. |
 | `Session.transcript` | `types.Response` with bytes in `content`. |
 | `Session.export`, `Session.snapshot_manifest` | Bytes for `Session.restore` or an offline manifest. |

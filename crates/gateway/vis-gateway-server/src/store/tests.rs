@@ -1934,23 +1934,17 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
     let index = call(
         &g,
         "GET",
-        &format!("{path}/inspect"),
+        &format!("{path}/history"),
         Value::Null,
         200,
-        Some("session_inspect"),
+        Some("session_history"),
     )
     .await;
     assert_eq!(index["turns"][0]["status"], "done");
-    assert_eq!(index["turns"][0]["answer_preview"], "The answer.");
-    let detail = call(
-        &g,
-        "GET",
-        &format!("{path}/inspect?turn=1&offset=4&limit=6"),
-        Value::Null,
-        200,
-        Some("session_inspect"),
-    )
-    .await;
+    assert_eq!(
+        index["turns"][0]["answer"]["$text"]["preview"],
+        "The answer."
+    );
     let sid = created["id"].as_str().unwrap();
     assert_eq!(
         vis_gateway_core::session_setting(&g, sid, "introspection")
@@ -1959,33 +1953,96 @@ async fn transcript_hydrates_visible_artifacts_and_exports_markdown() {
             .status,
         404
     );
-    let fields = [("turn", "1"), ("offset", "4"), ("limit", "6")]
-        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-        .into_iter()
-        .collect();
+    let turn = call(
+        &g,
+        "GET",
+        &format!("{path}/history?turn=1"),
+        Value::Null,
+        200,
+        Some("session_history"),
+    )
+    .await;
+    // The route and read_session share one reader.
     let marked = format!("vis_session_id#{sid}");
+    let query = vis_gateway_core::history::Query {
+        turn: Some(1),
+        ..Default::default()
+    };
     assert_eq!(
-        vis_gateway_core::read_agent_history(&g, sid, Some(&marked), &fields)
+        vis_gateway_core::history::read(&g, sid, Some(&marked), &query)
             .await
             .unwrap(),
-        detail
+        turn
     );
-    assert_eq!(detail["turn"]["answer"], "answer");
-    assert_eq!(detail["turn"]["answer_next_offset"], 10);
-    assert_eq!(detail["turn"]["iterations"][1]["error"], "Test refusal");
+    let error = &turn["turns"][0]["iterations"][1]["blocks"][0]["error"]["$text"];
+    assert_eq!(error["preview"], "Test refusal");
+    let reference = error["ref"].as_str().unwrap();
+    let text = |reference: &str| {
+        let mut encoded = String::new();
+        for byte in reference.bytes() {
+            if byte.is_ascii_alphanumeric() {
+                encoded.push(char::from(byte));
+            } else {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        format!("{path}/history/text?ref={encoded}")
+    };
+    let whole = call(
+        &g,
+        "GET",
+        &text(reference),
+        Value::Null,
+        200,
+        Some("history_text"),
+    )
+    .await;
+    assert_eq!(whole, json!({"text": "Test refusal", "next": null}));
+    // A handle reads only in its own session.
+    let other = reference.replace(sid, "00000000-0000-4000-8000-000000000000");
+    call(&g, "GET", &text(&other), Value::Null, 400, None).await;
+    for bad in [
+        "view=blocks",
+        "offset=4",
+        "limit=6",
+        "turn=1&from_turn=1&to_turn=1",
+    ] {
+        call(
+            &g,
+            "GET",
+            &format!("{path}/history?{bad}"),
+            Value::Null,
+            400,
+            None,
+        )
+        .await;
+    }
     let matches = call(
         &g,
         "GET",
-        &format!("{path}/inspect?view=blocks&search=Test+refusal"),
+        &format!("{path}/history?search=Test+refusal"),
         Value::Null,
         200,
-        Some("session_inspect"),
+        Some("session_history"),
     )
     .await;
-    assert_eq!(matches["search"]["matched_words"], 2);
+    assert_eq!(matches["matched_words"], 2);
+    let found = &matches["matches"][0];
     assert_eq!(
-        matches["matches"][0],
-        json!({"turn":1,"iteration":2,"block":1,"part":"error","text":"Test refusal","offset":0})
+        (
+            &found["turn"],
+            &found["iteration"],
+            &found["block"],
+            &found["part"],
+            &found["text"]
+        ),
+        (
+            &json!(1),
+            &json!(2),
+            &json!(1),
+            &json!("error"),
+            &json!("Test refusal")
+        )
     );
     let trajectory = call(
         &g,
@@ -3420,53 +3477,19 @@ async fn a_routing_trace_goes_to_the_log_files_and_the_trace_reads_it_back() {
     let step = &trace["iterations"][0];
     assert_eq!(step["is_llm_fallback"], true);
     assert_eq!(step["llm_routing_trace"][0]["error"], "Too many requests");
-    // read_session(view="logs") reads the same files, never the store.
     let shell = home.0.join(format!("logs/2026-12-07/shell/{sid}/1.log"));
-    std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
-    std::fs::write(&shell, "line one\nline two\n").unwrap();
-    let inspect = format!("/v1/sessions/{sid}/inspect");
-    let list = call(
+    // read_session puts the routing failure on its iteration, read from the log files.
+    let history = call(
         &g,
         "GET",
-        &format!("{inspect}?view=logs"),
+        &format!("/v1/sessions/{sid}/history?turn=1"),
         Value::Null,
         200,
-        Some("session_inspect"),
+        Some("session_history"),
     )
     .await;
-    assert_eq!(list["total"], 2);
-    let kinds: Vec<_> = list["logs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["kind"].as_str().unwrap())
-        .collect();
-    assert!(
-        kinds.contains(&"shell") && kinds.contains(&"routing"),
-        "{list}"
-    );
-    let page = call(
-        &g,
-        "GET",
-        &format!("{inspect}?view=logs&log=2026-12-07/shell/{sid}/1.log&offset=5&limit=8"),
-        Value::Null,
-        200,
-        Some("session_inspect"),
-    )
-    .await;
-    assert_eq!(page["log"]["text"], "one\nline");
-    assert_eq!(page["log"]["next_offset"], 13);
-    for bad in ["log=../../vis.mdb/store.db", "turn=1"] {
-        call(
-            &g,
-            "GET",
-            &format!("{inspect}?view=logs&{bad}"),
-            Value::Null,
-            400,
-            None,
-        )
-        .await;
-    }
+    let routing = &history["turns"][0]["iterations"][0]["routing"];
+    assert_eq!(routing[0]["error"], "Too many requests", "{history}");
     // Log maintenance can delete the file: the step keeps its routing summary.
     std::fs::remove_dir_all(home.0.join("logs")).unwrap();
     let trace = call(

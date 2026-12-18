@@ -10,19 +10,19 @@ use std::collections::VecDeque;
 mod activity;
 mod attachments;
 mod export;
-mod inspect;
-pub use inspect::read_agent_history;
+mod history;
 mod uploads;
 pub(crate) use uploads::Uploads;
 
 pub(super) const ROUTES: super::Area = &[
     (Method::Get, "/v1/sessions/:sid/transcript/search", search),
     (Method::Get, "/v1/sessions/:sid/transcript", transcript),
-    (Method::Get, "/v1/sessions/:sid/inspect", inspect::route),
+    (Method::Get, "/v1/sessions/:sid/history", history::history),
+    (Method::Get, "/v1/sessions/:sid/history/text", history::text),
     (
         Method::Get,
         "/v1/sessions/:sid/trajectory.json",
-        inspect::trajectory,
+        history::trajectory,
     ),
     (
         Method::Post,

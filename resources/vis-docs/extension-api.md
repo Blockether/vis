@@ -439,7 +439,8 @@ with several repositories.
 ## Find and read sessions
 
 `Session.current()` gets the bound session. `Session.list` lists or searches. `Session.get` gets a handle by
-ID. [Read session and turn records](sessions-api.md).
+ID. `Session.get(id).history()` returns the same index as `read_session`; `text.read()` reads a
+whole text. [Read session and turn records](sessions-api.md#read-the-history-of-a-session).
 
 ## Create and control sessions
 

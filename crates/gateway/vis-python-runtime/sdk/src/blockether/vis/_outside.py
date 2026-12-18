@@ -120,7 +120,7 @@ def call_tool(tool: str, args: Sequence[object], kwargs: Mapping[str, object]) -
 def read_session(options: Mapping[str, object]) -> Never:
     """Refuse a session read without a bound Vis session and its database."""
     raise Refused(
-        "Session.inspect needs a bound Vis client. Use Session.get(session_id).inspect()."
+        "read_session needs a bound Vis session. Outside one, use Session.get(session_id).history()."
     )
 
 

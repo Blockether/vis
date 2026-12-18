@@ -14,7 +14,6 @@ from blockether.vis._entities.session import RuntimeDescriptor
 from blockether.vis._entities.session import SessionAgent
 from blockether.vis._entities.session import SessionArtifacts
 from blockether.vis._entities.session import SessionGoal
-from blockether.vis._entities.session import SessionInspect
 from blockether.vis._entities.session import SessionMatch
 from blockether.vis._entities.session import SessionOptions
 from blockether.vis._entities.session import SessionOrigin
@@ -97,18 +96,14 @@ class Session(Entity):
     async def group(self) -> _aio.Group | None: ...
     @property
     def group_id(self) -> str | None: ...
-    async def inspect(
+    async def history(
         self,
         *,
-        view: str = ...,
         turn: int | None = ...,
-        iteration: int | None = ...,
-        block: int | None = ...,
-        log: str | None = ...,
-        offset: int | None = ...,
-        limit: int | None = ...,
+        from_turn: int | None = ...,
+        to_turn: int | None = ...,
         search: str | None = ...,
-    ) -> SessionInspect: ...
+    ) -> Any: ...
     @property
     def is_awaiting_input(self) -> bool | None: ...
     @property

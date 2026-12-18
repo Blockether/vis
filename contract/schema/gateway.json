@@ -5213,32 +5213,14 @@
     },
     {
       "audience": "sdk",
+      "path": "/v1/sessions/:sid/history",
       "operations": {
         "get": {
           "request": "none",
           "response": "json",
           "extension": "background",
-          "response_schema": "session_inspect",
+          "response_schema": "session_history",
           "parameters": [
-            {
-              "name": "view",
-              "in": "query",
-              "schema": {
-                "type": "string",
-                "enum": [
-                  "index",
-                  "blocks",
-                  "diagnosis",
-                  "usage",
-                  "council",
-                  "events",
-                  "full",
-                  "logs"
-                ],
-                "default": "index"
-              },
-              "description": "The session view to read, with `index` as the default. `logs` reads the log files of the session."
-            },
             {
               "name": "turn",
               "in": "query",
@@ -5246,73 +5228,86 @@
                 "type": "integer",
                 "minimum": 1
               },
-              "description": "The one-based turn number to select."
+              "description": "The one-based turn to read."
             },
             {
-              "name": "iteration",
+              "name": "from_turn",
               "in": "query",
               "schema": {
                 "type": "integer",
                 "minimum": 1
               },
-              "description": "The one-based iteration number to select."
+              "description": "The first turn of a range."
             },
             {
-              "name": "block",
+              "name": "to_turn",
               "in": "query",
               "schema": {
                 "type": "integer",
                 "minimum": 1
               },
-              "description": "The one-based block number to select."
+              "description": "The last turn of a range."
             },
             {
-              "name": "log",
+              "name": "search",
               "in": "query",
               "schema": {
                 "type": "string"
               },
-              "description": "With `view=logs`, the log file to read, as the list gives its `log` name."
+              "description": "Words to find; returns matches instead of the index."
+            }
+          ],
+          "tag": "observation",
+          "summary": "Read session history",
+          "description": "The index of turns, iterations, blocks, shells and routing failures, as `read_session` gives it. Long texts are handles. Unknown parameters return 400.",
+          "section": "Transcripts",
+          "statuses": {
+            "200": {
+              "description": "The index or the search matches."
+            }
+          }
+        }
+      }
+    },
+    {
+      "audience": "sdk",
+      "path": "/v1/sessions/:sid/history/text",
+      "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "extension": "background",
+          "response_schema": "history_text",
+          "parameters": [
+            {
+              "name": "ref",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "The `ref` of a text handle from this session."
             },
             {
-              "name": "offset",
+              "name": "from",
               "in": "query",
               "schema": {
                 "type": "integer",
                 "minimum": 0
               },
-              "description": "The number of rows to skip. With `log`, the number of bytes to skip."
-            },
-            {
-              "name": "limit",
-              "in": "query",
-              "schema": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "description": "The maximum number of rows to return. With `log`, the maximum number of bytes."
-            },
-            {
-              "name": "search",
-              "in": "query",
-              "description": "The words to find in place of reading the normal view rows.",
-              "schema": {
-                "type": "string"
-              }
+              "description": "The character to start at; follow `next`."
             }
           ],
           "tag": "observation",
-          "summary": "Inspect session history",
-          "description": "Read a selected session view without starting its sandbox. Use selectors to narrow the view, or supply `search` to get matching rows in place of the view rows. Unknown or invalid selectors return 400.",
+          "summary": "Read a history text",
+          "description": "One part of a long text from the history index, at most 512 KiB of JSON.",
           "section": "Transcripts",
           "statuses": {
             "200": {
-              "description": "The selected view or search matches."
+              "description": "The text part and the start of the next."
             }
           }
         }
-      },
-      "path": "/v1/sessions/:sid/inspect"
+      }
     },
     {
       "audience": "sdk",
@@ -19539,633 +19534,96 @@
         "paths"
       ]
     },
-    "session_inspect": {
-      "description": "The session view returned by the extension inspection call.",
+    "history_text_handle": {
+      "description": "A long text read on demand through `GET /v1/sessions/:sid/history/text`.",
+      "type": "object",
+      "required": [
+        "$text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "$text": {
+          "type": "object",
+          "required": [
+            "ref",
+            "chars",
+            "preview"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "Opaque address of the text."
+            },
+            "chars": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "preview": {
+              "type": "string",
+              "maxLength": 160
+            }
+          }
+        }
+      }
+    },
+    "session_history": {
+      "description": "The index of a session, or the matches of `search`. Long texts are handles; read them with `GET /v1/sessions/:sid/history/text`.",
       "type": "object",
       "properties": {
-        "op": {
-          "const": "read_session"
-        },
-        "schema_version": {
-          "type": "integer",
-          "const": 3
-        },
-        "scope": {
-          "const": "session"
-        },
-        "view": {
-          "type": "string",
-          "enum": [
-            "index",
-            "blocks",
-            "diagnosis",
-            "usage",
-            "council",
-            "events",
-            "full",
-            "logs"
-          ]
-        },
-        "session_id": {
-          "type": "string"
-        },
         "session": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "channel": {
-              "type": "string"
-            },
-            "title": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "goal_status": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "created_at": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "turn_count": {
-              "type": "integer"
-            },
-            "model": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "provider": {
-              "type": "string"
-            },
-            "forked_from": {
-              "type": "object",
-              "properties": {
-                "session_id": {
-                  "type": "string"
-                },
-                "turn_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "outcome": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "session_id",
-                "turn_id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "id",
-            "channel",
-            "title",
-            "goal_status",
-            "created_at",
-            "turn_count",
-            "model"
-          ],
-          "additionalProperties": false
-        },
-        "selected_turn": {
-          "type": "integer"
-        },
-        "children": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "session_id": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "role": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "title": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "status": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "outcome": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "result_headline": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id"
-            ],
-            "additionalProperties": false
-          }
+          "type": "object"
         },
         "turns": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "position": {
-                "type": "integer"
-              },
-              "status": {
-                "type": "string"
-              },
-              "outcome": {
-                "type": "string"
-              },
-              "iteration_count": {
-                "type": "integer"
-              },
-              "request_kind": {
-                "type": "string"
-              },
-              "request_preview": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "answer_preview": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "position",
-              "status",
-              "outcome",
-              "iteration_count"
-            ],
-            "additionalProperties": false
+            "type": "object"
           }
         },
-        "turn": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "position": {
-              "type": "integer"
-            },
-            "status": {
-              "type": "string"
-            },
-            "request_kind": {
-              "type": "string"
-            },
-            "user_request": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "council": {
-              "type": "object"
-            },
-            "outcome": {
-              "type": "string"
-            },
-            "answer": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "answer_chars": {
-              "type": "integer"
-            },
-            "answer_next_offset": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "iterations": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "position": {
-                    "type": "integer"
-                  },
-                  "status": {
-                    "type": "string"
-                  },
-                  "block_count": {
-                    "type": "integer"
-                  },
-                  "model": {
-                    "type": "string"
-                  },
-                  "selected_model": {
-                    "type": "string"
-                  },
-                  "error": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "position",
-                  "status",
-                  "block_count"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": [
-            "id",
-            "position",
-            "status",
-            "outcome",
-            "answer",
-            "answer_chars",
-            "answer_next_offset",
-            "iterations"
-          ],
-          "additionalProperties": false
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
-        "current_turn": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "position": {
-                  "type": "integer"
-                },
-                "status": {
-                  "type": "string"
-                },
-                "request_kind": {
-                  "type": "string"
-                },
-                "user_request": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "council": {
-                  "type": "object"
-                },
-                "cost": {
-                  "type": "object",
-                  "properties": {
-                    "input_tokens": {
-                      "type": "integer"
-                    },
-                    "input_regular_tokens": {
-                      "type": "integer"
-                    },
-                    "input_cache_write_tokens": {
-                      "type": "integer"
-                    },
-                    "input_cache_read_tokens": {
-                      "type": "integer"
-                    },
-                    "output_tokens": {
-                      "type": "integer"
-                    },
-                    "output_reasoning_tokens": {
-                      "type": "integer"
-                    },
-                    "total_cost": {
-                      "type": "number"
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "model": {
-                      "type": "string"
-                    },
-                    "provider_model": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": false
-                },
-                "iteration": {
-                  "type": "object",
-                  "properties": {
-                    "current": {
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "current"
-                  ],
-                  "additionalProperties": false
-                },
-                "elapsed_ms": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "id",
-                "position",
-                "status",
-                "cost"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "matched_words": {
+          "type": "integer"
         },
-        "next_offset": {
-          "type": [
-            "integer",
-            "null"
-          ]
+        "turns_scanned": {
+          "type": "integer"
         },
-        "search": {
-          "description": "With `search`: the words of the search and the number of them in each match.",
-          "type": "object",
-          "properties": {
-            "words": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "matched_words": {
-              "type": "integer"
-            },
-            "turns": {
-              "type": "integer"
-            }
-          },
-          "required": [
-            "words",
-            "matched_words",
-            "turns"
-          ],
-          "additionalProperties": false
+        "count": {
+          "type": "integer"
         },
         "matches": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "turn": {
-                "type": "integer"
-              },
-              "iteration": {
-                "type": "integer"
-              },
-              "block": {
-                "type": "integer"
-              },
-              "part": {
-                "type": "string",
-                "enum": [
-                  "request",
-                  "answer",
-                  "code",
-                  "stdout",
-                  "error"
-                ]
-              },
-              "text": {
-                "type": "string"
-              },
-              "offset": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "turn",
-              "part",
-              "text",
-              "offset"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "match_count": {
-          "type": "integer"
-        },
-        "transcript": {
-          "type": "object",
-          "properties": {
-            "turns": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          },
-          "required": [
-            "turns"
-          ],
-          "additionalProperties": false
-        },
-        "diagnosis": {
-          "type": "object"
-        },
-        "usage": {
-          "type": "object"
-        },
-        "council": {
-          "type": "object",
-          "properties": {
-            "entries": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          },
-          "required": [
-            "entries"
-          ],
-          "additionalProperties": false
-        },
-        "events": {
-          "type": "array",
-          "items": {
             "type": "object"
           }
-        },
-        "coverage": {
-          "type": "object",
-          "properties": {
-            "first_retained_seq": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "last_retained_seq": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "is_complete": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "first_retained_seq",
-            "last_retained_seq",
-            "is_complete"
-          ],
-          "additionalProperties": false
-        },
-        "turn_retries": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          }
-        },
-        "session_forks": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "logs": {
-          "description": "The log files of the session, newest first. Vis reads them from the log folder, not from the database.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "log": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "shell",
-                  "routing"
-                ]
-              },
-              "bytes": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "modified_at": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "required": [
-              "log",
-              "kind",
-              "bytes",
-              "modified_at"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "total": {
-          "description": "The number of log files of the session.",
-          "type": "integer",
-          "minimum": 0
-        },
-        "log": {
-          "description": "One page of text of one log file. `offset` and `next_offset` count bytes.",
-          "type": "object",
-          "properties": {
-            "log": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "shell",
-                "routing"
-              ]
-            },
-            "bytes": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "modified_at": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "offset": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "next_offset": {
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "text": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "log",
-            "kind",
-            "bytes",
-            "modified_at",
-            "offset",
-            "next_offset",
-            "text"
-          ],
-          "additionalProperties": false
         }
-      },
+      }
+    },
+    "history_text": {
+      "description": "One part of a text handle.",
+      "type": "object",
       "required": [
-        "op",
-        "schema_version",
-        "scope",
-        "view",
-        "session_id",
-        "session"
+        "text",
+        "next"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Character where the next part starts, or null at the end."
+        }
+      }
     },
     "session_prompt": {
       "type": "object",

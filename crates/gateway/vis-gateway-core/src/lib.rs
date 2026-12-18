@@ -7,9 +7,7 @@ pub mod agents;
 mod coding;
 mod contract_data;
 pub mod council;
-pub use routes::{
-    VerifiedBlock, events, settings::session_setting, transcripts::read_agent_history,
-};
+pub use routes::{VerifiedBlock, events, settings::session_setting};
 pub mod automation;
 pub mod devices;
 pub mod extensions;
