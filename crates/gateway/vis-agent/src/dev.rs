@@ -503,7 +503,13 @@ fn stage_windows_runtimes(ctx: &Ctx, source: &Path, runtimes: &Path) -> io::Resu
     let mut command = Command::new(interpreter);
     command
         .current_dir(source)
-        .args(["-I", "-B", "tools/release/release", "--stage-workspace", platform])
+        .args([
+            "-I",
+            "-B",
+            "tools/release/release",
+            "--stage-workspace",
+            platform,
+        ])
         .arg(runtimes);
     run(ctx, &mut command, "the workspace runtime packages")?;
     let marker = runtimes.join(RUNTIME_PINS);
@@ -772,7 +778,10 @@ echo x >> "$runs"
         );
         // The same lock again keeps the packages and builds nothing.
         stage_runtimes(&ctx, &source, &bundle).unwrap();
-        assert_eq!(fs::read_to_string(source.join("tools/release/runs")).unwrap(), "x\n");
+        assert_eq!(
+            fs::read_to_string(source.join("tools/release/runs")).unwrap(),
+            "x\n"
+        );
 
         // Local sources can change without changing the remote pins.
         let local = source.join("crates/gateway/vis-demo-runtime");
