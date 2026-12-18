@@ -2171,6 +2171,30 @@ describe('steps between progress notes', () => {
     expect(painted.container.textContent).toContain(thought);
   });
 
+  // Regression, user report: on a phone the 44px digest row left a wide gap around each
+  // digest. The row looks as tall as with a mouse; only its hit area grows for touch.
+  it('keeps digest rows as tight on touch as with a mouse', () => {
+    const painted = render(
+      <IterationTrace
+        whole
+        showCode
+        iterations={[
+          { id: 'one', assistant_prose: 'First note.', forms: [{ source: 'print(1)', duration_ms: 12 }] },
+          { id: 'two', forms: [{ source: 'print(2)', duration_ms: 12 }] },
+        ]}
+      />,
+    );
+    const rows = [...painted.container.querySelectorAll<HTMLElement>('button[data-step-digest]')];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row).toHaveClass('min-h-7', 'after:-inset-y-2', 'mouse:after:inset-y-0');
+      expect(row).not.toHaveClass('min-h-11');
+      expect(row.parentElement).toHaveClass('isolate');
+      const section = row.closest('section')!;
+      expect(section.className).not.toMatch(/-mt-3\.5|pb-3\.5/);
+    }
+  });
+
   // Regression, user report: a provider 401 showed an empty RAW EXECUTION step above its error.
   it('paints no execution step for a failed model call', () => {
     const failed = { id: 'failed', position: 1, status: 'error', code: '', duration_ms: 0 };

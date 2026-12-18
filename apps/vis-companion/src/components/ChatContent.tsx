@@ -1255,7 +1255,7 @@ function splitFooterSummary(meta: string): { line: string; rest: string[] } {
   };
 }
 
-/** The narrowest the phone usage details get, when the footer line is short. */
+/** The first guess at the phone details width, before the panel measures its line. */
 const MIN_DETAILS_WIDTH = 160;
 
 /** On a phone, model, cost and time stay on the line; the icon opens only the stats it leaves out. */
@@ -1280,7 +1280,6 @@ function PhoneFooterStats({ meta }: { meta: string }) {
         aria-haspopup="dialog"
         aria-expanded={!!at}
         onClick={(event) => {
-          // The panel spans the footer line it explains, right-aligned to the icon.
           const box = event.currentTarget.getBoundingClientRect();
           setAnchor(box);
           setAt(menuPosition(box, MIN_DETAILS_WIDTH));
@@ -3313,12 +3312,13 @@ function StepDigest({
   const duration = measured > 0 ? formatDuration(measured) : null;
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
-    <div className="flex min-w-0 items-center" data-digest-row>
+    // The row looks as tall on touch as with a mouse; only its hit area grows to 44px.
+    <div className="isolate flex min-w-0 items-center" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`w-auto! ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative w-auto! min-h-7 after:absolute after:inset-x-0 after:-inset-y-2 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         aria-label={[
           `${isOpen ? 'Collapse' : 'Expand'} steps`,
           parts.map((part) => part.text).join(' · '),
@@ -3723,10 +3723,10 @@ const TraceSegment = memo(function TraceSegment({
   return (
     <section
       ref={paintSkip}
-      // An open digest ends in its panel. The bottom inset matches the touch row of a closed digest,
+      // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
-      // A run without a note starts at its digest row, whose touch inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-3.5 mouse:pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-3.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
+      // A run without a note starts at its digest row, whose inset already gives the gap.
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
