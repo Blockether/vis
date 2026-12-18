@@ -586,6 +586,23 @@ fn supervise(
     }
 }
 
+/// Write how a process ended next to its log: `{"state": ..., "exit": ...}`.
+fn record_exit(path: &std::path::Path, state: &ProcessState) {
+    let (name, exit) = match state {
+        ProcessState::Running => return,
+        ProcessState::Exited { exit, .. } => ("exited", Some(*exit)),
+        ProcessState::Stopped {
+            exit,
+            timed_out: true,
+            ..
+        } => ("timed_out", *exit),
+        ProcessState::Stopped { exit, .. } => ("stopped", *exit),
+        ProcessState::Failed { .. } => ("failed", None),
+    };
+    let row = serde_json::json!({"state": name, "exit": exit});
+    let _ = std::fs::write(path, row.to_string());
+}
+
 const FIRST_WAIT: Duration = Duration::from_millis(10);
 const LONGEST_WAIT: Duration = Duration::from_millis(250);
 
@@ -889,6 +906,8 @@ impl Processes for NativeProcesses<'_> {
             )
         });
         let worker = Arc::clone(&state);
+        // A kept log gets its outcome beside it, for read_session.
+        let exit_file = self.log_files.map(|_| path.with_extension("exit"));
         let started_at = now();
         let timeout = request.timeout_ms;
         // Keep ownership if a process cannot create its supervisor thread.
@@ -901,6 +920,11 @@ impl Processes for NativeProcesses<'_> {
                 let child = thread_slot.lock().ok().and_then(|mut slot| slot.take());
                 if let Some(child) = child {
                     supervise(child, &worker, timeout, bridge);
+                    if let Some(path) = &exit_file
+                        && let Ok(Life::Settled(state)) = worker.lock().as_deref()
+                    {
+                        record_exit(path, state);
+                    }
                 }
             });
         let thread = match thread {
@@ -1056,6 +1080,7 @@ impl Processes for NativeProcesses<'_> {
             drop(active);
             let files = vec![
                 entry.log.clone(),
+                entry.log.with_extension("exit"),
                 entry.streams[0].clone(),
                 entry.streams[1].clone(),
             ];
@@ -1088,6 +1113,49 @@ impl Drop for NativeProcesses<'_> {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
+
+    // read_session shows how a block's shell ended from this file.
+    #[test]
+    fn a_settled_process_records_its_exit_beside_its_log() {
+        let path = std::env::temp_dir().join(format!("vis-exit-{}.exit", std::process::id()));
+        let read = || -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+        };
+        let cases = [
+            (
+                ProcessState::Exited {
+                    exit: 101,
+                    finished_at: 1,
+                },
+                "exited",
+                Some(101),
+            ),
+            (
+                ProcessState::Stopped {
+                    exit: None,
+                    finished_at: 1,
+                    timed_out: true,
+                },
+                "timed_out",
+                None,
+            ),
+            (
+                ProcessState::Failed {
+                    message: "x".into(),
+                    finished_at: 1,
+                },
+                "failed",
+                None,
+            ),
+        ];
+        for (state, name, exit) in cases {
+            record_exit(&path, &state);
+            assert_eq!(read(), serde_json::json!({"state": name, "exit": exit}));
+        }
+        std::fs::remove_file(&path).unwrap();
+        record_exit(&path, &ProcessState::Running);
+        assert!(!path.exists());
+    }
 
     fn resource(state: &Arc<Mutex<Life>>) -> ResourceRoot {
         ResourceRoot {

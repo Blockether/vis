@@ -4,15 +4,21 @@ Status: approved. Being built.
 
 ## Decisions
 
-- Events are a field, not a view: `Session.events` and `Turn.events`, read with
-  `await x.read()`.
+- No events and no log list in `read_session`. Raw gateway events stay in
+  `~/.vis/gateway/events/<session>.ndjson` and logs in `~/.vis/logs`; the model
+  reads those files directly when it needs them.
+- `stdout` is one handle. `chars` is the full length. `read()` reads the whole
+  runtime output file under `~/.vis/tool-output` when it is kept, else the text
+  in the transcript.
+- A shell process belongs to the block that started it: `Block.shells`.
+- Routing failures belong to their iteration: `Iteration.routing`.
 - `session.read_text` stays hidden. The model knows only `await x.read()`.
 - The prompt guide `history` and the `read_session` binding description both
   name `await x.read()`. A model that does not know it would print handles and
   stop.
 
-One tool reads a session: `read_session`. It returns an index. Long texts and
-logs come as handles that Python reads on demand. Printing the result shows a
+One tool reads a session: `read_session`. It returns an index. Long texts
+come as handles that Python reads on demand. Printing the result shows a
 short index; the object itself holds every field for Python to walk.
 
 ## Rules
@@ -24,7 +30,8 @@ short index; the object itself holds every field for Python to walk.
    sees an offset, a limit or a slice.
 4. `print` shows a short index. Fields, iteration and `json.dumps` see the
    whole value (the `Printed` pattern in `session_display.py`).
-5. Logs belong to the iteration that made them. There is no separate log tool.
+5. A shell log belongs to the block that started it, a routing failure to its
+   iteration. There is no separate log list.
 6. No compatibility. Old arguments fail with a message that names the new call.
 
 ## Model API
@@ -49,37 +56,34 @@ m = await read_session(search="sccache tmp")      # matches; works with id and a
 Session
   id, title, channel, model, created_at, turn_count, usage
   turns: [Turn]                    # the selected turns only
-  events: Events                   # the gateway event journal of the session
 
 Turn
   position, id, status, duration_ms, usage
   request: Text                    # a Council turn also has author
   answer:  Text | None
   iterations: [Iteration]
-  events: Events                   # journal rows with this turn_id
 
 Iteration
   position, id, status, model, duration_ms
   blocks: [Block]
-  logs:   [Log]                    # routing of this iteration, and the processes it started
+  routing: [Routing]               # failures only; empty when the model answered first time
 
 Block
   position, id, duration_ms
   code:   Text
-  stdout: Text | None
+  stdout: Text | None              # the whole runtime output when it is kept
   error:  Text | None
+  shells: [Shell]                  # processes this block started
 
-Log
-  kind: "routing" | "shell" | "runtime"
-  name, bytes, lines
-  block: int | None                # the block that started the process
-  text: Text
+Shell
+  name                             # the alias, such as bash-1
+  state: "exited" | "stopped" | "timed_out" | "failed" | None   # None: still running or unknown
+  exit:  int | None
+  output: Text                     # the whole process log
 
-Events                             # a handle
-  await events.read() -> [Event]   # rows in seq order
-
-Event
-  type, seq, ts, turn_id?, fields  # fields: the rest of the journal row
+Routing
+  kind                             # provider-retry, provider-fallback or model-fallback
+  from_model, to_model, reason, error
 
 Text                               # a handle
   chars                            # length in characters
@@ -99,13 +103,14 @@ t = s.turns[-1]
 answer = await t.answer.read()
 failed = [b for i in t.iterations for b in i.blocks if b.error]
 tail = (await failed[0].stdout.read())[-2000:]
-trace = await t.iterations[0].logs[0].text.read()
+log = await failed[0].shells[0].output.read()
+fallbacks = [r for i in t.iterations for r in i.routing]
 ```
 
 ## How a handle reads
 
 A `Text` holds `ref`, an opaque address from the gateway:
-`(session, turn_id, iteration_id, block, part)` or a log file.
+`(session, turn_id, iteration_id, block, part)` or a log file of the session.
 
 `read()` calls the binding `session.read_text(ref)`. The model does not call that
 binding itself, and `apropos` does not list it. It exists only so that `Text.read()`
@@ -118,32 +123,20 @@ The parts are internal; the caller gets one `str`. The wire limit stays as it is
 A text of at most 160 characters is whole in `preview`, and `read()` returns it
 with no call. A handle is plain data, so it survives a checkpoint.
 
-## Events
+## Logs on blocks and iterations
 
-The gateway keeps one event journal per session (`vis-events`, `FileJournal`).
-A row has `type`, `seq`, `ts`, `session_id` and, for turn events, `turn_id`.
-`Session.events` reads every retained row; `Turn.events` reads the rows of that
-turn. The journal is bounded (`MAX_JOURNAL_BYTES`, 16 MiB) and drops old rows,
-so `read()` returns what is retained. `Events.first_seq` names the oldest
-retained row; `Events.complete` is false when rows before it are gone.
-
-`read()` uses the same internal binding as `Text.read()`, with an events
-address, and the same parts on the wire.
-
-## Logs on iterations
-
-- Routing: each line of `logs/<date>/routing/<session>.jsonl` has `turn_id`
-  and `iteration_id` (`vis-store/src/logs.rs`, `RoutingLine`). The iteration
-  gets its lines.
-- Shell and runtime: today a process log file is named only by session and alias
-  (`host/runtime/sdk_shell.rs`, `log_files`). The process has `Caller.call`,
-  the `CallId` of the block that started it. Change: when a process starts, store
-  a row `(session, block call id, log path, kind, started_at)`. `history.rs`
-  maps the block to its iteration and lists the file under that iteration with
-  `block` set.
-- A background process that lives across several iterations belongs to the
-  iteration that started it.
-- An expired log file (`tool-output` retention) is left out of the list.
+- Runtime output: `store/tool_output.rs` names the kept file
+  `turn-<turn>-step-<iteration>-form-<block>-<id>.log`. The block's `stdout`
+  handle points at it.
+- Shell: the lease id of a block is `turn-<turn>-step-<iteration>-form-<block>-<n>`
+  (`vis-tools/src/native/session.rs`). `sdk_shell.rs` names the process log
+  `turn-…-form-<block>-<alias>.log`, so the log finds its block. When the process
+  ends, `processes.rs` writes `<log>.exit` with `state` and `exit`.
+- Routing: each line of `logs/<date>/routing/<session>.jsonl` has `turn_id` and
+  `iteration_id` (`vis-store/src/logs.rs`, `RoutingLine`). Its
+  `llm.routing/*` events become `Iteration.routing`.
+- A background process stays on the block that started it.
+- An expired log file (`tool-output` retention) is left out.
 
 ## Prompt
 
@@ -155,8 +148,8 @@ History: `s = await read_session()` prints an index of turns; `turn=N` or
 `from_turn=A, to_turn=B` selects, `id` reads another session, `search="words"`
 gives matches. Walk it in Python: s.turns[i].iterations[j].blocks[k].
 code, stdout, error, answer and request are handles: `await x.read()` gives the
-whole text. Logs: iteration.logs[n].text. Events: s.events or turn.events,
-`await x.read()`.
+whole text. A block's shells[n].output is its process log; iteration.routing
+lists model fallbacks. Raw events and logs: ~/.vis/gateway/events, ~/.vis/logs.
 ```
 
 ## search
@@ -165,7 +158,7 @@ whole text. Logs: iteration.logs[n].text. Events: s.events or turn.events,
 Matches (a list)
   words, matched_words, turns_scanned, count
   [Match]
-    turn, iteration?, block?, part     # part: request, answer, code, stdout, error or log
+    turn, iteration?, block?, part     # part: request, answer, code, stdout or error
     line                               # line number in the source text
     text                               # the matching line, at most 300 characters
     source: Text                       # handle to the whole source text
@@ -195,9 +188,8 @@ Read a text: await s.turns[i].iterations[j].blocks[k].stdout.read()
 t3 error · 3 it · 41 s · "Release vis-lang-python"
  i1 glm-5.3  b1 ok     print(await show(...))       stdout 1.2k
              b2 ok     r = await bash("cargo …")    stdout 48k
-             logs: routing 2 lines
- i2 glm-5.3  b1 error  await bash("uv pip …")       ✗ FileNotFoundError: uv
-             logs: routing 3 lines · shell uv-1a2b.log 4 kB (b1)
+ i2 glm-5.3  ⚠ provider-fallback glm-5.3 → kimi-k2 rate-limit 429
+             b1 error  await bash("uv pip …")       ✗ FileNotFoundError: uv  $ bash-1 → 127
 answer 812 chars
 ```
 
@@ -215,18 +207,18 @@ flowchart LR
   PY["py3: read_session, Text.read()"] --> CB["vis-gateway-server<br/>host/callbacks/history.rs<br/>arguments only"]
   CB --> H["vis-gateway-core/src/history.rs<br/>index, search, read_text"]
   H --> ST["store: metadata with text lengths,<br/>one text by address"]
-  H --> LG["logs: routing by iteration_id,<br/>process logs by block call id"]
+  H --> LG["logs: routing by iteration_id,<br/>shell and runtime files by block"]
 ```
 
 | Place | Change |
 |---|---|
 | `vis-gateway-core/src/routes/transcripts/inspect.rs` | Delete: `/inspect`, views, `selectors`, `block_cursor`, `page_iterations`, `select_blocks`, `detail`, search paging. |
-| `vis-gateway-core/src/history.rs` (new) | Typed `Session`, `Turn`, `Iteration`, `Block`, `Log`, `TextRef`; `index`, `search`, `read_text`. |
-| `vis-store`, `vis-store-sqlite` | Read metadata with text lengths and no content; read one text by address. Today `transcript()` loads whole turns with stdout. Table for process logs by block. |
+| `vis-gateway-core/src/history.rs` (new) | `Session`, `Turn`, `Iteration`, `Block`, `Shell`, `Routing`, text handles; `index`, `search`, `read_text`. |
+| `vis-store`, `vis-store-sqlite` | Read metadata with text lengths and no content; read one text by address. Today `transcript()` loads whole turns with stdout. |
 | `vis-gateway-server/src/host/callbacks/history.rs` | Arguments `id, turn, from_turn, to_turn, search`; binding `session.read_text`. Delete `window`, `slice`, limit halving and `text_offset`. |
-| `vis-gateway-server/src/host/runtime/sdk_shell.rs` | On process start, record `Caller.call`, log path and kind. |
-| `vis-gateway-server/src/session_logs.rs` | Give the logs of one iteration instead of a file list with offsets. |
-| `vis-python-runtime/resources/vis-python/session_display.py` | `Session`, `Turn`, `Iteration`, `Block`, `Log`, `Text`, `Matches`: dot access, `read()`, renderers. |
+| `vis-gateway-server/src/host/runtime/sdk_shell.rs` | Name the process log by the block's lease id. `processes.rs` writes `<log>.exit`. |
+| `vis-gateway-server/src/session_logs.rs` | Routing failures by iteration; runtime and shell files by block. |
+| `vis-python-runtime/resources/vis-python/session_history.py` | `Session`, `Turn`, `Iteration`, `Block`, `Text`, `Matches`: dot access, `read()`, renderers. |
 | `contract/schema/gateway.json`, `sdk.json`, `runtime-session.json`, fixtures | Drop `/inspect`; add the reply shape and `read_text`; run `cargo run --bin vis-gen`. |
 | SDK `_outside.py`, `_host_protocol.py`, generated types | New signatures. |
 | `apps/vis-tui/crates/vis-tui/tests/ui/media.rs` | Drop the `/inspect` use. |
@@ -239,7 +231,7 @@ The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 - Usage stays as the `usage` field on `Session` and `Turn`.
 - Council input stays on `Turn.request`, with the author.
 - Errors stay on `Block.error`, so `diagnosis` is a list comprehension.
-- The event journal is `Session.events` and `Turn.events`.
+- Raw events stay in `~/.vis/gateway/events/<session>.ndjson`.
 
 ## Tests
 
@@ -251,10 +243,9 @@ The views `diagnosis`, `events`, `full`, `council` and `usage` go away.
 4. Ranges: `turn`; `from_turn` and `to_turn`; a turn out of range; `turn` with a
    range; old arguments fail with the new call.
 5. `search`: coordinates are right, and `source.read()` holds the matching line.
-6. Events: `Turn.events.read()` gives only that turn's rows; a rotated
-   journal sets `complete` to false.
-7. Logs: routing lines go to their iteration; a shell log goes to the block and
-   iteration that started it; a background shell stays on its first iteration.
+6. Routing failures go to their iteration; a shell log goes to the block that
+   started it, with its exit; the runtime file backs `stdout`.
+7. Another turn's logs stay out.
 8. A `Text` handle still reads after a checkpoint and restore.
 9. `/inspect` answers 404.
 10. The prompt guide names `await x.read()`.

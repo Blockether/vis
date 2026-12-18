@@ -828,7 +828,13 @@ impl driver::Tools for Session {
                 return failed("Tool call limit reached.".into(), true);
             };
             let lease = Arc::new(Lease {
-                id: CallId(format!("tool-{sequence}")),
+                // The shell names its logs after the block that started them.
+                id: CallId(format!(
+                    "turn-{}-step-{}-form-{}-{sequence}",
+                    invocation.run.turn_id,
+                    invocation.iteration,
+                    invocation.index + 1
+                )),
                 revoked: AtomicBool::new(false),
                 activity: Mutex::default(),
                 attachments: Mutex::default(),

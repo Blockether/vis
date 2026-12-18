@@ -102,6 +102,11 @@ class Turn(Node):
         lines = [f't{self.get("position")} {self.get("status")} · {len(its)} it{secs} · {_preview(self.get("request"), 60)}']
         for it in its:
             tag = f' i{it.get("position")} {_cut(it.get("model") or "", 14):<14}'
+            for route in it.get("routing") or []:
+                why = " ".join(str(route.get(k)) for k in ("reason", "error") if route.get(k))
+                hop = f'{route.get("from_model") or "?"} → {route.get("to_model") or "retry"}'
+                lines.append(_clip(f'{tag} ⚠ {route.get("kind") or "routing"} {hop} {_cut(why, 80)}'))
+                tag = " " * len(tag)
             for block in it.get("blocks") or []:
                 code = _preview(block.get("code"), 30)
                 if block.get("error"):
@@ -109,16 +114,11 @@ class Turn(Node):
                 else:
                     out = block.get("stdout")
                     rest = f"ok     {code}" + (f"  stdout {_size(out['chars'])}" if out else "")
+                for shell in block.get("shells") or []:
+                    end = shell.get("exit") if shell.get("exit") is not None else shell.get("state") or "running"
+                    rest += f'  $ {shell.get("name")} → {end}'
                 lines.append(_clip(f'{tag} b{block.get("position")} {rest}'))
                 tag = " " * len(tag)
-            logs = it.get("logs") or []
-            if logs:
-                rows = " · ".join(
-                    f'{log.get("kind")} {log.get("name") if log.get("kind") != "routing" else ""} {log.get("lines")} lines'
-                    + (f' (b{log["block"]})' if log.get("block") else "")
-                    for log in logs
-                )
-                lines.append(_clip(f"{' ' * len(tag)} logs: {' '.join(rows.split())}"))
         if self.get("answer"):
             lines.append(f'answer {self["answer"]["chars"]} chars')
         if len(lines) > LINES:

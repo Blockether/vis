@@ -272,8 +272,8 @@ In user or project YAML, `runtime_settings.python.tls_strict` defaults to `true`
 
 ## Diagnosing an unresponsive session
 
-`read_session(turn=N)` lists the logs of each iteration; `await log.text.read()` shows output
-that reached the gateway before the timeout.
+`read_session(turn=N)` shows each block's Bash processes; `await block.shells[0].output.read()`
+shows output that reached the gateway before the timeout.
 If Python unwinds safely after an interrupt, the session can keep changes made before the
 interrupt. [Log locations and retention](logging.md)
 

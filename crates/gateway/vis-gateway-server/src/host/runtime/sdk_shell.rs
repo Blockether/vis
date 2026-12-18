@@ -162,7 +162,17 @@ mod native {
         Box::new(move |caller, alias, started_at| {
             let date = crate::client::utc_date(started_at);
             let session = safe_name(&caller.session);
-            let alias = safe_name(alias);
+            // `turn-<t>-step-<s>-form-<b>-<seq>` names the block that started it.
+            let alias = match caller
+                .call
+                .as_ref()
+                .and_then(|call| call.0.rsplit_once('-'))
+            {
+                Some((place, _)) if place.starts_with("turn-") => {
+                    safe_name(&format!("{place}-{alias}"))
+                }
+                _ => safe_name(alias),
+            };
             let parent = [
                 crate::log_retention::OUTPUT_DIR,
                 date.as_str(),

@@ -272,7 +272,7 @@ fn model(iteration: &Value) -> Option<String> {
     }
 }
 
-/// The logs of the turns in `rows`, by turn id.
+/// The routing failures, runtime output and shell logs of the turns in `rows`, by turn id.
 async fn logs(
     g: &Gateway,
     sid: &str,
@@ -293,15 +293,14 @@ async fn logs(
     by_turn
 }
 
-fn log_row(sid: &str, log: &HistoryLog) -> Value {
+/// A process a block started: its alias, how it ended and its output.
+fn shell_row(sid: &str, log: &HistoryLog) -> Value {
     let address = Address::Log {
         sid: sid.to_owned(),
         name: log.name.clone(),
     };
-    let mut text = handle(&address, &log.preview, Some(log.chars));
-    text["$text"]["chars"] = json!(log.chars);
-    json!({"kind": log.kind, "name": log.label, "bytes": log.bytes, "lines": log.lines,
-        "block": log.block, "text": text})
+    json!({"name": log.label, "state": log.facts["state"], "exit": log.facts["exit"],
+        "output": handle(&address, &log.preview, Some(log.chars))})
 }
 
 fn turn_row(sid: &str, row: &TranscriptTurn, logs: &[HistoryLog]) -> Value {
@@ -322,8 +321,9 @@ fn turn_row(sid: &str, row: &TranscriptTurn, logs: &[HistoryLog]) -> Value {
             let iteration_id = it["id"].as_str().unwrap_or_default();
             let mine: Vec<&HistoryLog> = logs
                 .iter()
-                .filter(|log| {
-                    log.iteration_id.as_deref() == Some(iteration_id) || log.step == Some(step)
+                .filter(|log| match log.kind.as_str() {
+                    "routing" => log.iteration_id.as_deref() == Some(iteration_id),
+                    _ => log.step == Some(step),
                 })
                 .collect();
             let blocks: Vec<Value> = it["forms"]
@@ -356,16 +356,23 @@ fn turn_row(sid: &str, row: &TranscriptTurn, logs: &[HistoryLog]) -> Value {
                         ),
                         None => handle(&at("stdout"), text, None),
                     });
+                    let shells: Vec<Value> = mine
+                        .iter()
+                        .filter(|log| log.kind == "shell" && log.block == Some(block))
+                        .map(|log| shell_row(sid, log))
+                        .collect();
                     json!({"position": block, "id": form["svar_tool_call_id"],
                         "duration_ms": form["duration_ms"],
                         "code": handle(&at("code"), code(form).unwrap_or_default(), None),
                         "stdout": stdout,
-                        "error": error(form).map(|text| handle(&at("error"), text, None))})
+                        "error": error(form).map(|text| handle(&at("error"), text, None)),
+                        "shells": shells})
                 })
                 .collect();
             json!({"position": step, "id": it["id"], "status": status(it), "model": model(it),
                 "duration_ms": it["duration_ms"], "blocks": blocks,
-                "logs": mine.iter().map(|log| log_row(sid, log)).collect::<Vec<_>>()})
+                "routing": mine.iter().filter(|log| log.kind == "routing")
+                    .map(|log| log.facts.clone()).collect::<Vec<_>>()})
         })
         .collect();
     let mut turn = json!({"position": position, "id": row.id, "status": status(x),

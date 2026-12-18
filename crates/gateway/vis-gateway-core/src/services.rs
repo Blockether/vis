@@ -230,14 +230,14 @@ pub(crate) fn verified_blocks_unavailable() -> ApiError {
     )
 }
 
-/// One log that belongs to an iteration of a turn, for `read_session`.
+/// One routing failure, runtime output or shell log of a turn, for `read_session`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HistoryLog {
     /// `routing`, `shell` or `runtime`.
     pub kind: String,
-    /// The address that `history_log_text` reads.
+    /// The address that `history_log_text` reads; empty for routing.
     pub name: String,
-    /// The name a person sees.
+    /// The shell alias; empty otherwise.
     pub label: String,
     pub turn_id: String,
     /// The iteration by id, as routing knows it.
@@ -251,6 +251,8 @@ pub struct HistoryLog {
     pub lines: u64,
     /// The first characters of the text.
     pub preview: String,
+    /// Routing: kind, from_model, to_model, reason, error. Shell: state, exit.
+    pub facts: Value,
 }
 
 /// Runtime-independent hooks. The default does not bind or inspect guest code.

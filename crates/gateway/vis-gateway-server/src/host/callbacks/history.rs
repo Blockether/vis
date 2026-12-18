@@ -24,9 +24,10 @@ pub(super) fn binding() -> ToolBinding {
         &[],
         SELECTORS,
         "Read the history of this session, or of another by UUID or vis_session_id# marker.\n\
-         read_session() is the index: turns, iterations, blocks and logs. turn=N or from_turn and\n\
+         read_session() is the index: turns, iterations and blocks. turn=N or from_turn and\n\
          to_turn select turns; positions start at 1. search=\"words\" lists matching lines.\n\
-         Long texts are handles: print shows a preview, `await x.read()` gives the whole text.",
+         Long texts are handles: print shows a preview, `await x.read()` gives the whole text.\n\
+         A block lists its shells with their output; an iteration lists routing failures.",
     )
 }
 

@@ -37,11 +37,13 @@ def turn(position, blocks=2):
                 "model": "glm-5.3",
                 "blocks": [
                     {"position": b, "id": f"b{b}", "code": text("req", "print(1)"),
-                     "stdout": text("out", BODIES["out"]), "error": None}
+                     "stdout": text("out", BODIES["out"]), "error": None,
+                     "shells": [{"name": "bash-1", "state": "exited", "exit": 101,
+                                 "output": text("ans", "cargo test")}]}
                     for b in range(1, blocks + 1)
                 ],
-                "logs": [{"kind": "routing", "name": "routing:i1", "bytes": 90, "lines": 2,
-                          "block": None, "text": text("ans", "route")}],
+                "routing": [{"kind": "provider-fallback", "from_model": "glm-5.3",
+                             "to_model": "kimi-k2", "reason": "rate-limit", "error": "429"}],
             }
         ],
     }
@@ -100,6 +102,10 @@ class HistoryTest(unittest.TestCase):
         one = asyncio.run(history.read(done(index([turn(3, blocks=40)]))))
         self.assertLessEqual(len(str(one).splitlines()), history.LINES + 1)
         self.assertIn("answer 16 chars", str(one))
+        self.assertIn("⚠ provider-fallback glm-5.3 → kimi-k2 rate-limit 429", str(one))
+        self.assertIn("$ bash-1 → 101", str(one))
+        shell = one.turns[0].iterations[0].blocks[0].shells[0]
+        self.assertEqual(asyncio.run(shell.output.read()), BODIES["ans"])
 
     def test_a_large_reply_comes_by_parts(self):
         whole = json.dumps(index([turn(1)]))

@@ -3,7 +3,6 @@
 
 use crate::log_retention::{OUTPUT_DIR, now_ms, output_expired};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
@@ -229,23 +228,33 @@ fn count_lines(text: &str) -> u64 {
     u64::try_from(text.lines().count()).unwrap_or(u64::MAX)
 }
 
-/// Turn, step and block of a runtime output file:
-/// `turn-<turn>-step-<step>-form-<block>-<id>.log`.
-fn runtime_place(name: &str) -> Option<(&str, i64, i64)> {
-    let file = name.rsplit('/').next()?;
+/// Turn, step, block and the rest of a file named after its block:
+/// `turn-<turn>-step-<step>-form-<block>-<rest>.log`. Runtime output ends in
+/// an id, a shell log in its alias.
+fn block_place(name: &str) -> Option<(&str, i64, i64, &str)> {
+    let file = name.rsplit('/').next()?.strip_suffix(".log")?;
     let (turn, rest) = file.strip_prefix("turn-")?.split_once("-step-")?;
     let (step, rest) = rest.split_once("-form-")?;
-    let (form, _) = rest.split_once('-')?;
-    Some((turn, step.parse().ok()?, form.parse().ok()?))
+    let (form, rest) = rest.split_once('-')?;
+    Some((turn, step.parse().ok()?, form.parse().ok()?, rest))
 }
 
-/// The routing lines of a session whose turn is in `turns`, by iteration id.
-fn routing_lines(
-    root: &Path,
-    sid: &str,
-    turns: Option<&[String]>,
-) -> BTreeMap<String, (String, Vec<String>)> {
-    let mut found = BTreeMap::<String, (String, Vec<String>)>::new();
+/// One routing failure of an iteration: what failed, where it went and why.
+fn routing_row(event: &Value) -> Option<Value> {
+    let kind = event["event/type"].as_str()?.strip_prefix("llm.routing/")?;
+    let text = |key: &str| event[key].as_str().map(str::to_owned);
+    Some(json!({
+        "kind": kind,
+        "from_model": text("from-model").or_else(|| text("model")),
+        "to_model": text("to-model"),
+        "reason": text("reason"),
+        "error": text("error"),
+    }))
+}
+
+/// The routing failures of the turns `turns`, by iteration id.
+fn routing_rows(root: &Path, sid: &str, turns: &[String]) -> Vec<(String, String, Value)> {
+    let mut found = Vec::new();
     for path in vis_store::logs::routing_files(root, sid) {
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
@@ -254,44 +263,45 @@ fn routing_lines(
             let Ok(row) = serde_json::from_str::<vis_store::logs::RoutingLine>(line) else {
                 continue;
             };
-            if turns.is_none_or(|turns| turns.contains(&row.turn_id)) {
-                found
-                    .entry(row.iteration_id)
-                    .or_insert_with(|| (row.turn_id, Vec::new()))
-                    .1
-                    .push(line.to_owned());
+            if turns.contains(&row.turn_id)
+                && let Some(failure) = routing_row(&row.event)
+            {
+                found.push((row.turn_id, row.iteration_id, failure));
             }
         }
     }
     found
 }
 
-/// The logs of the turns `turns`: routing lines by iteration and retained
-/// runtime output by turn, step and block.
+/// How a kept shell process ended, from the `.exit` file beside its log.
+fn shell_exit(log: &Path) -> Value {
+    fs::read_to_string(log.with_extension("exit"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({"state": null, "exit": null}))
+}
+
+/// What `read_session` shows besides the store for the turns `turns`:
+/// routing failures by iteration, and runtime output and shell logs by block.
 pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLog> {
     if !safe_name(sid) {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for (iteration, (turn, lines)) in routing_lines(root, sid, Some(turns)) {
-        let text = lines.join("\n");
+    for (turn, iteration, failure) in routing_rows(root, sid, turns) {
         out.push(HistoryLog {
             kind: "routing".into(),
-            name: format!("routing:{iteration}"),
-            label: "routing".into(),
             turn_id: turn,
             iteration_id: Some(iteration),
-            bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
-            chars: u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
-            lines: u64::try_from(lines.len()).unwrap_or(u64::MAX),
-            preview: preview(&text),
+            facts: failure,
             ..HistoryLog::default()
         });
     }
     for entry in entries(root, sid) {
-        let Some((turn, step, block)) =
-            runtime_place(&entry.name).filter(|_| entry.kind == "runtime")
-        else {
+        if !matches!(entry.kind, "runtime" | "shell") {
+            continue;
+        }
+        let Some((turn, step, block, rest)) = block_place(&entry.name) else {
             continue;
         };
         if !turns.iter().any(|id| id == turn) {
@@ -300,9 +310,14 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
         let Ok(text) = fs::read_to_string(&entry.path) else {
             continue;
         };
+        let shell = entry.kind == "shell";
         out.push(HistoryLog {
-            kind: "runtime".into(),
-            label: entry.name.rsplit('/').next().unwrap_or_default().to_owned(),
+            kind: entry.kind.into(),
+            label: if shell {
+                rest.to_owned()
+            } else {
+                String::new()
+            },
             turn_id: turn.to_owned(),
             step: Some(step),
             block: Some(block),
@@ -310,6 +325,11 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
             chars: u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
             lines: count_lines(&text),
             preview: preview(&text),
+            facts: if shell {
+                shell_exit(&entry.path)
+            } else {
+                Value::Null
+            },
             name: entry.name,
             ..HistoryLog::default()
         });
@@ -321,10 +341,6 @@ pub(crate) fn history(root: &Path, sid: &str, turns: &[String]) -> Vec<HistoryLo
 pub(crate) fn history_text(root: &Path, sid: &str, name: &str) -> Option<String> {
     if !safe_name(sid) {
         return None;
-    }
-    if let Some(iteration) = name.strip_prefix("routing:") {
-        let lines = routing_lines(root, sid, None).remove(iteration)?.1;
-        return Some(lines.join("\n"));
     }
     // Only a file of this session's own list can be read.
     let entry = entries(root, sid)
@@ -408,6 +424,68 @@ mod tests {
             assert_eq!(page["log"]["text"], body);
             assert!(read(&diagnostics, "other", &query(Some(&log), None, None)).is_err());
         }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    // read_session puts shell logs on the block that started them, the
+    // runtime output behind block.stdout, and routing failures on the iteration.
+    #[test]
+    fn history_places_logs_on_blocks_and_routing_on_iterations() {
+        let home = temp();
+        let logs = home.join("logs");
+        let output = home
+            .join(crate::log_retention::OUTPUT_DIR)
+            .join("2026-12-07");
+        let shell = output.join("shell/s1/turn-t1-step-2-form-3-bash-1.log");
+        let runtime = output.join("runtime/s1/turn-t1-step-2-form-1-abc.log");
+        for (path, body) in [
+            (&shell, "cargo test\nok\n"),
+            (&runtime, "x".repeat(70_000).as_str()),
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+        fs::write(
+            shell.with_extension("exit"),
+            r#"{"state":"exited","exit":101}"#,
+        )
+        .unwrap();
+        // Another turn stays out.
+        fs::write(
+            output.join("shell/s1/turn-t9-step-1-form-1-bash-2.log"),
+            "other",
+        )
+        .unwrap();
+        let line = |turn: &str, event| vis_store::logs::RoutingLine {
+            at_ms: 1_796_601_600_000,
+            session_id: "s1".into(),
+            turn_id: turn.into(),
+            iteration_id: "i2".into(),
+            position: 2,
+            event,
+        };
+        let fallback = json!({"event/type":"llm.routing/provider-fallback","from-model":"glm-5.3",
+            "to-model":"kimi-k2","reason":"rate-limit","error":"429"});
+        vis_store::logs::append_routing(&logs, &[line("t1", fallback), line("t9", json!({}))])
+            .unwrap();
+        let found = history(&logs, "s1", &["t1".to_owned()]);
+        let routing: Vec<_> = found.iter().filter(|log| log.kind == "routing").collect();
+        assert_eq!(routing.len(), 1);
+        assert_eq!(routing[0].iteration_id.as_deref(), Some("i2"));
+        assert_eq!(routing[0].facts["to_model"], "kimi-k2");
+        assert_eq!(routing[0].facts["kind"], "provider-fallback");
+        let bash = found.iter().find(|log| log.kind == "shell").unwrap();
+        assert_eq!(
+            (bash.step, bash.block, bash.label.as_str()),
+            (Some(2), Some(3), "bash-1")
+        );
+        assert_eq!(bash.facts["exit"], 101);
+        assert_eq!(bash.lines, 2);
+        let out = found.iter().find(|log| log.kind == "runtime").unwrap();
+        assert_eq!((out.block, out.chars), (Some(1), 70_000));
+        assert_eq!(found.len(), 3);
+        assert_eq!(history_text(&logs, "s1", &out.name).unwrap().len(), 70_000);
+        assert_eq!(history_text(&logs, "s2", &out.name), None);
         fs::remove_dir_all(home).unwrap();
     }
 

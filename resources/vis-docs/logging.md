@@ -26,8 +26,8 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 For rate limits, rejected credentials, HTTP errors, or closed streams, open the chat's
 error card for the provider, HTTP status, and request ID. Give the ID to provider support.
 
-The agent gets the same details with `read_session()`. Each iteration lists its routing,
-runtime and Bash logs; `await log.text.read()` reads one whole.
+The agent gets the same details with `read_session()`. An iteration lists its routing
+failures, a block its Bash processes; `await block.shells[0].output.read()` reads one log whole.
 [Inspect a session](sessions-api.md#inspect-the-record-of-a-session).
 
 ## Rotation and retention
@@ -60,8 +60,8 @@ Ask the agent to read the execution log for more. The gateway stores the full re
 its omission marker.
 
 Bash writes to the same execution log tree. Its `out` field is at most 64 KiB. `.logs()` reads
-more from that task's original log. `read_session()` lists retained
-Bash and runtime logs on the iteration that wrote them.
+more from that task's original log. `read_session()` shows retained
+Bash logs on the block that started them, and `block.stdout` reads the whole runtime output.
 
 Full output expires after 30 days. The transcript and its shortened result stay. The gateway
 cleans up at startup and every 6 hours. Set `VIS_OUTPUT_RETENTION_DAYS` before startup to change
