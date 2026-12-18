@@ -7545,7 +7545,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="col-start-1 row-start-1 block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-body leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
+                    className="col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-body mouse:text-title text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}
@@ -7725,7 +7725,7 @@ export function SessionScreen({
                   {showPrediction && (
                     <span
                       data-suggestion
-                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-2 pr-1 text-body leading-4 text-dialog-hint mouse:py-1.5"
+                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-2 pr-1 text-body mouse:text-title text-dialog-hint mouse:py-1.5"
                     >
                       {prediction}{' '}
                       {/* One box: inline-block keeps it from breaking over two lines. Touch has no

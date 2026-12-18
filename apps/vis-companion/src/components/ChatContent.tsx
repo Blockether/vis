@@ -1955,7 +1955,7 @@ const FormTrace = memo(function FormTrace({
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
       {forms[0].comment?.trim() && (
-        <div className="mb-1 border-l border-edge-strong px-3 py-1.5 text-ui text-vis-message mouse:text-title">
+        <div className="mb-1 border-l border-edge-strong px-3 py-1.5 text-body text-vis-message mouse:text-title">
           <Markdown compact>{forms[0].comment}</Markdown>
         </div>
       )}
@@ -3479,7 +3479,7 @@ function DeliveredMessage({
 
 const requestBand = '-mx-2 min-w-0 rounded-none bg-code px-2 py-2 text-you-message-foreground';
 const requestArticle = `${requestBand} mt-6 mouse:mt-[2lh]`;
-const requestText = `block whitespace-pre-wrap break-words text-ui mouse:text-title ${PROSE}`;
+const requestText = `block whitespace-pre-wrap break-words text-body mouse:text-title ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
@@ -3504,7 +3504,7 @@ function DeliveredUserInputBand({
         <span className="text-accent-ink">Queued</span>
         <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
       </div>
-      <div className="text-ui mouse:text-title" data-search-text>
+      <div className="text-body mouse:text-title" data-search-text>
         {messages.map((message, index) => (
           <DeliveredMessage
             key={message.queued_turn_id ?? index}
@@ -3665,13 +3665,13 @@ const TraceSegment = memo(function TraceSegment({
         <p className="text-ui text-vis-muted">Step data is incomplete.</p>
       )}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} data-search-parts={block.id} className="py-1 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title">
+        <div key={block.id} data-search-parts={block.id} className="py-1 text-body text-vis-message first:pt-0 last:pb-0 mouse:text-title">
           <ContentBlockView block={block} />
         </div>
       ))}
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
-        <div className="py-1 text-ui text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
+        <div className="py-1 text-body text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
           <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
@@ -5622,7 +5622,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             Controls and tool payloads stay compact. */}
         {(shownBlocks.length > 0 || fallback || emptyStatus) && (
           <div
-            className={`space-y-2.5 bg-answer text-ui mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
+            className={`space-y-2.5 bg-answer text-body mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
             data-transcript-part
           >
             {shownBlocks.map((block) => (
@@ -6468,7 +6468,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
       {/* Only the first line leaves room for close; every other line keeps the full width. */}
       <div
         data-paste-body
-        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-ui [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-body [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
       >
         <UserRequestText text={content.replace(/\r?\n$/, '')} openPath={openPath} />
       </div>

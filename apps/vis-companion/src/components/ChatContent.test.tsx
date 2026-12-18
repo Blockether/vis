@@ -147,8 +147,8 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(requestHeader).toHaveClass('min-h-6', 'mb-0.5');
     expect(answerHeader).toHaveClass('min-h-6', 'mb-0.5');
     expect(requestHeader).not.toHaveClass('mouse:min-h-7');
-    expect(request.querySelector('[data-search-text]')).toHaveClass('text-ui', 'mouse:text-title');
-    expect(answer.querySelector('.bg-answer')).toHaveClass('text-ui', 'mouse:text-title');
+    expect(request.querySelector('[data-search-text]')).toHaveClass('text-body', 'mouse:text-title');
+    expect(answer.querySelector('.bg-answer')).toHaveClass('text-body', 'mouse:text-title');
     fireEvent.click(within(actions).getByRole('button', { name: 'Copy message' }));
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {

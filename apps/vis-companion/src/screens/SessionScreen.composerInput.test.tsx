@@ -41,6 +41,10 @@ describe('native composer input', () => {
     // text in the empty box, with one square pill that never breaks over a line.
     const ghost = hint.closest('[data-suggestion]')!;
     expect(ghost.parentElement).toBe(composer.parentElement);
+    for (const element of [composer, ghost]) {
+      expect(element).toHaveClass('text-body', 'mouse:text-title');
+      expect(element).not.toHaveClass('leading-4');
+    }
     expect(ghost).toHaveClass('pointer-events-none', 'text-dialog-hint', 'col-start-1', 'row-start-1');
     expect(composer).toHaveClass('col-start-1', 'row-start-1');
     expect(composer.dataset.placeholder).toBe('');
