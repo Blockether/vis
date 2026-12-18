@@ -538,16 +538,17 @@ describe('the search dialog opens on the recent sessions', () => {
   const current = () =>
     screen.getByRole('region', { name: 'Recent sessions' }).querySelector('[aria-current="true"]')?.getAttribute('data-session-id');
 
-  it('keeps search and recent sessions on the sidebar row heights', async () => {
+  it('keeps search at 28px for fine pointers even in narrow windows', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]) });
     restore = view.restore;
     await settle();
-    expect(screen.getByRole('button', { name: 'Search sessions' })).toHaveClass('min-h-10', 'mouse:min-h-8');
+    expect(screen.getByRole('button', { name: 'Search sessions' })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
     view.openSearch();
     await settle();
-    expect(screen.getByRole('searchbox').parentElement).toHaveClass('h-10', 'mouse:h-8');
+    expect(screen.getByRole('searchbox').parentElement).toHaveClass('h-10', 'pointer-fine:h-7');
+    expect(screen.getByRole('button', { name: 'Close search' })).toHaveClass('pointer-fine:hidden');
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
-    expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'mouse:min-h-7');
+    expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
   });
 
   it('lists the recents in the order the gateway answered', async () => {

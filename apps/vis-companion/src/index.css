@@ -47,7 +47,8 @@
   from { transform: translateX(var(--search-origin, 0)); clip-path: inset(0 calc(100% - 44px) 0 0); }
   to { transform: translateX(0); clip-path: inset(0); }
 }
-@media (width >= 40rem) and (pointer: fine) {
+/* Only the desktop rail puts the magnifier on the right. */
+@media (width >= 64rem) and (pointer: fine) {
   [data-slot='sidebar-search'] { --search-origin: calc(100% - 40px); }
 }
 @keyframes search-results-in {

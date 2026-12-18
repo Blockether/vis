@@ -940,7 +940,7 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-2.5 bg-panel pl-4 pr-4 text-left text-body font-medium text-white active:bg-hover mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-2.5 bg-panel pl-4 pr-4 text-left text-body font-medium text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         <SearchIcon className="size-4" />

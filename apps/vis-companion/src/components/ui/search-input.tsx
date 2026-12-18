@@ -19,15 +19,15 @@ export function SearchInput({
   useImperativeHandle(ref, () => field.current!, []);
   return (
     <div data-slot="search-input" className={cn(
-      'flex h-10 mouse:h-8 mouse:lg:h-9 min-w-0 shrink-0 items-center gap-2.5 rounded-none pl-4 pr-2 text-dialog-hint focus-within:text-accent-ink',
-      onBack && 'pl-0 mouse:pl-4',
+      'flex h-10 pointer-fine:h-7 min-w-0 shrink-0 items-center gap-2 rounded-none pl-4 pr-2 text-dialog-hint focus-within:text-accent-ink',
+      onBack && 'pl-0 pointer-fine:pl-4',
       breadcrumbs && '[&_input]:min-w-16',
       className,
     )}>
       {onBack && (
-        <CloseButton size="band-leading" aria-label="Close search" onClick={onBack} className="rounded-none mouse:hidden" />
+        <CloseButton size="band-leading" aria-label="Close search" onClick={onBack} className="rounded-none pointer-fine:hidden" />
       )}
-      <SearchIcon className={cn('pointer-events-none size-4 shrink-0 text-current', onBack && 'hidden mouse:block')} />
+      <SearchIcon className={cn('pointer-events-none size-4 shrink-0 text-current', onBack && 'hidden pointer-fine:block')} />
       {breadcrumbs}
       <input
         ref={field}
@@ -36,14 +36,14 @@ export function SearchInput({
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
-        className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent p-0 font-mono text-base mouse:text-body text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
+        className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent p-0 font-mono text-base pointer-fine:text-body text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
         value={value}
         {...props}
       />
       {value && (
         <CloseButton
           aria-label={clearLabel}
-          className="size-10 rounded-none mouse:size-8"
+          className="size-10 rounded-none pointer-fine:size-7 pointer-fine:after:hidden"
           onClick={() => {
             onClear();
             field.current?.focus();

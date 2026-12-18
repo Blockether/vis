@@ -38,7 +38,7 @@ export function OpenSessionHits({
       )}
       {remaining > 0 && (
         <div className="px-4 pb-1">
-          <Button variant="plain" className="min-h-11 text-ui text-dialog-hint hover:text-dialog-foreground mouse:min-h-8" onClick={showAll}>
+          <Button variant="plain" className="min-h-11 text-ui text-dialog-hint hover:text-dialog-foreground pointer-fine:min-h-7" onClick={showAll}>
             Show {remaining} more
           </Button>
         </div>
