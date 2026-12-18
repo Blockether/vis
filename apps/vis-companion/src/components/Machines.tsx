@@ -776,7 +776,7 @@ export function MachineRows({
                   {!isOnline ? (
                     <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
                   ) : renderPanel && !isStatic ? (
-                    <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
+                    <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" />
                   ) : null}
                 </Row>
               </div>

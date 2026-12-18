@@ -57,7 +57,7 @@ export function SettingsChoiceDisclosure({
           <Text variant="meta" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
         </span>
         <span className={cn(SETTINGS_CHOICE_DISCLOSURE_CLASS, 'text-dialog-hint')}>
-          <ChevronIcon open={isOpen} className="size-3 shrink-0" />
+          <ChevronIcon open={isOpen} className="size-3.5 shrink-0" />
         </span>
       </Button>
     );
@@ -86,7 +86,7 @@ export function SettingsChoiceDisclosure({
           isSelected ? 'bg-accent text-accent-foreground' : 'text-dialog-hint enabled:hover:text-white',
         )}
       >
-        <ChevronIcon open={isOpen} className="size-3 shrink-0" />
+        <ChevronIcon open={isOpen} className="size-3.5 shrink-0" />
       </Button>
     </div>
   );
@@ -151,7 +151,7 @@ export function SettingsHeader({
           chevrons end on the gutter; icon actions move their glyphs onto the
           chevron rail while retaining the full touch box. */}
       <span className="-my-1 flex shrink-0 items-center justify-end self-stretch empty:hidden">
-        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="size-3" /> : action}
+        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="size-3.5" /> : action}
       </span>
     </>
   );
@@ -172,7 +172,7 @@ export function SettingsHeader({
         </span>
         <span className="relative -my-1 flex shrink-0 items-center justify-end self-stretch">{action}</span>
         <span className="pointer-events-none flex shrink-0 items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
-          <ChevronIcon open={disclosure.isOpen} className="size-3" />
+          <ChevronIcon open={disclosure.isOpen} className="size-3.5" />
         </span>
       </div>
     );
@@ -224,7 +224,7 @@ export function SettingsDisclosure({
           {value}
         </Text>
       </span>
-      <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" />
     </Button>
   );
 }

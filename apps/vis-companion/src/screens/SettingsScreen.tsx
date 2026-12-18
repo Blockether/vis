@@ -614,13 +614,13 @@ export function SettingsDialog({
         className="settings-view border-0"
         onClose={onClose}
         band={(
-          <span className="flex min-w-0 items-center gap-1">
+          <span className="flex min-w-0 items-center gap-2">
             {isPageShown && !needle && (
               <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
-                <ChevronIcon back className="size-4" />
+                <ChevronIcon back className="size-3.5" />
               </Button>
             )}
-            <Text as="p" variant="label" className="truncate">
+            <Text as="p" variant="label" className="truncate leading-4">
               <span className="text-dialog-hint">
                 {`Settings / ${!needle && selected && !page.startsWith('app:') ? `${machineLabel(selected)} / ` : ''}`}
               </span>

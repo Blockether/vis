@@ -24,3 +24,7 @@
     padding-inline: 1rem;
   }
 }
+
+.settings-view > [data-slot="dialog-header"] {
+  min-height: 2.25rem;
+}

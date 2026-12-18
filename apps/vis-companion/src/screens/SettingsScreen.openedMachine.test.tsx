@@ -95,6 +95,10 @@ describe('machine settings disclosures', () => {
     expect(band()).toHaveTextContent('Settings / tower / General');
     fireEvent.click(tower);
     fireEvent.click(await within(machines).findByRole('button', { name: 'Models' }));
+    expect(band()).toHaveClass('leading-4');
+    const back = screen.getByRole('button', { name: 'All settings' });
+    expect(back.querySelector('svg')).toHaveClass('size-3.5');
+    expect(tower.querySelector('svg:last-child')).toHaveClass('size-3.5');
     expect(band()).toHaveTextContent('Settings / tower / Models');
   });
 

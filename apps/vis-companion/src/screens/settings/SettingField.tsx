@@ -187,7 +187,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
           </span>
           {/* The chevron stands on the trailing rail of the add marks under it. */}
           <span className="flex size-8 shrink-0 items-center justify-center mouse:size-7">
-            <ChevronIcon open={isOpen} className="size-3 text-dialog-hint" />
+            <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
           </span>
         </Button>
         <SettingInfo label={setting.label} hint={setting.description} />

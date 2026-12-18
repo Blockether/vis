@@ -11,37 +11,25 @@ import openrouter from '@lobehub/icons-static-svg/icons/openrouter-color.svg';
 import zai from '@lobehub/icons-static-svg/icons/zai.svg';
 import type { RouterProvider } from '../lib/types';
 
-type Mark = { src: string; tint?: string };
-
-// Keep single-color marks legible on both surfaces. OpenRouter's lime needs a darker shade on light paper.
-const openaiMark = { src: openai, tint: 'light-dark(#087f69, #42d4af)' };
-const copilotMark = { src: copilot, tint: 'light-dark(#7542c9, #bf98ff)' };
-const zaiMark = { src: zai, tint: 'light-dark(#3454cf, #8caaff)' };
-const claudeMark = { src: claude };
-const alibabaMark = { src: alibaba };
-
-const logos = new Map<string, Mark>([
-  ['openai-codex', openaiMark], ['openai', openaiMark], ['codex', openaiMark],
-  ['github-copilot', copilotMark], ['copilot', copilotMark],
-  ['anthropic-coding-plan', claudeMark], ['anthropic', claudeMark], ['claude', claudeMark],
-  ['zai', zaiMark], ['zai-coding-plan', zaiMark],
-  ['openrouter', { src: openrouter, tint: 'light-dark(#5b7800, #c8ff00)' }],
-  ['opencode-go', { src: opencode, tint: 'light-dark(#a33f73, #f295bf)' }],
-  ['ollama', { src: ollama, tint: 'light-dark(#256287, #83c7f1)' }],
-  ['lmstudio', { src: lmstudio, tint: 'light-dark(#6544c3, #ae9aff)' }],
-  ['mistral', { src: mistral }],
-  ['alibaba-coding-plan', alibabaMark], ['alibaba-token-plan', alibabaMark],
-  ['antigravity', { src: antigravity }],
+const logos = new Map([
+  ['openai-codex', openai], ['openai', openai], ['codex', openai],
+  ['github-copilot', copilot], ['copilot', copilot],
+  ['anthropic-coding-plan', claude], ['anthropic', claude], ['claude', claude],
+  ['zai', zai], ['zai-coding-plan', zai], ['openrouter', openrouter], ['opencode-go', opencode],
+  ['ollama', ollama], ['lmstudio', lmstudio], ['mistral', mistral],
+  ['alibaba-coding-plan', alibaba], ['alibaba-token-plan', alibaba], ['antigravity', antigravity],
 ]);
+
+// A fixed light edge keeps black SVGs readable on dark surfaces without recoloring them.
+const monochrome = new Set([openai, copilot, zai, opencode, ollama, lmstudio]);
+const keyline = {
+  filter: 'drop-shadow(0.7px 0 0 white) drop-shadow(-0.7px 0 0 white) drop-shadow(0 0.7px 0 white) drop-shadow(0 -0.7px 0 white)',
+};
 
 /** The provider's logo, or its first letter. */
 export function ProviderMark({ provider, className = 'size-4' }: { provider: Pick<RouterProvider, 'id' | 'label'>; className?: string }) {
   const logo = logos.get(provider.id);
   const size = `${className} shrink-0`;
   if (!logo) return <span aria-hidden="true" className={`${size} grid place-items-center`}>{provider.label.slice(0, 1)}</span>;
-  if (!logo.tint) return <img alt="" src={logo.src} className={size} />;
-  return (
-    <span aria-hidden="true" className={size}
-      style={{ backgroundColor: logo.tint, mask: `url("${logo.src}") center / contain no-repeat` }} />
-  );
+  return <img alt="" src={logo} className={size} style={monochrome.has(logo) ? keyline : undefined} />;
 }

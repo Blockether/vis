@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import zai from '@lobehub/icons-static-svg/icons/zai.svg';
+import openrouter from '@lobehub/icons-static-svg/icons/openrouter-color.svg';
+import ollama from '@lobehub/icons-static-svg/icons/ollama.svg';
 import mistralColor from '@lobehub/icons-static-svg/icons/mistral-color.svg';
 import {
   act,
@@ -384,14 +387,12 @@ describe('ProviderRows', () => {
         <AddProviderPicker auth={auth([preset('zai'), preset('ollama'), preset('mistral')])} onClose={() => {}} />
       </>,
     );
-    const masks = Array.from(container.querySelectorAll<HTMLElement>('[style*="mask"]'));
-    expect(masks).toHaveLength(4);
-    expect(masks[0].style.mask).toBe(masks[2].style.mask);
-    expect(new Set(masks.map((mark) => mark.style.mask)).size).toBe(3);
-    for (const mark of masks) {
-      expect(mark.style.backgroundColor).toMatch(/^light-dark/);
+    const marks = Array.from(container.querySelectorAll('img'));
+    expect(marks.map((mark) => mark.getAttribute('src'))).toEqual([zai, openrouter, zai, ollama, mistralColor]);
+    for (const mark of marks) {
+      expect(mark.style.backgroundColor).toBe('');
+      expect(mark.style.mask).toBe('');
     }
-    expect(container.querySelector('img')).toHaveAttribute('src', mistralColor);
   });
 
   it.each([null, 'auth:complete'])(

@@ -271,7 +271,7 @@ export function ProviderSummary({
         </Text>
       )}
       {isOpen !== undefined && (
-        <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" aria-hidden />
+        <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" aria-hidden />
       )}
     </>
   );
@@ -1354,7 +1354,7 @@ export function AddProviderButton({
       <PlusIcon className="size-4 text-dialog-hint" />
       <Text variant="label">More providers</Text>
       <Text variant="meta" className="ml-auto">{presets.length} available</Text>
-      <ChevronIcon open={isOpen} className="size-3 text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
     </Button>
   );
 }
