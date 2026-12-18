@@ -355,18 +355,31 @@ function claimAudioSession(type: AudioSessionType): boolean {
  * not allowed by the user agent", which says nothing about where the permission lives, and in the
  * desktop app it lives in macOS privacy settings rather than in a prompt the page can raise.
  */
-function microphoneAccessError(cause: unknown): Error {
-  const name = (cause as { name?: unknown } | null | undefined)?.name;
+async function microphoneAccessError(cause: unknown): Promise<Error> {
+  const { name, message } = (cause ?? {}) as { name?: unknown; message?: unknown };
   if (name === 'NotAllowedError' || name === 'SecurityError') {
     const where = desktopInvoke()
       ? 'Allow Vis in System Settings, under Privacy & Security.'
-      : 'Allow microphone access for this site and try again.';
+      : (await siteMicrophoneGranted()) || /system/i.test(String(message))
+        ? 'This site is allowed, but the system blocks your browser. Allow the browser in the ' +
+          'system privacy settings for the microphone, then restart it.'
+        : 'Allow microphone access for this site and try again.';
     return new Error(`Microphone permission denied. ${where}`, { cause });
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') {
     return new Error('No microphone is available on this device', { cause });
   }
   return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+// A site grant with a refused capture means the OS blocks the browser itself.
+async function siteMicrophoneGranted(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
+    return status?.state === 'granted';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -417,7 +430,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   } catch (cause) {
     await releaseAndroidRoute();
     releaseAudioSession();
-    throw microphoneAccessError(cause);
+    throw await microphoneAccessError(cause);
   }
   const context = new AudioContext({ latencyHint: 'interactive' });
   const source = context.createMediaStreamSource(stream);

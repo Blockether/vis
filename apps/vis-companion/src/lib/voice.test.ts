@@ -44,6 +44,21 @@ it('asks for site permission in a browser instead', async () => {
   );
 });
 
+// The site prompt was accepted, but macOS or Windows privacy settings block the browser.
+it('names the system settings when the site already has microphone access', async () => {
+  const query = vi.fn().mockResolvedValue({ state: 'granted' });
+  Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query } });
+  getUserMedia.mockRejectedValue(denied());
+  try {
+    await expect(startWavRecording()).rejects.toThrow('the system blocks your browser');
+  } finally {
+    Object.defineProperty(navigator, 'permissions', { configurable: true, value: undefined });
+  }
+
+  getUserMedia.mockRejectedValue(new DOMException('Permission denied by system', 'NotAllowedError'));
+  await expect(startWavRecording()).rejects.toThrow('the system blocks your browser');
+});
+
 it('names a missing microphone and keeps every other failure as it is', async () => {
   getUserMedia.mockRejectedValue(new DOMException('No device', 'NotFoundError'));
   await expect(startWavRecording()).rejects.toThrow('No microphone is available on this device');
