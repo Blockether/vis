@@ -28,7 +28,7 @@ fn controlled(
     let tree = tree_digest(&snapshot.root).unwrap();
     let hash = vis_codec::etag::sha256(&fs::read(&snapshot.installed).unwrap());
     let review: Review = Arc::new(move || {
-        let current = permit(
+        let mut current = permit(
             Context {
                 boundary,
                 jail_configured: true,
@@ -49,6 +49,10 @@ fn controlled(
         } else {
             "provider"
         };
+        // The probe writes markers. Do not rely on idempotence for cleanup.
+        current.effects = Effects::MayWrite;
+        current.deterministic = false;
+        current.idempotent = false;
         let mut authority = approval::authority(&current, origin, subject);
         authority.epoch = active.clone();
         if let Some(layer) = layer
@@ -58,7 +62,7 @@ fn controlled(
         }
         Current::new(current, authority, 10)
     });
-    let mut cache = Cache::default();
+    let mut cache = Cache::isolated();
     cache.approve(review().unwrap(), 50, &review).unwrap();
     (cache, review, removed, epoch)
 }
@@ -118,7 +122,71 @@ async fn revoke_completed(resources: &Path, probe: &Path, raw: &[u8]) {
         }
     };
     cache.revoke();
-    assert!(done.finish(|_| panic!("revoked result delivered")).is_err());
+    assert!(done.finish().is_err());
+}
+
+async fn drained(cache: &Cache, spent: u64) {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while cache.counts().1 != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("reservation leaked");
+    assert_eq!(cache.counts(), (spent, 0));
+}
+
+async fn uncertain_effect(resources: &Path, probe: &Path, raw: &[u8]) {
+    let frozen = snapshot(probe);
+    let run = frozen.scratch.0.join("direct");
+    let (mut cache, review) = approved(&frozen, Boundary::OtherUserLocal);
+    let pending =
+        dispatch::queue(target(), &cache, review.clone(), &frozen, resources, raw).unwrap();
+    let work = pending.dispatch();
+    tokio::pin!(work);
+    tokio::select! {
+        _ = &mut work => panic!("completed before release"),
+        () = started(&run) => {
+            assert_eq!(cache.counts(),(1,1));
+            cache.revoke();
+            // Hold the executor until the revoked worker completes its effect.
+            fs::write(run.join("late"),[]).unwrap();
+            fs::write(run.join("release"),[]).unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while !run.join("effect").exists() {tokio::task::yield_now().await;}
+            }).await.unwrap();
+            assert!(work.await.is_err());
+        }
+    }
+    drained(&cache, 1).await;
+    cache.approve(review().unwrap(), 50, &review).unwrap();
+    assert!(dispatch::queue(target(), &cache, review, &frozen, resources, raw).is_err());
+    assert!(run.join("effect").exists());
+}
+
+async fn cancellation(resources: &Path, probe: &Path, raw: &[u8]) {
+    for timeout in [false, true] {
+        let frozen = snapshot(probe);
+        let run = frozen.scratch.0.join("direct");
+        let (cache, review) = approved(&frozen, Boundary::OtherUserLocal);
+        let mut queued = cache.queue(review).unwrap();
+        if timeout {
+            queued.deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        }
+        let pending = dispatch::Pending::prepare(queued, &frozen, resources, raw).unwrap();
+        let mut work = Box::pin(pending.dispatch());
+        tokio::select! {
+            _ = &mut work => panic!("completed before release"),
+            () = started(&run) => {
+                if timeout { assert!(work.await.is_err()); } else { drop(work); }
+            }
+        }
+        drained(&cache, 1).await;
+        fs::File::open(run.join("running"))
+            .unwrap()
+            .try_lock()
+            .unwrap();
+    }
 }
 
 async fn started(run: &Path) {
@@ -162,9 +230,20 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
         assert!(dispatch::queue(target(), &cache, review, &frozen, resources, &raw).is_err());
         assert!(!frozen.scratch.0.join("direct").exists());
     }
+    {
+        let frozen = snapshot(probe);
+        let (cache, review) = approved(&frozen, Boundary::OtherUserLocal);
+        let queue = || dispatch::queue(target(), &cache, review.clone(), &frozen, resources, &raw);
+        let pending = queue().unwrap();
+        assert!(queue().is_err(), "last slot admitted twice");
+        drop(pending);
+        assert!(queue().is_ok());
+    }
     reject_other_bindings(resources, probe, &raw);
     reject_extra_reply(resources, probe, &raw).await;
     revoke_completed(resources, probe, &raw).await;
+    uncertain_effect(resources, probe, &raw).await;
+    cancellation(resources, probe, &raw).await;
     for layer in [None, Some(Layer::Council), Some(Layer::Export)] {
         for trace in REVOCATION {
             let mut frozen = snapshot(probe);
@@ -229,16 +308,13 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
                     }
                 };
                 if let Ok(done) = completion {
-                    done.finish(|value| {
-                        delivered.push(value);
-                        Ok(())
-                    })
-                    .unwrap();
+                    delivered.push(done.finish().unwrap());
                 }
             }
             if revoke == 3 {
                 withdraw(&mut cache);
             }
+            drained(&cache, u64::from(revoke >= 2)).await;
             for marker in ["started", "called"] {
                 assert_eq!(
                     run.join(marker).exists(),

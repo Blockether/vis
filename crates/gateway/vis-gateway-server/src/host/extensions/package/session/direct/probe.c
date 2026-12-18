@@ -53,6 +53,7 @@ int main(int argc, char **argv, char **env) {
     }
     puts("{\"id\":1,\"value\":{\"protocol_version\":1,\"capabilities\":[]}}");
     receive("bind");
+    mark("binding");
     if (strstr(line, "canary") || strstr(line, "prompt") || strstr(line, "environment") ||
         strstr(line, "source_dir") || strstr(line, "private-tool")) return 15;
 #ifdef EXTRA_BINDING
@@ -78,6 +79,12 @@ int main(int argc, char **argv, char **env) {
     // The host can revoke after a real tool start, before any response.
     if (direct) {
         while (access("release", F_OK) != 0) usleep(1000);
+        if (access("late", F_OK) == 0) {
+            puts("{\"id\":3,\"value\":\"done\"}");
+            fflush(stdout);
+            mark("effect");
+            return 0;
+        }
     }
     if (strstr(line, "private_id")) {
         puts("{\"id\":3,\"value\":91347}");

@@ -207,8 +207,10 @@ impl Jail {
     /// Start a host-approved stdio service in its own process group. This
     /// owns its lifetime only; it does not restrict filesystem or network access.
     pub fn spawn_owned_pipe(&self, command: &Command) -> io::Result<ProcessPipe> {
+        let stop = Stop::new().map_err(stage("create stop pipe"))?;
         let started = self.spawn(command, LaunchPolicy::default(), false)?;
         pipe(child_streams(
+            stop,
             started,
             true,
             #[cfg(target_os = "macos")]
@@ -271,6 +273,7 @@ fn start(
     let group = terminal;
     let launch = launch.with_launch(profile)?;
     let (child, streams) = child_streams(
+        Stop::new().map_err(stage("create stop pipe"))?,
         owned
             .jail
             .spawn(&command, launch, terminal)
@@ -300,6 +303,7 @@ fn unconfined(
     }
     let launch = LaunchPolicy::default().with_launch(profile)?;
     child_streams(
+        Stop::new().map_err(stage("create stop pipe"))?,
         owned
             .jail
             .spawn(&command, launch, false)
@@ -310,7 +314,10 @@ fn unconfined(
     )
 }
 
+// Allocate the stop pipe before spawn. Once the PID exists, take ownership
+// before any fallible operation so every error kills and reaps the child.
 fn child_streams(
+    stop: Arc<Stop>,
     Started {
         pid,
         stdin,
@@ -330,7 +337,7 @@ fn child_streams(
         status: None,
         #[cfg(target_os = "macos")]
         preserve: false,
-        stop: Stop::new().map_err(stage("create stop pipe"))?,
+        stop,
         pumps: Vec::new(),
         control: None,
     };

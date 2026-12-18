@@ -5,6 +5,7 @@ use super::*;
 
 pub(super) mod approval;
 pub(super) mod dispatch;
+pub(super) mod quota;
 use approval::Queued;
 use std::process::Command;
 use vis_gateway_core::extensions::capabilities::{
@@ -97,6 +98,7 @@ struct Leaf {
     run: PathBuf,
     root: PathBuf,
     jail: Jail,
+    reservation: Arc<quota::Reservation>,
     queued: Arc<Queued>,
 }
 
@@ -150,19 +152,16 @@ impl NativeLauncher for Leaf {
         {
             return Err(denied());
         }
-        let authorize = || self.queued.guard();
-        match self.queued.permit().isolation {
-            #[cfg(target_os = "macos")]
-            Isolation::Jailed => self.jail.spawn_leaf(&self.entry, &self.run, authorize),
-            #[cfg(not(target_os = "macos"))]
-            Isolation::Jailed => Err(denied()),
-            Isolation::LocalUnjailed => {
-                let _guard = authorize()?;
-                Launcher::unconfined(self.jail.clone(), self.run.clone(), self.run.clone())
-                    .with_nonblocking_input()
-                    .spawn(command, purpose, stdio)
-            }
+        #[cfg(target_os = "macos")]
+        if self.queued.permit().isolation == Isolation::Jailed {
+            let process = self.jail.spawn_leaf(&self.entry, &self.run, || {
+                let guard = self.queued.guard()?;
+                self.reservation.start()?;
+                Ok(guard)
+            })?;
+            return Ok(quota::track(process, self.reservation.clone()));
         }
+        Err(denied())
     }
 }
 
@@ -171,6 +170,7 @@ async fn execute(
     snapshot: &Snapshot,
     resources: &Path,
     queued: Arc<Queued>,
+    reservation: Arc<quota::Reservation>,
     call: CallId,
     arguments: Object,
 ) -> io::Result<Value> {
@@ -209,6 +209,7 @@ async fn execute(
         root: snapshot.root.clone(),
         run: run.clone(),
         jail,
+        reservation,
         queued: queued.clone(),
     };
     let worker = PackageRuntime::native(

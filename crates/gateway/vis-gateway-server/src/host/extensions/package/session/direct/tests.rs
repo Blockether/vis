@@ -222,7 +222,7 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
     for (case, revoke) in [
         ("admit", 3),
         ("spawn", 4),
-        ("dispatch", 7),
+        ("dispatch", usize::MAX),
         ("queued", usize::MAX),
         ("delivery", usize::MAX),
         ("scope", usize::MAX),
@@ -241,6 +241,10 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             fs::write(snapshot.root.join("extra"), "not approved").unwrap();
         }
         let hash = vis_codec::etag::sha256(&fs::read(&snapshot.installed).unwrap());
+        // Periodic checks while the worker is silent must not advance the trace.
+        let binding = snapshot.scratch.0.join("direct/binding");
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ready = completed.clone();
         let count = AtomicUsize::new(0);
         let review: Review = Arc::new(move || {
             let step = count.fetch_add(1, Ordering::SeqCst);
@@ -250,7 +254,7 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
                     jail_configured: true,
                     jail_available: true,
                 },
-                step != revoke,
+                step != revoke && !(case == "dispatch" && binding.exists()),
                 &[],
                 hash,
                 &tree,
@@ -278,16 +282,14 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             if case == "queued" && step >= 3 {
                 authority.grants.get_mut(&Layer::Export).unwrap().revision = 2.try_into().unwrap();
             }
-            // Hello, bind, call and six rejected reverse requests precede delivery.
-            if case == "delivery" && step >= 14 {
+            if case == "delivery" && ready.load(Ordering::SeqCst) {
                 authority.grants.remove(&Layer::Policy);
             }
             Current::new(current, authority, 10)
         });
-        let mut cache = Cache::default();
+        let mut cache = Cache::isolated();
         cache.approve(review().unwrap(), 50, &review).unwrap();
         let queued = cache.queue(review).unwrap();
-        let mut delivered = None;
         let result = async {
             let pending = dispatch::Pending::prepare(
                 queued,
@@ -304,15 +306,13 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
                 })
                 .unwrap(),
             )?;
-            pending
+            let done = pending
                 .run(CallId(
                     if case == "private_id" { case } else { "probe" }.into(),
                 ))
-                .await?
-                .finish(|value| {
-                    delivered = Some(value);
-                    Ok(())
-                })
+                .await?;
+            completed.store(true, Ordering::SeqCst);
+            done.finish()
         }
         .await;
         let run = snapshot.scratch.0.join("direct");
@@ -345,11 +345,9 @@ async fn real_leaf_rechecks_before_spawn_and_call_and_rejects_all_callbacks() {
             );
         }
         if case == "success" {
-            result.unwrap();
-            assert_eq!(delivered, Some(json!("done")));
+            assert_eq!(result.unwrap(), json!("done"));
         } else {
             assert!(result.is_err());
-            assert!(delivered.is_none());
         }
     }
     assert!(sibling.wait().unwrap().success());

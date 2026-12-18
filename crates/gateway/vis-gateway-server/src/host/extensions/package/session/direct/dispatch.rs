@@ -4,9 +4,10 @@ use super::{
     Snapshot,
     approval::{Cache, Queued, Review},
     denied, execute,
+    quota::Reservation,
 };
 use serde_json::{Map, Value};
-use std::{io, path::Path, sync::Arc, time::Duration};
+use std::{io, path::Path, sync::Arc};
 use vis_gateway_core::extensions::{
     capabilities::{Boundary, typed},
     packages::Scope,
@@ -21,6 +22,7 @@ pub(in super::super) struct Target<'a> {
 
 pub(in super::super) struct Pending<'a> {
     queued: Arc<Queued>,
+    reservation: Arc<Reservation>,
     snapshot: &'a Snapshot,
     resources: &'a Path,
     arguments: Map<String, Value>,
@@ -87,6 +89,10 @@ impl<'a> Pending<'a> {
         {
             return Err(denied());
         }
+        // A local unjailed worker can detach descendants outside this budget.
+        if permit.isolation != super::Isolation::Jailed {
+            return Err(denied());
+        }
         let arguments = typed::input(
             &permit.arguments,
             &permit.input,
@@ -97,6 +103,7 @@ impl<'a> Pending<'a> {
         )
         .ok_or_else(denied)?;
         Ok(Self {
+            reservation: Arc::new(queued.reserve()?),
             queued: Arc::new(queued),
             snapshot,
             resources,
@@ -109,14 +116,21 @@ impl<'a> Pending<'a> {
     }
 
     pub(super) async fn run(self, call: CallId) -> io::Result<Completion> {
-        let timeout =
-            Duration::from_millis(self.queued.permit().limits.timeout_ms.get().min(10_800_000));
-        let value = tokio::time::timeout(
-            timeout,
+        // Also fence off-thread startup and writes if this future is dropped.
+        struct Running(Arc<Queued>);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                self.0.stop();
+            }
+        }
+        let _running = Running(self.queued.clone());
+        let value = tokio::time::timeout_at(
+            self.queued.deadline.into(),
             execute(
                 self.snapshot,
                 self.resources,
                 self.queued.clone(),
+                self.reservation,
                 call,
                 self.arguments,
             ),
@@ -131,12 +145,10 @@ impl<'a> Pending<'a> {
 }
 
 impl Completion {
-    /// Deliver synchronously under the decision lock. Never reenter the cache.
-    pub(in super::super) fn finish(
-        self,
-        deliver: impl FnOnce(Value) -> io::Result<()>,
-    ) -> io::Result<()> {
-        let _guard = self.queued.guard().map_err(|_| denied())?;
-        deliver(self.value)
+    /// Transfer to the host by a single move. Never run a caller callback
+    /// between the deadline check and handoff.
+    pub(in super::super) fn finish(self) -> io::Result<Value> {
+        let _guard = self.queued.delivery().map_err(|_| denied())?;
+        Ok(self.value)
     }
 }

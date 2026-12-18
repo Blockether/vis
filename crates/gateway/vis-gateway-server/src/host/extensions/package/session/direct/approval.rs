@@ -1,8 +1,10 @@
 //! One host-owned consent slot per approval. Installation receipts and delegated
 //! grants cannot populate it. Never serialize it or keep it alive from a job.
+use super::quota::{Budget, Reservation};
 use super::{Boundary, Isolation, Key, Permit, denied};
 use crate::store::backend::Handle;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 use std::{
     io,
     num::NonZeroU64,
@@ -200,6 +202,7 @@ struct Decision {
 }
 
 pub(super) struct Guard<'a> {
+    _running: Option<MutexGuard<'a, bool>>,
     _epoch: tokio::sync::watch::Ref<'a, bool>,
     _decision: MutexGuard<'a, Option<u64>>,
     _artifact: Option<MutexGuard<'a, bool>>,
@@ -230,6 +233,7 @@ impl Decision {
         };
         *last = Some(current.now_at);
         Ok(Guard {
+            _running: None,
             _epoch: epoch,
             _decision: last,
             _artifact: artifact,
@@ -240,7 +244,7 @@ impl Decision {
 /// Dropping or replacing the slot invalidates all outstanding queue tickets,
 /// even when a new approval covers exactly the same operation.
 #[derive(Default)]
-pub(in super::super) struct Cache(Option<Arc<Decision>>);
+pub(in super::super) struct Cache(Option<Arc<Decision>>, #[cfg(test)] Option<Arc<Budget>>);
 
 impl Drop for Cache {
     fn drop(&mut self) {
@@ -249,6 +253,24 @@ impl Drop for Cache {
 }
 
 impl Cache {
+    #[cfg(test)]
+    pub(super) fn isolated() -> Self {
+        Self(None, Some(Arc::default()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn counts(&self) -> (u64, usize) {
+        self.1.as_ref().unwrap().counts()
+    }
+
+    fn budget(&self, permit: &Permit) -> io::Result<Arc<Budget>> {
+        #[cfg(test)]
+        if let Some(budget) = &self.1 {
+            return Ok(budget.clone());
+        }
+        super::quota::for_export(permit)
+    }
+
     /// Only after explicit local consent to the displayed binding and deadline.
     pub(in super::super) fn approve(
         &mut self,
@@ -281,8 +303,21 @@ impl Cache {
 
     pub(in super::super) fn queue(&self, review: Review) -> io::Result<Queued> {
         let decision = self.0.as_ref().ok_or_else(denied)?;
+        let timeout = Duration::from_millis(
+            decision
+                .binding
+                .permit
+                .limits
+                .timeout_ms
+                .get()
+                .min(10_800_000),
+        );
+        let deadline = Instant::now() + timeout;
         drop(decision.guard(&review)?);
         Ok(Queued {
+            deadline,
+            budget: self.budget(&decision.binding.permit)?,
+            running: Mutex::new(true),
             decision: decision.clone(),
             review,
         })
@@ -290,6 +325,9 @@ impl Cache {
 }
 
 pub(in super::super) struct Queued {
+    pub(super) deadline: Instant,
+    budget: Arc<Budget>,
+    running: Mutex<bool>,
     decision: Arc<Decision>,
     review: Review,
 }
@@ -322,7 +360,32 @@ impl Queued {
     }
 
     pub(super) fn guard(&self) -> io::Result<Guard<'_>> {
-        self.decision.guard(&self.review)
+        let mut guard = self.decision.guard(&self.review)?;
+        let running = self.running.lock().map_err(|_| denied())?;
+        if !*running || Instant::now() >= self.deadline {
+            return Err(denied());
+        }
+        guard._running = Some(running);
+        Ok(guard)
+    }
+
+    pub(super) fn reserve(&self) -> io::Result<Reservation> {
+        self.budget.reserve(self.permit().limits, self.deadline)
+    }
+
+    pub(super) fn stop(&self) {
+        *self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+
+    pub(super) fn delivery(&self) -> io::Result<Guard<'_>> {
+        let guard = self.decision.guard(&self.review)?;
+        if Instant::now() >= self.deadline {
+            return Err(denied());
+        }
+        Ok(guard)
     }
 }
 
@@ -330,6 +393,34 @@ impl Queued {
 mod tests {
     use super::*;
     use crate::host::extensions::package::session::direct::tests::approval::valid;
+
+    #[test]
+    fn separate_approvals_share_the_export_even_after_reapproval() {
+        let review = valid(10);
+        let mut a = Cache::default();
+        let mut b = Cache::default();
+        for cache in [&mut a, &mut b] {
+            cache.approve(review().unwrap(), 50, &review).unwrap();
+        }
+        let ticket = a.queue(review.clone()).unwrap();
+        let slot = ticket.reserve().unwrap();
+        assert!(b.queue(review.clone()).unwrap().reserve().is_err());
+        slot.start().unwrap();
+        drop((slot, ticket, a, b));
+        let mut fresh = Cache::default();
+        fresh.approve(review().unwrap(), 50, &review).unwrap();
+        assert!(fresh.queue(review).unwrap().reserve().is_err());
+    }
+
+    #[test]
+    fn expired_completion_cannot_cross_the_host_boundary() {
+        let review = valid(10);
+        let mut cache = Cache::isolated();
+        cache.approve(review().unwrap(), 50, &review).unwrap();
+        let mut queued = cache.queue(review).unwrap();
+        queued.deadline = Instant::now();
+        assert!(queued.delivery().is_err());
+    }
 
     #[test]
     fn retirement_between_review_and_write_denies_the_stale_snapshot() {
