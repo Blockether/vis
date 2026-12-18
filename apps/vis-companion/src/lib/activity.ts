@@ -489,6 +489,19 @@ export function mergeActivity(activities: readonly ActivityProjection[]): Activi
   return { state, counts, rows };
 }
 
+/** Calls that succeeded but whose check failed, such as a test run with failures. */
+export function failedVerdicts(activity: ActivityProjection): number {
+  const count = (rows: readonly ActivityRow[]): number =>
+    rows.reduce(
+      (total, row) =>
+        total +
+        (row.state === 'succeeded' && row.presentation?.verdict === 'failed' ? 1 : 0) +
+        count(row.children ?? []),
+      0,
+    );
+  return count(activity.rows);
+}
+
 /**
  * Close every invocation a snapshot still reports running, as the engine's
  * `settle-running` does when the enclosing evaluation ends. A snapshot taken before

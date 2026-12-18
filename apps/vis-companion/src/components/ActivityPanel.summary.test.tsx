@@ -124,3 +124,17 @@ describe('Activity presentation summary links', () => {
     expect(summary.querySelector('strong')).toHaveTextContent('bold');
   });
 });
+
+// Regression, session 9824ba74: js.run_tests ended 31 failed inside a call that succeeded.
+describe('Activity header with a failed check', () => {
+  it('counts a failed test verdict in the closed header', () => {
+    const projection = structuredClone(ACTIVITY_RESULTS);
+    projection.rows = [{
+      ...projection.rows[0], id: 'tests', operation: 'js.run_tests', state: 'succeeded',
+      children: undefined, error_summary: undefined, resources: [], evidence: [],
+      presentation: { headline: 'js.run_tests', summary: '31 failed, 23 passed', verdict: 'failed', content: [] },
+    }];
+    render(<ActivityPanel activity={projection} />);
+    expect(screen.getByRole('button', { name: 'Expand Activity' })).toHaveTextContent('1 fail');
+  });
+});

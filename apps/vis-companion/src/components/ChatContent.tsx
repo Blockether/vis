@@ -47,6 +47,7 @@ import {
   activityStatePart,
 } from './ActivityPanel';
 import {
+  failedVerdicts,
   mergeActivity,
   settleActivity,
   type ActivityProjection,
@@ -3228,6 +3229,7 @@ function StepDigest({
       ).length,
     failed:
       activity.counts.failed +
+      failedVerdicts(activity) +
       forms.filter(
         (form, index) =>
           form.error != null &&

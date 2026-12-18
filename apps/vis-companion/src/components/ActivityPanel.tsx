@@ -22,6 +22,7 @@ import {
   activityCopyText,
   activityHistoryCopyText,
   argumentGroups,
+  failedVerdicts,
   operationGroups,
   mergeActivity,
   type OperationGroup,
@@ -1640,8 +1641,10 @@ export function ActivityPanel({
     (activity) =>
       activity.history && (activity.history.after > 0 || activity.history.next_after !== null),
   );
+  // A check that ran but failed, such as a test run with failures, counts as failed here.
+  const stateCounts = { ...activity.counts, failed: activity.counts.failed + failedVerdicts(activity) };
   const states = (['running', 'failed', 'cancelled'] as const).flatMap((state) =>
-    activity.counts[state] ? [activityStatePart(activity.counts[state], state)] : [],
+    stateCounts[state] ? [activityStatePart(stateCounts[state], state)] : [],
   );
   const tally: readonly ActivityCostPart[] = [
     ...(partial

@@ -863,6 +863,44 @@ describe('a Python evaluation without detected Activity', () => {
     },
   );
 
+  // Regression, session 9824ba74: js.run_tests ended 31 failed, but the call itself succeeded.
+  // The closed digest said nothing, so the outcome was gone once the turn ended.
+  it('counts a check whose verdict failed as a failure in the closed digest', () => {
+    const painted = render(
+      <AssistantMessage
+        turn={turnWith({
+          source: 'await js.run_tests()',
+          duration_ms: 4100,
+          activity: {
+            state: 'succeeded',
+            counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+            rows: [
+              {
+                id: 'tests-1',
+                sequence: 1,
+                operation: 'js.run_tests',
+                presenter: 'tests',
+                state: 'succeeded',
+                summary: '',
+                resources: [],
+                evidence: [],
+                presentation: {
+                  headline: 'js.run_tests',
+                  summary: '31 failed, 23 passed',
+                  verdict: 'failed',
+                  content: [],
+                },
+              },
+            ],
+          },
+        })}
+      />,
+    );
+    const digest = painted.container.querySelector<HTMLElement>('[data-step-digest]')!;
+    expect(digest).toHaveAttribute('aria-label', 'Expand steps: 1 failed');
+    expect(digest.querySelector('.text-err-ink')).toHaveTextContent('1 failed');
+  });
+
   it('enhances the same receipt when semantic activity arrives', () => {
     const runningTurn = turnWith({ source: 'answer = search()' }, 'running');
     const painted = renderOpenSteps(<AssistantMessage turn={runningTurn} streaming />);
