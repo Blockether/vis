@@ -1182,13 +1182,24 @@ fn attach_input(user: &mut Message, row: &serde_json::Map<String, Value>) {
         };
         user.parts.push(content.into());
     } else if let Some(image) = data.filter(|data| image_bytes(media, data)) {
-        user.parts.push(
-            canonical::Content::Image {
-                url: format!("data:{media};base64,{image}"),
-                detail: None,
+        let bytes = vis_codec::base64::base64_decode(image).unwrap_or_default();
+        let url = match crate::image_fit::fit(&bytes) {
+            Ok(None) => format!("data:{media};base64,{image}"),
+            Ok(Some(scaled)) => {
+                let name = row
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .unwrap_or("image");
+                let text = format!("Image {name}: {}", scaled.note());
+                user.parts.push(canonical::Content::Text { text }.into());
+                let data = vis_codec::base64::base64_encode(&scaled.bytes);
+                format!("data:{};base64,{data}", scaled.media_type)
             }
-            .into(),
-        );
+            // A provider would refuse the whole turn for this picture.
+            Err(()) => return,
+        };
+        user.parts
+            .push(canonical::Content::Image { url, detail: None }.into());
     }
 }
 
@@ -3254,6 +3265,23 @@ mod tests {
         assert!(
             matches!(&user.parts[2].content,super::canonical::Content::Video{data,..} if data=="AQID")
         );
+    }
+
+    #[test]
+    fn a_tall_uploaded_screenshot_is_scaled_down_not_refused() {
+        let mut user = text_message(Role::User, "look");
+        let data = vis_codec::base64::base64_encode(&crate::image_fit::tests::png(780, 14_000));
+        let row = serde_json::json!({"media_type":"image/png","base64":data,"filename":"shot.png"});
+        super::attach_input(&mut user, row.as_object().unwrap());
+        assert!(matches!(&user.parts[1].content,
+            super::canonical::Content::Text{text} if text.contains("shot.png: scaled down from 780x14000 px")));
+        let super::canonical::Content::Image { url, .. } = &user.parts[2].content else {
+            panic!("no image part");
+        };
+        let png =
+            vis_codec::base64::base64_decode(url.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().height(), 2000);
     }
 
     #[test]

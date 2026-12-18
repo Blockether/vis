@@ -29,6 +29,7 @@ mod events;
 mod host;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod identity_files;
+mod image_fit;
 mod log_retention;
 #[cfg(unix)]
 mod login_env;

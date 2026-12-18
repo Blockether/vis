@@ -4726,6 +4726,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "image",
  "libc",
  "md5",
  "notify 8.2.2",

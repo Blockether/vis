@@ -240,7 +240,13 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
         {
             Some("image replay budget")
         } else if let Some(bytes) = db.attachment_bytes(&info.id)? {
-            if vis_tools::native::file_image(&bytes) == Some(info.media_type.as_str()) {
+            if vis_tools::native::file_image(&bytes) != Some(info.media_type.as_str()) {
+                Some("invalid image bytes")
+            } else if let Ok(scaled) = crate::image_fit::fit(&bytes) {
+                let note = scaled.as_ref().map(|s| format!(", {}", s.note()));
+                let (bytes, media_type) = scaled.map_or((bytes, info.media_type.as_str()), |s| {
+                    (s.bytes, s.media_type)
+                });
                 let base64 = vis_codec::base64::base64_encode(&bytes);
                 used = used.saturating_add(base64.len());
                 count = count.saturating_add(1);
@@ -250,17 +256,18 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
                     [
                         Content::Text {
                             text: format!(
-                                "Image {} ({}) from {}",
+                                "Image {} ({}) from {}{}",
                                 info.id,
                                 vis_engine::context::inline(
                                     info.filename.as_deref().unwrap_or("image")
                                 ),
-                                scope_label(scope)
+                                scope_label(scope),
+                                note.unwrap_or_default()
                             ),
                         }
                         .into(),
                         Content::Image {
-                            url: format!("data:{};base64,{base64}", info.media_type),
+                            url: format!("data:{media_type};base64,{base64}"),
                             detail: None,
                         }
                         .into(),
@@ -268,7 +275,7 @@ fn select(db: &dyn db::Store, candidates: Vec<Candidate>) -> db::Result<ImageRep
                 ));
                 None
             } else {
-                Some("invalid image bytes")
+                Some("image too large to scale")
             }
         } else {
             Some("bytes unavailable")
@@ -852,6 +859,32 @@ mod tests {
         assert!(labels(&replay)[0].contains("new"));
         assert_eq!(replay.omitted[0].1["filename"], "old");
         assert_eq!(replay.omitted[0].1["reason"], "image replay budget");
+    }
+
+    #[test]
+    fn a_picture_over_the_provider_side_limit_is_scaled_down() {
+        let (db, run) = setup();
+        let tall = db::NewAttachment {
+            base64: Some(vis_codec::base64::base64_encode(
+                &crate::image_fit::tests::png(780, 14_000),
+            )),
+            ..image("tall")
+        };
+        append(&db, &run, vec![tall]);
+        let replay = plan(&db, &run, 2, &[]);
+        assert!(replay.omitted.is_empty());
+        assert!(labels(&replay)[0].contains("scaled down from 780x14000 px"));
+        let url = replay
+            .parts()
+            .find_map(|p| match &p.content {
+                Content::Image { url, .. } => Some(url.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let data = url.strip_prefix("data:image/png;base64,").unwrap();
+        let bytes = vis_codec::base64::base64_decode(data).unwrap();
+        let side = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((side.width(), side.height()), (111, 2000));
     }
 
     #[test]

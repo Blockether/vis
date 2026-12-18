@@ -5,6 +5,7 @@
 | `core-foundation` | Own Keychain query values and results | Existing locked crate, small macOS wrappers |
 | `security-framework-sys` | Store device-local wrapping keys without prompts | Existing locked bindings to the macOS system framework |
 | `vis-crypto` | Verify local bootstrap identities | Optional; adds both signature backends and JSON proofs on Unix |
+| `image` | Scale pictures over 2000 px down before a model request | Existing locked crate (from `vis-tui`); PNG, JPEG, GIF and WebP codecs |
 | `zeroize` | Clear identity wrapping keys and plaintext buffers on drop | Existing locked crate; small buffer wipe routines on Unix |
 | `vis-python-runtime` | Check the system interpreter probe | Probe text and decoder only |
 | `vis-cli` | Parse commands and render pinned help | CLI text and validation alone |
