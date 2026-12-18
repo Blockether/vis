@@ -1,5 +1,7 @@
 """One tool result prints as a summary and reads as every field it holds."""
 
+import contextlib
+import io
 import json
 import pickle
 import sys
@@ -243,6 +245,16 @@ class PrintedTest(unittest.TestCase):
         self.assertIs(rows, session_display.result("py.run_tests", rows))
         headless = {"passed": "many"}
         self.assertIs(headless, session_display.result("py.run_tests", headless))
+
+    def test_a_print_envelope_prints_its_text_and_answers_its_value(self):
+        # An edit answers {"__vis_print__", "value"}; the model sees the diffstat only.
+        diffstat = "src/a.py | 2 +-"
+        envelope = {"__vis_print__": None, "value": diffstat}
+        self.assertEqual(diffstat, session_bindings.result("session.edit", envelope))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            value = session_bindings.result("session.edit", {"__vis_print__": "note", "value": 1})
+        self.assertEqual((1, "note\n"), (value, out.getvalue()))
 
     def test_a_gathered_list_prints_each_summary(self):
         # `gather` answers a list, so each slot prints through its own summary.

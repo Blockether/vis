@@ -118,6 +118,11 @@ def result(tool, value):
         # Keep language fields on the mapping and use the SDK text for display.
         return session_display.result(tool, value)
     value = checked(value)
+    if isinstance(value, dict) and value.keys() == {"__vis_print__", "value"}:
+        # The contract print envelope: print the text if any, answer the value.
+        if value["__vis_print__"] is not None:
+            print(value["__vis_print__"])
+        value = value["value"]
     if isinstance(value, dict) and "__vis_page__" in value:
         return value["__vis_page__"]["text"]
     if tool == "session.apropos" and isinstance(value, dict):
