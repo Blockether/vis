@@ -30,6 +30,14 @@ describe('goal usage footer', () => {
     },
   );
 
+  // Regression: on phones the stats wrapped onto a second line.
+  it('keeps the stats on one line at every width', () => {
+    const view = render(<AssistantMessage turn={goalTurn} />);
+    const line = view.container.querySelector('footer > div');
+    expect(line).toHaveClass('overflow-hidden', 'text-ellipsis', 'whitespace-nowrap');
+    expect(line).not.toHaveClass('wrap-anywhere');
+  });
+
   it('shows the measured generation rate before cost on a completed reply', () => {
     const view = render(<AssistantMessage turn={{ ...goalTurn, request: 'Hello', tokens_per_second: 42.56 }} />);
     expect(view.container.querySelector('footer')).toHaveTextContent('100→20 ↺ 70 · 42.6 tok/s · ~$0.0123');
