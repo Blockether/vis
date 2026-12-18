@@ -68,7 +68,7 @@ describe('a desk keeps the list beside the conversation', () => {
     view.unmount();
   });
 
-  it('walks subagent visits with the history arrows and no extra parent chevron', async () => {
+  it('walks subagent visits with ← and the history arrows', async () => {
     const restoreDensity = onADesk();
     const lead = listSession({ id: 'lead', title: 'Leader session' });
     const child = listSession({
@@ -87,12 +87,12 @@ describe('a desk keeps the list beside the conversation', () => {
       }],
     });
     restore = () => { view.restore(); restoreDensity(); };
-    fireEvent.click(await screen.findByRole('button', { name: /→ Child task/ }));
+    await screen.findByRole('heading', { name: /→ Child task/ });
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
     await waitFor(() => expect(window.location.hash).toContain('#/s/lead'));
     fireEvent.click(screen.getByRole('button', { name: 'Previous session' }));
     await waitFor(() => expect(window.location.hash).toContain('#/s/child'));
-    await screen.findByRole('button', { name: /→ Child task/ });
-    expect(document.querySelector('header > button[data-parent-link]')).toBeNull();
+    await screen.findByRole('heading', { name: /→ Child task/ });
     fireEvent.click(screen.getByRole('button', { name: 'Next session' }));
     await waitFor(() => expect(window.location.hash).toContain('#/s/lead'));
     view.unmount();

@@ -113,7 +113,7 @@ describe("the phone's back button", () => {
       ],
     });
     restore = view.restore;
-    await screen.findAllByTitle('Open the parent session');
+    await screen.findByRole('heading', { name: /→ Child task/ });
 
     act(() => native.back?.());
 
@@ -204,7 +204,7 @@ describe("the phone's back button", () => {
     fireEvent.click(await screen.findByRole('button', { name: /^verify/i }));
 
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/s\/child/));
-    await screen.findAllByTitle('Open the parent session');
+    await screen.findByRole('heading', { name: /→ Child task/ });
     expect(leaderPane.isConnected).toBe(true);
     expect(leaderPane.hasAttribute('inert')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Previous session' }));

@@ -25,9 +25,6 @@ import {
 } from './icons';
 import { Button } from '@/components/ui/button';
 
-const PARENT_PATH_CLASS =
-  'block max-w-full truncate rounded-none text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent';
-
 const GOAL_STATUS = Object.fromEntries(GOAL_STATUSES.map(({ status, title }) => [status, title]));
 
 
@@ -75,8 +72,6 @@ export type SessionHeaderCommands = Readonly<{
   onMenuOpen?: () => void;
   promptAudit?: () => void;
   settings?: () => void;
-  /** Open the session that started this subagent session. */
-  openParent?: (sid: string) => void;
 }>;
 
 /**
@@ -184,7 +179,6 @@ export function SessionHeader({
   // A complete goal leaves the header: the transcript keeps the final reply of the model.
   const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
   const path = model.agentPath;
-  const openParent = commands.openParent;
   return (
     /* On iPhone the entire session row sits below the island, with the header
        background extending behind it. iPad has no island; browsers keep their
@@ -196,22 +190,14 @@ export function SessionHeader({
       {navigation}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-1 mouse:px-4 py-1 mouse:py-0">
         <h1 className="flex items-center text-title font-semibold text-white mouse:text-body">
-          {/* A subagent session names its path from the leader instead of its title, and the
-              path opens the parent session. */}
-          {path && openParent ? (
-            <Button
-              variant="plain"
-              nativeClick
-              className={PARENT_PATH_CLASS}
-              type="button"
-              title="Open the parent session"
-              data-parent-link
-              onClick={() => openParent(path.parentId)}
-            >
+          {/* A subagent session names its path from the leader instead of its title. ← and →
+              move along it. */}
+          {path ? (
+            <span className="truncate" data-agent-path>
               <PathStep step={path.parent} />
               {' → '}
               <PathStep step={path.self} />
-            </Button>
+            </span>
           ) : (
             <span className="truncate">{model.title}</span>
           )}

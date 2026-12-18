@@ -114,7 +114,7 @@ describe('a subagent session', () => {
     expect(screen.queryByRole('button', { name: /^(Send|Queue) message$/ })).toBeNull();
   });
 
-  it('opens the parent from the title without a separate chevron', async () => {
+  it('opens the parent with ←, and its path is no link', async () => {
     const opened: string[] = [];
     renderSessionScreen({
       session: sessionFixture({ title: 'Fix the parser', agent: { role: 'subagent', parent_id: 'lead', leader_id: 'lead' } }),
@@ -122,8 +122,8 @@ describe('a subagent session', () => {
       onOpenSession: (sid) => void opened.push(sid),
     });
     await screen.findByRole('heading', { name: 'leader → Fix the parser' });
-    expect(document.querySelector('header > button[data-parent-link]')).toBeNull();
-    fireEvent.click(screen.getByTitle('Open the parent session'));
+    expect(screen.queryByRole('button', { name: 'leader → Fix the parser' })).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
     expect(opened).toEqual(['lead']);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();
   });
