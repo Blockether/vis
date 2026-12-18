@@ -47,7 +47,7 @@ pub(in crate::host) fn clear() {
     });
 }
 
-struct NoCalls;
+pub(super) struct NoCalls;
 impl HostCalls for NoCalls {
     fn call(&self, _: HostRequest, _: CallbackCancel) -> Result<HostResult, HostFailure> {
         Err(HostFailure)

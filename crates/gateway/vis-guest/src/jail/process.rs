@@ -1,9 +1,12 @@
 //! Confined child and platform-specific ownership of descendants.
 
+#[cfg(target_os = "macos")]
+mod leaf;
+
 use super::abi::{Jail, LaunchPolicy, Started};
 use crate::native::{
-    CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment, PackageOperation,
-    StopScope, WorkerProcess,
+    CommandPaths, ControlPipes, LaunchPurpose, LaunchStdio, Package, PackageEnvironment,
+    PackageOperation, StopScope, WorkerProcess,
 };
 use std::{
     fmt,
@@ -128,7 +131,11 @@ impl Launcher {
         tool.environment.apply(&mut command);
         let mut input = serde_json::to_vec(tool.request).map_err(io::Error::other)?;
         input.push(b'\n');
-        let mode = if self.confined { "confined worker" } else { "unconfined worker" };
+        let mode = if self.confined {
+            "confined worker"
+        } else {
+            "unconfined worker"
+        };
         let (mut child, streams) = self.start(command, &profile, false).map_err(stage(mode))?;
         let (bytes, status) = exchange_package(
             &mut child,
@@ -236,7 +243,9 @@ fn start(
     let launch = LaunchPolicy {
         confined: true,
         explicit_env: profile.explicit_env,
-        profile: Some(seatbelt::compile(profile, &owner, home, temp).map_err(stage("compile profile"))?),
+        profile: Some(
+            seatbelt::compile(profile, &owner, home, temp).map_err(stage("compile profile"))?,
+        ),
         ..LaunchPolicy::default()
     };
     #[cfg(target_os = "linux")]
@@ -253,7 +262,10 @@ fn start(
     let group = terminal;
     let launch = launch.with_launch(profile)?;
     let (child, streams) = child_streams(
-        owned.jail.spawn(&command, launch, terminal).map_err(stage("spawn jailed child"))?,
+        owned
+            .jail
+            .spawn(&command, launch, terminal)
+            .map_err(stage("spawn jailed child"))?,
         group,
         #[cfg(target_os = "macos")]
         Some((Arc::clone(owned), owner)),
@@ -269,13 +281,20 @@ fn start(
 
 /// Start a child without confinement. It still gets the profile's launch
 /// steps and passed descriptors, such as the session channel.
-fn unconfined(owned: &Arc<Owned>, mut command: Command, profile: &Profile) -> io::Result<(Child, Streams)> {
+fn unconfined(
+    owned: &Arc<Owned>,
+    mut command: Command,
+    profile: &Profile,
+) -> io::Result<(Child, Streams)> {
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
     }
     let launch = LaunchPolicy::default().with_launch(profile)?;
     child_streams(
-        owned.jail.spawn(&command, launch, false).map_err(stage("spawn unconfined child"))?,
+        owned
+            .jail
+            .spawn(&command, launch, false)
+            .map_err(stage("spawn unconfined child"))?,
         true,
         #[cfg(target_os = "macos")]
         None,
@@ -372,7 +391,10 @@ impl crate::native::Launcher for Launcher {
         purpose: LaunchPurpose,
         stdio: LaunchStdio,
     ) -> io::Result<Box<dyn WorkerProcess>> {
-        let mut profile = self.policy.profile(&purpose).map_err(stage("build jail policy"))?;
+        let mut profile = self
+            .policy
+            .profile(&purpose)
+            .map_err(stage("build jail policy"))?;
         if let (Some(channel), LaunchPurpose::Session { .. }) = (&self.channel, &purpose) {
             profile.pass_fds.push(vis_policy::PassFd {
                 source: channel.as_raw_fd(),
@@ -383,13 +405,28 @@ impl crate::native::Launcher for Launcher {
         if purpose.run_dir().is_none() {
             return self.spawn_command(command, &profile, stdio, None);
         }
-        let mode = if self.confined { "confined worker" } else { "unconfined worker" };
+        let mode = if self.confined {
+            "confined worker"
+        } else {
+            "unconfined worker"
+        };
         let (mut child, streams) = self.start(command, &profile, false).map_err(stage(mode))?;
-        let write = streams.stdin.ok_or_else(|| io::Error::other("Missing child input"))?;
-        let read = streams.stdout.ok_or_else(|| io::Error::other("Missing child output"))?;
+        let write = streams
+            .stdin
+            .ok_or_else(|| io::Error::other("Missing child input"))?;
+        let read = streams
+            .stdout
+            .ok_or_else(|| io::Error::other("Missing child output"))?;
         child.control = Some(ControlPipes::new(write, read));
         if let Some(stderr) = streams.stderr {
-            child.pumps.push(pump(stderr, stdio.stderr.into_iter().collect(), Arc::clone(&child.stop)).map_err(stage("start stderr pump"))?);
+            child.pumps.push(
+                pump(
+                    stderr,
+                    stdio.stderr.into_iter().collect(),
+                    Arc::clone(&child.stop),
+                )
+                .map_err(stage("start stderr pump"))?,
+            );
         }
         Ok(Box::new(child))
     }
@@ -640,15 +677,7 @@ impl Child {
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
         loop {
             // SAFETY: this child belongs to us, and waitid writes a siginfo_t.
-            if unsafe {
-                libc::waitid(
-                    libc::P_PID,
-                    pid,
-                    info.as_mut_ptr(),
-                    flags,
-                )
-            } == 0
-            {
+            if unsafe { libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), flags) } == 0 {
                 // SAFETY: waitid succeeded. Zero si_pid means no child was ready.
                 let status = unsafe { info.assume_init() };
                 // SAFETY: waitid reports child status in the SIGCHLD fields.
@@ -693,7 +722,8 @@ impl Child {
             return false;
         };
         // SAFETY: the buffer holds two PIDs and bytes is its full size.
-        let count = unsafe { libc::proc_listpgrppids(self.pid, members.as_mut_ptr().cast(), bytes) };
+        let count =
+            unsafe { libc::proc_listpgrppids(self.pid, members.as_mut_ptr().cast(), bytes) };
         count == 1 && members[0] == self.pid
     }
 
@@ -769,8 +799,17 @@ impl WorkerProcess for Child {
     fn signal(&mut self, scope: StopScope, force: bool) -> io::Result<()> {
         self.capture_descendants(scope)?;
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
-        let root = self.group_or_root_signal(signal, scope == StopScope::Tree)
-            .map_err(|error| io::Error::new(error.kind(), format!("stop worker pid={} signal={signal} scope={scope:?}: {error}", self.pid)));
+        let root = self
+            .group_or_root_signal(signal, scope == StopScope::Tree)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "stop worker pid={} signal={signal} scope={scope:?}: {error}",
+                        self.pid
+                    ),
+                )
+            });
         #[cfg(target_os = "macos")]
         if scope == StopScope::Tree
             && force
@@ -1121,8 +1160,13 @@ mod channel_tests {
             jail,
             |purpose: &LaunchPurpose| {
                 let run = purpose.run_dir().unwrap().to_owned();
-                let paths = WorkerPaths { run_directory: run, boot_read_paths: vec![] };
-                Profile::default().for_worker(&paths, &paths, None).map_err(io::Error::other)
+                let paths = WorkerPaths {
+                    run_directory: run,
+                    boot_read_paths: vec![],
+                };
+                Profile::default()
+                    .for_worker(&paths, &paths, None)
+                    .map_err(io::Error::other)
             },
             root.clone(),
             root.clone(),
@@ -1133,10 +1177,18 @@ mod channel_tests {
             .current_dir(&root)
             .args(["-c", r#"printf '%s' "$VIS_FD_CHANNEL" >&"$VIS_FD_CHANNEL""#]);
         let mut child = launcher
-            .spawn(command, LaunchPurpose::Session { run_dir: root.clone() }, LaunchStdio::default())
+            .spawn(
+                command,
+                LaunchPurpose::Session {
+                    run_dir: root.clone(),
+                },
+                LaunchStdio::default(),
+            )
             .unwrap();
         assert!(child.wait().unwrap().success());
-        gateway.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        gateway
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let mut got = [0_u8; 8];
         let size = gateway.recv(&mut got).unwrap();
         assert_eq!(&got[..size], SESSION_CHANNEL_FD.to_string().as_bytes());
@@ -1152,17 +1204,25 @@ mod channel_tests {
         let root = private.path().canonicalize().unwrap();
         let jail = super::super::Jail::load(std::path::Path::new(&resources), &root).unwrap();
         let (gateway, runtime) = UnixDatagram::pair().unwrap();
-        let launcher =
-            Launcher::unconfined(jail, root.clone(), root.clone()).with_session_channel(runtime.into());
+        let launcher = Launcher::unconfined(jail, root.clone(), root.clone())
+            .with_session_channel(runtime.into());
         let mut command = Command::new("/bin/sh");
         command
             .current_dir(&root)
             .args(["-c", r#"printf '%s' "$VIS_FD_CHANNEL" >&"$VIS_FD_CHANNEL""#]);
         let mut child = launcher
-            .spawn(command, LaunchPurpose::Session { run_dir: root.clone() }, LaunchStdio::default())
+            .spawn(
+                command,
+                LaunchPurpose::Session {
+                    run_dir: root.clone(),
+                },
+                LaunchStdio::default(),
+            )
             .unwrap();
         assert!(child.wait().unwrap().success());
-        gateway.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        gateway
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let mut got = [0_u8; 8];
         let size = gateway.recv(&mut got).unwrap();
         assert_eq!(&got[..size], SESSION_CHANNEL_FD.to_string().as_bytes());

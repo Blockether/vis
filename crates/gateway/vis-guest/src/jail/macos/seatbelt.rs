@@ -84,6 +84,25 @@ const PROGRAM_SERVICES: &[&str] = &[
     "com.apple.audio.coreaudiod",
 ];
 
+/// A direct native operation is a leaf, not a session or a host program.
+/// Do not inherit system.sb, session grants, shell rules or permission to fork.
+pub(crate) fn leaf(entry: &Path, run: &Path, owner: &CStr) -> io::Result<CString> {
+    let entry = quote(text(entry)?)?;
+    let run = quote(text(run)?)?;
+    let owner = quote(owner.to_str().map_err(io::Error::other)?)?;
+    let rules = format!(
+        r#"(version 1)(import "dyld-support.sb")(deny default)(deny process-fork)
+        (deny sysctl-read)(deny process-info*)
+        (allow mach-lookup (global-name "{MARK}")(global-name {owner}))
+        (allow process-exec (literal {entry}))
+        (allow file-map-executable (literal {entry})(subpath "/usr/lib")(subpath "/System/Library"))
+        (allow file-read* (literal {entry})(subpath "/usr/lib")(subpath "/System/Library")
+            (subpath "/private/var/db/dyld")(literal "/dev/urandom"))
+        (allow file-read* file-write* (subpath {run})(literal "/dev/null"))"#
+    );
+    CString::new(rules).map_err(|_| invalid("Invalid leaf profile"))
+}
+
 pub(crate) fn compile(
     profile: &Profile,
     owner: &CStr,

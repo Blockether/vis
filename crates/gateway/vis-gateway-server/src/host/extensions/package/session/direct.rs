@@ -1,0 +1,246 @@
+//! A direct call gets a fresh native process, never a session lane. No reverse
+//! service is delegable here: the pump checks NoCalls on every frame, including
+//! bind. This also excludes shell, host programs, MCP, jobs and nested tools.
+use super::*;
+use std::process::Command;
+use vis_gateway_core::extensions::capabilities::{
+    Boundary, Context, Delegation, Descriptor, Effects, Installation, Isolation, Limits,
+    ToolReview, arguments::Fields,
+};
+use vis_gateway_core::extensions::packages::Key;
+use vis_guest::native::{LaunchStdio, Launcher as NativeLauncher, WorkerProcess};
+
+fn denied() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "Direct worker confinement refused",
+    )
+}
+
+/// Mint from current trusted rows, not worker metadata. No broader profile is
+/// substituted when a helper or a platform cannot meet the leaf policy.
+#[derive(PartialEq, Eq)]
+pub(super) struct Permit {
+    isolation: Isolation,
+    boundary: Boundary,
+    provider: (String, String),
+    export: String,
+    tree: String,
+    manifest: [u8; 32],
+    operation: String,
+    package: Key,
+    arguments: Fields,
+    input: Object,
+    output: Object,
+    limits: Limits,
+    effects: Effects,
+    deterministic: bool,
+    idempotent: bool,
+    require_jail: bool,
+    version: String,
+}
+
+impl Permit {
+    pub(super) fn review(
+        active: &Descriptor<'_>,
+        tool: &ToolReview<'_>,
+        installation: &Installation<'_>,
+        delegation: &Delegation<'_>,
+        mut context: Context,
+        tree: &str,
+    ) -> io::Result<Self> {
+        context.jail_available &= cfg!(target_os = "macos");
+        let isolation = active
+            .export(Some(tool), Some(installation), Some(delegation), context)
+            .ok_or_else(denied)?;
+        let manifest = active.manifest;
+        if (!context.jail_configured && isolation == Isolation::Jailed)
+            || !matches!(tool.helpers, Some([]))
+            || !manifest.requested_host_permissions.is_empty()
+            || manifest.provider.package.runtime != native::KIND
+        {
+            return Err(denied());
+        }
+        Ok(Self {
+            isolation,
+            boundary: context.boundary,
+            tree: tree.into(),
+            provider: (
+                manifest.provider.gateway.into(),
+                manifest.provider.owner.into(),
+            ),
+            export: active.export_id.into(),
+            manifest: manifest.sha256,
+            operation: active.operation.into(),
+            package: manifest.provider.package.clone(),
+            arguments: active.arguments.clone(),
+            input: active.input_schema.clone(),
+            output: active.output_schema.clone(),
+            limits: active.limits,
+            effects: active.effects,
+            deterministic: active.deterministic,
+            idempotent: active.idempotent,
+            require_jail: delegation.require_jail,
+            version: manifest.version.into(),
+        })
+    }
+}
+
+type Review = Arc<dyn Fn() -> io::Result<Permit> + Send + Sync>;
+
+fn recheck(review: &Review, permit: &Permit) -> io::Result<()> {
+    if review()? == *permit {
+        Ok(())
+    } else {
+        Err(denied())
+    }
+}
+
+struct Leaf {
+    entry: PathBuf,
+    run: PathBuf,
+    root: PathBuf,
+    jail: Jail,
+    permit: Arc<Permit>,
+    review: Review,
+}
+
+impl NativeLauncher for Leaf {
+    fn spawn(
+        &self,
+        command: Command,
+        purpose: LaunchPurpose,
+        stdio: LaunchStdio,
+    ) -> io::Result<Box<dyn WorkerProcess>> {
+        if !matches!(&purpose,LaunchPurpose::Extension { run_dir } if run_dir == &self.run)
+            || command.get_program() != self.entry
+            || command.get_args().len() != 0
+            || command.get_current_dir() != Some(&self.run)
+            || command.get_envs().any(|(name, value)| {
+                !matches!(name.to_str(), Some("HOME" | "TMPDIR" | "VIS_HOME"))
+                    || value != Some(self.run.as_os_str())
+            })
+            || stdio.stdout.is_some()
+            || stdio.stderr.is_some()
+            || tree_digest(&self.root)? != self.permit.tree
+        {
+            return Err(denied());
+        }
+        let authorize = || recheck(&self.review, &self.permit);
+        match self.permit.isolation {
+            #[cfg(target_os = "macos")]
+            Isolation::Jailed => self.jail.spawn_leaf(&self.entry, &self.run, authorize),
+            #[cfg(not(target_os = "macos"))]
+            Isolation::Jailed => Err(denied()),
+            Isolation::LocalUnjailed => {
+                authorize()?;
+                Launcher::unconfined(self.jail.clone(), self.run.clone(), self.run.clone())
+                    .spawn(command, purpose, stdio)
+            }
+        }
+    }
+}
+
+/// Only for the host dispatcher. Keep the approved private snapshot alive for
+/// the entire call. The review callback must check the same principal, grant,
+/// boundary and active package at each use, including on the spawn thread.
+pub(super) async fn invoke(
+    snapshot: &Snapshot,
+    resources: &Path,
+    review: Review,
+    call: CallId,
+    arguments: Object,
+) -> io::Result<Value> {
+    let permit = Arc::new(review()?);
+    let entry = snapshot.native_entry.as_ref().ok_or_else(denied)?;
+    let bytes = fs::read(snapshot.root.join("vis-extension.json"))?;
+    if snapshot
+        .declaration
+        .pointer("/implementations/native/entry")
+        .and_then(Value::as_str)
+        != Some(&snapshot.implementation)
+        || snapshot.declaration["jail"] == false
+        || serde_json::from_slice::<Value>(&bytes)? != snapshot.declaration
+        || snapshot.name() != permit.package.name
+        || snapshot.declaration["version"] != permit.version
+        || vis_codec::etag::sha256(&bytes) != permit.manifest
+        || !snapshot.host_programs.is_empty()
+        || !snapshot.programs.is_empty()
+        || snapshot
+            .declaration
+            .get("permissions")
+            .is_some_and(|v| v.as_object().is_none_or(|o| !o.is_empty()))
+        || !declared_tools(&snapshot.declaration)
+            .any(|(group, tool)| group.is_none() && tool["id"] == permit.operation)
+        || native::entry(&snapshot.root, &snapshot.implementation)? != *entry
+    {
+        return Err(denied());
+    }
+    let run = snapshot.scratch.0.join("direct");
+    fs::DirBuilder::new().mode(0o700).create(&run)?;
+    let jail = Jail::load(resources, &run)?;
+    let launch = Leaf {
+        entry: entry.clone(),
+        root: snapshot.root.clone(),
+        run: run.clone(),
+        jail,
+        permit: permit.clone(),
+        review: review.clone(),
+    };
+    let worker = PackageRuntime::native(
+        entry.clone(),
+        run,
+        Arc::new(launch),
+        Arc::new(loose::NoCalls),
+        Namespace(snapshot.id.clone()),
+    )
+    .start_native()
+    .await
+    .map_err(|_| denied())?;
+    let check = || recheck(&review, &permit);
+    check()?;
+    worker
+        .hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            role: Role::Extension,
+            limits: Object::new(),
+        })
+        .await
+        .map_err(|_| denied())?;
+    check()?;
+    let bound = worker
+        .bind(Bind {
+            package: None,
+            environment: None,
+            package_dir: ".".into(),
+            declaration: snapshot.declaration.as_object().ok_or_else(denied)?.clone(),
+            implementation: snapshot.implementation.clone(),
+            prepared: Object::new(),
+            origin: None,
+            source_dir: None,
+            access_requests: None,
+        })
+        .await
+        .map_err(|_| denied())?;
+    if bound.grants.is_some() || bound.prompt.is_some() || !bound.bound.contains(&permit.operation)
+    {
+        return Err(denied());
+    }
+    check()?;
+    let result = worker
+        .call(Call {
+            package: None,
+            call,
+            target: permit.operation.clone(),
+            kind: CallKind::Tool,
+            arguments,
+            context: Object::new(),
+        })
+        .await
+        .map_err(|_| denied())?;
+    check()?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests;

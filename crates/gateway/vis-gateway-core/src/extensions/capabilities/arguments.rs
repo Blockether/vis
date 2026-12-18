@@ -9,7 +9,7 @@ mod input;
 pub type Fields = BTreeMap<String, Argument>;
 
 /// The provider reviews one source per key. A scalar cannot hide extra keys.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Argument {
     Fixed(Value),
     CallerScalar,

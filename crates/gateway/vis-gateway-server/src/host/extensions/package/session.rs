@@ -2,6 +2,15 @@
 
 mod automation;
 mod commands;
+#[cfg(unix)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the direct worker stays private until dispatch admission is wired"
+    )
+)]
+mod direct;
 pub(in crate::host::extensions) mod grants;
 mod installed;
 pub(in crate::host) mod loose;
