@@ -1275,9 +1275,10 @@ function PhoneFooterStats({ meta }: { meta: string }) {
         onClick={(event) => {
           // The panel spans the footer line it explains, right-aligned to the icon.
           const box = event.currentTarget.getBoundingClientRect();
-          const footer = event.currentTarget.parentElement?.getBoundingClientRect();
-          const width = Math.round(Math.max(footer?.width ?? 0, MIN_DETAILS_WIDTH));
-          const place = menuPosition(box, width);
+          const column = (event.currentTarget.closest('article') ?? event.currentTarget.parentElement)?.getBoundingClientRect();
+          const right = column?.right ?? box.right;
+          const width = Math.round(Math.max(column?.width ?? 0, MIN_DETAILS_WIDTH));
+          const place = menuPosition({ top: box.top, bottom: box.bottom, right }, width);
           setAt(place && { ...place, width });
         }}
       >

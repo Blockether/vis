@@ -49,19 +49,20 @@ describe('goal usage footer', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  // User request 2026-12-18: the details hugged their text on a phone. They span the
-  // footer line they explain and end at its icon.
-  it('spans the usage details across the footer line, right-aligned to the icon', () => {
+  // User request 2026-12-18: the details hugged their text on a phone, then stopped at the
+  // footer text. They span the whole message column.
+  it('spans the usage details across the message column', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const icon = this.getAttribute('aria-label') === 'Usage details';
-      const box = icon ? { left: 340, right: 356, width: 16 } : { left: 116, right: 356, width: 240 };
+      const column = this.tagName === 'ARTICLE';
+      const box = icon ? { left: 340, right: 356, width: 16 } : column ? { left: 14, right: 356, width: 342 } : { left: 116, right: 356, width: 240 };
       return { ...box, top: 400, bottom: 416, height: 16, x: box.left, y: 400, toJSON: () => ({}) } as DOMRect;
     });
     const view = render(<AssistantMessage turn={goalTurn} />);
     fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
     const dialog = view.getByRole('dialog');
-    expect(dialog.style.getPropertyValue('--menu-width')).toBe('240px');
-    expect(dialog.style.getPropertyValue('--menu-left')).toBe('116px');
+    expect(dialog.style.getPropertyValue('--menu-width')).toBe('342px');
+    expect(dialog.style.getPropertyValue('--menu-left')).toBe('14px');
   });
 
   it('lists only the stats the phone line leaves out', () => {
