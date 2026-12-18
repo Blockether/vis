@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useRef,
   useState,
@@ -82,6 +83,8 @@ interface Draft {
   at: Point;
   color: string;
   width: number;
+  left: string;
+  top: string;
   /** The font size on screen, in the layout pixels of the sheet. */
   screenSize: number;
   text: string;
@@ -192,6 +195,8 @@ export function AnnotationLayer({
     const ratio = canvas.clientWidth && canvas.width ? canvas.clientWidth / canvas.width : 1;
     const next: Draft = {
       at,
+      left: `${(at.x / canvas.width) * 100}%`,
+      top: `${(at.y / canvas.height) * 100}%`,
       color: pen.current.color,
       width,
       screenSize: textSizeFor({ width }) * ratio,
@@ -366,9 +371,9 @@ export function AnnotationLayer({
   );
 
   // Leaving the text tool, or the editor, keeps what was typed.
+  const finishText = useEffectEvent(commitDraft);
   useEffect(() => {
-    if (!active || tool !== 'text') commitDraft();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- commitDraft reads refs only.
+    if (!active || tool !== 'text') finishText();
   }, [active, tool]);
 
   function begin(event: ReactPointerEvent<HTMLCanvasElement>): void {
@@ -406,7 +411,6 @@ export function AnnotationLayer({
     }
   }
 
-  const canvas = canvasRef.current;
   const cursor =
     tool === 'select' ? 'pointer-events-none' : tool === 'text' ? 'cursor-text' : 'cursor-crosshair';
 
@@ -431,7 +435,7 @@ export function AnnotationLayer({
         onPointerUp={finish}
         onPointerCancel={finish}
       />
-      {draft && canvas ? (
+      {draft ? (
         <textarea
           aria-label="Text on image"
           rows={1}
@@ -447,8 +451,8 @@ export function AnnotationLayer({
           onPointerDown={(event) => event.stopPropagation()}
           className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-white/60 bg-transparent p-0 leading-[1.2] outline-none [field-sizing:content]"
           style={{
-            left: `${(draft.at.x / canvas.width) * 100}%`,
-            top: `${(draft.at.y / canvas.height) * 100}%`,
+            left: draft.left,
+            top: draft.top,
             color: draft.color,
             font: textFont(draft.screenSize),
           }}

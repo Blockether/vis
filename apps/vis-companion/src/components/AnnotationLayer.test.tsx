@@ -210,21 +210,26 @@ describe('the other tools', () => {
     expect(undo).toHaveBeenLastCalledWith(false);
   });
 
-  it('writes text where the sheet was tapped, on Enter', () => {
+  it.each(['Enter', 'tool change'])('writes text where the sheet was tapped on %s', (action) => {
     const changed = vi.fn();
-    const { canvas } = sheet('text', changed);
+    const { canvas, render } = sheet('text', changed);
     pointer(canvas, 'pointerdown', 20, 30);
     const field = host.querySelector('textarea');
     if (!field) throw new Error('no text field');
     expect(field.style.left).toBe('10%');
+    expect(field.style.top).toBe('15%');
     act(() => {
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
       set?.call(field, 'look here');
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    act(() => {
-      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
+    if (action === 'Enter') {
+      act(() => {
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    } else {
+      render('pen');
+    }
     expect(host.querySelector('textarea')).toBeNull();
     expect(changed).toHaveBeenLastCalledWith(1);
   });
