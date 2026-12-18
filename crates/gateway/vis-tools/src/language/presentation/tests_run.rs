@@ -318,7 +318,32 @@ fn gap_section(file: &FileCoverage) -> Value {
     section(&file.path, &summary, content)
 }
 
+/// A failure with no path and no line is the runner failing, such as `vitest run`.
+fn run_failure(result: &TestResult) -> Option<&TestFailure> {
+    match result.failures.as_slice() {
+        [failure] if failure.path.is_empty() && failure.line == 0 && result.passed == 0 => {
+            Some(failure)
+        }
+        _ => None,
+    }
+}
+
 pub fn test_presentation(label: &str, result: &TestResult) -> Value {
+    // The run itself failed: its name joins the head line and its reason is the body.
+    if let Some(failure) = run_failure(result) {
+        let name = line(&failure.test, 128);
+        let headline = if name.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{label} · {name}")
+        };
+        let mut content: Vec<_> = test_tally(result).into_iter().collect();
+        let message = dedent(&failure.message);
+        if !message.trim().is_empty() {
+            content.push(code(message.trim(), None));
+        }
+        return checks(&headline, &test_counts(result), content, Vec::new(), false);
+    }
     let mut summary = test_counts(result);
     let language = (!result.language.is_empty()
         && result.language.bytes().all(|b| b.is_ascii_lowercase())

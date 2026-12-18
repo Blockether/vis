@@ -116,6 +116,40 @@ fn tests_show_a_tally_nested_failure_compare_and_coverage_gaps() {
     assert!(!value.to_string().contains(&result.output));
 }
 
+// Regression: a vitest run that wrote no report drew `vitest run` as a failed test row
+// under the head. The runner's name belongs in the head line, its reason in the body.
+#[test]
+fn a_run_without_a_report_names_its_runner_in_the_head_line() {
+    let failure = TestFailure {
+        test: "vitest run".into(),
+        path: String::new(),
+        line: 0,
+        message: "vitest exited with status 0 and wrote no report.\n".into(),
+    };
+    let result = TestResult::of(
+        "javascript",
+        TestCounts {
+            total: 0,
+            passed: 0,
+            failed: 1,
+            skipped: 0,
+        },
+        10,
+        vec![failure],
+        "",
+        None,
+    );
+    let value = test_presentation("js.run_tests", &result);
+    assert_presentation(&value);
+    assert_eq!(value["headline"], "js.run_tests · vitest run");
+    assert_eq!(value["verdict"], "failed");
+    assert!(value.get("sections").is_none());
+    assert_eq!(
+        value["content"][1]["text"],
+        "vitest exited with status 0 and wrote no report."
+    );
+}
+
 #[test]
 fn build_repl_and_session_keep_content_in_reader_order() {
     let value = build_presentation(
