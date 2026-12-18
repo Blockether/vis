@@ -669,8 +669,8 @@ describe('composer response controls', () => {
       },
     });
     const chip = () => screen.getByRole('button', { name: 'Change provider and model' });
-    expect(chip()).not.toHaveTextContent('openrouter');
-    await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6-astra'));
+    expect(chip()).not.toHaveAttribute('title', expect.stringContaining('openrouter'));
+    await waitFor(() => expect(chip()).toHaveAttribute('title', 'openai-codex/gpt-6-astra'));
   });
 
   it('shows the model and the picker knobs without a settings read', async () => {
@@ -707,7 +707,7 @@ describe('composer response controls', () => {
       },
     });
     expect(screen.getByRole('button', { name: 'Change provider and model' }))
-      .toHaveTextContent('openai-codex/gpt-6.3-astra');
+      .toHaveAttribute('title', 'openai-codex/gpt-6.3-astra');
     await openPicker(user);
     expect(knobValue('Reasoning effort')).toBe('balanced');
     expect(knobValue('Verbosity')).toBe('low');
@@ -739,7 +739,7 @@ describe('composer response controls', () => {
       subscriptions: hub,
     });
     const chip = () => screen.getByRole('button', { name: 'Change provider and model' });
-    await waitFor(() => expect(chip()).toHaveTextContent('openai-codex/gpt-6.2-sol'));
+    await waitFor(() => expect(chip()).toHaveAttribute('title', 'openai-codex/gpt-6.2-sol'));
     await act(async () => finishRouter(fleet));
     // A wake reads the router again, which refreshes limits: sol ran out, so the
     // gateway now routes to claude.
@@ -747,11 +747,11 @@ describe('composer response controls', () => {
     act(() => window.dispatchEvent(new Event('online')));
     await waitFor(() => expect(routerReads).toBe(2));
     await act(async () => finishRouter(fleet));
-    await waitFor(() => expect(chip()).toHaveTextContent('anthropic-coding-plan/claude-sonnet-5-5'));
+    await waitFor(() => expect(chip()).toHaveAttribute('title', 'anthropic-coding-plan/claude-sonnet-5-5'));
     // A started turn shows the route the gateway picked for it.
     routed = spare;
     act(() => hub.emit({ type: 'turn.started', turn_id: 't1', request: 'hi' } as never));
-    await waitFor(() => expect(chip()).toHaveTextContent('openai/gpt-6.1-sol'));
+    await waitFor(() => expect(chip()).toHaveAttribute('title', 'openai/gpt-6.1-sol'));
   });
 
   it('uses the session model, not the global default, and follows model changes', async () => {
@@ -802,7 +802,8 @@ describe('composer response controls', () => {
         );
       }
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Change provider and model' })).toHaveTextContent(
+        expect(screen.getByRole('button', { name: 'Change provider and model' })).toHaveAttribute(
+          'title',
           `${sessionPref.provider}/${model}`,
         ),
       );
@@ -997,7 +998,7 @@ describe('composer response controls', () => {
     });
     const chip = await screen.findByRole('button', { name: 'Change provider and model' });
     await waitFor(() => expect(chip).toHaveAttribute('title', 'openai-codex/gpt-6-luna'));
-    expect(chip).toHaveTextContent('openai-codex/gpt-6-luna');
+    expect(chip).toHaveTextContent('gpt-6-luna');
     // A reopened session paints its own default on the first frame.
     expect(gateway.cachedDefaultModel('s1')).toEqual(own);
     // Another session keeps its own default.

@@ -2,7 +2,8 @@ import { useRef } from 'react';
 
 import { useCommands } from '../lib/commands';
 import { keepKeyboard } from '../lib/keyboard';
-import { Button } from '@/components/ui/button';
+import { ButtonBase } from '@/components/ui/button';
+import type { ReactNode } from 'react';
 
 type CycleControl = {
   label: string;
@@ -30,6 +31,8 @@ export type ComposerResponseControlsModel = {
   model: {
     value: string;
     title: string;
+    /** The provider's logo. */
+    mark?: ReactNode;
     /** Open the picker on this button. */
     choose: (anchor: HTMLElement | null) => void;
   };
@@ -40,56 +43,43 @@ export type ComposerResponseControlsModel = {
   speed?: CycleControl;
 };
 
-/** A phone shows only the model, so the chips beside it keep their room. */
-function ModelName({ value }: { value: string }) {
-  const cut = value.lastIndexOf('/') + 1;
-  return (
-    <span className="truncate">
-      {cut > 0 && <span className="hidden sm:inline">{value.slice(0, cut)}</span>}
-      {value.slice(cut)}
-    </span>
-  );
-}
-
-/** The model of the next turn. Its picker holds the other knobs. */
+/** The model of the next turn, in the composer's action row. Its picker holds the other knobs. */
 export function ComposerResponseControls({
   controls,
 }: {
   controls: ComposerResponseControlsModel;
 }) {
   const modelButton = useRef<HTMLButtonElement>(null);
-  // Only the model shows here. Its picker holds reasoning, verbosity, thinking and
-  // speed; the C-x m keys still step them without opening it.
+  const { model } = controls;
+  // The C-x m keys still step the knobs without opening the picker.
   const reasoning = controls.reasoning;
   useCommands({
-    'pick-model': () => controls.model.choose(modelButton.current),
+    'pick-model': () => model.choose(modelButton.current),
     'pick-reasoning':
       reasoning &&
       !reasoning.busy &&
-      ('cycle' in reasoning ? reasoning.cycle : () => controls.model.choose(modelButton.current)),
+      ('cycle' in reasoning ? reasoning.cycle : () => model.choose(modelButton.current)),
     'cycle-verbosity': controls.verbosity && !controls.verbosity.busy && controls.verbosity.cycle,
     'toggle-thinking-summary': controls.thinking && !controls.thinking.busy && controls.thinking.toggle,
     'cycle-codex-speed': controls.speed && !controls.speed.busy && controls.speed.cycle,
   });
+  // The logo names the provider, so the chip shows only the model.
+  const name = model.value.slice(model.value.lastIndexOf('/') + 1);
   return (
-    <div
+    <ButtonBase
+      ref={modelButton}
+      type="button"
       data-composer-controls
-      className="flex w-full items-center gap-2 pt-1 mouse:gap-3 mouse:pt-0.5"
       onPointerDown={keepKeyboard}
       onMouseDown={keepKeyboard}
+      onClick={(event) => model.choose(event.currentTarget)}
+      aria-label="Change provider and model"
+      title={model.title}
+      className="app-focus-ring inline-flex h-8 min-w-0 shrink items-center gap-1.5 px-1.5 text-ui text-dialog-foreground transition-colors hover:text-white mouse:h-7"
     >
-      <Button
-        variant="meta-picker"
-        size="sm"
-        className="min-w-0 shrink"
-        ref={modelButton}
-        onClick={(event) => controls.model.choose(event.currentTarget)}
-        aria-label="Change provider and model"
-        title={controls.model.title}
-      >
-        <ModelName value={controls.model.value} />
-      </Button>
-
-    </div>
+      {model.mark}
+      <span className="truncate">{name}</span>
+      {reasoning && <span className="shrink-0 text-dialog-hint">{reasoning.value}</span>}
+    </ButtonBase>
   );
 }

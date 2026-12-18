@@ -123,6 +123,7 @@ import { eventString, sessionEventBatch } from '../lib/session-stream';
 import { speechOutput } from '../lib/speech';
 import { splitScreen } from '../lib/split-screen';
 import { ProviderRouterDialog, type PickerKnob } from './RouterScreen';
+import { ProviderMark } from '../components/ProviderMark';
 import { routeText } from '../lib/provider-accounts';
 import {
   ATTACHMENTS_UNAVAILABLE,
@@ -5607,6 +5608,7 @@ export function SessionScreen({
     model: {
       value: modelLabel ?? 'model',
       title: modelLabel ?? 'Change provider and model',
+      mark: modelProvider ? <ProviderMark provider={modelProvider} className="size-3.5" /> : undefined,
       choose: (anchor) => {
         // iOS keeps a focused textarea's caret above the model sheet even though
         // the sheet covers the composer. Dismiss its keyboard before opening it.
@@ -7502,36 +7504,9 @@ export function SessionScreen({
                   </ButtonBase>
                 )}
 
-                {/* ONE pitch for the whole strip: 32px boxes 4px apart, which is exactly
-                  the invisible touch reach every ComposerButton carries, so the controls
-                  sit close together and no two targets overlap. */}
-                <div className="flex items-end gap-1 p-1.5 mouse:gap-2 mouse:p-1">
-                  <ComposerAttachmentPicker
-                    accept={attachmentIntake.accept}
-                    disabled={attachmentIntake.disabled}
-                    commands={attachmentCommands}
-                  />
-
-                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
-                  {renderVoiceControl()}
-                  {isActive && (nativeAudio || videoRoute) && (
-                    <NativeRecorder
-                      key={sid}
-                      trigger={startRecording}
-                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
-                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
-                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
-                      audio={recordAudio}
-                      video={!!videoRoute}
-                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
-                      disabled={recordingDisabled}
-                      onFile={attachRecording}
-                      onError={setComposerNotice}
-                      onBusy={setRecorderBusy}
-                    />
-                  )}
-
-                  <div className="relative min-w-0 flex-1">
+                {/* The draft on top; the action row under it, in the same card. */}
+                <div className="flex flex-col p-1.5 mouse:p-1">
+                  <div className="relative min-w-0">
                   <ComposerEditor
                     editorRef={composerRef}
                     marks={composerMarks}
@@ -7748,6 +7723,36 @@ export function SessionScreen({
                   />
                   </div>
 
+                  {/* The action row: attach on the left; model, voice, stop and send on the
+                    right. 32px boxes 4px apart, the touch reach of every ComposerButton. */}
+                  <div className="flex items-center gap-1 mouse:gap-2">
+                  <ComposerAttachmentPicker
+                    accept={attachmentIntake.accept}
+                    disabled={attachmentIntake.disabled}
+                    commands={attachmentCommands}
+                  />
+                  <div className="min-w-0 flex-1" />
+                  <ComposerResponseControls controls={responseControls} />
+
+                  {/* A tap records native audio or dictates. A hold starts hands-free voice. */}
+                  {renderVoiceControl()}
+                  {isActive && (nativeAudio || videoRoute) && (
+                    <NativeRecorder
+                      key={sid}
+                      trigger={startRecording}
+                      compactAudio={currentRecorder?.provider === 'openai-codex' && advertisedAttachmentLimits?.mediaTypes.includes('audio/mp4')}
+                      maxAudioBytes={advertisedAttachmentLimits?.maxAudioBytes}
+                      maxVideoBytes={advertisedAttachmentLimits?.maxVideoBytes}
+                      audio={recordAudio}
+                      video={!!videoRoute}
+                      switchTo={videoRoute && videoRoute !== currentRecorder ? `${videoRoute.provider}/${videoRoute.model}` : undefined}
+                      disabled={recordingDisabled}
+                      onFile={attachRecording}
+                      onError={setComposerNotice}
+                      onBusy={setRecorderBusy}
+                    />
+                  )}
+
                   {/* The action rail keeps a CONSTANT footprint. Send and stop used to
                     mount and unmount independently, so starting a turn, typing during
                     one, or a turn simply ending resized the textarea under the caret.
@@ -7788,13 +7793,9 @@ export function SessionScreen({
                   >
                     <SendIcon className="size-3.5" />
                   </Button>
+                  </div>
                 </div>
               </div>
-
-              {/* The composer strip now belongs only to response controls. Cumulative
-                session usage lives behind the disclosure on the sessions list, where it
-                remains available without crowding the active session on a phone. */}
-              <ComposerResponseControls controls={responseControls} />
               </>
             )}
             {isArchivedDialogOpen && !isSubagent && (

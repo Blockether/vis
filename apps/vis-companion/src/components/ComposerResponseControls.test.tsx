@@ -27,14 +27,27 @@ describe('composer response controls', () => {
     expect(choose).toHaveBeenCalledWith(model);
   });
 
-  it('lets a long model name shrink', () => {
+  // User report: the chip read ANTHROPIC-CODING-PLAN/CLAUDE-OPUS-5-5. The logo names
+  // the provider, so the chip shows the model and its reasoning level.
+  it('shows the model and reasoning level, with the full route in the title', () => {
     render(
       <ComposerResponseControls
-        controls={{ model: { value: 'anthropic-coding-plan/claude-opus-5-5', title: 'anthropic-coding-plan/claude-opus-5-5', choose: vi.fn() } }}
+        controls={{
+          model: {
+            value: 'anthropic-coding-plan/claude-opus-5-5',
+            title: 'anthropic-coding-plan/claude-opus-5-5',
+            mark: <span data-testid="mark" />,
+            choose: vi.fn(),
+          },
+          reasoning: { label: 'Reasoning', value: 'balanced', busy: false, cycle: vi.fn() },
+        }}
       />,
     );
     const model = screen.getByRole('button', { name: 'Change provider and model' });
+    expect(model).toHaveTextContent('claude-opus-5-5balanced');
+    expect(model).not.toHaveTextContent('anthropic-coding-plan');
+    expect(model).toHaveAttribute('title', 'anthropic-coding-plan/claude-opus-5-5');
+    expect(within(model).getByTestId('mark')).toBeInTheDocument();
     expect(model).toHaveClass('min-w-0', 'shrink');
-    expect(within(model).getByText('anthropic-coding-plan/')).toHaveClass('hidden', 'sm:inline');
   });
 });
