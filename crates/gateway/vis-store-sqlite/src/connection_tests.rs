@@ -756,6 +756,45 @@ fn a_turn_list_reads_only_the_turns_of_its_session() {
 }
 
 #[test]
+fn fold_diagnostics_survive_newer_requests_and_legacy_sweeps() {
+    use vis_store::{IterationStore as _, NewIteration, Tokens};
+    let db = SqliteStore::memory().unwrap();
+    let sid = db
+        .session_create(&vis_store::NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = db
+        .turn_create(&vis_store::NewTurn {
+            session_id: sid,
+            ..Default::default()
+        })
+        .unwrap();
+    let events = serde_json::json!([{"kind":"manual", "revision":1}]);
+    for input in [Some(12), None, Some(15)] {
+        db.iteration_append(&NewIteration {
+            turn_id: turn.clone(),
+            tokens: Some(Tokens {
+                input,
+                ..Default::default()
+            }),
+            request_health: Some(serde_json::json!({"fold_events":events,"model_input_limit":100})),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    db.maintain_request_data().unwrap();
+    let steps = db.turn_iterations(&turn, Default::default()).unwrap();
+    for step in &steps[..2] {
+        assert_eq!(
+            step.request_health,
+            Some(serde_json::json!({"fold_events":events}))
+        );
+    }
+}
+
+#[test]
 fn legacy_health_sweep_is_bounded_and_resumes_after_reopen() {
     use vis_store::{IterationStore as _, NewIteration, Tokens};
 

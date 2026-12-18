@@ -255,11 +255,15 @@ fn request_health(db: &Connection, input: &NewIteration) -> Result<Option<String
         .unwrap_or_default()
         <= 0
     {
-        return health
-            .get("cache-warms")
-            .and_then(Value::as_array)
-            .filter(|warms| !warms.is_empty())
-            .map(|warms| payload::pack(&serde_json::json!({"cache-warms": warms})))
+        let Some(fields) = health.as_object_mut() else {
+            return Ok(None);
+        };
+        fields.retain(|key, value| {
+            matches!(key.as_str(), "cache-warms" | "fold_events")
+                && value.as_array().is_some_and(|items| !items.is_empty())
+        });
+        return (!fields.is_empty())
+            .then(|| payload::pack(&health))
             .transpose();
     }
     if let Some(obj) = health.as_object_mut()

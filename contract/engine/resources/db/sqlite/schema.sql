@@ -674,7 +674,7 @@ END;
 
 -- Begin request health retention.
 -- NULL last_rowid means the one-time sweep has finished.
-CREATE TABLE request_health_sweep (
+CREATE TABLE IF NOT EXISTS request_health_sweep (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   last_rowid INTEGER
 );
@@ -686,9 +686,10 @@ WHEN NEW.input_tokens > 0 OR NEW.request_health IS NOT NULL
 BEGIN
   UPDATE session_turn_iteration
   SET request_health = CASE WHEN json_valid(request_health) THEN
-    CASE WHEN json_array_length(request_health, '$."cache-warms"') > 0 THEN
-      json_object('cache-warms', json_extract(request_health, '$."cache-warms"'))
-    END ELSE request_health END
+    NULLIF(json_patch('{}', json_object(
+      'cache-warms', CASE WHEN json_array_length(request_health, '$."cache-warms"') > 0 THEN json_extract(request_health, '$."cache-warms"') END,
+      'fold_events', CASE WHEN json_array_length(request_health, '$.fold_events') > 0 THEN json_extract(request_health, '$.fold_events') END
+    )), '{}') ELSE request_health END
   WHERE rowid = CASE WHEN NEW.input_tokens > 0 THEN (
     SELECT rowid FROM session_turn_iteration
     WHERE session_turn_state_id = NEW.session_turn_state_id

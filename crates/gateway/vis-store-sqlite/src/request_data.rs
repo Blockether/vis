@@ -9,7 +9,7 @@ const CACHE_BATCH: usize = 4;
 pub(crate) fn install(db: &Connection) -> Result<()> {
     if one(
         db,
-        "SELECT 1 FROM sqlite_schema WHERE name='request_health_sweep'",
+        "SELECT 1 FROM sqlite_schema WHERE name='trg_request_health_retention' AND instr(sql,'fold_events')>0",
         [],
         |r| r.get::<_, i64>(0),
     )?
@@ -20,6 +20,7 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
             .split_once("-- Begin request health retention.")
             .and_then(|(_, tail)| tail.split_once("-- End request health retention."))
             .ok_or(Error::Invalid("Missing request health retention schema."))?;
+        db.execute_batch("DROP TRIGGER IF EXISTS trg_request_health_retention")?;
         db.execute_batch(retention)?;
     }
     Ok(())
@@ -69,9 +70,10 @@ fn sweep_health(db: &Connection, limit: i64) -> Result<bool> {
             db,
             "WITH compact AS MATERIALIZED (
                 SELECT rowid, CASE WHEN json_valid(request_health) THEN
-                  CASE WHEN json_array_length(request_health, '$.\"cache-warms\"') > 0 THEN
-                    json_object('cache-warms', json_extract(request_health, '$.\"cache-warms\"'))
-                  END ELSE request_health END AS health
+                  NULLIF(json_patch('{}', json_object(
+                    'cache-warms', CASE WHEN json_array_length(request_health, '$.\"cache-warms\"') > 0 THEN json_extract(request_health, '$.\"cache-warms\"') END,
+                    'fold_events', CASE WHEN json_array_length(request_health, '$.fold_events') > 0 THEN json_extract(request_health, '$.fold_events') END
+                  )), '{}') ELSE request_health END AS health
                 FROM session_turn_iteration AS old
                 WHERE rowid>?1 AND rowid<=?2 AND request_health IS NOT NULL
                   AND (coalesce(input_tokens, 0)<=0 OR EXISTS (
