@@ -328,7 +328,8 @@
   --color-diff-filler: color-mix(in srgb, var(--fg) 9%, var(--color-diff-paper));
   --color-dialog-title: var(--dialog-title-bg);
   --color-dialog-title-foreground: var(--dialog-title-fg);
-  --color-dialog-edge: var(--dialog-border);
+  /* Floating layers take the same light rule as cards (user decision: no strong frames). */
+  --color-dialog-edge: var(--line);
   --color-dialog-foreground: var(--dialog-fg);
   --color-dialog-hint: var(--dialog-hint);
   --color-dialog-hint-key: var(--dialog-hint-key);

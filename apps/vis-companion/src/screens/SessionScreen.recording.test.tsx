@@ -69,7 +69,7 @@ it('names the other provider and switches only when attaching video', async () =
   const plus = await screen.findByRole('button', { name: 'Choose photos, clips, recordings or files' });
   expect(screen.queryByRole('button', { name: /Record (camera|video|screen)/ })).toBeNull();
   fireEvent.click(plus);
-  expect(screen.getByText('Files')).toBeTruthy();
+  expect(screen.getByText('Choose file')).toBeTruthy();
   expect(screen.queryByText('Record screen')).toBeNull();
   fireEvent.click(screen.getByText('Record video'));
   expect(screen.queryByRole('dialog', { name: 'Attach' })).toBeNull();

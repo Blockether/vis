@@ -113,10 +113,10 @@ export function ComposerAttachmentPicker({
                     icon={<ImageIcon />}
                     onSelect={() => pickNative('media')}
                   />
-                  <DropdownMenuItem title="Files" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
+                  <DropdownMenuItem title="Choose file" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
                 </>
               ) : (
-                <DropdownMenuItem title="Files" icon={<ClipIcon />} onSelect={() => {
+                <DropdownMenuItem title="Choose file" icon={<ClipIcon />} onSelect={() => {
                   setMenuOpen(false);
                   inputRef.current?.click();
                 }} />
