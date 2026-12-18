@@ -36,7 +36,7 @@ async function probe(engine) {
           return 0;
         }
       }
-      const instance = await WebAssembly.instantiate(module, { browser: { random } });
+      const instance = await WebAssembly.instantiate(module, { browser: { random, read_client: () => 0, write_client: () => { throw new Error('unexpected client'); } } });
       instance.exports.vectors();
       const missing = instance.exports.sign_local();
       source = { getRandomValues() { throw new Error('entropy unavailable'); } };
