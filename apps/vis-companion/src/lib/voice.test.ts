@@ -50,13 +50,22 @@ it('names the system settings when the site already has microphone access', asyn
   Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query } });
   getUserMedia.mockRejectedValue(denied());
   try {
-    await expect(startWavRecording()).rejects.toThrow('the system blocks your browser');
+    await expect(startWavRecording()).rejects.toThrow('the microphone did not start');
   } finally {
     Object.defineProperty(navigator, 'permissions', { configurable: true, value: undefined });
   }
 
   getUserMedia.mockRejectedValue(new DOMException('Permission denied by system', 'NotAllowedError'));
-  await expect(startWavRecording()).rejects.toThrow('the system blocks your browser');
+  await expect(startWavRecording()).rejects.toThrow('the microphone did not start');
+});
+
+// Safari on AirPods: the grant succeeds, voice processing fails, and the page sees NotAllowedError.
+it('retries a refused capture without voice processing', async () => {
+  getUserMedia
+    .mockRejectedValueOnce(denied())
+    .mockRejectedValueOnce(new DOMException('No device', 'NotFoundError'));
+  await expect(startWavRecording()).rejects.toThrow('No microphone is available on this device');
+  expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: true });
 });
 
 it('names a missing microphone and keeps every other failure as it is', async () => {

@@ -361,8 +361,8 @@ async function microphoneAccessError(cause: unknown): Promise<Error> {
     const where = desktopInvoke()
       ? 'Allow Vis in System Settings, under Privacy & Security.'
       : (await siteMicrophoneGranted()) || /system/i.test(String(message))
-        ? 'This site is allowed, but the system blocks your browser. Allow the browser in the ' +
-          'system privacy settings for the microphone, then restart it.'
+        ? 'This site is allowed, but the microphone did not start. Allow the browser in the ' +
+          'system privacy settings, or choose another input device.'
         : 'Allow microphone access for this site and try again.';
     return new Error(`Microphone permission denied. ${where}`, { cause });
   }
@@ -419,14 +419,22 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
 
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    stream = await navigator.mediaDevices
+      .getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
+      .catch((cause: unknown) => {
+        // Safari grants the prompt, then fails to open voice processing on AirPods
+        // that are still switching to their headset mode. It reports that as
+        // NotAllowedError. A plain capture opens the same microphone.
+        if ((cause as { name?: unknown } | null)?.name !== 'NotAllowedError') throw cause;
+        return navigator.mediaDevices.getUserMedia({ audio: true });
+      });
   } catch (cause) {
     await releaseAndroidRoute();
     releaseAudioSession();
