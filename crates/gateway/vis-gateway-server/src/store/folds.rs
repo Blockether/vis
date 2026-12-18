@@ -395,6 +395,26 @@ fn fold_session(
     if let Err(error) = validate_intent(&selection.intent) {
         return Ok(Err(error));
     }
+    // A repeat may arrive in a later iteration. Compare effective ownership,
+    // not the receipt coordinates; a newer overlapping gist must still win.
+    let visible = saved.visibility();
+    if let Some((index, prior)) = saved.intents().iter().enumerate().rev().find(|(_, prior)| {
+        prior.turns == selection.intent.turns && prior.scopes == selection.intent.scopes
+    }) && prior.gist == selection.intent.gist
+        && prior
+            .turns
+            .iter()
+            .all(|&turn| visible.owner_index(turn, None) == Some(index))
+        && prior.scopes.iter().all(|key| {
+            Scope::parse(key)
+                .is_some_and(|scope| visible.owner_index(scope.turn, Some(scope)) == Some(index))
+        })
+    {
+        return Ok(Ok((
+            "No change: already folded with this gist. Choose a broader settled range.".into(),
+            FoldSnapshot::default(),
+        )));
+    }
     let mut message = format!("folded {}", selection.label);
     if let Some(gist) = &selection.intent.gist {
         message.push_str(" → ");
@@ -595,6 +615,52 @@ mod tests {
             assert_eq!(loaded.committed_head(), Some(next));
             views.remove(&sid);
         }
+    }
+
+    #[test]
+    fn identical_folds_do_not_revise_pressure_or_replace_the_receipt() {
+        let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let sid = db
+            .session_create(&db::NewSession {
+                root: "/fold-fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let run = Run {
+            session_id: sid.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            turn_id: turn.clone(),
+        };
+        for _ in 1..=10 {
+            db.iteration_append(&db::NewIteration {
+                turn_id: turn.clone(),
+                code: "settled work".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let save = |i, gist: &str| {
+            fold_session(&db, &run, i, json!("t1/i7-i10"), Some(json!(gist)))
+                .unwrap()
+                .unwrap()
+        };
+        let (_, first) = save(11, "checkpoint");
+        assert_eq!(first.revision(), 1);
+        for iteration in 12..=17 {
+            let (reply, update) = save(iteration, "checkpoint");
+            assert!(update.is_empty(), "{reply}");
+            assert!(reply.contains("No change"));
+            assert_eq!(db.session_folds(&sid).unwrap().revision, 1);
+        }
+        let (_, corrected) = save(18, "corrected");
+        assert_eq!(corrected.revision(), 2);
+        assert_eq!(corrected.intents().len(), 1);
     }
 
     #[test]
