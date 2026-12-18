@@ -10,6 +10,7 @@ import {
   Type,
   Brain,
   Coffee,
+  CircleHelp,
   Unplug,
   FileDiff,
   CodeXml,
@@ -208,6 +209,11 @@ export const MARK_NUDGE = 'translate-y-[2px]';
 
 export function KeepAwakeIcon() {
   return <Mark icon={Coffee} className="size-4" />;
+}
+
+/** Opens an explanation. A ringed question mark, not a `?` set in the body font. */
+export function HelpIcon({ className }: { className?: string }) {
+  return <Mark icon={CircleHelp} className={className} />;
 }
 
 export function FolderIcon({ open }: { open: boolean }) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GatewayClient } from '../lib/gateway';
 import type { GatewayStatus } from '../lib/types';
-import { KeepAwakeIcon } from './icons';
+import { HelpIcon, KeepAwakeIcon } from './icons';
 import { ButtonBase } from './ui/button';
 import { useDialogFocus } from './ui/dialog';
 import { Popover, PopoverContent } from './ui/popover';
@@ -96,7 +96,7 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
           <span className="font-medium text-fg">{label}</span>
           {about && <ButtonBase type="button" aria-label="What is this?" aria-expanded={isAboutShown} aria-controls="keep-awake-about"
             className="app-focus-ring flex size-6 shrink-0 items-center justify-center hover:text-fg aria-expanded:text-fg"
-            onClick={() => setAboutShown((shown) => !shown)}>?</ButtonBase>}
+            onClick={() => setAboutShown((shown) => !shown)}><HelpIcon className="size-4" /></ButtonBase>}
         </div>
         {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-3 py-2 text-justify text-meta text-muted">{about}</p>}
         <div className="overflow-y-auto">
