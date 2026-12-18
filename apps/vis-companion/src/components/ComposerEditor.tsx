@@ -675,7 +675,14 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.dataset.mark = token;
   host.dataset.key = key;
   // A selected chip reads as selected text: the selection colour fills it, its own paint steps aside.
-  host.className = 'inline-flex max-w-full select-none align-top data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:**:bg-transparent data-[selected]:**:text-inherit data-[selected]:**:decoration-current';
+  // The band is as tall as the font's box (1.32em for JetBrains Mono), like the text's selection,
+  // and drawn behind the chip so selecting never moves the layout.
+  host.className = [
+    'relative isolate inline-flex max-w-full select-none align-top',
+    'data-[selected]:before:absolute data-[selected]:before:inset-x-0 data-[selected]:before:top-1/2 data-[selected]:before:-z-10',
+    'data-[selected]:before:h-[1.32em] data-[selected]:before:-translate-y-1/2 data-[selected]:before:bg-primary',
+    'data-[selected]:text-primary-foreground data-[selected]:**:bg-transparent data-[selected]:**:text-inherit data-[selected]:**:decoration-current',
+  ].join(' ');
   return host;
 }
 
