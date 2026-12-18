@@ -35,7 +35,7 @@
   in `bash`; commit its outputs in the same commit.
 - Workspace checks and `.github/scripts/` -> CI. Each run on `main` ends and takes every commit pushed
   during the run before.
-- One shared `target/`. Logs and scratch files -> `/tmp`.
+- One shared `target/`. Logs and scratch files -> `/tmp`, written from `bash`; Python file calls cannot write there.
 - Check fails in code you did not touch -> name the file and the check in the answer;
   `council.owners([path])` names who changed it, `council.publish(..., ping={"paths": [path]})` tells them.
 - Answer -> name each check you ran and each one you could not run.
@@ -44,7 +44,8 @@
 - Many sessions edit one checkout on `main`. Keep other sessions' edits, even in the same file;
   undo only your own paths with `git restore <your paths>`.
 - Trunk: local `main` in ~/vis is `origin/main`; `HEAD` moves with every commit.
-- Checks pass -> `git commit -o <your paths>` on local `main`, then `git push`. Rejected ->
+- Checks pass -> `git add <your new files>`, `git commit -o <your paths>` on local `main`, then `git push`.
+  `-o` refuses a path git does not track yet. Rejected ->
   `git pull --rebase --autostash`, rerun the affected checks, push again.
 - Pushed -> end the turn; the answer says CI is pending. CI red in your crate -> fix it.
 - End of turn -> every finished change is pushed.
