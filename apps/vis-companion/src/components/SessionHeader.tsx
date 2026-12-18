@@ -189,7 +189,7 @@ export function SessionHeader({
     >
       {navigation}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-1 mouse:px-4 py-1 mouse:py-0">
-        <h1 className="flex items-center text-title font-semibold text-white mouse:text-body">
+        <h1 className="flex items-center text-body font-semibold text-white">
           {/* A subagent session names its path from the leader instead of its title. ← and →
               move along it. */}
           {path ? (

@@ -7333,7 +7333,7 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.875rem)] pr-[calc(env(safe-area-inset-right)+0.875rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 bg-ink ${isSubagent ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* The composer fills the footer edge to edge and top to bottom. The footer's
               top line is its one border; focus shows as an accent line inside it. It takes the
@@ -7449,7 +7449,7 @@ export function SessionScreen({
                 {(composerNotice ||
                   (securePage && voiceModel?.status === 'downloading') ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
-                  <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line border border-dialog-edge bg-panel px-1.5 py-0.5 font-mono text-chip text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+                  <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line rounded-md border border-dialog-edge bg-panel px-2 py-0.5 font-mono text-chip text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ? (
                       <>
                         <span className="min-w-0 break-words">{composerNotice}</span>
@@ -7500,7 +7500,7 @@ export function SessionScreen({
                 {/* The draft on top; attach and voice on the left under it, then the
                   model, stop and send on the right. 12px at the sides, 8px above and below.
                   A full-width rule parts the draft from the controls. */}
-                <div className="flex flex-col gap-2 px-3 py-2">
+                <div className="flex flex-col gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
                   <div className="min-w-0">
                   <ComposerEditor
                     editorRef={composerRef}
@@ -7532,7 +7532,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-title leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
+                    className="block max-h-20 min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-body leading-4 text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}

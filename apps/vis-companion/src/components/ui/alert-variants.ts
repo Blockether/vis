@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 
 // Old kind neutral is default, ok is success, warn is warning and err is destructive.
 // Info states a fact that needs no action; it takes the link hue, not amber or red.
-export const alertVariants = cva('border font-mono text-body [overflow-wrap:anywhere]', {
+export const alertVariants = cva('rounded-lg border font-mono text-body [overflow-wrap:anywhere]', {
   variants: {
     variant: {
       default: 'border-edge-strong bg-level-project text-footer-strong',
