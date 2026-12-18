@@ -2395,7 +2395,8 @@ export function SessionsScreen({
           {/* The caption over every project, with the plus that adds one. Above it, the
               one verb a person opens this list for: start a session, no menu in the way. */}
           {newSessionAtTop && newSessionRow}
-          <SearchRow onPress={onSearch} />
+          {/* On a desk the search is the glass beside the app's name over the list. */}
+          {!isDesk && <SearchRow onPress={onSearch} />}
           {/* Starred sessions stand over every project, under the verb that starts one. */}
           {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
           <div className="sticky top-0 z-20">

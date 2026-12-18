@@ -57,7 +57,6 @@ import {
   useLocalEngine,
 } from './lib/local-engine';
 import { isIosNativeApp } from './lib/host';
-import { identityPatch } from './lib/fleet';
 import { machineOutage } from './lib/fleet-outage';
 import { onAway, onWake, onWakeThrottled } from './lib/wake';
 import {
@@ -93,7 +92,22 @@ import { CommandSurface } from './components/CommandSurface';
 import { CommandProvider, CommandRegistry, CommandScope, useCommands, type CommandHandlers } from './lib/commands';
 import { SessionActive } from './lib/session-active';
 import { UsageBar } from './components/UsageBar';
-import { AppIcon, KeyArrowIcon, SettingsIcon, SidebarIcon } from './components/icons';
+import {
+  AlertIcon,
+  AppIcon,
+  ChevronIcon,
+  KeyArrowIcon,
+  LoadingIcon,
+  NewSessionIcon,
+  SearchIcon,
+  SettingsIcon,
+  SidebarIcon,
+} from './components/icons';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { menuPosition, type MenuPosition } from './lib/anchored-menu';
+import { identityPatch, projectPath } from './lib/fleet';
+import { randomUuid } from './lib/uuid';
 import { GlobalApps } from './components/GlobalApps';
 import { LiveVoiceDock } from './components/LiveVoiceDock';
 import { isLiveVoiceActive, isLiveVoiceOf, useLiveVoice } from './lib/live-voice-owner';
@@ -585,6 +599,8 @@ export function App({ launch = null }: AppProps = {}) {
   // Back still leaves the transcript, and never store credentials in the trail.
   type Visit = Pick<GatewayConn, 'url' | 'id'> & { sid: string; from?: string };
   const [trail, setTrail] = useState<{ visits: Visit[]; index: number }>({ visits: [], index: -1 });
+  // The pencil beside the arrows: a new session in the open session's project.
+  const [newHere, setNewHere] = useState<{ isBusy: boolean; error: string | null }>({ isBusy: false, error: null });
   const openGatewaySession = useCallback((...args: Parameters<typeof activateSession>) => {
     const [{ url, id }, sid, , , from] = args;
     setTrail((previous) => {
@@ -615,6 +631,23 @@ export function App({ launch = null }: AppProps = {}) {
   }
   const previousSession = sessionStep(-1);
   const nextSession = sessionStep(1);
+  /** Start a session in the open session's project and open it, as `/new-session` does. */
+  async function startNewHere() {
+    if (!client || !openTarget || newHere.isBusy) return;
+    const { conn, sid } = openTarget;
+    setNewHere({ isBusy: true, error: null });
+    try {
+      const origin = await client.session(sid);
+      const created = await client.createSession({
+        root: projectPath(origin) || undefined,
+        idempotencyKey: `companion:${randomUuid()}`,
+      });
+      setNewHere({ isBusy: false, error: null });
+      if (created.id) openSharedTarget(conn, created.id, true);
+    } catch (cause) {
+      setNewHere({ isBusy: false, error: (cause as Error).message });
+    }
+  }
   function returnToSession(conn: GatewayConn, sid: string) {
     if (previousSession?.url === conn.url && previousSession.sid === sid) previousSession.open();
     else openGatewaySession(conn, sid);
@@ -1497,15 +1530,13 @@ export function App({ launch = null }: AppProps = {}) {
     !(shellView === 'session' && openTarget && isLiveVoiceOf(voice, normalizeBase(openTarget.conn.url), openTarget.sid));
   // The pane under the open one: its parent, or until that is known, the session that opened it.
   const isScreenUp = shellView === 'session' && !!openTarget && !!client && !!subscriptions;
-  const navigation = (
-    <div className={`flex shrink-0 items-center gap-2 ${canSplit ? '' : 'pl-3'}`}>
-      {canSplit ? (
-        <SidebarToggle className="w-auto! pl-3 mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
-      ) : (
-        <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
-          <SidebarIcon className="size-4" aria-hidden />
-        </Button>
-      )}
+  // LIKE CODEX. On a desk with the sidebar up, the toggle and the arrows stand in the
+  // sidebar's top band beside the traffic lights, under them the name of the app, and the
+  // pane band holds only the title. With the sidebar put away they move to the pane band,
+  // and the pencil there starts a new session.
+  const isRailUp = canSplit && isSidebarUp;
+  const arrows = (
+    <>
       <Button size="icon" variant="ghost" aria-label="Previous session" title="Previous session"
         className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !previousSession} onClick={previousSession?.open}>
         <KeyArrowIcon direction="left" className="size-4" />
@@ -1514,6 +1545,43 @@ export function App({ launch = null }: AppProps = {}) {
         className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || !nextSession} onClick={nextSession?.open}>
         <KeyArrowIcon direction="right" className="size-4" />
       </Button>
+    </>
+  );
+  const sidebarToggle = (
+    <SidebarToggle className="w-auto! pl-3 mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
+  );
+  const navigation = isRailUp ? undefined : (
+    <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-2 window-top:pl-20 ${canSplit ? '' : 'pl-3'}`}>
+      {canSplit ? (
+        sidebarToggle
+      ) : (
+        <Button size="icon" variant="ghost" aria-label="Back to sessions" onClick={leaveSession}>
+          <SidebarIcon className="size-4" aria-hidden />
+        </Button>
+      )}
+      {arrows}
+      {canSplit && (
+        <Button size="icon" variant="ghost" aria-label="New session" aria-busy={newHere.isBusy || undefined}
+          title={newHere.error ?? 'New session in this project'}
+          className="disabled:[&_svg]:opacity-40" disabled={!isScreenUp || newHere.isBusy} onClick={() => void startNewHere()}>
+          {newHere.isBusy ? (
+            <LoadingIcon className="size-4" />
+          ) : newHere.error ? (
+            <AlertIcon className="size-4 text-err-ink" />
+          ) : (
+            <NewSessionIcon className="size-4" />
+          )}
+        </Button>
+      )}
+    </div>
+  );
+  const railTop = isRailUp && (
+    <div className="shrink-0 bg-panel-2">
+      <div data-window-band data-window-top data-tauri-drag-region className="flex min-h-11 items-center gap-2 mouse:min-h-9 window-top:min-h-12 window-top:pl-20">
+        {sidebarToggle}
+        {arrows}
+      </div>
+      <AppNameRow onSettings={openSettings} onMachines={() => setTab('connect')} onSearch={sessionsMounted ? openSearch : null} />
     </div>
   );
   const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
@@ -1566,9 +1634,11 @@ export function App({ launch = null }: AppProps = {}) {
                 width — its scroll, scope and folds are the reader's frame either way. */}
             {sessionsMounted && (
               <div
-                className={listBox.className}
+                className={railTop ? `${listBox.className} flex flex-col` : listBox.className}
                 aria-hidden={!sessionsVisible || undefined}
               >
+                {railTop}
+                <div className={railTop ? 'relative min-h-0 flex-1' : 'contents'}>
                 <SessionsList
                   conns={conns}
                   primary={primary}
@@ -1593,6 +1663,7 @@ export function App({ launch = null }: AppProps = {}) {
                   isSearchOpen={searching}
                   onCloseSearch={closeSearch}
                 />
+                </div>
               </div>
             )}
             {shellView === 'connect' && (
@@ -1728,6 +1799,73 @@ interface HeaderProps {
   onSearch: (() => void) | null;
   /** The listed global apps: one icon button each, which opens that app. */
   globalApps?: { apps: readonly LiveView[]; openId: string | null; onOpen: (view: LiveView) => void };
+}
+
+/**
+ * The app's name at the top of the sidebar, as Codex names itself there. Its chevron opens
+ * the app's own menu; the glass beside it opens the search.
+ */
+function AppNameRow({ onSettings, onMachines, onSearch }: {
+  onSettings: () => void;
+  onMachines: () => void;
+  onSearch: (() => void) | null;
+}) {
+  const name = useBrand().name ?? VIS_NAME;
+  const [menu, setMenu] = useState<MenuPosition | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openMenu = () => {
+    if (trigger.current) setMenu(menuPosition(trigger.current.getBoundingClientRect(), MENU_WIDTH));
+  };
+  return (
+    <div data-app-name className="flex min-h-11 items-center gap-2 pr-2 pl-4 mouse:min-h-9 mouse:pr-1.5">
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={`${name} menu`}
+        aria-haspopup="dialog"
+        aria-expanded={menu !== null}
+        onClick={openMenu}
+        className="flex min-w-0 items-center gap-1.5 text-head font-semibold text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        <span className="truncate">{name}</span>
+        <ChevronIcon open className="size-3.5 shrink-0 text-dialog-hint" />
+      </button>
+      <Button
+        size="icon"
+        variant="ghost"
+        type="button"
+        className="ml-auto"
+        aria-label="Search sessions"
+        aria-keyshortcuts="/"
+        title="Search sessions (/ or Cmd+F)"
+        disabled={!onSearch}
+        onClick={() => onSearch?.()}
+      >
+        <SearchIcon className="size-4" />
+      </Button>
+      {menu && (
+        <DropdownMenu open onOpenChange={() => setMenu(null)}>
+          <DropdownMenuContent label={`${name} menu`} at={menu}>
+            <DropdownMenuItem
+              title="Preferences"
+              icon={<SettingsIcon className="size-3.5" />}
+              onSelect={() => {
+                setMenu(null);
+                onSettings();
+              }}
+            />
+            <DropdownMenuItem
+              title="Machines"
+              onSelect={() => {
+                setMenu(null);
+                onMachines();
+              }}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
 }
 
 function SessionActions({ onAppSettings }: { onAppSettings: () => void }) {

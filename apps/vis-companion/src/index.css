@@ -102,6 +102,16 @@
   top: 3rem;
   height: auto;
 }
+/* Like Codex: with no app bar, the band at the window's top left (the sidebar's band, or the
+   pane's band with the sidebar away) holds the traffic lights, so no strip stands above it.
+   `window-top:` pads that band and makes it as tall as the app bar the lights are placed for. */
+@custom-variant window-top (&:where(:root[data-titlebar='overlay']:not(:has(header[data-app-header])) *));
+:root[data-titlebar='overlay']:not(:has(header[data-app-header])):has([data-window-top]) #pake-top-dom {
+  display: none;
+}
+:root[data-titlebar='overlay']:not(:has(header[data-app-header])):has([data-window-top]) [data-viewport-shell] {
+  top: 0;
+}
 /* A screen over the whole window (`Dialog variant="screen"`) has its own band for the
    traffic lights, so no strip stands above it. */
 :root:has([data-slot='dialog'][data-screen]) #pake-top-dom {

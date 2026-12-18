@@ -155,11 +155,20 @@ describe('a desk keeps the list beside the conversation', () => {
     fireEvent.click(screen.getByText('Alpha one'));
     await screen.findByLabelText('Message Vis');
 
+    // Like Codex: with the sidebar up, the toggle and the arrows stand in its top band,
+    // over the app's name, and the session band holds only the title.
     const hide = screen.getByRole('button', { name: 'Hide the session list' });
-    expect(hide.closest('[data-session-header]')).not.toBeNull();
+    expect(hide.closest('[data-session-header]')).toBeNull();
+    expect(hide.closest('[data-window-band]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Vis menu' })).toBeVisible();
     fireEvent.click(hide);
     expect(screen.queryByRole('button', { name: 'Back to sessions' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show the session list' }));
+    // With it away, the toggle, the arrows and the pencil move to the session band.
+    const show = screen.getByRole('button', { name: 'Show the session list' });
+    const band = show.closest('[data-session-header]') as HTMLElement;
+    expect(band).not.toBeNull();
+    expect(within(band).getByRole('button', { name: 'New session' })).toBeEnabled();
+    fireEvent.click(show);
     expect(screen.getByRole('region', { name: 'Sessions' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Hide the session list' })).toBeVisible();
     view.unmount();
