@@ -260,7 +260,7 @@ pub(crate) fn finish(
     if dir.join(paths::tui_file()).is_file() {
         parts.push("TUI");
     }
-    if dir.join("vis-web").is_dir() {
+    if dir.join("vis-web").is_dir() || dir.join("vis-web-dev").is_dir() {
         parts.push("web app");
     }
     ctx.say(&format!(

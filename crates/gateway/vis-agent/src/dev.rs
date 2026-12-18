@@ -211,12 +211,14 @@ pub(crate) fn prepare_web(ctx: &Ctx, selection: &track::Selection) -> io::Result
         return Ok(());
     }
     let staging = Staging::new(&ctx.layout)?;
-    let checkout = staging.path().join("source");
-    ctx.say(&format!(
-        "building the Companion web app from Vis {}",
-        selection.stamp.commit
-    ));
-    checkout_web(ctx, &checkout, &selection.stamp.commit)?;
+    build_web(ctx, staging.path(), &selection.stamp.commit, &web)
+}
+
+/// Build the Companion web app of `commit` in `work` and move it to `web`.
+fn build_web(ctx: &Ctx, work: &Path, commit: &str, web: &Path) -> io::Result<()> {
+    let checkout = work.join("source");
+    ctx.say(&format!("building the Companion web app from Vis {commit}"));
+    checkout_web(ctx, &checkout, commit)?;
     let app = checkout.join("apps/vis-companion");
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
     run(
@@ -308,12 +310,17 @@ fn assemble(ctx: &Ctx, choice: &Choice, build: &Build, commit: &str) -> io::Resu
     let staging = Staging::new(&ctx.layout)?;
     let bundle = staging.path().join("bundle");
     fs::create_dir_all(&bundle)?;
-    copy_resources(ctx, &bundle)?;
+    // A new gateway gets the web app of its own commit, never the old bundle's.
+    let web = build.source.is_some() && track::has_component(&choice.components, "web");
+    copy_resources(ctx, &bundle, web)?;
     // A kept gateway keeps the jail, the runtime packages and the manual of its bundle.
     if let Some(source) = &build.source {
         stage_jail(ctx, source, &bundle);
         stage_runtimes(ctx, source, &bundle)?;
         render_manual(ctx, source, &bundle);
+    }
+    if web {
+        build_web(ctx, staging.path(), commit, &bundle.join("vis-web-dev"))?;
     }
     install::replace_executable(&build.engine, &bundle.join(paths::engine_file()))?;
     if let Some(tui) = &build.tui {
@@ -653,7 +660,8 @@ fn build_tui(
 
 /// The sandbox and runtime resources come from the selected release bundle: a
 /// source build does not stage them. Without one, the dev build runs without them.
-fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
+/// `web` leaves out the web app, which the dev build makes itself.
+fn copy_resources(ctx: &Ctx, bundle: &Path, web: bool) -> io::Result<()> {
     let Some(selection) = crate::state::selection(&ctx.layout) else {
         ctx.warn("no release bundle is installed, so the dev build has no sandbox resources");
         return Ok(());
@@ -671,7 +679,7 @@ fn copy_resources(ctx: &Ctx, bundle: &Path) -> io::Result<()> {
     for entry in fs::read_dir(&from)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if skip.contains(&name) {
+        if skip.contains(&name) || (web && name == "vis-web") {
             continue;
         }
         let target = bundle.join(&name);
@@ -879,6 +887,50 @@ echo x >> "$(dirname "$0")/runs"
         assert_eq!(tag.as_deref(), Some("v2"));
         assert_eq!(runs, "x\n");
         assert!(!leftover);
+    }
+}
+
+#[cfg(test)]
+mod web_tests {
+    use super::*;
+
+    #[test]
+    fn a_dev_bundle_with_the_web_app_does_not_copy_the_old_one() {
+        // User report: a new dev bundle served the web app of the old bundle.
+        let dir = std::env::temp_dir().join(format!("vis-dev-web-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let ctx = Ctx {
+            env: crate::paths::Env::fixed(&[]),
+            layout: crate::paths::Layout::at(dir.join("home")),
+            edition: "vis",
+        };
+        let old = ctx.layout.bundle("dev-48d802b30baa");
+        for name in ["vis-web", "vis-web-dev", "vis-jail"] {
+            fs::create_dir_all(old.join(name)).unwrap();
+            fs::write(old.join(name).join("index.html"), "old").unwrap();
+        }
+        let selection = track::Selection {
+            stamp: Stamp::parse("0.1.0 48d802b30baa dev @1").unwrap(),
+            bundle: "dev-48d802b30baa".to_owned(),
+            rollback: None,
+        };
+        fs::create_dir_all(dir.join("home")).unwrap();
+        fs::write(ctx.layout.file(crate::state::SELECTED), selection.line()).unwrap();
+        let copied = |web| {
+            let bundle = dir.join(format!("bundle-{web}"));
+            fs::create_dir_all(&bundle).unwrap();
+            copy_resources(&ctx, &bundle, web).unwrap();
+            let mut names: Vec<_> = fs::read_dir(&bundle)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let (with_web, without_web) = (copied(true), copied(false));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(with_web, ["vis-jail"]);
+        assert_eq!(without_web, ["vis-jail", "vis-web"]);
     }
 }
 
