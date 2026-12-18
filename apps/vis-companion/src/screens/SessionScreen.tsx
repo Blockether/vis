@@ -7344,7 +7344,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-none border-0 bg-transparent transition-colors focus-within:shadow-[inset_0_2px_0_var(--color-accent)] ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-none border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}
