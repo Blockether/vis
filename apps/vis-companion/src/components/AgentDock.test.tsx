@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
-import { agentPath } from './AgentCrumb';
+import { agentHop, agentPath, arrowsTaken } from './AgentCrumb';
 import { AgentDock } from './AgentDock';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',
@@ -81,5 +81,33 @@ describe('agentPath', () => {
 
   it('gives no path to a leader session', () => {
     expect(agentPath('lead', { leader_id: 'lead' }, [base], 'title')).toBeUndefined();
+  });
+});
+
+// User request: ← and → move between the leader and its subagents.
+describe('agentHop', () => {
+  const done: Subagent = { ...base, session_id: 'a3', status: 'completed' };
+
+  it('goes left to the parent and right to the working child, else the newest', () => {
+    expect(agentHop('ArrowLeft', 'a1', 'lead', [base])).toBe('lead');
+    expect(agentHop('ArrowLeft', 'lead', undefined, [base])).toBeUndefined();
+    expect(agentHop('ArrowRight', 'lead', undefined, [base, done])).toBe('a1');
+    expect(agentHop('ArrowRight', 'lead', undefined, [{ ...base, status: 'completed' }, done])).toBe('a3');
+    expect(agentHop('ArrowRight', 'a1', 'lead', [base])).toBeUndefined();
+    expect(agentHop('ArrowUp', 'a1', 'lead', [base])).toBeUndefined();
+  });
+
+  it('leaves the arrows to a field with text, a scroller and a menu', () => {
+    const empty = document.createElement('textarea');
+    const typed = Object.assign(document.createElement('textarea'), { value: 'x' });
+    const code = document.createElement('pre');
+    const menu = Object.assign(document.createElement('div'), { role: 'menu' });
+    menu.setAttribute('role', 'menu');
+    const item = menu.appendChild(document.createElement('button'));
+    expect(arrowsTaken(empty)).toBe(false);
+    expect(arrowsTaken(typed)).toBe(true);
+    expect(arrowsTaken(code)).toBe(true);
+    expect(arrowsTaken(item)).toBe(true);
+    expect(arrowsTaken(document.body)).toBe(false);
   });
 });

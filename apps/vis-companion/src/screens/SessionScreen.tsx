@@ -33,7 +33,7 @@ import {
 import { ArtifactsSheet } from '../components/ArtifactsSheet';
 import { PromptAudit } from '../components/PromptAudit';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
-import { agentPath } from '../components/AgentCrumb';
+import { agentHop, agentPath, arrowsTaken } from '../components/AgentCrumb';
 import { SessionSidebar } from '../components/SessionSidebar';
 import { SessionReview } from '../components/SessionReview';
 import { SessionFind } from '../components/SessionFind';
@@ -496,6 +496,16 @@ function trackDictationAudio(work: Promise<void>): void {
   const earlier = dictationAudioWork.catch(() => undefined);
   dictationAudioWork = Promise.all([earlier, work]).then(() => undefined);
   void dictationAudioWork.catch(() => undefined);
+}
+/** Keep what a dictation captured in the outbox; true when there was speech to keep. */
+async function shelveDictation(recording: WavRecording, mailbox: string): Promise<boolean> {
+  const wav = await recording.stop().catch(async () => {
+    await recording.cancel();
+    return null;
+  });
+  if (!wav?.size) return false;
+  await savePendingVoice(mailbox, wav);
+  return true;
 }
 /** Wait for the tracked microphone work. A failed release rejects once, then clears. */
 async function dictationAudioSettled(): Promise<void> {
@@ -1726,6 +1736,27 @@ export function SessionScreen({
   // stand down: one eager `auto` write cancels CSSOM smooth scrolling outright.
   const submitScrollActiveRef = useRef(false);
   const recordingRef = useRef<WavRecording | null>(null);
+  // The outbox of the session that started the recording, not of the one on screen.
+  const recordingMailboxRef = useRef('');
+  // Leaving the screen used to cancel the recording: the words were lost and the mic went
+  // quiet with no notice. A dev Fast Refresh did the same on every edit. Keep the audio in
+  // its session's outbox. A screen that stays mounted transcribes it at once.
+  const shelveRecording = (stayed: boolean) => {
+    const recording = recordingRef.current;
+    recordingRef.current = null;
+    if (!recording) return;
+    const shelved = shelveDictation(recording, recordingMailboxRef.current);
+    trackDictationAudio(shelved.then(() => undefined));
+    void shelved.then((saved) => {
+      if (!stayed || !voiceMountedRef.current) return;
+      voicePhaseRef.current = 'idle';
+      setVoicePhase('idle');
+      setVoicePreview('');
+      if (!saved) return;
+      setComposerNotice('Dictation stopped when the screen reloaded — transcribing what was said.');
+      void retryPendingVoiceRef.current();
+    });
+  };
   const pasteCounterRef = useRef(peekDraftMessage(draftMessageId).counter);
   const disclosureScrollFrameRef = useRef<number | null>(null);
   const scrollMetricsFrameRef = useRef<number | null>(null);
@@ -2010,8 +2041,7 @@ export function SessionScreen({
     voiceVisitRef.current++;
     if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
     voiceHandoffRef.current = null;
-    if (recordingRef.current) trackDictationAudio(recordingRef.current.cancel());
-    recordingRef.current = null;
+    shelveRecording(false);
     pendingVoiceRef.current = null;
     setVoiceFailures(0);
     setTurns(cachedTranscript ?? []);
@@ -3439,6 +3469,10 @@ export function SessionScreen({
   useEffect(() => {
     void retryPendingVoice();
   }, [retryPendingVoice]);
+  const retryPendingVoiceRef = useRef(retryPendingVoice);
+  useEffect(() => {
+    retryPendingVoiceRef.current = retryPendingVoice;
+  });
 
   useEffect(() => {
     voiceMountedRef.current = true;
@@ -3447,8 +3481,8 @@ export function SessionScreen({
       voiceVisitRef.current++;
       if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
       voiceHandoffRef.current = null;
-      if (recordingRef.current) trackDictationAudio(recordingRef.current.cancel());
-      recordingRef.current = null;
+      // A dev Fast Refresh runs this cleanup and mounts the screen again.
+      shelveRecording(true);
       speechOutput.stop();
     };
   }, []);
@@ -4932,6 +4966,7 @@ export function SessionScreen({
       }
       if (operation.cancelled) return;
       recordingRef.current = recording;
+      recordingMailboxRef.current = voiceMailboxId;
       recording = null;
       setVoicePhase('recording');
     };
@@ -6968,6 +7003,20 @@ export function SessionScreen({
     'export-session': canExport && (() => askExport()),
     'agent-parent': !!parentId && (() => onOpenSession(parentId)),
   });
+  // ← opens the leader, → the subagent that works, else the newest one.
+  const hopTeam = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (arrowsTaken(event.target)) return;
+    const target = agentHop(event.key, sid, parentId, agents);
+    if (!target) return;
+    event.preventDefault();
+    onOpenSession(target);
+  });
+  useEffect(() => {
+    if (!isActive) return;
+    window.addEventListener('keydown', hopTeam);
+    return () => window.removeEventListener('keydown', hopTeam);
+  }, [isActive]);
   // Before the session loads, its parent is not known: no parent yet is not "no parent".
   const isLoaded = !!session;
   useEffect(() => {
