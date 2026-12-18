@@ -674,13 +674,12 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   host.contentEditable = 'false';
   host.dataset.mark = token;
   host.dataset.key = key;
-  // A chip is as tall as the font's box (1.32em for JetBrains Mono), the band the selection paints
-  // behind text, and starts where that box starts. Negative margins keep the line height, so
-  // chips never move the lines. Selected, the selection colour fills it and its own paint steps aside.
+  // Inline, so a selected chip paints the band the selection paints behind text: the font's box,
+  // or the line box when the line is taller (padding on an inline never moves the lines).
   host.className = [
-    'inline-flex max-w-full select-none align-top h-[1.32em] -my-[calc((1.32em_-_1lh)/2)] *:!h-full',
+    'select-none py-[max(0px,calc((1lh_-_1.32em)/2))]',
     'data-[selected]:bg-primary data-[selected]:text-primary-foreground',
-    'data-[selected]:**:bg-transparent data-[selected]:**:text-inherit data-[selected]:**:decoration-current',
+    'data-[selected]:**:bg-transparent data-[selected]:**:text-inherit',
   ].join(' ');
   return host;
 }

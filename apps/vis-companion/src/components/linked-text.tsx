@@ -11,13 +11,12 @@ import { forgeLabel, isGitHubUrl, longUrlLabel, repeatsUrl } from "../lib/web-li
 import { InlineButton } from "./ui/button";
 import { FileTypeIcon, GitHubMark, WebLinkIcon } from "./icons";
 
-/** The colour and underline of every link in running text. */
-const LINK_LOOK =
-  "font-medium text-link underline underline-offset-3 hover:text-link-hover";
+/** The colour of every link in running text. */
+const LINK_LOOK = "font-medium text-link hover:text-link-hover";
 
 /** The look of a link in running text. A URL breaks at any character. */
 export const TEXT_LINK =
-  "font-medium text-link underline underline-offset-3 hover:text-link-hover break-all";
+  "font-medium text-link hover:text-link-hover break-all";
 
 /** A mark before the words of a link sits on their line and is as tall as their type. */
 const LINK_MARK = "mr-[0.3em] inline-block size-[1em] align-[-0.125em]";
@@ -42,7 +41,7 @@ function withMark(mark: ReactNode, label: ReactNode): ReactNode {
     at > 0 && (
       <span
         key="line"
-        className="inline-block whitespace-pre underline underline-offset-3"
+        className="inline-block whitespace-pre"
       >
         {label.slice(at)}
       </span>
