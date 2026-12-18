@@ -191,7 +191,8 @@ describe('the app bar', () => {
     const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }));
     await userEvent.click(nav.getByRole('button', { name: 'laptop' }));
     expect(screen.queryByRole('group', { name: 'laptop actions' })).toBeNull();
-    await userEvent.click(nav.getByRole('button', { name: 'Manage machines' }));
+    expect(nav.queryByRole('button', { name: 'Manage machines' })).toBeNull();
+    await userEvent.click(nav.getByRole('button', { name: 'Manage laptop' }));
     await userEvent.click(
       within(screen.getByRole('group', { name: 'laptop actions' })).getByRole('button', {
         name: 'Forget',

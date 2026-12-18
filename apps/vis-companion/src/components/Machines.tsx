@@ -39,11 +39,10 @@ import { Text } from '@/components/ui/text';
 import {
   AddressIcon,
   HelpIcon,
-  MachineIcon,
   PairIcon,
   PairLinkIcon,
   ScanPairingIcon,
-  SettingsIcon,
+  ViewOptionsIcon,
   StopIcon,
   ChevronIcon,
   PencilIcon,
@@ -505,7 +504,7 @@ export function MachineRows({
   health,
   onPick,
   onRetry,
-  showSettings = false,
+  managementOnly = false,
   alignMenuWithHeader = false,
   onMakePrimary,
   onRename,
@@ -526,11 +525,11 @@ export function MachineRows({
   renderPanel?: (conn: GatewayConn) => ReactNode;
   primaryUrl?: string | null;
   health: Record<string, GwHealth>;
-  onPick: (conn: GatewayConn) => void;
+  onPick?: (conn: GatewayConn) => void;
   /** Recheck only this machine without selecting it or opening settings. */
   onRetry?: (conn: GatewayConn) => void | Promise<void>;
-  /** The row opens the machine settings instead of expanding in place. */
-  showSettings?: boolean;
+  /** Place the actions at the end of the expanded machine's navigation. */
+  managementOnly?: boolean;
   /** Settings rows align the menu mark with the section action above. */
   alignMenuWithHeader?: boolean;
   /** Rank this machine first: the app opens on it, and the row wears `PRIMARY`. */
@@ -616,7 +615,7 @@ export function MachineRows({
   if (kept.size !== keptPanels.size || [...kept].some((key) => !keptPanels.has(key)))
     setKeptPanels(kept);
   return (
-    <div className={showSettings ? 'space-y-1' : 'divide-y divide-edge'}>
+    <div>
       {conns.map((conn, index) => {
         const hv = healthView(health[conn.url]);
         const name = machineLabel(conn);
@@ -656,13 +655,13 @@ export function MachineRows({
 
         const isOnline = hv.state === 'online';
         const isChecking = hv.state === 'checking';
-        const isStatic = isOnline && Boolean(renderPanel) && !isFleet;
+        const isStatic = isOnline && Boolean(renderPanel) && (!isFleet || !onPick);
         const isOpen = isOnline && wantsPanel(conn);
         const keepsPanel = kept.has(panelKey(conn));
         const Row = isStatic ? 'div' : Item;
         // The open row and the "you are here" row wear one paper: a list does one of
         // the two, and a machine standing out of it looks the same either way.
-        const isMarked = isOpen || (!showSettings && conn.url === selectedUrl);
+        const isMarked = isOpen || conn.url === selectedUrl;
         const isPrimaryMark = isFleet && conn.url === primaryUrl;
         const panelId = `${listId}-machine-${index}`;
         // Is there a route to CHOOSE? One address and no pin is simply "the address".
@@ -705,6 +704,10 @@ export function MachineRows({
             onSelect: () => setForgetting(conn.url),
           });
 
+        if (managementOnly) return actions.length > 0
+          ? <MachineManagement key={panelKey(conn)} name={name} actions={actions} />
+          : null;
+
         return (
           <div key={conn.id ?? conn.url} className="min-w-0">
             <SwipeActions label={name} actions={actions} alignMenuWithHeader={alignMenuWithHeader}>
@@ -717,16 +720,14 @@ export function MachineRows({
                     isStatic
                       ? undefined
                       : () => {
-                          if (isOnline) onPick(conn);
+                          if (isOnline) onPick?.(conn);
                           else if (!isChecking) void onRetry?.(conn);
                         }
                   }
                   className={
                     isStatic
-                      ? 'flex min-h-12 min-w-0 items-center gap-3 px-3 py-2 sm:px-4'
-                      : showSettings
-                        ? 'min-w-0 gap-3 enabled:active:bg-input focus-visible:bg-input focus-visible:underline'
-                        : 'min-w-0 gap-3'
+                      ? 'flex min-h-9 min-w-0 items-center gap-3 px-3 sm:px-4'
+                      : 'min-w-0 gap-3'
                   }
                   aria-label={
                     !isOnline
@@ -735,10 +736,9 @@ export function MachineRows({
                   }
                   aria-disabled={isChecking || (!isOnline && !onRetry) || undefined}
                   aria-busy={isChecking || undefined}
-                  aria-expanded={isOnline && renderPanel && isFleet ? isOpen : undefined}
-                  aria-controls={isOpen && isFleet ? panelId : undefined}
+                  aria-expanded={isOnline && renderPanel && !isStatic ? isOpen : undefined}
+                  aria-controls={isOpen && !isStatic ? panelId : undefined}
                 >
-                  {showSettings && <MachineIcon className="size-4 shrink-0 text-dialog-hint" />}
                   {/* A machine that does not answer says so in its own name: the name takes
                       the state ink, and the state follows it in brackets, as a rank does. */}
                   <span
@@ -766,14 +766,8 @@ export function MachineRows({
                       </Text>
                     )}
                   </span>
-                  {isOnline && showSettings && (
-                    <span className="flex shrink-0 items-center gap-1.5 text-ok-ink">
-                      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-                      <Text variant="meta" ink="inherit">Online</Text>
-                    </span>
-                  )}
                   {isOnline && hv.ms != null && (
-                    <span className={`${showSettings ? 'hidden sm:inline' : ''} shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
+                    <span className={`shrink-0 ${hv.textClass}`} title={hv.why ?? hv.label}>
                       <Text variant="meta" ink="inherit">
                         {`${hv.ms}ms`}
                       </Text>
@@ -781,12 +775,7 @@ export function MachineRows({
                   )}
                   {!isOnline ? (
                     <RefreshIcon isBusy={isChecking} className="size-3 shrink-0 text-dialog-hint" />
-                  ) : showSettings ? (
-                    <span title="Settings" className="shrink-0 text-dialog-hint">
-                      <SettingsIcon className="size-4" />
-                      <span className="sr-only">Settings</span>
-                    </span>
-                  ) : renderPanel && isFleet ? (
+                  ) : renderPanel && !isStatic ? (
                     <ChevronIcon open={isOpen} className="size-3 shrink-0 text-dialog-hint" />
                   ) : null}
                 </Row>
@@ -817,6 +806,42 @@ export function MachineRows({
         />
       )}
     </div>
+  );
+}
+
+function MachineManagement({ name, actions }: { name: string; actions: SwipeAction[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        variant="plain"
+        nativeClick
+        aria-label={`Manage ${name}`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-9 w-full items-center gap-3 px-3 text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground"
+      >
+        <ViewOptionsIcon className="size-4" />
+        Manage
+        <ChevronIcon open={open} className="ml-auto size-3.5" />
+      </Button>
+      {open && (
+        <div role="group" aria-label={`${name} actions`} className="pl-5">
+          {actions.map((action) => (
+            <Button
+              key={action.key}
+              variant="plain"
+              nativeClick
+              onClick={(event) => action.onSelect(event.currentTarget)}
+              className="flex min-h-9 w-full items-center gap-3 px-3 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none"
+            >
+              {action.icon}
+              {action.name ?? action.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1307,9 +1332,9 @@ export function AddMachine({
         )}
         <Input
           size="none"
-          inputClassName="h-12 w-full bg-transparent font-mono text-body text-white placeholder:text-dialog-hint focus:outline-none"
+          inputClassName="h-9 w-full bg-transparent font-mono text-ui text-white placeholder:text-dialog-hint focus:outline-none"
           aria-label="Pairing link or machine address"
-          placeholder="Pairing link or address"
+          placeholder="Link or address"
           value={payload}
           onChange={(event) => setPayload(event.target.value)}
           onKeyDown={(event) => {

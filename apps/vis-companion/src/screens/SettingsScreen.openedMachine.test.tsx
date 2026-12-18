@@ -98,6 +98,39 @@ describe('machine settings disclosures', () => {
     expect(band()).toHaveTextContent('Settings / tower / Models');
   });
 
+  it('manages only the expanded machine without changing pages', async () => {
+    const tower = { url: URL_A, token: 't', label: 'tower' };
+    const laptop = { url: URL_B, token: 't', label: 'laptop' };
+    const remove = vi.fn();
+    render(<SettingsDialog gateways={[tower, laptop]} onRemove={remove} onAddMachine={async () => {}} />);
+    const nav = within(screen.getByRole('navigation'));
+    expect(nav.queryByRole('button', { name: 'Manage laptop' })).toBeNull();
+    fireEvent.click(nav.getByRole('button', { name: 'laptop' }));
+    await nav.findByRole('button', { name: 'MCP servers' });
+    const manage = nav.getByRole('button', { name: 'Manage laptop' });
+    expect(within(nav.getByRole('group', { name: 'Machines' })).getAllByRole('button').at(-1)).toBe(manage);
+    fireEvent.click(manage);
+    fireEvent.click(nav.getByRole('button', { name: 'Forget' }));
+    fireEvent.click(nav.getByRole('button', { name: 'Yes, forget' }));
+    expect(remove).toHaveBeenCalledWith(laptop);
+    expect(band()).toHaveTextContent('Settings / tower / General');
+  });
+
+  it('shows General options directly below the breadcrumb', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      new URL(String(input), URL_A).pathname === '/v1/settings'
+        ? Response.json({ revision: 'general', groups: [{ id: 'general', title: 'General', toggles: [
+            { id: 'auto_compress', label: 'Auto compress', type: 'boolean', enabled: true },
+          ] }] })
+        : quiet(input));
+    open([{ url: URL_A, token: 't', label: 'tower' }]);
+    const main = within(screen.getByRole('main'));
+    expect(await main.findByRole('switch', { name: 'Auto compress: on' })).toBeVisible();
+    expect(main.queryByRole('heading', { name: 'General' })).toBeNull();
+    expect(main.queryByRole('button', { name: /Hide General|Show General/ })).toBeNull();
+    expect(band()).toHaveTextContent('Settings / tower / General');
+  });
+
   // Reported over the settings dialog: a band scrolled the machine row out of view,
   // so General no longer said whose settings it showed. The band names it now.
   it('names the chosen machine in the band', async () => {

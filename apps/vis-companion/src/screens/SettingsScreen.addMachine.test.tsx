@@ -49,6 +49,8 @@ describe('adding a machine from the settings dialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add a machine' }));
 
     expect(field()).toBeVisible();
+    expect(screen.getByRole('navigation')).toContainElement(field());
+    expect(screen.queryByRole('main', { name: 'Machines' })).toBeNull();
     await userEvent.keyboard('{Escape}');
     expect(field()).toBeNull();
     expect(onClose).not.toHaveBeenCalled();

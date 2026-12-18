@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
 import { GatewayClient } from '../lib/gateway';
@@ -50,10 +50,9 @@ import {
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { MachineSettings, machineSections, searchMachine, type MachineSection } from './settings/MachineSettings';
 import { machineLabel } from '../lib/fleet';
-import { SettingsBandsOpen, SettingsCards } from './settings/SettingsLayout';
+import { SettingsBandsOpen, SettingsPageTitle } from './settings/SettingsLayout';
 
-/** One page of the settings screen: this device's own, the paired machines, or a machine section. */
-type Page = 'app:general' | 'app:diagnostics' | 'machines' | MachineSection;
+type Page = 'app:general' | 'app:diagnostics' | MachineSection;
 
 /** A machine's identity across an address change: a URL is a property of it, not it. */
 /** Icon for one settings page in the section list. */
@@ -66,7 +65,6 @@ function pageIcon(id: Page) {
     skills: ProjectsIcon,
     mcp: AddressIcon,
     extensions: AppsIcon,
-    machines: AddressIcon,
     'app:general': SettingsIcon,
     'app:diagnostics': LogIcon,
   };
@@ -77,25 +75,6 @@ function machineId(conn: GatewayConn): string {
   return conn.id ?? conn.url;
 }
 
-/**
- * SETTINGS IS ONE PLACE: this device on the left, the machines on the right.
- *
- * There used to be two settings dialogs that could never be open at once —
- * `Application settings` behind the cog in the bar, `Machine settings` behind a
- * machine's `⋯` three screens away — so "where do I change this?" was answered by
- * remembering which of two doors a choice lived behind, and pairing a machine was
- * filed under the device while the machine it produced was filed somewhere else.
- *
- * One dialog, two columns, one rule between them. MACHINES owns the fleet — which
- * machines this device is paired with, how to add another, and what each of them
- * decides — and APPLICATION owns what this copy of Vis decides (its theme).
- * Machines leads, because the cog is opened to reach a machine far more often than to
- * repaint the app, and below `sm:` the columns stack in that same order.
- *
- * A sole online machine stays fully open, with no disclosure control. With several
- * machines, each row opens its own settings independently. Unavailable rows retry
- * the connection instead of disclosing settings.
- */
 export function SettingsDialog({
   gateways,
   primaryUrl,
@@ -160,7 +139,6 @@ export function SettingsDialog({
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const needle = search.toLowerCase().trim();
-  const bandsOpen = useContext(SettingsBandsOpen);
   const hit = (...texts: string[]) => !needle || texts.join(' ').toLowerCase().includes(needle);
   const clearSearch = () => {
     setSearch('');
@@ -227,28 +205,6 @@ export function SettingsDialog({
     return next;
   }
 
-  // Fleets start closed; MachineRows keeps a sole online machine open automatically.
-  // A route from the model picker opens the requested machine directly on Providers.
-  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(
-    () =>
-      new Set(
-        gateways
-          .filter((conn) => conn.url === providerMachineUrl || conn.url.replace(/\/+$/, '') === machineUrl)
-          .map((conn) => machineId(conn)),
-      ),
-  );
-  const toggleMachine = useCallback((conn: GatewayConn) => {
-    setOpenIds((open) => {
-      const next = new Set(open);
-      if (!next.delete(machineId(conn))) next.add(machineId(conn));
-      return next;
-    });
-  }, []);
-  // A search opens every machine, so a closed row cannot hide a match.
-  const openUrls = new Set(
-    gateways.filter((conn) => needle || openIds.has(machineId(conn))).map((conn) => conn.url),
-  );
-
   // ONE SECTION AT A TIME. A route names its machine and section; else the machine
   // the app talks to opens on its General page. On a phone the list shows first.
   const [selectedId, setSelectedId] = useState<string | undefined>(() => {
@@ -262,8 +218,8 @@ export function SettingsDialog({
   const [expandedId, setExpandedId] = useState(providerMachineUrl || machineUrl ? selectedId : undefined);
   const expanded = gateways.find((conn) => machineId(conn) === expandedId);
   const [page, setPage] = useState<Page>(() =>
-    startOnMachines ? 'machines' : providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
-  const [isPageShown, setIsPageShown] = useState(Boolean(startOnMachines || providerMachineUrl || machineUrl));
+    providerMachineUrl ? 'models' : gateways.length > 0 ? 'general' : 'app:general');
+  const [isPageShown, setIsPageShown] = useState(Boolean(providerMachineUrl || machineUrl));
   useEffect(() => {
     // Handle the shortcut before the session search behind this dialog.
     const findSetting = (event: KeyboardEvent) => {
@@ -422,9 +378,9 @@ export function SettingsDialog({
   const sectionTitle = (id: Page) =>
     id === 'app:general' ? 'General'
         : id === 'app:diagnostics' ? 'Diagnostics'
-          : id === 'machines' ? 'Machines'
-            : sections.find((section) => section.id === id)?.title ?? 'General';
+        : sections.find((section) => section.id === id)?.title ?? 'General';
   const choose = (next: Page) => {
+    setIsAdding(false);
     setPage(next);
     setIsPageShown(true);
   };
@@ -486,6 +442,16 @@ export function SettingsDialog({
             ) : (
               <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3">Loading settings…</Text>
             )}
+            <MachineRows
+              managementOnly
+              conns={[conn]}
+              health={health}
+              primaryUrl={primaryUrl}
+              onMakePrimary={onMakePrimary}
+              onRename={onRename}
+              onForget={onRemove}
+              onSelectAddress={onSelectAddress}
+            />
           </div>
         )}
       </div>
@@ -569,8 +535,7 @@ export function SettingsDialog({
       search={search}
     />
   );
-  // PAIRING OPENS ON THE MACHINES PAGE, never as a second dialog over this one.
-  const machinesList = (renderPanel?: (conn: GatewayConn) => ReactNode) => (
+  const machineList = (
     <>
       {startOnMachines && !needle && local.engine && !isLocalPaired(gateways, local.gatewayId) && (
         <div className="px-3 py-3 sm:px-4">
@@ -579,8 +544,7 @@ export function SettingsDialog({
         </div>
       )}
       {isAdding && (
-        <div ref={addRef} className="space-y-3 p-3 sm:p-4">
-          <Text as="h3" variant="label">Add a machine</Text>
+        <div ref={addRef} className="px-3 pb-2">
           <AddMachine
             onAdd={async (conn, makeActive) => {
               await onAddMachine(conn, makeActive);
@@ -589,39 +553,9 @@ export function SettingsDialog({
           />
         </div>
       )}
-      {gateways.length > 0 ? (
-        <MachineRows
-          conns={shownMachines}
-          alignMenuWithHeader
-          showSettings={!renderPanel}
-          openUrls={openUrls}
-          primaryUrl={primaryUrl}
-          health={health}
-          onPick={renderPanel ? toggleMachine : (conn) => {
-            setExpandedId(machineId(conn));
-            setSelectedId(machineId(conn));
-            choose('general');
-          }}
-          onRetry={retry}
-          onMakePrimary={onMakePrimary}
-          onRename={onRename}
-          onForget={onRemove}
-          onSelectAddress={onSelectAddress}
-          renderPanel={renderPanel}
-        />
-      ) : !isAdding && (
-        <Text as="p" variant="description" className="px-4 py-4 text-center">
-          No paired machines.
-        </Text>
-      )}
-      {hiddenMachines.length > 0 && (
-        <Text as="p" role="status" variant="meta" className="border-t border-edge px-3 py-3 sm:px-4">
-          Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
-        </Text>
-      )}
+      {gateways.map(machineNav)}
     </>
   );
-  const addInHeader = isPageShown && page === 'machines' && !needle;
   const addMachineButton = (
     <Button
       size="icon"
@@ -631,7 +565,6 @@ export function SettingsDialog({
       onClick={() => {
         setIsAdding((open) => !open);
         clearSearchText();
-        choose('machines');
       }}
     >
       {isAdding ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
@@ -643,21 +576,31 @@ export function SettingsDialog({
   const content = needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-2">
-        {machinesList((conn) => machineSettings(conn))}
+        <MachineRows
+          conns={shownMachines}
+          health={health}
+          primaryUrl={primaryUrl}
+          openUrls={new Set(shownMachines.map((conn) => conn.url))}
+          onRetry={retry}
+          renderPanel={(conn) => machineSettings(conn)}
+        />
+        {hiddenMachines.length > 0 && (
+          <Text as="p" role="status" variant="meta" className="px-3 py-3 sm:px-4">
+            Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
+          </Text>
+        )}
         {appGeneral}
         {appDiagnostics}
       </div>
     </SettingsBandsOpen.Provider>
   ) : (
-    <SettingsBandsOpen.Provider key={page} value={bandsOpen || page !== 'machines'}>
-     <SettingsCards.Provider value={page !== 'machines'}>
-      {page === 'app:general' ? appGeneral
-          : page === 'app:diagnostics' ? appDiagnostics
-            : page === 'machines' ? machinesList()
-              // A machine that has not answered shows its row, with its retry, not an empty page.
-              : selected && health[selected.url]?.state === 'online' ? machineSettings(selected, page)
-                : machinesList()}
-     </SettingsCards.Provider>
+    <SettingsBandsOpen.Provider key={page} value>
+      <SettingsPageTitle.Provider value={sectionTitle(page)}>
+        {page === 'app:diagnostics' ? appDiagnostics
+          : page === 'app:general' || !selected ? appGeneral
+            : health[selected.url]?.state === 'online' ? machineSettings(selected, page)
+              : <MachineRows conns={[selected]} health={health} onRetry={retry} />}
+      </SettingsPageTitle.Provider>
     </SettingsBandsOpen.Provider>
   );
 
@@ -679,11 +622,10 @@ export function SettingsDialog({
             )}
             <Text as="p" variant="label" className="truncate">
               <span className="text-dialog-hint">
-                {`Settings / ${!needle && selected && !page.startsWith('app:') && page !== 'machines' ? `${machineLabel(selected)} / ` : ''}`}
+                {`Settings / ${!needle && selected && !page.startsWith('app:') ? `${machineLabel(selected)} / ` : ''}`}
               </span>
               {needle ? 'Search' : sectionTitle(page)}
             </Text>
-            {addInHeader && <span className="ml-auto px-3">{addMachineButton}</span>}
           </span>
         )}
       >
@@ -706,20 +648,7 @@ export function SettingsDialog({
             </div>
             {!needle && (
               <>
-                {navGroup('Machines', gateways.map(machineNav), (
-                  <div className="flex items-center gap-5">
-                    {gateways.length > 0 && (
-                      <Button size="icon" variant="ghost" aria-label="Manage machines" title="Manage machines"
-                        onClick={() => {
-                          setIsAdding(false);
-                          choose('machines');
-                        }}>
-                        <SettingsIcon className="size-4" />
-                      </Button>
-                    )}
-                    {!addInHeader && addMachineButton}
-                  </div>
-                ))}
+                {navGroup('Machines', machineList, addMachineButton)}
                 {navGroup('Application', (
                   <>
                     {navItem('app:general')}

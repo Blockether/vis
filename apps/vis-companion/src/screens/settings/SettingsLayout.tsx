@@ -141,11 +141,8 @@ export const SettingsBandsOpen = createContext(false);
  * fold, and its name is one heading level lower.
  */
 export const SettingsNested = createContext(false);
-/**
- * Whether a settings page shows its bands as cards: a heading over a list of
- * rows, always open. The Settings screen does this for its one-section page.
- */
-export const SettingsCards = createContext(false);
+/** The breadcrumb already names the section on a single-page view. */
+export const SettingsPageTitle = createContext<string | null>(null);
 /** One section band: every settings panel inside it is a subsection. */
 export function SettingsSection({
   title,
@@ -200,7 +197,8 @@ export function SettingsPanel({
   // header, such as a lone switch, has nothing to hide and shows no chevron.
   const bandsOpen = useContext(SettingsBandsOpen);
   const isNested = useContext(SettingsNested);
-  const isCard = useContext(SettingsCards) && !isNested;
+  const pageTitle = useContext(SettingsPageTitle);
+  const isCard = pageTitle !== null && !isNested;
   const [isOwnOpen, setOwnOpen] = useState(defaultOpen ?? bandsOpen);
   const hasBody = Children.toArray(children).length > 0;
   // A subsection shows its rows under its band, so only the band folds, unless it asks to fold.
@@ -284,10 +282,12 @@ export function SettingsPanel({
   if (isCard) {
     return (
       <section ref={sectionRef} className="min-w-0 pt-2 first:pt-0">
-        <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
-          {titleBlock}
-          {action}
-        </header>
+        {(title !== pageTitle || action || meta || note) && (
+          <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
+            {titleBlock}
+            {action}
+          </header>
+        )}
         {hasBody && (
           <div className="overflow-hidden bg-panel">
             <SettingsNested.Provider value>{children}</SettingsNested.Provider>
