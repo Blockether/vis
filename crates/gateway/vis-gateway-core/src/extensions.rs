@@ -4,6 +4,7 @@ use crate::{ApiError, automation::AutomationRunner, services::ApiFuture, store::
 use serde_json::Value;
 use std::sync::Arc;
 
+pub mod capabilities;
 pub mod client;
 pub mod packages;
 
