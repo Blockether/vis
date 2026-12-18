@@ -7450,8 +7450,8 @@ export function SessionScreen({
                 )}
 
                 {/* The draft on top; attach on the left under it, then the model, voice,
-                  stop and send on the right. One 12px inset on every side. */}
-                <div className="flex flex-col gap-1 p-3 mouse:gap-0.5">
+                  stop and send on the right. 12px at the sides, 8px above and below. */}
+                <div className="flex flex-col gap-1 px-3 py-2 mouse:gap-0.5">
                   <div className="min-w-0">
                   <ComposerEditor
                     editorRef={composerRef}
@@ -7720,11 +7720,17 @@ export function SessionScreen({
                         <StopIcon className="size-3 text-err" />
                       </Button>
                     )}
+                    {/* Idle, the stop stays as a grey mark, so the row has no hole. */}
+                    {!(activeWork && !runningTurn?.cancelling) && (
+                      <span data-composer-stop-idle aria-hidden="true" className="grid size-full place-items-center text-muted">
+                        <StopIcon className="size-3" />
+                      </span>
+                    )}
                   </div>
                   <Button
                     variant="composer-send"
                     // The one filled control in the card: send is the main action.
-                    className="rounded-full bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:bg-transparent disabled:text-muted"
+                    className="bg-accent text-accent-foreground enabled:hover:bg-accent-2 enabled:hover:text-accent-foreground disabled:bg-transparent disabled:text-muted"
                     onMouseDown={keepKeyboard}
                     onClick={() => {
                       // The composer stays focused, so iOS keeps one stable keyboard and
