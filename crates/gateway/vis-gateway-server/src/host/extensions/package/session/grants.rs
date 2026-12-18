@@ -234,8 +234,9 @@ pub(super) fn policy(
             path
         } else {
             // A host folder that does not exist yet, such as the user site of a
-            // Python that never installed there, resolves through its parent.
-            // Without the parent there is nothing to grant, and the package still loads.
+            // Python that never installed there, resolves through its parent and
+            // is created below, since Landlock grants only existing paths. Without
+            // the parent there is nothing to grant, and the package still loads.
             let requested = expand(requested, user);
             match requested.canonical() {
                 Ok(path) => path,
@@ -263,7 +264,15 @@ pub(super) fn policy(
                 "A filesystem grant cannot cover the root, the user home or gateway state.",
             ));
         }
-        add_root(&mut policy, resolved, row["mode"] == "read");
+        let read_only = row["mode"] == "read";
+        if !read_only && !workspace_grant {
+            match std::fs::create_dir(&resolved) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        add_root(&mut policy, resolved, read_only);
     }
     Ok(policy)
 }
@@ -429,7 +438,10 @@ mod tests {
         let grant = |path: &str| json!({"path":path,"mode":"read_write","reason":"Install tools."});
         let rows = [grant("~/.local"), grant("~/Library/Python")];
         let policy = super::policy(&rows, None, None, &user, &home).unwrap();
+        // Landlock grants only existing paths, so the approved folder is created.
         assert_eq!(policy.read_write, [user.join(".local")]);
+        assert!(user.join(".local").is_dir());
+        assert!(!user.join("Library").exists());
     }
 
     #[cfg(unix)]

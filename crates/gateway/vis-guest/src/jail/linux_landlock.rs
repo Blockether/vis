@@ -132,6 +132,16 @@ fn grants(profile: &Profile, home: &Path, temp: &Path) -> io::Result<Grants> {
         }
     }
     for path in &profile.read_only {
+        // Deny wins, as in the macOS jail: a read grant inside a deny_read rule
+        // is dropped, since Landlock cannot mask a path inside a grant.
+        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if profile
+            .deny_read
+            .iter()
+            .any(|rule| rule.covers(path) || rule.covers(&real))
+        {
+            continue;
+        }
         grant(&mut grants, path, EXECUTE)?;
     }
     for path in &profile.exec_files {
@@ -345,6 +355,25 @@ mod tests {
         };
         let grants = Grants::from([(state.join("runtime"), EXECUTE), (work, WRITE)]);
         check_rules(&profile, &grants, "deny_write", &profile.deny_write, WRITE).unwrap();
+    }
+
+    // Ubuntu 24.04 report: py tools failed with "cannot enforce deny_read rule"
+    // because each gateway state entry is a read grant and the state is denied.
+    #[test]
+    fn a_read_grant_inside_a_deny_read_rule_is_dropped() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().canonicalize().unwrap().join("state");
+        std::fs::create_dir_all(state.join("runtimes")).unwrap();
+        let profile = Profile {
+            read_only: vec![state.join("runtimes")],
+            deny_read: vec![Rule::literal(state.clone()).unwrap()],
+            ..Profile::default()
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let scratch = scratch.path().canonicalize().unwrap();
+        let granted = grants(&profile, &scratch, &scratch).unwrap();
+        assert!(!granted.keys().any(|path| path.starts_with(&state)));
+        check_rules(&profile, &granted, "deny_read", &profile.deny_read, 0).unwrap();
     }
 
     #[test]
