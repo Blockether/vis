@@ -10,16 +10,24 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AttachImageContext } from '../lib/attach-image';
-import { PEN_COLORS, flattenAnnotations, type PenToken } from '../lib/annotate';
+import { PEN_COLORS, flattenAnnotations, type Tool } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
 import { isAppForeground, isKeyboardInputElement } from '../lib/viewport';
 import { partPixels, visiblePart } from '../lib/zoom-pan';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface';
-import { AnnotationLayer, PenToolbar, type AnnotationSurface } from './AnnotationLayer';
+import {
+  AnnotationLayer,
+  ColorPicker,
+  HistoryButtons,
+  ToolPicker,
+  WidthSlider,
+  type AnnotationSurface,
+} from './AnnotationLayer';
 import {
   CheckIcon,
   ChevronIcon,
+  CloseIcon,
   CopyIcon,
   DrawIcon,
   MinusIcon,
@@ -179,8 +187,11 @@ export function ImageViewer({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const annotationRef = useRef<AnnotationSurface | null>(null);
   const [drawingRequested, setDrawing] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  const [penColor, setPenColor] = useState<PenToken>(PEN_COLORS[0].token);
+  const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].value);
+  const [tool, setTool] = useState<Tool>('pen');
+  const [penSize, setPenSize] = useState(1);
   const [strokeCount, setStrokeCount] = useState(0);
   const [busy, setBusy] = useState<'copy' | 'apply' | 'trim' | null>(null);
   const [status, setStatus] = useState('');
@@ -239,11 +250,17 @@ export function ImageViewer({
     [gallery, drawing, step, dropTrim],
   );
 
+  /** The editor's X: drop what was drawn and go back to the picture. */
+  const leaveEditor = useCallback(() => {
+    annotationRef.current?.clear();
+    setDrawing(false);
+  }, []);
+
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
   const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy } = useZoomPan({
     resetKey: shown.src,
-    pen: drawing ? annotationRef : null,
+    pen: drawing && tool !== 'select' ? annotationRef : null,
     swipe: gallery
       ? {
           back: step > 0,
@@ -260,6 +277,8 @@ export function ImageViewer({
     // on a phone keyboard as much as on a desktop one, so the viewer answers
     // them instead of making the reader close it once per picture.
     const keyDown = (event: KeyboardEvent) => {
+      // Text typed on the picture keeps its own keys: Escape, arrows, undo.
+      if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
       if (drawing && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
         const key = event.key.toLowerCase();
         if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
@@ -272,7 +291,8 @@ export function ImageViewer({
       }
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        if (drawing) leaveEditor();
+        else onClose();
       }
       if (event.key === 'ArrowLeft') stepTo(step - 1);
       if (event.key === 'ArrowRight') stepTo(step + 1);
@@ -282,7 +302,7 @@ export function ImageViewer({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', keyDown, true);
     };
-  }, [drawing, onClose, stepTo, step]);
+  }, [drawing, onClose, stepTo, step, leaveEditor]);
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -389,60 +409,79 @@ export function ImageViewer({
     });
   }
 
+  const applyName =
+    applyLabel === 'Save' ? (busy === 'apply' ? 'Saving changes' : 'Save changes') : applyLabel;
+
   const viewer = (
     <div
-      className="fixed inset-0 z-[100] isolate bg-ink text-white"
+      className={cn('fixed inset-0 z-[100] isolate text-white', drawing ? 'bg-ink/80' : 'bg-ink')}
       role="dialog"
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
-      {/* The picture's own title bar is the app's one dialog band. It floats over
-          the image, clears the notch, and carries only the title and the way out.
-          Drawing is accepted where it started: the pencil's footer slot changes to
-          a check while the pen is active. */}
-      <DialogHeader
-        title={shown.name}
-        subtitle={gallery ? `${step + 1} of ${gallery.length}` : undefined}
-        isTitleTruncated
-        // The arrows step the gallery the position counts, so they sit by it.
-        actions={
-          gallery ? (
-            <div className="flex self-stretch" role="group" aria-label="Pictures">
-              <Button
-                size="icon"
-                variant="band"
-                aria-label="Previous picture"
-                title="Previous picture"
-                onClick={() => stepTo(step - 1)}
-                disabled={drawing || step === 0}
-              >
-                <ChevronIcon back />
-              </Button>
-              <Button
-                size="icon"
-                variant="band"
-                aria-label="Next picture"
-                title="Next picture"
-                onClick={() => stepTo(step + 1)}
-                disabled={drawing || step === gallery.length - 1}
-              >
-                <ChevronIcon />
-              </Button>
-            </div>
-          ) : undefined
-        }
-        isCloseLeading
-        closeLabel={`Close ${shown.name}`}
-        onClose={onClose}
-        isUnderNotch
-        isWindowTop
-        // One surface with the footer: the band takes the panel, not the dark title ink.
-        className="absolute inset-x-0 top-0 z-20 shadow-[inset_0_-1px_var(--color-edge-strong)] bg-panel text-white"
-      />
-      <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9 titlebar:top-12">
-        {file.notice}
-      </div>
+      {/* THE EDITOR IS ONE CARD. Drawing swaps the title band and the footer for
+          the editor's own chrome: the way out top left, the tools in one pill top
+          centre, undo and redo top right, the nib on the left edge, the inks along
+          the bottom and the round check that keeps the edit bottom right. */}
+      {drawing ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-panel sm:inset-3 sm:rounded-[14px] sm:border sm:border-edge-strong sm:shadow-float"
+        />
+      ) : null}
 
+      {drawing ? null : (
+        <>
+        {/* The picture's own title bar is the app's one dialog band. It floats over
+            the image, clears the notch, and carries only the title and the way out.
+            Drawing is accepted where it started: the pencil's footer slot changes to
+            a check while the pen is active. */}
+        <DialogHeader
+          title={shown.name}
+          subtitle={gallery ? `${step + 1} of ${gallery.length}` : undefined}
+          isTitleTruncated
+          // The arrows step the gallery the position counts, so they sit by it.
+          actions={
+            gallery ? (
+              <div className="flex self-stretch" role="group" aria-label="Pictures">
+                <Button
+                  size="icon"
+                  variant="band"
+                  aria-label="Previous picture"
+                  title="Previous picture"
+                  onClick={() => stepTo(step - 1)}
+                  disabled={drawing || step === 0}
+                >
+                  <ChevronIcon back />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="band"
+                  aria-label="Next picture"
+                  title="Next picture"
+                  onClick={() => stepTo(step + 1)}
+                  disabled={drawing || step === gallery.length - 1}
+                >
+                  <ChevronIcon />
+                </Button>
+              </div>
+            ) : undefined
+          }
+          isCloseLeading
+          closeLabel={`Close ${shown.name}`}
+          onClose={onClose}
+          isUnderNotch
+          isWindowTop
+          // One surface with the footer: the band takes the panel, not the dark title ink.
+          className="absolute inset-x-0 top-0 z-20 shadow-[inset_0_-1px_var(--color-edge-strong)] bg-panel text-white"
+        />
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(3rem+env(safe-area-inset-top))] z-20 sm:top-12 mouse:top-9 titlebar:top-12">
+          {file.notice}
+        </div>
+
+
+        </>
+      )}
 
       <div className="sr-only" aria-live="polite">
         {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
@@ -463,10 +502,11 @@ export function ImageViewer({
           is the safe-area inset TALLER (48px + inset). Both therefore carry the
           same inset the band does, and drop it again at `sm:` exactly where the
           band's `sm:pt-0` does, so picture and title never disagree about where
-          the top of the screen is. The cap is the frame less its own pads (4rem
-          and 5rem plus drawing tools): a percentage does not work here, because the box around the
-          picture has no height of its own, and a tall picture then runs under
-          the toolbar at 100%.
+          the top of the screen is. The cap is the frame less its own pads
+          (`--chrome` tall, `--side` wide): a percentage does not work here,
+          because the box around the picture has no height of its own, and a
+          tall picture then runs under the toolbar at 100%. The editor's chrome
+          is taller and has the nib on the side, so it sets both wider.
 
           HANDWRITING IS NOT A SELECTION.
 
@@ -478,7 +518,13 @@ export function ImageViewer({
           viewport declares itself unselectable too, not only the sheet over the
           picture. */}
       <div
-        className={`absolute inset-0 grid cursor-grab place-items-center px-4 pb-[calc(5rem+var(--tools))] ${drawing ? '[--tools:3.75rem] mouse:[--tools:2.75rem]' : '[--tools:0px]'} pt-[calc(4rem+env(safe-area-inset-top))] active:cursor-grabbing sm:pt-16 ${ZOOM_FRAME_CLASS}`}
+        className={cn(
+          'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
+          drawing
+            ? 'px-14 pb-[calc(4.5rem+env(safe-area-inset-bottom))] pt-[calc(4.5rem+env(safe-area-inset-top))] [--chrome:9rem] [--side:7rem] sm:px-16 sm:pb-20 sm:pt-20 sm:[--chrome:10rem] sm:[--side:8rem]'
+            : 'px-4 pb-20 pt-[calc(4rem+env(safe-area-inset-top))] [--chrome:9rem] [--side:2rem] sm:pt-16',
+          ZOOM_FRAME_CLASS,
+        )}
         {...handlers}
         ref={viewportRef}
       >
@@ -492,14 +538,17 @@ export function ImageViewer({
             alt={shown.name}
             draggable={false}
             onLoad={fitAnnotations}
-            className="block max-h-[calc(100dvh-9rem-var(--tools)-env(safe-area-inset-top))] max-w-[calc(100vw-2rem)] select-none object-contain sm:max-h-[calc(100dvh-9rem-var(--tools))]"
+            className="block max-h-[calc(100dvh-var(--chrome)-env(safe-area-inset-top))] max-w-[calc(100vw-var(--side))] select-none object-contain sm:max-h-[calc(100dvh-var(--chrome))]"
           />
           {editable ? (
             <AnnotationLayer
               ref={annotationRef}
               active={drawing}
               color={penColor}
+              tool={tool}
+              size={penSize}
               onStrokesChange={setStrokeCount}
+              onUndoChange={setCanUndo}
               onRedoChange={setCanRedo}
               label="Image annotation layer"
               className="absolute inset-0 size-full"
@@ -508,143 +557,159 @@ export function ImageViewer({
         </div>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 z-20 border-t border-edge-strong bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
-        {drawing && (
-          <PenToolbar
-            color={penColor}
-            onColor={setPenColor}
-            strokeCount={strokeCount}
-            canRedo={canRedo}
-            onUndo={() => annotationRef.current?.undo()}
-            onRedo={() => annotationRef.current?.redo()}
-            onClear={() => annotationRef.current?.clear()}
-          />
-        )}
-        <div className="mx-auto flex max-w-[1400px] items-center gap-5 overflow-x-auto overscroll-x-contain p-1.5 mouse:gap-2 mouse:p-0 mouse:pb-1">
-          {/* One segmented control: the readout is the middle cell, not a field. */}
-          <div
-            className="flex shrink-0 items-stretch divide-x divide-field-edge border border-field-edge"
-            role="group"
-            aria-label="Zoom controls"
-          >
+      {drawing ? (
+        <>
+          <div className="pointer-events-none absolute inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-20 flex items-center justify-between px-3 sm:top-6 sm:px-6 [&>*]:pointer-events-auto">
             <Button
-              size="icon"
-              variant="outline"
-              onClick={() => zoomBy(1 / 1.35)}
-              aria-label="Zoom out"
-              title="Zoom out"
+              type="button"
+              variant="plain"
+              nativeClick
+              className="grid size-8 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+              aria-label="Discard drawing"
+              title="Discard drawing"
+              onClick={leaveEditor}
             >
-              <MinusIcon className="size-3" />
+              <CloseIcon className="size-4" />
             </Button>
-            <Button
-              variant="outline"
-              className="min-w-14 self-stretch border-0"
-              onClick={reset}
-              aria-label="Reset zoom"
-            >
-              <span ref={labelRef}>100%</span>
-            </Button>
-            <Button
-              size="icon"
-              variant="outline"
-              onClick={() => zoomBy(1.35)}
-              aria-label="Zoom in"
-              title="Zoom in"
-            >
-              <PlusIcon className="size-3" />
-            </Button>
+            <div className="absolute left-1/2 -translate-x-1/2">
+              <ToolPicker tool={tool} onTool={setTool} />
+            </div>
+            <HistoryButtons
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={() => annotationRef.current?.undo()}
+              onRedo={() => annotationRef.current?.redo()}
+            />
           </div>
 
-          {editable ? (
-            <Button
-              size="icon"
-              variant={hasEdits ? 'default' : 'outline'}
-              aria-label={
-                drawing || hasEdits
-                  ? applyLabel === 'Save'
-                    ? busy === 'apply'
-                      ? 'Saving changes'
-                      : 'Save changes'
-                    : applyLabel
-                  : 'Draw on image'
-              }
-              title={
-                drawing || hasEdits
-                  ? applyLabel === 'Save'
-                    ? 'Save changes'
-                    : applyLabel
-                  : 'Draw on image'
-              }
-              onClick={() => {
-                if (drawing || hasEdits) {
-                  void applyEdit();
-                  return;
+          <div className="absolute left-3 top-1/2 z-20 -translate-y-1/2 sm:left-7">
+            <WidthSlider size={penSize} onSize={setPenSize} />
+          </div>
+
+          <div className="absolute inset-x-0 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex items-center justify-center gap-3 pl-3 pr-14 sm:bottom-6 sm:px-20">
+            <ColorPicker color={penColor} onColor={setPenColor} />
+          </div>
+          <Button
+            type="button"
+            variant="plain"
+            nativeClick
+            className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 z-20 grid size-9 place-items-center rounded-full bg-white text-ink shadow-float hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-link focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-60 sm:bottom-6 sm:right-6"
+            aria-label={applyName}
+            title={applyName}
+            onClick={() => void applyEdit()}
+            disabled={busy !== null}
+          >
+            {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-4" />}
+          </Button>
+        </>
+      ) : (
+        <div className="absolute inset-x-0 bottom-0 z-20 border-t border-edge-strong bg-panel pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-2">
+          <div className="mx-auto flex max-w-[1400px] items-center gap-5 overflow-x-auto overscroll-x-contain p-1.5 mouse:gap-2 mouse:p-0 mouse:pb-1">
+            {/* One segmented control: the readout is the middle cell, not a field. */}
+            <div
+              className="flex shrink-0 items-stretch divide-x divide-field-edge border border-field-edge"
+              role="group"
+              aria-label="Zoom controls"
+            >
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={() => zoomBy(1 / 1.35)}
+                aria-label="Zoom out"
+                title="Zoom out"
+              >
+                <MinusIcon className="size-3" />
+              </Button>
+              <Button
+                variant="outline"
+                className="min-w-14 self-stretch border-0"
+                onClick={reset}
+                aria-label="Reset zoom"
+              >
+                <span ref={labelRef}>100%</span>
+              </Button>
+              <Button
+                size="icon"
+                variant="outline"
+                onClick={() => zoomBy(1.35)}
+                aria-label="Zoom in"
+                title="Zoom in"
+              >
+                <PlusIcon className="size-3" />
+              </Button>
+            </div>
+
+            {editable ? (
+              <Button
+                size="icon"
+                variant={hasEdits ? 'default' : 'outline'}
+                aria-label={hasEdits ? applyName : 'Draw on image'}
+                title={hasEdits ? applyName : 'Draw on image'}
+                onClick={() => {
+                  if (hasEdits) {
+                    void applyEdit();
+                    return;
+                  }
+                  setDrawing(true);
+                  setTool('pen');
+                  setStatus('');
+                  setError('');
+                }}
+                disabled={busy !== null}
+              >
+                {busy === 'apply' ? <Spinner /> : hasEdits ? <CheckIcon /> : <DrawIcon />}
+              </Button>
+            ) : null}
+
+            {editable ? (
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label="Trim to view"
+                title="Trim to view"
+                onClick={trimToView}
+                disabled={busy !== null}
+              >
+                <TrimIcon />
+              </Button>
+            ) : null}
+
+            {trimmed && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  annotationRef.current?.clear();
+                  dropTrim();
+                  reset();
+                  setStatus('');
+                  setError('');
+                }}
+                disabled={busy !== null}
+                aria-label="Undo trim"
+              >
+                Undo trim
+              </Button>
+            )}
+
+            <div className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-2 mouse:[&>button]:w-7 mouse:[&>button]:justify-items-end mouse:[&>button]:px-0">
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label="Copy image"
+                title="Copy image"
+                onClick={() =>
+                  run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))
                 }
-                setDrawing((current) => !current);
-                setStatus('');
-                setError('');
-              }}
-              aria-pressed={drawing}
-              disabled={busy !== null}
-            >
-              {busy === 'apply' ? (
-                <Spinner />
-              ) : drawing || hasEdits ? (
-                <CheckIcon />
-              ) : (
-                <DrawIcon />
-              )}
-            </Button>
-          ) : null}
-
-          {editable ? (
-            <Button
-              size="icon"
-              variant="outline"
-              aria-label="Trim to view"
-              title="Trim to view"
-              onClick={trimToView}
-              disabled={drawing || busy !== null}
-            >
-              <TrimIcon />
-            </Button>
-          ) : null}
-
-          {trimmed && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                annotationRef.current?.clear();
-                dropTrim();
-                reset();
-                setStatus('');
-                setError('');
-              }}
-              disabled={busy !== null}
-              aria-label="Undo trim"
-            >
-              Undo trim
-            </Button>
-          )}
-
-          <div className="ml-auto flex shrink-0 items-center gap-5 mouse:gap-2 mouse:[&>button]:w-7 mouse:[&>button]:justify-items-end mouse:[&>button]:px-0">
-            <Button
-              size="icon"
-              variant="outline"
-              aria-label="Copy image"
-              title="Copy image"
-              onClick={() =>
-                run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))
-              }
-              disabled={busy !== null}
-            >
-              <CopyIcon />
-            </Button>
-            {/* Copy and the file verbs leave the same way, so they share one corner. */}
-            {file.cells}
+                disabled={busy !== null}
+              >
+                <CopyIcon />
+              </Button>
+              {/* Copy and the file verbs leave the same way, so they share one corner. */}
+              {file.cells}
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 

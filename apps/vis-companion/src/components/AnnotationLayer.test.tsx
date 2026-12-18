@@ -74,7 +74,7 @@ function surface(ref: RefObject<AnnotationSurface | null>): AnnotationSurface {
 describe('AnnotationLayer', () => {
   it('is inert until it is switched on, so the picture below stays draggable', () => {
     const onStrokesChange = vi.fn();
-    mount(<AnnotationLayer active={false} color="--err" onStrokesChange={onStrokesChange} />);
+    mount(<AnnotationLayer active={false} color="#dc2626" onStrokesChange={onStrokesChange} />);
     const canvas = layer();
     draw(canvas, [
       [1, 1],
@@ -86,7 +86,7 @@ describe('AnnotationLayer', () => {
   it('records one stroke per gesture and reports the count', () => {
     const onStrokesChange = vi.fn();
     const ref = createRef<AnnotationSurface>();
-    mount(<AnnotationLayer ref={ref} active color="--err" onStrokesChange={onStrokesChange} />);
+    mount(<AnnotationLayer ref={ref} active color="#dc2626" onStrokesChange={onStrokesChange} />);
     const canvas = layer();
     act(() => surface(ref).fit(200, 100));
     draw(canvas, [
@@ -102,7 +102,7 @@ describe('AnnotationLayer', () => {
   it('undoes the last stroke and clears every one', () => {
     const onStrokesChange = vi.fn();
     const ref = createRef<AnnotationSurface>();
-    mount(<AnnotationLayer ref={ref} active color="--fg" onStrokesChange={onStrokesChange} />);
+    mount(<AnnotationLayer ref={ref} active color="#ffffff" onStrokesChange={onStrokesChange} />);
     const canvas = layer();
     act(() => surface(ref).fit(50, 50));
     draw(canvas, [[1, 1]]);
@@ -118,7 +118,7 @@ describe('AnnotationLayer', () => {
   it('drops the drawing when it is fitted to a different picture', () => {
     const onStrokesChange = vi.fn();
     const ref = createRef<AnnotationSurface>();
-    mount(<AnnotationLayer ref={ref} active color="--ok" onStrokesChange={onStrokesChange} />);
+    mount(<AnnotationLayer ref={ref} active color="#4c9a46" onStrokesChange={onStrokesChange} />);
     act(() => surface(ref).fit(50, 50));
     draw(layer(), [[1, 1]]);
     expect(onStrokesChange).toHaveBeenLastCalledWith(1);
@@ -130,7 +130,7 @@ describe('AnnotationLayer', () => {
 it('drops the stroke in progress when its owner cancels it', () => {
   const ref = createRef<AnnotationSurface>();
   const onStrokesChange = vi.fn();
-  mount(<AnnotationLayer ref={ref} active color="--err" onStrokesChange={onStrokesChange} />);
+  mount(<AnnotationLayer ref={ref} active color="#dc2626" onStrokesChange={onStrokesChange} />);
   const canvas = layer();
   canvas.width = 100;
   canvas.height = 100;
@@ -149,7 +149,7 @@ it('drops the stroke in progress when its owner cancels it', () => {
 // the picture selected it instead of writing on it — the many short, quick
 // strokes of letters are what WebKit reads as its own tap-drag selection.
 it('refuses to be selected, so letters are written and not highlighted', () => {
-  mount(<AnnotationLayer active color="--err" />);
+  mount(<AnnotationLayer active color="#dc2626" />);
   const canvas = layer();
 
   // And a highlight already on the page does not survive the next stroke.
@@ -167,4 +167,77 @@ it('refuses to be selected, so letters are written and not highlighted', () => {
   pointer(canvas, 'pointerdown', 5, 5);
   expect(window.getSelection()?.rangeCount).toBe(0);
   prose.remove();
+});
+
+// User request: the editor has an eraser, text and a rectangle beside the pen.
+describe('the other tools', () => {
+  function sheet(tool: 'eraser' | 'text' | 'shape' | 'pen', changed = vi.fn(), undo = vi.fn()) {
+    const ref = createRef<AnnotationSurface>();
+    const render = (hand: typeof tool) =>
+      mount(
+        <AnnotationLayer
+          ref={ref}
+          active
+          tool={hand}
+          color="#ffffff"
+          onStrokesChange={changed}
+          onUndoChange={undo}
+        />,
+      );
+    render(tool);
+    act(() => surface(ref).fit(200, 200));
+    return { ref, canvas: layer(), render };
+  }
+
+  it('erases the mark it touches, and undo puts it back', () => {
+    const changed = vi.fn();
+    const { ref, canvas, render } = sheet('pen', changed);
+    draw(canvas, [
+      [10, 10],
+      [100, 10],
+    ]);
+    render('eraser');
+    draw(layer(), [[50, 12]]);
+    expect(changed).toHaveBeenLastCalledWith(0);
+    act(() => surface(ref).undo());
+    expect(changed).toHaveBeenLastCalledWith(1);
+  });
+
+  it('leaves nothing to undo after an eraser pass that touched nothing', () => {
+    const undo = vi.fn();
+    const { canvas } = sheet('eraser', vi.fn(), undo);
+    draw(canvas, [[50, 50]]);
+    expect(undo).toHaveBeenLastCalledWith(false);
+  });
+
+  it('writes text where the sheet was tapped, on Enter', () => {
+    const changed = vi.fn();
+    const { canvas } = sheet('text', changed);
+    pointer(canvas, 'pointerdown', 20, 30);
+    const field = host.querySelector('textarea');
+    if (!field) throw new Error('no text field');
+    expect(field.style.left).toBe('10%');
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      set?.call(field, 'look here');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(host.querySelector('textarea')).toBeNull();
+    expect(changed).toHaveBeenLastCalledWith(1);
+  });
+
+  it('draws a rectangle from a drag, and drops a tap that made no box', () => {
+    const changed = vi.fn();
+    const { canvas } = sheet('shape', changed);
+    draw(canvas, [
+      [10, 10],
+      [60, 40],
+    ]);
+    expect(changed).toHaveBeenLastCalledWith(1);
+    draw(canvas, [[80, 80]]);
+    expect(changed).toHaveBeenLastCalledWith(1);
+  });
 });

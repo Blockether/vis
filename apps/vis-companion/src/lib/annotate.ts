@@ -11,39 +11,61 @@ import { partPixels, type Point, type Rect } from './zoom-pan';
  * stroke through them without a browser, a pointer or a screen.
  */
 
-export type Stroke = { color: string; width: number; points: Point[] };
+/**
+ * What the editor's hand is doing. Select moves the picture; the rest make,
+ * write or remove marks.
+ */
+export type Tool = 'select' | 'pen' | 'text' | 'shape' | 'eraser';
 
 /**
- * Pen colours are THEME colours, named by palette variable rather than frozen
- * as hex: switching palette repaints the whole app from the shipped stylesheet,
- * and an ink that ignores it is the one mark on the picture that belongs to
- * another product.
- * The canvas needs a real colour string, so the value is read from the live
- * palette at the moment a stroke starts.
+ * One mark on the sheet. A pen mark is its points; a shape is its two corners;
+ * text sits at its one point. All in the picture's own pixels.
  */
+export type Stroke = {
+  color: string;
+  width: number;
+  points: Point[];
+  kind?: 'pen' | 'shape' | 'text';
+  text?: string;
+};
+
+/** The ink row of the editor, left to right. White is first and the default. */
 export const PEN_COLORS = [
-  { token: '--err', className: 'bg-err', label: 'Red pen' },
-  { token: '--fg', className: 'bg-white', label: 'Ink pen' },
-  { token: '--primary', className: 'bg-accent', label: 'Amber pen' },
-  { token: '--link-fg', className: 'bg-link', label: 'Blue pen' },
-  { token: '--ok', className: 'bg-ok', label: 'Green pen' },
+  { value: '#ffffff', label: 'White' },
+  { value: '#6b7280', label: 'Grey' },
+  { value: '#7c3f1d', label: 'Brown' },
+  { value: '#dc2626', label: 'Red' },
+  { value: '#ea6c1f', label: 'Orange' },
+  { value: '#e9a31f', label: 'Yellow' },
+  { value: '#4c9a46', label: 'Green' },
+  { value: '#3f8f86', label: 'Teal' },
+  { value: '#5ab4dc', label: 'Sky' },
+  { value: '#3b5ff0', label: 'Blue' },
+  { value: '#4b45d9', label: 'Indigo' },
+  { value: '#8a3ff0', label: 'Purple' },
+  { value: '#cf2f78', label: 'Pink' },
 ] as const;
-
-export type PenToken = (typeof PEN_COLORS)[number]['token'];
-
-/** The live value behind a palette variable — canvas work cannot use a class. */
-export function paletteColor(token: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-  return value || '#ef4444';
-}
 
 /**
  * How wide the nib is on THIS picture. A stroke is a fraction of the picture's
  * own pixels, so the same gesture reads the same on a phone screenshot and on a
- * rendered A4 page, and never lands as a hairline on the big one.
+ * rendered A4 page, and never lands as a hairline on the big one. `scale` is
+ * the editor's width slider.
  */
-export function strokeWidthFor(width: number, height: number): number {
-  return Math.max(3, Math.max(width, height) * 0.006);
+export function strokeWidthFor(width: number, height: number, scale = 1): number {
+  return Math.max(3, Math.max(width, height) * 0.006) * scale;
+}
+
+/** Text is sized from the nib, so the slider sets both. */
+export function textSizeFor(stroke: Pick<Stroke, 'width'>): number {
+  return Math.max(12, stroke.width * 6);
+}
+
+const TEXT_FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+/** The canvas font for a text mark of `size` pixels. */
+export function textFont(size: number): string {
+  return `600 ${size}px ${TEXT_FONT}`;
 }
 
 /**
@@ -72,24 +94,52 @@ function nib(context: CanvasRenderingContext2D, stroke: Stroke): void {
   context.lineJoin = 'round';
 }
 
-/** One stroke. A single tap is a DOT — a polyline of one point paints nothing. */
+function middle(a: Point, b: Point): Point {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+/**
+ * One mark. A single pen tap is a DOT — a polyline of one point paints
+ * nothing. A pen line runs through the midpoints of its samples, so a fast
+ * hand draws a curve and not a chain of corners.
+ */
 export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke): void {
   const first = stroke.points[0];
   if (!first) return;
   nib(context, stroke);
+  if (stroke.kind === 'text') {
+    const size = textSizeFor(stroke);
+    context.font = textFont(size);
+    context.textBaseline = 'top';
+    (stroke.text ?? '').split('\n').forEach((line, index) => {
+      context.fillText(line, first.x, first.y + index * size * 1.2);
+    });
+    return;
+  }
+  if (stroke.kind === 'shape') {
+    const corner = stroke.points[1] ?? first;
+    context.strokeRect(first.x, first.y, corner.x - first.x, corner.y - first.y);
+    return;
+  }
   if (stroke.points.length === 1) {
     context.beginPath();
     context.arc(first.x, first.y, stroke.width / 2, 0, Math.PI * 2);
     context.fill();
     return;
   }
+  const points = stroke.points;
   context.beginPath();
   context.moveTo(first.x, first.y);
-  for (const point of stroke.points.slice(1)) context.lineTo(point.x, point.y);
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const through = middle(points[index], points[index + 1]);
+    context.quadraticCurveTo(points[index].x, points[index].y, through.x, through.y);
+  }
+  const last = points[points.length - 1];
+  context.lineTo(last.x, last.y);
   context.stroke();
 }
 
-/** Every stroke from an empty layer: undo and clear are exactly this. */
+/** Every mark from an empty layer: undo and clear are exactly this. */
 export function repaintStrokes(
   context: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
@@ -100,20 +150,71 @@ export function repaintStrokes(
 }
 
 /**
- * Just the segment the hand moved through. Repainting the whole layer on every
- * pointer move is what makes a pen feel like it is dragging behind the finger.
+ * Just the piece of a pen line the hand moved through. Repainting the whole
+ * layer on every pointer move is what makes a pen feel like it is dragging
+ * behind the finger. The piece ends at the newest midpoint; the stroke's own
+ * repaint on lift adds the last half-sample.
  */
-export function paintSegment(
-  context: CanvasRenderingContext2D,
-  stroke: Stroke,
-  from: Point,
-  to: Point,
-): void {
+export function paintTail(context: CanvasRenderingContext2D, stroke: Stroke): void {
+  const points = stroke.points;
+  const count = points.length;
+  if (count < 2) return;
   nib(context, stroke);
   context.beginPath();
-  context.moveTo(from.x, from.y);
-  context.lineTo(to.x, to.y);
+  if (count === 2) {
+    context.moveTo(points[0].x, points[0].y);
+    context.lineTo(points[1].x, points[1].y);
+  } else {
+    const from = count === 3 ? points[0] : middle(points[count - 3], points[count - 2]);
+    const to = middle(points[count - 2], points[count - 1]);
+    context.moveTo(from.x, from.y);
+    context.quadraticCurveTo(points[count - 2].x, points[count - 2].y, to.x, to.y);
+  }
   context.stroke();
+}
+
+function segmentDistance(point: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = dx * dx + dy * dy;
+  const t = length ? Math.min(1, Math.max(0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length)) : 0;
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+}
+
+/** Whether an eraser of `radius` at `point` touches this mark. */
+export function touchesStroke(stroke: Stroke, point: Point, radius: number): boolean {
+  const first = stroke.points[0];
+  if (!first) return false;
+  const reach = radius + stroke.width / 2;
+  if (stroke.kind === 'text') {
+    const size = textSizeFor(stroke);
+    const lines = (stroke.text ?? '').split('\n');
+    const wide = Math.max(...lines.map((line) => line.length)) * size * 0.6;
+    const tall = lines.length * size * 1.2;
+    return (
+      point.x >= first.x - radius &&
+      point.x <= first.x + wide + radius &&
+      point.y >= first.y - radius &&
+      point.y <= first.y + tall + radius
+    );
+  }
+  if (stroke.kind === 'shape') {
+    const corner = stroke.points[1] ?? first;
+    const a = first;
+    const b = { x: corner.x, y: first.y };
+    const c = corner;
+    const d = { x: first.x, y: corner.y };
+    return [
+      [a, b],
+      [b, c],
+      [c, d],
+      [d, a],
+    ].some(([from, to]) => segmentDistance(point, from, to) <= reach);
+  }
+  if (stroke.points.length === 1) return Math.hypot(point.x - first.x, point.y - first.y) <= reach;
+  return stroke.points
+    .slice(1)
+    .some((to, index) => segmentDistance(point, stroke.points[index], to) <= reach);
 }
 
 /**

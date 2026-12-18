@@ -2,47 +2,65 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type Ref,
 } from 'react';
 import {
   PEN_COLORS,
   canvasPoint,
-  paintSegment,
   paintStroke,
-  paletteColor,
+  paintTail,
   repaintStrokes,
   strokeWidthFor,
-  type PenToken,
+  textFont,
+  textSizeFor,
+  touchesStroke,
   type Stroke,
+  type Tool,
 } from '../lib/annotate';
-import { ClearIcon, UndoIcon } from './icons';
+import type { Point } from '../lib/zoom-pan';
+import {
+  EraserToolIcon,
+  PenToolIcon,
+  RedoIcon,
+  SelectToolIcon,
+  ShapeToolIcon,
+  TextToolIcon,
+  UndoIcon,
+} from './icons';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /**
  * A transparent sheet you can draw on, and the tools that drive it.
  *
- * The layer owns ONE thing: the strokes on this picture. It does not know what
+ * The layer owns ONE thing: the marks on this picture. It does not know what
  * is underneath it, whether that picture is zoomed, where it came from, or
  * where the result is going — which is exactly why a PDF page, an HTML capture
  * and a plain attachment can all be annotated by mounting the same component
- * over them. Strokes live in refs and are painted straight onto the canvas,
+ * over them. Marks live in refs and are painted straight onto the canvas,
  * because a pen that re-renders React on every pointer move drags behind the
- * finger; the only thing React hears about is how MANY strokes exist, which is
- * what Undo, Clear and Apply are enabled by.
+ * finger; React hears only how MANY marks exist and whether undo and redo can
+ * act.
+ *
+ * History is a list of whole sheets, not of strokes: an eraser removes marks,
+ * and undo must put them back as surely as it takes a stroke away.
  */
 
 /** What an owner may ask of the layer it mounted. */
 export interface AnnotationSurface {
   /** Match a picture's own pixel grid. Resizing a canvas erases it, so this clears. */
   fit(width: number, height: number): void;
-  /** Drop the last stroke. */
+  /** Step back one change. */
   undo(): void;
   redo(): void;
-  /** Drop every stroke. */
+  /** Drop every mark. */
   clear(): void;
   /**
-   * Abandon the stroke in progress. A second finger landed, so what looked like
+   * Abandon the gesture in progress. A second finger landed, so what looked like
    * a pen was the start of a pinch: the marks it left are not wanted.
    */
   cancelStroke(): void;
@@ -59,45 +77,70 @@ export interface AnnotationSurface {
   canvas(): HTMLCanvasElement | null;
 }
 
+/** A text mark being typed: where it sits, in picture pixels, and its look. */
+interface Draft {
+  at: Point;
+  color: string;
+  width: number;
+  /** The font size on screen, in the layout pixels of the sheet. */
+  screenSize: number;
+  text: string;
+}
+
 export function AnnotationLayer({
   ref,
   active,
   color,
+  tool = 'pen',
+  size = 1,
   className = '',
   label = 'Drawing layer',
   onStrokesChange,
+  onUndoChange,
   onRedoChange,
 }: {
   ref?: Ref<AnnotationSurface>;
   /** Off, the sheet is inert and every pointer reaches the picture below it. */
   active: boolean;
-  color: PenToken;
+  /** A CSS colour. */
+  color: string;
+  tool?: Tool;
+  /** The width slider: 1 is the nib the picture's size gives. */
+  size?: number;
   className?: string;
   label?: string;
-  /** How many strokes exist now — an owner enables Undo/Clear/Apply with it. */
-  onRedoChange?: (available: boolean) => void;
+  /** How many marks exist now — an owner enables Apply with it. */
   onStrokesChange?: (count: number) => void;
+  onUndoChange?: (available: boolean) => void;
+  onRedoChange?: (available: boolean) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
-  const undone = useRef<Stroke[]>([]);
-  const redoChanged = useRef(onRedoChange);
+  const past = useRef<Stroke[][]>([]);
+  const future = useRef<Stroke[][]>([]);
+  // The gesture in flight: a pen or shape mark, or an eraser pass.
   const drawingRef = useRef<Stroke | null>(null);
-  const changed = useRef(onStrokesChange);
+  const erasingRef = useRef<{ erased: boolean } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const draftRef = useRef<Draft | null>(null);
+  const callbacks = useRef({ onStrokesChange, onUndoChange, onRedoChange });
   // Read by the imperative surface, which is built once: a pointer that arrives
   // from an owner must use the pen this render holds, not the first one.
-  const activeRef = useRef(active);
-  const colorRef = useRef(color);
+  const pen = useRef({ active, color, tool, size });
   useEffect(() => {
-    redoChanged.current = onRedoChange;
-    changed.current = onStrokesChange;
-    activeRef.current = active;
-    colorRef.current = color;
+    callbacks.current = { onStrokesChange, onUndoChange, onRedoChange };
+    pen.current = { active, color, tool, size };
   });
 
+  function busy(): boolean {
+    return drawingRef.current !== null || erasingRef.current !== null;
+  }
+
   function announce(): void {
-    redoChanged.current?.(!drawingRef.current && undone.current.length > 0);
-    changed.current?.(strokesRef.current.length);
+    const { onStrokesChange: count, onUndoChange: undo, onRedoChange: redo } = callbacks.current;
+    undo?.(past.current.length > 0);
+    redo?.(!busy() && future.current.length > 0);
+    count?.(strokesRef.current.length);
   }
 
   function dropSelection(): void {
@@ -105,21 +148,79 @@ export function AnnotationLayer({
     if (selection && selection.rangeCount > 0) selection.removeAllRanges();
   }
 
-  function repaint(): void {
+  function paint(): void {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (canvas && context) repaintStrokes(context, canvas, strokesRef.current);
+  }
+
+  function repaint(): void {
+    paint();
     announce();
   }
 
+  /** Keep the sheet as it is now, so the next change can be undone. */
+  function remember(): void {
+    past.current.push(strokesRef.current);
+    strokesRef.current = [...strokesRef.current];
+  }
+
+  function commitDraft(): void {
+    const current = draftRef.current;
+    draftRef.current = null;
+    setDraft(null);
+    const text = current?.text.trim();
+    if (!current || !text) return;
+    remember();
+    future.current = [];
+    strokesRef.current.push({
+      kind: 'text',
+      color: current.color,
+      width: current.width,
+      points: [current.at],
+      text,
+    });
+    repaint();
+  }
+
+  function openDraft(canvas: HTMLCanvasElement, point: Point): void {
+    const at = {
+      x: Math.min(Math.max(point.x, 0), canvas.width),
+      y: Math.min(Math.max(point.y, 0), canvas.height),
+    };
+    const width = strokeWidthFor(canvas.width, canvas.height, pen.current.size);
+    const ratio = canvas.clientWidth && canvas.width ? canvas.clientWidth / canvas.width : 1;
+    const next: Draft = {
+      at,
+      color: pen.current.color,
+      width,
+      screenSize: textSizeFor({ width }) * ratio,
+      text: '',
+    };
+    draftRef.current = next;
+    setDraft(next);
+  }
+
+  function erase(point: Point, canvas: HTMLCanvasElement): void {
+    const pass = erasingRef.current;
+    if (!pass) return;
+    const radius = strokeWidthFor(canvas.width, canvas.height, pen.current.size) * 1.5;
+    const kept = strokesRef.current.filter((stroke) => !touchesStroke(stroke, point, radius));
+    if (kept.length === strokesRef.current.length) return;
+    strokesRef.current = kept;
+    pass.erased = true;
+    repaint();
+  }
+
   /**
-   * The three moves of a pen, in client coordinates and nothing else, so the
+   * The three moves of a hand, in client coordinates and nothing else, so the
    * sheet's own pointer handlers and an owner forwarding a gesture that started
    * off the sheet run the SAME code. Each answers whether it did anything.
    */
   function startStroke(clientX: number, clientY: number): boolean {
     const canvas = canvasRef.current;
-    if (!activeRef.current || drawingRef.current || !canvas) return false;
+    const { active: on, tool: hand, color: ink, size: scale } = pen.current;
+    if (!on || hand === 'select' || busy() || !canvas) return false;
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
     // A selection that WebKit already made outlives the gesture that made it and
@@ -127,36 +228,74 @@ export function AnnotationLayer({
     // the pen writes over it. The pen owns the surface: taking the sheet drops
     // whatever was highlighted.
     dropSelection();
+    commitDraft();
+    if (hand === 'text') {
+      openDraft(canvas, point);
+      return true;
+    }
+    remember();
+    if (hand === 'eraser') {
+      erasingRef.current = { erased: false };
+      erase(point, canvas);
+      announce();
+      return true;
+    }
     const stroke: Stroke = {
-      color: paletteColor(colorRef.current),
-      width: strokeWidthFor(canvas.width, canvas.height),
-      points: [point],
+      kind: hand === 'shape' ? 'shape' : 'pen',
+      color: ink,
+      width: strokeWidthFor(canvas.width, canvas.height, scale),
+      points: hand === 'shape' ? [point, point] : [point],
     };
-    strokesRef.current = [...strokesRef.current, stroke];
+    strokesRef.current.push(stroke);
     drawingRef.current = stroke;
     const context = canvas.getContext('2d');
-    if (context) paintStroke(context, stroke);
+    if (context && hand === 'pen') paintStroke(context, stroke);
     announce();
     return true;
   }
 
   function continueStroke(clientX: number, clientY: number): boolean {
     const canvas = canvasRef.current;
-    const stroke = drawingRef.current;
-    if (!activeRef.current || !stroke || !canvas) return false;
+    if (!pen.current.active || !canvas || !busy()) return false;
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
-    const previous = stroke.points[stroke.points.length - 1];
+    if (erasingRef.current) {
+      erase(point, canvas);
+      return true;
+    }
+    const stroke = drawingRef.current;
+    if (!stroke) return false;
+    if (stroke.kind === 'shape') {
+      stroke.points[1] = point;
+      paint();
+      return true;
+    }
     stroke.points.push(point);
     const context = canvas.getContext('2d');
-    if (previous && context) paintSegment(context, stroke, previous, point);
+    if (context) paintTail(context, stroke);
     return true;
   }
 
   function stopStroke(): boolean {
-    if (!drawingRef.current) return false;
+    const pass = erasingRef.current;
+    if (pass) {
+      erasingRef.current = null;
+      // A pass that touched nothing changed nothing, so it leaves no step to undo.
+      if (pass.erased) future.current = [];
+      else strokesRef.current = past.current.pop() ?? strokesRef.current;
+      announce();
+      return true;
+    }
+    const stroke = drawingRef.current;
+    if (!stroke) return false;
     drawingRef.current = null;
-    undone.current = [];
+    const [from, to] = stroke.points;
+    if (stroke.kind === 'shape' && to && Math.abs(to.x - from.x) < 2 && Math.abs(to.y - from.y) < 2) {
+      strokesRef.current = past.current.pop() ?? [];
+    } else {
+      future.current = [];
+    }
+    repaint();
     return true;
   }
 
@@ -170,35 +309,46 @@ export function AnnotationLayer({
         canvas.width = width;
         canvas.height = height;
         strokesRef.current = [];
-        undone.current = [];
+        past.current = [];
+        future.current = [];
         drawingRef.current = null;
+        erasingRef.current = null;
+        draftRef.current = null;
+        setDraft(null);
         announce();
       },
       undo() {
-        if (drawingRef.current) return;
-        const stroke = strokesRef.current.pop();
-        if (!stroke) return;
-        undone.current.push(stroke);
+        if (busy()) return;
+        commitDraft();
+        const previous = past.current.pop();
+        if (!previous) return;
+        future.current.push(strokesRef.current);
+        strokesRef.current = previous;
         repaint();
       },
       redo() {
-        if (drawingRef.current) return;
-        const stroke = undone.current.pop();
-        if (!stroke) return;
-        strokesRef.current.push(stroke);
+        if (busy()) return;
+        const next = future.current.pop();
+        if (!next) return;
+        past.current.push(strokesRef.current);
+        strokesRef.current = next;
         repaint();
       },
       clear() {
-        undone.current = [];
+        past.current = [];
+        future.current = [];
         strokesRef.current = [];
         drawingRef.current = null;
+        erasingRef.current = null;
+        draftRef.current = null;
+        setDraft(null);
         repaint();
       },
       cancelStroke() {
-        const stroke = drawingRef.current;
-        if (!stroke) return;
-        strokesRef.current = strokesRef.current.filter((it) => it !== stroke);
+        if (!busy()) return;
         drawingRef.current = null;
+        erasingRef.current = null;
+        strokesRef.current = past.current.pop() ?? [];
         repaint();
       },
       beginAt(clientX, clientY) {
@@ -214,6 +364,12 @@ export function AnnotationLayer({
     }),
     [],
   );
+
+  // Leaving the text tool, or the editor, keeps what was typed.
+  useEffect(() => {
+    if (!active || tool !== 'text') commitDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- commitDraft reads refs only.
+  }, [active, tool]);
 
   function begin(event: ReactPointerEvent<HTMLCanvasElement>): void {
     const canvas = canvasRef.current;
@@ -238,6 +394,22 @@ export function AnnotationLayer({
     if (stopStroke()) event.preventDefault();
   }
 
+  function typed(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      draftRef.current = null;
+      setDraft(null);
+    } else if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      commitDraft();
+    }
+  }
+
+  const canvas = canvasRef.current;
+  const cursor =
+    tool === 'select' ? 'pointer-events-none' : tool === 'text' ? 'cursor-text' : 'cursor-crosshair';
+
   // A PEN IS NEVER A SELECTION.
   //
   // Reported from an iPad: circles drew fine, but HANDWRITING selected the
@@ -248,101 +420,185 @@ export function AnnotationLayer({
   // content under the touch, so the sheet declares it has none, and the
   // callout that a paused letter would otherwise raise is refused with it.
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={label}
-      data-annotation={active ? 'active' : 'idle'}
-      className={`[touch-action:none] select-none [-webkit-touch-callout:none] ${active ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'} ${className}`}
-      onPointerDown={begin}
-      onPointerMove={extend}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        aria-label={label}
+        data-annotation={active ? 'active' : 'idle'}
+        className={`[touch-action:none] select-none [-webkit-touch-callout:none] ${active ? `pointer-events-auto ${cursor}` : 'pointer-events-none'} ${className}`}
+        onPointerDown={begin}
+        onPointerMove={extend}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+      />
+      {draft && canvas ? (
+        <textarea
+          aria-label="Text on image"
+          rows={1}
+          value={draft.text}
+          ref={(field) => field?.focus({ preventScroll: true })}
+          onChange={(event) => {
+            const next = { ...draft, text: event.target.value };
+            draftRef.current = next;
+            setDraft(next);
+          }}
+          onKeyDown={typed}
+          onBlur={commitDraft}
+          onPointerDown={(event) => event.stopPropagation()}
+          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-white/60 bg-transparent p-0 leading-[1.2] outline-none [field-sizing:content]"
+          style={{
+            left: `${(draft.at.x / canvas.width) * 100}%`,
+            top: `${(draft.at.y / canvas.height) * 100}%`,
+            color: draft.color,
+            font: textFont(draft.screenSize),
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
-/** The viewer owns the controls; the annotation layer owns the strokes. */
-export function PenToolbar({
-  color,
-  onColor,
-  strokeCount,
-  onUndo,
-  onRedo,
-  canRedo,
-  onClear,
-  className = '',
-}: {
-  color: PenToken;
-  onColor: (token: PenToken) => void;
-  strokeCount: number;
-  onUndo: () => void;
-  onRedo: () => void;
-  canRedo: boolean;
-  onClear: () => void;
-  className?: string;
-}) {
+const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
+  { tool: 'select', label: 'Move', icon: <SelectToolIcon className="size-4" /> },
+  { tool: 'pen', label: 'Pen', icon: <PenToolIcon className="size-4" /> },
+  { tool: 'text', label: 'Text', icon: <TextToolIcon className="size-4" /> },
+  { tool: 'shape', label: 'Rectangle', icon: <ShapeToolIcon className="size-4" /> },
+  { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
+];
+
+const ROUND =
+  'grid size-8 shrink-0 place-items-center rounded-full text-white/70 transition-colors duration-150 enabled:hover:bg-white/10 enabled:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:opacity-35 motion-reduce:transition-none';
+
+/** The hand: one pill of tools, the chosen one lit. */
+export function ToolPicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
   return (
     <div
       role="group"
       aria-label="Drawing tools"
-      className={`mx-auto flex w-fit max-w-full items-center gap-2 pb-2 ${className}`}
+      className="flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.06] p-1 shadow-float"
     >
-      <div className="flex min-w-0 items-center gap-2 overflow-x-auto p-1">
-        {PEN_COLORS.map((pen) => (
-          <Button
-            key={pen.token}
-            type="button"
-            variant="plain"
-            nativeClick
-            // The pen swatch keeps its size inside the touch target.
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center mouse:min-h-7 mouse:min-w-7"
-            onClick={() => onColor(pen.token)}
-            aria-label={pen.label}
-            aria-pressed={color === pen.token}
-          >
-            <span
-              className={`size-7 rounded-none border border-field-edge ${pen.className} ${
-                color === pen.token ? 'ring-2 ring-accent' : ''
-              }`}
-            />
-          </Button>
-        ))}
-      </div>
+      {TOOLS.map((item) => (
+        <Button
+          key={item.tool}
+          type="button"
+          variant="plain"
+          nativeClick
+          className={cn(ROUND, tool === item.tool && 'bg-white/15 text-white')}
+          aria-label={item.label}
+          title={item.label}
+          aria-pressed={tool === item.tool}
+          onClick={() => onTool(item.tool)}
+        >
+          {item.icon}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/** Undo and redo, as one pair. */
+export function HistoryButtons({
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+}: {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1" role="group" aria-label="History">
       <Button
-        size="icon"
-        variant="outline"
+        type="button"
+        variant="plain"
+        nativeClick
+        className={ROUND}
         aria-label="Undo"
         title="Undo (⌘Z / Ctrl+Z)"
         aria-keyshortcuts="Meta+Z Control+Z"
         onClick={onUndo}
-        disabled={!strokeCount}
-        className="my-1.5 mouse:my-0"
+        disabled={!canUndo}
       >
-        <UndoIcon />
+        <UndoIcon className="size-4" />
       </Button>
       <Button
-        size="icon"
-        variant="outline"
+        type="button"
+        variant="plain"
+        nativeClick
+        className={ROUND}
         aria-label="Redo"
         title="Redo (⇧⌘Z / Ctrl+Shift+Z / Ctrl+Y)"
         aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
         onClick={onRedo}
         disabled={!canRedo}
-        className="my-1.5 mouse:my-0"
       >
-        <UndoIcon className="-scale-x-100" />
-      </Button>
-      <Button
-        size="icon"
-        variant="outline"
-        aria-label="Clear"
-        title="Clear"
-        onClick={onClear}
-        disabled={!strokeCount}
-        className="my-1.5 mouse:my-0"
-      >
-        <ClearIcon />
+        <RedoIcon className="size-4" />
       </Button>
     </div>
+  );
+}
+
+/** The ink row: a free colour first, then the palette. */
+export function ColorPicker({ color, onColor }: { color: string; onColor: (color: string) => void }) {
+  const custom = !PEN_COLORS.some((pen) => pen.value === color);
+  const ring = 'ring-2 ring-link ring-offset-2 ring-offset-panel';
+  return (
+    <div
+      role="group"
+      aria-label="Pen colours"
+      className="flex min-w-0 items-center gap-2.5 overflow-x-auto px-1 py-1.5 mouse:gap-2"
+    >
+      <label
+        title="Custom colour"
+        className={cn(
+          'relative size-6 shrink-0 cursor-pointer rounded-full bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)]',
+          custom && ring,
+        )}
+      >
+        <input
+          type="color"
+          aria-label="Custom colour"
+          value={custom ? color : '#ffffff'}
+          onChange={(event) => onColor(event.target.value)}
+          className="absolute inset-0 size-full cursor-pointer opacity-0"
+        />
+      </label>
+      {PEN_COLORS.map((pen) => (
+        <Button
+          key={pen.value}
+          type="button"
+          variant="plain"
+          nativeClick
+          className={cn(
+            'size-6 shrink-0 rounded-full border border-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+            color === pen.value && ring,
+          )}
+          style={{ backgroundColor: pen.value }}
+          onClick={() => onColor(pen.value)}
+          aria-label={`${pen.label} pen`}
+          title={pen.label}
+          aria-pressed={color === pen.value}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** The nib, as a vertical slider: up is wider. */
+export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
+  return (
+    <input
+      type="range"
+      aria-label="Stroke width"
+      title="Stroke width"
+      min={0.4}
+      max={4}
+      step={0.1}
+      value={size}
+      onChange={(event) => onSize(Number(event.target.value))}
+      className="h-40 w-6 cursor-pointer accent-white [direction:rtl] [writing-mode:vertical-lr]"
+    />
   );
 }

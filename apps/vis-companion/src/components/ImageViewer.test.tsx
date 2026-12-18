@@ -125,12 +125,20 @@ describe('ImageViewer', () => {
     expect(document.querySelector('[aria-label="Undo trim"]')).toBeNull();
   });
 
-  // A stroke in flight owns the picture: cropping under the pen would flatten
-  // half a mark and leave the other half pointing at pixels that are gone.
-  it('holds Trim while the pen is out', () => {
+  // User request: the editor is its own card — tools in a pill on top, undo and
+  // redo beside them, inks along the bottom, a round check to keep the edit.
+  // The viewer's band and footer (Trim among them) are gone while it is open.
+  it('swaps the viewer chrome for the editor, and X goes back without the drawing', () => {
     expect(control('Trim to view').disabled).toBe(false);
     act(() => control('Draw on image').click());
-    expect(control('Trim to view').disabled).toBe(true);
+    expect(document.querySelector('[aria-label="Trim to view"]')).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-header"]')).toBeNull();
+    for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser']) expect(control(tool)).toBeVisible();
+    expect(control('Pen').getAttribute('aria-pressed')).toBe('true');
+    expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
+    expect(control('Save changes')).toBeVisible();
+    act(() => control('Discard drawing').click());
+    expect(control('Draw on image')).toBeVisible();
   });
 
   // The footer has no text line: entering drawing mode leaves its hidden
@@ -293,9 +301,10 @@ it('suspends the snap transition while a pinch or pan is live, and restores it o
 // layer lets the second finger reach its move handler.
 it('still pinch-zooms with a second finger while a stroke is in progress', () => {
   Element.prototype.setPointerCapture = vi.fn();
-  act(() => control('Draw on image').click());
   act(() => control('Zoom in').click());
-  expect(control('Reset zoom').textContent).toBe('135%');
+  act(() => control('Draw on image').click());
+  const stage = document.querySelector<HTMLElement>('[role="dialog"] .transform-gpu');
+  expect(stage?.style.transform).toMatch(/scale\(1\.35\)$/);
 
   const canvas = document.querySelector('canvas');
   if (!canvas) throw new Error('annotation canvas not found');
@@ -334,7 +343,7 @@ it('still pinch-zooms with a second finger while a stroke is in progress', () =>
     );
   });
 
-  expect(control('Reset zoom').textContent).not.toBe('135%');
+  expect(stage?.style.transform).not.toMatch(/scale\(1\.35\)$/);
 });
 
 // Regression, reported on mobile: pinching to zoom while the pen was out kept
@@ -546,20 +555,33 @@ describe('a mouse while the pen is out', () => {
 
   it('zooms with the wheel', () => {
     act(() => control('Draw on image').click());
-    const { viewport } = surface();
+    const { viewport, stage } = surface();
     act(() => {
       viewport.dispatchEvent(
         new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }),
       );
     });
-    expect(control('Reset zoom').textContent).not.toBe('100%');
+    expect(stage.style.transform).not.toMatch(/scale\(1\)$/);
   });
 
   // The view a person chose is the place they want to draw.
   it('keeps the zoom when the pen comes out', () => {
     act(() => control('Zoom in').click());
     act(() => control('Draw on image').click());
-    expect(control('Reset zoom').textContent).toBe('135%');
+    expect(surface().stage.style.transform).toMatch(/scale\(1\.35\)$/);
+  });
+
+  // Move is the hand that moves the picture: a drag on it pans and draws nothing.
+  it('pans with a drag on the picture when Move is chosen', () => {
+    Element.prototype.setPointerCapture = vi.fn();
+    act(() => control('Draw on image').click());
+    act(() => control('Move').click());
+    const { viewport, stage } = surface();
+    mouse(viewport, 'pointerdown', 200, 200);
+    mouse(viewport, 'pointermove', 230, 210);
+    mouse(viewport, 'pointerup', 230, 210);
+    expect(stage.style.transform).toMatch(/^translate3d\(30px, 10px, 0(?:px)?\) scale\(1\)$/);
+    expect(named('Undo').disabled).toBe(true);
   });
 });
 

@@ -7,6 +7,10 @@
  */
 import {
   AudioLines,
+  MousePointer2,
+  PenLine,
+  Redo2,
+  Shapes,
   Type,
   Brain,
   Coffee,
@@ -440,6 +444,36 @@ export function ReplyIcon({ className }: { className?: string }) {
 export function UndoIcon({ className }: { className?: string }) {
   return <Mark icon={Undo2} className={className} />;
 }
+/** Redo what undo took back. */
+export function RedoIcon({ className }: { className?: string }) {
+  return <Mark icon={Redo2} className={className} />;
+}
+
+/** The editor tool that moves the picture instead of marking it. */
+export function SelectToolIcon({ className }: { className?: string }) {
+  return <Mark icon={MousePointer2} className={className} />;
+}
+
+/** The editor pen. */
+export function PenToolIcon({ className }: { className?: string }) {
+  return <Mark icon={PenLine} className={className} />;
+}
+
+/** The editor tool that writes text on a picture. */
+export function TextToolIcon({ className }: { className?: string }) {
+  return <Mark icon={Type} className={className} />;
+}
+
+/** The editor tool that draws a rectangle. */
+export function ShapeToolIcon({ className }: { className?: string }) {
+  return <Mark icon={Shapes} className={className} />;
+}
+
+/** The editor tool that removes the marks it touches. */
+export function EraserToolIcon({ className }: { className?: string }) {
+  return <Mark icon={Eraser} className={className} />;
+}
+
 /** Draw directly on a picture. */
 export function DrawIcon({ className }: { className?: string }) {
   return <Mark icon={Pencil} className={className} />;
