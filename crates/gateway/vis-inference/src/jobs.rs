@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::broadcast;
 use vis_gateway_core::{
     ApiError,
-    ports::{Audio, JobUpdates, SpeechBatch},
+    ports::{Audio, JobUpdates, RemoteSpeech, SpeechBatch},
 };
 
 const MAX_JOBS: usize = 64;
@@ -33,11 +33,8 @@ fn now() -> u64 {
 }
 
 impl Jobs {
-    pub(crate) fn submit(
-        self: &Arc<Self>,
-        worker: Arc<Worker>,
-        work: SpeechBatch,
-    ) -> Result<Value, ApiError> {
+    /// Record a queued job for `work` and return its id and first row.
+    fn admit(&self, work: &SpeechBatch) -> Result<(String, Value), ApiError> {
         let id = format!("vj_{}", nonce().map_err(|e| failure(e.to_string()))?);
         let (direction, engine, voice) = match &work {
             SpeechBatch::Transcribe { engine, .. } => ("transcribe", engine, None),
@@ -75,6 +72,15 @@ impl Jobs {
                 },
             );
         }
+        Ok((id, row))
+    }
+
+    pub(crate) fn submit(
+        self: &Arc<Self>,
+        worker: Arc<Worker>,
+        work: SpeechBatch,
+    ) -> Result<Value, ApiError> {
+        let (id, row) = self.admit(&work)?;
         let jobs = self.clone();
         tokio::task::spawn_blocking(move || {
             jobs.advance(&id, "preparing", 0, None, None);
@@ -105,6 +111,43 @@ impl Jobs {
             match result {
                 Ok((row, audio)) => jobs.advance(&id, "done", 100, Some(row), audio),
                 Err(error) => jobs.advance(&id, "failed", 0, Some(json!({"error":error})), None),
+            }
+        });
+        Ok(row)
+    }
+
+    /// Run `work` on a provider engine. The provider reports no progress.
+    pub(crate) fn submit_remote(
+        self: &Arc<Self>,
+        remote: std::rc::Rc<dyn RemoteSpeech>,
+        work: SpeechBatch,
+    ) -> Result<Value, ApiError> {
+        let (id, row) = self.admit(&work)?;
+        let jobs = self.clone();
+        tokio::task::spawn_local(async move {
+            let result = match work {
+                SpeechBatch::Transcribe { engine, wav, .. } => {
+                    jobs.advance(&id, "transcribing", 0, None, None);
+                    remote
+                        .transcribe(engine, wav, None)
+                        .await
+                        .map(|text| (json!({"text": text, "segments": []}), None))
+                }
+                SpeechBatch::Synthesize(request) => {
+                    jobs.advance(&id, "synthesizing", 0, None, None);
+                    remote.synthesize(request).await.map(|audio| {
+                        let row = json!({"audio": {"media_type": audio.media_type.clone()
+                            .unwrap_or_else(|| "audio/wav".into()), "bytes": audio.bytes.len()}});
+                        (row, Some(audio))
+                    })
+                }
+            };
+            match result {
+                Ok((row, audio)) => jobs.advance(&id, "done", 100, Some(row), audio),
+                Err(error) => {
+                    let error = error.envelope()["error"]["message"].clone();
+                    jobs.advance(&id, "failed", 0, Some(json!({"error": error})), None)
+                }
             }
         });
         Ok(row)

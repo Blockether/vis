@@ -102,7 +102,11 @@ pub(crate) async fn join(
     events: Rc<NativeEvents>,
     clock: Rc<dyn Clock>,
     owned_stdio: bool,
-) -> io::Result<(Services, NativeTurns)> {
+) -> io::Result<(
+    Services,
+    NativeTurns,
+    Rc<dyn vis_gateway_core::ports::RemoteSpeech>,
+)> {
     #[cfg(any(unix, windows))]
     let settings = Rc::new(crate::policy_settings::NativeSettingHost::new(home.clone()));
     let configuration = Configuration {
@@ -168,6 +172,7 @@ pub(crate) async fn join(
         runtime.clone(),
     )
     .await?;
+    let speech = providers.speech.clone();
     #[cfg(any(
         all(
             any(target_os = "macos", target_os = "linux"),
@@ -282,7 +287,7 @@ pub(crate) async fn join(
         events,
         ..Services::default()
     };
-    Ok((services, turns))
+    Ok((services, turns, speech))
 }
 
 struct NativeExecution {

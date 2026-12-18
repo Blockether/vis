@@ -32,6 +32,7 @@ pub(crate) mod context;
 pub(crate) use context::bound_provider;
 mod flows;
 mod openrouter;
+mod speech;
 
 pub(crate) struct Routes {
     weak: Weak<Self>,

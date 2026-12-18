@@ -240,6 +240,8 @@ pub struct NativeProviders {
     pub driver: ModelDriver,
     pub routing: Rc<dyn Routing>,
     pub routes: Rc<dyn ProviderRoutes>,
+    /// Speech engines of the configured providers.
+    pub speech: Rc<dyn vis_gateway_core::ports::RemoteSpeech>,
 }
 impl std::fmt::Debug for NativeProviders {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -261,6 +263,7 @@ pub fn native_providers_with_http(
     NativeProviders {
         driver,
         routing: routes.clone(),
+        speech: routes.clone(),
         routes,
     }
 }

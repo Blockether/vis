@@ -41,16 +41,19 @@ mod voice;
 use jobs::Jobs;
 use serde_json::{Value, json};
 use std::{
+    cell::OnceCell,
     io,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{Arc, Mutex},
     time::Instant,
 };
 use vis_gateway_core::{
     ApiError,
     ports::{
-        Audio, Direction, Inference, JobUpdates, LiveReadiness, LiveUpdates, LiveWork, SpeechBatch,
-        SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
+        Audio, Direction, Inference, JobUpdates, LiveReadiness, LiveUpdates, LiveWork,
+        RemoteSpeech, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel, SpeechWork, VoiceClip,
+        remote_engine,
     },
     services::ApiFuture,
 };
@@ -62,9 +65,35 @@ pub struct NativeInference {
     generation: Arc<generation::Store>,
     idle: Arc<Mutex<ModelIdle>>,
     jobs: Arc<Jobs>,
+    remote: Remote,
+}
+
+/// Speech engines of the configured providers, bound once by the host.
+#[derive(Default)]
+struct Remote(OnceCell<Rc<dyn RemoteSpeech>>);
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Remote").finish_non_exhaustive()
+    }
 }
 
 impl NativeInference {
+    /// Offer provider speech engines beside the local ones. Bind once.
+    pub fn bind_remote(&self, remote: Rc<dyn RemoteSpeech>) {
+        let _ = self.remote.0.set(remote);
+    }
+
+    /// The provider port for `engine`, when it names a provider engine.
+    fn remote_for(&self, engine: &str) -> Option<Result<&Rc<dyn RemoteSpeech>, ApiError>> {
+        remote_engine(engine).then(|| {
+            self.remote.0.get().ok_or_else(|| {
+                let message = "Provider speech engines are not available";
+                ApiError::new(501, "engine-unavailable", message).public(message)
+            })
+        })
+    }
+
     /// Check the installed graphs before the host announces media readiness.
     pub async fn prepare_live(&self) -> Result<(), ApiError> {
         let worker = self.work.clone();
@@ -149,6 +178,7 @@ impl NativeInference {
             generation,
             idle,
             jobs: Arc::new(Jobs::default()),
+            remote: Remote::default(),
         }
     }
 }
@@ -365,26 +395,33 @@ impl Inference for NativeInference {
                     "VIS_SPEECH_SYNTHESIS_ENGINE",
                 ),
             };
+            let mut engines: Vec<_> = catalog
+                .iter()
+                .map(|(id, label, voice_import)| SpeechEngine {
+                    id: (*id).into(),
+                    label: (*label).into(),
+                    voice_import: *voice_import,
+                })
+                .collect();
+            if let Some(remote) = self.remote.0.get() {
+                engines.extend(remote.engines(direction));
+            }
             let selected = std::env::var(key)
                 .ok()
-                .filter(|s| catalog.iter().any(|e| e.0 == s))
+                .filter(|s| engines.iter().any(|e| &e.id == s))
                 .unwrap_or_else(|| catalog[0].0.into());
             Ok(SpeechCatalog {
                 selected: Some(selected),
-                engines: catalog
-                    .iter()
-                    .map(|(id, label, voice_import)| SpeechEngine {
-                        id: (*id).into(),
-                        label: (*label).into(),
-                        voice_import: *voice_import,
-                    })
-                    .collect(),
+                engines,
             })
         })
     }
 
     fn speech_readiness(&self, request: SpeechModel) -> ApiFuture<'_, Value> {
         Box::pin(async move {
+            if remote_engine(&request.engine) {
+                return Ok(json!({"status": "ready"}));
+            }
             let state = model(&self.work, &request, false);
             preload(&self.work, &request, &state);
             Ok(state)
@@ -393,6 +430,9 @@ impl Inference for NativeInference {
 
     fn prepare(&self, request: SpeechModel) -> ApiFuture<'_, Value> {
         Box::pin(async move {
+            if remote_engine(&request.engine) {
+                return Ok(json!({"status": "ready"}));
+            }
             let state = model(&self.work, &request, true);
             preload(&self.work, &request, &state);
             Ok(state)
@@ -404,12 +444,24 @@ impl Inference for NativeInference {
     }
 
     fn submit(&self, work: SpeechBatch) -> ApiFuture<'_, Value> {
-        Box::pin(async move { self.jobs.submit(self.work.clone(), work) })
+        Box::pin(async move {
+            let engine = match &work {
+                SpeechBatch::Transcribe { engine, .. } => engine,
+                SpeechBatch::Synthesize(work) => &work.engine,
+            };
+            match self.remote_for(engine) {
+                Some(remote) => self.jobs.submit_remote(remote?.clone(), work),
+                None => self.jobs.submit(self.work.clone(), work),
+            }
+        })
     }
 
     fn synthesize(&self, request: SpeechWork) -> ApiFuture<'_, Audio> {
         let work = self.work.clone();
         Box::pin(async move {
+            if let Some(remote) = self.remote_for(&request.engine) {
+                return remote?.synthesize(request).await;
+            }
             blocking(move || work.synthesize(&request, |_| {}))
                 .await
                 .map(|(_, audio)| audio)
@@ -453,7 +505,12 @@ impl Inference for NativeInference {
     }
 
     fn voices(&self, engine: String) -> ApiFuture<'_, Vec<Value>> {
-        Box::pin(async move { Ok(self.work.voices(&engine)) })
+        Box::pin(async move {
+            if remote_engine(&engine) {
+                return Ok(Vec::new());
+            }
+            Ok(self.work.voices(&engine))
+        })
     }
 
     fn import_voice(&self, _engine: String, clip: VoiceClip) -> ApiFuture<'_, Value> {
@@ -493,6 +550,70 @@ mod tests {
 
     /// A download of an opt-in model that is not on disk yet takes on new terms; every
     /// other asset downloads on its own.
+    #[test]
+    fn provider_engines_join_the_catalog_and_take_their_own_work() {
+        use std::cell::RefCell;
+        struct Fake(RefCell<Vec<String>>);
+        impl RemoteSpeech for Fake {
+            fn engines(&self, direction: Direction) -> Vec<SpeechEngine> {
+                (direction == Direction::Synthesize)
+                    .then(|| SpeechEngine {
+                        id: "openai/gpt-4o-mini-tts".into(),
+                        label: "OpenAI".into(),
+                        voice_import: false,
+                    })
+                    .into_iter()
+                    .collect()
+            }
+            fn transcribe(
+                &self,
+                _: String,
+                _: Vec<u8>,
+                _: Option<String>,
+            ) -> ApiFuture<'_, String> {
+                Box::pin(async { Ok("hej".into()) })
+            }
+            fn synthesize(&self, work: SpeechWork) -> ApiFuture<'_, Audio> {
+                self.0.borrow_mut().push(work.engine);
+                Box::pin(async {
+                    Ok(Audio {
+                        bytes: b"RIFF".to_vec(),
+                        media_type: Some("audio/wav".into()),
+                    })
+                })
+            }
+        }
+        let home = std::env::temp_dir().join(format!("vis-remote-speech-{}", std::process::id()));
+        let port = NativeInference::open(&home);
+        let fake = Rc::new(Fake(RefCell::default()));
+        port.bind_remote(fake.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (synth, asr, audio) = runtime.block_on(async {
+            (
+                port.speech_catalog(Direction::Synthesize).await.unwrap(),
+                port.speech_catalog(Direction::Transcribe).await.unwrap(),
+                port.synthesize(SpeechWork {
+                    engine: "openai/gpt-4o-mini-tts".into(),
+                    voice: None,
+                    text: "Cześć".into(),
+                    seed: None,
+                    language: None,
+                })
+                .await
+                .unwrap(),
+            )
+        });
+        let ids: Vec<_> = synth.engines.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids.first(), Some(&tts::ENGINE));
+        assert!(ids.contains(&"openai/gpt-4o-mini-tts"));
+        assert!(asr.engines.iter().all(|e| !remote_engine(&e.id)));
+        assert_eq!(audio.bytes, b"RIFF");
+        assert_eq!(*fake.0.borrow(), ["openai/gpt-4o-mini-tts"]);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn only_an_uninstalled_opt_in_asset_asks_for_terms_first() {
         let terms_row = json!({"id":"supertonic-3","license":"OpenRAIL-M",

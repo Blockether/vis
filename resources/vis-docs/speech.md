@@ -14,6 +14,22 @@ Companion under [**Engines**](configuration.md#machine-settings).
 | `zonos3-local` | Speech in 43 languages, Polish included, at 44.1 kHz. The 945 MB model runs several times faster than playback on a CPU. | 27 presets, plus added voices |
 | `gigaam-local` | Transcription in 21 languages, for recordings and live voice. It also installs the FireRedVAD speech detector (1 MB) that live voice uses. | None |
 
+### Provider engines
+
+A signed-in model provider adds its own speech engines to the list. Choose them under **Engines**
+like local ones. The audio goes to that provider, and its prices apply. The gateway signs each
+request, so no client sees the key.
+
+| Engine | Use | Provider |
+|---|---|---|
+| `openai/gpt-4o-mini-transcribe` | Transcription | OpenAI API key |
+| `openai/gpt-4o-mini-tts` | Speech | OpenAI API key |
+| `openai-codex/transcribe` | Transcription, as ChatGPT dictation | ChatGPT sign-in |
+| `alibaba-token-plan/qwen-audio-3.0-asr-flash` | Transcription | Alibaba Token Plan |
+| `alibaba-token-plan/qwen-audio-3.0-tts-plus` | Speech | Alibaba Token Plan |
+
+Provider engines have no added voices. Live voice still uses local engines.
+
 ## Memory use
 
 Set these under **Engines** or in `config.yml`. Changes apply within 30 seconds.

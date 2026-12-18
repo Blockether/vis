@@ -689,7 +689,7 @@ pub(crate) async fn build_gateway(
         store.clone(),
         clock.clone(),
     ));
-    let (services, turns) = crate::host::join(
+    let (services, turns, speech) = crate::host::join(
         home.clone(),
         store.clone(),
         events.clone(),
@@ -713,6 +713,7 @@ pub(crate) async fn build_gateway(
         (services, turns)
     };
     let inference = Rc::new(vis_inference::NativeInference::open(home));
+    inference.bind_remote(speech);
     spawn_local(Box::pin(model_settings(
         Rc::downgrade(&inference),
         services.configuration.files.clone(),
