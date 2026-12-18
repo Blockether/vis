@@ -1,3 +1,6 @@
+#[path = "authority/profiles.rs"]
+mod profiles;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

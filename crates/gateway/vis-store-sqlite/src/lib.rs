@@ -19,6 +19,8 @@ mod navigation;
 mod packed_json;
 mod payload;
 mod payload_maintenance;
+#[cfg(feature = "authority")]
+pub mod profiles;
 mod queue;
 mod request_data;
 mod roots;
