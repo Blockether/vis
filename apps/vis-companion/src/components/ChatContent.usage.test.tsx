@@ -38,12 +38,13 @@ describe('goal usage footer', () => {
     expect(line).not.toHaveClass('wrap-anywhere');
   });
 
-  // Regression: copy and fork sat beside the stats and squeezed them, then showed twice.
-  it('puts one small copy and fork group on the stats line, before the stats', () => {
+  // Regression: copy and fork sat beside the stats and squeezed them on phones, then showed twice.
+  it('puts one small copy and fork group on its own row, above the stats', () => {
     const view = render(<AssistantMessage turn={goalTurn} onFork={() => {}} />);
     const groups = view.container.querySelectorAll('[data-message-actions]');
     expect(groups).toHaveLength(1);
     expect(groups[0].nextElementSibling?.tagName).toBe('FOOTER');
+    expect(groups[0].parentElement).toHaveClass('flex-col', 'items-start');
     for (const button of groups[0].querySelectorAll('button')) expect(button).toHaveClass('size-5');
   });
 

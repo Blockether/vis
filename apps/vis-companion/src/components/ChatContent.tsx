@@ -5693,10 +5693,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {(meta || (!inFlight && (copyText || onFork))) && (
-          <div className="mt-2 flex min-w-0 items-center justify-between gap-3">
-            {!inFlight ? <MessageActions text={copyText} onFork={onFork} isForking={isForking} /> : <span />}
+          <div className="mt-2 flex min-w-0 flex-col items-start gap-1">
+            {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
-              <footer className="min-w-0 text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
+              <footer className="min-w-0 max-w-full self-end text-right font-mono text-[9px] leading-4 text-footer-muted mouse:text-meta">
                 <div className="overflow-hidden text-ellipsis whitespace-nowrap" title={meta}>
                   {footerSummary(meta)}
                 </div>
