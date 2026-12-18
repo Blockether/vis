@@ -21,6 +21,25 @@ impl Right<'_> {
     }
 }
 
+fn validate_rights(rights: &[Right<'_>]) -> Result<(), Invalid> {
+    if !(1..=128).contains(&rights.len()) {
+        return Err(Invalid);
+    }
+    let mut previous = None;
+    for right in rights {
+        if !(1..=64).contains(&right.action.len())
+            || !right.action.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
+            })
+            || previous.is_some_and(|key| key >= right.key())
+        {
+            return Err(Invalid);
+        }
+        previous = Some(right.key());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Grant<'a> {
     pub issuer: &'a Genesis,
@@ -80,27 +99,15 @@ impl<'a> Grant<'a> {
     }
 
     fn validate(&self, now: u64) -> Result<(), Invalid> {
+        validate_rights(self.rights)?;
         if self.audience.kind() != Kind::Gateway
             || self.issuer.id() == self.subject.id()
             || self.issued_at > now
             || now >= self.expires_at
             || self.expires_at > 9_007_199_254_740_991
-            || !(1..=128).contains(&self.rights.len())
             || (self.depth > 0) != self.rights.iter().any(|r| r.delegable)
         {
             return Err(Invalid);
-        }
-        let mut previous = None;
-        for right in self.rights {
-            if !(1..=64).contains(&right.action.len())
-                || !right.action.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
-                })
-                || previous.is_some_and(|key| key >= right.key())
-            {
-                return Err(Invalid);
-            }
-            previous = Some(right.key());
         }
         Ok(())
     }
@@ -200,6 +207,33 @@ pub struct Chain<'a> {
 }
 
 impl<'a> Chain<'a> {
+    /// Intersect the verified path with a trusted local ceiling in the same
+    /// sorted, unique format as grant rights. A delegable request asks for
+    /// one further hop. This checks scope only, not revocation or key status.
+    pub fn covers(&self, now: u64, request: Right<'_>, local: &[Right<'_>]) -> bool {
+        let allows = |rights: &[Right<'_>], delegate: bool| {
+            rights
+                .iter()
+                .any(|r| r.key() == request.key() && (!delegate || r.delegable))
+        };
+        !self.links.is_empty()
+            && validate_rights(local).is_ok()
+            && allows(local, request.delegable)
+            && self
+                .links
+                .iter()
+                .rev()
+                .enumerate()
+                .all(|(remaining, link)| {
+                    let grant = link.grant;
+                    grant.issued_at <= now
+                        && now < grant.expires_at
+                        && usize::from(grant.depth) >= remaining
+                        && (!request.delegable || usize::from(grant.depth) > remaining)
+                        && allows(grant.rights, remaining > 0 || request.delegable)
+                })
+    }
+
     pub fn links(&self) -> &[Checked<'a>] {
         &self.links
     }

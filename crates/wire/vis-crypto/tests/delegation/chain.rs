@@ -48,6 +48,17 @@ fn verify_every_hop_and_pin_both_ends() {
         (last, w3.as_slice()),
     ];
     let chain = policy.verify(&d, 49, &path).unwrap();
+    let local = [READ, super::WRITE];
+    assert!(chain.covers(
+        49,
+        super::Right {
+            delegable: false,
+            ..READ
+        },
+        &local
+    ));
+    assert!(!chain.covers(49, READ, &local));
+    assert!(!chain.covers(49, super::WRITE, &local));
     let ids: Vec<_> = chain.links().iter().map(|link| link.id()).collect();
     let p3 = last.verify(&w3, 49, Some(&p2)).unwrap();
     assert_eq!(ids, [p1.id(), p2.id(), p3.id()]);
