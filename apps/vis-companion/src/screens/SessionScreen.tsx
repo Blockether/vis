@@ -747,8 +747,28 @@ function terminalTurnContent(turn: RunningTurn, blocks: ContentBlock[] | undefin
   return blocks.every(isLeaderCancelNotice) ? [...paintedTurnContent(turn), ...blocks] : blocks;
 }
 
+/**
+ * The streamed reply text of a running step, as the prose of that step. It paints above
+ * the step's digest, where the step's note lands when the step ends. Painted as the
+ * answer, it stood under the digest and jumped above it at the end of the step.
+ */
+function streamedProseInStep(turn: RunningTurn): RunningTurn {
+  if (turn.status !== 'running' || turn.content || !turn.answer?.trim()) return turn;
+  const index = turn.iterations.findIndex((step) => step.position === turn.answerStep);
+  const step = turn.iterations[index];
+  if (!step || step.presentation_content || step.assistant_prose?.trim()) return turn;
+  const iterations = [...turn.iterations];
+  // A note opens a run (`trace_run.rs`), so the step leaves the digest of the run before it.
+  const run = step.run?.kind === 'steps' && typeof step.position === 'number'
+    ? { ...step.run, head: step.position }
+    : step.run;
+  iterations[index] = { ...step, assistant_prose: turn.answer, run };
+  return { ...turn, answer: '', iterations };
+}
+
 /** The transcript shape of a running-turn bubble, for the message that paints it. */
-function runningTurnAsTranscriptTurn(turn: RunningTurn): TranscriptTurn {
+function runningTurnAsTranscriptTurn(running: RunningTurn): TranscriptTurn {
+  const turn = streamedProseInStep(running);
   return {
     turn_id: turn.id ?? 'live',
     position: turn.position,
@@ -7391,7 +7411,7 @@ export function SessionScreen({
               )}
               {/* One card: the queue on top, the draft and its controls under it. Its own
                 ground and frame set it apart from the transcript; focus lights the frame. */}
-              <div data-composer-card className="rounded-lg border border-edge bg-input transition-colors focus-within:border-accent">
+              <div data-composer-card className="rounded-2xl border border-edge bg-input transition-colors focus-within:border-accent">
               <QueuedTurnsTray
                 key={sid}
                 client={client}
@@ -7418,7 +7438,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-lg border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative rounded-2xl border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}

@@ -223,6 +223,7 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
+  --radius-2xl: 20px;
 }
 
 /* Tailwind utilities resolve directly to the shared TUI palette generated above. */
