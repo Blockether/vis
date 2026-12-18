@@ -233,7 +233,23 @@ pub(super) fn policy(
             }
             path
         } else {
-            expand(requested, user).canonical()?
+            // A host folder that does not exist yet, such as the user site of a
+            // Python that never installed there, resolves through its parent.
+            // Without the parent there is nothing to grant, and the package still loads.
+            let requested = expand(requested, user);
+            match requested.canonical() {
+                Ok(path) => path,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match (
+                        requested.parent().map(Canonical::canonical),
+                        requested.file_name(),
+                    ) {
+                        (Some(Ok(parent)), Some(name)) => parent.join(name),
+                        _ => continue,
+                    }
+                }
+                Err(error) => return Err(error),
+            }
         };
         if !extension_grant_permitted(&resolved, user, home) || resolved.starts_with(home) {
             // A session can start in the user home. The package still loads: its
@@ -397,6 +413,23 @@ mod tests {
     #[cfg(unix)]
     fn policy_of(rows: &[Value], root_dir: &Path, user: &Path, home: &Path) -> Policy {
         super::policy(rows, Some(root_dir), None, user, home).unwrap()
+    }
+
+    // User report: a Python user site grant must not stop the package from
+    // loading on a host that has no such folder yet.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_user_folder_grant_still_loads() {
+        let base =
+            std::env::temp_dir().join(format!("vis-user-site-{}", NativeRandom.uuid().unwrap()));
+        let (user, home) = (base.join("user"), base.join("user/.vis"));
+        std::fs::create_dir_all(&home).unwrap();
+        let _scratch = super::super::super::Scratch(base);
+        let (user, home) = (user.canonical().unwrap(), home.canonical().unwrap());
+        let grant = |path: &str| json!({"path":path,"mode":"read_write","reason":"Install tools."});
+        let rows = [grant("~/.local"), grant("~/Library/Python")];
+        let policy = super::policy(&rows, None, None, &user, &home).unwrap();
+        assert_eq!(policy.read_write, [user.join(".local")]);
     }
 
     #[cfg(unix)]
