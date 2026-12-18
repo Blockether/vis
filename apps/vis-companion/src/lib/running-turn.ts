@@ -99,6 +99,8 @@ export interface RunningTurn {
   requestKind?: RequestKind;
   council?: CouncilRequest;
   answer: string;
+  /** The step whose model call streams `answer`. */
+  answerStep?: number;
   iterations: TranscriptIteration[];
   /** Earlier persisted steps remain available through the turn trace. */
   iterationsOffset?: number;
@@ -475,6 +477,7 @@ function reduceStepEvent(
       return withBase({
         ...turn,
         answer: applyText(turn.answer),
+        answerStep: position > 0 ? position : turn.answerStep,
         progress: undefined,
       });
     }

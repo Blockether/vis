@@ -579,6 +579,71 @@ describe('a running transcript row without canonical session state', () => {
   });
 });
 
+// User report: the streamed reply text of a step painted under the step's RAW EXECUTION
+// row, then jumped above it when the step ended. The note always stands above the work.
+describe('the streamed note of a running step', () => {
+  async function liveScreen() {
+    const listeners = new Set<(event: Record<string, unknown>) => void>();
+    const never = new Promise<never>(() => {});
+    renderSessionScreen({
+      session: sessionFixture({ status: 'running', live: true, current_turn_id: 't-live', running_request: 'find the footer' }),
+      client: { cachedTranscript: () => [], transcript: () => never, turnTrace: () => never },
+      subscriptions: {
+        subscribeConnection: (on: (live: boolean) => void) => {
+          on(true);
+          return () => {};
+        },
+        subscribeSession: (_sid: string, on: (event: Record<string, unknown>) => void) => {
+          listeners.add(on);
+          return () => listeners.delete(on);
+        },
+      },
+    });
+    await waitFor(() => expect(listeners.size).toBeGreaterThanOrEqual(2));
+    return (event: Record<string, unknown>) => {
+      for (const listener of listeners) listener({ session_id: 's1', turn_id: 't-live', ...event });
+    };
+  }
+  /** Whether `note` paints above the last RAW EXECUTION row. */
+  const noteAboveDigest = (note: string) => {
+    const text = document.body.textContent ?? '';
+    return text.includes(note) && text.indexOf(note) < text.lastIndexOf('RAW EXECUTION');
+  };
+
+  it('paints the note above the digest while it streams and after the step', async () => {
+    const emit = await liveScreen();
+    const run = { head: 1, kind: 'steps' };
+    act(() => {
+      emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
+      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:reasoning:1', field: 'text', text: 'Plan it.', offset: 0, seq: 2, run });
+      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:content:1', field: 'markdown', text: 'Looking for the footer.', offset: 0, seq: 3, run });
+    });
+    await waitFor(() => expect(noteAboveDigest('Looking for the footer.')).toBe(true));
+    act(() => {
+      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'Looking for the footer.', offset: 0, seq: 4, run });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(noteAboveDigest('Looking for the footer.')).toBe(true);
+  });
+
+  it('paints the note of a later step above its own digest', async () => {
+    const emit = await liveScreen();
+    // Until its note lands, the gateway keeps a step in the run before it.
+    const run = { head: 1, kind: 'steps' };
+    act(() => {
+      emit({ type: 'turn.started', request: 'find the footer', seq: 1 });
+      emit({ type: 'content.block.delta', iteration: 1, block_id: 't-live:assistant-prose:1', field: 'markdown', text: 'First I list.', offset: 0, seq: 2, run });
+      emit({ type: 'block.output', iteration: 1, form_index: 0, code: 'ls()', stdout: 'a\n', seq: 3, run });
+      emit({ type: 'iteration.completed', iteration: 1, assistant_prose: 'First I list.', seq: 4, run });
+      emit({ type: 'content.block.delta', iteration: 2, block_id: 't-live:reasoning:2', field: 'text', text: 'Now read.', offset: 0, seq: 5, run });
+      emit({ type: 'content.block.delta', iteration: 2, block_id: 't-live:content:2', field: 'markdown', text: 'Now I read a.', offset: 0, seq: 6, run });
+    });
+    await waitFor(() => expect(noteAboveDigest('Now I read a.')).toBe(true));
+    const text = document.body.textContent ?? '';
+    expect(text.indexOf('First I list.')).toBeLessThan(text.indexOf('Now I read a.'));
+  });
+});
+
 describe('the wait between a submit and the first token', () => {
   it('says the message is sent, then names the model it waits on', async () => {
     const listeners = new Set<(event: Record<string, unknown>) => void>();
