@@ -47,6 +47,27 @@ function mount(text: string, props: Parameters<typeof Composer>[0] = {}) {
 }
 
 describe('ComposerEditor', () => {
+  // Regression: a chip button prevents mousedown to keep the keyboard, so a drag from it
+  // selected nothing. The drag selects by hand, and its closing click opens nothing.
+  it('treats a mouse drag from a chip as a selection, not a press', () => {
+    const openPaste = vi.spyOn(commands, 'openPaste');
+    try {
+      const { getByRole } = mount('See [Pasted #1] here', { marks: chips });
+      const chip = getByRole('button', { name: 'Edit paste' });
+      fireEvent.mouseDown(chip, { button: 0, clientX: 10, clientY: 5 });
+      fireEvent.mouseMove(window, { clientX: 60, clientY: 5 });
+      fireEvent.mouseUp(window);
+      fireEvent.click(chip);
+      expect(openPaste).not.toHaveBeenCalled();
+      fireEvent.mouseDown(chip, { button: 0, clientX: 10, clientY: 5 });
+      fireEvent.mouseUp(window);
+      fireEvent.click(chip);
+      expect(openPaste).toHaveBeenCalledWith(1);
+    } finally {
+      openPaste.mockRestore();
+    }
+  });
+
   it('keeps command text on copy and unfolds it on Backspace', () => {
     const { editor } = mount('/goal do /goal');
     expect(editor.querySelectorAll('[data-command]')).toHaveLength(1);

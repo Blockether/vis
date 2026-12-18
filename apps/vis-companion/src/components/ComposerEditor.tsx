@@ -278,6 +278,37 @@ class Box {
       const chip = event.target instanceof Element && event.target.closest('[data-mark]');
       this.pointer = !this.focused() && !chip;
     });
+    // A chip's buttons prevent mousedown to keep the keyboard, so the browser starts no
+    // selection there. A mouse drag from a chip selects from the chip's start by hand,
+    // and the click that ends the drag does not open the chip.
+    listen('mousedown', (down) => {
+      const host = down.button === 0 && down.target instanceof Element ? down.target.closest<HTMLElement>('[data-mark]') : null;
+      if (!host || !root.contains(host)) return;
+      let dragged = false;
+      const move = (event: MouseEvent) => {
+        if (!dragged && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_START_PX) return;
+        dragged = true;
+        const point = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+        const parent = host.parentNode;
+        if (!point || !parent || !root.contains(point.startContainer)) return;
+        const index = Array.prototype.indexOf.call(parent.childNodes, host);
+        document.getSelection()?.setBaseAndExtent(parent, index, point.startContainer, point.startOffset);
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move, true);
+        window.removeEventListener('mouseup', up, true);
+        if (!dragged) return;
+        const swallow = (event: Event) => {
+          event.stopPropagation();
+          event.preventDefault();
+        };
+        window.addEventListener('click', swallow, { capture: true, once: true });
+        // A release outside the chip fires no click; drop the guard before the next one.
+        setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+      };
+      window.addEventListener('mousemove', move, true);
+      window.addEventListener('mouseup', up, true);
+    });
     listen('focus', () => {
       // A tap or a click puts the caret where it lands; focus from code restores the old one.
       if (!this.pointer) this.place(this.saved);
@@ -687,6 +718,9 @@ function wrapStart(host: HTMLElement): boolean {
   const last = rects[rects.length - 1];
   return !!last && last.bottom <= host.getBoundingClientRect().top + 1;
 }
+
+/** How far a press moves before it is a drag, in CSS pixels. */
+const DRAG_START_PX = 4;
 
 function chipHost(document: Document, token: string, key: string): HTMLElement {
   const host = document.createElement('span');
