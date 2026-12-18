@@ -186,7 +186,7 @@ export function SessionHeader({
       className={`z-10 min-h-11 gap-0 mouse:min-h-9 ${sessionBarClass()}`}
     >
       {navigation}
-      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 mouse:px-4 py-1 mouse:py-0">
+      <div className="flex min-w-0 flex-1 flex-col justify-center px-3 py-1 mouse:py-0">
         <h1 className="flex items-center text-body font-semibold text-white">
           {/* A subagent session names its path from the leader instead of its title. ← and →
               move along it. */}
@@ -213,7 +213,7 @@ export function SessionHeader({
           </div>
         )}
       </div>
-      <div className="flex min-w-0 shrink items-center gap-4 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
+      <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
         <Button
           size="icon"
           ref={kebab}
