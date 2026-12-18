@@ -43,8 +43,21 @@ describe('goal usage footer', () => {
     const dialog = view.getByRole('dialog');
     // User request 2026-12-18: the details read at footer size, no wider than their text.
     expect(dialog).toHaveClass('w-max', 'text-[9px]', 'leading-4', 'px-2', 'py-1.5');
-    expect(dialog).toHaveTextContent('openai/gpt-test');
-    expect(dialog).toHaveTextContent('~$0.0123');
+    // User request 2026-12-18: the details add only what the line leaves out.
+    expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
+  });
+
+  it('lists only the stats the phone line leaves out', () => {
+    const meta_summary = 'anthropic/claude-opus-5-5  ·  414.3k→5.2k (cached 404k)  ·  89.3 tok/s  ·  ~$0.7816  ·  3m 46s';
+    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary }} />);
+    fireEvent.click(view.getByRole('button', { name: 'Usage details' }));
+    const rows = [...view.getByRole('dialog').children].map((row) => row.textContent);
+    expect(rows).toEqual(['414.3k→5.2k ↺ 404k', '89.3 tok/s']);
+  });
+
+  it('drops the details icon when the phone line already shows every stat', () => {
+    const view = render(<AssistantMessage turn={{ ...goalTurn, meta_summary: 'openai/gpt-test  ·  ~$0.01  ·  2s' }} />);
+    expect(view.queryByRole('button', { name: 'Usage details' })).toBeNull();
   });
 
   // Regression: the gateway joins its summary with two spaces around the dot, and the phone

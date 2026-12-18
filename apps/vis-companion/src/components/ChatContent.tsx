@@ -1239,25 +1239,29 @@ function footerSummary(meta: string) {
   );
 }
 
-/** The phone line: the model without its provider, then the cost and the duration when the line has them. */
-function shortFooterSummary(meta: string): string {
+/** The phone line (model without provider, cost, duration) and the stats it leaves out. */
+function splitFooterSummary(meta: string): { line: string; rest: string[] } {
   // The gateway joins with two spaces around the dot, this side with one.
   const parts = meta.split(/\s+·\s+/).map((part) => part.trim());
   const model = parts[0].replace(/^[^/\s]+\//, '');
-  const rest = parts.slice(1);
-  const cost = rest.find((part) => /^~?\$/.test(part));
-  const last = rest.at(-1);
+  const stats = parts.slice(1);
+  const cost = stats.find((part) => /^~?\$/.test(part));
+  const last = stats.at(-1);
   const duration = last && /^(<1ms|\d+(\.\d+)?(ms|s)|\d+m \d+s)$/.test(last) ? last : undefined;
-  return [model, cost, duration].filter(Boolean).join(META_SEPARATOR);
+  return {
+    line: [model, cost, duration].filter(Boolean).join(META_SEPARATOR),
+    rest: stats.filter((part) => part !== cost && part !== duration),
+  };
 }
 
-/** On a phone, the model and time stay on the line; the icon on the right opens every stat. */
+/** On a phone, model, cost and time stay on the line; the icon opens only the stats it leaves out. */
 function PhoneFooterStats({ meta }: { meta: string }) {
   const [at, setAt] = useState<MenuPosition | null>(null);
+  const { line, rest } = splitFooterSummary(meta);
   return (
     <div className="flex min-w-0 items-center justify-end gap-1 sm:hidden">
-      <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{shortFooterSummary(meta)}</span>
-      <Button
+      <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{line}</span>
+      {rest.length > 0 && <Button
         variant="ghost"
         size="icon"
         className={messageAction}
@@ -1267,11 +1271,11 @@ function PhoneFooterStats({ meta }: { meta: string }) {
         onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}
       >
         <MoreIcon className="size-2.5" />
-      </Button>
-      {at && (
+      </Button>}
+      {at && rest.length > 0 && (
         <Popover open onOpenChange={(open) => !open && setAt(null)}>
           <PopoverContent size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-2 py-1.5 font-mono text-[9px] leading-4 text-footer-muted">
-            {meta.split(/\s+·\s+/).map((part, index) => <div key={index}>{part.trim()}</div>)}
+            {rest.map((part, index) => <div key={index}>{part}</div>)}
           </PopoverContent>
         </Popover>
       )}
