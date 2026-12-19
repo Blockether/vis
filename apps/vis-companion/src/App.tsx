@@ -1617,7 +1617,7 @@ export function App({ launch = null }: AppProps = {}) {
                 width — its scroll, scope and folds are the reader's frame either way. */}
             {sessionsMounted && (
               <div
-                className={railTop ? `${listBox.className} flex flex-col [--rail-heading:2.75rem] mouse:[--rail-heading:2.25rem] [--rail-band:var(--rail-heading)] window-top:[--rail-band:3rem] window-top:[--rail-leading:5.5rem]` : listBox.className}
+                className={railTop ? `${listBox.className} flex flex-col rail-header-layout` : listBox.className}
                 aria-hidden={!sessionsVisible || undefined}
               >
                 {railTop}

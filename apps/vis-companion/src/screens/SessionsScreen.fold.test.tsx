@@ -40,7 +40,10 @@ describe('folding a project', () => {
     try {
       await waitFor(() => expect(view.getByText('alpha 0')).toBeVisible());
       // The one project that opens by itself is the one the order put on top.
-      expect(view.getByLabelText('Collapse alpha')).toBeVisible();
+      const project = view.getByLabelText('Collapse alpha');
+      expect(project).toBeVisible();
+      expect(project.closest('header')).toHaveClass('project-row-height');
+      expect(project.closest('header')?.querySelector('[title="alpha"]')).toHaveClass('type-navigation-detail');
       expect(view.getByLabelText('Expand beta')).toBeVisible();
       expect(view.queryAllByText(/beta \d/)).toHaveLength(0);
     } finally {

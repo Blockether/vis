@@ -216,6 +216,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   className,
   ...props
 }, ref) {
+  const height = useContext(IsScreen) ? 'screen' : band ? 'band' : 'default';
   const close = onClose
     ? <CloseButton className="w-9" size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
@@ -227,8 +228,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
       data-slot="dialog-header"
       data-tauri-drag-region={isWindowTop || undefined}
       className={cn(
-        dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions }),
-        band && 'min-h-9 mouse:min-h-8',
+        dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions, height }),
         className,
       )}
     >
@@ -362,7 +362,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
         {...closeWith(onClose, closeLabel ?? `Close ${title}`)}
       />
       {/* A flex column lets the body scroll and keeps the footer actions in view. */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-t border-edge-strong">
+      <div className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain', !isScreen && 'border-t border-edge-strong')}>
         {children}
       </div>
       {footer && (

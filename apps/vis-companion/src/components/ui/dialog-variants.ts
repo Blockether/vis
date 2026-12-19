@@ -24,11 +24,16 @@ export const dialogVariants = cva('flex w-full flex-col', {
 });
 
 export const dialogHeaderVariants = cva(
-  'flex min-h-8 shrink-0 items-stretch overflow-hidden border-b border-edge bg-panel-2 text-dialog-hint',
+  'flex shrink-0 items-stretch overflow-hidden border-b border-edge bg-panel-2 text-dialog-hint',
   {
     variants: {
       isUnderNotch: { true: 'box-content pt-(--layout-safe-top) sm:pt-0' },
-      isWindowTop: { true: 'titlebar:min-h-12 titlebar:pl-(--layout-sheet)' },
+      isWindowTop: { true: 'titlebar:min-h-(--layout-touch) titlebar:pl-(--layout-sheet)' },
+      height: {
+        screen: 'box-content pane-header-height',
+        band: 'min-h-9 mouse:min-h-8',
+        default: 'min-h-8',
+      },
       isStacked: { true: 'border-t' },
       wrapActions: { true: 'app-header-wrap' },
     },

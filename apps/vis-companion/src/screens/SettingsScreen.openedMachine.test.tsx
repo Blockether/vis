@@ -78,6 +78,9 @@ const band = () =>
 describe('machine settings disclosures', () => {
   it('keeps the add target inside the narrow navigation and spaces both panes below the header', () => {
     open([{ url: URL_A, token: 't', label: 'tower' }]);
+    const header = band().closest('header');
+    expect(header).toHaveClass('pane-header-height', 'box-content', 'border-b');
+    expect(header?.nextElementSibling).not.toHaveClass('border-t');
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const machines = within(nav).getByRole('group', { name: 'Machines' });
     const add = within(machines).getByRole('button', { name: 'Add machine' });

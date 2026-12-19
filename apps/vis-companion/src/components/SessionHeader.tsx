@@ -227,7 +227,7 @@ export function SessionHeader({
     <header
       data-session-header
       data-tauri-drag-region
-      className={`z-10 min-h-8 gap-0 mouse:min-h-9 window-top:min-h-12 ${sessionBarClass()}`}
+      className={`z-10 pane-header-height gap-0 window-top:min-h-(--layout-touch) ${sessionBarClass()}`}
     >
       {navigation}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-(--layout-md) py-(--layout-xs) mouse:py-0">

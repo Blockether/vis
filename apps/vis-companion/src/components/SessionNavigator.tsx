@@ -49,7 +49,7 @@ const HEADER_TYPE = 'type-navigation-title';
  * Project headings stay taller than their groups and session rows.
  * A lower rule separates each sticky heading from the content below.
  */
-const HEADER_BAND = 'min-h-10 items-stretch z-10 mouse:min-h-8';
+const HEADER_BAND = 'project-row-height items-stretch z-10';
 
 /**
  * The session list's pull gesture takes over the app bar with the action a release would take.
@@ -398,7 +398,7 @@ export function ProjectCrumb({
       <span aria-hidden className={`pointer-events-none mr-(--layout-compact) ${LIST_MARK} [&_svg]:size-3.5`}>
         <FolderIcon open={disclosure?.isOpen ?? false} />
       </span>
-      <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-copy emphasis-heading text-white" title={name}>
+      <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-detail emphasis-heading text-white" title={name}>
         {name}
       </span>
       {counts && (

@@ -88,7 +88,9 @@
     --layout-menu-padding: --spacing(1);
     --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 
+    --layout-header: --spacing(11);
     @variant mouse {
+      --layout-header: var(--layout-row);
       --layout-menu-row: --spacing(6);
       --layout-menu-padding: --spacing(0.5);
     }
@@ -118,6 +120,28 @@
 @utility pb-layout-bottom { padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
 @utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
 @utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
+
+@utility pane-header-height {
+  min-height: var(--layout-header);
+}
+
+@utility rail-header-layout {
+  --rail-heading: var(--layout-header);
+  --rail-band: var(--layout-header);
+
+  @variant window-top {
+    --rail-band: var(--layout-touch);
+    --rail-leading: --spacing(22);
+  }
+}
+
+@utility project-row-height {
+  min-height: var(--layout-row);
+
+  @variant pointer-fine {
+    min-height: var(--layout-rail);
+  }
+}
 
 @utility session-row-height {
   min-height: var(--layout-row);

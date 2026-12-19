@@ -2487,7 +2487,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       <section
         ref={sectionRef}
         // Project and session titles start at 28px. Keep 80px for status, age and actions.
-        className="@container bg-panel [--project-title-width:calc(100cqw-28px-80px)] mouse:mb-(--layout-compact)"
+        className="@container bg-panel [--project-title-width:calc(100cqw-28px-80px)] mouse:mb-(--layout-xs)"
         aria-label={`${project} sessions${isPicked ? ', selected' : ''}`}
         data-selected={isPicked || undefined}
         data-machine={machineKey(conn)}
@@ -2512,7 +2512,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               <NameField
                 name={project}
                 noun="project"
-                face="type-copy emphasis-heading text-white"
+                face="type-navigation-detail emphasis-heading text-white"
                 onRename={(name) => projectActions.rename(conn, group, name)}
                 onCancel={() => setIsRenamingProject(false)}
               />
