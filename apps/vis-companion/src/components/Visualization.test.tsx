@@ -58,6 +58,14 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   ]}] }, source);
   await user.click(screen.getByRole('button', { name: 'Add to prompt' }));
   expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*Player.*31px.*#ff0011/s), 'Full');
+  await user.click(screen.getByRole('button', { name: 'Ink' }));
+  const hex = screen.getByLabelText('Hex colour');
+  await user.clear(hex);
+  await user.type(hex, '#123456');
+  const update = { visualEdit: { group: 0, field: 1, value: '#123456' } };
+  expect(post).not.toHaveBeenCalledWith(update, '*');
+  await user.click(screen.getByRole('button', { name: 'Apply colour' }));
+  expect(post).toHaveBeenCalledWith(update, '*');
 });
 
 it('replays the latest settings in an expanded preview and stops updating closed frames', () => {

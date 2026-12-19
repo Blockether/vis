@@ -5,7 +5,7 @@ import { SettingsItemList } from '../screens/settings/SettingsSection';
 import { ChevronIcon, FullScreenIcon, SelectIcon, UndoIcon, MessageIcon, ViewOptionsIcon } from './icons';
 import { Button } from './ui/button';
 import { DropdownMenu } from './ui/dropdown-menu';
-import { Input } from './ui/input';
+import { ColorPicker } from './ui/color-picker';
 import { RangeSlider } from './ui/range-slider';
 import { Switch } from './ui/switch';
 import { Text } from './ui/text';
@@ -35,14 +35,7 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
     case 'select':
       return <Choices {...field} change={change} />;
     case 'color':
-      return (
-        <div className="flex items-center gap-2">
-          <Text variant="meta" size="compact" className="uppercase">{field.value}</Text>
-          <Input size="none" type="color" aria-label={field.label} className="w-7"
-            inputClassName="block h-4 w-full cursor-pointer rounded-none p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
-            value={field.value} onChange={event => change(event.currentTarget.value)} />
-        </div>
-      );
+      return <ColorPicker label={field.label} color={field.value} onColor={change} />;
     case 'range':
       return (
         <div className="flex w-40 max-w-full items-center gap-2">

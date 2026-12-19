@@ -136,6 +136,36 @@ describe('ImageViewer', () => {
     expect(control('Reset zoom').textContent).toBe('100%');
   });
 
+  it('uses the same compact menu for pen colours, stroke width and zoom', () => {
+    act(() => control('Pen colour').click());
+    expect(control('Red pen').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-input');
+    act(() => control('Adjustments').click());
+    const menu = control('Reset zoom').closest('[data-slot="dropdown-menu-content"]');
+    expect(menu).toHaveClass('bg-input');
+    const rows = menu!.querySelectorAll('[data-slot="dropdown-menu-item"]');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toHaveClass('min-h-8', 'mouse:min-h-6');
+      expect(row.querySelector('input[type="range"]')).toBeVisible();
+    }
+  });
+
+  it('edits a custom pen colour inline and remembers it after reopening', () => {
+    act(() => control('Pen colour').click());
+    expect(document.querySelector('input[type="color"]')).toBeNull();
+    act(() => control('Custom colour').click());
+    const hex = () => document.querySelector<HTMLInputElement>('input[aria-label="Hex colour"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hex(), '#12ab34');
+      hex().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.querySelector('input[aria-label="Green"]')).toHaveValue('171');
+    act(() => control('Apply colour').click());
+    act(() => control('Pen colour').click());
+    act(() => control('Custom colour').click());
+    expect(hex().value.toLowerCase()).toBe('#12ab34');
+  });
+
   it('lets a fitted picture be cropped or cancelled without zooming', () => {
     act(() => control('Crop').click());
     for (const label of ['Cancel crop', 'Apply crop']) {
@@ -150,6 +180,9 @@ describe('ImageViewer', () => {
 
   it('offers alternate shapes from the toolbar', () => {
     act(() => control('Rectangle').click());
+    const shapes = control('Ellipse').closest('[data-slot="dropdown-menu-content"]');
+    expect(shapes).toHaveClass('bg-input');
+    expect(shapes!.querySelectorAll('[data-slot="dropdown-menu-item"] svg')).toHaveLength(3);
     expect(control('Ellipse')).toBeVisible();
     act(() => control('Triangle').click());
     expect(control('Triangle').getAttribute('aria-pressed')).toBe('true');

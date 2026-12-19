@@ -10,7 +10,6 @@ import {
   type Ref,
 } from 'react';
 import {
-  PEN_COLORS,
   canvasPoint,
   paintStroke,
   paintTail,
@@ -24,16 +23,20 @@ import {
 } from '../lib/annotate';
 import type { Point, Rect } from '../lib/zoom-pan';
 import {
+  EditorAdjustmentsIcon,
   EraserToolIcon,
+  SearchIcon,
+  CheckIcon,
   PenToolIcon,
   RedoIcon,
   SelectToolIcon,
   TextToolIcon,
   UndoIcon,
 } from './icons';
+import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { COMPACT_MENU } from '@/components/ui/menu-sizes';
 import { RangeSlider } from '@/components/ui/range-slider';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 
 /**
  * A transparent sheet you can draw on, and the tools that drive it.
@@ -740,14 +743,17 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
         <span aria-hidden="true" className="pointer-events-none absolute top-full left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
       </Button>
       {shapesOpen && (
-        <div role="group" aria-label="Shapes" className="absolute bottom-full left-1/2 z-30 mb-6 grid w-36 -translate-x-1/2 border border-dialog-edge bg-panel p-1 shadow-float">
+        <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
+          className="absolute bottom-full left-1/2 z-30 mb-6 max-w-[80cqw] -translate-x-1/2">
           {figures.map((item) => (
-            <Button variant="plain" nativeClick type="button" key={item.tool} aria-label={item.label} className="flex h-11 items-center gap-2 px-2 text-sm hover:text-accent-ink"
-              onClick={() => onTool(item.tool)}>
+            <DropdownMenuItem key={item.tool} size="sm" className={COMPACT_MENU.item}
+              aria-label={item.label} aria-pressed={tool === item.tool} onSelect={() => onTool(item.tool)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-3 text-dialog-hint" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
               {item.label}
-            </Button>
+              {tool === item.tool && <CheckIcon className="ml-auto size-3 text-accent-ink" />}
+            </DropdownMenuItem>
           ))}
-        </div>
+        </DropdownMenuContent>
       )}
     </div>
   );
@@ -821,58 +827,11 @@ export function HistoryButtons({
   );
 }
 
-/** The ink row: a free colour first, then the palette. Square swatches. */
-export function ColorPicker({ color, onColor, compact }: { compact?: boolean; color: string; onColor: (color: string) => void }) {
-  const custom = !PEN_COLORS.some((pen) => pen.value === color);
-  const ring = 'outline outline-2 outline-offset-2 outline-accent';
-  return (
-    <div
-      role="group"
-      aria-label="Pen colours"
-      className={cn('flex items-center', compact ? 'min-w-0 flex-1 justify-between gap-2 flex-wrap [&>*]:size-5' : 'gap-4')}
-    >
-      <label
-        title="Custom colour"
-        className={cn(
-          'relative size-6 shrink-0 cursor-pointer border border-edge-strong bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)] mouse:size-5',
-          custom && ring,
-        )}
-      >
-        <input
-          type="color"
-          aria-label="Custom colour"
-          value={custom ? color : '#ffffff'}
-          onChange={(event) => onColor(event.target.value)}
-          className="absolute inset-0 size-full cursor-pointer opacity-0"
-        />
-      </label>
-      {PEN_COLORS.map((pen) => (
-        <Button
-          key={pen.value}
-          type="button"
-          variant="plain"
-          nativeClick
-          className={cn(
-            'size-6 shrink-0 border border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:size-5',
-            color === pen.value && ring,
-          )}
-          style={{ backgroundColor: pen.value }}
-          onClick={() => onColor(pen.value)}
-          aria-label={`${pen.label} pen`}
-          title={pen.label}
-          aria-pressed={color === pen.value}
-        />
-      ))}
-    </div>
-  );
-}
-
 export function EditorSlider({
-  label, amount, onChange, valueText, compact, min = 0, max = 1, step = 0.001, children,
+  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
 }: {
-  label: string;
+  label: 'Zoom' | 'Stroke width';
   amount: number;
-  compact?: boolean;
   onChange: (value: number, continuing: boolean) => void;
   valueText: string;
   min?: number;
@@ -883,10 +842,11 @@ export function EditorSlider({
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
   return (
-    <div className={cn('flex min-w-0 flex-1 items-center text-sm text-dialog-hint', compact ? 'gap-2' : 'h-11 gap-3')}>
-      <span className={compact ? 'sr-only' : 'w-24 shrink-0'}>{label}</span>
+    <DropdownMenuItem className={COMPACT_MENU.item}>
+      {label === 'Zoom' ? <SearchIcon className="size-3 text-dialog-hint" /> : <EditorAdjustmentsIcon className="size-3 text-dialog-hint" />}
+      <span className="w-20 shrink-0">{label}</span>
       <RangeSlider
-        className={cn('flex-1', compact && 'min-h-6 mouse:min-h-5')}
+        className="min-h-6 flex-1 mouse:min-h-5"
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}
@@ -905,14 +865,14 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className={cn('text-right font-mono text-xs tabular-nums text-white', compact ? 'w-8' : 'w-12')}>{children ?? valueText}</span>
-    </div>
+      <span className="w-9 text-right font-mono text-ui tabular-nums">{children ?? valueText}</span>
+    </DropdownMenuItem>
   );
 }
 
-export function WidthSlider({ size, onSize, compact }: { compact?: boolean; size: number; onSize: (size: number, continuing: boolean) => void }) {
+export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number, continuing: boolean) => void }) {
   return (
-    <EditorSlider compact={compact} label="Stroke width" min={0.4} max={4} step={0.1}
+    <EditorSlider label="Stroke width" min={0.4} max={4} step={0.1}
       amount={size} onChange={onSize} valueText={size.toFixed(1) + '×'} />
   );
 }
