@@ -80,8 +80,13 @@ fn stop(test: &mut TestHome) {
 
 // Run only while the installation is still uncommitted. Read the token
 // from the isolated home, never from the launcher or the user's environment.
-fn legacy_access(test: &mut TestHome, project: &Path, sid: &str) -> [u8; 32] {
-    let (daemon, port) = super::start_with_auth(super::cli(&test.root), &test.root, project, true);
+fn legacy_access(
+    test: &mut TestHome,
+    project: &Path,
+    sid: &str,
+    command: std::process::Command,
+) -> [u8; 32] {
+    let (daemon, port) = super::start_with_auth(command, &test.root, project, true);
     test.daemon = Some(daemon);
     let saved = fs::read_to_string(test.root.join("vis-home/gateway.token")).unwrap();
     let token = saved.trim();
@@ -137,17 +142,38 @@ fn check_private_read(committed: &Activation, inventory: &Value, session: &Value
 
 #[test]
 fn existing_project_survives_restart_and_interrupted_activation() {
-    let root = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("vis-upgrade-{}", std::process::id()));
+    rehearse(None);
+}
+
+#[test]
+#[ignore = "requires VIS_TEST_PRIOR_BIN pointing to a trusted prior build"]
+fn upgrade_from_prior_build() {
+    let prior = std::env::var_os("VIS_TEST_PRIOR_BIN").unwrap();
+    let path = Path::new(&prior);
+    assert!(path.is_absolute() && path.is_file());
+    assert_ne!(
+        path.canonicalize().unwrap(),
+        Path::new(env!("CARGO_BIN_EXE_vis")).canonicalize().unwrap()
+    );
+    rehearse(Some(path));
+}
+
+fn rehearse(prior: Option<&Path>) {
+    let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "vis-upgrade-{}-{}",
+        std::process::id(),
+        prior.is_some()
+    ));
     let home = root.join("vis-home");
     let owner = root.join("owner");
     let project = root.join("project");
     for path in [&root, &home, &owner, &project] {
         fs::DirBuilder::new().mode(0o700).create(path).unwrap();
     }
-    let mut test = TestHome { root, daemon: None };
+    let mut test = TestHome {
+        root: root.clone(),
+        daemon: None,
+    };
     install_toy(&home);
     let ensure = |port| {
         send_json(
@@ -158,7 +184,11 @@ fn existing_project_survives_restart_and_interrupted_activation() {
             200,
         )
     };
-    let (daemon, port) = start_ready(&test.root, &project);
+    let original = || match prior {
+        Some(bin) => super::isolated_cli(&root, bin),
+        None => super::cli(&root),
+    };
+    let (daemon, port) = super::start_command(original(), &test.root, &project);
     test.daemon = Some(daemon);
     let pid = ensure(port)["id"].as_str().unwrap().to_owned();
     let gid = send_json(
@@ -204,7 +234,7 @@ fn existing_project_survives_restart_and_interrupted_activation() {
     };
     check(port);
     stop(&mut test);
-    let token_digest = legacy_access(&mut test, &project, sid);
+    let token_digest = legacy_access(&mut test, &project, sid, original());
     let pending = home.join("activation.pending");
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
     let pins = home.join("installation.pins");
@@ -260,8 +290,11 @@ fn existing_project_survives_restart_and_interrupted_activation() {
         check(port);
         stop(&mut test);
         assert!(!pins.exists());
+        assert_eq!(
+            legacy_access(&mut test, &project, sid, super::cli(&root)),
+            token_digest
+        );
         if let Some(before) = before {
-            assert_eq!(legacy_access(&mut test, &project, sid), token_digest);
             assert_eq!(snapshot(), before);
         }
     }

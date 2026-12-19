@@ -28,7 +28,11 @@ impl Drop for TestHome {
 }
 
 fn cli(home: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vis"));
+    isolated_cli(home, std::path::Path::new(env!("CARGO_BIN_EXE_vis")))
+}
+
+fn isolated_cli(home: &std::path::Path, executable: &std::path::Path) -> Command {
+    let mut cmd = Command::new(executable);
     cmd.env_clear()
         .env("VIS_LOGIN_ENV", "0")
         .env("HOME", home)
