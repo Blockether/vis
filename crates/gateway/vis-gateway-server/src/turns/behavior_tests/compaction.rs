@@ -1,3 +1,5 @@
+mod scenarios;
+
 use super::*;
 use vis_store::{IterationStore, TurnStore, UsageStore};
 
@@ -159,6 +161,18 @@ async fn check_compaction(input: u64) {
             summaries
         );
     }
+    let last = &calls.last().unwrap().request;
+    scenarios::score(
+        last,
+        &[
+            REQUEST,
+            RECENT,
+            if compact { SUMMARY } else { FAILURE },
+            "What should I check next?",
+        ],
+        json!({"case":"proactive", "scripted_trigger":input, "cap":CAP,"summaries":summaries}),
+    );
+    assert_eq!(scenarios::check_pairs(last), 2 - summaries);
     assert_eq!(usage.iteration_count, 5);
     assert_eq!(usage.input_tokens, i64::try_from(input).unwrap() + 1_000);
     let cost = if compact { 0.0045 } else { 0.003 };
@@ -228,6 +242,14 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
         h.stop().await;
 
         let calls = script.calls.borrow();
+        assert_eq!(scenarios::check_pairs(&calls[0].request), 2);
+        assert_eq!(scenarios::check_pairs(&calls[1].request), 1);
+        scenarios::score(
+            &calls[3].request,
+            &[SUMMARY, "No pending changes", REQUEST, "What is next?"],
+            json!({"case":"overflow_then_manual","summaries":2}),
+        );
+        assert_eq!(scenarios::check_pairs(&calls[3].request), 0);
         let messages = &calls[3].request.messages;
         for kind in [MessageKind::EmergencySummary, MessageKind::FoldSummary] {
             assert_eq!(
