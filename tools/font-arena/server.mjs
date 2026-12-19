@@ -23,6 +23,7 @@ db.exec(`
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS arena(id INTEGER PRIMARY KEY, seed TEXT, catalog TEXT, phase TEXT);
   CREATE TABLE IF NOT EXISTS shortlist(pos INTEGER PRIMARY KEY, win INTEGER);
+  CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS voters(id TEXT PRIMARY KEY, name TEXT UNIQUE, schedule TEXT);
   CREATE TABLE IF NOT EXISTS votes(voter TEXT, pos INTEGER, win INTEGER, lose INTEGER,
     voted_at INTEGER, PRIMARY KEY(voter,pos));
@@ -109,11 +110,38 @@ function stop() {
   guestServer?.closeAllConnections();
   guestServer = null;
 }
+const invitations = () => sql('SELECT id,name FROM invitations JOIN voters USING(id)').all();
+function reserve(names) {
+  if (
+    !Array.isArray(names) ||
+    names.length < 2 ||
+    names.length > 100 ||
+    names.some((name) => typeof name !== 'string' || !/^[\p{L}\p{N}._-]{1,28}$/u.test(name)) ||
+    new Set(names).size !== names.length
+  )
+    return false;
+  const finalists = solo().finalists;
+  db.exec('BEGIN');
+  try {
+    for (const name of names) {
+      const id = randomUUID();
+      sql('INSERT INTO voters VALUES (?,?,?)').run(id, name, JSON.stringify(ballot(finalists)));
+      sql('INSERT INTO invitations VALUES (?)').run(id);
+    }
+    sql("UPDATE arena SET phase='group'").run();
+    db.exec('COMMIT');
+    return true;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
 function share() {
   if (tunnel || guestServer) return;
   const key = randomUUID();
   tunnelError = null;
-  const server = (guestServer = createServer(handler(key)));
+  const reserved = invitations().length > 0;
+  const server = (guestServer = createServer(handler(key, false, reserved)));
   server.listen(0, host, () => {
     if (server !== guestServer) return;
     const child = (tunnel = spawn(
@@ -168,6 +196,7 @@ function state(admin, id, phone) {
   if (admin)
     Object.assign(base, {
       participants: participants(),
+      links: invite ? invitations().map(({ id, name }) => ({ name, url: invite + id + '/' })) : [],
       invite,
       tunnelError,
       starting: !!guestServer && !invite,
@@ -186,7 +215,7 @@ function state(admin, id, phone) {
   return base;
 }
 
-function handler(key, phone = false) {
+function handler(key, phone = false, reserved = false) {
   const admin = !key;
   const prefix = admin ? '/' : '/' + key + '/';
   return async (req, res) => {
@@ -207,7 +236,13 @@ function handler(key, phone = false) {
         return error('Host', 403);
       if (phone && req.headers.host !== process.env.ARENA_LAN + ':' + port) return error('Host', 403);
       if (!req.url.startsWith(prefix)) return error('Brak strony', 404);
-      const path = req.url.slice(prefix.length);
+      let path = req.url.slice(prefix.length);
+      let token;
+      if (reserved) {
+        token = path.match(/^([a-f0-9-]{36})\//)?.[1];
+        if (!token || !voter(token)) return error('Brak strony', 404);
+        path = path.slice(token.length + 1);
+      }
       const asset = assets.get(path);
       if (req.method === 'GET' && asset) {
         if (asset[0] === 'font/woff2') {
@@ -220,7 +255,7 @@ function handler(key, phone = false) {
       let id =
         admin || phone
           ? 'owner'
-          : req.headers.cookie?.match(/(?:^|; )arena=([a-f0-9-]{36})(?:;|$)/)?.[1] || '';
+          : token || req.headers.cookie?.match(/(?:^|; )arena=([a-f0-9-]{36})(?:;|$)/)?.[1] || '';
       if (req.method === 'GET' && path === 'state') return send(200, state(admin, id, phone));
       if (
         req.method !== 'POST' ||
@@ -236,7 +271,9 @@ function handler(key, phone = false) {
       const data = JSON.parse(raw);
       const phase = game().phase;
       if (admin && path === 'share' && solo().finalists) {
-        if (phase === 'solo') sql("UPDATE arena SET phase='group'").run();
+        if (data.names !== undefined) {
+          if (phase !== 'solo' || !reserve(data.names)) return error('Nie można utworzyć kart', 409);
+        } else if (phase === 'solo') sql("UPDATE arena SET phase='group'").run();
         share();
       } else if (admin && path === 'stop') {
         stop();
@@ -244,7 +281,7 @@ function handler(key, phone = false) {
         admin &&
         path === 'finish' &&
         phase === 'group' &&
-        participants().filter((p) => p.done === 50).length >= 2
+        participants().filter((p) => p.done === 50).length >= (invitations().length || 2)
       ) {
         sql("UPDATE arena SET phase='closed'").run();
       } else if (!admin && !phone && path === 'join' && phase === 'group' && !voter(id)) {

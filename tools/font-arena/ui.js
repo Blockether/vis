@@ -183,9 +183,10 @@ function duel() {
   waitForFonts(match, generation);
 }
 function finalView() {
-  const { admin, phase, ranking, participants = [], invite, starting, tunnelError } = state;
+  const { admin, phase, ranking, links = [], participants = [], invite, starting, tunnelError } = state;
   const closed = phase === 'closed';
   const count = participants.filter((p) => p.done === 50).length;
+  const minimum = links.length || 2;
   const picks = state.personal;
   const complete = picks?.length === 10;
   const list = picks
@@ -223,10 +224,10 @@ function finalView() {
       }
       ${closed && !invite && !starting ? '<button id="share">Utwórz link do wyników</button>' : ''}
       ${closed && starting ? 'Łączę z Cloudflare…' : ''}
-      ${invite ? `<input id="invite" readonly value="${esc(invite)}"><div class="left"><button id="copy">Kopiuj link</button><button id="stop">Wyłącz link</button></div>` : ''}
+      ${invite ? `${links.length ? links.map(({ name, url }) => `<label>${esc(name)}<input readonly value="${esc(url)}" /></label>`).join('') : `<input id="invite" readonly value="${esc(invite)}"><button id="copy">Kopiuj link</button>`}<button id="stop">Wyłącz link</button>` : ''}
       <p>Ukończone karty · ${count} / ${participants.length}</p>
       ${participants.map((p) => '<div class="row"><span>' + esc(p.name) + '</span><span class="mono">' + p.done + ' / 50</span></div>').join('')}
-      ${!closed && phase === 'group' ? '<button id="finish" ' + (count < 2 ? 'disabled' : '') + '>Zamknij i wybierz piątkę · min. 2 osoby</button>' : ''}
+      ${!closed && phase === 'group' ? '<button id="finish" ' + (count < minimum ? 'disabled' : '') + '>Zamknij i wybierz piątkę · min. ' + minimum + ' głosy</button>' : ''}
     </div>`
         : ''
     }
