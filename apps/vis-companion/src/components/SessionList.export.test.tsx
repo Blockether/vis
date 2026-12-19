@@ -11,7 +11,7 @@ import { SessionRow, type SessionRowCommands } from './SessionList';
 // The export of a session is a row action, in the same drawer as Fork and Delete. The pointer
 // menu and the touch tray both read this list of actions.
 describe('the export action of a session row', () => {
-  const drawer = (session: Partial<Session>) => {
+  const drawer = (session: Partial<Session>, extra: Partial<SessionRowCommands> = {}) => {
     const exportSession = vi.fn<NonNullable<SessionRowCommands['exportSession']>>();
     render(
       <SessionRow
@@ -26,6 +26,7 @@ describe('the export action of a session row', () => {
           requestDelete: vi.fn(),
           toggleStar: vi.fn(),
           exportSession,
+          ...extra,
         }}
         deletion={null}
       />,
@@ -34,6 +35,19 @@ describe('the export action of a session row', () => {
   };
   const actions = () =>
     within(screen.getByRole('group', { name: `${STORY_SESSION_ROW.title} actions` }));
+
+  it('groups desktop actions and skips missing groups', async () => {
+    drawer({ turn_count: 3 }, { fork: vi.fn(), moveToGroup: vi.fn(), archive: vi.fn() });
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${STORY_SESSION_ROW.title}` }));
+    const lines = screen.getAllByRole('separator');
+    expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Move', 'Fork', 'Archive']);
+  });
+
+  it('keeps Delete separate when it is the only final action', async () => {
+    drawer({ turn_count: 0 });
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${STORY_SESSION_ROW.title}` }));
+    expect(screen.getByRole('separator').nextElementSibling?.textContent).toBe('Delete');
+  });
 
   it('asks for the formats of this session, under the control that the person pressed', async () => {
     const exportSession = drawer({ turn_count: 3 });

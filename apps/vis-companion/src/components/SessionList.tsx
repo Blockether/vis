@@ -570,6 +570,7 @@ export const SessionRow = memo(function SessionRow({
     ? [
         {
           key: 'archive',
+          menuGroup: 3,
           label: isPutAway ? 'Unarchive' : 'Archive',
           icon: <ArchiveIcon className="size-4" />,
           onSelect: toggleArchive,
@@ -582,6 +583,7 @@ export const SessionRow = memo(function SessionRow({
     ? [
         {
           key: 'group',
+          menuGroup: 1,
           label: 'Ungroup',
           icon: <ProjectsIcon className="size-4" />,
           onSelect: () => commands.ungroup?.(session, conn),
@@ -591,6 +593,7 @@ export const SessionRow = memo(function SessionRow({
       ? [
           {
             key: 'group',
+            menuGroup: 1,
             label: 'Move...',
             name: 'Move',
             icon: <FolderPlusIcon className="size-4" />,
@@ -698,6 +701,7 @@ export const SessionRow = memo(function SessionRow({
                 ? [
                     {
                       key: 'fork',
+                      menuGroup: 2,
                       label: forkBusy ? 'Forking...' : 'Fork',
                       icon: <ForkIcon className="size-4" />,
                       onSelect: () => void forkSession(),
@@ -726,6 +730,7 @@ export const SessionRow = memo(function SessionRow({
               ...archiving,
               {
                 key: 'delete',
+                menuGroup: 3,
                 label: 'Delete',
                 icon: <TrashIcon className="size-4" />,
                 tone: 'danger',

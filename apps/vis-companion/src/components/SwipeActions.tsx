@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -12,7 +13,7 @@ import {
 import { flushSync } from 'react-dom';
 import { ICON_END, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
@@ -78,6 +79,8 @@ export interface SwipeAction {
    * same cells. Hover leaves these semantic surfaces and their paired ink intact.
    */
   tone?: 'neutral' | 'accent' | 'danger';
+  /** Desktop groups sort by number. The swipe tray keeps the supplied order. */
+  menuGroup?: number;
   /**
    * Run the verb. The cell that was pressed comes with it, so a verb that opens a
    * menu can hang it under the thing the thumb actually touched — the row's own
@@ -208,6 +211,8 @@ function RowActionMenu({
     };
   }, [at, dismiss]);
 
+  const menuActions = at ? [...actions].sort((a, b) => (a.menuGroup ?? 0) - (b.menuGroup ?? 0)) : [];
+
   return (
     <>
       <Button
@@ -244,18 +249,22 @@ function RowActionMenu({
               }
             }}
           >
-            {actions.map((action) => (
-              <DropdownMenuItem
-                key={action.key}
-                title={action.name ?? action.label}
-                icon={action.icon}
-                variant={action.tone === 'danger' ? 'destructive' : 'default'}
-                onSelect={() => {
-                  const anchor = triggerRef.current;
-                  dismiss();
-                  if (anchor) action.onSelect(anchor);
-                }}
-              />
+            {menuActions.map((action, index) => (
+              <Fragment key={action.key}>
+                {index > 0 && (menuActions[index - 1].menuGroup ?? 0) !== (action.menuGroup ?? 0) && (
+                  <DropdownMenuSeparator />
+                )}
+                <DropdownMenuItem
+                  title={action.name ?? action.label}
+                  icon={action.icon}
+                  variant={action.tone === 'danger' ? 'destructive' : 'default'}
+                  onSelect={() => {
+                    const anchor = triggerRef.current;
+                    dismiss();
+                    if (anchor) action.onSelect(anchor);
+                  }}
+                />
+              </Fragment>
             ))}
           </div>
         </DropdownMenuContent></DropdownMenu>
