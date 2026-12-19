@@ -1008,11 +1008,16 @@ function ActivityStep({
   const terminal = content?.find(
     (block): block is ActivityTerminalBlock => block.type === 'terminal',
   );
-  const lead = row.presenter === 'shell' && terminal?.command.length
-    ? commandLabel(commandPreview(headline))
-    : row.presenter === 'shell' || row.operation === 'grep' || row.operation === 'search'
-      ? commandLabel(headline)
-      : headline;
+  // The group already has a heading. Its rows need the arguments that
+  // distinguish repeated invocations. Let the available width limit the line.
+  const groupedShell = row.presenter === 'shell' && groupLabel !== undefined;
+  const lead = groupedShell
+    ? terminal?.command.join(' ') || headline
+    : row.presenter === 'shell' && terminal?.command.length
+      ? commandLabel(commandPreview(headline))
+      : row.presenter === 'shell' || row.operation === 'grep' || row.operation === 'search'
+        ? commandLabel(headline)
+        : headline;
   const linkedSummary =
     Boolean(caption) && !captionIsOutcome && presentation?.summary_format === 'markdown';
   // A failed command says why on its own line: the reason is the news, and the head is full.
@@ -1133,7 +1138,7 @@ function ActivityStep({
   ) : (
     <span
       className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${labelGivesWay ? 'shrink-[100]' : ''}`}
-      title={lead === headline ? activityStepHeadline(row) : undefined}
+      title={groupedShell ? lead : lead === headline ? activityStepHeadline(row) : undefined}
     >
       {lead}
     </span>

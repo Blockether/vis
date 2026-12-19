@@ -89,6 +89,27 @@ it.each(['grep', 'rg', 'ripgrep', 'find'])('capitalizes the %s preview only', (t
   expect(screen.getByRole('group', { name: 'Terminal' })).toHaveTextContent(command);
 });
 
+it('shows the original commands and arguments inside a Shell group', () => {
+  const activity = activityProjection();
+  const commands = [
+    ['ps -p 123 -o pid,command', '&& ps -p 456 -o pid,command | head -5'],
+    ['curl -sS https://example.test/ServiceA/health?verbose=true', '|| true'],
+    ['cd ~/vis && git diff -- Cargo.lock | wc -l'],
+    ['git diff -- MixedCase.ts'],
+  ];
+  activity.rows = commands.map((command, index) => ({
+    ...activity.rows[0], id: `shell-${index}`, operation: 'bash', presenter: 'shell',
+    state: 'succeeded', summary: command.join(' '),
+    presentation: {
+      headline: command.join(' '), summary: '',
+      content: [{ type: 'terminal', command, lines: [] }],
+    },
+  }));
+  paintActivity({ activity });
+  fireEvent.click(screen.getByRole('button', { name: /Shell ×4/ }));
+  for (const command of commands) expect(screen.getByText(command.join(' '))).toBeVisible();
+});
+
 it('keeps chained shell commands short, with one rail and a clock before the time', () => {
   const activity = activityProjection();
   const command = [
