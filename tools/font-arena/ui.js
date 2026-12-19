@@ -182,6 +182,25 @@ function duel() {
   $('#back').onclick = undo;
   waitForFonts(match, generation);
 }
+function dailyRating() {
+  const labels = ['Zdecydowanie nie', 'Raczej nie', 'Trudno powiedzieć', 'Raczej tak', 'Zdecydowanie tak'];
+  app.innerHTML = `<div class="daily">
+  ${sample(0)}
+  <div class="rating">
+  <strong>Czy chcesz używać tego zestawu na co dzień?</strong>
+  <div class="scale">${labels.map((label, i) => `<button disabled data-vote="${i + 1}" aria-label="${i + 1} · ${label}">${i + 1}</button>`).join('')}</div>
+  <div class="quiet"><span>Zdecydowanie nie</span><span>Zdecydowanie tak</span></div>
+  </div></div><div id="saved" role="status">Ładowanie…</div>`;
+  document.querySelectorAll('[data-vote]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (!busy && ready) load('vote', { done: state.done, rating: Number(b.dataset.vote) });
+      }),
+  );
+  $('#back').disabled = false;
+  $('#back').onclick = undo;
+  waitForFonts([0], generation);
+}
 function finalView() {
   const { admin, phase, ranking, links = [], participants = [], invite, starting, tunnelError } = state;
   const closed = phase === 'closed';
@@ -283,6 +302,20 @@ function render() {
   $('#progress').innerHTML = state.match ? `<b>${state.done}</b> / ${state.total}` : '';
 
   $('#track div').style.width = state.login ? '0%' : (100 * state.done) / state.total + '%';
+  if (state.phase === 'runoff') {
+    if (state.done === 15) {
+      app.innerHTML =
+        '<div class="panel join"><div class="eyebrow">10 pojedynków · 5 ocen</div><h1>Dzięki!</h1><p>Wszystkie odpowiedzi zapisane.</p><button id="undo">Cofnij ostatnią ocenę</button></div>';
+      $('#undo').onclick = undo;
+    } else if (state.done >= 10) {
+      $('#progress').textContent = 'Ocena ' + (state.done - 9) + ' / 5';
+      dailyRating();
+    } else {
+      $('#progress').textContent = 'Pojedynek ' + (state.done + 1) + ' / 10';
+      duel();
+    }
+    return;
+  }
   if (state.login) {
     if (state.phase === 'closed') app.innerHTML = '<div class="panel join">Głosowanie zakończone.</div>';
     else login();
@@ -296,7 +329,7 @@ document.addEventListener('keydown', (e) => {
     e.altKey ||
     e.ctrlKey ||
     e.metaKey ||
-    !state?.match ||
+    state?.match?.length !== 2 ||
     state.phase === 'closed'
   )
     return;
@@ -316,7 +349,7 @@ app.addEventListener(
 app.addEventListener(
   'touchend',
   (e) => {
-    if (!start || !state?.match || !window.matchMedia('(max-width: 700px)').matches) return;
+    if (!start || state?.match?.length !== 2 || !window.matchMedia('(max-width: 700px)').matches) return;
     const dx = e.changedTouches[0].clientX - start.clientX;
     if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(e.changedTouches[0].clientY - start.clientY) * 2)
       selectSide(dx < 0 ? 1 : 0);

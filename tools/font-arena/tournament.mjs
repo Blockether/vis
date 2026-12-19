@@ -135,3 +135,31 @@ export function ranking(finalists, ballots) {
   for (const [win, lose] of matches) rows.get(win).strength += rows.get(lose).wins;
   return [...rows.values()].sort((a, b) => b.wins - a.wins || b.strength - a.strength || a.id - b.id);
 }
+
+// Two cycles cover every edge once. Consecutive duels share no entry.
+export function runoffSchedule(finalists) {
+  const order = shuffle(finalists);
+  const duels = order.map((_, i) => [order[(2 * i) % 5], order[(2 * i + 1) % 5]]);
+  duels.push(...order.map((id, i) => [id, order[(i + 2) % 5]]));
+  const ratings = shuffle(order);
+  while (duels.at(-1).includes(ratings[0])) ratings.push(ratings.shift());
+  return [...duels, ...ratings.map((id) => [id])];
+}
+
+export function runoffRanking(cards) {
+  if (!cards.length || cards.some((c) => c.answers.length !== 15)) return [];
+  const rows = new Map(cards[0].schedule.slice(10).map(([id]) => [id, { id, ratings: [], wins: 0 }]));
+  for (const { schedule, answers } of cards) {
+    answers.forEach((value, i) => {
+      if (i < 10) rows.get(schedule[i][value]).wins++;
+      else rows.get(schedule[i][0]).ratings.push(value);
+    });
+  }
+  return [...rows.values()]
+    .map((row) => ({
+      ...row,
+      minimum: Math.min(...row.ratings),
+      mean: row.ratings.reduce((a, b) => a + b, 0) / cards.length,
+    }))
+    .sort((a, b) => b.minimum - a.minimum || b.mean - a.mean || b.wins - a.wins);
+}

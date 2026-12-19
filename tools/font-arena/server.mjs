@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { pairs, draw, spaceDraw, selection, ballot, ranking } from './tournament.mjs';
+import {
+  pairs,
+  draw,
+  spaceDraw,
+  selection,
+  ballot,
+  ranking,
+  runoffSchedule,
+  runoffRanking,
+} from './tournament.mjs';
 
 const home = process.env.ARENA_HOME || join(homedir(), '.local/share/vis-font-arena');
 const port = Number(process.env.PORT || 47831);
@@ -215,6 +224,42 @@ function state(admin, id, phone) {
   return base;
 }
 
+const runoff = process.env.ARENA_RUNOFF === '1';
+const runoffCard = (token) => sql('SELECT * FROM runoff WHERE token=?').get(token);
+function runoffState(card) {
+  const answers = JSON.parse(card.answers);
+  const done = answers.length;
+  const match = JSON.parse(card.schedule)[done];
+  const { note, activity, thinking, code } = sample;
+  return {
+    phase: 'runoff',
+    done,
+    total: 15,
+    sample: { note, activity, thinking, code },
+    match: match?.map((_, i) => i),
+    pairs: match?.map((id) => anonymous[id]),
+  };
+}
+
+function recordRunoff(token, path, data) {
+  const card = runoffCard(token);
+  const answers = JSON.parse(card.answers);
+  const pos = answers.length;
+  if (data.done !== pos) return false;
+  if (path === 'undo' && pos > 0) answers.pop();
+  else if (path === 'vote' && pos < 10 && [0, 1].includes(data.win)) answers.push(data.win);
+  else if (path === 'vote' && pos >= 10 && pos < 15 && [1, 2, 3, 4, 5].includes(data.rating))
+    answers.push(data.rating);
+  else return false;
+  return (
+    sql('UPDATE runoff SET answers=? WHERE token=? AND answers=?').run(
+      JSON.stringify(answers),
+      token,
+      card.answers,
+    ).changes === 1
+  );
+}
+
 function handler(key, phone = false, reserved = false) {
   const admin = !key;
   const prefix = admin ? '/' : '/' + key + '/';
@@ -240,7 +285,7 @@ function handler(key, phone = false, reserved = false) {
       let token;
       if (reserved) {
         token = path.match(/^([a-f0-9-]{36})\//)?.[1];
-        if (!token || !voter(token)) return error('Brak strony', 404);
+        if (!token || !(runoff ? runoffCard(token) : voter(token))) return error('Brak strony', 404);
         path = path.slice(token.length + 1);
       }
       const asset = assets.get(path);
@@ -256,7 +301,8 @@ function handler(key, phone = false, reserved = false) {
         admin || phone
           ? 'owner'
           : token || req.headers.cookie?.match(/(?:^|; )arena=([a-f0-9-]{36})(?:;|$)/)?.[1] || '';
-      if (req.method === 'GET' && path === 'state') return send(200, state(admin, id, phone));
+      if (req.method === 'GET' && path === 'state')
+        return send(200, runoff ? runoffState(runoffCard(token)) : state(admin, id, phone));
       if (
         req.method !== 'POST' ||
         req.headers['content-type'] !== 'application/json' ||
@@ -269,6 +315,10 @@ function handler(key, phone = false, reserved = false) {
         if (raw.length > 1024) return error('Za długie dane');
       }
       const data = JSON.parse(raw);
+      if (runoff) {
+        if (!recordRunoff(token, path, data)) return error('Nieaktualna karta', 409);
+        return send(200, runoffState(runoffCard(token)));
+      }
       const phase = game().phase;
       if (admin && path === 'share' && solo().finalists) {
         if (data.names !== undefined) {
@@ -338,11 +388,43 @@ function handler(key, phone = false, reserved = false) {
 process.on('exit', stop);
 process.on('SIGTERM', () => process.exit());
 process.on('SIGINT', () => process.exit());
-createServer(handler(null)).listen(port, host, () => console.log('http://' + host + ':' + port));
+if (runoff) {
+  if (game().phase !== 'closed' || !invitations().length) throw Error('Finish the named group ballot first');
+  db.exec(`CREATE TABLE IF NOT EXISTS runoff(
+    voter TEXT PRIMARY KEY, token TEXT UNIQUE, schedule TEXT, answers TEXT DEFAULT '[]')`);
+  const ids = results()
+    .slice(0, 5)
+    .map((r) => r.id);
+  for (const { id } of invitations())
+    sql('INSERT OR IGNORE INTO runoff(voter,token,schedule) VALUES(?,?,?)').run(
+      id,
+      randomUUID(),
+      JSON.stringify(runoffSchedule(ids)),
+    );
+  if (process.argv.includes('--results')) {
+    const cards = sql(
+      'SELECT name,runoff.schedule,answers FROM runoff JOIN voters ON voters.id=runoff.voter ORDER BY voters.rowid',
+    )
+      .all()
+      .map((row) => ({
+        name: row.name,
+        schedule: JSON.parse(row.schedule),
+        answers: JSON.parse(row.answers),
+      }));
+    console.log(
+      JSON.stringify({
+        progress: cards.map((c) => [c.name, c.answers.length]),
+        ranking: runoffRanking(cards).map((row) => ({ ...row, id: ids.indexOf(row.id) + 1 })),
+      }),
+    );
+    process.exit(0);
+  }
+  createServer(handler('runoff', false, true)).listen(port, host);
+} else createServer(handler(null)).listen(port, host, () => console.log('http://' + host + ':' + port));
 
 // Use a separate capability URL for the owner's phone. Never expose the control panel.
 const lan = process.env.ARENA_LAN;
-if (lan) {
+if (lan && !runoff) {
   if (!/^(?:192\.168\.|10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(lan))
     throw Error('Use a private LAN address');
   const keyFile = join(home, 'phone-key');
