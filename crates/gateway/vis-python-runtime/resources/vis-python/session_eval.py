@@ -236,10 +236,6 @@ def fault(error, source, filename, name, maximum, *, restored=False):
             ". This worker restored a checkpoint. Check globals() and the spelling. "
             "For a previous helper, redefine it or repeat its import once."
         )
-    result = {
-        "code": code,
-        "message": text_prefix(f"{type(error).__name__}: {detail}", maximum) or "Error",
-    }
     loc = None
     if isinstance(error, SyntaxError) and error.filename == filename:
         loc = span(
@@ -251,7 +247,8 @@ def fault(error, source, filename, name, maximum, *, restored=False):
             characters=True,
         )
     else:
-        for frame in traceback.extract_tb(error.__traceback__):
+        frames = traceback.extract_tb(error.__traceback__)
+        for frame in frames:
             if (
                 frame.filename == filename
                 and frame.colno is not None
@@ -260,6 +257,21 @@ def fault(error, source, filename, name, maximum, *, restored=False):
                 loc = span(
                     source, frame.lineno, frame.end_lineno, frame.colno, frame.end_colno
                 )
+        if (
+            type(error) is AssertionError
+            and not detail
+            and loc
+            and frames[-1].filename == filename
+        ):
+            detail = (
+                source.encode()[loc["start"] : loc["end"]]
+                .decode()
+                .removeprefix("assert ")
+            )
+    result = {
+        "code": code,
+        "message": text_prefix(f"{type(error).__name__}: {detail}", maximum) or "Error",
+    }
     if loc is not None:
         result["span"] = loc
         result["frames"] = [{"name": name, "span": loc}]

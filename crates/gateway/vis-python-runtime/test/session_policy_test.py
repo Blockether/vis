@@ -98,3 +98,28 @@ else:
             timeout=30,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class AssertionTest(unittest.TestCase):
+    def test_failed_condition_and_explicit_message(self):
+        script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import session_eval
+for source, expected in [
+    ("ż = 1; assert ż == 2", "ż == 2"),
+    ("assert False, 'custom'", "custom"),
+]:
+    try:
+        exec(compile(source, "<block>", "exec"))
+    except AssertionError as error:
+        result = session_eval.fault(error, source, "<block>", "<module>", 500)
+        assert result["message"] == "AssertionError: " + expected, result
+    else:
+        raise AssertionError("Expected assertion to fail")
+"""
+        subprocess.run(
+            [sys.executable, "-I", "-c", script, str(ROOT / "resources/vis-python")],
+            check=True,
+            timeout=30,
+        )

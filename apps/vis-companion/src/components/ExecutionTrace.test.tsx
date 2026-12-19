@@ -39,6 +39,15 @@ afterEach(() => {
 });
 
 describe('execution grouping', () => {
+  it('marks failures with the tab icon and matches the collapsed output height', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
+      source: 'assert x', error: { message: 'AssertionError: x' },
+    }])} />);
+    const mark = view.container.querySelector('[title="1 failed"] svg');
+    expect(mark?.innerHTML).toBe(view.getByRole('tab', { name: 'Failures' }).querySelector('svg')?.innerHTML);
+    expect(view.getByText('AssertionError: x')).toHaveClass('min-h-6', 'mouse:min-h-5');
+  });
+
   it('keeps failures out of code and shows each diagnostic directly in Failures', () => {
     const view = renderOpenSteps(<IterationTrace whole iterations={[{
       id: 'one', thinking: 'Check the file.', forms: [{

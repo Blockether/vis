@@ -27,7 +27,7 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
+import { AlertIcon, AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 
@@ -67,7 +67,7 @@ function activityStepHeadline(row: ActivityRow): string {
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
   readonly text: string;
-  readonly icon?: 'mutation' | 'observation' | 'verification' | 'command' | 'external';
+  readonly icon?: 'failure' | 'mutation' | 'observation' | 'verification' | 'command' | 'external';
   readonly short?: string;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
@@ -128,10 +128,13 @@ export function ActivityTally({
                 className={`inline-flex items-center align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
                 style={{ gap: 'calc(var(--layout-gap) / 2)' }}
               >
-                {part.icon === 'mutation'
-                  ? <PencilIcon className="size-3" />
-                  : <AppIcon name={tallyMarks[part.icon]} className="size-3" />}
-                <span>{part.text.slice(0, split)}<span className="sr-only">{part.text.slice(split)}</span></span>
+                {part.icon === 'failure'
+                  ? <AlertIcon className="order-last size-3" />
+                  : part.icon === 'mutation'
+                    ? <PencilIcon className="size-3" />
+                    : <AppIcon name={tallyMarks[part.icon]} className="size-3" />}
+                {part.text.slice(0, split)}
+                <span className="sr-only">{part.text.slice(split)}</span>
               </span>
             </Fragment>
           );
@@ -153,16 +156,14 @@ export function ActivityTally({
 /** The phone's word for each run state, a prefix of the whole word. */
 const STATE_SHORT = { running: 'run', failed: 'fail', cancelled: 'canc' } as const;
 
-/**
- * One run-state counter (`1 failed`). A narrow band shows `1 fail`,
- * so a band with failures and cancellations keeps its counts on one line.
- */
 export function activityStatePart(
   count: number,
   state: keyof typeof STATE_SHORT,
   tone = '',
 ): ActivityCostPart {
-  return { text: `${count} ${state}`, short: `${count} ${STATE_SHORT[state]}`, tone };
+  const text = `${count} ${state}`;
+  if (state === 'failed') return { text, icon: 'failure', tone };
+  return { text, short: `${count} ${STATE_SHORT[state]}`, tone };
 }
 
 function diffLineInk(kind: ActivityDiffEvidence['lines'][number]['kind']): string {

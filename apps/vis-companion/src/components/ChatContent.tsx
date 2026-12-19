@@ -1644,9 +1644,9 @@ function isFailure(form: TranscriptForm) {
 
 function FailureMessages({ failures }: { failures: TranscriptForm[] }) {
   return (
-    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-(--layout-md) type-trace-caption text-code-error-result">
+    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-(--layout-sm) type-trace-caption text-code-error-result">
       {failures.map((form, index) => (
-        <pre key={index} className="m-0 py-(--layout-compact) face-app whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <pre key={index} className="m-0 grid min-h-6 items-center py-(--layout-hairline) face-app whitespace-pre-wrap mouse:min-h-5 [overflow-wrap:anywhere]">
           {resultBody(form) || 'Execution failed'}
         </pre>
       ))}

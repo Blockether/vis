@@ -847,15 +847,15 @@ describe('a Python evaluation without detected Activity', () => {
     const output = painted.getByRole('tab', { name: 'Output' });
     const failures = painted.getByRole('tab', { name: 'Failures', selected: true });
     expect(painted.getByRole('tabpanel')).not.toHaveTextContent('29ms');
-    expect(painted.getByText('failed')).toBeVisible();
+    expect(painted.getByText('failed', { selector: 'pre' })).toBeVisible();
     expect(painted.container.textContent).not.toContain('raise Error()');
     fireEvent.click(output);
     fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
     expect(painted.getByRole('tabpanel')).not.toHaveTextContent('29ms');
     expect(painted.container.textContent).toContain('raise Error()');
-    expect(painted.queryByText('failed')).toBeNull();
+    expect(painted.queryByText('failed', { selector: 'pre' })).toBeNull();
     fireEvent.click(failures);
-    expect(painted.getByText('failed')).toBeVisible();
+    expect(painted.getByText('failed', { selector: 'pre' })).toBeVisible();
   });
 
   // Regression, user screenshot: a stopped execution showed a second Interrupted band
