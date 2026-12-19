@@ -1,0 +1,229 @@
+//! Explicit activation only. The host freezes the legacy store and directory
+//! bindings through publication. This snapshot is never a runtime grant.
+use super::{
+    Activation, Conflict, Corrupt, Custodian, Installation, READ, StoreError, Unreadable, open_at,
+    private,
+};
+use crate::identity_files::LocalFiles;
+use std::{
+    collections::BTreeMap,
+    ffi::CString,
+    fs::File,
+    io::{self, Read},
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    path::Path,
+};
+use vis_codec::etag::sha256;
+use vis_store_sqlite::ownership::inventory;
+
+// Fail closed on separate mounts, including bind mounts that preserve device
+// and inode. The launcher must freeze its mount namespace during activation.
+#[cfg(any(target_os = "linux", test))]
+fn check_mounts(table: &str, roots: &[&Path]) -> Result<(), StoreError> {
+    let mut system = false;
+    for line in table.lines() {
+        let point = line.split(' ').nth(4).ok_or(Conflict)?;
+        if point == "/" {
+            system = true;
+            continue;
+        }
+        // Do not guess at kernel octal escapes in a security boundary.
+        let path = Path::new(point);
+        if !path.is_absolute()
+            || point.contains('\\')
+            || roots
+                .iter()
+                .any(|root| root.starts_with(path) || path.starts_with(root))
+        {
+            return Err(Conflict);
+        }
+    }
+    system.then_some(()).ok_or(Conflict)
+}
+
+type Binding = (u64, u64);
+fn binding(path: &Path) -> Result<Binding, StoreError> {
+    let meta = path.metadata().map_err(|_| Unreadable)?;
+    if !meta.is_dir()
+        || path.canonicalize().map_err(|_| Unreadable)?.as_os_str() != path.as_os_str()
+    {
+        return Err(Conflict);
+    }
+    Ok((meta.dev(), meta.ino()))
+}
+
+/// The host supplies approved roots independently of legacy rows. Keep the
+/// handles open across staging. Protect the state and human key directories
+/// even when an approved ancestor contains them.
+#[derive(Debug)]
+pub struct Migration<'a> {
+    pub home: &'a Path,
+    pub owner_slot: &'a Path,
+    pub approved: &'a [(&'a Path, &'a File)],
+}
+impl Migration<'_> {
+    fn root(&self, path: &Path) -> Result<Binding, StoreError> {
+        let (_, file) = self
+            .approved
+            .iter()
+            .find(|(root, _)| root.as_os_str() == path.as_os_str())
+            .ok_or(Conflict)?;
+        let meta = file.metadata().map_err(|_| Unreadable)?;
+        let id = binding(path)?;
+        if id != (meta.dev(), meta.ino()) {
+            return Err(Conflict);
+        }
+        for protected in [self.home, self.owner_slot] {
+            let key = binding(protected)?;
+            for ancestor in path.ancestors() {
+                if binding(ancestor)? == key {
+                    return Err(Conflict);
+                }
+            }
+            for ancestor in protected.ancestors() {
+                if binding(ancestor)? == id {
+                    return Err(Conflict);
+                }
+            }
+        }
+        Ok(id)
+    }
+    fn snapshot(&self, pair: Installation) -> Result<Vec<u8>, StoreError> {
+        let owner = pair.owner.ok_or(Conflict)?;
+        #[cfg(target_os = "linux")]
+        {
+            let mut paths = vec![self.home, self.owner_slot];
+            paths.extend(self.approved.iter().map(|(path, _)| *path));
+            check_mounts(
+                &std::fs::read_to_string("/proc/self/mountinfo").map_err(|_| Unreadable)?,
+                &paths,
+            )?;
+        }
+        let source = self.home.join("vis.mdb/store.db");
+        let meta = source.symlink_metadata().map_err(|_| Unreadable)?;
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || source.canonicalize().map_err(|_| Unreadable)? != source
+        {
+            return Err(Conflict);
+        }
+        let data = inventory(&source, *owner.as_bytes()).map_err(|_| Corrupt)?;
+        let mut roots = BTreeMap::new();
+        for path in data
+            .projects
+            .iter()
+            .filter_map(|p| p.root.as_deref())
+            .chain(data.states.iter().map(|s| s.root.as_str()))
+        {
+            if !roots.contains_key(path) {
+                roots.insert(path, self.root(Path::new(path))?);
+            }
+        }
+        serde_json::to_vec(&(
+            "vis:local-ownership",
+            pair.gateway.as_bytes(),
+            owner.as_bytes(),
+            binding(self.home)?,
+            binding(self.owner_slot)?,
+            meta.dev(),
+            meta.ino(),
+            roots,
+            &data,
+        ))
+        .map_err(|_| Corrupt)
+    }
+    fn load(&self, pair: Installation, expected: Option<[u8; 32]>) -> Result<[u8; 32], StoreError> {
+        let files = LocalFiles::open(self.home, Custodian::Gateway)?;
+        let bytes = self.snapshot(pair)?;
+        let digest = sha256(&bytes);
+        if expected.is_some_and(|pin| pin != digest) {
+            return Err(Conflict);
+        }
+        let name = CString::new(format!("ownership-{}", vis_codec::etag::sha256_hex(&bytes)))
+            .map_err(|_| Corrupt)?;
+        let read = || open_at(files.dir.as_raw_fd(), &name, READ);
+        let file = match read() {
+            Ok(file) => file,
+            Err(e) if expected.is_none() && e.kind() == io::ErrorKind::NotFound => {
+                files.install(&name, &[&bytes])?;
+                read().map_err(|_| Unreadable)?
+            }
+            Err(_) => return Err(Unreadable),
+        };
+        private(&file, false)?;
+        let mut saved = Vec::new();
+        file.take(bytes.len() as u64 + 1)
+            .read_to_end(&mut saved)
+            .map_err(|_| Unreadable)?;
+        if bytes != saved {
+            return Err(Corrupt);
+        }
+        if expected.is_none() {
+            files.dir.sync_all().map_err(|_| Unreadable)?;
+        }
+        Ok(digest)
+    }
+    /// Call from ActivationHost::stage after consent and key verification.
+    pub fn stage(&self, pair: Installation) -> Result<[u8; 32], StoreError> {
+        self.load(pair, None)
+    }
+    /// Call from ActivationHost::verify. Missing snapshots are never recreated.
+    pub fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
+        self.load(activation.installation, Some(activation.migration))
+            .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn deny_bind_mounts_even_on_the_same_device() {
+        let base = "1 0 8:1 / / rw - ext4 /dev/root rw\n";
+        let check = |row: &str| {
+            check_mounts(
+                &format!("{base}{row}"),
+                &[Path::new("/work/repo"), Path::new("/keys")],
+            )
+        };
+        assert!(check("2 1 8:1 /keys/private /work rw - ext4 /dev/root rw").is_err());
+        assert!(check("2 1 8:1 /keys/private /work/repo/sub rw - ext4 /dev/root rw").is_err());
+        assert!(check("2 1 8:1 /tmp /keys rw - ext4 /dev/root rw").is_err());
+        assert!(check("2 1 8:1 /tmp /work/other rw - ext4 /dev/root rw").is_ok());
+        assert!(check_mounts("", &[]).is_err());
+    }
+
+    #[test]
+    fn protected_roots_reject_parents_children_and_aliases() {
+        let (_, root) = crate::host::runtime::scratch::create("vis-migration-").unwrap();
+        let home = root.join("state");
+        let owner = root.join("keys");
+        let project = root.join("work");
+        let alias = root.join("alias");
+        for path in [&home, &owner, &project] {
+            fs::create_dir(path).unwrap();
+        }
+        symlink(&project, &alias).unwrap();
+        let check = |path: &Path| {
+            let handle = File::open(path).unwrap();
+            Migration {
+                home: &home,
+                owner_slot: &owner,
+                approved: &[(path, &handle)],
+            }
+            .root(path)
+        };
+        assert!(check(&project).is_ok());
+        assert!(check(&root).is_err());
+        assert!(check(&alias).is_err());
+        for protected in [&home, &owner] {
+            let child = protected.join("nested");
+            fs::create_dir(&child).unwrap();
+            assert!(check(protected).is_err());
+            assert!(check(&child).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}

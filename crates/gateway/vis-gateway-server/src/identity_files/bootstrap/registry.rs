@@ -17,9 +17,11 @@ mod activation;
 pub use activation::{Activation, ActivationHost, StoragePlan};
 mod anchor;
 mod client_log;
+mod migration;
 mod owner;
 pub use anchor::CredentialAnchor;
 pub use client_log::ClientLog;
+pub use migration::Migration;
 pub use owner::Invitation;
 
 const INTENT: &CStr = c"installation.intent";

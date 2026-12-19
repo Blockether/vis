@@ -12,7 +12,8 @@ use zeroize::Zeroizing;
 pub mod headless;
 mod registry;
 pub use registry::{
-    Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Startup, StoragePlan,
+    Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Migration, Startup,
+    StoragePlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

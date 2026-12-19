@@ -19,6 +19,8 @@ mod history;
 mod iterations;
 mod maintenance;
 mod navigation;
+#[cfg(feature = "authority")]
+pub mod ownership;
 mod packed_json;
 mod payload;
 mod payload_maintenance;

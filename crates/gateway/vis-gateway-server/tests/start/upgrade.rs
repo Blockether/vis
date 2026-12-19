@@ -7,28 +7,38 @@ use vis_gateway_server::{
     identity_files::{
         Custodian::{Gateway, Human},
         LocalFiles, WrappingKey,
-        bootstrap::{Activation, ActivationHost, Installation, Slot, Startup, StoragePlan},
+        bootstrap::{
+            Activation, ActivationHost, Installation, Migration, Slot, Startup, StoragePlan,
+        },
         protection::{Policy, Protection, Secrets},
     },
 };
 
-struct Interrupt<'a>(&'a Path);
-impl ActivationHost for Interrupt<'_> {
+struct Trial<'a> {
+    migration: Migration<'a>,
+    interrupt: bool,
+}
+impl ActivationHost for Trial<'_> {
     fn authorize(&mut self, plan: &StoragePlan<'_>) -> Result<(), StoreError> {
-        assert_eq!(plan.home, self.0);
+        assert_eq!(plan.home, self.migration.home);
         assert_eq!(plan.store, KeyStore::External);
         Ok(())
     }
     fn stage(&mut self, pair: Installation) -> Result<[u8; 32], StoreError> {
-        assert!(pair.owner.is_some());
-        Err(StoreError::Locked)
+        let digest = self.migration.stage(pair)?;
+        if self.interrupt {
+            return Err(StoreError::Locked);
+        }
+        Ok(digest)
     }
-    fn verify(&self, _: &Activation) -> Result<(), StoreError> {
-        panic!("stage was interrupted")
+    fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
+        self.migration.verify(activation)
     }
 }
 
-fn interrupt(home: &Path, owner: &Path) {
+fn trial(host: &mut Trial<'_>, activate: bool) -> Result<Activation, StoreError> {
+    let home = host.migration.home;
+    let owner = host.migration.owner_slot;
     let policy = Policy {
         ml_dsa65: Protection::Software,
         ed25519: Protection::Software,
@@ -46,12 +56,13 @@ fn interrupt(home: &Path, owner: &Path) {
             files: &LocalFiles::open(owner, Human).unwrap(),
             secrets: &human,
         }),
-        allow_first_use: true,
+        allow_first_use: activate,
     };
-    assert_eq!(
-        startup.activate(home, KeyStore::External, &mut Interrupt(home)),
-        Err(StoreError::Locked)
-    );
+    if activate {
+        startup.activate(home, KeyStore::External, host)
+    } else {
+        startup.activated(home, host)
+    }
 }
 
 fn stop(test: &mut TestHome) {
@@ -139,10 +150,36 @@ fn existing_project_survives_restart_and_interrupted_activation() {
     let pending = home.join("activation.pending");
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
     let pins = home.join("installation.pins");
+    let file = fs::File::open(&project).unwrap();
+    let mut host = Trial {
+        migration: Migration {
+            home: &home,
+            owner_slot: &owner,
+            approved: &[(&project, &file)],
+        },
+        interrupt: true,
+    };
+    let staged = || {
+        fs::read_dir(&home)
+            .unwrap()
+            .filter_map(|entry| {
+                let entry = entry.unwrap();
+                entry
+                    .file_name()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("ownership-")
+                    .then(|| entry.path())
+            })
+            .collect::<Vec<_>>()
+    };
     for interrupted in [false, true] {
         assert!(!pending.exists() && !pins.exists() && keys.iter().all(|p| !p.exists()));
         if interrupted {
-            interrupt(&home, &owner);
+            assert!(staged().is_empty());
+            assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
+            assert_eq!(staged().len(), 1);
+            assert!(trial(&mut host, false).is_err());
         }
         let snapshot = || {
             [&pending, &keys[0], &keys[1]].map(|p| vis_codec::etag::sha256(&fs::read(p).unwrap()))
@@ -157,4 +194,43 @@ fn existing_project_survives_restart_and_interrupted_activation() {
             assert_eq!(snapshot(), before);
         }
     }
+    host.interrupt = false;
+    let saved_project = test.root.join("original");
+    fs::rename(&project, &saved_project).unwrap();
+    fs::create_dir(&project).unwrap();
+    assert!(trial(&mut host, true).is_err());
+    assert!(!pins.exists());
+    fs::remove_dir(&project).unwrap();
+    fs::rename(&saved_project, &project).unwrap();
+    let committed = trial(&mut host, true).unwrap();
+    assert_eq!(trial(&mut host, false), Ok(committed));
+    assert_eq!(trial(&mut host, true), Ok(committed));
+    assert_eq!(staged().len(), 1);
+    let path = staged().pop().unwrap();
+    let data = fs::read(&path).unwrap();
+    let graph: Value = serde_json::from_slice(&data).unwrap();
+    let inventory = graph.as_array().unwrap().last().unwrap();
+    let session = inventory["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == sid)
+        .unwrap();
+    assert_eq!(session["group"], gid);
+    assert_eq!(session["project"], pid);
+    let owner_id = committed.installation.owner.unwrap();
+    assert_eq!(session["owner"]["Installation"], json!(owner_id.as_bytes()));
+    assert_ne!(
+        session["owner"]["Installation"],
+        json!(committed.installation.gateway.as_bytes())
+    );
+    let mut wrong = committed;
+    wrong.installation.owner = Some(committed.installation.gateway);
+    assert!(host.migration.verify(&wrong).is_err());
+    fs::write(&path, b"tampered").unwrap();
+    assert!(trial(&mut host, false).is_err());
+    fs::remove_file(&path).unwrap();
+    assert!(trial(&mut host, false).is_err());
+    assert!(trial(&mut host, true).is_err());
+    assert!(!path.exists());
 }
