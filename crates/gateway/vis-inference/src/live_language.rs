@@ -31,25 +31,38 @@ fn prediction(text: &str) -> Option<(String, f32)> {
     ))
 }
 
-/// Only keep language codes, never the text or audio of earlier dictations.
+/// Called on a speech worker, outside the decoder lock.
+pub trait DictationLanguageStore: Send + Sync {
+    fn load_language(&self, session: &str) -> Option<String>;
+    fn save_language(&self, session: &str, language: &str);
+}
+
 #[derive(Default)]
-pub(crate) struct DictationLanguages(std::collections::VecDeque<(String, String)>);
+pub(crate) struct DictationLanguages(std::sync::OnceLock<Box<dyn DictationLanguageStore>>);
+
+fn supported(code: &str) -> bool {
+    vis_gateway_core::ports::ASR_LANGUAGES.contains(&code)
+}
 
 impl DictationLanguages {
-    pub(crate) fn hint(&self, session: &DictationSession) -> Option<String> {
-        self.0
-            .iter()
-            .find(|(id, _)| id == &session.id)
-            .map(|(_, code)| code.clone())
-            .or_else(|| confident(session.title.as_deref()?))
-            .filter(|code| vis_gateway_core::ports::ASR_LANGUAGES.contains(&code.as_str()))
+    pub(crate) fn bind(&self, store: impl DictationLanguageStore + 'static) {
+        let _ = self.0.set(Box::new(store));
     }
 
-    pub(crate) fn observe(&mut self, session: &DictationSession, text: &str) {
-        if let Some(code) = confident(text) {
-            self.0.retain(|(id, _)| id != &session.id);
-            self.0.push_front((session.id.clone(), code));
-            self.0.truncate(64);
+    pub(crate) fn hint(&self, session: &DictationSession) -> Option<String> {
+        self.0
+            .get()
+            .and_then(|store| store.load_language(&session.id))
+            .filter(|code| supported(code))
+            .or_else(|| confident(session.title.as_deref()?).filter(|code| supported(code)))
+    }
+
+    pub(crate) fn observe(&self, session: &DictationSession, row: &serde_json::Value) {
+        if let Some(store) = self.0.get()
+            && let Some(text) = row["text"].as_str()
+            && let Some(code) = confident(text).filter(|code| supported(code))
+        {
+            store.save_language(&session.id, &code);
         }
     }
 }
@@ -87,10 +100,27 @@ mod tests {
             id: "b".into(),
             title: None,
         };
-        let mut languages = DictationLanguages::default();
+        #[derive(Default)]
+        struct Memory(Mutex<std::collections::HashMap<String, String>>);
+        impl DictationLanguageStore for Memory {
+            fn load_language(&self, session: &str) -> Option<String> {
+                self.0.lock().unwrap().get(session).cloned()
+            }
+            fn save_language(&self, session: &str, language: &str) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .insert(session.into(), language.into());
+            }
+        }
+        let languages = DictationLanguages::default();
+        languages.bind(Memory::default());
         assert_eq!(languages.hint(&session).as_deref(), Some("pl"));
-        languages.observe(&session, "Now I will tell you the same story in English.");
-        languages.observe(&session, "OK");
+        languages.observe(
+            &session,
+            &serde_json::json!({"text":"Now I will tell you the same story in English."}),
+        );
+        languages.observe(&session, &serde_json::json!({"text":"OK"}));
         assert_eq!(languages.hint(&session).as_deref(), Some("en"));
         assert_eq!(languages.hint(&other), None);
     }

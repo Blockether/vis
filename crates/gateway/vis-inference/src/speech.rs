@@ -103,7 +103,11 @@ impl Worker {
         if pcm.len() < crate::asr::RATE as usize {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
-        self.transcribe_pcm(&pcm, preserve_audio, session, &mut progress)
+        let row = self.transcribe_pcm(&pcm, preserve_audio, session, &mut progress)?;
+        if let Some(session) = session {
+            self.asr.languages.observe(session, &row);
+        }
+        Ok(row)
     }
 
     pub(crate) fn transcribe_pcm(

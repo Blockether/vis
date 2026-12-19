@@ -4051,3 +4051,52 @@ async fn a_vis_yml_reference_is_a_config_secret_that_http_cannot_change() {
     drop(g);
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn dictation_language_survives_reopen_and_settings_edits() {
+    use vis_inference::DictationLanguageStore;
+    let home = Shadow::new();
+    let path = home.0.join("language.db").to_string_lossy().into_owned();
+    let (store, opened, worker) = NativeStore::start(path.clone(), home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    let id = store
+        .call(|w| {
+            w.db.session_create(&db::NewSession {
+                root: "/greenhouse".into(),
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+    let owner = SettingOwner::Session(id.clone());
+    let before = store.settings_read(owner.clone()).await.unwrap();
+    let writer = store.clone();
+    let session = id.clone();
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(writer.load_language(&session), None);
+        writer.save_language(&session, "pl");
+    })
+    .await
+    .unwrap();
+    assert_eq!(store.settings_read(owner.clone()).await.unwrap(), before);
+    let changes =
+        SettingChanges::from([(vis_config::SESSION_SOURCES.into(), Some(json!(["global"])))]);
+    let updated = store
+        .settings_write(owner.clone(), before, changes)
+        .await
+        .unwrap();
+    assert!(!updated.contains_key(DICTATION_LANGUAGE));
+    drop(store);
+    worker.join().unwrap();
+
+    let (store, opened, worker) = NativeStore::start(path, home.0.clone()).unwrap();
+    opened.await.unwrap().unwrap();
+    assert_eq!(store.settings_read(owner).await.unwrap(), updated);
+    tokio::task::spawn_blocking(move || {
+        assert_eq!(store.load_language(&id).as_deref(), Some("pl"));
+        assert_eq!(store.load_language("other"), None);
+    })
+    .await
+    .unwrap();
+    worker.join().unwrap();
+}

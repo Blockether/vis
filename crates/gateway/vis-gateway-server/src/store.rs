@@ -349,13 +349,6 @@ impl NativeStore {
         })
     }
 
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
     fn call_blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Worker) -> db::Result<T> + Send + 'static,
@@ -503,6 +496,45 @@ fn session(store: &dyn db::Store, id: &str) -> db::Result<Option<SessionFacts>> 
         .remove(id)
         .map(|p| facts(store, p, true))
         .transpose()
+}
+
+// Keep learned metadata out of the editable settings and their revision checks.
+const DICTATION_LANGUAGE: &str = "voice.dictation_language";
+
+impl vis_inference::DictationLanguageStore for NativeStore {
+    fn load_language(&self, session: &str) -> Option<String> {
+        let id = session.to_owned();
+        self.call_blocking(move |w| {
+            let settings = w.db.scoped_settings(db::SettingScope::Session, &id)?;
+            Ok(settings
+                .get(DICTATION_LANGUAGE)
+                .and_then(Value::as_str)
+                .map(str::to_owned))
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn save_language(&self, session: &str, language: &str) {
+        let id = session.to_owned();
+        let value = json!(language);
+        // A failed preference write must not discard a successful transcript.
+        let _ = self.call_blocking(move |w| {
+            w.db.edit_scoped_settings(db::SettingScope::Session, &id, &mut |current| {
+                let mut next = current.clone();
+                next.insert(DICTATION_LANGUAGE.into(), value.clone());
+                Ok(next)
+            })
+            .map(|_| ())
+        });
+    }
+}
+
+fn editable(scope: db::SettingScope, mut settings: Settings) -> Settings {
+    if scope == db::SettingScope::Session {
+        settings.remove(DICTATION_LANGUAGE);
+    }
+    settings
 }
 
 fn scoped(owner: &SettingOwner) -> Option<(db::SettingScope, &str)> {
@@ -1354,7 +1386,7 @@ impl Store for NativeStore {
     fn settings_read(&self, owner: SettingOwner) -> StoreFuture<'_, Settings> {
         self.call(move |w| {
             if let Some((scope, id)) = scoped(&owner) {
-                return w.db.scoped_settings(scope, id);
+                return w.db.scoped_settings(scope, id).map(|s| editable(scope, s));
             }
             Err(db::Error::Invalid(
                 "Global and project settings use config files.",
@@ -1369,12 +1401,18 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Settings> {
         changed(self.call(move |w| {
             if let Some((scope, id)) = scoped(&owner) {
-                return w.db.edit_scoped_settings(scope, id, &mut |s| {
-                    if *s != expected {
-                        return Err(db::Conflict::StaleRevision.into());
-                    }
-                    Ok(apply_changes(s, &changes))
-                });
+                if scope == db::SettingScope::Session && changes.contains_key(DICTATION_LANGUAGE) {
+                    return Err(db::Error::Invalid("Reserved session metadata"));
+                }
+                return w
+                    .db
+                    .edit_scoped_settings(scope, id, &mut |s| {
+                        if editable(scope, s.clone()) != expected {
+                            return Err(db::Conflict::StaleRevision.into());
+                        }
+                        Ok(apply_changes(s, &changes))
+                    })
+                    .map(|s| editable(scope, s));
             }
             Err(db::Error::Invalid(
                 "Global and project settings use config files.",

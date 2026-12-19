@@ -24,7 +24,7 @@ mod liquid_prompt;
 mod live;
 mod live_language;
 mod llama;
-pub use live_language::LiveLanguage;
+pub use live_language::{DictationLanguageStore, LiveLanguage};
 mod pressure;
 mod readings;
 mod resident;
@@ -129,6 +129,11 @@ impl std::fmt::Debug for Remote {
 }
 
 impl NativeInference {
+    /// Use the gateway's session metadata for both uploads and streaming dictation.
+    pub fn bind_dictation_languages(&self, store: impl DictationLanguageStore + 'static) {
+        self.work.asr.languages.bind(store);
+    }
+
     /// Finish a prefix of the microphone stream at its native 16 kHz rate.
     pub async fn finish_dictation(
         &self,
@@ -157,6 +162,7 @@ impl NativeInference {
                     row["text"] = Value::String(recovered);
                 }
             }
+            worker.asr.languages.observe(&session, &row);
             Ok(row)
         })
         .await

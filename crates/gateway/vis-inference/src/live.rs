@@ -13,6 +13,7 @@ const MAX_SAMPLES: usize = 720_000;
 #[derive(Default)]
 pub(crate) struct Decoder {
     state: Mutex<State>,
+    pub(crate) languages: crate::live_language::DictationLanguages,
 }
 
 impl std::fmt::Debug for Decoder {
@@ -27,7 +28,6 @@ struct State {
     used: Option<Instant>,
     active: Option<(String, asr::Stream)>,
     previews: std::collections::HashMap<String, Preview>,
-    languages: crate::live_language::DictationLanguages,
 }
 
 struct Preview {
@@ -127,6 +127,11 @@ impl Decoder {
         pcm: &[i16],
         session: &DictationSession,
     ) -> Result<String, String> {
+        let hint = if offset == 0 {
+            self.languages.hint(session)
+        } else {
+            None
+        };
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         state.expire_previews(Instant::now());
         if offset == 0 && !state.previews.contains_key(&id) {
@@ -140,7 +145,6 @@ impl Decoder {
                     .ok_or("Missing dictation stream")?;
                 state.previews.remove(&oldest);
             }
-            let hint = state.languages.hint(session);
             let stream = state.model(assets)?.dictation(hint.as_deref())?;
             state.previews.insert(
                 id.clone(),
@@ -178,11 +182,11 @@ impl Decoder {
         session: Option<&DictationSession>,
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
+        let hint = session.and_then(|s| self.languages.hint(s));
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
         }
-        let hint = session.and_then(|s| state.languages.hint(s));
         let result = state.model(&worker.assets)?.batch(
             pcm,
             windows,
@@ -193,11 +197,6 @@ impl Decoder {
             hint.as_deref(),
             progress,
         );
-        if let (Some(session), Ok(row)) = (session, &result)
-            && let Some(text) = row["text"].as_str()
-        {
-            state.languages.observe(session, text);
-        }
         state.used = Some(Instant::now());
         result
     }
