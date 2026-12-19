@@ -1,6 +1,7 @@
 //! Private host policy. The host authenticates the actor for each command and
 //! serializes it with identity revocation. An address or snapshot is not a token.
 //! After a backup restore, reconcile membership before accepting commands.
+pub mod history;
 mod invitations;
 pub use invitations::Invitation;
 

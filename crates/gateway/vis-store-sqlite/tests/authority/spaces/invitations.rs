@@ -1,5 +1,6 @@
 use super::*;
 use vis_store_sqlite::spaces::membership::Role;
+use vis_store_sqlite::spaces::membership::history::Backlog::FromJoin;
 
 fn now() -> Option<i64> {
     Some(100)
@@ -22,10 +23,20 @@ fn exact_host_recipient_scope_role_and_deadline() {
             .membership(&space, &Address::person(owner))
             .unwrap()
             .unwrap();
-        assert!(db.invite(&issuer, &target, Guest, 100, now).is_err());
-        assert!(db.invite(&issuer, &target, Owner, 200, now).is_err());
-        let expired = db.invite(&issuer, &target, Member, 101, now).unwrap();
-        let invite = db.invite(&issuer, &target, Guest, 200, now).unwrap();
+        assert!(
+            db.invite(&issuer, &target, Guest, FromJoin, 100, now)
+                .is_err()
+        );
+        assert!(
+            db.invite(&issuer, &target, Owner, FromJoin, 200, now)
+                .is_err()
+        );
+        let expired = db
+            .invite(&issuer, &target, Member, FromJoin, 101, now)
+            .unwrap();
+        let invite = db
+            .invite(&issuer, &target, Guest, FromJoin, 200, now)
+            .unwrap();
         for wrong in [
             session(&a, "other"),
             session(&b, "same"),
@@ -77,10 +88,15 @@ fn revocation_and_membership_changes_survive_reopen() {
         let member = |db: &Spaces, who: &Address| db.membership(&space, who).unwrap().unwrap();
         db.change(&member(&db, &home), Join(&admin, Admin)).unwrap();
         let manager = member(&db, &admin);
-        assert!(db.invite(&manager, &session, Guest, 200, now).is_err());
-        let former = db.invite(&manager, &target, Member, 200, now).unwrap();
+        assert!(
+            db.invite(&manager, &session, Guest, FromJoin, 200, now)
+                .is_err()
+        );
+        let former = db
+            .invite(&manager, &target, Member, FromJoin, 200, now)
+            .unwrap();
         let revoked = db
-            .invite(&member(&db, &home), &target, Member, 200, now)
+            .invite(&member(&db, &home), &target, Member, FromJoin, 200, now)
             .unwrap();
         assert!(db.revoke_invitation(&manager, revoked, now).is_err());
         db.revoke_invitation(&member(&db, &home), revoked, now)
@@ -93,10 +109,10 @@ fn revocation_and_membership_changes_survive_reopen() {
             assert!(db.accept_invitation(&space, &target, invalid, now).is_err());
         }
         let sibling = db
-            .invite(&member(&db, &home), &target, Member, 200, now)
+            .invite(&member(&db, &home), &target, Member, FromJoin, 200, now)
             .unwrap();
         let fresh = db
-            .invite(&member(&db, &admin), &target, Guest, 200, now)
+            .invite(&member(&db, &admin), &target, Guest, FromJoin, 200, now)
             .unwrap();
         db.accept_invitation(&space, &target, fresh, now).unwrap();
         db.change(&member(&db, &home), Remove(&target)).unwrap();
@@ -122,7 +138,9 @@ fn one_invite_two_redeemers() {
                 .membership(&space, &Address::person(owner))
                 .unwrap()
                 .unwrap();
-            let invite = a.invite(&issuer, &target, Member, 200, now).unwrap();
+            let invite = a
+                .invite(&issuer, &target, Member, FromJoin, 200, now)
+                .unwrap();
             let (first, second) = if reverse {
                 (&mut b, &mut a)
             } else {

@@ -19,6 +19,7 @@ impl Spaces {
         issuer: &Membership,
         recipient: &Address,
         role: Role,
+        backlog: history::Backlog,
         expires_at: i64,
         clock: impl FnOnce() -> Option<i64>,
     ) -> Result<Invitation> {
@@ -53,6 +54,7 @@ impl Spaces {
                 expires_at
             ],
         )?;
+        backlog.bind(&tx, issuer, &id)?;
         tx.commit()?;
         Ok(Invitation(id))
     }
@@ -120,6 +122,7 @@ impl Spaces {
             &current,
             Change::Join(recipient, Role::parse(&role)?),
         )?;
+        history::disclose(&tx, &current, recipient, &invitation.0)?;
         let now = clock().ok_or_else(denied)?;
         if tx.execute(
             "UPDATE space_invite SET consumed_at=?1 WHERE id=?2

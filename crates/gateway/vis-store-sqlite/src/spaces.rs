@@ -29,7 +29,10 @@ impl Spaces {
         ) STRICT;",
         )?;
         #[cfg(feature = "authority")]
-        db.execute_batch(membership::SCHEMA)?;
+        {
+            db.execute_batch(membership::SCHEMA)?;
+            db.execute_batch(membership::history::SCHEMA)?;
+        }
         Ok(Self {
             db,
             gateway: gateway.into(),

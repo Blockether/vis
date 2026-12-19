@@ -1,3 +1,5 @@
+#[path = "spaces/history.rs"]
+mod history;
 #[path = "spaces/invitations.rs"]
 mod invitations;
 
