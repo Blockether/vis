@@ -1,0 +1,260 @@
+//! Exercise real provider encoders without opening a connection.
+use serde_json::{Value, json};
+use vis_engine::{
+    cache::{Checkpoint, Completion, Miss, Namespace, Resume, Standing},
+    fold::{Intent, TransportReason},
+    transcript::{fold_message, text_message},
+};
+use vis_llm_providers::{
+    canonical::{CanonicalRequest, Content, Message, MessageKind, Role, Route, ToolCall},
+    codec::{chat, messages, responses},
+    presets::{ApiStyle, preset},
+};
+
+const ROUTES: [(&str, &str); 4] = [
+    ("openai-codex", "gpt-6-luna"),
+    ("anthropic", "claude-sonnet-5"),
+    ("opencode-go", "deepseek-v4.1-flash"),
+    ("lmstudio", "local"),
+];
+
+fn encode(route: &Route, messages: &[Message]) -> Vec<u8> {
+    let preset = *preset(&route.provider).unwrap();
+    let facts = preset.facts(None, preset.style, None, None);
+    let request = CanonicalRequest {
+        model: route.model.clone(),
+        messages: messages.to_vec(),
+        cache_key: Some("fixture".into()),
+        ..Default::default()
+    };
+    match preset.style {
+        ApiStyle::Messages => messages::build_request(&request, &facts),
+        ApiStyle::Chat => chat::build_request(&request, &facts),
+        ApiStyle::Responses => responses::build_request(&request, &facts),
+        other => panic!("unexpected style {other:?}"),
+    }
+    .body
+}
+
+fn rescue(route: &Route) -> Checkpoint {
+    let intent = Intent {
+        issued_turn: 2,
+        issued_iteration: Some(2),
+        compaction: Some(TransportReason::Overflow),
+        scopes: ["t2/i1".into()].into(),
+        turns: Default::default(),
+        gist: Some("prior finding".into()),
+    };
+    let mut call = Message::new(
+        Role::Assistant,
+        vec![
+            Content::Thinking {
+                text: "route reasoning".into(),
+                signature: Some("signed".into()),
+                redacted: false,
+            }
+            .into(),
+            Content::ToolCall(ToolCall {
+                id: "call_a".into(),
+                name: "read".into(),
+                input: json!({}),
+            })
+            .into(),
+        ],
+    )
+    .with_kind(MessageKind::ToolCall);
+    call.origin = Some(route.clone());
+    let result = Message::new(
+        Role::User,
+        vec![
+            Content::ToolResult {
+                id: "call_a".into(),
+                text: "read result".into(),
+                is_error: false,
+            }
+            .into(),
+        ],
+    )
+    .with_kind(MessageKind::ToolResult);
+    let messages = vec![
+        text_message(Role::System, "fixed rules").with_kind(MessageKind::SystemInstruction),
+        text_message(Role::User, "initial request").with_kind(MessageKind::UserRequest),
+        fold_message(&intent).unwrap(),
+        call,
+        result,
+    ];
+    Checkpoint {
+        route: route.clone(),
+        prompt_cache_context: Namespace::from_material(&route.provider, "fixed rules"),
+        weights: vec![1; messages.len()],
+        messages,
+        input_tokens: 100,
+        at_ms: 1000,
+        completed_turn: Completion {
+            turn_position: 2,
+            stable_message_count: 1,
+            summaries: vec![intent],
+            canonical_tail: vec![
+                text_message(Role::Assistant, "done").with_kind(MessageKind::AssistantResponse),
+            ],
+        },
+        standing_ctx: Standing {
+            block: String::new(),
+            baseline: Default::default(),
+        },
+    }
+}
+
+#[test]
+fn resumed_rescue_keeps_wire_order_and_local_marks_private() {
+    for (provider, model) in ROUTES {
+        let route = Route {
+            provider: provider.into(),
+            model: model.into(),
+        };
+        let prior = rescue(&route);
+        let saved = Checkpoint::from_stored(&prior.to_stored().unwrap()).unwrap();
+        let mut next =
+            text_message(Role::User, "current request").with_kind(MessageKind::UserRequest);
+        next.parts.push(
+            Content::Image {
+                url: "data:image/png;base64,bmV3".into(),
+                detail: None,
+            }
+            .into(),
+        );
+        let resume = Resume {
+            route: &route,
+            context: &prior.prompt_cache_context,
+            now_ms: 1001,
+            ttl_ms: 100,
+            turn_position: 3,
+            summaries: &prior.completed_turn.summaries,
+            stable: &prior.messages[..1],
+            turn_input: &[next],
+        };
+        let messages = saved.resume(resume).unwrap();
+        let bytes = encode(&route, &messages);
+        assert_eq!(
+            bytes,
+            encode(&route, &prior.resume(resume).unwrap()),
+            "{provider}"
+        );
+        // Removing every local mark cannot change one byte of provider input.
+        let plain: Vec<Message> = serde_json::from_value(json!(messages)).unwrap();
+        assert_eq!(bytes, encode(&route, &plain), "{provider}");
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        check_wire(provider, &body);
+        let before: Value = serde_json::from_slice(&encode(&route, &prior.messages)).unwrap();
+        let key = if provider == "openai-codex" {
+            "input"
+        } else {
+            "messages"
+        };
+        let prefix = before[key].as_array().unwrap();
+        assert!(
+            body[key].as_array().unwrap().starts_with(prefix),
+            "{provider}"
+        );
+        let other_provider = if provider == "anthropic" {
+            "lmstudio"
+        } else {
+            "anthropic"
+        };
+        for foreign in [
+            Route {
+                model: "other".into(),
+                ..route.clone()
+            },
+            Route {
+                provider: other_provider.into(),
+                ..route.clone()
+            },
+        ] {
+            assert_eq!(
+                saved.resume(Resume {
+                    route: &foreign,
+                    ..resume
+                }),
+                Err(Miss::Route)
+            );
+            let fallback = String::from_utf8(encode(&foreign, &messages)).unwrap();
+            assert!(!fallback.contains("route reasoning") && !fallback.contains("signed"));
+            assert_eq!(fallback.matches("call_a").count(), 2);
+        }
+        let mut changed = prior.completed_turn.summaries.clone();
+        changed[0].gist = Some("newer finding".into());
+        assert_eq!(
+            saved.resume(Resume {
+                summaries: &changed,
+                ..resume
+            }),
+            Err(Miss::Folds)
+        );
+        let mut rebuilt = messages;
+        rebuilt[2] = fold_message(&changed[0]).unwrap();
+        let updated = String::from_utf8(encode(&route, &rebuilt)).unwrap();
+        let original = String::from_utf8(bytes).unwrap();
+        assert_eq!(
+            original.split_once("prior finding").unwrap().0,
+            updated.split_once("newer finding").unwrap().0
+        );
+        assert!(!updated.contains("prior finding"));
+    }
+}
+
+fn check_wire(provider: &str, body: &Value) {
+    let rows = match provider {
+        "openai-codex" => {
+            assert_eq!(body["instructions"], "fixed rules");
+            let rows = body["input"].as_array().unwrap();
+            assert_eq!(rows[2]["type"], "reasoning");
+            assert_eq!(rows[3]["type"], "function_call");
+            assert_eq!(rows[4]["type"], "function_call_output");
+            assert_eq!(rows[3]["call_id"], "call_a");
+            assert_eq!(rows[4]["call_id"], "call_a");
+            assert_eq!(rows[6]["content"][1]["type"], "input_image");
+            rows.as_slice()
+        }
+        "opencode-go" => {
+            let rows = body["messages"].as_array().unwrap();
+            assert_eq!(rows[0], json!({"role":"system","content":"fixed rules"}));
+            let rows = &rows[1..];
+            assert_eq!(rows[2]["role"], "assistant");
+            assert_eq!(rows[2]["reasoning_content"], "route reasoning");
+            assert_eq!(rows[2]["tool_calls"][0]["id"], "call_a");
+            assert_eq!(rows[3]["role"], "tool");
+            assert_eq!(rows[3]["tool_call_id"], "call_a");
+            assert_eq!(rows[5]["content"][1]["type"], "image_url");
+            rows
+        }
+        "anthropic" | "lmstudio" => {
+            assert_eq!(body["system"], "fixed rules");
+            let rows = body["messages"].as_array().unwrap();
+            assert_eq!(rows[2]["role"], "assistant");
+            assert_eq!(rows[2]["content"][0]["type"], "thinking");
+            assert_eq!(rows[2]["content"][0]["signature"], "signed");
+            assert_eq!(rows[2]["content"][1]["id"], "call_a");
+            assert_eq!(rows[3]["role"], "user");
+            assert_eq!(rows[3]["content"][0]["tool_use_id"], "call_a");
+            assert_eq!(rows[5]["content"][1]["type"], "image");
+            rows.as_slice()
+        }
+        _ => unreachable!(),
+    };
+    assert_eq!(rows[0]["role"], "user");
+    assert!(rows[0].to_string().contains("initial request"));
+    assert_eq!(rows[1]["role"], "user");
+    assert!(rows[1].to_string().contains("[Working memory: t2/i1]"));
+    assert_eq!(rows[rows.len() - 2]["role"], "assistant");
+    let last = rows.last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert!(last.to_string().contains("current request") && last.to_string().contains("bmV3"));
+    for token in ["prior finding", "route reasoning", "read result"] {
+        assert_eq!(
+            body.to_string().matches(token).count(),
+            1,
+            "{provider}: {token}"
+        );
+    }
+}
