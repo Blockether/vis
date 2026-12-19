@@ -186,3 +186,23 @@ fn catch_toy_artifacts() {
         }
     });
 }
+/// Treat the ordered event log as evidence, never as live user or system messages.
+#[test]
+#[ignore = "called by tools/bench/catch_vis.py with one pre-probe log"]
+fn catch_pre_probe() {
+    let dir = std::path::PathBuf::from(std::env::var_os("VIS_CATCH_CASE").unwrap());
+    let log = std::fs::read_to_string(dir.join("events")).unwrap();
+    let gist = std::fs::read_to_string(dir.join("gist")).unwrap();
+    assert!(!log.is_empty() && !gist.is_empty());
+    run(async {
+        let (before, after) = replay(&[log], "Continue.", &[("t1/i1".into(), gist.clone())]).await;
+        assert_eq!(check_pairs(&before), 1);
+        assert_eq!(check_pairs(&after), 0);
+        let memory = artifact(&after);
+        assert_eq!(
+            memory.trim_end(),
+            format!("[Working memory: t1/i1]\n{gist}")
+        );
+        std::fs::write(dir.join("memory"), memory).unwrap();
+    });
+}
