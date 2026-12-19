@@ -1,8 +1,8 @@
 //! FUZZ-02 targets: signed identity and pairing inputs. The harness and its
 //! budgets come from the FUZZ-01 pilot; this module fuzzes the vis-crypto
-//! parsers and verifiers. Signatures over mutated bodies fail verification;
-//! the interesting outcomes are no panic, no overflow and a uniform `Invalid`
-//! for malformed envelopes and bodies.
+//! parsers and verifiers. Every target asserts that an input which verifies
+//! is byte-equal to the genuine wire for its pinned keys, and that malformed
+//! input never panics.
 
 use base64ct::{Base64UrlUnpadded as Url, Encoding};
 use vis_crypto::{
@@ -142,9 +142,17 @@ pub fn crypto_jws(data: &[u8]) {
             );
         }
     }
-    // Arbitrary envelope bytes: never panic, never accept unchecked structure.
+    // Arbitrary envelope bytes: never panic, and accept only the genuine wire.
     let document = body(Kind::Human, genesis.identity(), genesis.recovery()).unwrap();
-    let _ = keys.public_keys().unwrap().verify(context, &document, data);
+    if let Ok(wire) = keys.sign(context, &document)
+        && keys
+            .public_keys()
+            .unwrap()
+            .verify(context, &document, data)
+            .is_ok()
+    {
+        assert_eq!(data, wire.as_slice(), "altered JWS envelope accepted");
+    }
 }
 
 /// Genesis documents and proofs: pin ID and kind, feed mutated documents and
@@ -165,9 +173,22 @@ pub fn crypto_genesis(data: &[u8]) {
             "altered genesis document accepted"
         );
     }
-    // Mutated proofs against the original document: must not verify.
-    let _ = Genesis::verify(Kind::Human, id, &document, data, &recovery_proof);
-    let _ = Genesis::verify(Kind::Human, id, &document, &identity_proof, data);
+    // Mutated proofs against the original document: must not verify. A proof
+    // that verifies must be byte-equal to the genuine one.
+    if Genesis::verify(Kind::Human, id, &document, data, &recovery_proof).is_ok() {
+        assert_eq!(
+            data,
+            identity_proof.as_slice(),
+            "altered identity proof accepted"
+        );
+    }
+    if Genesis::verify(Kind::Human, id, &document, &identity_proof, data).is_ok() {
+        assert_eq!(
+            data,
+            recovery_proof.as_slice(),
+            "altered recovery proof accepted"
+        );
+    }
 }
 
 /// Delegation grants and chains: length-prefixed wire segments against pinned
@@ -179,8 +200,11 @@ pub fn crypto_delegation(data: &[u8]) {
     let parent = root.verify(&root_wire, 20, None).unwrap();
 
     for wire in segments(data) {
-        // Single grant against pinned parties.
-        let _ = root.verify(wire, 20, None);
+        // Single grant against pinned parties. One that verifies must be the
+        // genuine root wire: same terms, same key, deterministic signature.
+        if root.verify(wire, 20, None).is_ok() {
+            assert_eq!(wire, root_wire.as_slice(), "altered grant accepted");
+        }
         let _ = root.verify(wire, 20, Some(&parent));
         // A chain rooted in policy: same wire at every hop position.
         let policy = ChainPolicy {
@@ -193,7 +217,9 @@ pub fn crypto_delegation(data: &[u8]) {
     }
 
     // Whole-input single wire too, so a lone mutated envelope is exercised.
-    let _ = root.verify(data, 20, None);
+    if root.verify(data, 20, None).is_ok() {
+        assert_eq!(data, root_wire.as_slice(), "altered grant accepted");
+    }
 }
 
 // --- Profile revisions and history records ----------------------------------
