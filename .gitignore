@@ -17,6 +17,9 @@ coverage/
 # Local ad hoc tests
 /tests/local/
 
+# Local task tracker data
+/.todos/
+
 # Tool caches and test caches
 .venv/
 .venv-*/
