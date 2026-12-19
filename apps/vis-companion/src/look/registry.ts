@@ -8,6 +8,10 @@ export type SceneView = ComponentType<{ state: string; ready: () => void }>;
  */
 export type Scene = { states: readonly string[]; load: () => Promise<SceneView> };
 export const SCENES: Record<string, Scene> = {
+  Comment: {
+    states: ['compare', 'options'],
+    load: async () => (await import('./comment')).CommentScene,
+  },
   FilePanel: {
     states: ['code', 'preview', 'links'],
     load: async () => (await import('./file-panel')).FilePanelScene,
