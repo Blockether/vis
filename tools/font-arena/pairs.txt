@@ -1,0 +1,50 @@
+Inter|JetBrains Mono|IBM Plex Mono
+Geist|Geist Mono|Fira Code
+IBM Plex Sans|IBM Plex Mono|JetBrains Mono
+Source Sans 3|Source Code Pro|Inconsolata
+DM Sans|Fira Code|DM Mono
+Lora|Inconsolata|Source Code Pro
+Roboto|Roboto Mono|Fira Code
+Open Sans|Source Code Pro|Cousine
+Manrope|JetBrains Mono|Geist Mono
+Lato|IBM Plex Mono|Inconsolata
+Public Sans|Red Hat Mono|Source Code Pro
+Work Sans|Fira Mono|IBM Plex Mono
+Plus Jakarta Sans|Geist Mono|Google Sans Code
+Figtree|DM Mono|JetBrains Mono
+Noto Sans|Roboto Mono|Intel One Mono
+PT Sans|PT Mono|Inconsolata
+Instrument Sans|Geist Mono|Fragment Mono
+Hanken Grotesk|JetBrains Mono|Red Hat Mono
+Atkinson Hyperlegible|Intel One Mono|IBM Plex Mono
+Red Hat Text|Red Hat Mono|Fira Code
+Libre Franklin|Source Code Pro|Roboto Mono
+Karla|Inconsolata|Fira Mono
+Onest|Geist Mono|JetBrains Mono
+Nunito Sans|Sometype Mono|Roboto Mono
+Mulish|DM Mono|Source Code Pro
+Rubik|Fira Code|IBM Plex Mono
+Space Grotesk|Space Mono|Geist Mono
+Archivo|Chivo Mono|JetBrains Mono
+Barlow|Overpass Mono|Fira Code
+Be Vietnam Pro|IBM Plex Mono|Sometype Mono
+Schibsted Grotesk|Geist Mono|Reddit Mono
+Inter Tight|JetBrains Mono|Inconsolata
+Roboto Flex|Roboto Mono|Google Sans Code
+Arimo|Cousine|Fira Mono
+Merriweather Sans|Source Code Pro|IBM Plex Mono
+Outfit|DM Mono|Space Mono
+Sora|JetBrains Mono|Spline Sans Mono
+Poppins|Fira Code|DM Mono
+Jost|Space Mono|Roboto Mono
+Montserrat|Geist Mono|Azeret Mono
+Raleway|Source Code Pro|Fira Mono
+Nunito|Roboto Mono|Victor Mono
+Titillium Web|Fira Code|Overpass Mono
+Maven Pro|Chivo Mono|JetBrains Mono
+Bricolage Grotesque|Martian Mono|Geist Mono
+Source Serif 4|Source Code Pro|JetBrains Mono
+IBM Plex Serif|IBM Plex Mono|Inconsolata
+Literata|Source Code Pro|Fira Code
+Noto Serif|Roboto Mono|Cousine
+Merriweather|IBM Plex Mono|JetBrains Mono
