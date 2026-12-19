@@ -131,12 +131,12 @@ it.each([
   ['/Applications/iMCP.app/Contents/MacOS/imcp-server', 'imcp-server'],
   ['C:\\Tools\\MCP\\files.exe', 'files.exe'],
   ['npx', 'npx'],
-])('shows only the program name until editing %s', async (command, short) => {
+])('keeps only the program name in the tooltip until editing %s', async (command, short) => {
   const client = gateway({ ...SERVER, transport: 'stdio', command, url: undefined });
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
-  expect(await screen.findByText(short)).toBeVisible();
+  expect(await screen.findByTitle(short)).toBeVisible();
   if (short !== command) expect(document.body.innerHTML).not.toContain(command);
-  fireEvent.click(screen.getByText(short));
+  fireEvent.click(screen.getByTitle(short));
   expect(screen.getByLabelText('Executable')).toHaveValue(command);
   expect(screen.queryByRole('button', { name: 'Save here' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
@@ -144,14 +144,14 @@ it.each([
   fireEvent.keyDown(screen.getByLabelText('Executable'), { key: 'Escape' });
   expect(client.testMcpServer).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Executable')).toBeNull();
-  expect(screen.getByText(short)).toBeVisible();
+  expect(screen.getByTitle(short)).toBeVisible();
 });
 
 it('keeps the endpoint path and port intact when opening the host for editing', async () => {
   const url = 'https://mcp.example.com:8443/tools/mcp';
   const client = gateway({ ...SERVER, url });
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
-  fireEvent.click(await screen.findByText('mcp.example.com:8443'));
+  fireEvent.click(await screen.findByTitle('mcp.example.com:8443'));
   expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(url);
 });
 
@@ -176,7 +176,7 @@ it('shows no sign-in for a key-in-URL server and hides the key', async () => {
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText('work'));
   expect(screen.queryByRole('region', { name: 'work details' })).toBeNull();
-  expect(screen.queryByText('4 tools')).toBeNull();
+  expect(screen.getByText('Connected · 4 tools')).toBeVisible();
   expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue('');
   expect(screen.queryByText('Sign-in')).toBeNull();
   expect(document.body).not.toHaveTextContent('kb-url-key');
@@ -203,7 +203,7 @@ it('scrolls the saved server into view without opening a details panel', async (
   fireEvent.pointerDown(document.body);
   expect(screen.getByLabelText('Server name')).toBeDisabled();
   expect(await screen.findByText('api')).toBeVisible();
-  expect(screen.queryByText('3 tools')).toBeNull();
+  expect(screen.getByText('Connected · 3 tools')).toBeVisible();
   expect(screen.queryByRole('region', { name: 'api details' })).toBeNull();
   await waitFor(() =>
     expect(scroll.mock.contexts).toContainEqual(document.querySelector('[data-mcp-server="api"]')),
@@ -285,7 +285,7 @@ it('uses only the gateway icon in both the server row and editor', async () => {
   const button = await screen.findByRole('button', { name: 'Edit work' });
   expect(button.querySelector('img')).toHaveAttribute('src', favicon);
   fireEvent.click(button);
-  expect(screen.getByRole('group', { name: 'Edit work' }).querySelector('img')).toHaveAttribute('src', favicon);
+  expect(screen.getByRole('button', { name: 'Collapse work' }).querySelector('img')).toHaveAttribute('src', favicon);
 });
 
 it.each([false, true])('tabs through MCP fields and saves while the next field stays editable (new %s)', async (creating) => {
@@ -317,4 +317,44 @@ it.each([false, true])('tabs through MCP fields and saves while the next field s
   expect(client.saveMcpServer).toHaveBeenLastCalledWith(creating ? 'new-api' : 'work', expect.objectContaining({ headers: { Authorization: 'Bearer demo' } }), PROJECT);
   fireEvent.pointerDown(document.body);
   expect(client.testMcpServer).toHaveBeenCalledTimes(2);
+});
+
+it('keeps auth beside the name and collapses the editor from the same row', async () => {
+  const client = gateway({ ...SERVER, needs_auth: true });
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  const row = await screen.findByRole('button', { name: 'Edit work' });
+  const auth = screen.getByRole('button', { name: 'Sign in to work' });
+  expect(auth.textContent).toBe('');
+  expect(auth).toHaveClass('p-0', 'bg-transparent');
+  expect(row).toHaveTextContent('Sign in required');
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('switch')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: 'https://updated.example.com/mcp' } });
+  fireEvent.pointerDown(row);
+  fireEvent.click(row);
+  await waitFor(() => expect(row).toHaveAttribute('aria-expanded', 'false'));
+  expect(client.saveMcpServer).toHaveBeenCalledOnce();
+  expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
+});
+
+it('keeps the other servers in place and switches editors only after a successful write', async () => {
+  const client = gateway(SERVER);
+  client.mcpServers.mockResolvedValue([SERVER, { ...SERVER, name: 'other' }]);
+  client.testMcpServer.mockRejectedValueOnce(new Error('Cannot reach work'));
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  const other = await screen.findByRole('button', { name: 'Edit other' });
+  fireEvent.click(screen.getByRole('button', { name: 'Edit work' }));
+  const endpoint = screen.getByLabelText('Streamable HTTP endpoint');
+  fireEvent.change(endpoint, { target: { value: 'https://updated.example.com/mcp' } });
+  fireEvent.click(other);
+  expect(await screen.findByText('Cannot reach work')).toBeVisible();
+  expect(endpoint).toHaveValue('https://updated.example.com/mcp');
+  expect(other).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(other);
+  await waitFor(() => expect(other).toHaveAttribute('aria-expanded', 'true'));
+  expect(screen.getByRole('button', { name: 'Edit work' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(SERVER.url);
+  expect(client.saveMcpServer).toHaveBeenCalledOnce();
 });

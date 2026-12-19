@@ -33,6 +33,13 @@ import type {
   ToggleGroup,
 } from '../../lib/types';
 import {
+  AccountKeyIcon,
+  AlertIcon,
+  LoadingIcon,
+  McpIcon,
+  MinusIcon,
+  RefreshIcon,
+  SignInIcon,
   AddressIcon,
   AppIcon,
   ArrowOutIcon,
@@ -1192,8 +1199,6 @@ export function McpServersPanel({
   // ORIGINAL name: `POST /v1/mcp/servers` replaces by name, so a renamed field
   // would fork a second server instead of updating this one.
   const [editing, setEditing] = useState<McpServer | null>(null);
-  // Rows standing open to show the whole spec: the arguments and working
-  // directory the one-line meta cannot carry.
   // The row a save just wrote. Closing the add form shortens the page, so a phone
   // was left below the list; the row scrolls into view, open, after the reload.
   const [revealed, setRevealed] = useState<string | null>(null);
@@ -1202,7 +1207,6 @@ export function McpServersPanel({
     if (!revealed || !servers?.some((server) => server.name === revealed)) return;
     listRef.current
       ?.querySelector(`[data-mcp-server="${CSS.escape(revealed)}"]`)
-      // Centered: a top-aligned row hides under the sticky settings search.
       ?.scrollIntoView({ block: 'center' });
     setRevealed(null);
   }, [revealed, servers]);
@@ -1401,7 +1405,7 @@ export function McpServersPanel({
     // An edit must not silently re-enable a disabled server or drop its timeout:
     // the row carries the whole non-secret spec, so both are carried back.
     const kept = {
-      ...(editing ? { enabled: editing.enabled } : {}),
+      ...(editing ? { enabled: servers?.find((row) => row.name === editing.name)?.enabled ?? editing.enabled } : {}),
       ...(editing?.timeout_ms ? { timeout_ms: editing.timeout_ms } : {}),
     };
     const server: McpServerInput = transport === 'stdio'
@@ -1434,7 +1438,7 @@ export function McpServersPanel({
     return false;
   }
 
-  function submitServer(leave: boolean) {
+  function submitServer(leave: boolean, afterClose?: () => void) {
     const serverName = editing ? editing.name : name.trim();
     const missing = !serverName ? 'Server name is required.'
       : transport === 'stdio' ? !command.trim() && 'An executable is required.'
@@ -1446,6 +1450,10 @@ export function McpServersPanel({
       return validateAndSave(serverName);
     }, leave ? () => {
       closeForm();
+      if (afterClose) {
+        afterClose();
+        return;
+      }
       if (writes.dirty || saving) {
         setStatusName(serverName);
         setStatus('saved');
@@ -1577,15 +1585,22 @@ export function McpServersPanel({
     setBusy(null);
   }
 
-  const actionHandlers = useRef({ authorize, cancelAuth, setRunning });
+  const actionHandlers = useRef({ authorize, cancelAuth, setRunning, submitServer });
   useLayoutEffect(() => {
-    actionHandlers.current = { authorize, cancelAuth, setRunning };
+    actionHandlers.current = { authorize, cancelAuth, setRunning, submitServer };
   });
   const [rowActions] = useState(() => ({
+    leave: (afterClose?: () => void) => actionHandlers.current.submitServer(true, afterClose),
     authorize: (server: McpServer) => actionHandlers.current.authorize(server),
     cancelAuth: () => actionHandlers.current.cancelAuth(),
     setRunning: (server: McpServer, running: boolean) => actionHandlers.current.setRunning(server, running),
   }));
+
+  function confirmAction(name: string, kind: 'remove' | 'signout') {
+    const ask = () => setConfirming({ name, kind });
+    if (editing?.name === name) rowActions.leave(ask);
+    else ask();
+  }
 
   // Opening the row must not expose a stored URL credential in the input.
   const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
@@ -1597,16 +1612,16 @@ export function McpServersPanel({
   });
   useLayoutEffect(() => {
     if (showForm) listRef.current?.querySelector<HTMLElement>('[data-mcp-editor]')?.focus({ preventScroll: true });
-  }, [showForm]);
+  }, [showForm, editing]);
   const form = showForm && (
-    <div {...boundary} data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={() => setError(null)}
+    <div data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={() => setError(null)}
       className="min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none"
       role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
-      <div className="flex h-9 items-center gap-(--layout-gap)">
-        <TransportIcon transport={transport} favicon={servers?.find((row) => row.name === editing?.name)?.favicon ?? editing?.favicon} />
-        <Text variant="label" className="min-w-0 truncate">{editing?.name ?? 'New server'}</Text>
-        <SaveIndicator status={editorStatus} label={editing?.name ?? 'New server'} />
-      </div>
+      {!editing && <div className="flex h-9 items-center gap-(--layout-gap)">
+        <TransportIcon transport={transport} />
+        <Text variant="label" className="min-w-0 truncate">New server</Text>
+        <SaveIndicator status={editorStatus} label="New server" />
+      </div>}
       {!editing && (
         <div className="grid grid-cols-2 gap-(--layout-xs)" role="group" aria-label="MCP transport">
           {(['stdio', 'streamable_http'] as const).map((kind) => (
@@ -1748,12 +1763,13 @@ export function McpServersPanel({
             <Alert variant="destructive">{error}</Alert>
           </div>
         )}
-        {form}
-        {!showForm && servers?.map((server) => {
+        <div {...boundary} className="contents">
+        {showForm && !editing && form}
+        {(!showForm || editing) && servers?.map((server) => {
+          const expanded = editing?.name === server.name;
           const summary = serverSummary(server);
           const isSigningIn = authFlow?.server === server.name;
-          const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
-          const idle = busy === null;
+          const idle = busy === null && !writes.closing;
 
           // The confirm IS the row, at the row's own height — the way a session's
           // delete asks. A cost sentence made it taller than the row it replaces.
@@ -1793,7 +1809,7 @@ export function McpServersPanel({
           // menu item: the status word only reports the state.
           const canSignIn = !!server.url && !hasStaticAuth(server);
           const needsSignIn =
-            !isSigningIn && (needsOAuth(server) || (canSignIn && !server.is_authorized && challenged.has(server.name)));
+            server.enabled && !server.is_killed && !isSigningIn && (needsOAuth(server) || (canSignIn && !server.is_authorized && challenged.has(server.name)));
           // A server that the gateway says needs no sign-in gets no sign-in verb.
           const offersAuth =
             isSigningIn || !!server.is_authorized || (server.needs_auth === undefined && !server.is_connected);
@@ -1824,7 +1840,7 @@ export function McpServersPanel({
               label: 'Sign out',
               name: `Sign out of ${server.name}`,
               icon: <CircleSlashIcon className="size-4" />,
-              onSelect: () => setConfirming({ name: server.name, kind: 'signout' }),
+              onSelect: () => confirmAction(server.name, 'signout'),
             });
           if (!isScoped) actions.push({
             key: 'run',
@@ -1848,65 +1864,64 @@ export function McpServersPanel({
               name: isScoped ? `Use inherited definition for ${server.name}` : `Remove ${server.name} from this machine`,
               icon: <TrashIcon className="size-4" />,
               tone: 'danger',
-              onSelect: () => setConfirming({ name: server.name, kind: 'remove' }),
+              onSelect: () => confirmAction(server.name, 'remove'),
             });
           }
 
+          const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
+          const StatusIcon = needsSignIn ? AccountKeyIcon : state.icon;
           const identity = (
             <>
-              <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-(--layout-gap)">
-                <TransportIcon transport={server.transport} favicon={server.favicon} />
-                <Text variant="label" ink="inherit" className="[overflow-wrap:anywhere]">{server.name}</Text>
-                {statusName === server.name && <SaveIndicator status={status} label={server.name} />}
-                {server.is_managed ? (
-                  <ChevronIcon className="size-3.5 shrink-0 text-dialog-hint" />
-                ) : (
-                  <Text variant="meta" title="Listed from a hand-written config file; edit it there.">Config file</Text>
-                )}
+              <TransportIcon transport={server.transport} favicon={server.favicon} />
+              <span className="flex min-w-0 flex-col items-start">
+                <span className="flex min-w-0 max-w-full items-center gap-(--layout-xs)">
+                  <Text variant="label" ink="inherit" className="truncate">{server.name}</Text>
+                  <SaveIndicator status={expanded && editorStatus !== 'idle' ? editorStatus : statusName === server.name ? status : 'idle'} label={server.name} />
+                  {server.is_managed ? (
+                    <ChevronIcon open={expanded} className="size-3.5 shrink-0" />
+                  ) : (
+                    <Text variant="meta" title="Listed from a hand-written config file; edit it there.">Config file</Text>
+                  )}
+                </span>
+                <span className={`flex max-w-full items-center gap-(--layout-xs) ${needsSignIn ? 'text-warn' : state.tone}`} title={state.label}>
+                  <StatusIcon className="size-3 shrink-0" />
+                  <Text variant="meta" ink="inherit" className="truncate">{needsSignIn ? 'Sign in required' : state.word}</Text>
+                </span>
               </span>
-              <Text variant="meta" className="min-w-0 truncate">{summary}</Text>
+              {!server.is_managed && <Text variant="meta" className="min-w-0 truncate">{summary}</Text>}
             </>
           );
-          const row = 'flex min-h-(--layout-row) min-w-0 flex-1 items-center justify-between gap-(--layout-gap) text-left';
+          const row = 'flex min-h-13 min-w-0 flex-1 items-center gap-(--layout-gap) text-left';
           return (
             <div key={server.name} className="min-w-0" data-mcp-server={server.name}>
-              <SwipeActions
-                label={server.name}
-                actions={actions}
-                alignMenuWithHeader
-                trailing={
-                  needsSignIn && (
-                    <span className="flex items-center pe-(--layout-md) sm:pe-(--layout-lg)">
-                      <Button
-                        variant="meta"
-                        size="sm"
-                        aria-label={`Sign in to ${server.name}`}
-                        disabled={!idle}
-                        onClick={() => void rowActions.authorize(server)}
-                      >
-                        Sign in
-                      </Button>
-                    </span>
-                  )
-                }
-              >
-                <div className="flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)">
+              <SwipeActions label={server.name} actions={actions} alignMenuWithHeader>
+                <div className="flex min-w-0 items-center gap-(--layout-lg) px-(--layout-gutter)">
                   <div
                     role="group"
                     aria-label={server.name}
                     aria-description={state.label}
-                    className="flex min-w-0 flex-1 items-center gap-(--layout-gap)"
+                    className="flex min-w-0 flex-1 items-center gap-(--layout-lg)"
                   >
                     {server.is_managed ? (
-                      <Button variant="plain" className={`${row} hover:text-accent-ink`}
-                        aria-label={`Edit ${server.name}`} disabled={!idle} onClick={() => openForm(server)}>
+                      <Button variant="plain" className={`${row} hover:text-accent-ink`} title={summary}
+                        aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
+                        onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
                         {identity}
                       </Button>
-                    ) : <span className={row}>{identity}</span>}
-                    {server.enabled && !needsSignIn && state.word && (
-                      <span className={`shrink-0 ${state.tone}`} title={state.label}>
-                        <Text variant="meta" ink="inherit">{state.word}</Text>
-                      </span>
+                    ) : <span className={row} title={summary}>{identity}</span>}
+                    {needsSignIn && (
+                      <Button variant="outline" size="icon" aria-label={`Sign in to ${server.name}`}
+                        title={`Sign in to ${server.name}`} disabled={!idle}
+                        onClick={() => void rowActions.authorize(server)}>
+                        <SignInIcon className="size-4" />
+                      </Button>
+                    )}
+                    {state.canRetry && !needsSignIn && !isScoped && (
+                      <Button variant="outline" size="icon" aria-label={`Reconnect ${server.name}`}
+                        title={`Reconnect ${server.name}`} disabled={!idle}
+                        onClick={() => void rowActions.setRunning(server, true)}>
+                        <RefreshIcon className="size-4" />
+                      </Button>
                     )}
                   </div>
                   <Switch
@@ -1928,6 +1943,7 @@ export function McpServersPanel({
                   />
                 </div>
               </SwipeActions>
+              {expanded && form}
             </div>
           );
         })}
@@ -1941,14 +1957,15 @@ export function McpServersPanel({
             <Text variant="description">No MCP servers on this gateway.</Text>
           </p>
         )}
-        {!showForm && (
-          <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null}
+        {(!showForm || editing) && (
+          <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null || writes.closing}
             className="mt-(--layout-xs) flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
-            onClick={() => openForm(null)}>
+            onClick={() => editing ? submitServer(true, () => openForm(null)) : openForm(null)}>
             <PlusIcon className="size-4 shrink-0" />
             Add server
           </Button>
         )}
+        </div>
       </div>
     </SettingsPanel>
   );
@@ -1984,37 +2001,39 @@ function mcpServerState(
   tone: string;
   label: string;
   word: string;
+  icon: typeof MinusIcon;
+  canRetry?: boolean;
   isSettling?: boolean;
 } {
   if (isSigningIn)
     return {
       tone: 'text-warn',
       label: 'Waiting for the browser to finish sign-in',
-      word: 'signing in',
+      icon: LoadingIcon, word: 'signing in',
       isSettling: true,
     };
   if (server.is_killed)
     return {
       tone: 'text-dialog-hint',
       label: 'Killed — start it to reconnect',
-      word: 'killed',
+      icon: MinusIcon, word: 'Stopped',
     };
-  if (!server.enabled) return { tone: 'text-dialog-hint', label: 'Disabled', word: 'off' };
-  if (server.is_connected) return { tone: 'text-ok', label: 'Connected', word: '' };
+  if (!server.enabled) return { tone: 'text-dialog-hint', label: 'Disabled', icon: MinusIcon, word: 'Disabled' };
+  if (server.is_connected) return { tone: 'text-ok', label: 'Connected', icon: McpIcon, word: `Connected · ${server.tools} ${server.tools === 1 ? 'tool' : 'tools'}` };
   if (needsOAuth(server))
     return {
       tone: 'text-warn',
       label: 'Sign-in required',
-      word: 'not signed in',
+      icon: AccountKeyIcon, word: 'Sign in required',
     };
   if (server.status === 'disconnected')
-    return { tone: 'text-dialog-hint', label: 'Connects when a session uses it', word: 'not connected' };
+    return { tone: 'text-dialog-hint', label: 'Connects when a session uses it', icon: MinusIcon, word: 'On demand' };
   if (server.status === 'unhealthy' || timedOut)
-    return { tone: 'text-err', label: 'Unhealthy — could not connect', word: 'unhealthy' };
+    return { tone: 'text-err', label: 'Unhealthy — could not connect', icon: AlertIcon, canRetry: true, word: 'Offline' };
   return {
     tone: 'text-warn',
     label: 'Connecting',
-    word: 'connecting',
+    icon: LoadingIcon, word: 'connecting',
     isSettling: true,
   };
 }
