@@ -94,6 +94,17 @@ async fn stop(reason: Stop) {
     if !matches!(reason, Stop::Logout) {
         feed.publish("cached-second");
     }
+    let changed = Target {
+        client_purpose: ClientPurpose::Automation,
+        ..t
+    };
+    let (wrong, _peer) = UnixStream::pair().unwrap();
+    assert!(
+        auth.serve_sse(changed, &p, token.ticket(), &feed, wrong)
+            .await
+            .is_err()
+    );
+    assert_eq!(feed.opens.get(), 0);
     let (writer, mut reader) = UnixStream::pair().unwrap();
     writer.writable().await.unwrap();
     let mut send = Box::pin(auth.serve_sse(t, &p, token.ticket(), &feed, writer));

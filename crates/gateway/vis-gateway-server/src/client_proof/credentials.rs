@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 
 #[derive(serde::Serialize)]
 pub(super) struct Terms {
+    client_purpose: enrollment::ClientPurpose,
     epochs: [u64; 3],
     generation: u64,
     human: [u8; 32],
@@ -59,12 +60,19 @@ pub fn restore_approval(
     Ok(row)
 }
 
+/// Prior approvals without a purpose remain reserved but cannot authenticate.
+/// Never infer a purpose from the surface or rewrite an old approval in place.
 pub fn client(target: Target) -> Result<Client, Invalid> {
     Ok(Client {
         gateway: *target.gateway.as_bytes(),
         client: *target.client.as_bytes(),
         approval: sha256(
-            &serde_json::to_vec(&(target.human.as_bytes(), target.surface)).map_err(|_| Invalid)?,
+            &serde_json::to_vec(&(
+                target.human.as_bytes(),
+                target.surface,
+                target.client_purpose,
+            ))
+            .map_err(|_| Invalid)?,
         ),
     })
 }
@@ -335,6 +343,7 @@ impl Exchange {
             action: Action::Authenticate,
         };
         let terms = Terms {
+            client_purpose: target.client_purpose,
             epochs: pins.epochs,
             generation,
             human: *target.human.as_bytes(),

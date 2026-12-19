@@ -1,3 +1,4 @@
+mod purpose;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod restart;
 mod sse;
@@ -484,6 +485,11 @@ fn worker(phase: &str, dir: &std::path::Path) {
     let t = target(&a, Surface::Native);
     assert!(Exchange::issue(&db, t, &a, &registry, None).is_err());
     assert!(restore_approval(&db, target(&a, Surface::Browser), &a, &registry).is_err());
+    let changed = Target {
+        client_purpose: ClientPurpose::Service,
+        ..t
+    };
+    assert!(restore_approval(&db, changed, &a, &registry).is_err());
     let row = restore_approval(&db, t, &a, &registry).unwrap();
     registry.insert(&row).unwrap();
     let c = client(t).unwrap();

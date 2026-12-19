@@ -1,7 +1,7 @@
 mod credentials;
 use super::{Head, Record, pair, with_keys};
 use crate::client_proof::{
-    enrollment::{Enrollment, Parties, Registration, Registry, Surface, Target},
+    enrollment::{ClientPurpose, Enrollment, Parties, Registration, Registry, Surface, Target},
     *,
 };
 use vis_crypto::jws::SigningPair;
@@ -100,6 +100,7 @@ fn target(parties: &Parties<'_>, surface: Surface) -> Target {
         human: parties.human.id(),
         client: parties.client.id(),
         surface,
+        client_purpose: ClientPurpose::Interactive,
     }
 }
 
@@ -140,7 +141,7 @@ fn each_surface_needs_new_keys_and_its_own_human_approval() {
         assert_eq!(
             doc.get("enrollment"),
             Some(&serde_json::json!({
-                "client_nonce": vec![seed; 32], "gateway_epoch": 0,
+                "client_nonce": vec![seed; 32], "client_purpose": "interactive", "gateway_epoch": 0,
                 "human": bob.id().as_bytes(), "human_epoch": 0, "surface": label,
             }))
         );
@@ -182,7 +183,7 @@ fn inviter_or_another_exchange_cannot_approve_for_bob() {
     let mut store = host(&gateway);
     let t = target(&p, Surface::Browser);
     let issue = |store: &Host| Enrollment::issue(t, [11; 32], &p, store).unwrap();
-    for case in 0..10 {
+    for case in 0..11 {
         let e = issue(&store);
         let mut human = sign(&e, t.human, 3, Purpose::ClientEnrollment);
         let mut proof = sign(&e, t.client, 5, Purpose::ClientProof);
@@ -197,6 +198,7 @@ fn inviter_or_another_exchange_cannot_approve_for_bob() {
             6 => store.frozen = Some(t.human),
             7 => store.frozen = Some(t.gateway),
             8 => store.offline = true,
+            9 => expected.client_purpose = ClientPurpose::Automation,
             _ => store.fail_commit = true,
         }
         assert!(

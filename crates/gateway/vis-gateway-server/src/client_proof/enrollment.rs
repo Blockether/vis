@@ -13,14 +13,24 @@ pub enum Surface {
     Native,
 }
 
-/// The host pins these values independently of the submitted proofs. Surface
-/// names the approved use, not a claim of hardware or software attestation.
+/// Approved use, not a signature domain, a grant or an identity kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientPurpose {
+    Interactive,
+    Automation,
+    Service,
+}
+
+/// The host pins both axes independently of the peer and submitted proofs.
+/// Neither attests the runtime. A different use requires a new enrollment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub gateway: IdentityId,
     pub human: IdentityId,
     pub client: IdentityId,
     pub surface: Surface,
+    pub client_purpose: ClientPurpose,
 }
 
 #[derive(Debug)]
@@ -33,6 +43,7 @@ pub struct Parties<'a> {
 #[derive(serde::Serialize)]
 pub(super) struct Terms {
     client_nonce: [u8; 32],
+    client_purpose: ClientPurpose,
     gateway_epoch: u64,
     human: [u8; 32],
     human_epoch: u64,
@@ -132,6 +143,7 @@ impl Enrollment {
         } = target.check(parties, registry)?;
         let terms = Terms {
             client_nonce,
+            client_purpose: target.client_purpose,
             gateway_epoch,
             human: *target.human.as_bytes(),
             human_epoch,
