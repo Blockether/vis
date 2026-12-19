@@ -44,6 +44,11 @@ struct Item {
 trait Vault {
     #[cfg(feature = "identity-bootstrap")]
     fn namespace(&self) -> &str;
+    /// Status only, without returning any key or prompting. Fail closed by default.
+    #[cfg(feature = "identity-bootstrap")]
+    fn require_absent(&self, _: Slot) -> Result<(), StoreError> {
+        Err(Locked)
+    }
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError>;
     fn insert(&self, slot: Slot, key: &[u8]) -> Result<(), StoreError>;
 }
@@ -95,6 +100,10 @@ impl Vault for Platform {
 trait Provider {
     #[cfg(feature = "identity-bootstrap")]
     fn store(&self) -> (crate::KeyStore, &str);
+    #[cfg(feature = "identity-bootstrap")]
+    fn check_disabled(&self, _: Slot) -> Result<(), StoreError> {
+        Err(Locked)
+    }
     fn policy(&self) -> Policy;
     fn resolve(&self, slot: Slot) -> Result<Option<Box<dyn Operation + '_>>, StoreError>;
     fn provision(&self, _: Slot) -> Result<(), StoreError> {
@@ -129,6 +138,11 @@ impl<K: std::borrow::Borrow<WrappingKey>> Operation for Envelope<K> {
 
 impl Provider for WrappingKey {
     #[cfg(feature = "identity-bootstrap")]
+    fn check_disabled(&self, _: Slot) -> Result<(), StoreError> {
+        // Host-supplied material has no persistent provider slot.
+        Ok(())
+    }
+    #[cfg(feature = "identity-bootstrap")]
     fn store(&self) -> (crate::KeyStore, &str) {
         (crate::KeyStore::External, "headless")
     }
@@ -146,6 +160,10 @@ impl Provider for WrappingKey {
 }
 
 impl<V: Vault> Provider for V {
+    #[cfg(feature = "identity-bootstrap")]
+    fn check_disabled(&self, slot: Slot) -> Result<(), StoreError> {
+        self.require_absent(slot)
+    }
     #[cfg(feature = "identity-bootstrap")]
     fn store(&self) -> (crate::KeyStore, &str) {
         (crate::KeyStore::Platform, self.namespace())
@@ -201,6 +219,11 @@ impl std::fmt::Debug for Secrets<'_> {
 }
 
 impl<'a> Secrets<'a> {
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn check_disabled(&self) -> Result<(), StoreError> {
+        self.check()?;
+        self.provider.check_disabled(self.slot)
+    }
     #[cfg(feature = "identity-bootstrap")]
     pub(super) fn owner(&self) -> Custodian {
         self.slot.owner

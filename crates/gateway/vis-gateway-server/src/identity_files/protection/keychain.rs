@@ -23,10 +23,18 @@ fn string(s: CFStringRef) -> CFString {
     // SAFETY: private callers pass only framework CFString constants.
     unsafe { CFString::wrap_under_get_rule(s) }
 }
+#[derive(Clone, Copy)]
+pub(super) enum Request<'a> {
+    #[cfg(feature = "identity-bootstrap")]
+    Presence,
+    Read,
+    Insert(&'a [u8]),
+}
+
 pub(super) fn query(
     platform: &Platform,
     slot: Slot,
-    material: Option<&[u8]>,
+    request: Request<'_>,
 ) -> CFDictionary<CFString, CFType> {
     let service = match slot.owner {
         super::Custodian::Gateway => "vis.identity.gateway",
@@ -63,15 +71,18 @@ pub(super) fn query(
                 string(kSecUseAuthenticationUIFail).as_CFType(),
             ),
         ];
-        if let Some(bytes) = material {
-            pairs.push((
+        match request {
+            #[cfg(feature = "identity-bootstrap")]
+            Request::Presence => {}
+            Request::Insert(bytes) => pairs.push((
                 string(kSecValueData),
                 CFData::from_buffer(bytes).as_CFType(),
-            ));
-        } else {
-            // Return both from a single snapshot, never two lookups.
-            for field in [kSecReturnData, kSecReturnPersistentRef] {
-                pairs.push((string(field), CFBoolean::true_value().as_CFType()));
+            )),
+            Request::Read => {
+                // Return both from a single snapshot, never two lookups.
+                for field in [kSecReturnData, kSecReturnPersistentRef] {
+                    pairs.push((string(field), CFBoolean::true_value().as_CFType()));
+                }
             }
         }
         CFDictionary::from_CFType_pairs(&pairs)
@@ -112,8 +123,13 @@ fn startup_queries_forbid_authentication_ui() {
     };
     for owner in [Custodian::Gateway, Custodian::Human] {
         let slot = Slot { owner, id: [7; 32] };
-        for material in [None, Some([42u8; 32].as_slice())] {
-            let attrs = query(&platform, slot, material);
+        for request in [
+            #[cfg(feature = "identity-bootstrap")]
+            Request::Presence,
+            Request::Read,
+            Request::Insert(&[42; 32]),
+        ] {
+            let attrs = query(&platform, slot, request);
             assert_eq!(attrs.get(&ui).downcast::<CFString>().unwrap(), fail);
         }
     }
@@ -144,14 +160,52 @@ fn data_and_persistent_reference_are_required_together() {
     }
 }
 
+#[cfg(feature = "identity-bootstrap")]
+fn absent(status: i32) -> Result<(), StoreError> {
+    if status == errSecItemNotFound {
+        Ok(())
+    } else {
+        Err(StoreError::Locked)
+    }
+}
+
+#[cfg(all(test, feature = "identity-bootstrap"))]
+#[test]
+fn presence_requests_no_material_and_only_not_found_allows_disabled() {
+    let platform = Platform::private_group("A123456789.org.example.vis").unwrap();
+    let slot = Slot {
+        owner: super::Custodian::Gateway,
+        id: [7; 32],
+    };
+    let attrs = query(&platform, slot, Request::Presence);
+    // SAFETY: immutable framework constants. No Keychain operations.
+    let fields = unsafe { [kSecReturnData, kSecReturnPersistentRef, kSecValueData] };
+    for field in fields {
+        assert!(!attrs.contains_key(&string(field)));
+    }
+    assert_eq!(absent(errSecItemNotFound), Ok(()));
+    // Found, locked/auth failed, missing entitlement, interaction not allowed, unknown.
+    for status in [0, -25293, -34018, -25308, -1] {
+        assert_eq!(absent(status), Err(StoreError::Locked));
+    }
+}
+
 impl Vault for Platform {
     #[cfg(feature = "identity-bootstrap")]
     fn namespace(&self) -> &str {
         &self.group
     }
+    #[cfg(feature = "identity-bootstrap")]
+    fn require_absent(&self, slot: Slot) -> Result<(), StoreError> {
+        let attrs = query(self, slot, Request::Presence);
+        // SAFETY: the query requests no results; only OSStatus is needed.
+        let status =
+            unsafe { SecItemCopyMatching(attrs.as_concrete_TypeRef(), std::ptr::null_mut()) };
+        absent(status)
+    }
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError> {
         let mut result: CFTypeRef = std::ptr::null();
-        let attrs = query(self, slot, None);
+        let attrs = query(self, slot, Request::Read);
         // SAFETY: valid query and writable out pointer for a retained object.
         let status = unsafe { SecItemCopyMatching(attrs.as_concrete_TypeRef(), &mut result) };
         if status == errSecItemNotFound {
@@ -165,7 +219,7 @@ impl Vault for Platform {
         decode(&item).map(Some)
     }
     fn insert(&self, slot: Slot, key: &[u8]) -> Result<(), StoreError> {
-        let attrs = query(self, slot, Some(key));
+        let attrs = query(self, slot, Request::Insert(key));
         // SAFETY: attributes live across the call. No result requested.
         match unsafe { SecItemAdd(attrs.as_concrete_TypeRef(), std::ptr::null_mut()) } {
             0 => Ok(()),

@@ -122,9 +122,9 @@ impl Startup<'_> {
                     return Err(Conflict);
                 }
                 // Lost disk records do not make a surviving platform item vacant.
-                self.gateway.secrets.probe(false)?;
+                self.gateway.secrets.check_disabled()?;
                 if let Some(owner) = &self.local {
-                    owner.secrets.probe(false)?;
+                    owner.secrets.check_disabled()?;
                 }
                 return Ok(Some(locks));
             }

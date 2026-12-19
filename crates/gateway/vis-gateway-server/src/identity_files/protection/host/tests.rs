@@ -18,6 +18,12 @@ impl Vault for &Memory {
     fn namespace(&self) -> &'static str {
         "test-platform"
     }
+    fn require_absent(&self, slot: Slot) -> Result<(), StoreError> {
+        if self.0.borrow().contains_key(&slot.id) {
+            return Err(StoreError::Locked);
+        }
+        Ok(())
+    }
     fn find(&self, slot: Slot) -> Result<Option<Item>, StoreError> {
         self.0
             .borrow()

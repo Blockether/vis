@@ -53,6 +53,68 @@ fn denied(host: &Host, mode: IdentityMode, owner_only: bool, expected_reads: usi
     assert_eq!(snapshot(host), before);
 }
 
+struct PresenceOnly {
+    calls: RefCell<Vec<Custodian>>,
+    uncertain: bool,
+}
+
+impl Vault for &PresenceOnly {
+    fn namespace(&self) -> &'static str {
+        "test-platform"
+    }
+    fn require_absent(&self, slot: Slot) -> Result<(), StoreError> {
+        self.calls.borrow_mut().push(slot.owner);
+        if self.uncertain {
+            return Err(StoreError::Locked);
+        }
+        Ok(())
+    }
+    fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
+        panic!("disabled must not fetch key material")
+    }
+    fn insert(&self, _: Slot, _: &[u8]) -> Result<(), StoreError> {
+        panic!("disabled must not create keys")
+    }
+}
+
+#[test]
+fn disabled_only_checks_presence_before_enrollment() {
+    for local in [false, true] {
+        let host = Host::new("presence-only");
+        host.grant(local, true);
+        for upgrade in [false, true] {
+            if upgrade {
+                fs::write(host.home.join("vis.mdb"), b"legacy").unwrap();
+            }
+            for uncertain in [false, true] {
+                let before = snapshot(&host);
+                let vault = PresenceOnly {
+                    calls: RefCell::default(),
+                    uncertain,
+                };
+                let result = launch(&host.root, &host.home, Disabled, KeyStore::Auto, |_| {
+                    Ok(&vault)
+                });
+                if vault.uncertain {
+                    assert!(matches!(result, Err(StoreError::Locked)));
+                } else {
+                    assert!(result.unwrap().is_some());
+                }
+                let calls = vault.calls.borrow();
+                if local && !uncertain {
+                    assert!(matches!(
+                        calls.as_slice(),
+                        [Custodian::Gateway, Custodian::Human]
+                    ));
+                } else {
+                    assert!(matches!(calls.as_slice(), [Custodian::Gateway]));
+                }
+                assert_eq!(snapshot(&host), before);
+            }
+        }
+    }
+}
+
 #[test]
 fn unattended_first_use_upgrade_and_restart() {
     for (local, mode, wrong) in [(true, Local, Remote), (false, Remote, Local)] {

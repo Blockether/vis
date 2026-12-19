@@ -24,8 +24,11 @@ fn lookup_and_creation_pin_the_same_group_without_calling_keychain() {
     // SAFETY: immutable CFString constant from Security.framework.
     let group =
         unsafe { CFString::wrap_under_get_rule(security_framework_sys::item::kSecAttrAccessGroup) };
-    for material in [None, Some([42u8; 32].as_slice())] {
-        let query = keychain::query(&platform, SLOT, material);
+    for request in [
+        keychain::Request::Read,
+        keychain::Request::Insert(&[42; 32]),
+    ] {
+        let query = keychain::query(&platform, SLOT, request);
         assert_eq!(
             query
                 .get(&group)
