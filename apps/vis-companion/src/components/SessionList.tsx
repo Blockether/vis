@@ -678,6 +678,7 @@ export const SessionRow = memo(function SessionRow({
         />
       ) : (
         <SwipeActions
+          compactMenu
           paper={paper}
           label={title}
           isCurrent={isOpen || isPreviewed}

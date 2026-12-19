@@ -147,11 +147,14 @@ function RowActionMenu({
   actions,
   label,
   handle,
+  compact,
 }: {
   actions: SwipeAction[];
   label?: string;
+  compact: boolean;
   handle: RefObject<RowMenuHandle | null>;
 }) {
+  const width = compact ? 216 : MENU_WIDTH;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<MenuPosition | null>(null);
@@ -161,14 +164,14 @@ function RowActionMenu({
   const anchorRef = useRef<AnchorBox | null>(null);
   const openFrom = useCallback((anchor: AnchorBox) => {
     anchorRef.current = anchor;
-    setAt(menuPosition(anchor, MENU_WIDTH));
-  }, []);
+    setAt(menuPosition(anchor, width));
+  }, [width]);
   useImperativeHandle(
     handle,
     () => ({
-      openAt: (point) => openFrom(pointerAnchor(point, MENU_WIDTH)),
+      openAt: (point) => openFrom(pointerAnchor(point, width)),
     }),
-    [openFrom],
+    [openFrom, width],
   );
   const dismiss = useCallback(() => {
     anchorRef.current = null;
@@ -182,11 +185,11 @@ function RowActionMenu({
     const anchor = anchorRef.current ?? triggerRef.current?.getBoundingClientRect();
     const height = panel?.getBoundingClientRect().height;
     if (!height) return;
-    const placed = menuPosition(anchor, MENU_WIDTH, undefined, height);
+    const placed = menuPosition(anchor, width, undefined, height);
     if (!placed) return;
     if (placed.top !== at.top || placed.bottom !== at.bottom || placed.left !== at.left)
       setAt(placed);
-  }, [at]);
+  }, [at, width]);
 
   useEffect(() => {
     if (!at) return;
@@ -227,9 +230,10 @@ function RowActionMenu({
         <DotsIcon className="size-3.5" />
       </Button>
       {at && (
-        <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={at}>
+        <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={compact ? { ...at, width } : at}>
           <div
             ref={panelRef}
+            className={compact ? 'p-1' : undefined}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
@@ -252,9 +256,11 @@ function RowActionMenu({
             {menuActions.map((action, index) => (
               <Fragment key={action.key}>
                 {index > 0 && (menuActions[index - 1].menuGroup ?? 0) !== (action.menuGroup ?? 0) && (
-                  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator className={compact ? 'mx-2 border-edge' : undefined} />
                 )}
                 <DropdownMenuItem
+                  size={compact ? 'sm' : 'default'}
+                  className={compact ? 'mouse:min-h-6 [&_svg]:size-3' : undefined}
                   title={action.name ?? action.label}
                   icon={action.icon}
                   variant={action.tone === 'danger' ? 'destructive' : 'default'}
@@ -324,22 +330,19 @@ export function SwipeActions({
   isSelected = false,
   label,
   paper = 'panel',
+  compactMenu = false,
   alignMenuWithHeader = false,
   trailing,
 }: {
   actions: SwipeAction[];
   children: ReactNode;
-  /**
-   * The row is the one standing open elsewhere on the screen, and the list says so
-   * in its paper. The touch panel carries its own opaque slab over the drawer, so
-   * the standing paper has to BE that slab: a colour on the row behind it would be
-   * covered exactly where a finger reads the row.
-   */
+  /** Paint the open row on the opaque touch panel so it stays visible over the drawer. */
   isCurrent?: boolean;
   /** The selected range must cover the whole row, including the touch panel and actions. */
   isSelected?: boolean;
   label?: string;
   /** Put a settings row's desktop menu mark on its header action rail. */
+  compactMenu?: boolean;
   alignMenuWithHeader?: boolean;
   /** Opaque touch-row paper; selected and standing rows keep their own states. */
   paper?: 'panel' | 'set-sessions';
@@ -575,7 +578,7 @@ export function SwipeActions({
       <div
         className={`hidden shrink-0 items-center mouse:flex ${trailing ? ICON_END : alignMenuWithHeader ? 'pr-1 sm:pr-2' : LIST_EDGE_END}`}
       >
-        <RowActionMenu actions={actions} label={label} handle={menuRef} />
+        <RowActionMenu compact={compactMenu} actions={actions} label={label} handle={menuRef} />
       </div>
       {/* Layout sizes every action at the first touch, before the slide. A slide does not change
           these widths; only the row width or action count can change them. A focus

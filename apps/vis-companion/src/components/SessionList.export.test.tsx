@@ -39,6 +39,12 @@ describe('the export action of a session row', () => {
   it('groups desktop actions and skips missing groups', async () => {
     drawer({ turn_count: 3 }, { fork: vi.fn(), moveToGroup: vi.fn(), archive: vi.fn() });
     await userEvent.click(screen.getByRole('button', { name: `Actions for ${STORY_SESSION_ROW.title}` }));
+    const menu = screen.getByRole('dialog');
+    expect(menu.style.getPropertyValue('--menu-width')).toBe('216px');
+    for (const item of within(menu).getAllByRole('button')) {
+      expect(item.classList.contains('border-b')).toBe(false);
+      expect(item.classList.contains('[&_svg]:size-3')).toBe(true);
+    }
     const lines = screen.getAllByRole('separator');
     expect(lines.map((line) => line.nextElementSibling?.textContent)).toEqual(['Move', 'Fork', 'Archive']);
   });
