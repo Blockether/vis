@@ -361,7 +361,7 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
 const OFFSCREEN_ROW_CLASS =
   '[contain-intrinsic-height:auto_50px] mouse:[contain-intrinsic-height:auto_46px] mouse:@3xl:[contain-intrinsic-height:auto_32px] in-data-rows-settled:[content-visibility:auto]';
 
-function SessionStatusDot({ status, inProject }: { status: string; inProject: boolean }) {
+function SessionStatusDot({ status }: { status: string }) {
   const pulse = status === 'LIVE' || status.startsWith('HITL');
   return (
     <span
@@ -369,7 +369,6 @@ function SessionStatusDot({ status, inProject }: { status: string; inProject: bo
       aria-hidden="true"
       className={cn(
         'size-1.5',
-        inProject && 'rounded-full',
         status === 'IDLE' ? 'border border-current' : 'bg-current',
         pulse && 'animate-pulse motion-reduce:animate-none',
       )}
@@ -398,7 +397,7 @@ function SessionStatusMark({ status, inProject, renameBusy }: {
       {inProject && status === 'LIVE' ? (
         <LoadingIcon className="size-3.5 text-dialog-hint" />
       ) : (
-        <SessionStatusDot status={status} inProject={inProject} />
+        <SessionStatusDot status={status} />
       )}
       {status !== 'IDLE' && (
         <span className="sr-only" aria-hidden={inputDescription ? true : undefined}>{status}</span>

@@ -12,7 +12,7 @@ const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
 const textReach =
   'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
 const textBox =
-  'rounded-md border py-(--layout-hairline) emphasis-strong transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-100 motion-reduce:transition-none';
+  'border py-(--layout-hairline) emphasis-strong transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors duration-150 motion-reduce:transition-none';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60';
 // House rule: an icon control has no box. It is its glyph; ink, not fill, shows hover, and

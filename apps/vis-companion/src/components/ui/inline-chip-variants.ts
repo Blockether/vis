@@ -3,7 +3,7 @@ import { cva } from 'class-variance-authority';
 // A 12px icon, 1px padding and a transparent 1px edge fit the shortest text row.
 // Only the desktop transcript has room to center the chip in a taller line.
 export const inlineChip = cva(
-  'box-border inline-flex h-4 max-w-full align-top items-center whitespace-nowrap rounded-md border border-transparent py-(--layout-pixel) face-app type-control-caption emphasis-heading rhythm-chip',
+  'box-border inline-flex h-4 max-w-full align-top items-center whitespace-nowrap border border-transparent py-(--layout-pixel) face-app type-control-caption emphasis-heading rhythm-chip',
   {
     variants: {
       editing: { false: 'mouse:align-middle' },

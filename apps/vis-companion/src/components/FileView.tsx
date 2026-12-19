@@ -382,7 +382,7 @@ export function FileBody({
         <article className="w-full max-w-none px-(--layout-lg) py-(--layout-xxl) type-file-reader text-foreground
           [&_h1]:mb-(--layout-xl) [&_h1]:border-0 [&_h2]:mt-(--layout-action) [&_h2]:pb-(--layout-sm) [&_h3]:mt-(--layout-xxl)
           [&_p]:my-(--layout-lg) [&_p]:text-left [&_p]:hyphens-none [&_li]:my-(--layout-xs)
-          [&_code.bg-result-path]:rounded-sm [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-(--layout-xs) [&_code.bg-result-path]:text-fg">
+          [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-(--layout-xs) [&_code.bg-result-path]:text-fg">
           <Markdown>{file.lines.join("\n")}</Markdown>
         </article>
       )}

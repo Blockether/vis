@@ -3,7 +3,7 @@ import { PANEL_SIZES } from './menu-sizes';
 
 // Keep the menu and browse widths. Use the field width for a framed panel.
 export const popoverVariants = cva(
-  'absolute bottom-[var(--menu-bottom,auto)] left-[var(--menu-left)] top-[var(--menu-top,auto)] flex max-h-[min(var(--menu-max-height,70vh),calc(100vh-var(--menu-keyboard,0px)-var(--menu-top,0px)-24px))] flex-col overflow-hidden rounded-lg border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none',
+  'absolute bottom-[var(--menu-bottom,auto)] left-[var(--menu-left)] top-[var(--menu-top,auto)] flex max-h-[min(var(--menu-max-height,70vh),calc(100vh-var(--menu-keyboard,0px)-var(--menu-top,0px)-24px))] flex-col overflow-hidden border border-dialog-edge bg-panel shadow-float transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none',
   {
     variants: {
       size: {

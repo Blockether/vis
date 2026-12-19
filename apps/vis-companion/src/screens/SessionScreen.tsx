@@ -7605,7 +7605,7 @@ export function SessionScreen({
               {/* The composer card: the draft and its controls. Its own ground and frame set
                 it apart from the transcript; focus lights the frame. The queue and the
                 completion lists join its top edge, so its top corners go square under them. */}
-              <div data-composer-card className={`relative rounded-2xl border border-edge bg-input transition-colors ${visibleQueue.length || fileMatches.length || slashMatches.length ? 'rounded-t-none' : ''}`}
+              <div data-composer-card className="relative border border-edge bg-input transition-colors"
               >
                 <ComposerSuggestions
                   kind="files"
@@ -7627,7 +7627,7 @@ export function SessionScreen({
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`relative rounded-2xl border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
+                className={`relative border-0 bg-transparent transition-colors ${dropActive ? 'ring-1 ring-accent ring-inset' : ''}`}
               >
                 <ComposerPayloadShelf
                   attachments={shelvedAttachments}
@@ -7638,7 +7638,7 @@ export function SessionScreen({
                 {(composerNotice ||
                   (securePage && voiceModel?.status === 'downloading') ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
-                  <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center gap-(--layout-xs) whitespace-pre-line rounded-md border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+                  <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center gap-(--layout-xs) whitespace-pre-line border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ? (
                       <>
                         <span className="min-w-0 break-words">{composerNotice}</span>

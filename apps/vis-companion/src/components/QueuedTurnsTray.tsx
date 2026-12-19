@@ -86,9 +86,9 @@ export function QueuedTurnsTray({
 
   return (
     <>
-      {/* The queue joins the composer card's top edge, styled like the @file list: bold title, rounded rows, no rules. */}
+      {/* The queue joins the composer card's top edge, styled like the @file list: bold title, no rules. */}
       {queued.length > 0 && (
-        <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
+        <div data-chip-frame className="@container overflow-clip border border-b-0 border-edge bg-panel">
           <div className="flex items-center gap-(--layout-compact) px-(--layout-md) pt-(--layout-sm) pb-(--layout-xs) face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
             QUEUED
             {paused && (
@@ -139,7 +139,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex min-h-9 items-center gap-(--layout-md) rounded-md py-(--layout-compact) pr-(--layout-control) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-hairline)' : 'pl-(--layout-control)'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex min-h-9 items-center gap-(--layout-md) py-(--layout-compact) pr-(--layout-control) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-hairline)' : 'pl-(--layout-control)'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (

@@ -1,6 +1,6 @@
 import { cva } from 'class-variance-authority';
 
-export const segmentFrame = 'flex shrink-0 divide-x divide-field-edge overflow-hidden rounded-md border border-field-edge';
+export const segmentFrame = 'flex shrink-0 divide-x divide-field-edge overflow-hidden border border-field-edge';
 
 export const toggleGroupVariants = cva('flex max-w-full', {
   variants: {
@@ -18,7 +18,7 @@ export const toggleGroupItemVariants = cva(
     variants: {
       variant: {
         compact: 'inline-flex whitespace-nowrap px-(--layout-sm) type-control-badge focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-ink',
-        default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-8 min-w-0 rounded-md px-(--layout-control) focus-visible:ring-2 focus-visible:ring-accent/60 mouse:h-7',
+        default: '-ml-(--layout-pixel) border type-control-detail inline-flex h-8 min-w-0 px-(--layout-control) focus-visible:ring-2 focus-visible:ring-accent/60 mouse:h-7',
         segments: '-ml-(--layout-pixel) border type-control-detail -mt-(--layout-pixel) flex min-h-11 min-w-16 px-(--layout-md) transition-colors duration-150 focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent/30 motion-reduce:transition-none mouse:min-h-7',
       },
       pressed: {

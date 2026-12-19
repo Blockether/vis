@@ -210,7 +210,7 @@ function StatusDots({ agents }: { agents: readonly Subagent[] }) {
     <span className="flex shrink-0 items-baseline gap-(--layout-compact)" data-team-dots>
       <span role="img" aria-label={rows.map((agent) => `${agentLabel(agent, rows)} ${agentStatus(agent).text}`).join(', ')} className="flex translate-y-[calc(0.1875rem_-_0.5cap)] items-center gap-(--layout-xs)">
         {rows.slice(0, MAX_DOTS).map((agent) => (
-          <span key={agent.session_id} className={`size-1.5 rounded-full ${STATUS_DOT[agentStatus(agent).text]}`} />
+          <span key={agent.session_id} className={`size-1.5 ${STATUS_DOT[agentStatus(agent).text]}`} />
         ))}
       </span>
       {rest > 0 && <span aria-hidden="true" className="whitespace-nowrap text-dialog-hint">+{rest} more</span>}

@@ -2461,7 +2461,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   const hasNews = !isGroupRevealing && !isSessionRevealing
     && ((tally.unread ?? 0) > 0 || (tally.awaiting ?? 0) > 0);
   const counts = hasNews ? (
-    <span role="img" aria-label="New" title="New" className="block size-2 rounded-full bg-status-new" />
+    <span role="img" aria-label="New" title="New" className="block size-2 bg-status-new" />
   ) : null;
 
   // The project paints two sets: groups and loose sessions. A project without groups

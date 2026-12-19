@@ -31,7 +31,7 @@ const TOWER: Session[] = ['Bench nightly', 'Index rebuild', 'Disk alert'].map((t
 const POLISH = `
 /* Machine strip: a name with a status dot, no frame, age without brackets. */
 [role=group][aria-label=Machines] button { border-color: transparent; background: transparent; padding-inline: var(--layout-xs); }
-[role=group][aria-label=Machines] button::before { content: ''; width: 6px; height: 6px; border-radius: 9999px; background: var(--color-ok, #16a34a); }
+[role=group][aria-label=Machines] button::before { content: ''; width: 6px; height: 6px; background: var(--color-ok, #16a34a); }
 [role=group][aria-label=Machines] button span::before, [role=group][aria-label=Machines] button span::after { content: none; }
 [role=group][aria-label=Machines] button span { font-style: var(--preview-upright); }
 /* Project: one height, the count a plain number phrase, not spaced caps. */

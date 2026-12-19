@@ -40,7 +40,8 @@ it('offers sign-in for a project server that asks for it, and signs in at that s
   vi.spyOn(window, 'open').mockReturnValue(null);
   const client = gateway({ ...SERVER, needs_auth: true });
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign in to work' }));
+  fireEvent.click(await screen.findByText('Sign in required'));
+  expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
   await waitFor(() => expect(client.mcpAuthStart).toHaveBeenCalledExactlyOnceWith('work', PROJECT));
 });
 
@@ -324,9 +325,9 @@ it('keeps auth beside the name and collapses the editor from the same row', asyn
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   const row = await screen.findByRole('button', { name: 'Edit work' });
   const auth = screen.getByRole('button', { name: 'Sign in to work' });
-  expect(auth.textContent).toBe('');
-  expect(auth).toHaveClass('p-0', 'bg-transparent');
-  expect(row).toHaveTextContent('Sign in required');
+  expect(auth).toHaveTextContent('Sign in required');
+  expect(auth.querySelector('.lucide-log-in')).toBeNull();
+  expect(row).not.toContainElement(auth);
   expect(row).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(row);
   expect(row).toHaveAttribute('aria-expanded', 'true');

@@ -37,3 +37,36 @@ it('uses the layout catalog for spacing across Companion', () => {
   }
   expect(local).toEqual([]);
 });
+
+// Scan class lists and direct styling, including responsive variants and drag previews.
+function cornerStyle(line: string) {
+  const utility = /(?:^|[\s'"`:=])!?rounded(?=[-\s'"`!;]|$)(?!-(?:[trblse]{1,2}-)?none\b|\s*=)/;
+  const radius = /(?:border[\w-]*radius|--radius-[\w-]+)['"]?\s*[:=,]\s*['"]?([^\s;'",}\])]+)/gi;
+  const rect = /\br[xy]\s*=\s*["'{](?!0["'}])/;
+  for (const value of line.matchAll(radius)) {
+    if (!/^0(?:px)?$/.test(value[1])) return value;
+  }
+  return line.match(utility) ?? line.match(rect);
+}
+
+it('keeps corners square across Companion', () => {
+  for (const sample of ['"rounded"', 'sm:hover:rounded-full', 'rounded-t-[8px]', 'rounded-[3px]',
+    'border-radius: 50%', 'borderStartEndRadius: 4', "node.style.borderRadius = '6px'", '<rect rx={3} />']) {
+    expect(cornerStyle(sample), sample).toBeTruthy();
+  }
+  for (const sample of ['rounded-none', 'rounded-t-none', 'border-radius: 0px !important;', 'backgrounded']) {
+    expect(cornerStyle(sample), sample).toBeNull();
+  }
+  const local: string[] = [];
+  for (const { file, source } of sources) {
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ''));
+    code.split('\n').forEach((line, index) => {
+      if (line.trimStart().startsWith('//')) return;
+      // The canvas wire vocabulary includes a user-authored shape called rounded.
+      if (file === 'src/lib/canvas-vocabulary.ts' && line.trim() === "| 'rounded'") return;
+      const match = cornerStyle(line);
+      if (match) local.push(`${file}:${index + 1} ${match[0]}`);
+    });
+  }
+  expect(local).toEqual([]);
+});

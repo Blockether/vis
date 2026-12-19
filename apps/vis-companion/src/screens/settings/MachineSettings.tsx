@@ -39,7 +39,6 @@ import {
   McpIcon,
   MinusIcon,
   RefreshIcon,
-  SignInIcon,
   AddressIcon,
   AppIcon,
   ArrowOutIcon,
@@ -1869,7 +1868,7 @@ export function McpServersPanel({
           }
 
           const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
-          const StatusIcon = needsSignIn ? AccountKeyIcon : state.icon;
+          const StatusIcon = state.icon;
           const identity = (
             <>
               <TransportIcon transport={server.transport} favicon={server.favicon} />
@@ -1883,15 +1882,17 @@ export function McpServersPanel({
                     <Text variant="meta" title="Listed from a hand-written config file; edit it there.">Config file</Text>
                   )}
                 </span>
-                <span className={`flex max-w-full items-center gap-(--layout-xs) ${needsSignIn ? 'text-warn' : state.tone}`} title={state.label}>
-                  <StatusIcon className="size-3 shrink-0" />
-                  <Text variant="meta" ink="inherit" className="truncate">{needsSignIn ? 'Sign in required' : state.word}</Text>
-                </span>
+                {!needsSignIn && (
+                  <span className={`flex max-w-full items-center gap-(--layout-xs) ${state.tone}`} title={state.label}>
+                    <StatusIcon className="size-3 shrink-0" />
+                    <Text variant="meta" ink="inherit" className="truncate">{state.word}</Text>
+                  </span>
+                )}
               </span>
               {!server.is_managed && <Text variant="meta" className="min-w-0 truncate">{summary}</Text>}
             </>
           );
-          const row = 'flex min-h-13 min-w-0 flex-1 items-center gap-(--layout-gap) text-left';
+          const row = 'flex min-h-5 min-w-0 items-center gap-(--layout-gap) text-left';
           return (
             <div key={server.name} className="min-w-0" data-mcp-server={server.name}>
               <SwipeActions label={server.name} actions={actions} alignMenuWithHeader>
@@ -1902,20 +1903,23 @@ export function McpServersPanel({
                     aria-description={state.label}
                     className="flex min-w-0 flex-1 items-center gap-(--layout-lg)"
                   >
-                    {server.is_managed ? (
-                      <Button variant="plain" className={`${row} hover:text-accent-ink`} title={summary}
-                        aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
-                        onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
-                        {identity}
-                      </Button>
-                    ) : <span className={row} title={summary}>{identity}</span>}
-                    {needsSignIn && (
-                      <Button variant="outline" size="icon" aria-label={`Sign in to ${server.name}`}
-                        title={`Sign in to ${server.name}`} disabled={!idle}
-                        onClick={() => void rowActions.authorize(server)}>
-                        <SignInIcon className="size-4" />
-                      </Button>
-                    )}
+                    <div className="flex min-h-13 min-w-0 flex-1 flex-col justify-center py-(--layout-xs)">
+                      {server.is_managed ? (
+                        <Button variant="plain" className={`${row} flex-1 hover:text-accent-ink`} title={summary}
+                          aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
+                          onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
+                          {identity}
+                        </Button>
+                      ) : <span className={`${row} flex-1`} title={summary}>{identity}</span>}
+                      {needsSignIn && (
+                        <Button variant="plain" aria-label={`Sign in to ${server.name}`} disabled={!idle}
+                          className="ml-(--layout-indent) flex min-h-6 items-center gap-(--layout-xs) self-start text-warn transition-colors hover:text-accent-ink focus-visible:underline"
+                          onClick={() => void rowActions.authorize(server)}>
+                          <AccountKeyIcon className="size-3 shrink-0" />
+                          <Text variant="meta" ink="inherit">Sign in required</Text>
+                        </Button>
+                      )}
+                    </div>
                     {state.canRetry && !needsSignIn && !isScoped && (
                       <Button variant="outline" size="icon" aria-label={`Reconnect ${server.name}`}
                         title={`Reconnect ${server.name}`} disabled={!idle}

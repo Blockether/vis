@@ -209,7 +209,6 @@ function carryGhost(row: HTMLElement, at: LiftPoint): Ghost {
   element.style.margin = '0';
   element.style.pointerEvents = 'none';
   element.style.opacity = '0.92';
-  element.style.borderRadius = '12px';
   element.style.boxShadow = '0 12px 32px rgb(0 0 0 / 45%)';
   // Above the anchored-menu scrim (`z-50`), which is the highest thing a list screen
   // can have standing over it while a row is being carried.

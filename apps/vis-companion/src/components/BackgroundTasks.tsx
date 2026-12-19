@@ -253,7 +253,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
               <span className="truncate">{name}</span>
             </Button>
             <span className="inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
-              <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
+              <span aria-hidden className={`size-1.5 shrink-0 ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
               {elapsed(task.started_at, endedAt ?? clock)}
             </span>
             {ended ? <span className="text-dialog-hint">ended</span> : (

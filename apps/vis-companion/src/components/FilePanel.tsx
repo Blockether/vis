@@ -367,7 +367,7 @@ export function FilePanel({
           </div>
           {edges.left && <div className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-linear-to-r from-panel" />}
           {edges.right && <div className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-linear-to-l from-panel" />}
-          {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-dialog-hint/40" />}
+          {overflow && <div ref={thumb} className="pointer-events-none absolute bottom-0 h-0.5 bg-dialog-hint/40" />}
         </div>
         {tabArrow(false)}
         {files.length > 1 && (

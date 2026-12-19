@@ -71,6 +71,9 @@ describe('opening settings for a machine that already answered', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
     const add = await screen.findByRole('button', { name: 'Add an MCP server' });
     const files = await screen.findByText('files');
+    const current = document.querySelector('header [aria-current="page"]');
+    expect(current).toHaveTextContent(/^MCP servers$/);
+    expect(current).toHaveClass('emphasis-strong');
     expect(add.closest('header')).toBeNull();
     expect(add).toHaveTextContent('Add server');
     expect(files.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -523,7 +523,6 @@ export function AudioWaveform({
                 y={(WAVE_BOX - height) / 2}
                 width={WAVE_BAR}
                 height={height}
-                rx={1}
                 className={index < played ? 'fill-accent-ink' : 'meter-rest fill-footer-muted'}
               />
             );

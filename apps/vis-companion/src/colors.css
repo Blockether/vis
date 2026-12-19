@@ -222,8 +222,7 @@
    shadcn names already have a meaning in this app and keep it:
    - `accent` is the amber fill, the same as `primary`. A hover wash is `bg-white/5`.
    - `muted` is the quiet ink. The quiet ink in shadcn terms is `muted-foreground`.
-   - `input` is the ground of a field. The edge of a field is `field-edge`.
-   Corners: `rounded-md` on controls, `rounded-lg` on cards and floating layers. */
+   - `input` is the ground of a field. The edge of a field is `field-edge`. */
 @theme inline {
   --color-background: var(--bg);
   --color-foreground: var(--fg);

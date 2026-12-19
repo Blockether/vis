@@ -174,14 +174,9 @@
    `[data-theme='<id>']` blocks, with the default theme
    doubling as `:root`. Painting one is setting that attribute — nothing is fetched. */
 
-/* Square corners (user decision, trial): every radius step is 0. The steps stay, so
-   the classes keep naming control, card and float, and rounding comes back here alone. */
+/* Disable the default Tailwind radius scale. */
 @theme {
   --radius-*: initial;
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-2xl: 0px;
 }
 
 /* Transcript entry motion — keyframes, NOT `@starting-style` + transition.
@@ -1265,7 +1260,6 @@ iframe[data-scaled-preview] {
   content: '';
   width: 4px;
   height: 4px;
-  border-radius: 50%;
   background: currentColor;
   opacity: 0.6;
 }

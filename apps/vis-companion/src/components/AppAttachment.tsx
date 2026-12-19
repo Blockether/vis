@@ -374,7 +374,7 @@ function AppMark({ icon, state, className }: { icon?: LiveViewModel['icon']; sta
           aria-label={state || 'Connected'}
           title={state || 'Connected'}
           data-app-dot={state ? 'off' : 'on'}
-          className={`absolute -bottom-0.5 -right-0.5 size-[7px] rounded-full ring-2 ring-panel ${state ? 'bg-err-ink' : 'bg-ok-ink'}`}
+          className={`absolute -bottom-0.5 -right-0.5 size-[7px] ring-2 ring-panel ${state ? 'bg-err-ink' : 'bg-ok-ink'}`}
         />
       )}
     </span>

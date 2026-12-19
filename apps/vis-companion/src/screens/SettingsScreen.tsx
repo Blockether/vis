@@ -659,7 +659,7 @@ export function SettingsDialog({
                   <span className="shrink-0 text-dialog-hint">{' / '}</span>
                 </>
               )}
-              {needle ? 'Search' : title}
+              <span aria-current="page" className="max-w-[65%] shrink-0 truncate emphasis-strong">{needle ? 'Search' : title}</span>
             </Text>
           </span>
         )}

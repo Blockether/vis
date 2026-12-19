@@ -1288,7 +1288,7 @@ function PhoneFooterStats({ meta }: { meta: string }) {
       </Button>}
       {at && rest.length > 0 && (
         <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
-          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
+          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
             <div className="overflow-hidden text-ellipsis whitespace-nowrap">{rest.join(META_SEPARATOR)}</div>
           </PopoverContent>
         </Popover>
@@ -6518,7 +6518,7 @@ const HOVER_CLOSE_MS = 150;
 const CHIP_ICON = 'size-3';
 
 // A selected chip paints one band with the words: the selection colour on its box and
-// on its right margin, no rounded gap, no second band on its own label. iOS paints its
+// on its right margin, with no gap or second band on its own label. iOS paints its
 // own band, so it only drops the chip background there.
 const SELECTED_CHIP = [
   'data-[selected]:selection:bg-transparent',

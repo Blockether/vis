@@ -101,7 +101,7 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
       <div
         data-tally-track
         aria-hidden="true"
-        className="meter-track grid h-1.5 overflow-hidden rounded-full bg-edge-strong"
+        className="meter-track grid h-1.5 overflow-hidden bg-edge-strong"
         style={{ gridTemplateColumns: columns.join(' ') }}
       >
         {filled.map(({ label, tone }, index) => (

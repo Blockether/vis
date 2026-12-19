@@ -150,7 +150,7 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       className={cn('pane-header flex shrink-0 items-center gap-(--layout-xs) px-(--layout-sm) text-fg', wrapActions ? 'app-header-wrap min-h-13' : 'h-13', className)}
     >
       {leading}
-      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-md bg-hover px-(--layout-sm) type-pane-title rhythm-row emphasis-label">
+      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center bg-hover px-(--layout-sm) type-pane-title rhythm-row emphasis-label">
         <span className={wrapActions ? '[overflow-wrap:anywhere]' : 'truncate'}>{title}</span>
       </DialogTitle>
       {subtitle && (

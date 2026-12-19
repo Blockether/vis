@@ -41,9 +41,9 @@ export const itemChoiceVariants = cva(
   },
 );
 
-// OptionRow: a rounded row inset in its list; the keyboard option gets a quiet fill. A mouse gets a dense row; touch keeps 36px.
+// OptionRow: a row inset in its list; the keyboard option gets a quiet fill. A mouse gets a dense row; touch keeps 36px.
 export const itemOptionVariants = cva(
-  'grid min-h-9 w-full gap-(--layout-md) rounded-md px-(--layout-control) py-(--layout-compact) mouse:min-h-6 mouse:py-(--layout-hairline) text-left transition-colors duration-150 motion-reduce:transition-none',
+  'grid min-h-9 w-full gap-(--layout-md) px-(--layout-control) py-(--layout-compact) mouse:min-h-6 mouse:py-(--layout-hairline) text-left transition-colors duration-150 motion-reduce:transition-none',
   {
     variants: {
       selected: {
