@@ -150,7 +150,7 @@ import { sheetDismissed } from '../lib/image-file';
 import { AttachImageContext } from '../lib/attach-image';
 import type { GatewayClient } from '../lib/gateway';
 import { attachmentUploadKey } from '../lib/attachment-identity';
-import { holdKeyboardAcrossSheet, isEnterSendKeyboard, keepKeyboard } from '../lib/keyboard';
+import { holdKeyboardAcrossSheet, isSubmitEnter, keepKeyboard } from '../lib/keyboard';
 import {
   isCaretOnFirstLine,
   isCaretOnLastLine,
@@ -7762,9 +7762,7 @@ export function SessionScreen({
                         acceptPrediction();
                         return;
                       }
-                      // Asked per keystroke, so a keyboard folded onto a tablet
-                      // mid-session changes the answer without a remount.
-                      const enterSends = isEnterSendKeyboard();
+                      const enterSends = isSubmitEnter(event.nativeEvent);
                       if (fileMatches.length) {
                         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                           event.preventDefault();
@@ -7775,7 +7773,7 @@ export function SessionScreen({
                           return;
                         }
                         if (
-                          (event.key === 'Tab' || (event.key === 'Enter' && enterSends)) &&
+                          (event.key === 'Tab' || enterSends) &&
                           selectedFile
                         ) {
                           event.preventDefault();
@@ -7890,15 +7888,7 @@ export function SessionScreen({
                           return;
                         }
                       }
-                      // On a phone Return is the NEW LINE key: there is no Shift to
-                      // hold on an on-screen keyboard, so a submitting Enter makes a
-                      // paragraph impossible to type. Send is the send button.
-                      if (
-                        enterSends &&
-                        event.key === 'Enter' &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
+                      if (enterSends) {
                         event.preventDefault();
                         if (
                           selectedSlash &&

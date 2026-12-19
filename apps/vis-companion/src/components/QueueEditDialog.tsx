@@ -4,6 +4,7 @@ import {
   pendingFromGateway, rejectionNotice, type AttachmentLimits, type PendingAttachment,
 } from '../lib/attachments';
 import { insertImageReferences, referencedAttachments } from '../lib/composer-images';
+import { isSubmitEnter } from '../lib/keyboard';
 import type { GatewayClient } from '../lib/gateway';
 import type { QueuedTurn } from '../lib/types';
 import {
@@ -31,7 +32,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   const tid = item.turnId;
   const frame = useRef<HTMLElement>(null);
   const dialogKey = useDialogFocus(frame, () => void finish(false), (event) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if ((event.target === editor.current || event.ctrlKey || event.metaKey) && isSubmitEnter(event.nativeEvent)) {
       event.preventDefault();
       event.stopPropagation();
       void finish(true);

@@ -421,6 +421,25 @@ describe('queue order', () => {
     expect(hint).not.toBeInTheDocument();
   });
 
+  it('uses the same Enter shortcuts when editing a queued message', async () => {
+    const editQueuedTurn = vi.fn().mockResolvedValue(other);
+    renderSessionScreen({client: {cachedQueuedTurns: () => [waiting, other, last], editQueuedTurn}});
+    fireEvent.click(await screen.findByRole('button', {name: 'Edit queued message 2'}));
+    const editor = await screen.findByLabelText('Queued message text');
+    const media = window.matchMedia;
+    window.matchMedia = (query) => ({...media(query), matches: query === '(pointer: fine)'});
+    try {
+      expect(fireEvent.keyDown(editor, {key: 'Enter', shiftKey: true})).toBe(true);
+      expect(fireEvent.keyDown(editor, {key: 'Enter', ctrlKey: true, isComposing: true})).toBe(true);
+      fireEvent.change(editor, {target: {value: 'New text'}});
+      fireEvent.keyDown(editor, {key: 'Enter'});
+      await waitFor(() => expect(editor).not.toBeInTheDocument());
+      expect(editQueuedTurn.mock.calls.at(-1)?.[3]).toBe('save');
+    } finally {
+      window.matchMedia = media;
+    }
+  });
+
   it.each(['save', 'cancel'])('edits one row without touching the draft: %s', async (action) => {
     const editQueuedTurn = vi.fn().mockResolvedValueOnce(other)
       .mockResolvedValue({ ...other, request: 'New text', preview: 'New text' });

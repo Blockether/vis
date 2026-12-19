@@ -142,17 +142,10 @@ export function holdKeyboardAcrossSheet(
   };
 }
 
-/**
- * Does a bare Enter SEND the message?
- *
- * With a hardware keyboard it does, and Shift+Enter makes the new line. On a phone
- * the Return key IS the new-line key: the on-screen keyboard has no modifier to
- * hold, so a bare Enter that submits makes a multi-line message impossible to type
- * and fires the turn on the first paragraph break.
- *
- * Read it PER KEYSTROKE, never once at mount: a keyboard is folded onto an iPad
- * mid-session, and the answer has to change with it.
- */
-export function isEnterSendKeyboard(matches: boolean = hasHardwarePointer()): boolean {
-  return matches;
+// A phone needs Return for new lines. Check on each press so connecting
+// a trackpad or opening the software keyboard changes the next Return.
+export function isSubmitEnter(event: KeyboardEvent): boolean {
+  if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+  if (event.shiftKey || event.altKey) return false;
+  return event.ctrlKey || event.metaKey || (hasHardwarePointer() && !isSoftKeyboardUp());
 }

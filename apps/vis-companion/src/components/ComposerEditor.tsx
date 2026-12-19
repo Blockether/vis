@@ -134,6 +134,7 @@ export function ComposerEditor({
         ref={editorRef as RefObject<HTMLDivElement | null>}
         role="textbox"
         aria-multiline="true"
+        enterKeyHint="enter"
         aria-disabled={disabled || undefined}
         aria-placeholder={placeholder}
         data-placeholder={placeholder}

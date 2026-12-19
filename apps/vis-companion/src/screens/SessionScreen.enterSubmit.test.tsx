@@ -56,3 +56,25 @@ describe('Return in the composer', () => {
     expect(submitTurn).not.toHaveBeenCalled();
   });
 });
+
+it.each(['ctrlKey', 'metaKey'])('allows %s+Enter on a touch device', async (modifier) => {
+  pointer('coarse');
+  const submitTurn = vi.fn(() => Promise.resolve(null));
+  renderSessionScreen({client: {submitTurn}});
+  const field = await screen.findByLabelText('Message Vis');
+  fireEvent.change(field, {target: {value: 'Two lines\nhere'}});
+  fireEvent.keyDown(field, {key: 'Enter', [modifier]: true});
+  await waitFor(() => expect(submitTurn).toHaveBeenCalledOnce());
+});
+
+it('leaves composition and modified line breaks to the editor', async () => {
+  pointer('fine');
+  const submitTurn = vi.fn(() => Promise.resolve(null));
+  renderSessionScreen({client: {submitTurn}});
+  const field = await screen.findByLabelText('Message Vis');
+  fireEvent.change(field, {target: {value: 'Text'}});
+  for (const modifiers of [{isComposing: true}, {keyCode: 229}, {shiftKey: true}, {altKey: true}]) {
+    expect(fireEvent.keyDown(field, {key: 'Enter', ...modifiers})).toBe(true);
+  }
+  expect(submitTurn).not.toHaveBeenCalled();
+});

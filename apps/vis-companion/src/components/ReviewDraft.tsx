@@ -1,6 +1,7 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { APP_ACTION_WORDS, isRetryable, type AppActionResult, type AppActionStatus } from '../lib/app-actions';
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '../lib/live-view';
+import { isSubmitEnter } from '../lib/keyboard';
 import { useReviewState } from '../lib/review-memory';
 import { CloseIcon, EnterIcon } from './icons';
 import { Button } from './ui/button';
@@ -39,11 +40,6 @@ export function ActionStatus({ status, isOnBand = false }: ActionStatusProps) {
       {APP_ACTION_WORDS[status]}
     </span>
   );
-}
-
-function isSaveShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
-  return event.key === 'Enter' && (event.metaKey || event.ctrlKey)
-    && !event.nativeEvent.isComposing && event.keyCode !== 229;
 }
 
 interface DraftEditorProps {
@@ -150,6 +146,7 @@ export function DraftEditor({
           value={text}
           aria-invalid={isTooLong || Boolean(failureReason) || undefined}
           aria-label={label}
+          enterKeyHint="enter"
           aria-keyshortcuts="Meta+Enter Control+Enter Escape"
           disabled={isBusy}
           onChange={(event) => {
@@ -157,10 +154,9 @@ export function DraftEditor({
             if (!isBusy && !isConflict) setOutcome({ status: 'idle' });
           }}
           onKeyDown={(event) => {
-            if (isSaveShortcut(event) && (!isBlank || isBlankAllowed) && !isTooLong && !saving.current) {
-              event.preventDefault();
-              void save();
-            }
+            if (!isSubmitEnter(event.nativeEvent)) return;
+            event.preventDefault();
+            if ((!isBlank || isBlankAllowed) && !isTooLong && !isWaiting && !saving.current) void save();
           }}
         />
         <DraftSubmit
