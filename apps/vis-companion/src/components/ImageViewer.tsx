@@ -659,7 +659,7 @@ export function ImageViewer({
             <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
               <div className="absolute bottom-full left-1/2 mb-(--layout-xxl) -translate-x-1/2">
                 <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
-                  className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] overflow-clip')}>
+                  className={settingsClass}>
                   {!selectionOpen && widthSlider}
                   <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
                     <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
@@ -669,7 +669,7 @@ export function ImageViewer({
                 </DropdownMenuContent>
                 {editable && !selectionOpen && (
                   <DropdownMenuContent hidden={panel !== 'colour'} size="sm" label="Image colours"
-                    className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] overflow-clip')}>
+                    className={settingsClass}>
                     {colours}
                   </DropdownMenuContent>
                 )}
@@ -732,11 +732,13 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
   }
 }
 
-function placeMenu(list: HTMLElement, action: HTMLElement, frame: DOMRect, left: number, top: number) {
+const settingsClass = cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] space-y-(--layout-sm) overflow-clip');
+
+function placeMenu(list: HTMLElement, frame: DOMRect, left: number, top: number) {
   const x = Math.max(8, Math.min(left, frame.width - list.offsetWidth - 8));
   const y = Math.max(56, Math.min(top, frame.height - 64 - list.offsetHeight));
-  list.style.left = x - action.offsetLeft + 'px';
-  list.style.top = y - action.offsetTop + 'px';
+  list.style.left = x + 'px';
+  list.style.top = y + 'px';
   return { x, y };
 }
 
@@ -748,7 +750,7 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
   colours: ReactNode;
   widthSlider: ReactNode;
 }) {
-  const isText = Boolean(onEdit);
+  const trigger = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const manual = useRef<{ x: number; y: number } | null>(null);
@@ -757,7 +759,7 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
     const action = toolbar.current;
     const frame = action?.parentElement?.getBoundingClientRect();
     if (!frame || !action || !menu.current) return;
-    manual.current = placeMenu(menu.current, action, frame, left - frame.left, top - frame.top);
+    manual.current = placeMenu(menu.current, frame, left - frame.left, top - frame.top);
   }
   useLayoutEffect(() => {
     if (!open) {
@@ -768,61 +770,58 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
     const viewer = action?.parentElement;
     const box = viewer?.querySelector('[data-slot="selection-box"]');
     const picture = box?.parentElement;
-    if (!action || !viewer || !box || !picture) return;
+    const dots = trigger.current;
+    if (!dots || !viewer || !box || !picture) return;
 
-    // Keep the touch target outside the zoom transform and clear of resize handles.
-    const position = () => {
+    // Align the first dot with the corner. Include the layout margin in the
+    // menu anchor and keep the hit area clear of the resize handle.
+    const positionTrigger = () => {
       const frame = viewer.getBoundingClientRect();
       const bounds = box.getBoundingClientRect();
-      const right = bounds.right - frame.left;
-      const top = bounds.top - frame.top;
-      const bottom = bounds.bottom - frame.top;
-      const side = right + 20 <= frame.width - 22;
-      const x = Math.max(22, Math.min(frame.width - 22, side ? right + 20 : right));
-      const y = Math.max(68, Math.min(frame.height - 76, side ? top : top >= 88 ? top - 20 : bottom + 20));
-      action.style.left = x - action.offsetWidth / 2 + 'px';
-      action.style.top = y - action.offsetHeight / 2 + 'px';
-      const list = menu.current;
-      if (list) {
-        if (manual.current) {
-          manual.current = placeMenu(list, action, frame, manual.current.x, manual.current.y);
-          return;
-        }
-        const farRight = frame.width - list.offsetWidth - 8;
-        let left = Math.max(8, Math.min(x - 8, farRight));
-        const height = list.offsetHeight;
-        // Text grows downwards. Keep the menu clear of both the mark and its trigger.
-        const above = Math.min(top - 8, y - 24) - height;
-        const below = Math.max(bottom + 8, y + 24);
-        const maxTop = frame.height - 64 - height;
-        let menuTop = above;
-        if (above < 56) {
-          // A label grows right and down. Prefer its left side, then leave room at the right edge.
-          const before = bounds.left - frame.left - list.offsetWidth - 8;
-          if (isText && (before >= 8 || farRight >= x + 24)) {
-            left = before >= 8 ? before : farRight;
-            menuTop = top;
-          } else {
-            menuTop = isText ? maxTop : below;
-          }
-        }
-        placeMenu(list, action, frame, left, menuTop);
-      }
+      const gap = parseFloat(getComputedStyle(dots).marginLeft) || 0;
+      const left = Math.max(0, Math.min(bounds.right - frame.left, frame.width - 16 - gap));
+      const top = Math.max(0, Math.min(bounds.top - frame.top - 3, frame.height - 16));
+      dots.style.left = left + 'px';
+      dots.style.top = top + 'px';
+      return { frame, left: left + gap, top };
     };
-    position();
-    const changes = new MutationObserver(position);
-    // Keep the open menu under the pointer as the font slider resizes the label.
-    if (!open) changes.observe(box, { attributes: true });
+    let anchor = positionTrigger();
+    const positionMenu = () => {
+      const { frame, left, top } = anchor;
+      const list = menu.current;
+      if (!list) return;
+      if (manual.current) {
+        manual.current = placeMenu(list, frame, manual.current.x, manual.current.y);
+        return;
+      }
+      const corner = top + 3;
+      const above = corner - 8 - list.offsetHeight;
+      placeMenu(list, frame, left - list.offsetWidth, above >= 56 ? above : corner + 20);
+    };
+    positionMenu();
+    // Only the dots follow a growing mark. The slider stays under the pointer.
+    const selectionChanges = new MutationObserver(positionTrigger);
+    selectionChanges.observe(box, { attributes: true });
+    const changes = new MutationObserver(() => {
+      anchor = positionTrigger();
+      positionMenu();
+    });
     changes.observe(picture, { attributes: true });
-    const resize = new ResizeObserver(position);
+    const resize = new ResizeObserver(() => {
+      // The first resize notification can arrive after the slider has moved.
+      const next = positionTrigger();
+      if (next.frame.width !== anchor.frame.width || next.frame.height !== anchor.frame.height) anchor = next;
+      positionMenu();
+    });
     resize.observe(viewer);
     resize.observe(picture);
     if (menu.current) resize.observe(menu.current);
     return () => {
+      selectionChanges.disconnect();
       changes.disconnect();
       resize.disconnect();
     };
-  }, [open, isText]);
+  }, [open]);
 
   const handle = (
     <Button nativeClick size="icon" variant="ghost" aria-label="Move menu" title="Move menu"
@@ -852,14 +851,14 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
     </Button>
   );
   return (
-    <div ref={toolbar} className="absolute">
-      <Button nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
-        aria-expanded={open} className="after:size-8" onClick={onToggle}>
+    <div ref={toolbar} className="absolute left-0 top-0">
+      <Button ref={trigger} nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
+        aria-expanded={open} className="absolute ml-(--layout-compact) after:left-0 after:translate-x-0" onClick={onToggle}>
         <DotsIcon className="size-4" />
       </Button>
       {open && (
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
-          className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)] overflow-clip')}>
+          className={cn(settingsClass, 'absolute z-10')}>
           {onEdit && (
             <div className="flex items-center pr-(--layout-menu-inset)">
               <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title="Edit text" aria-label="Edit text"

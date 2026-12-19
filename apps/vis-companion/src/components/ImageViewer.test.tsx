@@ -141,12 +141,14 @@ describe('ImageViewer', () => {
     expect(control('Red pen').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-menu');
     act(() => control('Adjustments').click());
     const menu = control('Reset zoom').closest('[data-slot="dropdown-menu-content"]');
-    expect(menu).toHaveClass('bg-menu');
+    expect(menu).toHaveClass('bg-menu', 'space-y-(--layout-sm)');
     const rows = menu!.querySelectorAll('[data-slot="dropdown-menu-item"]');
     expect(rows).toHaveLength(2);
     for (const row of rows) {
       expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
-      expect(row.querySelector('input[type="range"]')).toBeVisible();
+      const slider = row.querySelector('input[type="range"]');
+      expect(slider).toBeVisible();
+      expect(slider).toHaveClass('[&::-webkit-slider-thumb]:size-3', '[&::-moz-range-thumb]:size-3');
     }
   });
 
@@ -717,10 +719,13 @@ describe('a mouse while the pen is out', () => {
     }
     const trigger = control('Selection actions');
     expect(trigger.querySelector('svg')).toHaveAttribute('fill', 'none');
+    expect(trigger).toHaveClass('ml-(--layout-compact)');
+    // jsdom does not load the layout stylesheet.
+    trigger.style.marginLeft = '6px';
     const toolbar = trigger.parentElement!;
     const box = document.querySelector<HTMLElement>('[data-slot="selection-box"]')!;
     toolbar.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
-    box.getBoundingClientRect = () => new DOMRect(210, 230, parseFloat(box.style.width) * 3, 24);
+    box.getBoundingClientRect = () => new DOMRect(410, 230, parseFloat(box.style.width) * 3, 24);
     act(() => trigger.click());
     const menu = toolbar.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
     Object.defineProperty(menu, 'offsetHeight', { value: 128 });
@@ -729,7 +734,11 @@ describe('a mouse while the pen is out', () => {
     const menuTop = parseFloat(menu.style.top);
     expect(menuTop).toBeGreaterThanOrEqual(56);
     expect(menuTop + menu.offsetHeight).toBeLessThan(box.getBoundingClientRect().top);
-    const left = toolbar.style.left;
+    const left = menu.style.left;
+    expect(menu).toHaveClass('space-y-(--layout-sm)');
+    expect(parseFloat(trigger.style.left)).toBeCloseTo(box.getBoundingClientRect().right);
+    expect(parseFloat(trigger.style.top)).toBeCloseTo(box.getBoundingClientRect().top - 3);
+    expect(parseFloat(left) + menu.offsetWidth).toBeCloseTo(parseFloat(trigger.style.left) + 6);
     const originalWidth = box.style.width;
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
     const range = document.querySelector<HTMLInputElement>('input[aria-label="Font size"]')!;
@@ -740,22 +749,21 @@ describe('a mouse while the pen is out', () => {
     });
     expect(range).toHaveAttribute('aria-valuetext', '36px');
     expect(box.style.width).not.toBe(originalWidth);
-    expect(toolbar.style.left).toBe(left);
+    expect(parseFloat(trigger.style.left)).toBeCloseTo(box.getBoundingClientRect().right);
+    expect(menu.style.left).toBe(left);
     expect(parseFloat(menu.style.top)).toBe(menuTop);
     box.getBoundingClientRect = () => new DOMRect(210, 80, 180, 52);
     await act(async () => { stage.dataset.layout = 'top-left'; });
-    expect(parseFloat(menu.style.left)).toBeGreaterThan(box.getBoundingClientRect().right);
-    expect(parseFloat(menu.style.top)).toBeLessThan(box.getBoundingClientRect().bottom);
-    box.getBoundingClientRect = () => new DOMRect(420, 80, 180, 52);
-    await act(async () => { stage.dataset.layout = 'top-center'; });
-    expect(parseFloat(menu.style.left) + menu.offsetWidth).toBeLessThan(box.getBoundingClientRect().left);
+    expect(parseFloat(menu.style.left) + menu.offsetWidth).toBeCloseTo(box.getBoundingClientRect().right + 6);
+    expect(parseFloat(menu.style.top)).toBe(100);
     toolbar.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 320, 667);
     box.getBoundingClientRect = () => new DOMRect(60, 80, 180, 52);
     await act(async () => { stage.dataset.layout = 'narrow'; });
-    expect(parseFloat(menu.style.top)).toBeGreaterThan(400);
+    expect(parseFloat(menu.style.left)).toBe(8);
+    expect(parseFloat(menu.style.top)).toBe(100);
     expect(parseFloat(menu.style.top) + menu.offsetHeight).toBeLessThanOrEqual(667 - 64);
     act(() => trigger.click());
-    expect(toolbar.style.left).not.toBe(left);
+    expect(parseFloat(trigger.style.left)).toBe(240);
     act(() => trigger.click());
     const style = document.documentElement.style;
     style.setProperty('--annotation-family', 'monospace');
