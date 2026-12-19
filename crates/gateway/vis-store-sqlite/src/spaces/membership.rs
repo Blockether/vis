@@ -1,6 +1,9 @@
 //! Private host policy. The host authenticates the actor for each command and
 //! serializes it with identity revocation. An address or snapshot is not a token.
 //! After a backup restore, reconcile membership before accepting commands.
+mod invitations;
+pub use invitations::Invitation;
+
 use super::{Connection, Error, Result, SpaceId, Spaces};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use vis_crypto::genesis::{Genesis, HumanId, Participant};
@@ -13,7 +16,17 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_member (
     generation INTEGER NOT NULL CHECK(generation>0),
     PRIMARY KEY(space, participant), UNIQUE(space,generation)
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS space_owner ON space_member(space) WHERE role='owner';";
+CREATE UNIQUE INDEX IF NOT EXISTS space_owner ON space_member(space) WHERE role='owner';
+CREATE TABLE IF NOT EXISTS space_invite (
+    id BLOB PRIMARY KEY CHECK(length(id)=32),
+    space BLOB NOT NULL REFERENCES space(id),
+    issuer BLOB NOT NULL, issuer_generation INTEGER NOT NULL,
+    recipient BLOB NOT NULL, revision INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('admin','member','guest')),
+    issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK(expires_at>issued_at),
+    consumed_at INTEGER, revoked_at INTEGER,
+    CHECK(consumed_at IS NULL OR (revoked_at IS NULL AND consumed_at>=issued_at AND consumed_at<expires_at))
+) STRICT;";
 
 fn denied() -> Error {
     Error::Invalid("Council membership denied")
@@ -70,6 +83,20 @@ impl Role {
         }
     }
 
+    fn parse(name: &str) -> Result<Self> {
+        match name {
+            "owner" => Ok(Self::Owner),
+            "admin" => Ok(Self::Admin),
+            "member" => Ok(Self::Member),
+            "guest" => Ok(Self::Guest),
+            _ => Err(denied()),
+        }
+    }
+
+    fn may_add(self, who: &Address, role: Self) -> bool {
+        self.manages(role) && (!who.is_session() || self == Self::Owner)
+    }
+
     fn manages(self, role: Self) -> bool {
         match self {
             Self::Owner => role != Self::Owner,
@@ -121,13 +148,7 @@ fn lookup(
     let Some((name, generation, revision)) = row else {
         return Ok(None);
     };
-    let role = match name.as_str() {
-        "owner" => Role::Owner,
-        "admin" => Role::Admin,
-        "member" => Role::Member,
-        "guest" => Role::Guest,
-        _ => return Err(denied()),
-    };
+    let role = Role::parse(&name)?;
     Ok(Some(Membership {
         space: space.clone(),
         actor: actor.clone(),
@@ -163,18 +184,25 @@ impl Spaces {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let read = |who| lookup(&tx, &self.gateway, &actor.space, who);
+        Self::apply(&tx, &self.gateway, actor, change)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn apply(
+        tx: &rusqlite::Transaction<'_>,
+        gateway: &str,
+        actor: &Membership,
+        change: Change<'_>,
+    ) -> Result<()> {
+        let read = |who| lookup(tx, gateway, &actor.space, who);
         if read(&actor.actor)?.as_ref() != Some(actor) {
             return Err(denied());
         }
         let role = actor.role;
         let (target, next) = match change {
             Change::Leave if role != Role::Owner => (&actor.actor, None),
-            Change::Join(who, new)
-                if role.manages(new)
-                    && (!who.is_session() || role == Role::Owner)
-                    && read(who)?.is_none() =>
-            {
+            Change::Join(who, new) if role.may_add(who, new) && read(who)?.is_none() => {
                 (who, Some(new))
             }
             Change::SetRole(who, new)
@@ -192,7 +220,6 @@ impl Spaces {
         tx.execute("INSERT INTO space_member(space,participant,role,generation) VALUES (?1,?2,?3,?4)
             ON CONFLICT(space,participant) DO UPDATE SET role=excluded.role,generation=excluded.generation",
             params![actor.space.to_bytes(),target.0,next.map(Role::name),generation])?;
-        tx.commit()?;
         Ok(())
     }
 }

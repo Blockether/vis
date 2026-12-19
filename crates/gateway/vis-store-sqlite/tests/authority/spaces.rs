@@ -1,3 +1,6 @@
+#[path = "spaces/invitations.rs"]
+mod invitations;
+
 use super::{Kind, party};
 use std::{fs, path::Path};
 use vis_crypto::genesis::Participant;
