@@ -145,6 +145,13 @@
   min-height: var(--layout-project-row);
 }
 
+/* Keep the gap inside the measured body so it closes with the fields. */
+@utility settings-expanded {
+  &:not(:empty) {
+    padding-top: var(--layout-sm);
+  }
+}
+
 @utility settings-content {
   --layout-row: var(--layout-project-row);
   --layout-section: var(--layout-sm);

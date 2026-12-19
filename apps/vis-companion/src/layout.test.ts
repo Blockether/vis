@@ -70,3 +70,18 @@ it('keeps corners square across Companion', () => {
   }
   expect(local).toEqual([]);
 });
+
+it('uses shared spacing inside expanded settings', () => {
+  const missing: string[] = [];
+  for (const { file, source } of sources) {
+    const settings = file.startsWith('src/screens/settings/');
+    if (!settings && !['src/components/Machines.tsx', 'src/components/ProviderAuth.tsx'].includes(file)) continue;
+    // Engine lists can mount directly without a collapse animation.
+    const bodies = /<(?:CollapsibleContent\b|SettingsItemList\s+className=)[^>]*>/g;
+    for (const [tag] of source.matchAll(bodies)) {
+      if (!tag.includes('settings-expanded') || /\bp[ty]-/.test(tag)) missing.push(`${file}: ${tag}`);
+    }
+  }
+  expect(missing).toEqual([]);
+  expect(readFileSync('src/layout.css', 'utf8')).toContain('@utility settings-expanded');
+});

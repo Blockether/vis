@@ -81,7 +81,7 @@ export function ModelsField({
         <SettingsDisclosure icon={<Icon className="size-4" />} label={toggle.label}
           value={value.mode === 'custom' ? summary ?? 'Custom' : `Recommended · ${summary}`}
           isOpen={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)} />
-        <CollapsibleContent id={body} open={expanded} className="pl-(--layout-indent)">{content}</CollapsibleContent>
+        <CollapsibleContent id={body} open={expanded} className="settings-expanded pl-(--layout-indent)">{content}</CollapsibleContent>
       </div>
     );
   }
@@ -94,7 +94,7 @@ export function ModelsField({
         <Text variant="meta">{summary}</Text>
         <ChevronIcon open={expanded} className="size-3.5 shrink-0 text-dialog-hint" />
       </Item>
-      <CollapsibleContent id={body} open={expanded}>
+      <CollapsibleContent id={body} open={expanded} className="settings-expanded">
         {content}
       </CollapsibleContent>
     </div>

@@ -573,7 +573,7 @@ export function SettingsDialog({
         {isAdding ? 'Cancel adding a machine' : 'Add machine'}
       </Button>
       {isAdding && (
-        <div ref={addRef} className="px-(--layout-gutter) pb-(--layout-sm)">
+        <div ref={addRef} className="settings-expanded px-(--layout-gutter) pb-(--layout-sm)">
           <AddMachine
             onAdd={async (conn, makeActive) => {
               await onAddMachine(conn, makeActive);

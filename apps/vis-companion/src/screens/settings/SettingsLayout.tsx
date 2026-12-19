@@ -107,7 +107,7 @@ export function SettingsColumn({
           {titleBlock}
         </SettingsHeader>
       </header>
-      {fold ? <CollapsibleContent open={fold.isOpen}>{body}</CollapsibleContent> : body}
+      {fold ? <CollapsibleContent open={fold.isOpen} className="settings-expanded">{body}</CollapsibleContent> : body}
     </section>
   );
 }
@@ -325,7 +325,7 @@ export function SettingsPanel({
         </SettingsHeader>
       </header>
       {fold ? (
-        <CollapsibleContent open={fold.isOpen} onOpened={revealGrown} className="empty:hidden">
+        <CollapsibleContent open={fold.isOpen} onOpened={revealGrown} className="settings-expanded empty:hidden">
           {children}
         </CollapsibleContent>
       ) : (

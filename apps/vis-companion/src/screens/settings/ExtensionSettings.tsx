@@ -285,14 +285,14 @@ export function ExtensionsPanel({
       {/* The reload report stands below the header as a left-aligned note (#373): a short
           summary, then its directories and names as folded details (#411). */}
       {hasActions && status && (
-        <div role="status" className="space-y-(--layout-xs) px-(--layout-gutter) py-(--layout-sm) text-left">
+        <div role="status" className="px-(--layout-gutter) py-(--layout-sm) text-left">
           <Text as="p" variant="description" className="break-words">{status.summary.join(' ')}</Text>
           {status.details.length > 0 && (
             <>
-              <CollapsibleTrigger open={isDetailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
+              <CollapsibleTrigger className="mt-(--layout-xs)" open={isDetailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
                 Details
               </CollapsibleTrigger>
-              <CollapsibleContent open={isDetailsOpen}>
+              <CollapsibleContent open={isDetailsOpen} className="settings-expanded">
                 <ul className="space-y-(--layout-xs)">
                   {status.details.map((line) => (
                     <li key={line}>

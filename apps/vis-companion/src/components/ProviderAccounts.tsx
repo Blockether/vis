@@ -75,7 +75,7 @@ export function ProviderAccounts({
   }
 
   return (
-    <div className="space-y-(--layout-sm)">
+    <div>
       <span className="flex items-center gap-(--layout-md)">
         <Text as="p" variant="section" className="flex-1">
           Accounts
@@ -85,7 +85,7 @@ export function ProviderAccounts({
         </Button>
       </span>
       {isAdding && (
-        <form className="flex items-center gap-(--layout-gap)" onSubmit={(event) => void add(event)}>
+        <form className="settings-expanded flex items-center gap-(--layout-gap)" onSubmit={(event) => void add(event)}>
           <Input
             aria-label="Account label"
             placeholder="Label, such as work"
@@ -101,12 +101,12 @@ export function ProviderAccounts({
         </form>
       )}
       {addError && (
-        <Text as="p" variant="description" role="alert">
+        <Text as="p" variant="description" role="alert" className="mt-(--layout-sm)">
           {addError}
         </Text>
       )}
       {accounts.length > 0 && (
-        <ul aria-label={`${provider.label} accounts`} className="divide-y divide-edge">
+        <ul aria-label={`${provider.label} accounts`} className="mt-(--layout-sm) divide-y divide-edge">
           {accounts.map((account) => {
             const key = account.account;
             const signedIn = account.status?.is_authenticated === true;

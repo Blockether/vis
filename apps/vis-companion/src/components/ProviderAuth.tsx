@@ -1455,7 +1455,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
 }
 
 function AddProviderBand({ children }: { children: ReactNode }) {
-  return <div className="pl-(--layout-indent)">{children}</div>;
+  return <div className="settings-expanded pl-(--layout-indent)">{children}</div>;
 }
 
 /** The simplified thinking levels, lightest first. */
@@ -1738,11 +1738,11 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                 </Item>
               </div>
             </SwipeActions>
-            <CollapsibleContent open={isOpen} id={panelId}>
+            <CollapsibleContent open={isOpen} id={panelId} className="settings-expanded">
               <div
                 role="region"
                 aria-label={`${provider.label} limits`}
-                className="ml-(--layout-indent) space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-sm)"
+                className="ml-(--layout-indent) space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-sm)"
               >
                 <Text as="p" variant="section">
                   Limits

@@ -1109,7 +1109,7 @@ export function SpeechEnginesPanel({
           aria-controls="speech-asr-engines"
           onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
         />
-        <CollapsibleContent className="pl-(--layout-indent)" open={open === 'asr'} id="speech-asr-engines">
+        <CollapsibleContent className="settings-expanded pl-(--layout-indent)" open={open === 'asr'} id="speech-asr-engines">
           {asrEngines.length > 0 ? (
             <SettingsItemList>
               {asrEngines.map((engine) => {
@@ -1157,7 +1157,7 @@ export function SpeechEnginesPanel({
           aria-controls="speech-tts-engines"
           onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
         />
-        <CollapsibleContent className="pl-(--layout-indent)" open={open === 'tts'} id="speech-tts-engines">
+        <CollapsibleContent className="settings-expanded pl-(--layout-indent)" open={open === 'tts'} id="speech-tts-engines">
           <section role="group" aria-label="TTS engines" className="min-w-0">
             <SettingsItemList>
               <div data-speech-engine="device" className="grid">
@@ -1170,7 +1170,7 @@ export function SpeechEnginesPanel({
                   onSelect={() => void choose('tts', null)}
                   onToggle={() => toggleTtsSettings('device')}
                 />
-                <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
+                <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="settings-expanded grid">
                   {voices === null && (
                     <div className="px-(--layout-gutter) py-(--layout-lg)">
                       <Text as="p" variant="description">
@@ -1293,7 +1293,7 @@ export function SpeechEnginesPanel({
                       onSelect={() => void choose('tts', engine.id)}
                       onToggle={() => toggleTtsSettings(engine.id)}
                     />
-                    <CollapsibleContent open={isSettingsOpen} id={settingsId} className="grid">
+                    <CollapsibleContent open={isSettingsOpen} id={settingsId} className="settings-expanded grid">
                       <EngineProblem
                         engineName={gatewayEngineName(engine)}
                         reading={reading}

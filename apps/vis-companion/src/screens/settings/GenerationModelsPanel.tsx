@@ -64,7 +64,7 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
         count={catalog?.models.length} failed={failed}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
-        <SettingsItemList className="pl-(--layout-indent)">
+        <SettingsItemList className="settings-expanded pl-(--layout-indent)">
           {catalog?.backends.length === 0 && (
             <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-sm)">No generation backends detected.</Text>
           )}

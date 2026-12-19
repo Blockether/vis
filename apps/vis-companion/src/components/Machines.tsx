@@ -806,7 +806,7 @@ export function MachineRows({
                 id={panelId}
                 open={isOpen}
                 isKept={keepsPanel}
-                className={`min-w-0 ${isFleet ? 'border-l border-edge-strong' : ''}`}
+                className={`min-w-0 ${isStatic ? '' : 'settings-expanded'} ${isFleet ? 'border-l border-edge-strong' : ''}`}
               >
                 {() => renderPanel(conn)}
               </CollapsibleContent>
@@ -1064,9 +1064,9 @@ function PairingProgress({
 
 function PairHelp({ id, open }: { id: string; open: boolean }) {
   return (
-    <CollapsibleContent id={id} open={open}>
+    <CollapsibleContent id={id} open={open} className="settings-expanded">
       {() => (
-        <div className="space-y-(--layout-sm) pt-(--layout-lg)">
+        <div className="space-y-(--layout-sm)">
           <Text as="p" variant="description">On the other machine, run this in the terminal.</Text>
           <PairCommand value="vis-agent gateway pair" />
           <Text as="p" variant="description">If the gateway is stopped, start it with pairing enabled.</Text>

@@ -166,7 +166,7 @@ it('opens the editor from the name and keeps the switch independent', async () =
   expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
   fireEvent.click(screen.getByText('work'));
   expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(SERVER.url);
-  expect(screen.getByRole('group', { name: 'Edit work' })).toHaveClass('pt-(--layout-sm)');
+  expect(screen.getByRole('group', { name: 'Edit work' })).toHaveClass('settings-expanded');
 });
 
 // Regression: a working server with its key in the URL said "Not signed in",

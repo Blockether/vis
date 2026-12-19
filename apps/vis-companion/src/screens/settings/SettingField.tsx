@@ -179,7 +179,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
   const [isOpen, setOpen] = useState(useContext(SettingsBandsOpen));
   const bodyId = useId();
   return (
-    <fieldset className="min-w-0 space-y-(--layout-md)">
+    <fieldset className="min-w-0">
       <legend className="flex w-full items-center">
         <Button
           variant="plain"
@@ -201,7 +201,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
         </Button>
         <SettingInfo label={setting.label} hint={setting.description} />
       </legend>
-      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-(--layout-md) ps-(--layout-md) sm:ps-(--layout-lg)">
+      <CollapsibleContent open={isOpen} id={bodyId} className="settings-expanded space-y-(--layout-md) ps-(--layout-md) sm:ps-(--layout-lg)">
         {children}
       </CollapsibleContent>
     </fieldset>
@@ -245,7 +245,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         {count > 1 && ' '}
         {count > 1 && <span className="ms-auto shrink-0 figures-table">{index + 1} / {count}</span>}
       </CollapsibleTrigger>
-      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-md)">
+      <CollapsibleContent open={isOpen} id={bodyId} className="settings-expanded space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md)">
         {children}
       </CollapsibleContent>
     </div>

@@ -280,14 +280,14 @@ export function SecretSetting({
       />
     );
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter) py-(--layout-hairline) min-h-(--layout-row)">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) px-(--layout-gutter) py-(--layout-hairline) min-h-(--layout-row)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SaveIndicator label={toggle.label} status={fieldStatus(feedback, !!draft.trim(), isFailed)} />
         <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* On a phone the actions take their own line, so the label keeps the width. */}
-      <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap) sm:col-span-1">
+      <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap) mt-(--layout-xs) empty:hidden sm:col-span-1 sm:mt-0">
         {!isEditing && (
           <Button
             ref={action}
@@ -315,7 +315,7 @@ export function SecretSetting({
       </div>
       {isEditing && (
         <form
-          className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)"
+          className="settings-expanded col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)"
           {...editor}
           aria-busy={busy}
           onSubmit={(event) => {
@@ -534,7 +534,7 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
     <Fragment key={toggle.id}>
       {render(toggle)}
       {children.length > 0 && (
-        <div className="ps-(--layout-md) sm:ps-(--layout-lg)">
+        <div className="settings-expanded ps-(--layout-md) sm:ps-(--layout-lg)">
           {children.map((child) => settingTree(child, render))}
         </div>
       )}
@@ -994,7 +994,7 @@ export function MachineSettings({
           )}
           {isEnginesShown && isPage('engines') && (
             <SettingsSection title="Engines">
-              <div className="space-y-(--layout-md) py-(--layout-sm)">
+              <div className="space-y-(--layout-md) pb-(--layout-sm)">
                 {isSpeechShown && (
                   <SettingsGroup title="Speech">
                     <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
@@ -1614,7 +1614,7 @@ export function McpServersPanel({
   }, [showForm, editing]);
   const form = showForm && (
     <div data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={() => setError(null)}
-      className={`min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none ${editing ? 'pt-(--layout-sm)' : ''}`}
+      className={`min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none ${editing ? 'settings-expanded' : ''}`}
       role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
       {!editing && <div className="flex h-9 items-center gap-(--layout-gap)">
         <TransportIcon transport={transport} />
@@ -2119,7 +2119,7 @@ function ModelsPanel({
 
   return (
     <SettingsSection title={MODELS_TITLE} defaultOpen={defaultOpen}>
-      <div className="space-y-(--layout-md) py-(--layout-sm)">
+      <div className="space-y-(--layout-md) pb-(--layout-sm)">
         {showAccounts && <SettingsGroup title="Providers">{accounts}</SettingsGroup>}
         {routing && <SettingsGroup title="Routing">{routing}</SettingsGroup>}
         {behavior && <SettingsGroup title="Behavior">{behavior}</SettingsGroup>}
@@ -2134,7 +2134,7 @@ function IdleTimeout({ defaultOpen, children }: { defaultOpen: boolean; children
     <>
       <SettingsDisclosure icon={<TimerIcon className="size-4" />} label="Idle timeout" value="Per engine"
         isOpen={open} onClick={() => setOpen(!open)} />
-      {open && <SettingsItemList className="pl-(--layout-indent)">{children}</SettingsItemList>}
+      {open && <SettingsItemList className="settings-expanded pl-(--layout-indent)">{children}</SettingsItemList>}
     </>
   );
 }

@@ -114,7 +114,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
         count={matches?.length} failed={Boolean(catalogError)}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
-        <SettingsItemList className="pl-(--layout-indent)">
+        <SettingsItemList className="settings-expanded pl-(--layout-indent)">
           {catalogError ? (
             <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-sm)">
               <Alert variant="destructive" role="alert">{catalogError}</Alert>
