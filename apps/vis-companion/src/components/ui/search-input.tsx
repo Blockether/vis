@@ -24,7 +24,7 @@ export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null
       aria-keyshortcuts="/"
       title={label}
       onClick={() => onPress?.()}
-      className={cn(searchRow, 'min-h-10 w-full bg-panel text-left face-app type-search active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover')}
+      className={cn(searchRow, 'min-h-(--layout-field) w-full bg-panel text-left face-app type-search active:bg-hover pointer-fine:hover:bg-hover')}
     >
       <SearchMark />
       Search
@@ -49,7 +49,7 @@ export function SearchInput({
   useImperativeHandle(ref, () => field.current!, []);
   return (
     <div data-slot="search-input" className={cn(
-      searchRow, 'h-10 pointer-fine:h-7',
+      searchRow, 'h-(--layout-field)',
       breadcrumbs && '[&_input]:min-w-16',
       className,
     )}>

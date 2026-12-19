@@ -1,14 +1,14 @@
 import { cva } from 'class-variance-authority';
 import { fieldClass } from './classes';
 
-const field = [fieldClass, 'h-8 py-(--layout-hairline)'];
+const field = [fieldClass, 'h-(--layout-field) py-(--layout-hairline)'];
 
 // Size names change from compact to default and from form to lg.
 export const inputVariants = cva('', {
   variants: {
     size: {
       default: field,
-      lg: [field, 'h-11 type-form-input mouse:h-8'],
+      lg: [field, 'type-form-input'],
       none: '',
     },
     hasIcon: { true: '', false: '' },

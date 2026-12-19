@@ -81,9 +81,9 @@
     --layout-menu-padding: --spacing(1);
     --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 
-    --layout-header: --spacing(11);
+    --layout-field: var(--layout-action);
+    --layout-header: var(--layout-field);
     @variant mouse {
-      --layout-header: var(--layout-row);
       --layout-menu-row: --spacing(6);
       --layout-menu-padding: --spacing(0.5);
     }
@@ -122,7 +122,16 @@
 @utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
 
 @utility pane-header-height {
-  min-height: var(--layout-header);
+  /* Pane headers use content-box to add the device safe area above the row. */
+  min-height: calc(var(--layout-header) - var(--layout-pixel));
+}
+
+@utility draft-row {
+  min-height: var(--layout-field);
+  /* The surrounding comment panel already draws both edges. */
+  .comment-panel > & {
+    min-height: calc(var(--layout-field) - 2 * var(--layout-pixel));
+  }
 }
 
 @utility rail-header-layout {

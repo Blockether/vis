@@ -538,16 +538,16 @@ describe('the search dialog opens on the recent sessions', () => {
   const current = () =>
     screen.getByRole('region', { name: 'Recent sessions' }).querySelector('[aria-current="true"]')?.getAttribute('data-session-id');
 
-  it('keeps search at 28px for fine pointers even in narrow windows', async () => {
+  it('uses the shared field height for the search trigger and open search', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]) });
     restore = view.restore;
     await settle();
     const trigger = screen.getByRole('button', { name: 'Search sessions' });
-    expect(trigger).toHaveClass('min-h-10', 'pointer-fine:min-h-7', 'type-search', 'rail-list-row');
+    expect(trigger).toHaveClass('min-h-(--layout-field)', 'type-search', 'rail-list-row');
     view.openSearch();
     await settle();
     const field = screen.getByRole('searchbox');
-    expect(field.parentElement).toHaveClass('h-10', 'pointer-fine:h-7', 'rail-list-row');
+    expect(field.parentElement).toHaveClass('h-(--layout-field)', 'rail-list-row');
     expect(field).toHaveAttribute('placeholder', trigger.textContent);
     expect(field).toHaveClass('type-search');
     for (const row of [trigger, field.parentElement]) {

@@ -144,7 +144,7 @@ export function DraftEditor({
   };
   return (
     <form
-      className="diff-draft flex min-h-11 min-w-0 flex-wrap items-center gap-x-(--layout-lg) bg-input px-(--layout-md) text-muted mouse:min-h-9 [&>button]:after:w-8 [&>p]:basis-full [&>span]:basis-full"
+      className="diff-draft draft-row flex min-w-0 flex-wrap items-center gap-x-(--layout-lg) bg-input px-(--layout-md) text-muted [&>button]:after:w-8 [&>p]:basis-full [&>span]:basis-full"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -164,7 +164,7 @@ export function DraftEditor({
         onFocus={() => setFocused(true)}
         rows={1}
         placeholder={placeholder}
-        className="field-sizing-content min-h-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-0 py-(--layout-sm) face-app type-review-note transition-none focus:ring-0 disabled:text-muted"
+        className="field-sizing-content min-h-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-0 py-(--layout-compact) face-app type-review-note transition-none focus:ring-0 disabled:text-muted"
         value={text}
         aria-invalid={isTooLong || Boolean(failureReason) || undefined}
         aria-label={label}

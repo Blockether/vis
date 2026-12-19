@@ -40,6 +40,7 @@ it('dismisses only on a click outside the inline editor, not on a scroll gesture
   const save = vi.fn();
   render(<DraftEditor label="Note" memoryId="outside" saved="Keep" onSave={save} onClose={close} />);
   const field = screen.getByRole('textbox');
+  expect(field.closest('form')).toHaveClass('draft-row');
   const user = userEvent.setup();
   await user.type(field, ' draft');
   fireEvent.pointerDown(document.body);

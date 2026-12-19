@@ -1,0 +1,25 @@
+<style>
+  body { font: 14px/1.5 system-ui; color: CanvasText; background: Canvas; }
+  h2 { margin: 0; font-size: 20px; }
+  p { margin: 0 0 12px; color: GrayText; font-size: 12px; }
+  main { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  article { border: 1px solid GrayText; padding: 8px; }
+  strong { display: block; font-size: 21px; }
+  footer { margin-top: 32px; border-top: 1px solid GrayText; padding-top: 8px; font-size: 12px; }
+  button { width: 100%; margin-top: 8px; padding: 8px 0; background: none; color: inherit; border: 1px solid; }
+</style>
+<h2>Szklarnia domowa</h2>
+<p>Dane przykładowe</p>
+<main>
+  <article>Wilgotność gleby<strong>31 %</strong><button id="water">Podlej · 350 ml</button></article>
+  <article>Temperatura<strong>24,5 °C</strong><button>Wietrz</button></article>
+</main>
+<footer>Ostatnie podlewanie · 08:15 · 250 ml</footer>
+<script>
+  function select(event) {
+    if (event.source !== parent || !event.data?.visualPicking) return;
+    removeEventListener('message', select);
+    document.getElementById('water').click();
+  }
+  addEventListener('message', select);
+</script>

@@ -31,8 +31,8 @@ export const dialogHeaderVariants = cva(
       isWindowTop: { true: 'titlebar:min-h-(--layout-touch) titlebar:pl-(--layout-sheet)' },
       height: {
         screen: 'box-content pane-header-height',
-        band: 'min-h-9 mouse:min-h-8',
-        default: 'min-h-8',
+        band: 'min-h-(--layout-header)',
+        default: 'min-h-(--layout-header)',
       },
       isStacked: { true: 'border-t' },
       wrapActions: { true: 'app-header-wrap' },
