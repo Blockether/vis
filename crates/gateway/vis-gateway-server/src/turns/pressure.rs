@@ -314,9 +314,9 @@ fn fold_key(
             .filter_map(|t| Some((t, span(t)?)))
             .filter(|(_, (a, b))| b > a)
             .max_by_key(|(_, (a, b))| b - a);
-        return best
-            .map(|(t, r)| step_key(t, r))
-            .or_else(|| turns.map(turn_key));
+        if let Some((t, range)) = best {
+            return Some(step_key(t, range));
+        }
     }
     let current = span(turn);
     // Break ties on visible result bytes, not a prediction of savings. Keep
@@ -336,6 +336,10 @@ fn fold_key(
             .sum();
         recent >= bytes - bytes / 5
     };
+    if broaden {
+        // A whole turn with one small result is still a microfold.
+        return turns.filter(|&(first, _)| !comparable(first)).map(turn_key);
+    }
     let next = vis_engine::fold::folded_turn_prefix(ledger).saturating_add(1);
     if let Some(range @ (first, last)) = turns
         && first == next
@@ -431,6 +435,29 @@ mod tests {
         ledger: &[Intent],
     ) -> Option<String> {
         super::fold_key(turn, prior, steps.map(|s| (s, 1)), ledger, false)
+    }
+
+    #[test]
+    fn broadening_skips_a_single_old_result_unless_it_outweighs_recent_work() {
+        let ledger: Vec<Intent> = (1..=2)
+            .map(|i| {
+                serde_json::from_value(json!({
+                    "issued_turn": 2, "issued_iteration": i + 3,
+                    "turns": [], "scopes": [format!("t2/i{i}")]
+                }))
+                .unwrap()
+            })
+            .collect();
+        for (old, expected) in [(8, None), (100, None), (8192, Some("t1"))] {
+            let steps = scopes(1, [1])
+                .chain(scopes(2, 1..=5))
+                .zip([old, 95, 95, 95, 95, 95]);
+            assert_eq!(
+                super::fold_key(2, 1..2, steps, &ledger, true).as_deref(),
+                expected,
+                "old bytes: {old}"
+            );
+        }
     }
 
     #[test]
