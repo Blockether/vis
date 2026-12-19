@@ -24,6 +24,7 @@ pub enum Purpose {
     Profile,
     InstallationOwner,
     ClientProof,
+    ClientEnrollment,
 }
 
 impl Purpose {
@@ -41,6 +42,7 @@ impl Purpose {
             Self::Profile => "vis-profile+jws",
             Self::InstallationOwner => "vis-installation-owner+jws",
             Self::ClientProof => "vis-client-proof+jws",
+            Self::ClientEnrollment => "vis-client-enrollment+jws",
         }
     }
 }

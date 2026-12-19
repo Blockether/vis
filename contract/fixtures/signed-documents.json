@@ -43,6 +43,7 @@
     "vis-new-recovery-key+jws",
     "vis-profile+jws",
     "vis-installation-owner+jws",
-    "vis-client-proof+jws"
+    "vis-client-proof+jws",
+    "vis-client-enrollment+jws"
   ]
 }

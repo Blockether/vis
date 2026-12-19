@@ -136,6 +136,21 @@ impl History {
     pub fn id(&self) -> IdentityId {
         self.id
     }
+    /// All signing and recovery components, including retired keys. For
+    /// cross-identity reuse checks only, never evidence of active authority.
+    pub fn key_fingerprints(&self) -> BTreeSet<[u8; 32]> {
+        self.nodes
+            .values()
+            .flat_map(|node| [&node.identity, &node.recovery])
+            .flat_map(|keys| {
+                [
+                    *keys.ml.fingerprint().as_bytes(),
+                    *keys.ed.fingerprint().as_bytes(),
+                ]
+            })
+            .collect()
+    }
+
     pub fn heads(&self) -> Vec<Head> {
         self.heads.iter().copied().collect()
     }

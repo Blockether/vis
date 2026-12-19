@@ -1,3 +1,4 @@
+mod enrollment;
 use super::*;
 use vis_crypto::{
     Algorithm, Material, SecretSeed,
@@ -28,8 +29,10 @@ fn pair(seed: u8) -> SigningPair {
 }
 
 fn identity(kind: Kind, seed: u8) -> (History, Seal) {
-    let keys = pair(seed);
-    let backup = pair(99);
+    with_keys(kind, pair(seed), pair(99))
+}
+
+fn with_keys(kind: Kind, keys: SigningPair, backup: SigningPair) -> (History, Seal) {
     let doc = body(
         kind,
         &keys.public_keys().unwrap(),

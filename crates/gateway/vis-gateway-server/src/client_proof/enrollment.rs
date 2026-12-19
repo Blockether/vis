@@ -1,0 +1,175 @@
+//! Host only. Enrollment records a client of the signing human. No inviter,
+//! membership, session, installation role or secret is part of the result.
+use super::{
+    Action, Audience, Challenge, Context, History, IdentityId, Invalid, Journal, Kind, Purpose,
+};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Surface {
+    Browser,
+    Tui,
+    Native,
+}
+
+/// The host pins these values independently of the submitted proofs. Surface
+/// names the approved use, not a claim of hardware or software attestation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub gateway: IdentityId,
+    pub human: IdentityId,
+    pub client: IdentityId,
+    pub surface: Surface,
+}
+
+#[derive(Debug)]
+pub struct Parties<'a> {
+    pub gateway: &'a History,
+    pub human: &'a History,
+    pub client: &'a History,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct Terms {
+    client_nonce: [u8; 32],
+    gateway_epoch: u64,
+    human: [u8; 32],
+    human_epoch: u64,
+    surface: Surface,
+}
+
+/// One serialized, rollback-protected host transaction per gateway. Keep
+/// reservations even after revocation. Include rotations in the same index.
+/// Missing or uncertain state is an error, never an empty registry.
+pub trait Registry: Journal {
+    fn gateway(&self) -> IdentityId;
+    fn registered(&self, client: IdentityId) -> Result<bool, Invalid>;
+    fn key_owner(&self, fingerprint: [u8; 32]) -> Result<Option<IdentityId>, Invalid>;
+    /// Atomically insert once and reserve every component for its identity.
+    /// Recheck uniqueness at commit. Never replace or silently adopt a row.
+    fn insert(&mut self, record: &Registration) -> Result<(), Invalid>;
+}
+
+/// Public identifiers only. The epochs pin the approval snapshot, not live rights.
+#[derive(Debug)]
+pub struct Registration {
+    pub target: Target,
+    pub gateway_epoch: u64,
+    pub human_epoch: u64,
+    pub client_epoch: u64,
+    pub components: BTreeMap<[u8; 32], IdentityId>,
+}
+
+impl Target {
+    fn audience(self) -> Audience {
+        Audience {
+            gateway: self.gateway,
+            action: Action::Enroll,
+        }
+    }
+
+    fn check(
+        self,
+        parties: &Parties<'_>,
+        registry: &impl Registry,
+    ) -> Result<Registration, Invalid> {
+        if self.gateway != registry.gateway() || registry.registered(self.client)? {
+            return Err(Invalid);
+        }
+        let mut components = BTreeMap::new();
+        let mut pin = |history: &History, id, kind| {
+            if history.kind() != kind || history.id() != id {
+                return Err(Invalid);
+            }
+            let (epoch, _) = history.active(registry).ok_or(Invalid)?;
+            for key in history.key_fingerprints() {
+                if components.insert(key, id).is_some()
+                    || registry.key_owner(key)?.is_some_and(|owner| owner != id)
+                {
+                    return Err(Invalid);
+                }
+            }
+            Ok(epoch)
+        };
+        Ok(Registration {
+            target: self,
+            gateway_epoch: pin(parties.gateway, self.gateway, Kind::Gateway)?,
+            human_epoch: pin(parties.human, self.human, Kind::Human)?,
+            client_epoch: pin(parties.client, self.client, Kind::Client)?,
+            components,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Enrollment {
+    challenge: Challenge,
+    target: Target,
+    gateway_epoch: u64,
+    human_epoch: u64,
+}
+
+impl Enrollment {
+    /// The client generates a fresh nonce and checks it and all pins before signing.
+    pub fn issue(
+        target: Target,
+        client_nonce: [u8; 32],
+        parties: &Parties<'_>,
+        registry: &impl Registry,
+    ) -> Result<Self, Invalid> {
+        let Registration {
+            gateway_epoch,
+            human_epoch,
+            ..
+        } = target.check(parties, registry)?;
+        let terms = Terms {
+            client_nonce,
+            gateway_epoch,
+            human: *target.human.as_bytes(),
+            human_epoch,
+            surface: target.surface,
+        };
+        let challenge =
+            Challenge::issue_bound(target.audience(), parties.client, registry, Some(terms))?;
+        Ok(Self {
+            challenge,
+            target,
+            gateway_epoch,
+            human_epoch,
+        })
+    }
+
+    /// Sign the same bytes with ClientEnrollment (human) and ClientProof (client).
+    pub fn document(&self) -> Result<&[u8], Invalid> {
+        self.challenge.document().ok_or(Invalid)
+    }
+
+    /// Consume on every path. Serialize policy and journal changes through insert.
+    pub fn finish(
+        mut self,
+        expected: Target,
+        parties: &Parties<'_>,
+        registry: &mut impl Registry,
+        human_proof: &[u8],
+        client_proof: &[u8],
+    ) -> Result<(), Invalid> {
+        if expected != self.target {
+            return Err(Invalid);
+        }
+        let record = expected.check(parties, registry)?;
+        if record.gateway_epoch != self.gateway_epoch || record.human_epoch != self.human_epoch {
+            return Err(Invalid);
+        }
+        let (epoch, keys) = parties.human.active(registry).ok_or(Invalid)?;
+        let context = Context {
+            signer: expected.human,
+            epoch,
+            purpose: Purpose::ClientEnrollment,
+        };
+        keys.verify(context, self.document()?, human_proof)?;
+        self.challenge
+            .verify(expected.audience(), parties.client, registry, client_proof)?;
+        registry.insert(&record)
+    }
+}

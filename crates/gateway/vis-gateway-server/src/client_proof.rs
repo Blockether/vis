@@ -1,5 +1,6 @@
 //! Host only. Keep one pending challenge per exchange. Never persist or
 //! reconstruct it from a response. Restart cancels all pending exchanges.
+pub mod enrollment;
 use std::time::{Duration, Instant, SystemTime};
 use vis_crypto::{
     IdentityId,
@@ -49,10 +50,21 @@ impl Challenge {
         client: &History,
         journal: &impl Journal,
     ) -> Result<Self, Invalid> {
+        Self::issue_bound(audience, client, journal, None)
+    }
+
+    fn issue_bound(
+        audience: Audience,
+        client: &History,
+        journal: &impl Journal,
+        enrollment: Option<enrollment::Terms>,
+    ) -> Result<Self, Invalid> {
         #[derive(serde::Serialize)]
         struct Body<'a> {
             action: Action,
             client: &'a [u8; 32],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            enrollment: Option<enrollment::Terms>,
             epoch: u64,
             expires_at: u64,
             gateway: &'a [u8; 32],
@@ -71,6 +83,7 @@ impl Challenge {
         let document = serde_json::to_vec(&Body {
             action: audience.action,
             client: client.id().as_bytes(),
+            enrollment,
             epoch,
             expires_at: millis(expires)?,
             gateway: audience.gateway.as_bytes(),
