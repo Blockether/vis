@@ -3232,7 +3232,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
       choices={tabbed ? tabs : []}
       selected={panel}
       onSelect={setSelected}
-      className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'space-y-0'}
+      className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'mt-(--layout-xs) space-y-0'}
     >
       <div className="grid min-w-0 gap-(--layout-xs)">
         {panel === 'failures' && <FailureMessages failures={failures} />}
@@ -3721,8 +3721,8 @@ const TraceSegment = memo(function TraceSegment({
       ref={paintSkip}
       // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
-      // A run without a note starts at its digest row, whose inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-(--layout-control) mouse:pb-(--layout-md)' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-hairline) mouse:not-first:-mt-(--layout-compact)' : ''} ${enters ? transcriptEnterClass : ''}`}
+      // A bare digest already has 12px above its icon. Count that inset only once.
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-(--layout-md)' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >

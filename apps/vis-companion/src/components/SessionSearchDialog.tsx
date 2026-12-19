@@ -93,13 +93,13 @@ export function SessionSearchDialog({
     >
       <SearchInput
         ref={inputRef}
-        className="min-h-[var(--rail-band,0px)] gap-(--layout-compact) pl-layout-rail-leading pr-(--layout-fixed-3) pointer-fine:pr-(--layout-fixed-9) [&>svg]:size-3.5"
+        className="min-h-[var(--rail-band,0px)] gap-(--layout-gap) pl-layout-rail-leading pr-(--layout-fixed-3) pointer-fine:pr-(--layout-fixed-9)"
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onClear={() => onQuery('')}
         onCloseSearch={onClose}
         onKeyDown={onFieldKey}
-        placeholder="Search sessions…"
+        placeholder="Search"
         aria-label="Search session titles and messages"
       />
       {/* One flat list under the field, as wide as the sidebar. */}

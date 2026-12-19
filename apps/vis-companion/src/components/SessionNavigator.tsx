@@ -931,10 +931,10 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-search text-dialog-hint active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
-        <SearchIcon className="size-3.5" />
+        <SearchIcon className="size-(--layout-icon)" />
       </span>
       Search
     </Button>

@@ -1,4 +1,4 @@
-// Measure real transcript gaps on a touch phone and a desktop in all disclosure states.
+// Measure real transcript gaps on a phone, tablet and desktop in all disclosure states.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -13,6 +13,7 @@ const browser = await chromium.launch();
 try {
   for (const [device, options] of Object.entries({
     phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+    tablet: { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true },
     desktop: { viewport: { width: 1280, height: 900 } },
   })) {
     const context = await browser.newContext(options);
@@ -40,7 +41,7 @@ try {
     assert.deepEqual(samples.block, ['11px', '16px']);
     assert.deepEqual(samples.request, ['14px', '22px']);
     assert.deepEqual(samples.answer, ['14px', '22px']);
-    let expected;
+    const expected = 16;
     for (const state of ['closed', 'open', 'expanded', 'live']) {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
       await page.waitForSelector(`body[data-look-ready="${state}"]`);
@@ -51,18 +52,16 @@ try {
         assert.ok(await tabs.count());
         assert.ok(await tabs.evaluateAll((lists) => lists.every((list) => list.scrollWidth <= list.clientWidth)),
           `${device}: step tabs overflow`);
-        const aligned = await tabs.getByRole('tab').evaluateAll((buttons, phone) =>
+        const aligned = await tabs.getByRole('tab').evaluateAll((buttons) =>
           buttons.length > 0 && buttons.every((button) => {
             const icon = button.querySelector('svg')?.getBoundingClientRect();
             const label = button.querySelector('span')?.getBoundingClientRect();
-            if (!icon?.width || !label?.width) return false;
-            return phone
-              ? icon.bottom <= label.top && Math.abs(icon.x + icon.width / 2 - label.x - label.width / 2) < 1
-              : icon.right <= label.left && Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2) < 1;
-          }), device === 'phone');
+            return icon?.width && label?.width && icon.right <= label.left &&
+              Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2) < 1;
+          }));
         assert.ok(aligned, `${device}: step icons and labels are misaligned`);
         if (device === 'desktop') {
-          const tab = tabs.getByRole('tab', { name: 'Code' }).first();
+          const tab = tabs.getByRole('tab', { name: 'Output' }).first();
           const style = () => tab.evaluate((button) => ({
             background: getComputedStyle(button).backgroundColor,
             label: getComputedStyle(button.querySelector('span')).color,
@@ -80,7 +79,7 @@ try {
         assert.equal(await page.locator('[data-code-body]').count(), 0);
       }
       if (state === 'expanded') {
-        await page.waitForSelector('[role="tabpanel"] [data-code-number]');
+        await page.waitForSelector('[role="tabpanel"] [data-code-body]');
       }
       const boxes = await page.evaluate((notes) => {
         const boxes = [];
@@ -99,7 +98,9 @@ try {
             }
             const row = el.matches('[data-digest-row]') ? el : el.querySelector(':scope > [data-digest-row]');
             if (row) {
-              add('digest', row, ink(row.querySelector('button') ?? row));
+              // A range over the whole button includes clipped screen-reader labels.
+              const mark = row.querySelector('[data-step-digest] > svg:first-child');
+              add('digest', row, mark.getBoundingClientRect());
               if (row !== el && el.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom) add('panel', el, el.getBoundingClientRect());
               continue;
             }
@@ -113,12 +114,10 @@ try {
       }, notes);
       assert.equal(boxes[0].kind, 'prose');
       assert.equal(boxes[1].kind, 'digest');
-      expected ??= boxes[1].top - boxes[0].bottom;
-      assert.ok(expected > 0, `${device}: no gap after prose`);
       let checked = 0;
       for (let i = 1; i < boxes.length; i++) {
         const current = boxes[i];
-        if (current.kind === 'panel') continue;
+        if (current.kind === 'panel' && boxes[i - 1].kind !== 'digest') continue;
         const gap = current.top - boxes[i - 1].bottom;
         assert.ok(Math.abs(gap - expected) < 1, `${device}/${state}: ${current.kind} ${current.text.slice(0, 40)}: gap ${gap}, expected ${expected}`);
         checked++;

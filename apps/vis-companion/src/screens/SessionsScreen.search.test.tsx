@@ -542,10 +542,13 @@ describe('the search dialog opens on the recent sessions', () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]) });
     restore = view.restore;
     await settle();
-    expect(screen.getByRole('button', { name: 'Search sessions' })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
+    const trigger = screen.getByRole('button', { name: 'Search sessions' });
+    expect(trigger).toHaveClass('min-h-10', 'pointer-fine:min-h-7', 'type-search', 'gap-(--layout-gap)');
     view.openSearch();
     await settle();
-    expect(screen.getByRole('searchbox').parentElement).toHaveClass('h-10', 'pointer-fine:h-7');
+    const field = screen.getByRole('searchbox');
+    expect(field.parentElement).toHaveClass('h-10', 'pointer-fine:h-7', 'gap-(--layout-gap)');
+    expect(field).toHaveAttribute('placeholder', trigger.textContent);
     expect(screen.getByRole('button', { name: 'Close search' })).not.toHaveClass('pointer-fine:hidden');
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
     expect(within(recent).getByText('Recent sessions').parentElement).toHaveClass('type-navigation-section');
