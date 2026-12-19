@@ -28,6 +28,94 @@ const VERIFIERS: [Verifier; 6] = [
     verifier::<5>,
 ];
 
+// Each row is a trusted snapshot, not an update inferred from the previous
+// decision. Invitations do not activate the recipient. HTTP checks reads only.
+#[test]
+fn membership_changes_require_a_fresh_decision() {
+    use Role::{Admin, Guest, Member, Owner};
+    let (mut gw, source) = sessions();
+    for (subject, target, proof, own, other) in
+        [("alice", "bob", "b", B, A), ("bob", "alice", "a", A, B)]
+    {
+        let actor = Actor::User {
+            audience: "local",
+            subject,
+        };
+        let invite = Action::Invite {
+            subject: target,
+            role: Member,
+        };
+        let change = Action::ChangeRole {
+            subject: target,
+            role: Member,
+        };
+        // Keep the request fixed. Only the issuer and recipient rows change.
+        for (action, history) in [
+            (
+                invite,
+                [
+                    (Some(Admin), None, true),
+                    (Some(Member), None, false),
+                    (None, None, false),
+                    (Some(Owner), None, true),
+                    (Some(Owner), Some(Member), false),
+                ],
+            ),
+            (
+                change,
+                [
+                    (Some(Admin), Some(Guest), true),
+                    (Some(Admin), Some(Admin), false),
+                    (Some(Owner), Some(Admin), true),
+                    (Some(Owner), Some(Member), false),
+                    (Some(Owner), None, false),
+                ],
+            ),
+            (
+                change,
+                [
+                    (Some(Owner), Some(Guest), true),
+                    (Some(Guest), Some(Guest), false),
+                    (None, Some(Guest), false),
+                    (Some(Admin), Some(Guest), true),
+                    (Some(Admin), None, false),
+                ],
+            ),
+        ] {
+            for (issuer, recipient, expected) in history {
+                let case = format!("{subject} {action:?} {issuer:?} {recipient:?}");
+                let members = [(subject, issuer), (target, recipient)]
+                    .into_iter()
+                    .filter_map(|(id, role)| role.map(|role| (id, role)))
+                    .collect();
+                assert_eq!(allows("local", &members, actor, action), expected, "{case}");
+                let ((_, _, active), verify) = ROLES
+                    .into_iter()
+                    .zip(VERIFIERS)
+                    .find(|((_, role, _), _)| *role == recipient)
+                    .unwrap();
+                gw.verify_actor = Some(verify);
+                for (sid, permitted) in [(own, active), (other, false)] {
+                    let path = format!("/v1/sessions/{sid}/events-since?cursor=0");
+                    let request = event_request("GET", &path, proof);
+                    let before = source.reads.get();
+                    let status = ready(gw.handle(request)).status;
+                    assert_eq!(
+                        status,
+                        if permitted { 200 } else { 401 },
+                        "HTTP: {case} {sid}"
+                    );
+                    assert_eq!(
+                        source.reads.get(),
+                        before + usize::from(permitted),
+                        "reads: {case} {sid}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn replay_page(gw: &Gateway, path: &str, proof: &str, after: u64) -> Value {
     let mut req = event_request("GET", path, proof);
     req.headers.insert("last-event-id", after.to_string());
