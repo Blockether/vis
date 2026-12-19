@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent } from '@testing-library/react';
+import { cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IterationTrace } from './ChatContent';
 import runtimeBlock from '../../../../contract/fixtures/runtime-block.json';
@@ -143,6 +143,23 @@ describe('execution grouping', () => {
     fireEvent.click(more);
     expect(heading.closest('header')).toContainElement(view.getByRole('button', { name: 'Show less' }));
     expect(view.container.querySelector('[data-code-body]')).toBeNull();
+  });
+
+  it('limits wrapped output to five visible rows and rechecks streamed text', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.parentElement?.hasAttribute('data-code-result') ? (this.textContent!.length > 100 ? 84 : 70) : 0;
+    });
+    const trace = (stdout: string) => <IterationTrace whole live iterations={iterations([{ source: 'read()', stdout }])} />;
+    const view = renderOpenSteps(trace('x'.repeat(150)));
+    const more = await view.findByRole('button', { name: 'Show more' });
+    const output = view.container.querySelector('[data-code-result]')!;
+    expect(output).toHaveClass('max-h-[5lh]');
+    fireEvent.click(more);
+    expect(output).not.toHaveClass('max-h-[5lh]');
+    fireEvent.click(view.getByRole('button', { name: 'Show less' }));
+    expect(output).toHaveClass('max-h-[5lh]');
+    view.rerender(trace('short'));
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Show more' })).toBeNull());
   });
 
   it('opens code and long output independently for each execution', () => {

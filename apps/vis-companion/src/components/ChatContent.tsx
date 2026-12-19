@@ -1732,17 +1732,37 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   const code = formCode(form);
   const stdout = form.stdout?.trimEnd() ?? '';
   const preview = outputPreview(stdout);
-  const [full, setFull] = useState(false);
+  const bodyRef = useRef<HTMLSpanElement>(null);
+  const clipped = preview.length < stdout.length;
+  const [wrapped, setWrapped] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const expandable = clipped || wrapped;
+  const full = expandable && requested;
   useHoldChunk(full);
+
+  // The inner span keeps its natural height even when the preview stops at five rows.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || clipped) return;
+    const stop = observeBox(body, () => {
+      if (isPaintSkipped(body)) return;
+      const line = Number.parseFloat(getComputedStyle(body).lineHeight) || 14;
+      const over = body.offsetHeight > Math.round(line * OUTPUT_PREVIEW_LINES);
+      return () => setWrapped(over);
+    });
+    scheduleBoxes([body]);
+    return stop;
+  }, [clipped, preview]);
+
   const title = useMemo(() => digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
   if (!code && !stdout) return null;
-  const toggle = preview.length < stdout.length && (
+  const toggle = expandable && (
     <Button variant="plain" nativeClick
       className="min-h-7 shrink-0 whitespace-nowrap text-meta text-accent-ink hover:underline mouse:min-h-6"
       aria-expanded={full}
       data-disclosure-toggle
       data-search-toggle
-      onClick={() => setFull((open) => !open)}
+      onClick={() => setRequested(!full)}
     >
       {full ? 'Show less' : 'Show more'}
     </Button>
@@ -1752,8 +1772,11 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
       <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
         mode="results" title={title} action={toggle} />
       {stdout && (
-        <pre data-code-result className="mx-2 whitespace-pre-wrap pb-1 font-mono text-meta text-code-result [overflow-wrap:anywhere]">
-          {full ? stdout : preview}
+        <pre
+          data-code-result
+          className={`mx-2 mb-1 overflow-clip whitespace-pre-wrap font-mono text-meta leading-3.5 text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
+        >
+          <span ref={bodyRef} className="block">{full ? stdout : preview}</span>
         </pre>
       )}
     </section>
