@@ -1,3 +1,4 @@
+import { useFieldSaves } from '@/components/ui/use-field-saves';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { type SaveStatus } from '@/components/ui/use-save-status';
 import { useEditorBoundary } from '@/components/ui/use-editor-boundary';
@@ -60,7 +61,7 @@ function nameProblem(name: string, value: PresetsValue, options: PresetsOptions,
   return null;
 }
 
-type Draft = { refused?: boolean; editing?: string; name: string; slots: Record<string, string> };
+type Draft = { initial: PresetsValue; editing?: string; name: string; slots: Record<string, string> };
 
 /**
  * A setting whose value is a set of named presets, each with one value for every slot.
@@ -142,24 +143,27 @@ export function PresetsField({
       </Button>
     );
 
-  const problem = draft ? nameProblem(draft.name, value, options, draft.editing) : null;
+  const problem = draft ? nameProblem(draft.name, draft.initial, options, draft.editing) : null;
+  const fields = useFieldSaves(draft ? { ...draft.slots, $name: draft.name } : {});
+  const feedback = draft ? fields.summary : status;
 
-  const original = draft ? presetSlots(value, options) : {};
-  const dirty = draft && (draft.name.trim() !== (draft.editing ?? freeName(value, options)) ||
-    options.slots.some(({ id }) => draft.slots[id] !== original[id]));
-  const feedback = draft ? (draft.refused ? 'error' : dirty ? 'dirty' : 'idle') : status;
+  function begin(editing?: string) {
+    const name = editing ?? freeName(value, options);
+    const slots = presetSlots(value, options);
+    fields.begin({ ...slots, $name: name });
+    setDraft({ initial: value, editing, name, slots });
+  }
 
-  async function submit() {
-    if (!draft || locked || problem) return;
+  function submit(leave = true) {
+    if (!draft || problem) return;
+    const { initial, editing } = draft;
     const name = draft.name.trim();
-    setDraft(null);
-    if (!dirty) return;
     const preset: CustomPreset = { name, slots: draft.slots };
-    const customs = draft.editing === undefined
-      ? [...value.custom, preset]
-      : value.custom.map((one) => (one.name === draft.editing ? preset : one));
-    const active = draft.editing === undefined || value.active === draft.editing ? name : value.active;
-    if (!await save({ active, custom: customs })) setDraft({ ...draft, refused: true });
+    const customs = editing === undefined
+      ? [...initial.custom, preset]
+      : initial.custom.map((one) => (one.name === editing ? preset : one));
+    const active = editing === undefined || initial.active === editing ? name : initial.active;
+    void fields.commit(() => save({ active, custom: customs }), leave ? () => setDraft(null) : undefined);
   }
 
   async function remove(name: string) {
@@ -168,7 +172,8 @@ export function PresetsField({
   }
 
   const boundary = useEditorBoundary({
-    enabled: draft !== null,
+    enabled: draft !== null && !fields.closing,
+    onFieldLeave: () => submit(false),
     onLeave: () => void submit(),
     onCancel: () => setDraft(null),
   });
@@ -208,7 +213,7 @@ export function PresetsField({
             aria-label="New preset"
             title="New preset"
             disabled={locked || isFull || draft !== null || isDeleteAsked}
-            onClick={() => setDraft({ name: freeName(value, options), slots: presetSlots(value, options) })}
+            onClick={() => begin()}
           >
             <PlusIcon className="size-4" />
           </Button>
@@ -221,7 +226,7 @@ export function PresetsField({
                 aria-label={`Edit ${custom.name}`}
                 title="Edit"
                 disabled={locked || draft !== null || isDeleteAsked}
-                onClick={() => setDraft({ editing: custom.name, name: custom.name, slots: presetSlots(value, options) })}
+                onClick={() => begin(custom.name)}
               >
                 <PencilIcon />
               </Button>
@@ -282,13 +287,13 @@ export function PresetsField({
             void submit();
           }}
         >
-          <FormLabel label="Name">
+          <FormLabel label="Name" status={fields.field('$name')}>
             <Input
               autoFocus
               value={draft.name}
               maxLength={60}
-              disabled={locked}
-              onChange={(event) => setDraft({ ...draft, refused: false, name: event.target.value })}
+              disabled={disabled || fields.closing}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
             />
           </FormLabel>
           {problem && (
@@ -303,12 +308,12 @@ export function PresetsField({
             const text = draft.slots[slot.id] ?? '';
             return (
               <div key={slot.id} className="flex min-w-0 flex-col gap-(--layout-xs)">
-                <FormLabel label={slot.label} hint={slot.description}>
+                <FormLabel label={slot.label} status={fields.field(slot.id)} hint={slot.description}>
                   <Input
                     value={text}
-                    disabled={locked}
+                    disabled={disabled || fields.closing}
                     action={previewButton(key, slot.id, slot.label, text) || undefined}
-                    onChange={(event) => setDraft({ ...draft, refused: false, slots: { ...draft.slots, [slot.id]: event.target.value } })}
+                    onChange={(event) => setDraft({ ...draft, slots: { ...draft.slots, [slot.id]: event.target.value } })}
                   />
                 </FormLabel>
                 {preview?.key === key && preview.note && (

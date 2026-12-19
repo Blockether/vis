@@ -20513,6 +20513,14 @@
             "null"
           ]
         },
+        "favicon": {
+          "type": "string",
+          "description": "Small PNG data URL cached by the gateway for this HTTP origin."
+        },
+        "favicon_pending": {
+          "type": "boolean",
+          "description": "The gateway is refreshing this icon in the background."
+        },
         "is_authorized": {
           "type": "boolean",
           "description": "An HTTP server only: this machine has OAuth tokens for the server URL."

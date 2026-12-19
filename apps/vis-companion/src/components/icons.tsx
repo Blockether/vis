@@ -18,6 +18,7 @@ import {
   Coffee,
   CircleHelp,
   Info,
+  PlugZap,
   Unplug,
   FileDiff,
   CodeXml,
@@ -633,6 +634,10 @@ export function SortIcon({ dir, className }: { dir?: 'asc' | 'desc'; className?:
  * WHERE a machine answers: a globe, because the choice this opens is a ROUTE —
  * tailnet, LAN or loopback — and not a name or a rank.
  */
+export function McpIcon({ className }: { className?: string }) {
+  return <Mark icon={PlugZap} className={className} />;
+}
+
 export function AddressIcon({ className }: { className?: string }) {
   return <Mark icon={Globe} className={className} />;
 }

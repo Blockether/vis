@@ -155,7 +155,8 @@ it('adds a preset from the chosen one, edits it and deletes it back to the first
   const error = within(edit).getByRole('textbox', { name: /Error/ });
   await actor.type(error, 'glass');
   await actor.click(within(edit).getByRole('textbox', { name: 'Name' }));
-  expect(writes()).toHaveLength(1);
+  await waitFor(() => expect(writes()).toHaveLength(2));
+  expect(within(edit).getByRole('textbox', { name: 'Name' })).toHaveFocus();
   await actor.click(document.body);
   await waitFor(() => expect(writes()).toHaveLength(2));
   expect(writes()[1].body.value).toEqual({
@@ -198,6 +199,7 @@ it('shows the edited preset before the gateway confirms it', async () => {
   await actor.clear(name);
   await actor.type(name, 'Night');
   expect(screen.getByRole('status', { name: 'Sound preset: Unsaved' })).toBeVisible();
+  expect(screen.getByRole('status', { name: 'Name: Unsaved' })).toBeVisible();
   await actor.click(document.body);
   expect(screen.getByRole('status', { name: 'Sound preset: Saving…' })).toBeVisible();
   expect(picker).toHaveTextContent('Night');

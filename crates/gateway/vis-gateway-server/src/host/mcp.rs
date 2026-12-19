@@ -52,6 +52,7 @@ pub(super) use {
     form::{FormContext, session_roots},
     sampling::Model as SamplingModel,
 };
+mod favicon;
 mod login;
 
 use serde_json::{Value, json};
@@ -68,6 +69,7 @@ use vis_llm_providers::ports::HttpPort;
 use vis_mcp::HttpMcp;
 
 struct Host {
+    icons: favicon::Cache,
     configuration: Configuration,
     store: Rc<dyn Store>,
     http: HttpMcp,
@@ -86,9 +88,11 @@ pub(super) fn registry(
     configuration: Configuration,
     store: Rc<dyn Store>,
     http: Rc<dyn HttpPort>,
+    native_http: vis_llm::native::NativeHttp,
     clock: Rc<dyn Clock>,
 ) -> Registry {
     Registry::new(Rc::new(Host {
+        icons: favicon::Cache::new(&configuration.paths.home, native_http),
         login: Rc::new(login::Login::new(
             http.clone(),
             PathBuf::from(&configuration.paths.home),
@@ -288,6 +292,10 @@ fn validate_token_name(name: &str) -> Result<(), ApiError> {
 }
 
 impl mcp::Host for Host {
+    fn favicon(&self, url: &str, enabled: bool) -> (Option<String>, bool) {
+        self.icons.lookup(url, enabled)
+    }
+
     fn definitions(&self, owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
         Box::pin(async move {
             let (config, tier) = self.config(owner).await?;

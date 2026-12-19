@@ -130,7 +130,7 @@ pub(crate) async fn join(
         store.clone(),
         push.clone(),
         Some(Rc::new(crate::push::NativePush::with_state(
-            native_http,
+            native_http.clone(),
             push,
         ))),
     ));
@@ -200,6 +200,7 @@ pub(crate) async fn join(
         configuration.clone(),
         store.clone(),
         http,
+        native_http,
         clock.clone(),
     ));
     mcp::supervise(&mcp);

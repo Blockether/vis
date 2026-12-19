@@ -688,6 +688,8 @@ export type McpTransport = 'stdio' | 'streamable_http' | 'sse';
 
 /** Sanitized MCP inventory served by one gateway. Secret values never travel here. */
 export interface McpServer {
+  favicon?: string;
+  favicon_pending?: boolean;
   name: string;
   transport: McpTransport;
   enabled: boolean;

@@ -127,6 +127,11 @@ pub trait Connection {
 
 /// The host owns persistent configuration, transport lifetimes, and secrets.
 pub trait Host {
+    /// A cached PNG data URL and whether the native host is refreshing it.
+    fn favicon(&self, _url: &str, _enabled: bool) -> (Option<String>, bool) {
+        (None, false)
+    }
+
     fn definitions(&self, _owner: SettingOwner) -> ApiFuture<'_, Vec<Definition>> {
         Box::pin(async { Ok(Vec::new()) })
     }
@@ -762,7 +767,14 @@ impl Registry {
                 row[public] = json!(names);
             }
         }
-        if def.spec["url"].is_string() {
+        if let Some(url) = def.spec["url"].as_str() {
+            let (icon, pending) = self.host.favicon(url, enabled && !killed);
+            if let Some(icon) = icon {
+                row["favicon"] = json!(icon);
+            }
+            if pending {
+                row["favicon_pending"] = json!(true);
+            }
             row["is_authorized"] = json!(false);
             row["needs_auth"] = json!(catalog.is_some_and(|c| c.needs_auth));
         }

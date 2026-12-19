@@ -21,8 +21,8 @@ export function GeneralRow({ label, hint, status, children }: { status?: SaveSta
     <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label">{label}</Text>
-        <SettingInfo label={label} hint={hint} />
         <SaveIndicator status={status} label={label} />
+        <SettingInfo label={label} hint={hint} />
       </div>
       {children}
     </div>

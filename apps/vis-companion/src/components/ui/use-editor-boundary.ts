@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, type FocusEvent, type KeyboardEve
 type EditorBoundary = {
   onLeave: () => void;
   onCancel: () => void;
+  onFieldLeave?: () => void;
   enabled?: boolean;
 };
 
@@ -14,7 +15,7 @@ function inEditor(root: HTMLElement, target: EventTarget | null) {
 }
 
 /** Leave the whole editor once, even when a click blurs a field and removes the form. */
-export function useEditorBoundary({ onLeave, onCancel, enabled = true }: EditorBoundary) {
+export function useEditorBoundary({ onLeave, onCancel, onFieldLeave, enabled = true }: EditorBoundary) {
   const root = useRef<HTMLElement | null>(null);
   const pending = useRef(false);
   const insidePress = useRef(false);
@@ -40,15 +41,17 @@ export function useEditorBoundary({ onLeave, onCancel, enabled = true }: EditorB
       insidePress.current = true;
       queueMicrotask(() => { insidePress.current = false; });
     };
+    window.addEventListener('popstate', commit);
     document.addEventListener('pointerdown', press, true);
     return () => {
+      window.removeEventListener('popstate', commit);
       document.removeEventListener('pointerdown', press, true);
     };
   }, [enabled, commit]);
 
   // Only navigation removes the editor. Reverting a draft merely disables it.
   useLayoutEffect(() => () => {
-    if (root.current?.contains(document.activeElement)) commit();
+    if (root.current) commit();
   }, [commit]);
 
   const arm = () => { pending.current = enabled; };
@@ -57,11 +60,25 @@ export function useEditorBoundary({ onLeave, onCancel, enabled = true }: EditorB
     onFocus: arm,
     onChangeCapture: arm,
     onBlur(event: FocusEvent<HTMLElement>) {
-      if (!enabled || inEditor(event.currentTarget, event.relatedTarget)) return;
+      if (!enabled) return;
+      if (inEditor(event.currentTarget, event.relatedTarget)) {
+        if (event.target.matches('input,textarea')) onFieldLeave?.();
+        return;
+      }
       if (!event.relatedTarget && insidePress.current) return;
       commit();
     },
     onKeyDown(event: KeyboardEvent<HTMLElement>) {
+      if (enabled && onFieldLeave && event.key === 'Tab' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        const inputs = [...event.currentTarget.querySelectorAll<HTMLElement>('input:enabled:not([type=hidden]),textarea:enabled')];
+        const at = inputs.indexOf(event.target as HTMLElement);
+        const next = inputs[at + (event.shiftKey ? -1 : 1)];
+        if (at >= 0 && next) {
+          event.preventDefault();
+          next.focus();
+          return;
+        }
+      }
       if (!enabled || event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();

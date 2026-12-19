@@ -2262,6 +2262,8 @@ class McpServer(TypedDict):
     is_managed: bool
     is_killed: NotRequired[bool]
     tools: NotRequired[int | None]
+    favicon: NotRequired[str]
+    favicon_pending: NotRequired[bool]
     is_authorized: NotRequired[bool]
     needs_auth: NotRequired[bool]
     header_names: NotRequired[list[str]]
@@ -3795,6 +3797,10 @@ class AgentNote(TypedDict):
 
     id: str
     agent_note: str | None
+
+
+class VisualizationState(TypedDict):
+    edits: NotRequired[list[JSONValue]]
 
 
 class QueueSendNowSkippedItem(TypedDict):
@@ -5964,6 +5970,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "GET /v1/sessions/:sid/history": "SessionHistory",
     "GET /v1/sessions/:sid/history/text": "HistoryText",
     "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link": "AttachmentLink",
+    "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization": "VisualizationState",
     "GET /v1/sessions/:sid/prompt": "SessionPrompt",
     "GET /v1/sessions/:sid/prompt-audit": "PromptAudit",
     "GET /v1/sessions/:sid/resources": "SessionResources",
@@ -6147,6 +6154,7 @@ RESPONSE_TYPES: dict[str, str] = {
     "PUT /v1/sessions/:sid/client-extensions": "EmptyObject",
     "PUT /v1/sessions/:sid/group": "SessionRecord",
     "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note": "AgentNote",
+    "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization": "VisualizationState",
     "PUT /v1/sessions/:sid/read": "SessionRead",
     "PUT /v1/sessions/:sid/secrets/:name": "SecretInfo",
     "PUT /v1/state/:owner/:key": "SdkNullValue",

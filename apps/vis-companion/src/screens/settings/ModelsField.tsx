@@ -59,6 +59,7 @@ export function ModelsField({
     <>
       <div className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">
         <Text variant="label">{asPanel ? 'Model priority' : toggle.label}</Text>
+        <SaveIndicator label={toggle.label} status={status} />
         <SettingInfo label={toggle.label} hint={asPanel ? (
           <>
             {toggle.id === 'subagent_models'
@@ -67,7 +68,6 @@ export function ModelsField({
             {' Choose Recommended to balance quality and cost, or Custom to set the order. Vis uses the first model with quota left.'}
           </>
         ) : toggle.description} />
-        <SaveIndicator label={toggle.label} status={status} />
       </div>
       {machine && (
         <PriorityEditor label={toggle.label} client={machine.client} value={value} isLocked={isLocked} onSave={onSave} />

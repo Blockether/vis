@@ -147,6 +147,7 @@ export function SettingsSection({
 export function SettingsPanel({
   title,
   titleVariant,
+  titleStatus,
   headingLevel = 4,
   meta,
   note,
@@ -157,6 +158,7 @@ export function SettingsPanel({
   children,
 }: {
   title: string;
+  titleStatus?: ReactNode;
   titleVariant?: 'label' | 'group' | 'band';
   /** Heading level beneath the surrounding dialog or settings column. */
   headingLevel?: 3 | 4;
@@ -248,7 +250,7 @@ export function SettingsPanel({
         aria-level={level}
         className={`min-w-0 truncate ${note ? '' : 'flex-auto'}`}
       >
-        {title}
+        {title}{titleStatus}
       </Text>}
       {note && (
         <Text variant="meta" className="min-w-0 flex-auto slant-aside [overflow-wrap:anywhere]">({note})</Text>

@@ -408,24 +408,27 @@ describe('typed settings', () => {
     expect(form.queryByRole('alert')).toBeNull();
   });
 
-  it('keeps guided object edits local, and Escape restores the saved paths', async () => {
-    const save = vi.spyOn(GatewayClient.prototype, 'setSetting');
+  it('saves guided edits on Tab and Escape restores the latest saved paths', async () => {
+    const value = { allow: ['~/project'], deny_read: ['~/private'] };
+    const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue({ ...filesystem, value });
     const { field, form } = await renderTyped('Allowed paths 1', 'textbox');
     expect(screen.queryByText('Advanced JSON')).toBeNull();
 
     await userEvent.clear(field);
     await userEvent.type(field, '~/project');
     expect(field).toHaveValue('~/project');
-    await userEvent.click(form.getByRole('textbox', { name: 'Blocked read paths 1' }));
-    expect(form.queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(save).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(field, { key: 'Escape' });
-    expect(field).toHaveValue('~/docs');
-    expect(form.getByRole('textbox', { name: 'Blocked read paths 1' })).toHaveValue('~/private');
+    expect(form.getByRole('status', { name: 'Allowed paths: Unsaved' })).toBeVisible();
+    expect(form.queryByRole('status', { name: 'Blocked read paths: Unsaved' })).toBeNull();
+    const second = form.getByRole('textbox', { name: 'Blocked read paths 1' });
+    await userEvent.tab();
+    await waitFor(() => expect(save).toHaveBeenCalledWith('jail_filesystem', 'value', value));
+    expect(second).toHaveFocus();
+    await userEvent.type(second, 'extra');
+    fireEvent.keyDown(second, { key: 'Escape' });
+    expect(field).toHaveValue('~/project');
+    expect(second).toHaveValue('~/private');
     expect(form.queryByRole('alert')).toBeNull();
-    expect(form.queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it('saves a guided object edit as a typed value and keeps the other paths', async () => {

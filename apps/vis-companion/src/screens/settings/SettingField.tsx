@@ -1,3 +1,5 @@
+import { NestedFieldStatus } from '@/components/ui/use-field-saves';
+import { SaveIndicator } from '@/components/ui/save-status';
 import { SettingFeedback } from '@/components/ui/use-save-status';
 import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
@@ -136,7 +138,11 @@ function RootRuntimeSettings({
   );
 }
 
-/** A list legend with its add action on the same trailing rail as each row's trash. */
+function FieldStatus({ path, label }: { path: string; label: string }) {
+  const status = useContext(NestedFieldStatus);
+  return <SaveIndicator label={label} status={status(path)} />;
+}
+
 function ListHeader({
   label,
   hint,
@@ -247,6 +253,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
 }
 
 function StringList({
+  path,
   label,
   name = label,
   hint,
@@ -257,6 +264,7 @@ function StringList({
   suggestions,
   tag,
 }: {
+  path?: string;
   /** The visible legend. */
   label: string;
   /** The row state beside the legend, only where the legend names the setting. */
@@ -277,7 +285,7 @@ function StringList({
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-(--layout-sm)">
       <ListHeader label={`Add ${name.toLowerCase()}`} hint={hint} onAdd={() => onChange([...rows, numbers ? 0 : ''])}>
-        {label}{tag}
+        {label}{tag}{path && <FieldStatus path={path} label={label} />}
         {/* Hidden, so it goes in the legend: a sibling would keep the spacing margin under the legend. */}
         {!!suggestions?.length && (
           <datalist id={suggestionsId}>
@@ -333,6 +341,7 @@ function labelled(options: { value: string; label: string }[], labels: Record<st
 
 /** A field in a card, with the card's trash on the same row when it is the first field. */
 function CardField({
+  path,
   label,
   hint,
   onRemove,
@@ -343,10 +352,12 @@ function CardField({
   hint?: string;
   onRemove?: () => void;
   removeLabel?: string;
+  path: string;
   children: ReactNode;
 }) {
+  const status = useContext(NestedFieldStatus);
   const field = (
-    <FormLabel label={label} hint={hint}>
+    <FormLabel label={label} hint={hint} status={status(path)}>
       {children}
     </FormLabel>
   );
@@ -365,6 +376,7 @@ function CardField({
 
 /** A switch on the right with its name and effect on the left. */
 function ToggleRow({
+  path,
   label,
   hint,
   name,
@@ -375,6 +387,7 @@ function ToggleRow({
 }: {
   label: string;
   hint: string;
+  path: string;
   /** The accessible name; it keeps the switch unique among cards. */
   name: string;
   isOn: boolean;
@@ -387,6 +400,7 @@ function ToggleRow({
     <div className="flex min-w-0 items-center gap-(--layout-md)">
       <div className="flex min-w-0 flex-1 items-center">
         <Text variant="label">{label}</Text>
+        <FieldStatus path={path} label={name} />
         <SettingInfo label={name} hint={hint} />
       </div>
       <Switch size={density === 'compact' ? 'sm' : 'default'} label={name} checked={isOn} disabled={disabled} onCheckedChange={onClick} />
@@ -475,7 +489,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
             isAdded={index >= first}
           >
             <CardField
-              label="Folder"
+              path={`${index}.path`} label="Folder"
               removeLabel={`Remove root ${index + 1}`}
               onRemove={() => onChange(rows.filter((_, i) => i !== index))}
             >
@@ -500,7 +514,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                 )}
               </span>
             </CardField>
-            <CardField label="Name" hint="Filled in from the folder. Change it only if two roots share a name.">
+            <CardField path={`${index}.id`} label="Name" hint="Filled in from the folder. Change it only if two roots share a name.">
               <Input
                 aria-label={`Root name ${index + 1}`}
                 placeholder={folderName(path) || 'docs'}
@@ -508,7 +522,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                 onChange={(event) => update(index, 'id', event.target.value)}
               />
             </CardField>
-            <CardField label="Access">
+            <CardField path={`${index}.access`} label="Access">
               <Select
                 aria-label={`Root access ${index + 1}`}
                 className="w-full"
@@ -517,7 +531,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                 onValueChange={(next) => update(index, 'access', next)}
               />
             </CardField>
-            <CardField label="Description" hint="Optional. Tells the agent what the folder holds.">
+            <CardField path={`${index}.description`} label="Description" hint="Optional. Tells the agent what the folder holds.">
               <Input
                 aria-label={`Root description ${index + 1}`}
                 placeholder="Project notes"
@@ -525,7 +539,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
                 onChange={(event) => update(index, 'description', event.target.value)}
               />
             </CardField>
-            <CardField label="Runtime settings" hint={rootProperties.runtime_settings.description}>
+            <CardField path={`${index}.runtime_settings`} label="Runtime settings" hint={rootProperties.runtime_settings.description}>
               <RootRuntimeSettings
                 value={row.runtime_settings}
                 index={index}
@@ -533,14 +547,14 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
               />
             </CardField>
             <ToggleRow
-              label="Include in search"
+              path={`${index}.search`} label="Include in search"
               hint="A search without a folder also looks here."
               name={`Search root ${index + 1}`}
               isOn={row.search !== false}
               onClick={() => update(index, 'search', row.search === false)}
             />
             <ToggleRow
-              label="Skip when missing"
+              path={`${index}.optional`} label="Skip when missing"
               hint="A machine without this folder ignores it, with no error."
               name={`Optional root ${index + 1}`}
               isOn={row.optional === true}
@@ -592,7 +606,7 @@ function RequestRules({
       <ListHeader label={`Add allowed request to rule ${rule}`}
         hint="Requests allowed beyond the access level, for example POST to /v1/issues/**."
         onAdd={() => onChange([...rows, { method: 'GET' }])}>
-        Allowed requests
+        Allowed requests<FieldStatus path={`rules.${rule - 1}.allow`} label="Allowed requests" />
       </ListHeader>
       {rows.map((entry, index) => {
         const row = objectValue(entry);
@@ -662,7 +676,7 @@ function NetworkRules({
             isAdded={index >= first}
           >
             <CardField
-              label="Host"
+              path={`rules.${index}.host`} label="Host"
               removeLabel={`Remove host rule ${index + 1}`}
               onRemove={() => onChange(rows.filter((_, i) => i !== index))}
             >
@@ -673,7 +687,7 @@ function NetworkRules({
                 onChange={(event) => update(index, 'host', event.target.value)}
               />
             </CardField>
-            <CardField label="Access" hint={RULE_ACCESS_HINT[ruleAccess]}>
+            <CardField path={`rules.${index}.access`} label="Access" hint={RULE_ACCESS_HINT[ruleAccess]}>
               <Select
                 aria-label={`Rule access ${index + 1}`}
                 className="w-full"
@@ -685,7 +699,7 @@ function NetworkRules({
                 onValueChange={(next) => update(index, 'access', next)}
               />
             </CardField>
-            <CardField label="Methods" hint="Optional. Pick methods to replace the access level.">
+            <CardField path={`rules.${index}.methods`} label="Methods" hint="Optional. Pick methods to replace the access level.">
               <Select
                 aria-label={`Rule ${index + 1} methods`}
                 className="w-full"
@@ -696,7 +710,7 @@ function NetworkRules({
               />
             </CardField>
             <StringList
-              label="Ports"
+              path={`rules.${index}.ports`} label="Ports"
               hint="Optional. Only these ports, for example 443."
               name={`Rule ${index + 1} ports`}
               numbers
@@ -755,6 +769,7 @@ export function SettingField(props: FieldProps) {
         ].map(([key, label, hint]) => (
           <StringList
             key={key}
+            path={key}
             label={label}
             hint={hint}
             value={object[key]}
@@ -776,6 +791,7 @@ export function SettingField(props: FieldProps) {
         ].map(([key, label, hint]) => (
           <StringList
             key={key}
+            path={key}
             label={label}
             hint={hint}
             value={object[key]}
@@ -784,7 +800,7 @@ export function SettingField(props: FieldProps) {
           />
         ))}
         <ToggleRow
-          label="Private network access"
+          path="allow_private" label="Private network access"
           hint="Commands can reach private addresses, such as 10.0.0.5."
           name="Private network access"
           density="default"
@@ -793,7 +809,7 @@ export function SettingField(props: FieldProps) {
           onClick={() => onChange({ ...object, allow_private: object.allow_private !== true })}
         />
         <StringList
-          label="Inbound ports"
+          path="inbound_ports" label="Inbound ports"
           hint="Ports where a server in the sandbox accepts connections."
           value={object.inbound_ports}
           numbers

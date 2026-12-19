@@ -149,7 +149,10 @@ impl Client {
 
     /// Deliver only to a public TLS address. This path does not use a proxy or
     /// a pooled socket, and never follows a redirect.
-    pub(super) async fn public_https_status(&self, request: HttpRequest) -> Result<u16, PortError> {
+    pub(super) async fn public_https(
+        &self,
+        request: HttpRequest,
+    ) -> Result<(Response, Wire), PortError> {
         let target = Destination::parse(request.url.parse().map_err(|_| PortError::Unavailable)?)?;
         if !target.secure || target.port != 443 || target.authority().contains('%') {
             return Err(PortError::Unavailable);
@@ -167,7 +170,7 @@ impl Client {
             .map_err(|_| PortError::Transport)?;
         let mut wire = Wire::new(self.encrypt(&target, Box::new(io), false).await?);
         let head = encode(&request, &target, false, None)?;
-        Ok(exchange(&mut wire, &head, &request.body).await?.status)
+        Ok((exchange(&mut wire, &head, &request.body).await?, wire))
     }
 
     async fn dial(&self, target: &Destination) -> Result<Wire, PortError> {

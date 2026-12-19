@@ -211,7 +211,7 @@ it('scrolls the saved server into view without opening a details panel', async (
   scroll.mockRestore();
 });
 
-it('saves once when focus leaves the editor and restores the draft on failure', async () => {
+it('saves once when focus moves to another field and restores the draft on failure', async () => {
   const client = gateway(SERVER);
   client.testMcpServer.mockRejectedValueOnce(new Error('Host unavailable'));
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
@@ -228,7 +228,8 @@ it('saves once when focus leaves the editor and restores the draft on failure', 
   expect(screen.getByRole('status', { name: 'Streamable HTTP endpoint: Unsaved' })).toBeVisible();
   expect(screen.queryByRole('status', { name: 'Other headers: Unsaved' })).toBeNull();
   fireEvent.blur(endpoint, { relatedTarget: headers });
-  expect(client.testMcpServer).not.toHaveBeenCalled();
+  expect(client.testMcpServer).toHaveBeenCalledTimes(1);
+  expect(headers).toBeEnabled();
   fireEvent.blur(headers, { relatedTarget: document.body });
   expect(endpoint).toBeDisabled();
   expect(screen.getByRole('status', { name: 'work: Saving…' })).toBeVisible();
@@ -263,4 +264,57 @@ it('rejects a malformed line even when another header is valid', async () => {
   fireEvent.pointerDown(document.body);
   expect(screen.getByText('Write each header as Name: value.')).toBeVisible();
   expect(client.testMcpServer).not.toHaveBeenCalled();
+});
+
+it('saves a changed server exactly once on back even without a field blur', async () => {
+  const client = gateway(SERVER);
+  const view = renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  fireEvent.click(await screen.findByText('work'));
+  const url = 'https://updated.example.com/mcp';
+  fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: url } });
+  fireEvent.popState(window);
+  expect(client.testMcpServer).toHaveBeenCalledTimes(1);
+  view.unmount();
+  await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledExactlyOnceWith('work', expect.objectContaining({ url }), PROJECT));
+});
+
+it('uses only the gateway icon in both the server row and editor', async () => {
+  const favicon = 'data:image/png;base64,AAAA';
+  const client = gateway({ ...SERVER, favicon });
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  const button = await screen.findByRole('button', { name: 'Edit work' });
+  expect(button.querySelector('img')).toHaveAttribute('src', favicon);
+  fireEvent.click(button);
+  expect(screen.getByRole('group', { name: 'Edit work' }).querySelector('img')).toHaveAttribute('src', favicon);
+});
+
+it.each([false, true])('tabs through MCP fields and saves while the next field stays editable (new %s)', async (creating) => {
+  const client = gateway(SERVER);
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  if (creating) {
+    fireEvent.click(screen.getByRole('button', { name: 'Add an MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Streamable HTTP' }));
+    const name = screen.getByLabelText('Server name');
+    name.focus();
+    fireEvent.change(name, { target: { value: 'new-api' } });
+    fireEvent.keyDown(name, { key: 'Tab' });
+    expect(client.testMcpServer).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveFocus();
+  } else fireEvent.click(await screen.findByText('work'));
+  const endpoint = screen.getByLabelText('Streamable HTTP endpoint');
+  endpoint.focus();
+  fireEvent.change(endpoint, { target: { value: 'https://updated.example.com/mcp' } });
+  fireEvent.keyDown(endpoint, { key: 'Tab' });
+  const token = screen.getByLabelText('Bearer token');
+  expect(token).toHaveFocus();
+  expect(token).toBeEnabled();
+  expect(client.testMcpServer).toHaveBeenCalledTimes(1);
+  fireEvent.change(token, { target: { value: 'demo' } });
+  expect(screen.getByRole('status', { name: 'Bearer token: Unsaved' })).toBeVisible();
+  fireEvent.keyDown(token, { key: 'Tab' });
+  expect(screen.getByLabelText('Other headers')).toHaveFocus();
+  await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledTimes(2));
+  expect(client.saveMcpServer).toHaveBeenLastCalledWith(creating ? 'new-api' : 'work', expect.objectContaining({ headers: { Authorization: 'Bearer demo' } }), PROJECT);
+  fireEvent.pointerDown(document.body);
+  expect(client.testMcpServer).toHaveBeenCalledTimes(2);
 });

@@ -1,3 +1,4 @@
+import { NestedFieldStatus, useFieldSaves } from '@/components/ui/use-field-saves';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { SettingFeedback, useSaveStatus } from '@/components/ui/use-save-status';
 import { useEditorBoundary } from '@/components/ui/use-editor-boundary';
@@ -276,8 +277,8 @@ export function SecretSetting({
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter) py-(--layout-hairline) min-h-(--layout-row)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-        <SettingInfo label={toggle.label} hint={toggle.description} />
         <SaveIndicator label={toggle.label} status={fieldStatus(feedback, !!draft.trim(), isFailed)} />
+        <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* On a phone the actions take their own line, so the label keeps the width. */}
       <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap) sm:col-span-1">
@@ -364,9 +365,23 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
+// A setting is written atomically, but each nested label reports its own change.
+function settingSnapshot(value: SettingValue) {
+  const snapshot: Record<string, string> = { value: JSON.stringify(value) };
+  function row(prefix: string, entry: unknown) {
+    if (!entry || typeof entry !== 'object') return;
+    for (const [key, part] of Object.entries(entry)) snapshot[prefix + key] = JSON.stringify(part);
+  }
+  if (Array.isArray(value)) value.forEach((entry, index) => row(`${index}.`, entry));
+  else if (value && typeof value === 'object') {
+    row('', value);
+    if (Array.isArray(value.rules)) value.rules.forEach((entry, index) => row(`rules.${index}.`, entry));
+  }
+  return snapshot;
+}
+
 /**
- * A number, list or object is one edit. Moving between its fields keeps the
- * draft local. Invalid text stays in the form with its error.
+ * Write a complete value on field exit. Invalid text stays in the form.
  */
 export function ValueSetting({
   toggle,
@@ -388,22 +403,28 @@ export function ValueSetting({
   const [error, setError] = useState<string | undefined>(undefined);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const fieldError = error ?? saveError;
+  const fields = useFieldSaves(settingSnapshot(draft));
   const changed = error !== undefined || !sameValue(draft, saved);
   const cancel = () => {
     feedback?.setStatus('idle');
+    fields.begin(settingSnapshot(saved));
     setDraft(saved);
     setRaw(undefined);
     setError(undefined);
     setSaveError(undefined);
   };
   const save = () => {
-    if (!busy && !disabled && changed && error === undefined) {
+    if (!disabled && (changed || fields.summary === 'saving') && error === undefined) {
       setSaveError(undefined);
-      void onSave(draft).catch((cause: Error) => setSaveError(cause.message));
+      void fields.commit(() => onSave(draft).catch((cause: Error) => {
+        setSaveError(cause.message);
+        return false;
+      }));
     }
   };
   const editor = useEditorBoundary({
-    enabled: changed && !disabled,
+    enabled: (changed || fields.summary === 'saving') && !disabled,
+    onFieldLeave: save,
     onLeave: save,
     onCancel: cancel,
   });
@@ -428,27 +449,29 @@ export function ValueSetting({
         )}
         {/* Safari counts a flex-item fieldset's legend twice in its height; a block parent avoids it. */}
         <div className="min-w-0">
-          <SettingField
-            setting={toggle}
-            value={draft}
-            disabled={busy || disabled}
-            raw={raw}
-            onChange={(value, keepRaw) => {
-              feedback?.setStatus('idle');
-              setSaveError(undefined);
-              setDraft(value);
-              if (!keepRaw) {
-                setRaw(undefined);
-                setError(undefined);
-              }
-            }}
-            onRawChange={(text, problem) => {
-              feedback?.setStatus('idle');
-              setRaw(text);
-              setError(problem);
-              setSaveError(undefined);
-            }}
-          />
+          <NestedFieldStatus.Provider value={fields.field}>
+            <SettingField
+              setting={toggle}
+              value={draft}
+              disabled={disabled || (busy && fields.summary !== 'saving')}
+              raw={raw}
+              onChange={(value, keepRaw) => {
+                feedback?.setStatus('idle');
+                setSaveError(undefined);
+                setDraft(value);
+                if (!keepRaw) {
+                  setRaw(undefined);
+                  setError(undefined);
+                }
+              }}
+              onRawChange={(text, problem) => {
+                feedback?.setStatus('idle');
+                setRaw(text);
+                setError(problem);
+                setSaveError(undefined);
+              }}
+            />
+          </NestedFieldStatus.Provider>
         </div>
       </SettingFeedback.Provider>
       {fieldError && (
@@ -578,7 +601,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
         ) : toggle.type === 'string' ? (
           <StringSetting key={`${toggle.id}:${toggle.value}`} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
-          <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
+          <ValueSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
         ) : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter)">
             <div className="min-w-0">
@@ -586,12 +609,12 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
                 {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
                 {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
                 <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
+                <SaveIndicator status={status} label={toggle.label} />
                 {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
                   <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
                 )}
                 <SettingTag />
-                <SaveIndicator status={status} label={toggle.label} />
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
               </div>
             </div>
@@ -1260,6 +1283,14 @@ export function McpServersPanel({
     };
   }, [servers, timedOut, load]);
 
+  const iconPending = servers?.some((row) => row.favicon_pending);
+  useEffect(() => {
+    if (!iconPending) return;
+    // The gateway coalesces fetches. Stop even if a stale snapshot still says pending.
+    const timers = [1200, 4000, 8000].map((delay) => window.setTimeout(() => void load(true), delay));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [iconPending, load]);
+
   const clientRef = useRef(client);
   const loadRef = useRef(load);
   useEffect(() => {
@@ -1310,25 +1341,36 @@ export function McpServersPanel({
     };
   }, [auth, scope]);
 
+  const values = { name, command, args, cwd, env, url, bearer, headers };
+  const writes = useFieldSaves(values);
+  const [created, setCreated] = useState(false);
+
   function openForm(server: McpServer | null) {
     setStatusName(null);
     setStatus('idle');
     setError(null);
     setEditing(server);
     setTransport(server?.transport ?? 'stdio');
-    setName(server?.name ?? '');
-    setCommand(server?.command ?? '');
-    setArgs((server?.args ?? []).join('\n'));
-    setCwd(server?.cwd ?? '');
-    setUrl(server?.url ?? '');
-    // The gateway never sends stored values. Each stored name shows as one masked row.
-    setEnv(maskedRows(server?.env_names, '='));
-    setHeaders(maskedRows(server?.header_names, ': '));
+    setCreated(false);
+    const initial = {
+      name: server?.name ?? '', command: server?.command ?? '', args: (server?.args ?? []).join('\n'),
+      cwd: server?.cwd ?? '', url: server?.url ?? '', bearer: '',
+      env: maskedRows(server?.env_names, '='), headers: maskedRows(server?.header_names, ': '),
+    };
+    writes.begin(initial);
+    setName(initial.name);
+    setCommand(initial.command);
+    setArgs(initial.args);
+    setCwd(initial.cwd);
+    setUrl(initial.url);
+    setEnv(initial.env);
+    setHeaders(initial.headers);
     setBearer('');
     setShowForm(true);
   }
 
   function closeForm() {
+    writes.begin({});
     setError(null);
     setShowForm(false);
     setEditing(null);
@@ -1384,40 +1426,35 @@ export function McpServersPanel({
     return { server, keep };
   };
 
-  const changed = {
-    name: name.trim() !== (editing?.name ?? ''),
-    command: command !== (editing?.command ?? ''),
-    args: args !== (editing?.args ?? []).join('\n'),
-    cwd: cwd !== (editing?.cwd ?? ''),
-    env: env !== maskedRows(editing?.env_names, '='),
-    url: url !== (editing?.url ?? ''),
-    bearer: !!bearer,
-    headers: headers !== maskedRows(editing?.header_names, ': '),
-  };
-  const dirty = changed.name || (transport === 'stdio'
-    ? changed.command || changed.args || changed.cwd || changed.env
-    : changed.url || changed.bearer || changed.headers);
-  const saving = status === 'saving';
-  const editorStatus = dirty ? status : 'idle';
-
-  function markDirty() {
-    setError(null);
-    setStatus('dirty');
-  }
-
+  const saving = writes.summary === 'saving';
+  const editorStatus = writes.summary;
   function failed(message: string) {
     setError(message);
     setStatus('error');
+    return false;
   }
 
-  async function validateAndSave() {
-    if (busy !== null) return;
-    if (!dirty) return closeForm();
+  function submitServer(leave: boolean) {
     const serverName = editing ? editing.name : name.trim();
-    if (!serverName) return failed('Server name is required.');
-    if (!editing && servers?.some((row) => row.name === serverName)) return failed('This server already exists.');
-    if (transport === 'stdio' && !command.trim()) return failed('An executable is required.');
-    if (transport !== 'stdio' && !url.trim()) return failed('An MCP endpoint is required.');
+    const missing = !serverName ? 'Server name is required.'
+      : transport === 'stdio' ? !command.trim() && 'An executable is required.'
+      : !url.trim() && 'An MCP endpoint is required.';
+    if (!leave && missing) return;
+    void writes.commit(async () => {
+      if (missing) return failed(missing);
+      if (!editing && !created && servers?.some((row) => row.name === serverName)) return failed('This server already exists.');
+      return validateAndSave(serverName);
+    }, leave ? () => {
+      closeForm();
+      if (writes.dirty || saving) {
+        setStatusName(serverName);
+        setStatus('saved');
+        setRevealed(serverName);
+      }
+    } : undefined);
+  }
+
+  async function validateAndSave(serverName: string) {
     const write = spec();
     if (typeof write === 'string') return failed(write);
     const { server: candidate, keep } = write;
@@ -1426,23 +1463,18 @@ export function McpServersPanel({
       keep.keep_env?.length || keep.keep_headers?.length
         ? [serverName, candidate, target, keep]
         : [serverName, candidate, target];
-    setStatus('saving');
     setError(null);
-    setBusy('save');
     try {
       const probe = await client.testMcpServer(...kept);
       const saved = await client.saveMcpServer(...kept);
+      if (!editing) setCreated(true);
       setServers((rows) => withServer(rows, saved));
       if (probe.needs_auth) setChallenged((current) => new Set(current).add(serverName));
-      closeForm();
-      setStatusName(serverName);
-      setStatus('saved');
-      await load();
-      setRevealed(serverName);
+      void load();
+      return true;
     } catch (e) {
-      failed((e as Error).message);
+      return failed((e as Error).message);
     }
-    setBusy(null);
   }
 
   async function toggle(server: McpServer) {
@@ -1558,19 +1590,20 @@ export function McpServersPanel({
   // Opening the row must not expose a stored URL credential in the input.
   const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
   const boundary = useEditorBoundary({
-    enabled: showForm && !saving,
-    onCancel: closeForm,
-    onLeave: () => void validateAndSave(),
+    enabled: showForm && !writes.closing,
+    onCancel: () => { if (!saving) closeForm(); },
+    onFieldLeave: () => submitServer(false),
+    onLeave: () => submitServer(true),
   });
   useLayoutEffect(() => {
     if (showForm) listRef.current?.querySelector<HTMLElement>('[data-mcp-editor]')?.focus({ preventScroll: true });
   }, [showForm]);
   const form = showForm && (
-    <div {...boundary} data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={markDirty}
+    <div {...boundary} data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={() => setError(null)}
       className="min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none"
       role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
       <div className="flex h-9 items-center gap-(--layout-gap)">
-        <TransportIcon transport={transport} />
+        <TransportIcon transport={transport} favicon={servers?.find((row) => row.name === editing?.name)?.favicon ?? editing?.favicon} />
         <Text variant="label" className="min-w-0 truncate">{editing?.name ?? 'New server'}</Text>
         <SaveIndicator status={editorStatus} label={editing?.name ?? 'New server'} />
       </div>
@@ -1580,8 +1613,8 @@ export function McpServersPanel({
             <ToggleControl
               key={kind}
               pressed={transport === kind}
-              disabled={saving}
-              onClick={() => { markDirty(); setTransport(kind); }}
+              disabled={saving || created}
+              onClick={() => { setError(null); setTransport(kind); }}
               className="w-full"
             >
               {kind === 'stdio' ? 'Local command' : 'Streamable HTTP'}
@@ -1590,8 +1623,8 @@ export function McpServersPanel({
         </div>
       )}
       {!editing && (
-        <FormLabel label="Server name" status={changed.name ? editorStatus : 'idle'}>
-          <Input disabled={saving}
+        <FormLabel label="Server name" status={writes.field('name')}>
+          <Input disabled={saving || created}
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="filesystem"
@@ -1602,8 +1635,8 @@ export function McpServersPanel({
       )}
       {transport === 'stdio' ? (
         <>
-          <FormLabel label="Executable" status={changed.command ? editorStatus : 'idle'}>
-            <Input multiline disabled={saving}
+          <FormLabel label="Executable" status={writes.field('command')}>
+            <Input multiline disabled={writes.closing}
               autoGrow
               spellCheck={false}
               value={command}
@@ -1614,10 +1647,10 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Arguments" status={changed.args ? editorStatus : 'idle'}
+            label="Arguments" status={writes.field('args')}
             hint="Enter one argument per line. Arguments go directly to the program without a shell."
           >
-            <Input multiline disabled={saving}
+            <Input multiline disabled={writes.closing}
               value={args}
               onChange={(event) => setArgs(event.target.value)}
               placeholder="One per line"
@@ -1625,8 +1658,8 @@ export function McpServersPanel({
               spellCheck={false}
             />
           </FormLabel>
-          <FormLabel label="Working directory" status={changed.cwd ? editorStatus : 'idle'} hint="Optional. Run the program from this directory.">
-            <Input disabled={saving}
+          <FormLabel label="Working directory" status={writes.field('cwd')} hint="Optional. Run the program from this directory.">
+            <Input disabled={writes.closing}
               value={cwd}
               onChange={(event) => setCwd(event.target.value)}
               placeholder="~/project"
@@ -1635,14 +1668,14 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Environment variables" status={changed.env ? editorStatus : 'idle'}
+            label="Environment variables" status={writes.field('env')}
             hint={
               editing?.env_names?.length
                 ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One NAME=value per line. Values are write-only after saving.'
             }
           >
-            <Input multiline disabled={saving}
+            <Input multiline disabled={writes.closing}
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
@@ -1653,8 +1686,8 @@ export function McpServersPanel({
         </>
       ) : (
         <>
-          <FormLabel label="Streamable HTTP endpoint" status={changed.url ? editorStatus : 'idle'}>
-            <Input disabled={saving}
+          <FormLabel label="Streamable HTTP endpoint" status={writes.field('url')}>
+            <Input disabled={writes.closing}
               value={keepEndpoint ? '' : url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder={keepEndpoint ? 'Saved endpoint · type to replace' : 'https://mcp.example.com/mcp'}
@@ -1664,14 +1697,14 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Bearer token" status={changed.bearer ? editorStatus : 'idle'}
+            label="Bearer token" status={writes.field('bearer')}
             hint={
               editing && hasStaticAuth(editing)
                 ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
                 : 'Sent as Authorization: Bearer <token>. Leave blank for OAuth sign-in or a public server.'
             }
           >
-            <Input disabled={saving}
+            <Input disabled={writes.closing}
               inputClassName="spacing-default"
               type="password"
               value={bearer}
@@ -1684,14 +1717,14 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Other headers" status={changed.headers ? editorStatus : 'idle'}
+            label="Other headers" status={writes.field('headers')}
             hint={
               editing?.header_names?.length
                 ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One Name: value per line. Values are write-only after saving.'
             }
           >
-            <Input multiline disabled={saving}
+            <Input multiline disabled={writes.closing}
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
@@ -1822,7 +1855,7 @@ export function McpServersPanel({
           const identity = (
             <>
               <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-(--layout-gap)">
-                <TransportIcon transport={server.transport} />
+                <TransportIcon transport={server.transport} favicon={server.favicon} />
                 <Text variant="label" ink="inherit" className="[overflow-wrap:anywhere]">{server.name}</Text>
                 {statusName === server.name && <SaveIndicator status={status} label={server.name} />}
                 {server.is_managed ? (
@@ -1986,7 +2019,10 @@ function mcpServerState(
   };
 }
 
-function TransportIcon({ transport }: { transport: McpTransport }) {
+function TransportIcon({ transport, favicon }: { transport: McpTransport; favicon?: string }) {
+  if (transport !== 'stdio' && favicon?.startsWith('data:image/png;base64,')) {
+    return <img alt="" className="size-4 shrink-0" src={favicon} />;
+  }
   const size = 'size-4 shrink-0 text-dialog-hint';
   return transport === 'stdio' ? <AppIcon name="terminal" className={size} /> : <AddressIcon className={size} />;
 }

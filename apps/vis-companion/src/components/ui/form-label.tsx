@@ -19,8 +19,8 @@ export function FormLabel({ label, hint, tag, status, children }: {
           <span className="col-span-2 row-start-2 min-w-0 sm:@lg:col-span-1 sm:@lg:col-start-3 sm:@lg:row-start-1">{children}</span>
         </label>
         <span className="flex items-center">
-          <SettingInfo label={label} hint={hint} />
           <SaveIndicator label={label} status={status} />
+          <SettingInfo label={label} hint={hint} />
         </span>
       </div>
     </div>

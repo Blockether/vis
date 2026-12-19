@@ -51,7 +51,28 @@ impl NativeHttp {
     /// Send an HTTPS request to a public address and discard the response body.
     /// Use this path only for capabilities that must not reach private hosts.
     pub async fn send_public_https_status(&self, request: HttpRequest) -> Result<u16, PortError> {
-        self.0.public_https_status(request).await
+        Ok(self.0.public_https(request).await?.0.status)
+    }
+
+    /// As for public push, pin the public addresses and never follow redirects.
+    pub async fn public_https_bytes(
+        &self,
+        request: HttpRequest,
+        limit: usize,
+    ) -> Result<(u16, vis_llm_providers::ports::Headers, Vec<u8>), PortError> {
+        let (mut response, mut wire) = self.0.public_https(request).await?;
+        let mut bytes = Vec::new();
+        if response.status == 200 {
+            while let Some(chunk) =
+                std::future::poll_fn(|cx| wire.poll_body(&mut response.body, cx)).await?
+            {
+                if chunk.len() > limit.saturating_sub(bytes.len()) {
+                    return Err(PortError::LimitExceeded);
+                }
+                bytes.extend(chunk);
+            }
+        }
+        Ok((response.status, response.headers, bytes))
     }
 
     /// Use the same TLS and proxy settings for one bounded HTTP/2 POST.

@@ -29,6 +29,7 @@ import {
   PinIcon,
   ThinkingIcon,
   AddressIcon,
+  McpIcon,
 } from '../components/icons';
 import { AUTO_THEME_PREF } from '../lib/themes.generated';
 import { Alert } from '@/components/ui/alert';
@@ -66,7 +67,7 @@ function pageIcon(id: Page) {
     engines: ThinkingIcon,
     models: PinIcon,
     skills: ProjectsIcon,
-    mcp: AddressIcon,
+    mcp: McpIcon,
     extensions: AppsIcon,
     'app:general': SettingsIcon,
     'app:diagnostics': LogIcon,
