@@ -492,20 +492,39 @@ static int giga_cyrillic(const char *text) {
     return strpbrk(text, "\xd0\xd1") != NULL;
 }
 
+enum giga_pass { GIGA_FINAL, GIGA_LATIN, GIGA_PREVIEW, GIGA_STREAM };
+
 /* Greedy RNN-T over T encoder rows (projected), from and into the carried state dec; text appends at out + n */
 static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const float *ep, int T, float *dec,
-                          char *out, size_t cap, size_t n, int any, int latin) {
+                          char *out, size_t cap, size_t n, int any, enum giga_pass pass) {
     const int H = g->H, J = g->J, V = hp->V;
     float *hh = dec, *cc = hh + H, *gates = cc + H, *pp = gates + 4 * H, *z = pp + J, *lo = z + J;
-    int reps = 0;
+    int reps = 0, pending = -1, token = 0;
+    int opening = !any && !n && (pass == GIGA_FINAL || pass == GIGA_PREVIEW);
     for (int t = 0; t < T && !st->err;) {
         const float *e = ep + (size_t)t * J;
         for (int i = 0; i < J; i++) { const float v = e[i] + pp[i]; z[i] = v > 0.f ? v : 0.f; }
         linear(st, &hp->out, z, 1, lo);
         int best = 0;
-        for (int i = 1; i <= V; i++) if (lo[i] > lo[best]) best = i;
+        for (int i = 1; i < V; i++) if (lo[i] > lo[best]) best = i;
+        if (lo[V] > lo[best]) {
+            /* The predictor stays unchanged across blanks. Keep the first
+             * close call until speech confirms it. All-blank files must
+             * still reach the fallback. Live chunks cannot look ahead. */
+            if (opening && pending < 0 && lo[V] - 1.f <= lo[best]) {
+                pending = t;
+                token = best;
+            }
+            if (pass != GIGA_PREVIEW || pending < 0) { t++; reps = 0; continue; }
+        }
+        if (pending >= 0) {
+            t = pending;
+            best = token;
+            pending = -1;
+        }
+        opening = 0;
         /* Only a Cyrillic winner can lose after a uniform penalty. */
-        if (latin && best != V && giga_cyrillic(hp->vocab[best])) {
+        if (pass == GIGA_LATIN && best != V && giga_cyrillic(hp->vocab[best])) {
             float score = lo[best] - 2.f;
             for (int i = 0; i <= V; i++) {
                 if (lo[i] > score && (i == V || !giga_cyrillic(hp->vocab[i]))) {
@@ -644,12 +663,12 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     linear(st, &hp->enc, B[GB_ENC], T3, B[GB_EP]);
     giga_dec_start(g, st, hp, misc);
     if (out_cap) out[0] = 0;
-    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, out, out_cap, 0, 0, 0);
+    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, out, out_cap, 0, 0, GIGA_FINAL);
     /* Only the predictor needs to restart. Keep the primary text and projected encoder rows. */
     if (latin && !slot && !st->giga_raw && !st->err && n && n < out_cap && giga_cyrillic(out) &&
         strpbrk(out, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
         giga_dec_start(g, st, hp, misc);
-        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, latin_cap, 0, 0, 1);
+        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, latin_cap, 0, 0, GIGA_LATIN);
         if (len + 1 >= latin_cap) latin[0] = 0;
     }
     if (st->err) return -1;
@@ -909,7 +928,10 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, int count, char *
     giga_fuse(g, st, x, len3, emb, s->misc, s->lh, s->enc);
     const giga_head_t *hp = &g->head[st->giga_raw ? 0 : 1];
     linear(st, &hp->enc, s->enc, len3, s->ep);
-    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, out, cap, *pos, s->any, 0);
+    /* Only the 320 ms preview uses onset bias. Keep the wide fallback
+     * independent so it can recover words when full context returns blanks. */
+    const enum giga_pass pass = s->chunk * 40 == 320 ? GIGA_PREVIEW : GIGA_STREAM;
+    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, out, cap, *pos, s->any, pass);
     return st->err ? -1 : 0;
 }
 

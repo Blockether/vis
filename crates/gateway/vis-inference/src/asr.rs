@@ -1,6 +1,6 @@
 //! Speech recognition with GigaAM Multilingual v2 in the C engine (`vis-inference-c`).
 //!
-//! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 640 ms chunks
+//! One model serves both modes: files decode whole windows split at pauses; live audio decodes in 320 ms chunks
 //! for partial text, and the final text of an utterance decodes it again with full context.
 
 mod boundary;
@@ -15,8 +15,9 @@ pub(crate) const FILE: &str = "gigaam-multilingual-v2.q8.tstt";
 pub(crate) const RATE: u32 = vis_inference_c::SAMPLE_RATE;
 /// Live audio arrives at the voice wire rate (`contract/schema/voice.json`).
 pub(crate) const LIVE_RATE: u32 = 24_000;
-/// Live chunk: 640 ms gave the lowest error of the streaming sizes (Polish FLEURS 9.6% against 12.1% at 160 ms).
-const CHUNK_MS: u32 = 640;
+const LIVE_CHUNK_MS: u32 = 320;
+/// Offline retries use the wider context and alignment they were tuned for.
+const RETRY_CHUNK_MS: u32 = 640;
 /// Longest window of one full-context decode; attention cost grows with its square.
 const WINDOW_S: u16 = 20;
 const MARGIN: usize = 300 * MS;
@@ -65,14 +66,14 @@ impl Model {
         hint: Option<&str>,
     ) -> Result<vis_inference_c::Stream, String> {
         self.0.set_language(hint).map_err(failed)?;
-        self.0.stream(CHUNK_MS, threads()).map_err(failed)
+        self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)
     }
 
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
     pub(crate) fn start(&mut self, language: Option<&str>) -> Result<Stream, String> {
         self.0.set_language(language).map_err(failed)?;
         Ok(Stream {
-            inner: self.0.stream(CHUNK_MS, threads()).map_err(failed)?,
+            inner: self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)?,
             model: self.0.clone(),
             pcm: Vec::new(),
             resampler: Resampler::new(LIVE_RATE, RATE),
@@ -106,14 +107,15 @@ impl Model {
                 if std::mem::take(&mut opening)
                     && let Some(language) = hint
                     && part.len() <= 6000 * MS
-                    && onset_ms(part) >= CHUNK_MS as usize
+                    && onset_ms(part) >= RETRY_CHUNK_MS as usize
                     && crate::live_language::confident(&primary).is_none_or(|lang| lang == language)
                     && let Ok(candidate) =
-                        aligned_stream(&self.0, part, language, CHUNK_MS as usize / 2)
+                        aligned_stream(&self.0, part, language, RETRY_CHUNK_MS as usize / 2)
                     && crate::live_language::confident(&candidate).as_deref() == Some(language)
                     && (prefer_aligned_reading(&primary, &candidate, true)
                         || confirmed_extension(&primary, &candidate, || {
-                            aligned_stream(&self.0, part, language, CHUNK_MS as usize * 3 / 4).ok()
+                            aligned_stream(&self.0, part, language, RETRY_CHUNK_MS as usize * 3 / 4)
+                                .ok()
                         }))
                 {
                     return Ok(candidate);
@@ -166,7 +168,7 @@ fn aligned_stream(
     language: &str,
     offset: usize,
 ) -> Result<String, vis_inference_c::Error> {
-    let chunk = CHUNK_MS as usize;
+    let chunk = RETRY_CHUNK_MS as usize;
     let padding = (offset + chunk - onset_ms(part) % chunk) % chunk;
     let mut aligned = vec![0.; padding * MS];
     aligned.extend_from_slice(part);
@@ -369,7 +371,7 @@ pub(crate) fn recover_short_final(
     {
         // Keep a quiet margin and align the onset to the same phase of the
         // decoder's frame cycle regardless of the capture start time.
-        let chunk = CHUNK_MS as usize;
+        let chunk = RETRY_CHUNK_MS as usize;
         let margin = chunk + 416 - onset_ms(pcm) % chunk;
         let mut shifted = vec![0.; margin * MS];
         shifted.extend_from_slice(pcm);
@@ -462,7 +464,7 @@ fn stream_reading(
     model: &vis_inference_c::Model,
     part: &[f32],
 ) -> Result<String, vis_inference_c::Error> {
-    let mut stream = model.stream(CHUNK_MS, threads())?;
+    let mut stream = model.stream(RETRY_CHUNK_MS, threads())?;
     for frame in part.chunks(20 * MS) {
         stream.feed(frame)?;
     }
@@ -635,8 +637,7 @@ impl Stream {
         Ok(Some((self.inner.text().trim().to_owned(), self.revision)))
     }
 
-    /// Returns the final transcript: the whole utterance decoded again with full context. Polish FLEURS: 7.6%
-    /// word errors in 640 ms chunks, 5.1% with full context.
+    /// Decode the whole utterance again with full context.
     pub(crate) fn finish(mut self, context: Final<'_>) -> Result<Value, String> {
         self.pcm.extend(self.resampler.flush());
         decode(
@@ -1075,6 +1076,35 @@ mod tests {
         );
         assert!(retry("W tym raście, więc to nie jest tak, że to zwiększy.").is_none());
         assert!(retry(text).is_none());
+    }
+
+    #[test]
+    fn dictation_uses_short_frames_and_keeps_the_first_words() {
+        let (Some(home), Some(dir)) = (
+            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
+            std::env::var_os("VIS_PREFIX_DIR"),
+        ) else {
+            return;
+        };
+        let mut model = Model::open(&Path::new(&home).join("models").join(ASSET)).unwrap();
+        let wav = std::fs::read(Path::new(&dir).join("webkitB3.wav")).unwrap();
+        let pcm: Vec<_> = wav[44..]
+            .chunks_exact(2)
+            .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.)
+            .collect();
+        let text = recognize(&model.0, &pcm).unwrap();
+        assert!(text.to_lowercase().starts_with("w tym raście"), "{text}");
+        let mut live = model.dictation(Some("pl")).unwrap();
+        let mut reference = model.0.stream(320, threads()).unwrap();
+        for frame in pcm.chunks(20 * MS) {
+            live.feed(frame).unwrap();
+            reference.feed(frame).unwrap();
+            assert_eq!(live.text(), reference.text());
+        }
+        live.finish().unwrap();
+        reference.finish().unwrap();
+        assert_eq!(live.text(), reference.text());
+        assert!(!live.text().is_empty());
     }
 
     #[test]
