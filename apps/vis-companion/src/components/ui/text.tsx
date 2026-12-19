@@ -29,7 +29,7 @@ export const Text = forwardRef<HTMLElement, TextProps>(function Text(
 Text.displayName = 'Text';
 
 /** The shared leading inset for dialog bands and navigator rows. */
-export const LIST_EDGE = 'pl-3 sm:pl-4';
+export const LIST_EDGE = 'pl-(--layout-gutter)';
 
 /**
  * Reasoning, answers, speech and requests share this native fallback. Native

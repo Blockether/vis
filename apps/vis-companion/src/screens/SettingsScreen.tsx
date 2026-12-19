@@ -398,7 +398,7 @@ export function SettingsDialog({
           if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
-        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-3 sm:px-4 text-left type-settings-detail text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-strong aria-[current=page]:text-foreground"
+        className="flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-strong aria-[current=page]:text-foreground"
       >
         <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
@@ -417,11 +417,11 @@ export function SettingsDialog({
     const open = expandedId === id && (!unavailable || hasIdentity);
     return (
       <>
-        <div className="flex min-h-9 items-center gap-1 pl-3 pr-1 sm:pl-4 sm:pr-2">
+        <div className="flex min-h-(--layout-row) items-center gap-1 pl-(--layout-gutter) pr-(--layout-action-gutter)">
           {(!unavailable || hasIdentity) && (
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}
-              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left type-settings-detail text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
+              className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-settings-detail text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
               <AddressIcon className="size-4 shrink-0" />
               <span className="min-w-0 truncate">{label}</span>
               <ChevronIcon open={open} className="size-3.5 shrink-0" />
@@ -437,7 +437,7 @@ export function SettingsDialog({
                 if (state !== 'online') void retry(conn);
                 else setExpandedId(id);
               }}
-              className={cn('flex min-h-9 min-w-0 items-center gap-2 type-settings-detail text-dialog-hint hover:text-foreground',
+              className={cn('flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) type-settings-detail text-dialog-hint hover:text-foreground',
                 hasIdentity ? 'max-w-[40%] gap-1' : 'flex-1')}>
               {!hasIdentity && <span className="truncate">{label}</span>}
               {problem && <Text variant="meta" className="truncate">{problem}</Text>}
@@ -447,11 +447,11 @@ export function SettingsDialog({
           {actions}
         </div>
         {open && (
-          <div className="pl-6">
+          <div className="pl-(--layout-indent)">
             {unavailable ? navItem('general', 'General', conn) : expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
-              <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3 sm:px-4">Loading settings…</Text>
+              <Text as="p" variant="meta" role="status" className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">Loading settings…</Text>
             )}
           </div>
         )}
@@ -460,7 +460,7 @@ export function SettingsDialog({
   };
   const navGroup = (title: string, children: ReactNode) => (
     <div role="group" aria-label={title} className="pb-2">
-      <div className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
+      <div className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
         <Text as="h3" variant="group" className="min-w-0 flex-1 truncate text-dialog-hint">{title}</Text>
       </div>
       {children}
@@ -470,12 +470,12 @@ export function SettingsDialog({
   const appGeneral = (
     <>
       {err && (
-        <div className="p-3 sm:p-4">
+        <div className="px-(--layout-gutter) py-(--layout-section)">
           <Alert variant="destructive">{err}</Alert>
         </div>
       )}
       {isAppEmpty && (
-        <Text as="p" role="status" variant="description" className="px-3 py-4 text-center [overflow-wrap:anywhere] sm:px-4">
+        <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-4 text-center [overflow-wrap:anywhere]">
           No application settings match “{search.trim()}”.
         </Text>
       )}
@@ -496,7 +496,7 @@ export function SettingsDialog({
       <div className="min-w-0 bg-panel empty:hidden">
         {/* Only the desktop app has this state: Vis on this computer and its update. */}
         {local.engine && isEngineShown && (
-          <div className="px-3 py-3 sm:px-4">
+          <div className="px-(--layout-gutter) py-3">
             <ThisComputer
               engine={local.engine}
               isChecking={local.isChecking}
@@ -538,7 +538,7 @@ export function SettingsDialog({
   const machineList = (
     <>
       {startOnMachines && !needle && local.engine && !isLocalPaired(gateways, local.gatewayId) && (
-        <div className="px-3 py-3 sm:px-4">
+        <div className="px-(--layout-gutter) py-3">
           <ThisComputer engine={local.engine} isUpdateShown={false} {...ENGINE_VERBS}
             onConnect={local.isGatewayOpen ? connectEngine : undefined} />
         </div>
@@ -553,7 +553,7 @@ export function SettingsDialog({
       />
       <Button
         variant="plain"
-        className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left type-settings-detail text-dialog-hint hover:text-accent-ink sm:px-4"
+        className="mt-1 flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
         aria-expanded={isAdding}
         onClick={() => {
           setIsAdding((open) => !open);
@@ -564,7 +564,7 @@ export function SettingsDialog({
         {isAdding ? 'Cancel adding a machine' : 'Add machine'}
       </Button>
       {isAdding && (
-        <div ref={addRef} className="px-3 pb-2 sm:px-4">
+        <div ref={addRef} className="px-(--layout-gutter) pb-2">
           <AddMachine
             onAdd={async (conn, makeActive) => {
               await onAddMachine(conn, makeActive);
@@ -596,7 +596,7 @@ export function SettingsDialog({
           renderPanel={(conn) => machineSettings(conn)}
         />
         {hiddenMachines.length > 0 && (
-          <Text as="p" role="status" variant="meta" className="px-3 py-3 sm:px-4">
+          <Text as="p" role="status" variant="meta" className="px-(--layout-gutter) py-3">
             Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
           </Text>
         )}
@@ -636,7 +636,7 @@ export function SettingsDialog({
           )} />
         }
         band={(
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-(--layout-gap)">
             {showPage && !needle && (
               <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
                 <ChevronIcon back className="mx-px size-3.5" />
@@ -669,7 +669,7 @@ export function SettingsDialog({
               needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
             )}
           >
-            <div className="sticky top-0 z-10 bg-panel-2 px-3 sm:px-4">
+            <div className="sticky top-0 z-10 bg-panel-2 px-(--layout-gutter)">
               <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
             </div>
             {!needle && (

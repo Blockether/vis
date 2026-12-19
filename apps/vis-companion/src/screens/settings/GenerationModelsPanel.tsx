@@ -64,12 +64,12 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
         count={catalog?.models.length} failed={failed}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
-        <SettingsItemList className="pl-[26px]">
+        <SettingsItemList className="pl-(--layout-indent)">
           {catalog?.backends.length === 0 && (
-            <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation backends detected.</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-2">No generation backends detected.</Text>
           )}
           {catalog?.backends.map((backend) => (
-            <div key={backend.id} className="flex min-h-9 items-center px-3 sm:px-4">
+            <div key={backend.id} className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">
               <Text variant="label">{backend.id === 'mlx' ? 'MLX' : backend.id}</Text>
               <SettingInfo label={backend.id} hint={(
                 <>
@@ -82,15 +82,15 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
             </div>
           ))}
           {catalog?.models.length === 0 && (
-            <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No generation models found.</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-2">No generation models found.</Text>
           )}
           {catalog?.models.map((model) => (
-            <div key={`model:${model.id}`} className="flex min-h-9 flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
+            <div key={`model:${model.id}`} className="flex min-h-(--layout-row) flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
               <span className="break-all">{model.id}</span>
               <Text variant="description">{modelLabel(model, catalog)}</Text>
             </div>
           ))}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
             {failed || !catalog ? (
               <Text role="status" variant="description">{failed ? 'Could not list generation models.' : 'Checking generation models…'}</Text>
             ) : (

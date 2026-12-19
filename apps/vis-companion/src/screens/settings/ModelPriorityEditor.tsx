@@ -32,15 +32,15 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
   }
   return (
     <Tabs label={label} choices={modes} selected={value.mode} className="space-y-0"
-      bar={{ className: 'flex min-h-9 items-stretch bg-panel-2' }}
+      bar={{ className: 'flex min-h-(--layout-row) items-stretch bg-panel-2' }}
       onSelect={(id) => onChange(id === 'custom'
         ? { ...value, mode: 'custom', custom: value.custom ?? models }
         : { ...value, mode: 'recommended' })}>
       {!editing ? (
         <div>
           {profiles.map(([id, label, hint]) => (
-            <div key={id} className="flex min-h-9 items-center px-3 has-[[aria-pressed=true]]:bg-accent has-[[aria-pressed=true]]:text-accent-foreground sm:px-4">
-              <Button variant="plain" aria-pressed={value.preset === id} className="min-h-9 flex-1 text-left type-settings-detail aria-pressed:emphasis-strong"
+            <div key={id} className="flex min-h-(--layout-row) items-center px-(--layout-gutter) has-[[aria-pressed=true]]:bg-accent has-[[aria-pressed=true]]:text-accent-foreground">
+              <Button variant="plain" aria-pressed={value.preset === id} className="min-h-(--layout-row) flex-1 text-left type-settings-detail aria-pressed:emphasis-strong"
                 onClick={() => onChange({ ...value, preset: id })}>
                 {label}
               </Button>
@@ -52,7 +52,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
         <>
           <ol aria-label="Model priority">
             {models.map(({ provider, model }, index) => (
-              <li key={JSON.stringify([provider, model])} className="flex items-center gap-2 px-3 py-2 sm:px-4">
+              <li key={JSON.stringify([provider, model])} className="flex items-center gap-(--layout-gap) px-(--layout-gutter) py-2">
                 <Text variant="meta" className="w-5 text-center">{index + 1}</Text>
                 <span className="grid min-w-0 flex-1">
                   <Text variant="option" className="break-all">{model}</Text>
@@ -73,8 +73,8 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
               </li>
             ))}
           </ol>
-          {!models.length && <Text as="p" variant="description" className="p-4">No models available in this list.</Text>}
-          <Item className="gap-2" onClick={onAdd}>
+          {!models.length && <Text as="p" variant="description" className="px-(--layout-gutter) py-4">No models available in this list.</Text>}
+          <Item className="gap-(--layout-gap)" onClick={onAdd}>
             <PlusIcon className="size-4" /> Add model
           </Item>
         </>

@@ -159,13 +159,13 @@ export function PresetsField({
     choices.push({ value: value.active, label: `${value.active} (missing)` });
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 px-3 py-2 sm:px-4">
+    <div className="flex min-w-0 flex-col gap-3 px-(--layout-gutter) py-2">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
-      <div className="flex min-w-0 items-center gap-2 mouse:gap-1">
+      <div className="flex min-w-0 items-center gap-(--layout-gap) mouse:gap-1">
         <Select
           className="min-w-0 flex-1"
           aria-label={toggle.label}
@@ -177,7 +177,7 @@ export function PresetsField({
             if (active !== value.active) void save({ ...value, active });
           }}
         />
-        <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-2 mouse:gap-1">
+        <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-(--layout-gap) mouse:gap-1">
           <Button
             size="icon"
             type="button"
@@ -292,7 +292,7 @@ export function PresetsField({
               </div>
             );
           })}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-(--layout-gap)">
             <Button type="submit" size="panel" disabled={locked || problem !== null} aria-busy={busy}>
               {busy ? 'Saving…' : 'Save preset'}
             </Button>

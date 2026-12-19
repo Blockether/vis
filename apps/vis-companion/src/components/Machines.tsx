@@ -495,7 +495,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
   const name = machineLabel(conn);
   const editing = draft !== null;
   const bindable = canBind(conn);
-  const row = 'flex min-h-9 w-full min-w-0 items-center gap-2 px-3 text-left sm:px-4';
+  const row = 'flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left';
 
   useEffect(() => {
     if (!editing && !at) return;
@@ -529,7 +529,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
           <PencilIcon className="size-3.5 text-dialog-hint" />
         </Button>
       ) : (
-        <div className="px-3 py-1 sm:px-4">
+        <div className="px-(--layout-gutter) py-1">
           <FormLabel label="Name">
             <Input autoFocus value={draft} aria-label={`Rename ${name}`}
               placeholder={conn.name?.trim() || hostOf(conn.url)}
@@ -741,7 +741,7 @@ export function MachineRows({
                   }
                   className={
                     isStatic
-                      ? 'flex min-h-9 min-w-0 items-center gap-3 px-3 sm:px-4'
+                      ? 'flex min-h-(--layout-row) min-w-0 items-center gap-3 px-(--layout-gutter)'
                       : 'min-w-0 gap-3'
                   }
                   aria-label={
@@ -757,7 +757,7 @@ export function MachineRows({
                   {/* A machine that does not answer says so in its own name: the name takes
                       the state ink, and the state follows it in brackets, as a rank does. */}
                   <span
-                    className={`flex min-w-0 flex-1 items-center gap-2 ${isOnline || isChecking ? '' : hv.textClass}`}
+                    className={`flex min-w-0 flex-1 items-center gap-(--layout-gap) ${isOnline || isChecking ? '' : hv.textClass}`}
                   >
                     <Text variant="label" ink={isOnline || isChecking ? undefined : 'inherit'} className="truncate">
                       {name}
@@ -824,7 +824,7 @@ function ScannerOpening({ onCancel }: { onCancel: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
       <div className="grid flex-1 place-items-center px-6" role="status" aria-live="polite">
-        <div className="flex flex-col items-center gap-2 text-center">
+        <div className="flex flex-col items-center gap-(--layout-gap) text-center">
           <span className="face-app type-display text-accent">
             <Spinner />
           </span>
@@ -979,14 +979,9 @@ function candidateView(probe: CandidateProbe): { note: string; textClass: string
   }
 }
 
-/**
- * THE MARK COLUMN of the pairing report, and the inset every address hangs on: the
- * header's own `px-3`, this 1rem mark and the `gap-2` beside it — `pl-9`. The rows
- * stood on the card's own edge instead, a step to the left of the title over them,
- * so one machine's report read as a heading with a list sliding out from under it.
- */
+// Keep addresses under the header text, past its status mark.
 const PROBE_MARK = 'flex w-4 shrink-0 justify-center';
-const PROBE_ROW = 'pl-9 pr-3';
+const PROBE_ROW = 'pl-(--layout-nested) pr-(--layout-gutter)';
 
 /**
  * WHAT IS HAPPENING WHILE A MACHINE IS BEING PAIRED — reported as it happens.
@@ -1021,7 +1016,7 @@ function PairingProgress({
       role="status"
       aria-live="polite"
     >
-      <header className="flex items-center gap-2 bg-panel-2 px-3 py-2.5">
+      <header className="flex items-center gap-(--layout-gap) bg-panel-2 px-(--layout-gutter) py-2.5">
         <span className={PROBE_MARK}>
           <Spinner variant="accent" />
         </span>
@@ -1042,7 +1037,7 @@ function PairingProgress({
         {run.candidates.map((probe) => {
           const view = candidateView(probe);
           return (
-            <li key={probe.url} className={`flex items-baseline gap-2 py-2 ${PROBE_ROW}`}>
+            <li key={probe.url} className={`flex items-baseline gap-(--layout-gap) py-2 ${PROBE_ROW}`}>
               <Text variant="meta" className="shrink-0">
                 {REACH_LABEL[reachOf(probe.url)]}
               </Text>

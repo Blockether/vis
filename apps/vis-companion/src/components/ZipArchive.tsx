@@ -38,7 +38,7 @@ const IMAGE_MEDIA: Record<string, string> = {
 const TEXT_PREVIEW_BYTES = 200_000;
 
 /** The preview starts under the file name: the row gutter, the chevron and its gap. */
-const PREVIEW_EDGE = 'pb-3 pl-8 pr-3 sm:pl-9 sm:pr-4';
+const PREVIEW_EDGE = 'pb-3 pl-[calc(var(--layout-gutter)+1.25rem)] pr-(--layout-gutter)';
 
 function extensionOf(name: string): string {
   const base = name.split('/').pop() ?? '';
@@ -184,7 +184,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
   return (
     <div className="-mx-3 sm:-mx-4">
       {count > 0 ? (
-        <Text as="p" variant="meta" className="px-3 pb-3 sm:px-4">
+        <Text as="p" variant="meta" className="px-(--layout-gutter) pb-3">
           {`${count} ${count === 1 ? 'file' : 'files'}, ${attachmentBytes(total)} unpacked`}
         </Text>
       ) : (
@@ -196,7 +196,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
           const media = zipEntryMediaType(entry.name);
           return (
             <li key={`${entry.offset}:${entry.name}`} className="border-b border-edge">
-              <div className="flex items-center gap-2 pr-3 sm:pr-4">
+              <div className="flex items-center gap-2 pr-(--layout-gutter)">
                 <Item
                   size="sm"
                   selected={isOpen}

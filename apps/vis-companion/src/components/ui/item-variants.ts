@@ -10,7 +10,7 @@ export const itemVariants = cva(
         default: 'min-h-12 py-2',
         sm: 'relative min-h-9 py-0.5 after:absolute after:inset-x-0 after:-inset-y-1 after:content-[""] mouse:min-h-8 mouse:py-0 mouse:after:content-none',
       },
-      inset: { regular: 'px-3 sm:px-4', 'live-view': 'px-(--live-view-inset)' },
+      inset: { regular: 'px-(--layout-gutter)', 'live-view': 'px-(--live-view-inset)' },
       selected: { true: 'bg-panel-2', false: '' },
     },
     compoundVariants: [

@@ -19,7 +19,7 @@ import runtimePackageSchema from '../../../../../contract/schema/runtime-package
 
 // The access legend spans the editor and aligns with its add controls.
 const ACCESS_DISCLOSURE_CLASS =
-  'flex w-full min-w-0 items-center gap-2 text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none';
+  'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none';
 
 type ObjectValue = { [key: string]: SettingValue | null };
 type FieldProps = {
@@ -149,7 +149,7 @@ function ListHeader({
   children: ReactNode;
 }) {
   return (
-    <legend className="flex w-full items-center justify-between gap-2">
+    <legend className="flex w-full items-center justify-between gap-(--layout-gap)">
       <span className="flex min-w-0 items-center">
         <Text variant="label" className="truncate">{children}</Text>
         <SettingInfo label={label} hint={hint} />
@@ -229,7 +229,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         open={isOpen}
         aria-controls={isOpen ? bodyId : undefined}
         size="lg"
-        className="px-3"
+        className="px-(--layout-gutter)"
         onClick={() => setOpen((open) => !open)}
       >
         <span className="min-w-0 truncate emphasis-strong">{name}</span>{' '}
@@ -237,7 +237,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         {count > 1 && ' '}
         {count > 1 && <span className="ms-auto shrink-0 figures-table">{index + 1} / {count}</span>}
       </CollapsibleTrigger>
-      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 p-3">
+      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 px-(--layout-gutter) py-3">
         {children}
       </CollapsibleContent>
     </div>
@@ -286,7 +286,7 @@ function StringList({
         )}
       </ListHeader>
       {rows.map((entry, index) => (
-        <div key={index} className="flex min-w-0 items-center gap-2">
+        <div key={index} className="flex min-w-0 items-center gap-(--layout-gap)">
           <Input
             className="min-w-0 flex-1"
             aria-label={`${name} ${index + 1}`}
@@ -350,7 +350,7 @@ function CardField({
   );
   if (!onRemove) return field;
   return (
-    <div className="flex min-w-0 items-end gap-2">
+    <div className="flex min-w-0 items-end gap-(--layout-gap)">
       <div className="min-w-0 flex-1">{field}</div>
       <span className="flex shrink-0">
         <Button size="icon" aria-label={removeLabel ?? 'Remove'} variant="remove" onClick={onRemove}>
@@ -477,7 +477,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
               removeLabel={`Remove root ${index + 1}`}
               onRemove={() => onChange(rows.filter((_, i) => i !== index))}
             >
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-(--layout-gap)">
                 <Input
                   className="min-w-0 flex-1"
                   aria-label={`Root path ${index + 1}`}
@@ -595,7 +595,7 @@ function RequestRules({
       {rows.map((entry, index) => {
         const row = objectValue(entry);
         return (
-          <div key={index} className="flex min-w-0 items-center gap-2">
+          <div key={index} className="flex min-w-0 items-center gap-(--layout-gap)">
             <div className="w-28 shrink-0">
               <Select
                 aria-label={`Rule ${rule} request ${index + 1} method`}

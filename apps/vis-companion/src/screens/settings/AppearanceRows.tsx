@@ -15,7 +15,7 @@ const palettes = [
 const picker = 'w-44 max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
 export function GeneralRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-9 items-center justify-between gap-2 px-3 sm:px-4">
+    <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label">{label}</Text>
         <SettingInfo label={label} hint={hint} />

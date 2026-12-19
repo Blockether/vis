@@ -357,7 +357,7 @@ function KeyLegend({
  * icon centres itself and keeps the band's leading inset (user report: it stood in the
  * top-left corner, half out of the dialog).
  */
-const BAND_ICON = 'ml-3 size-4 shrink-0 self-center sm:ml-4';
+const BAND_ICON = 'ml-(--layout-gutter) size-4 shrink-0 self-center';
 
 /**
  * The icon of an app with its connection as one dot, as a chat app shows presence:

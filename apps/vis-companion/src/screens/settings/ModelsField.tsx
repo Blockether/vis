@@ -53,7 +53,7 @@ export function ModelsField({
     : profiles.find(([id]) => id === value.preset)?.[1];
   const content = (
     <>
-      <div className="flex min-h-9 items-center px-3 sm:px-4">
+      <div className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">
         <Text variant="label">{asPanel ? 'Model priority' : toggle.label}</Text>
         <SettingInfo label={toggle.label} hint={asPanel ? (
           <>
@@ -76,7 +76,7 @@ export function ModelsField({
         <SettingsDisclosure icon={<Icon className="size-4" />} label={toggle.label}
           value={value.mode === 'custom' ? summary ?? 'Custom' : `Recommended · ${summary}`}
           isOpen={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)} />
-        <CollapsibleContent id={body} open={expanded} className="pl-[26px]">{content}</CollapsibleContent>
+        <CollapsibleContent id={body} open={expanded} className="pl-(--layout-indent)">{content}</CollapsibleContent>
       </div>
     );
   }

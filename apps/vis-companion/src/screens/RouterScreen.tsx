@@ -430,7 +430,7 @@ export function ProviderRouterDialog({
         )}
 
         {(err || note) && (
-          <div className="space-y-2 p-3 sm:p-4">
+          <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
             {err && <Alert variant="destructive">{err.text}</Alert>}
             {note && <Alert variant="success">{note.text}</Alert>}
           </div>
@@ -495,7 +495,7 @@ export function ProviderRouterDialog({
                     <ProviderLimitMeters
                       provider={provider}
                       now={now}
-                      className="border-b border-edge px-3 py-3 last:border-b-0 sm:px-4"
+                      className="border-b border-edge px-(--layout-gutter) py-3 last:border-b-0"
                     />
                     {canPick && provider.models.length > 0 && (
                       <ul aria-label={`${provider.label} models`} className="divide-y divide-edge">

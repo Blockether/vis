@@ -2372,7 +2372,7 @@ export function SessionsScreen({
         {/* A create that failed has no button left to speak from once the order's own
             popover is gone, so the word lands on the paper the list is about to fill. */}
         {createError && (
-          <div className="border-b border-edge bg-panel-2 px-3 py-2 sm:px-4">
+          <div className="border-b border-edge bg-panel-2 px-(--layout-gutter) py-2">
             <Alert variant="destructive" dismiss={{ label: 'Dismiss message', onClick: () => setCreateError(null) }}>
               {createError.message}
             </Alert>
@@ -2427,7 +2427,7 @@ export function SessionsScreen({
           <div className="shrink-0 border-t border-edge-strong">{newSessionRow}</div>
         )}
         {fleetState === 'reading' && (
-          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-3 py-2 face-app type-navigation-caption text-dialog-hint sm:flex sm:bg-page sm:px-4">
+          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-2 face-app type-navigation-caption text-dialog-hint sm:flex sm:bg-page">
             <span>Reading sessions...</span>
           </footer>
         )}
@@ -2538,7 +2538,7 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
     return () => observer.disconnect();
   }, [isArmed]);
   return (
-    <div className="px-3 pb-3 sm:px-4">
+    <div className="px-(--layout-gutter) pb-3">
       <div ref={markRef} aria-hidden="true" className="h-px" />
       {isPaging && <LoadMore aria-label="Loading more results">Loading more results…</LoadMore>}
       {hasFailed && (
@@ -2629,7 +2629,7 @@ function MachineSections({
             {/* The active tab directly above the card already names this machine, so
               the list has no second selected/unselected presentation to maintain. */}
             {groups.length === 0 ? (
-              <Text as="p" variant="description" className="px-3 py-4 text-center sm:px-4">{note(machine)}</Text>
+              <Text as="p" variant="description" className="px-(--layout-gutter) py-4 text-center">{note(machine)}</Text>
             ) : (
               groups.map((group, groupIndex) => (
                 // Nothing separates two projects: the band that opens the next

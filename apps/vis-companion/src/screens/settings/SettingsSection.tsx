@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 // The settings chevron shares the selected fill of the adjacent engine cell.
 const SETTINGS_CHOICE_DISCLOSURE_CLASS =
-  `min-h-9 grid w-full place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none`;
+  `min-h-(--layout-row) grid w-full place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none`;
 
 // With no separate action, the full settings header is the fold target.
 const SETTINGS_HEADER_CLASS =
@@ -17,7 +17,7 @@ const SETTINGS_HEADER_CLASS =
 
 // The settings choice list opens from the row that shows the current value.
 const SETTINGS_DISCLOSURE_CLASS =
-  'flex min-h-9 w-full min-w-0 items-center gap-2 px-3 text-left sm:px-4 transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none';
+  'flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left transition-colors duration-150 enabled:hover:text-accent-ink focus-visible:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none';
 
 export function SettingsItemList({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn('min-w-0', className)} {...props} />;
@@ -52,7 +52,7 @@ export function SettingsChoiceDisclosure({
         onClick={onToggle}
         className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.5rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:grid-cols-[minmax(0,1fr)_3rem]"
       >
-        <span className="flex min-w-0 items-center gap-2 px-3 sm:px-4">
+        <span className="flex min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)">
           <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
           <Text variant="meta" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
         </span>
@@ -108,7 +108,7 @@ export function SettingsChoiceGroup({
       aria-labelledby={headingId}
       className="min-w-0"
     >
-      <header className={cn('flex min-h-9 items-center px-3 sm:px-4', isNested && 'pl-6 sm:pl-6')}>
+      <header className={cn('flex min-h-(--layout-row) items-center px-(--layout-gutter)', isNested && 'pl-(--layout-nested)')}>
         <Text as="h4" variant="section" id={headingId}>
           {label}
         </Text>
@@ -140,7 +140,7 @@ export function SettingsHeader({
     label: string;
   } | null;
 }) {
-  const layout = 'flex min-h-9 min-w-0 items-center gap-2 px-3 sm:px-4';
+  const layout = 'flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)';
   const content = (
     <>
       {children}
@@ -213,7 +213,7 @@ export function SettingsDisclosure({
       {...props}
     >
       <span className="mr-0.5 shrink-0 text-dialog-hint">{icon}</span>
-      <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <span className="flex min-w-0 flex-1 items-center justify-between gap-(--layout-gap)">
         <Text variant="label" ink="inherit" className="block">
           {label}
         </Text>
@@ -229,7 +229,7 @@ export function SettingsDisclosure({
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
-      <Text as="h3" variant="group" className="flex h-7 items-center px-3 sm:px-4">{title}</Text>
+      <Text as="h3" variant="group" className="flex h-7 items-center px-(--layout-gutter)">{title}</Text>
       {children}
     </section>
   );

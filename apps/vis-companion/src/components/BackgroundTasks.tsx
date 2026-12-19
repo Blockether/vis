@@ -242,7 +242,7 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
         const selected = task.id === currentId;
         return (
           <div key={task.id} aria-current={selected || undefined}
-            className={`flex min-h-12 shrink-0 items-center gap-2 border-b border-edge px-3 sm:px-4 ${choosing && selected ? 'bg-hover' : ''}`}>
+            className={`flex min-h-12 shrink-0 items-center gap-2 border-b border-edge px-(--layout-gutter) ${choosing && selected ? 'bg-hover' : ''}`}>
             <Button variant="plain" nativeClick title={name} aria-expanded={!choosing}
               className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left emphasis-strong hover:text-accent-ink"
               onClick={() => {

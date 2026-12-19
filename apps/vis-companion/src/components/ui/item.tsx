@@ -254,9 +254,9 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
 }, ref) {
   const isNested = useContext(IsNestedChoice);
   const fill = itemChoiceCellFill({ variant, selected });
-  const inset = leadingAction ? 'pl-3 pr-3'
-    : isNested ? 'pl-6 pr-3'
-      : variant === 'list' ? 'px-3 sm:px-4' : 'px-3';
+  const inset = leadingAction ? 'px-(--layout-gutter)'
+    : isNested ? 'pl-(--layout-nested) pr-(--layout-gutter)'
+      : variant === 'list' ? 'px-(--layout-gutter)' : 'px-3';
   const choice = (
     <ButtonBase
       ref={ref}

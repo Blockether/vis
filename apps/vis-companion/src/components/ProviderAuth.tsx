@@ -1095,7 +1095,7 @@ function SameAccountPanel({ auth, label }: { auth: ProviderAuth; label: string }
       <Text as="p" variant="description">
         This sign-in has the same team workspace as {label}. Nothing is saved until you choose.
       </Text>
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
         <Button className="flex-1" onClick={() => void auth.answerSameAccount('same')}>
           Same account
         </Button>
@@ -1221,7 +1221,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
         </div>
       )}
 
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
         {flow.kind === 'pkce' && showManual && (
           <Button
             className="flex-1"
@@ -1342,7 +1342,7 @@ export function AddProviderButton({
   return (
     <Button
       variant="plain"
-      className="flex min-h-9 w-full items-center gap-2.5 px-3 text-left hover:text-accent-ink sm:px-4"
+      className="flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left hover:text-accent-ink"
       aria-label={isOpen ? 'Hide the providers this machine can add' : 'Add a provider'}
       aria-expanded={isOpen}
       onClick={onToggle}
@@ -1368,7 +1368,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
   if (chosen)
     return (
       <AddProviderBand>
-        <div className="space-y-3 px-3 pb-3 sm:px-4">
+        <div className="space-y-3 px-(--layout-gutter) pb-3">
           <div className="space-y-2">
             <FormLabel label={`Where ${chosen.label} listens on that machine`}>
               <Input
@@ -1387,7 +1387,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
               address, not this device.
             </Text>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
             <Button
               className="flex-1"
               disabled={busy}
@@ -1422,7 +1422,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
           return (
             <Item
               key={preset.id}
-              className="min-h-9 gap-2.5 py-0"
+              className="min-h-(--layout-row) gap-(--layout-gap) py-0"
               disabled={adding}
               onClick={() => {
                 if (preset.is_local) {
@@ -1455,7 +1455,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
 }
 
 function AddProviderBand({ children }: { children: ReactNode }) {
-  return <div className="pl-[26px]">{children}</div>;
+  return <div className="pl-(--layout-indent)">{children}</div>;
 }
 
 /** The simplified thinking levels, lightest first. */
@@ -1709,7 +1709,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
                   ref={provider.id === focusId ? focusRef : undefined}
                   selected={provider.id === focusId}
                   aria-current={provider.id === focusId || undefined}
-                  className="min-h-9 min-w-0 gap-2.5 py-0"
+                  className="min-h-(--layout-row) min-w-0 gap-(--layout-gap) py-0"
                   disabled={authed && !canExpand}
                   aria-expanded={canExpand ? isOpen : undefined}
                   aria-controls={isOpen ? panelId : undefined}
@@ -1742,7 +1742,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               <div
                 role="region"
                 aria-label={`${provider.label} limits`}
-                className="ml-[26px] space-y-2 px-3 py-2 sm:px-4"
+                className="ml-(--layout-indent) space-y-2 px-(--layout-gutter) py-2"
               >
                 <Text as="p" variant="section">
                   Limits

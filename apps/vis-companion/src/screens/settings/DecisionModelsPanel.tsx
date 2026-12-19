@@ -114,9 +114,9 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
         count={matches?.length} failed={Boolean(catalogError)}
         isOpen={expanded} onClick={() => setExpanded(!expanded)} />
       {expanded && (
-        <SettingsItemList className="pl-[26px]">
+        <SettingsItemList className="pl-(--layout-indent)">
           {catalogError ? (
-            <div className="space-y-2 px-3 py-2 sm:px-4">
+            <div className="space-y-2 px-(--layout-gutter) py-2">
               <Alert variant="destructive" role="alert">{catalogError}</Alert>
               <Button size="panel" variant="outline" onClick={() => {
                 setCatalogError(null);
@@ -124,9 +124,9 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
               }}>Retry</Button>
             </div>
           ) : !models ? (
-            <Text as="p" role="status" variant="description" className="px-3 py-2 sm:px-4">Checking decision models…</Text>
+            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-2">Checking decision models…</Text>
           ) : matches?.length === 0 ? (
-            <Text as="p" variant="description" className="px-3 py-2 sm:px-4">No decision models on this machine.</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-2">No decision models on this machine.</Text>
           ) : null}
           {matches?.map((model) => {
             const stage = activity[model.model_ref];
@@ -143,16 +143,16 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
               <LicenceNotice notice={model.notice} licence={model.license} licenceUrl={model.license_url} />
             );
             return (
-              <div key={model.model_ref} data-decision-model={model.model_ref} className="px-3 sm:px-4">
-                <div className="flex min-h-9 items-center">
+              <div key={model.model_ref} data-decision-model={model.model_ref} className="px-(--layout-gutter)">
+                <div className="flex min-h-(--layout-row) items-center">
                   <Text variant="label" ink={model.installed ? 'default' : 'hint'} className="break-all">
                     {model.model_ref}
                   </Text>
                   {hasLicense && !isConfirming && <SettingInfo label={model.model_ref} hint={licence} />}
                   <Text variant="meta" aria-live="polite" className="ml-auto pl-2 text-right">{status}</Text>
-                  <div className="-mr-2.5 flex shrink-0">
+                  <div className="-mr-(--layout-action-inset) flex shrink-0">
                     {model.residency !== 'ready' && !isConfirming && (
-                      <Button variant="plain" className="grid size-9 place-items-center hover:text-accent-ink"
+                      <Button variant="plain" className="grid size-8 place-items-center hover:text-accent-ink"
                         aria-label={`${loadLabel} ${model.model_ref}`} title={loadLabel}
                         aria-busy={kind === 'load'} disabled={busy} onClick={() => {
                           if (needsConsent) updateActivity(model.model_ref, { confirmLicense: true });
@@ -163,7 +163,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
                       </Button>
                     )}
                     {model.installed && (
-                      <Button variant="plain" className="grid size-9 place-items-center hover:text-accent-ink"
+                      <Button variant="plain" className="grid size-8 place-items-center hover:text-accent-ink"
                         aria-label={`Test ${model.model_ref}`} title="Test"
                         aria-busy={kind === 'test'} disabled={busy} onClick={() => void test(model.model_ref)}>
                         {kind === 'test' ? <LoadingIcon className="size-4" /> : <TestModelIcon className="size-4" />}

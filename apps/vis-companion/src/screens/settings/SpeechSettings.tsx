@@ -345,20 +345,20 @@ export function VoicesPanel({
     <SettingsChoiceGroup label="Voices" isNested>
       <div>
         {(err || note) && (
-          <div className="space-y-2 py-3 pl-6 pr-3">
+          <div className="space-y-2 py-3 pl-(--layout-nested) pr-(--layout-gutter)">
             {err && <Alert variant="destructive">{err}</Alert>}
             {note && <Alert variant="default">{note}</Alert>}
           </div>
         )}
 
         {catalogue === null && !err && (
-          <p className="px-3 py-5 sm:px-4">
+          <p className="px-(--layout-gutter) py-5">
             <Text variant="description">Reading this machine's voices…</Text>
           </p>
         )}
 
         {catalogue && voices.length === 0 && (
-          <p className="px-3 py-3 sm:px-4">
+          <p className="px-(--layout-gutter) py-3">
             <Text variant="description">
               {canImport ? 'No custom voices yet.' : 'This engine speaks in no named voice.'}
             </Text>
@@ -469,13 +469,13 @@ export function VoicesPanel({
                 />
               </SwipeActions>
               {model?.status === 'failed' && model.error && (
-                <div className="p-3">
+                <div className="px-(--layout-gutter) py-3">
                   <Alert variant="destructive">{model.error}</Alert>
                 </div>
               )}
               {confirmingInstall === voice.id && (
                 <div>
-                  <div className="space-y-2 px-3 pt-3 sm:px-4">
+                  <div className="space-y-2 px-(--layout-gutter) pt-3">
                     <LicenceNotice
                       notice={voice.notice}
                       licence={voice.license}
@@ -507,7 +507,7 @@ export function VoicesPanel({
 
       {catalogue && (
         <form
-          className="space-y-3 px-3 py-3 sm:px-4"
+          className="space-y-3 px-(--layout-gutter) py-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!isTesting) void playSample();
@@ -529,7 +529,7 @@ export function VoicesPanel({
                 size="panel"
                 onClick={() => cancelAudition()}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-(--layout-gap)">
                   <StopIcon className="size-3" />
                   Stop test
                 </span>
@@ -542,7 +542,7 @@ export function VoicesPanel({
                 size="panel"
                 disabled={!canTest}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-(--layout-gap)">
                   <PlayIcon className="size-3" />
                   Test
                 </span>
@@ -568,7 +568,7 @@ export function VoicesPanel({
             onChange={(event) => chooseClip(event.target.files?.[0] ?? null)}
           />
           {clip === null ? (
-            <div className="space-y-3 px-3 py-3 sm:px-4">
+            <div className="space-y-3 px-(--layout-gutter) py-3">
               <Text as="p" variant="description">
                 Use 10–30 seconds of clear speech, without music or other voices.
               </Text>
@@ -588,7 +588,7 @@ export function VoicesPanel({
                       disabled={recording !== 'recording'}
                       onClick={() => void stopRecording()}
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex items-center gap-(--layout-gap)">
                         <StopIcon className="size-3" />
                         Stop recording
                       </span>
@@ -601,7 +601,7 @@ export function VoicesPanel({
               ) : (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-5">
                   <Button variant="outline" size="panel" onClick={() => void recordClip()}>
-                    <span className="flex items-center gap-2">
+                    <span className="flex items-center gap-(--layout-gap)">
                       <MicIcon className="size-3" />
                       Record your voice
                     </span>
@@ -613,7 +613,7 @@ export function VoicesPanel({
               )}
             </div>
           ) : (
-            <div className="space-y-3 px-3 py-3 sm:px-4">
+            <div className="space-y-3 px-(--layout-gutter) py-3">
               <FormLabel label="Recording" hint="Ten to thirty seconds of clear speech is plenty.">
                 <Text as="p" variant="meta" className="break-words">
                   {clip.name}
@@ -783,7 +783,7 @@ function EngineProblem({
   }
   const isDownload = state?.status === 'absent';
   return (
-    <div className="space-y-2 px-3 py-3 sm:px-4">
+    <div className="space-y-2 px-(--layout-gutter) py-3">
       {reading?.absence && (
         <Text as="p" variant="description">
           {reading.absence.reasons?.length
@@ -1097,7 +1097,7 @@ export function SpeechEnginesPanel({
   return (
     <div>
       {err && (
-        <div className="p-3 sm:p-4">
+        <div className="px-(--layout-gutter) py-(--layout-section)">
           <Alert variant="destructive">{err}</Alert>
         </div>
       )}
@@ -1110,7 +1110,7 @@ export function SpeechEnginesPanel({
           aria-controls="speech-asr-engines"
           onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
         />
-        <CollapsibleContent className="pl-[26px]" open={open === 'asr'} id="speech-asr-engines">
+        <CollapsibleContent className="pl-(--layout-indent)" open={open === 'asr'} id="speech-asr-engines">
           {asrEngines.length > 0 ? (
             <SettingsItemList>
               {asrEngines.map((engine) => {
@@ -1136,7 +1136,7 @@ export function SpeechEnginesPanel({
             </SettingsItemList>
           ) : (
             <>
-              <p className="px-3 py-4 sm:px-4">
+              <p className="px-(--layout-gutter) py-4">
                 <Text variant="description">No ASR engine is registered on this machine.</Text>
               </p>
               <EngineProblem
@@ -1158,7 +1158,7 @@ export function SpeechEnginesPanel({
           aria-controls="speech-tts-engines"
           onClick={() => setOpen((current) => (current === 'tts' ? null : 'tts'))}
         />
-        <CollapsibleContent className="pl-[26px]" open={open === 'tts'} id="speech-tts-engines">
+        <CollapsibleContent className="pl-(--layout-indent)" open={open === 'tts'} id="speech-tts-engines">
           <section role="group" aria-label="TTS engines" className="min-w-0">
             <SettingsItemList>
               <div data-speech-engine="device" className="grid">
@@ -1173,14 +1173,14 @@ export function SpeechEnginesPanel({
                 />
                 <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
                   {voices === null && (
-                    <div className="px-3 py-4 sm:px-4">
+                    <div className="px-(--layout-gutter) py-4">
                       <Text as="p" variant="description">
                         Asking this device what it can speak in…
                       </Text>
                     </div>
                   )}
                   {voices !== null && voices.length === 0 && (
-                    <div className="px-3 py-4 sm:px-4">
+                    <div className="px-(--layout-gutter) py-4">
                       <Text as="p" variant="description">
                         This device has no system TTS engine installed.
                       </Text>
@@ -1247,7 +1247,7 @@ export function SpeechEnginesPanel({
                         })}
                       </div>
                       {voiceDownloadGuidance && (
-                        <div className="p-3 sm:p-4">
+                        <div className="px-(--layout-gutter) py-(--layout-section)">
                           <Text as="p" variant="description">
                             {voiceDownloadGuidance}
                           </Text>

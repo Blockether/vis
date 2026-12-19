@@ -14,7 +14,7 @@ import { SettingsPanel } from './SettingsLayout';
  * Each answer stays at the trailing edge of its cell. */
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-2 bg-panel px-3 py-1.5 sm:px-4">
+    <div className="flex min-w-0 items-baseline gap-(--layout-gap) bg-panel px-(--layout-gutter) py-1.5">
       <dt className="min-w-0 flex-1 break-words">
         <Text variant="meta">{label}</Text>
       </dt>
@@ -97,7 +97,7 @@ export function DiagnosticsPanel({
             value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
           />
         </dl>
-        <div className="space-y-2 p-3 sm:p-4">
+        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
           <Text as="p" variant="description">
             No credentials or request bodies are recorded.
           </Text>

@@ -169,7 +169,7 @@ export const buttonVariants = cva('', {
       ],
     },
     { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current mouse:w-9'] },
-    { variant: ['band', 'band-primary'], size: 'default', class: [colorTransition, 'px-3 text-current sm:px-4 mouse:px-3'] },
+    { variant: ['band', 'band-primary'], size: 'default', class: [colorTransition, 'px-(--layout-gutter) text-current'] },
     { variant: 'band', size: 'default', class: 'focus-visible:bg-current/10' },
     { variant: 'band-primary', size: 'default', class: 'bg-accent bg-clip-padding focus-visible:bg-accent-2' },
     {
@@ -177,8 +177,8 @@ export const buttonVariants = cva('', {
       class: 'size-auto justify-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
     },
     // Keep the close mark on the same rail as the section and row chevrons.
-    { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch pr-3 sm:pr-4 mouse:w-9' },
-    { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch pl-3 mouse:w-9' },
+    { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch pr-(--layout-gutter) mouse:w-9' },
+    { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch pl-(--layout-gutter) mouse:w-9' },
     { variant: ['load-more', 'load-more-error'], class: 'mt-1.5 flex w-full min-w-0 items-center gap-2 face-app type-control-caption' },
     {
       variant: ['load-more', 'load-more-error'], size: 'default',

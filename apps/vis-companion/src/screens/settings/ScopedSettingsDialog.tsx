@@ -157,7 +157,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     <SettingMachine.Provider value={settingMachine}>
       <ScopedSettingsShell target={target} catalogLabel={data?.label} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
-          <div className="sticky top-0 z-10 bg-panel-2 px-3 sm:px-4">
+          <div className="sticky top-0 z-10 bg-panel-2 px-(--layout-gutter)">
             <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} />
             {data && needle && matches > 0 && (
               <Text as="p" variant="meta" role="status" className="mt-2">
@@ -166,7 +166,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
             )}
           </div>
           {error && (
-            <div className="space-y-3 p-3">
+            <div className="space-y-3 px-(--layout-gutter) py-3">
               <Alert variant="destructive">{error}</Alert>
               {!data && <Button variant="meta-picker" onClick={() => void retry()}>Retry</Button>}
             </div>
@@ -174,7 +174,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           {/* Until the first catalog arrives, nothing below it stands half built. */}
           {!data && !error && <SettingsLoading />}
           {data && needle && groups.length === 0 && (
-            <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+            <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-4 text-center">
               <Text as="p" role="status" variant="description" className="[overflow-wrap:anywhere]">
                 No settings match “{search.trim()}”
               </Text>

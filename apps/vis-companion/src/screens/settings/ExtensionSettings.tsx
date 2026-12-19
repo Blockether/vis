@@ -34,7 +34,7 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
   return (
     <SettingsSection key={String(searching)} title="Skills" headingLevel={headingLevel} defaultOpen={searching || undefined}>
       <Tabs label="Skills" choices={choices} selected={active.id} onSelect={setSelected}
-        className="space-y-0" bar={{ className: 'flex min-h-9 items-stretch bg-panel-2' }}>
+        className="space-y-0" bar={{ className: 'flex min-h-(--layout-row) items-stretch bg-panel-2' }}>
         {rows(active)}
       </Tabs>
     </SettingsSection>
@@ -102,7 +102,7 @@ export function ExtensionNotice({ group }: { group: ToggleGroup }) {
   if (!extension || !hasExtensionNotice(group)) return null;
   const stale = extension.status === 'stale';
   return (
-    <div className="p-3 sm:p-4">
+    <div className="px-(--layout-gutter) py-(--layout-section)">
       {extension.status !== 'loaded' && (
         <Alert variant={stale ? 'warning' : 'destructive'}>
           {stale ? 'Reload failed. Vis uses the last loaded version.' : 'Extension failed to load.'}
@@ -175,7 +175,7 @@ function ExtensionGroup({
       {engine ? (
         renderSetting(engine, { id: headingId, level: headingLevel, scope })
       ) : (
-        <div className="flex min-w-0 items-baseline gap-3 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-baseline gap-3 px-(--layout-gutter) py-2">
           <Text
             as={headingLevel === 4 ? 'h4' : headingLevel === 5 ? 'h5' : 'h6'}
             id={headingId}
@@ -285,7 +285,7 @@ export function ExtensionsPanel({
       {/* The reload report stands below the header as a left-aligned note (#373): a short
           summary, then its directories and names as folded details (#411). */}
       {hasActions && status && (
-        <div role="status" className="space-y-1 px-3 py-2 text-left sm:px-4">
+        <div role="status" className="space-y-1 px-(--layout-gutter) py-2 text-left">
           <Text as="p" variant="description" className="break-words">{status.summary.join(' ')}</Text>
           {status.details.length > 0 && (
             <>
@@ -309,7 +309,7 @@ export function ExtensionsPanel({
         </div>
       )}
       {hasActions && groups.length === 0 && (
-        <div className="px-3 py-2 text-left sm:px-4">
+        <div className="px-(--layout-gutter) py-2 text-left">
           <Text as="p" variant="description">
             No extension settings for this {target && target.scope !== 'global' ? target.scope : 'machine'}.
           </Text>

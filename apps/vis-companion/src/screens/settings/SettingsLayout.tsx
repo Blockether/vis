@@ -266,7 +266,7 @@ export function SettingsPanel({
       <section ref={sectionRef} className="min-w-0 pt-2 first:pt-0">
         {namedInHeader && action && page.actions && createPortal(action, page.actions)}
         {(!namedInHeader || meta || note) && (
-          <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
+          <header className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
             {titleBlock}
             {!namedInHeader && action}
           </header>
@@ -282,7 +282,7 @@ export function SettingsPanel({
   if (isNested && !fold && !action && !meta && !note) {
     return (
       <section className="min-w-0 bg-panel">
-        <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
+        <header className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
           <Text as={TitleHeading} variant={titleVariant ?? 'group'} aria-level={level} className="break-words">{title}</Text>
         </header>
         <div>{children}</div>
@@ -350,7 +350,7 @@ export function SettingsLoading() {
   }, []);
   if (!isShown) return null;
   return (
-    <Text as="p" variant="description" role="status" aria-label="Loading settings" className="px-4 py-4 text-center">
+    <Text as="p" variant="description" role="status" aria-label="Loading settings" className="px-(--layout-gutter) py-4 text-center">
       Loading settings…
     </Text>
   );

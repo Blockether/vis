@@ -1,0 +1,20 @@
+/* Lists, dialog headers and forms share the same left and right edges. */
+@layer base {
+  :root {
+    --layout-gutter: --spacing(2);
+    --layout-section: --spacing(3);
+    --layout-gap: --spacing(2);
+    --layout-icon: --spacing(4);
+    --layout-row: --spacing(9);
+    --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
+    --layout-nested: calc(var(--layout-gutter) + var(--layout-indent));
+    /* A 32px action centers a 16px icon. Align its ink with the other rows. */
+    --layout-action-inset: calc((--spacing(8) - var(--layout-icon)) / 2);
+    --layout-action-gutter: max(0px, calc(var(--layout-gutter) - var(--layout-action-inset)));
+
+    @variant sm {
+      --layout-gutter: --spacing(3);
+      --layout-section: --spacing(4);
+    }
+  }
+}

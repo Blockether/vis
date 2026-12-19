@@ -67,7 +67,7 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
     actions: null,
     note: '',
     body: (
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-3 py-3 type-document-copy text-foreground sm:px-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-(--layout-gutter) py-3 type-document-copy text-foreground">
         {plain ? <PlainText text={text} /> : <Markdown onOpenAttachment={onOpenAttachment}>{text}</Markdown>}
       </div>
     ),

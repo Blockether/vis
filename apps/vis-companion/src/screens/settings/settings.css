@@ -6,7 +6,7 @@
 }
 
 .settings-view :is([data-slot="item"], [data-slot="item-choice"], [data-slot="item-choice-cell"]) {
-  min-height: 2.25rem;
+  min-height: var(--layout-row);
   padding-block: 0;
 }
 
@@ -19,14 +19,12 @@
   text-decoration: underline;
 }
 
-@media (width >= 40rem) {
-  .settings-view [role="tab"] {
-    padding-inline: 1rem;
-  }
+.settings-view [role="tab"] {
+  padding-inline: var(--layout-gutter);
 }
 
 .settings-view > [data-slot="dialog-header"] {
-  min-height: 2.25rem;
+  min-height: var(--layout-row);
 }
 
 .settings-view > [data-slot="dialog-header"] [data-slot="close-button"] svg {

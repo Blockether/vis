@@ -46,7 +46,7 @@ export const DiffArtifact = memo(function DiffArtifact({
     actions: null,
     note: `Diff · ${diffSourceLabel(loaded.envelope.source)}`,
     body: (
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel p-3 sm:p-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-(--layout-gutter) py-(--layout-section)">
         <PlainText text={loaded.envelope.patch} diff />
       </div>
     ),

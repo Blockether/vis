@@ -184,7 +184,7 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
       }
     >
       {hasBanner && (
-        <div className="space-y-2 p-3 sm:p-4">
+        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
           {err && <Alert variant="destructive">{err}</Alert>}
 
           {!supported && (
@@ -287,7 +287,7 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
       }
     >
       {hasBanner && (
-        <div className="space-y-2 p-3 sm:p-4">
+        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
           {err && <Alert variant="destructive">{err}</Alert>}
         </div>
       )}
@@ -506,7 +506,7 @@ export function NativeNotificationsPanel({
       }
     >
       {hasBanner && (
-        <div className="space-y-2 p-3 sm:p-4">
+        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
           {err && <Alert variant="destructive">{err}</Alert>}
 
           {push && !available && refusedRelay && (
@@ -533,7 +533,7 @@ export function NativeNotificationsPanel({
       )}
 
       {blocked && canOpenSystemNotificationSettings() && (
-        <div className="px-3 pb-3">
+        <div className="px-(--layout-gutter) pb-3">
           <Button
             variant="outline"
             size="panel"
@@ -618,7 +618,7 @@ function NotifyConnectionSwitch({
       ? `Disconnect notifications from ${machine}`
       : `Connect notifications from ${machine}`;
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex items-center gap-(--layout-gap)">
       {blockedHint && (
         <span className="flex items-center">
           <Text variant="meta">Blocked</Text>

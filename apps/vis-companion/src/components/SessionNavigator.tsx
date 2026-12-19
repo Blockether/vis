@@ -93,23 +93,22 @@ export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<H
  * A slab needs the same air inside its trailing edge that `LIST_EDGE` gives its
  * leading one; the gap BETWEEN the slab and the cluster stays `LIST_TRAIL`'s business.
  */
-export const LIST_EDGE_END = 'pr-3 sm:pr-4';
+export const LIST_EDGE_END = 'pr-(--layout-gutter)';
 
 /**
  * A row's disclosure sits just inside its separate menu cell. A small end inset
  * pulls the disclosure right and gives the pressable slab (including its status and
  * timestamp) that width, without moving the menu or shrinking either hit target.
- * Touch has no menu cell, so there the disclosure ends on the shared 16px edge.
+ * Touch has no menu cell, so there the disclosure ends on the shared edge.
  */
 const LIST_TRAIL = 'flex shrink-0 items-stretch gap-2 self-stretch pr-[7px] mouse:gap-2.5 mouse:pr-0.5';
 
-/** Bare action glyphs sit 16px from the right edge. */
-export const ICON_END = 'pr-4';
+export const ICON_END = LIST_EDGE_END;
 
 // A right-click opens the same menu. Keep the trigger for touch and keyboard focus.
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
 
-/** Header menus sit centered in the band, with the glyph on the shared 16px edge. */
+/** Header menus sit centered in the band, with the glyph on the shared edge. */
 export const HEADER_TRAIL = `flex shrink-0 items-center gap-2 self-stretch mouse:gap-2.5 ${ICON_END}`;
 
 /** Machine and project headers align their identity and disclosure marks. */
@@ -330,7 +329,7 @@ export function HeaderTitle({
     // The glyph centres against the STACK (`items-center`), which is the whole block
     // it marks — a fold owns both lines of the name it folds. Baseline-aligning the
     // mark alongside them drops a 10px block below the ink it belongs to.
-    <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-4">
+    <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-(--layout-gutter)">
       {/* The column is RESERVED, marked or not: the machine header wears a hue
           block here and the project header below it wears nothing, and a column
           that only exists when it is filled put the machine's name at x=36 and
@@ -907,7 +906,7 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-11 w-full items-center gap-1.5 bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         {isBusy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
@@ -932,7 +931,7 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-1.5 bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         <SearchIcon className="size-3.5" />
@@ -975,7 +974,7 @@ export function ProjectsHeader({
           onSelect={(id) => onFoldAll(id === 'expand')}
         />
       </span>
-      <span className="flex shrink-0 items-center pr-4">
+      <span className="flex shrink-0 items-center pr-(--layout-gutter)">
         {children}
       </span>
     </div>

@@ -615,7 +615,7 @@ export const DocOverlay = memo(function DocOverlay({
       body: (
         <ul
           aria-label={`Versions of ${name}`}
-          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 sm:p-4"
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-(--layout-gutter) py-(--layout-section)"
         >
           {cuts.map((cut, at) => (
             <li key={`${cut.iteration_id ?? 'iter'}-${cut.index}`}>

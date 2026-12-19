@@ -61,7 +61,7 @@ export const TextBody = memo(function TextBody({
   if (cues.length > 0) return <SubtitleBody cues={cues} name={name} />;
   if (!raw && isMarkdownMedia(mime, name)) {
     return (
-      <article className="min-w-0 bg-panel px-3 py-3 face-interface type-document-copy text-foreground sm:px-4">
+      <article className="min-w-0 bg-panel px-(--layout-gutter) py-3 face-interface type-document-copy text-foreground">
         <Markdown>{text}</Markdown>
       </article>
     );
@@ -71,7 +71,7 @@ export const TextBody = memo(function TextBody({
       role="region"
       tabIndex={0}
       aria-label={name ?? 'Artifact text'}
-      className="min-w-0 overflow-x-auto bg-code px-3 py-3 face-app type-document-caption whitespace-pre-wrap text-foreground sm:px-4"
+      className="min-w-0 overflow-x-auto bg-code px-(--layout-gutter) py-3 face-app type-document-caption whitespace-pre-wrap text-foreground"
     >
       {text}
     </pre>
@@ -92,7 +92,7 @@ export const SubtitleBody = memo(function SubtitleBody({
   return (
     <ol
       aria-label={name ?? 'Subtitles'}
-      className="min-w-0 list-none bg-panel px-3 py-2 face-interface type-document-copy text-foreground sm:px-4"
+      className="min-w-0 list-none bg-panel px-(--layout-gutter) py-2 face-interface type-document-copy text-foreground"
     >
       {cues.map((cue, index) => {
         const isTurn = Boolean(cue.speaker) && cue.speaker !== cues[index - 1]?.speaker;
@@ -166,5 +166,5 @@ export const TextFrame = memo(function TextFrame({
   }
   const body = <TextBody text={text} mime={mime} name={name} raw={raw} />;
   if (!fill) return body;
-  return <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-4">{body}</div>;
+  return <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-(--layout-gutter) py-(--layout-section)">{body}</div>;
 });

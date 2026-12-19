@@ -123,7 +123,7 @@ export function StringSetting({
   const canSave = Boolean(toggle.is_optional) || Boolean(draft.trim());
   const multiline = toggle.multiline || toggle.editor === 'multiline';
   const actions = (changed || busy) && (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)">
       <Button
         type="submit"
         size="panel"
@@ -147,7 +147,7 @@ export function StringSetting({
   );
   return (
     <form
-      className="min-w-0 space-y-2 px-3 py-1 sm:px-4"
+      className="min-w-0 space-y-2 px-(--layout-gutter) py-1"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && !disabled && changed && canSave) {
@@ -247,13 +247,13 @@ export function SecretSetting({
       />
     );
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-0.5 min-h-9 sm:px-4">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-(--layout-gutter) py-0.5 min-h-(--layout-row)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* On a phone the actions take their own line, so the label keeps the width. */}
-      <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-2 sm:col-span-1">
+      <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap) sm:col-span-1">
         {!isEditing && (
           <Button
             ref={action}
@@ -281,7 +281,7 @@ export function SecretSetting({
       </div>
       {isEditing && (
         <form
-          className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-2"
+          className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)"
           onSubmit={(event) => {
             event.preventDefault();
             if (busy || disabled || !draft.trim()) return;
@@ -315,7 +315,7 @@ export function SecretSetting({
               onChange={(event) => setDraft(event.target.value)}
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-(--layout-gap)">
             <Button type="submit" size="panel" disabled={busy || disabled || !draft.trim()} aria-busy={busy}>
               {busy ? 'Saving…' : 'Save'}
             </Button>
@@ -381,7 +381,7 @@ export function ValueSetting({
   };
   return (
     <form
-      className="flex min-h-9 min-w-0 flex-col justify-center gap-2 px-3 py-1 sm:px-4"
+      className="flex min-h-(--layout-row) min-w-0 flex-col justify-center gap-(--layout-gap) px-(--layout-gutter) py-1"
       noValidate={toggle.type === 'number'}
       onSubmit={(event) => {
         event.preventDefault();
@@ -427,7 +427,7 @@ export function ValueSetting({
         </p>
       )}
       {(changed || busy) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-(--layout-gap)">
           <Button
             type="submit"
             size="panel"
@@ -550,11 +550,11 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
           <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
         ) : (
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-9 items-center gap-x-2 gap-y-1 px-3 sm:px-4">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-2 gap-y-1 px-(--layout-gutter)">
             <div className="min-w-0">
               <div className="flex items-center">
-                {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-2.5 size-4 text-dialog-hint" />}
-                {toggle.id === 'speech_preload_model' && <FastIcon className="mr-2.5 size-4 text-dialog-hint" />}
+                {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
+                {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
                 <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
                 {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
@@ -569,14 +569,14 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
           </div>
         )}
         {toggle.decided_in && onOpenSettings && (
-          <div className="flex justify-end px-3 pb-2 sm:px-4">
+          <div className="flex justify-end px-(--layout-gutter) pb-2">
             <Button variant="outline" size="panel" onClick={() => onOpenSettings(toggle.decided_in!)}>
               Open {scopeTitle(toggle.decided_in.scope)} settings
             </Button>
           </div>
         )}
         {onInherit && toggle.is_override && !toggle.decided_in && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) pb-2">
             <Text variant="description">Set here</Text>
             {/* A secret row removes its own value with a confirmed Remove instead. */}
             {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={onInherit}>Use inherited value</Button>}
@@ -904,7 +904,7 @@ export function MachineSettings({
     <SettingMachine.Provider value={settingMachine}>
     <div className="min-w-0 touch-pan-y overflow-x-hidden">
       {err && (
-        <div className="p-3 sm:p-4">
+        <div className="px-(--layout-gutter) py-(--layout-section)">
           <Alert variant="destructive">{err}</Alert>
         </div>
       )}
@@ -912,7 +912,7 @@ export function MachineSettings({
       {isReady && (
         <>
           {isNoMatch && (
-            <Text as="p" role="status" variant="description" className="px-3 py-4 text-center [overflow-wrap:anywhere] sm:px-4">
+            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-4 text-center [overflow-wrap:anywhere]">
               No settings match “{search.trim()}”.
             </Text>
           )}
@@ -983,7 +983,7 @@ export function MachineSettings({
 
       {failure === 'incompatible' ? null : failure === 'unreachable' ? (
         <SettingsPanel title="Settings">
-          <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-4 text-center">
             <Text as="p" variant="description">Machine unreachable</Text>
             <Button variant="meta-picker" onClick={() => void load()}>
               Retry
@@ -992,7 +992,7 @@ export function MachineSettings({
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
         <SettingsPanel title="Settings">
-          <div className="flex flex-col items-center gap-2 px-4 py-4 text-center">
+          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-4 text-center">
             <Text as="p" variant="description">Token missing or invalid.</Text>
             <Text as="p" variant="description" className="max-w-sm">
               Run <code className="text-accent-ink">vis-agent gateway pair</code> on this machine. Paste the new link.
@@ -1006,7 +1006,7 @@ export function MachineSettings({
         <SettingsLoading />
       ) : groups.length === 0 ? (
         <SettingsPanel title="Settings">
-          <p className="px-4 py-6 text-center">
+          <p className="px-(--layout-gutter) py-6 text-center">
             <Text variant="description">No settings on this machine.</Text>
           </p>
         </SettingsPanel>
@@ -1488,11 +1488,11 @@ export function McpServersPanel({
   const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
   const saveLabel = isScoped ? 'Save here' : editing ? 'Validate & update' : 'Validate & save';
   const form = showForm && (
-    <div className="min-w-0 space-y-2 px-3 pb-3 sm:px-4" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
-      <div className="flex h-9 items-center gap-2">
+    <div className="min-w-0 space-y-2 px-(--layout-gutter) pb-3" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
+      <div className="flex h-9 items-center gap-(--layout-gap)">
         <TransportIcon transport={transport} />
         <Text variant="label" className="min-w-0 flex-1 truncate">{editing?.name ?? 'New server'}</Text>
-        <div className="-mr-2 flex shrink-0">
+        <div className="-mr-(--layout-action-inset) flex shrink-0">
           <Button variant="plain" className="grid size-8 place-items-center text-dialog-hint hover:text-white"
             aria-label="Cancel" title="Cancel" disabled={busy !== null} onClick={closeForm}>
             <CloseIcon className="size-4" />
@@ -1648,7 +1648,7 @@ export function McpServersPanel({
     >
       <div ref={listRef}>
         {error && (
-          <div className="p-3">
+          <div className="px-(--layout-gutter) py-3">
             <Alert variant="destructive">{error}</Alert>
           </div>
         )}
@@ -1758,7 +1758,7 @@ export function McpServersPanel({
 
           const identity = (
             <>
-              <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-2">
+              <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-(--layout-gap)">
                 <TransportIcon transport={server.transport} />
                 <Text variant="label" ink="inherit" className="[overflow-wrap:anywhere]">{server.name}</Text>
                 {server.is_managed ? (
@@ -1770,7 +1770,7 @@ export function McpServersPanel({
               <Text variant="meta" className="min-w-0 truncate">{summary}</Text>
             </>
           );
-          const row = 'flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 text-left';
+          const row = 'flex min-h-(--layout-row) min-w-0 flex-1 items-center justify-between gap-(--layout-gap) text-left';
           return (
             <div key={server.name} className="min-w-0" data-mcp-server={server.name}>
               <SwipeActions
@@ -1793,12 +1793,12 @@ export function McpServersPanel({
                   )
                 }
               >
-                <div className="flex min-h-9 min-w-0 items-center gap-2 px-3 sm:px-4">
+                <div className="flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter)">
                   <div
                     role="group"
                     aria-label={server.name}
                     aria-description={state.label}
-                    className="flex min-w-0 flex-1 items-center gap-2"
+                    className="flex min-w-0 flex-1 items-center gap-(--layout-gap)"
                   >
                     {server.is_managed ? (
                       <Button variant="plain" className={`${row} hover:text-accent-ink`}
@@ -1846,7 +1846,7 @@ export function McpServersPanel({
         )}
         {!showForm && (
           <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null}
-            className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left type-settings-detail text-dialog-hint hover:text-accent-ink sm:px-4"
+            className="mt-1 flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
             onClick={() => openForm(null)}>
             <PlusIcon className="size-4 shrink-0" />
             Add server
@@ -1977,7 +1977,7 @@ function ModelsPanel({
   const accounts = (
     <div>
       {(fleetErr || fleetNote) && (
-        <div className="space-y-2 p-3 sm:p-4">
+        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
           {fleetErr && <Alert variant="destructive">{fleetErr.text}</Alert>}
           {fleetNote && <Alert variant="success">{fleetNote.text}</Alert>}
         </div>
@@ -2018,7 +2018,7 @@ function IdleTimeout({ defaultOpen, children }: { defaultOpen: boolean; children
     <>
       <SettingsDisclosure icon={<TimerIcon className="size-4" />} label="Idle timeout" value="Per engine"
         isOpen={open} onClick={() => setOpen(!open)} />
-      {open && <SettingsItemList className="pl-[26px]">{children}</SettingsItemList>}
+      {open && <SettingsItemList className="pl-(--layout-indent)">{children}</SettingsItemList>}
     </>
   );
 }

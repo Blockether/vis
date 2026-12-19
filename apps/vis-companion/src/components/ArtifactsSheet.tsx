@@ -678,7 +678,7 @@ function FilterStrip({
   onPick: (label: string) => void;
 }) {
   return (
-    <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong bg-panel px-3 mouse:min-h-8 sm:px-4">
+    <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong bg-panel px-(--layout-gutter) mouse:min-h-8">
       <div
         role="group"
         aria-label="Filter artifacts by kind"
@@ -780,7 +780,7 @@ function DetailOverlay({
         className={
           fill
             ? 'relative flex min-h-0 min-w-0 flex-1 flex-col'
-            : 'relative min-h-0 flex-1 overflow-y-auto p-3 sm:p-4'
+            : 'relative min-h-0 flex-1 overflow-y-auto px-(--layout-gutter) py-(--layout-section)'
         }
       >
         {file.notice}
@@ -1148,7 +1148,7 @@ function ArtifactVersions({
   const versions = artifact.versions ?? [artifact];
   return (
     <DetailOverlay name={artifact.name} onClose={onClose}>
-      <ul aria-label={`Versions of ${artifact.name}`} className="flex flex-col gap-2 p-3 sm:p-4">
+      <ul aria-label={`Versions of ${artifact.name}`} className="flex flex-col gap-2 px-(--layout-gutter) py-(--layout-section)">
         {versions.map((version, position) => (
           <li key={version.key}>
             <Item
@@ -1270,7 +1270,7 @@ export function ArtifactsSheet({
       />
       {/* The sheet is the whole box, composer included, so the bottom safe area is
           this scroller's own: the last row of tiles must clear the home indicator. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pt-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-(--layout-gutter) pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pt-4">
         {shown.length ? (
           <>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 mouse:grid-cols-5">
