@@ -187,7 +187,7 @@ it('reopens the saved comment only on its variant with no local cache', async ()
   await switchTo(0);
   expect(remote).toHaveBeenCalledWith();
   await user.click(screen.getByRole('button', {name: 'Add to prompt'}));
-  expect(prepare.mock.calls[0][0]).not.toContain('Use green');
+  expect(prepare.mock.calls[0][0]).toBe('visualize "Music"\nVariant 1 of 2 "Small"');
   await switchTo(1);
   await user.click(screen.getByRole('button', {name: 'Select elements'}));
   await send({visualPick: {path: pick.path, label: pick.label, box: {left: 0, top: 0, bottom: 20}}});

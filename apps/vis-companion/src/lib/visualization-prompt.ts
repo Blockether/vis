@@ -22,17 +22,17 @@ function display(field: VisualField) {
 
 export function designPrompt(source: string, view: VisualControls, picks: VisualPick[] = []) {
   const name = source.replace(/\.visualize\.html$/, '');
-  const lines = ['Implement the selected design from the ' + quote(name) + ' visualization.'];
+  const lines = ['visualize ' + quote(name)];
   if (view.variants.length) lines.push('Variant ' + (view.active + 1) + ' of ' + view.variants.length + ' ' + quote(view.variants[view.active]));
   for (const group of view.groups) {
     if (group.label) lines.push(quote(group.label));
     for (const field of group.fields) lines.push('- ' + quote(field.label) + ' = ' + display(field));
   }
   if (picks.length) {
-    lines.push('Selected elements (labels and DOM paths):');
+    lines.push('Selected elements:');
     for (const pick of picks) {
       lines.push('- ' + quote(pick.label) + ' ' + quote(pick.path));
-      if (pick.comment.trim()) lines.push('  Requested change: ' + quote(pick.comment.trim()));
+      if (pick.comment.trim()) lines.push('  Comment: ' + quote(pick.comment.trim()));
     }
   }
   return lines.join('\n');
