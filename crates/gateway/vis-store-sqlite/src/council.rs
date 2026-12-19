@@ -146,22 +146,22 @@ fn id_args<'a>(sid: &str, ids: &'a [i64]) -> impl rusqlite::Params + 'a {
     )
 }
 
-impl CouncilStore for SqliteStore {
-    fn council_get(&self, id: i64) -> vis_store::Result<Option<CouncilEntry>> {
-        self.read(|db| get(db, id))
-    }
-
-    fn council_replay(&self, sid: &str, key: &str) -> vis_store::Result<Option<CouncilReplay>> {
-        self.read(|db| replay(db, sid, key))
-    }
-
-    /// `infer` must not perform external effects; the writer can retry the operation.
-    fn council_insert(
+impl SqliteStore {
+    /// Check authority on every write attempt. The guard must not block or reenter the store.
+    pub fn council_insert_guarded(
         &self,
         e: &NewCouncilEntry,
         recipients: &[String],
         infer_reply: bool,
+        authorized: impl Fn() -> bool,
     ) -> vis_store::Result<CouncilReplay> {
+        let checked = |result| {
+            if authorized() {
+                Ok(result)
+            } else {
+                Err(Error::Invalid("Council write denied."))
+            }
+        };
         let content = e.content.clone();
         let source_ref = e
             .source_ref
@@ -170,7 +170,7 @@ impl CouncilStore for SqliteStore {
             .transpose()?;
         self.write(|db| {
             if let Some(hit) = replay(db, &e.author_session_id, &e.idempotency_key)? {
-                return Ok(hit);
+                return checked(hit);
             }
             let mut reply = e.reply_to;
             let mut inferred = None;
@@ -243,12 +243,32 @@ impl CouncilStore for SqliteStore {
                 )?;
             }
             let entry = get(db, id)?.ok_or(Error::Invalid("The new Council entry is missing."))?;
-            Ok(CouncilReplay {
+            checked(CouncilReplay {
                 fingerprint: e.fingerprint.clone(),
                 entry,
                 inserted: true,
             })
         })
+    }
+}
+
+impl CouncilStore for SqliteStore {
+    fn council_get(&self, id: i64) -> vis_store::Result<Option<CouncilEntry>> {
+        self.read(|db| get(db, id))
+    }
+
+    fn council_replay(&self, sid: &str, key: &str) -> vis_store::Result<Option<CouncilReplay>> {
+        self.read(|db| replay(db, sid, key))
+    }
+
+    /// `infer` must not perform external effects; the writer can retry the operation.
+    fn council_insert(
+        &self,
+        e: &NewCouncilEntry,
+        recipients: &[String],
+        infer_reply: bool,
+    ) -> vis_store::Result<CouncilReplay> {
+        self.council_insert_guarded(e, recipients, infer_reply, || true)
     }
 
     fn council_unavailable(&self, id: i64, sid: &str) -> vis_store::Result<usize> {

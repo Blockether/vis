@@ -2,6 +2,7 @@ use super::*;
 use Action::{Fetch, List, Publish};
 
 mod decisions;
+mod message;
 
 fn actor(subject: &str) -> Actor<'_> {
     Actor::User {

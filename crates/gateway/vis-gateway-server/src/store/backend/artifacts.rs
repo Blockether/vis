@@ -299,5 +299,7 @@ impl Drop for Archive {
     }
 }
 
+pub(in crate::store) mod message;
+
 #[cfg(test)]
 mod tests;
