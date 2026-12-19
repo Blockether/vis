@@ -23,9 +23,23 @@ impl Journal for Host {
             .map_or(*id.as_bytes(), |(_, head)| head);
         self.frozen != Some(id) && seal == current
     }
-    fn append(&mut self, id: IdentityId, prior: Head, next: Head, _: &Record) -> bool {
+    fn append(&mut self, id: IdentityId, prior: Head, next: Head, record: &Record) -> bool {
         if !self.current(id, prior) {
             return false;
+        }
+        let keys = &record.change.identity;
+        let components = [
+            *keys.ed.fingerprint().as_bytes(),
+            *keys.ml.fingerprint().as_bytes(),
+        ];
+        if components
+            .iter()
+            .any(|key| self.key_owner(*key) != Ok(None))
+        {
+            return false;
+        }
+        if let Some(row) = self.rows.iter_mut().find(|r| r.target.client == id) {
+            row.components.extend(components.map(|key| (key, id)));
         }
         self.rotated = Some((id, next));
         true

@@ -1,5 +1,6 @@
 //! Host only. Keep one pending challenge per exchange. Never persist or
 //! reconstruct it from a response. Restart cancels all pending exchanges.
+pub mod authority;
 pub mod credentials;
 pub mod enrollment;
 use std::time::{Duration, Instant, SystemTime};

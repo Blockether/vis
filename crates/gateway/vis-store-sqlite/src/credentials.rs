@@ -14,7 +14,7 @@ use vis_crypto::genesis::{
 /// `empty_seal` only at installation. Missing or uncertain state must deny.
 /// Hold the host lock through the operation and dispatch. Advance must compare
 /// and swap durably before returning true. Never reset from the database.
-pub trait Anchor {
+pub trait Anchor: Send {
     fn current(&self, expected: [u8; 32]) -> bool;
     fn advance(&mut self, expected: [u8; 32], next: [u8; 32]) -> bool;
 }
@@ -382,17 +382,17 @@ impl Credentials {
 mod tests {
     use super::*;
     use crate::private::tests::Directory;
-    use std::{cell::Cell, rc::Rc};
+    use std::sync::{Arc, Mutex};
 
-    struct TestSlot(Rc<Cell<[u8; 32]>>, bool);
+    struct TestSlot(Arc<Mutex<[u8; 32]>>, bool);
 
     impl Anchor for TestSlot {
         fn current(&self, expected: [u8; 32]) -> bool {
-            self.0.get() == expected
+            *self.0.lock().unwrap() == expected
         }
         fn advance(&mut self, expected: [u8; 32], next: [u8; 32]) -> bool {
             assert!(self.current(expected));
-            self.0.set(next);
+            *self.0.lock().unwrap() = next;
             self.1
         }
     }
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn altered_schema_denies_reads_and_writes_without_advancing_anchor() {
         let dir = Directory::new();
-        let slot = Rc::new(Cell::new(empty_seal()));
+        let slot = Arc::new(Mutex::new(empty_seal()));
         let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
         let mut db = open().unwrap();
         let client = Client {
@@ -417,12 +417,12 @@ mod tests {
             approval: [3; 32],
         };
         db.provision(client, &approval()).unwrap();
-        let before = slot.get();
+        let before = *slot.lock().unwrap();
         db.0.execute_batch("CREATE TABLE unexpected (extra INTEGER)")
             .unwrap();
         assert!(db.approval(client).is_err());
         assert!(db.revoke(client).is_err());
-        assert_eq!(before, slot.get());
+        assert_eq!(before, *slot.lock().unwrap());
         drop(db);
         assert!(open().is_err());
     }
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn revoked_keys_stay_reserved_and_conflicts_roll_back_all_rows() {
         let dir = Directory::new();
-        let slot = Rc::new(Cell::new(empty_seal()));
+        let slot = Arc::new(Mutex::new(empty_seal()));
         let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
         let first = Client {
             gateway: [1; 32],
@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn expiry_during_host_commit_fences_the_uncommitted_ledger() {
         let dir = Directory::new();
-        let slot = Rc::new(Cell::new(empty_seal()));
+        let slot = Arc::new(Mutex::new(empty_seal()));
         let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
         let mut db = open().unwrap();
         let client = Client {
@@ -475,12 +475,12 @@ mod tests {
             approval: [3; 32],
         };
         db.provision(client, &approval()).unwrap();
-        let before = slot.get();
+        let before = *slot.lock().unwrap();
         assert!(
-            db.replace(client, 1, Some([4; 32]), || slot.get() == before)
+            db.replace(client, 1, Some([4; 32]), || *slot.lock().unwrap() == before)
                 .is_err()
         );
-        assert_ne!(before, slot.get());
+        assert_ne!(before, *slot.lock().unwrap());
         assert_eq!(seal(&db.0).unwrap(), before);
         assert!(db.generation(client, None).is_err());
         drop(db);
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn uncertain_host_commit_fences_live_and_reopened_store() {
         let dir = Directory::new();
-        let slot = Rc::new(Cell::new(empty_seal()));
+        let slot = Arc::new(Mutex::new(empty_seal()));
         let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), false));
         let mut db = open().unwrap();
         let client = Client {
@@ -499,7 +499,7 @@ mod tests {
             approval: [3; 32],
         };
         assert!(db.provision(client, &approval()).is_err());
-        assert_ne!(slot.get(), empty_seal());
+        assert_ne!(*slot.lock().unwrap(), empty_seal());
         assert!(db.provision(client, &approval()).is_err());
         drop(db);
         assert!(open().is_err());

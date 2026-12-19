@@ -128,7 +128,7 @@ impl std::fmt::Debug for Credential {
 }
 
 impl Credential {
-    fn current(&self, refresh: bool, wall: u64, now: Instant) -> bool {
+    pub(super) fn current(&self, refresh: bool, wall: u64, now: Instant) -> bool {
         let deadline = if refresh {
             self.refresh_until_at
         } else {

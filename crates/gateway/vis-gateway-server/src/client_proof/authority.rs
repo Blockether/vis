@@ -1,0 +1,141 @@
+//! One instance per gateway. The host supplies the live journal and an
+//! exclusively leased ledger. Never hold the gate while waiting for a peer.
+use super::{
+    History, Invalid, Kind,
+    credentials::{Approved, Credential, Exchange, client},
+    enrollment::{Parties, Target},
+};
+use std::sync::{Mutex, MutexGuard};
+use vis_crypto::genesis::history::Record;
+use vis_store_sqlite::credentials::Credentials;
+
+struct State<R> {
+    db: Credentials,
+    registry: R,
+}
+
+pub struct Authority<R>(Mutex<State<R>>);
+
+impl<R> std::fmt::Debug for Authority<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Authority(..)")
+    }
+}
+
+impl<R: Approved> Authority<R> {
+    pub fn new(db: Credentials, registry: R) -> Self {
+        Self(Mutex::new(State { db, registry }))
+    }
+
+    // Contention, re-entry and poison deny rather than bypass serialization.
+    fn lock(&self) -> Result<MutexGuard<'_, State<R>>, Invalid> {
+        self.0.try_lock().map_err(|_| Invalid)
+    }
+
+    pub fn issue(
+        &self,
+        target: Target,
+        parties: &Parties<'_>,
+        previous: Option<&Credential>,
+    ) -> Result<Exchange, Invalid> {
+        let state = self.lock()?;
+        Exchange::issue(&state.db, target, parties, &state.registry, previous)
+    }
+
+    pub fn finish(
+        &self,
+        exchange: Exchange,
+        target: Target,
+        parties: &Parties<'_>,
+        proof: &[u8],
+    ) -> Result<Credential, Invalid> {
+        let State { db, registry } = &mut *self.lock()?;
+        exchange.finish(db, target, parties, registry, proof)
+    }
+
+    /// Check operation policy in `prepare` without side effects. Return a
+    /// synchronous commit, never a queued or deferred authorization.
+    pub fn dispatch<T, F>(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        prepare: impl FnOnce() -> Result<F, Invalid>,
+    ) -> Result<T, Invalid>
+    where
+        F: FnOnce() -> Result<T, Invalid>,
+    {
+        self.dispatch_with_clock(credential, target, parties, prepare, || {
+            (std::time::SystemTime::now(), std::time::Instant::now())
+        })
+    }
+
+    pub(super) fn dispatch_with_clock<T, F>(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        prepare: impl FnOnce() -> Result<F, Invalid>,
+        clock: impl FnOnce() -> (std::time::SystemTime, std::time::Instant),
+    ) -> Result<T, Invalid>
+    where
+        F: FnOnce() -> Result<T, Invalid>,
+    {
+        let state = self.lock()?;
+        credential.validate(&state.db, target, parties, &state.registry)?;
+        let commit = prepare()?;
+        let (wall, now) = clock();
+        if !credential.current(false, super::millis(wall)?, now) {
+            return Err(Invalid);
+        }
+        commit()
+    }
+
+    pub fn logout(&self, credential: &Credential) -> Result<(), Invalid> {
+        credential.logout(&mut self.lock()?.db)
+    }
+
+    /// Host-authorized revocation does not require the lost client key.
+    pub fn revoke(&self, target: Target) -> Result<(), Invalid> {
+        let mut state = self.lock()?;
+        if state.registry.gateway() != target.gateway
+            || state.registry.approved(target.client)? != target
+        {
+            return Err(Invalid);
+        }
+        state.db.revoke(client(target)?).map_err(|_| Invalid)
+    }
+
+    /// The journal owns the decision and reserves new keys on append. If
+    /// projection fails, the old history fails the journal check and the new
+    /// one fails the ledger check until trusted reconciliation.
+    pub fn rotate(
+        &self,
+        target: Target,
+        history: &mut History,
+        record: &Record,
+    ) -> Result<(), Invalid> {
+        let State { db, registry } = &mut *self.lock()?;
+        let c = client(target)?;
+        if registry.gateway() != target.gateway
+            || registry.approved(target.client)? != target
+            || history.id() != target.client
+            || history.kind() != Kind::Client
+            || record.change.recovery.is_some()
+            || history.heads() != [db.client_head(c).map_err(|_| Invalid)?]
+        {
+            return Err(Invalid);
+        }
+        db.generation(c, None).map_err(|_| Invalid)?;
+        history.apply(registry, record)?;
+        if history.active(registry).is_none() {
+            return Err(Invalid);
+        }
+        for key in history.key_fingerprints() {
+            if registry.key_owner(key)? != Some(target.client) {
+                return Err(Invalid);
+            }
+        }
+        db.rotate(c, history, record).map_err(|_| Invalid)
+    }
+}

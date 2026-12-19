@@ -13,7 +13,9 @@ impl Anchor for Slot {
         std::fs::read(&self.0).is_ok_and(|bytes| bytes == expected)
     }
     fn advance(&mut self, expected: Head, next: Head) -> bool {
-        self.current(expected) && std::fs::write(&self.0, next).is_ok()
+        !self.0.with_file_name("fail-advance").exists()
+            && self.current(expected)
+            && std::fs::write(&self.0, next).is_ok()
     }
 }
 
@@ -63,6 +65,160 @@ fn finish(
         exchange.document()?,
     )?;
     exchange.finish(db, t, p, registry, &proof)
+}
+
+#[test]
+fn journal_ahead_of_ledger_blocks_both_client_histories() {
+    use crate::client_proof::authority::Authority;
+    let (_, dir) = crate::host::runtime::scratch::create("vis-auth-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let mut db = ledger(&dir).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let old = history(Kind::Client, 5, 6);
+    let mut live = history(Kind::Client, 5, 6);
+    let mut registry = host(&gateway);
+    let a = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &old,
+    };
+    let t = enroll(&mut db, &mut registry, &a, 5);
+    let rotation = live.sign(&registry, &pair(5), &pair(9), None).unwrap();
+    let start = Exchange::issue(&db, t, &a, &registry, None).unwrap();
+    let token = finish(start, &mut db, &a, &registry, 5).unwrap();
+    let authority = Authority::new(db, registry);
+    let fail = dir.join("fail-advance");
+    std::fs::write(&fail, []).unwrap();
+    assert!(authority.rotate(t, &mut live, &rotation).is_err());
+    std::fs::remove_file(fail).unwrap();
+    assert_ne!(old.heads(), live.heads());
+    let b = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &live,
+    };
+    for p in [&a, &b] {
+        assert!(authority.issue(t, p, None).is_err());
+        assert!(authority.dispatch(&token, t, p, || Ok(|| Ok(()))).is_err());
+    }
+    drop(authority);
+    assert_eq!(
+        ledger(&dir)
+            .unwrap()
+            .client_head(client(t).unwrap())
+            .unwrap(),
+        old.heads()[0]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dispatch_excludes_rotation_logout_and_revocation() {
+    use crate::client_proof::authority::Authority;
+    let (_, dir) = crate::host::runtime::scratch::create("vis-auth-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let mut db = ledger(&dir).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let old = history(Kind::Client, 5, 6);
+    let mut live = history(Kind::Client, 5, 6);
+    let mut registry = host(&gateway);
+    let a = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &old,
+    };
+    let t = enroll(&mut db, &mut registry, &a, 5);
+    let rotation = live.sign(&registry, &pair(5), &pair(9), None).unwrap();
+    let authority = Authority::new(db, registry);
+    let sign = |e: &Exchange, seed, epoch| {
+        pair(seed)
+            .sign(
+                Context {
+                    signer: t.client,
+                    epoch,
+                    purpose: Purpose::ClientProof,
+                },
+                e.document().unwrap(),
+            )
+            .unwrap()
+    };
+    let start = authority.issue(t, &a, None).unwrap();
+    let proof = sign(&start, 5, 0);
+    let token = authority.finish(start, t, &a, &proof).unwrap();
+    let pending = authority.issue(t, &a, Some(&token)).unwrap();
+    let pending_proof = sign(&pending, 5, 0);
+    for monotonic in [true, false] {
+        let prepared = std::cell::Cell::new(false);
+        let result = authority.dispatch_with_clock(
+            &token,
+            t,
+            &a,
+            || {
+                prepared.set(true);
+                Ok(|| -> Result<(), Invalid> { panic!("expired commit") })
+            },
+            || {
+                assert!(prepared.get());
+                let late = Duration::from_secs(360);
+                if monotonic {
+                    (SystemTime::now(), Instant::now() + late)
+                } else {
+                    (SystemTime::now() + late, Instant::now())
+                }
+            },
+        );
+        assert!(prepared.get());
+        assert!(result.is_err());
+    }
+    let result = authority.dispatch(&token, t, &a, || {
+        assert!(authority.logout(&token).is_err());
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    assert!(authority.rotate(t, &mut live, &rotation).is_err());
+                    assert!(authority.revoke(t).is_err());
+                })
+                .join()
+                .unwrap();
+        });
+        Ok(|| {
+            assert!(authority.revoke(t).is_err());
+            Ok(42)
+        })
+    });
+    assert_eq!(result, Ok(42));
+    authority.rotate(t, &mut live, &rotation).unwrap();
+    assert!(authority.finish(pending, t, &a, &pending_proof).is_err());
+    assert!(
+        authority
+            .dispatch(&token, t, &a, || Ok(|| -> Result<(), Invalid> {
+                panic!("stale dispatch")
+            }))
+            .is_err()
+    );
+    let b = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &live,
+    };
+    let login = authority.issue(t, &b, None).unwrap();
+    let proof = sign(&login, 9, 1);
+    let active = authority.finish(login, t, &b, &proof).unwrap();
+    authority
+        .dispatch(&active, t, &b, || Ok(|| Ok(())))
+        .unwrap();
+    authority.logout(&active).unwrap();
+    assert!(
+        authority
+            .dispatch(&active, t, &b, || Ok(|| Ok(())))
+            .is_err()
+    );
+    authority.revoke(t).unwrap();
+    assert!(authority.issue(t, &b, None).is_err());
+    drop(authority);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -130,9 +286,6 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
         human: &human,
         client: &first,
     };
-    for key in first.key_fingerprints() {
-        registry.rows[0].components.insert(key, t.client);
-    }
     drop(db);
     let mut db = open();
     assert!(prior.validate(&db, t, &a, &registry).is_err());
@@ -237,9 +390,6 @@ fn worker(phase: &str, dir: &std::path::Path) {
                 assert!(first.apply(&mut registry, &r).is_err());
                 r.approval[0] ^= 1;
                 first.apply(&mut registry, &r).unwrap();
-                for key in first.key_fingerprints() {
-                    registry.rows[0].components.insert(key, t.client);
-                }
                 let partial = Parties {
                     gateway: &gateway,
                     human: &human,
@@ -247,9 +397,6 @@ fn worker(phase: &str, dir: &std::path::Path) {
                 };
                 assert!(Exchange::issue(&db, t, &partial, &registry, None).is_err());
                 first.apply(&mut registry, &next).unwrap();
-            }
-            for key in first.key_fingerprints() {
-                registry.rows[0].components.insert(key, t.client);
             }
             let a = Parties {
                 gateway: &gateway,
