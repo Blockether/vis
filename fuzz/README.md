@@ -1,6 +1,6 @@
-# vis-codec and vis-crypto fuzz pilot
+# vis-codec, vis-crypto and vis-gateway-core fuzz pilot
 
-Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01) and the `vis-crypto` signed identity and pairing inputs (FUZZ-02) with `cargo-fuzz` 0.13.2 on `libfuzzer-sys` 0.4.13. `fuzz/` is its own workspace: it adds nothing to the product lockfile and no CI job runs it. The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. No product linkage, no redistribution of test binaries, notices preserved, upgrades need fresh approval. `deny.toml` is unchanged.
+Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01), the `vis-crypto` signed identity and pairing inputs (FUZZ-02) and the `vis-gateway-core` capability argument binder and artifact snapshots (FUZZ-03A) with `cargo-fuzz` 0.13.2 on `libfuzzer-sys` 0.4.13. `fuzz/` is its own workspace: it adds nothing to the product lockfile and no CI job runs it. The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. No product linkage, no redistribution of test binaries, notices preserved, upgrades need fresh approval. `deny.toml` is unchanged.
 
 ## Targets
 
@@ -17,6 +17,8 @@ Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01) and the `vis-crypt
 | `crypto_delegation` | `Grant::verify` and `ChainPolicy::verify` on length-prefixed wire segments against pinned parties, a parent and a clock (FUZZ-02) |
 | `crypto_profile` | `profile::View` sign and verify, renamed and re-revisioned views, rejected domains and `Record::decode_rotation` (FUZZ-02) |
 | `crypto_base64url` | canonical base64url decode and re-encode round trip (FUZZ-02) |
+| `cap_arguments` | `Descriptor::bind_arguments` of a fixed capability descriptor, with the argument byte limit taken from the first two input bytes (FUZZ-03A) |
+| `artifact_manifest` | `Snapshot::first` and `Snapshot::next` on length-prefixed name, media type and bytes, and `Descriptor::verifies` (FUZZ-03A) |
 
 ## Budgets
 
@@ -31,6 +33,8 @@ Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01) and the `vis-crypt
 
 Assumption: `serde_json` refuses nesting beyond 128 levels, which is its own limit. `MAX_DEPTH` relies on it. The replay test checks the boundary at 127 and 128.
 
+The `cap_arguments` target reads the byte limit of the bound arguments from the first two input bytes (1 to 65 536) and makes it the descriptor's `limits.input_bytes`. The binder enforces that limit on the raw input and on the serialized bound map. The artifact code accepts at most 32 MiB per snapshot; the length budget keeps every harness input below it, so an over-limit snapshot is not built here.
+
 ## Command
 
 Needs a C++ compiler and a nightly toolchain for the instrumented build (`-Zsanitizer=address`). `cargo-fuzz` 0.13.2 was built from its reviewed source on stable 1.100.1. The targets were built with `nightly-2026-10-27`.
@@ -42,6 +46,19 @@ RUSTUP_TOOLCHAIN=nightly-2026-10-27 cargo-fuzz run wire_json corpus/wire_json --
 ```
 
 ## Results
+
+### FUZZ-03A campaigns
+
+Campaigns of 5 minutes per target, `-seed=1 -max_len=98304 -len_control=0`, two targets in parallel on 4 CPUs, Ubuntu 24.04 aarch64 under Lima. No target crashed, aborted or timed out. No artifact was written.
+
+| Target | Runs | Coverage | Features | Corpus | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cap_arguments` | 403,234 | 1854 | 6808 | 1104 | 510 MB |
+| `artifact_manifest` | 8,338,582 | 394 | 1125 | 324 | 560 MB |
+
+Each target binary is 120 MB with debug info and AddressSanitizer because it links `vis-gateway-core` and its dependency graph. A set-cover merge (`-set_cover_merge=1`) of the manual seeds and the campaign corpus gave 574 files for `cap_arguments` (6.1 MB) and 201 files for `artifact_manifest` (844 KB). For `cap_arguments`, the inputs up to 8 KiB alone keep every coverage edge of the merged corpus (1846) and 95% of its features, so the repository holds only that part. The campaign binaries were built from a lock that resolved `arbitrary` to 1.5.0. No target uses that crate; `fuzz/Cargo.lock` keeps the reviewed 1.4.2, and a 30-second control run per target on binaries rebuilt from it (`-seed=3`) found no crash either.
+
+The argument target shows that a bound argument map never exceeds the descriptor's byte limit, that a caller scalar never arrives as an array or an object, and that the same raw arguments bind to the same map. No extension runs with the bound arguments, so the target does not show that the operation is safe to call. The artifact target shows that an accepted snapshot keeps its name, media type, publisher and revision, that its descriptor verifies its own bytes and refuses other bytes of another content or length, and that a successor snapshot proposed by another user or from another gateway is refused.
 
 ### FUZZ-02 campaigns
 
@@ -98,6 +115,6 @@ Two fresh runs per target from an empty corpus, with `-seed=7` and a fixed run c
 
 ## Seeds
 
-`crates/wire/vis-codec/tests/fuzz_seeds/<target>/` holds the codec manual seeds and minimized campaign corpus. `crates/wire/vis-crypto/tests/fuzz_seeds/<target>/` holds the crypto seeds: manual structural seeds (valid genesis document and proofs, a valid grant wire bare and length-framed, canonical base64url) plus the minimized campaign corpora, 880 files of 182 KB. `cargo test -p vis-codec --test fuzz_replay` and `cargo test -p vis-crypto --test fuzz_replay` replay every seed under the budgets wherever the workspace tests run. The corpus comes from `libFuzzer -set_cover_merge=1`. It kept the coverage of the full corpus and lost at most one feature per target, in 1,729 files. With the manual seeds the directory is 445 KB. `cargo test -p vis-codec --test fuzz_replay` replays every seed under the budgets wherever the workspace tests run. No CI run has included the pilot yet.
+`crates/wire/vis-codec/tests/fuzz_seeds/<target>/` holds the codec manual seeds and minimized campaign corpus. `crates/wire/vis-crypto/tests/fuzz_seeds/<target>/` holds the crypto seeds: manual structural seeds (valid genesis document and proofs, a valid grant wire bare and length-framed, canonical base64url) plus the minimized campaign corpora, 880 files of 182 KB. `cargo test -p vis-codec --test fuzz_replay` and `cargo test -p vis-crypto --test fuzz_replay` replay every seed under the budgets wherever the workspace tests run. `crates/gateway/vis-gateway-core/tests/fuzz_seeds/<target>/` holds the gateway seeds: manual structural seeds plus the minimized campaign corpus, cut to inputs up to 8 KiB for `cap_arguments`. That is 522 and 229 files, 241 KB in total, replayed by `cargo test -p vis-gateway-core --test fuzz_replay`. The corpus comes from `libFuzzer -set_cover_merge=1`. It kept the coverage of the full corpus and lost at most one feature per target, in 1,729 files. With the manual seeds the directory is 445 KB. `cargo test -p vis-codec --test fuzz_replay` replays every seed under the budgets wherever the workspace tests run. No CI run has included the pilot yet.
 
 To refresh the corpus, run a campaign into a scratch directory, then run `fuzz/target/<triple>/release/<target> -set_cover_merge=1 <new-dir> <scratch-dir>` and copy the files into the seed directory.
