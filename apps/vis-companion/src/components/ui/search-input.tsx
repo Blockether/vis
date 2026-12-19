@@ -1,12 +1,16 @@
 import { useRef, useImperativeHandle, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { ClearIcon, SearchIcon } from '../icons';
-import { Button, CloseButton } from './button';
+import { ClearIcon, CloseIcon, SearchIcon } from '../icons';
+import { Button } from './button';
 
-const searchRow = 'flex min-w-0 shrink-0 items-center gap-(--layout-gap) rounded-none pl-(--layout-gutter) pr-(--layout-sm) text-dialog-hint';
+const searchRow = 'rail-list-row min-w-0 shrink-0 rounded-none text-dialog-hint';
 
 function SearchMark() {
-  return <SearchIcon className="pointer-events-none size-3.5 text-current" />;
+  return (
+    <span className="rail-icon pointer-events-none">
+      <SearchIcon className="size-3.5 text-current" />
+    </span>
+  );
 }
 
 export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null; label: string }) {
@@ -33,23 +37,16 @@ type SearchInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'value'> &
   onClear: () => void;
   clearLabel?: string;
   breadcrumbs?: ReactNode;
+  actions?: ReactNode;
   onCloseSearch?: () => void;
 };
 
 /** Keep the query, optional path and actions on one focus line. */
 export function SearchInput({
-  ref, value, onClear, clearLabel = 'Clear query', className, breadcrumbs, onCloseSearch, children, ...props
+  ref, value, onClear, clearLabel = 'Clear query', className, breadcrumbs, actions, onCloseSearch, children, ...props
 }: SearchInputProps) {
   const field = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => field.current!, []);
-  const clearProps = {
-    'aria-label': clearLabel,
-    className: 'size-10 rounded-none pointer-fine:size-7 pointer-fine:after:hidden',
-    onClick: () => {
-      onClear();
-      field.current?.focus();
-    },
-  };
   return (
     <div data-slot="search-input" className={cn(
       searchRow, 'h-10 pointer-fine:h-7',
@@ -69,17 +66,23 @@ export function SearchInput({
         value={value}
         {...props}
       />
-      {value && (
-        <Button {...clearProps} variant="close" size="icon" title={clearLabel}>
-          <ClearIcon />
-        </Button>
-      )}
-      {onCloseSearch && (
-        <CloseButton
-          aria-label="Close search"
-          className="size-10 pointer-fine:size-7 pointer-fine:after:hidden"
-          onClick={onCloseSearch}
-        />
+      {(value || onCloseSearch || actions) && (
+        <div className="search-actions">
+          {value && (
+            <Button variant="ghost" size="icon" aria-label={clearLabel} title={clearLabel} onClick={() => {
+              onClear();
+              field.current?.focus();
+            }}>
+              <ClearIcon />
+            </Button>
+          )}
+          {actions}
+          {onCloseSearch && (
+            <Button variant="ghost" size="icon" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
+              <CloseIcon />
+            </Button>
+          )}
+        </div>
       )}
       {children}
     </div>

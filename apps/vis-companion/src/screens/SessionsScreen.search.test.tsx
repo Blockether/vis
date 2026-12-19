@@ -543,11 +543,11 @@ describe('the search dialog opens on the recent sessions', () => {
     restore = view.restore;
     await settle();
     const trigger = screen.getByRole('button', { name: 'Search sessions' });
-    expect(trigger).toHaveClass('min-h-10', 'pointer-fine:min-h-7', 'type-search', 'gap-(--layout-gap)');
+    expect(trigger).toHaveClass('min-h-10', 'pointer-fine:min-h-7', 'type-search', 'rail-list-row');
     view.openSearch();
     await settle();
     const field = screen.getByRole('searchbox');
-    expect(field.parentElement).toHaveClass('h-10', 'pointer-fine:h-7', 'gap-(--layout-gap)');
+    expect(field.parentElement).toHaveClass('h-10', 'pointer-fine:h-7', 'rail-list-row');
     expect(field).toHaveAttribute('placeholder', trigger.textContent);
     expect(field).toHaveClass('type-search');
     for (const row of [trigger, field.parentElement]) {
@@ -891,10 +891,10 @@ it('keeps close on the right when clearing or editing the query', async () => {
   await search(view, 'needle');
   const field = screen.getByRole('searchbox');
   const close = screen.getByRole('button', { name: 'Close search' });
-  expect(field.parentElement?.lastElementChild).toBe(close);
+  expect(Array.from(field.parentElement!.querySelectorAll('button')).at(-1)).toBe(close);
   expect(close.querySelector('svg.lucide-x')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Clear query' }));
   expect(field).toHaveValue('');
   expect(field).toHaveFocus();
-  expect(field.parentElement?.lastElementChild).toBe(close);
+  expect(Array.from(field.parentElement!.querySelectorAll('button')).at(-1)).toBe(close);
 });

@@ -157,10 +157,10 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
     <SettingMachine.Provider value={settingMachine}>
       <ScopedSettingsShell target={target} catalogLabel={data?.label} onClose={onClose}>
         <div className="min-h-0 overflow-y-auto">
-          <div className="sticky top-0 z-10 bg-panel-2 px-(--layout-gutter)">
+          <div className="sticky top-0 z-10 bg-panel-2">
             <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} />
             {data && needle && matches > 0 && (
-              <Text as="p" variant="meta" role="status" className="mt-(--layout-sm)">
+              <Text as="p" variant="meta" role="status" className="mt-(--layout-sm) px-(--layout-gutter)">
                 {matches} {matches === 1 ? 'match' : 'matches'}
               </Text>
             )}

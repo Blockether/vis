@@ -141,6 +141,41 @@
   }
 }
 
+/* Search and the rows below it share one gutter and one icon column. */
+@utility rail-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-gap);
+  padding-inline: var(--layout-gutter);
+}
+
+@utility rail-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--layout-icon);
+  height: var(--layout-icon);
+}
+
+@utility search-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--layout-control-wide);
+
+  @variant pointer-fine {
+    gap: var(--layout-control);
+  }
+
+  /* Keep adjacent hit areas from covering each other or the input. */
+  & > button::after {
+    width: var(--layout-action);
+    @variant pointer-fine {
+      width: var(--layout-xxl);
+    }
+  }
+}
+
 @utility project-row-height {
   min-height: var(--layout-project-row);
 }

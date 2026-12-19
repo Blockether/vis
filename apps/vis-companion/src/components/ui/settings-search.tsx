@@ -11,7 +11,6 @@ export function SettingsSearch({ inputRef, value, onChange, onClear, shortcut }:
   return (
     <SearchInput
       ref={inputRef}
-      className="-mx-(--layout-gutter)"
       aria-label="Search settings"
       aria-keyshortcuts={shortcut ? '/' : undefined}
       placeholder="Search settings"

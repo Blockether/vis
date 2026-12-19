@@ -198,3 +198,15 @@ it('shows ranked search hits with their parent path even inside closed folders',
   expect(await screen.findByText('path.ts')).toBeVisible();
   expect(screen.getByText('src/lib/')).toBeVisible();
 });
+
+it('starts the file rail with search and keeps actions after the field', async () => {
+  setup();
+  const field = screen.getByLabelText('Find files');
+  const actions = screen.getByLabelText('Refresh files').parentElement;
+  expect(actions).toHaveClass('search-actions');
+  expect(field.compareDocumentPosition(actions!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect((await screen.findByText('README.md')).closest('button')).toHaveClass('rail-list-row');
+  fireEvent.change(field, { target: { value: 'path' } });
+  expect(screen.getByLabelText('Clear query').parentElement).toBe(actions);
+  expect((await screen.findByText('path.ts')).closest('button')).toHaveClass('rail-list-row');
+});

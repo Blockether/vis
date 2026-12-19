@@ -398,7 +398,7 @@ export function SettingsDialog({
           if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
-        className="flex session-row-height w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-navigation-detail emphasis-label text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-heading aria-[current=page]:text-foreground"
+        className="rail-list-row session-row-height w-full min-w-0 text-left type-navigation-detail emphasis-label text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:text-foreground"
       >
         <Icon className="size-(--layout-icon) shrink-0" />
         <span className="truncate">{label}</span>
@@ -562,7 +562,7 @@ export function SettingsDialog({
       />
       <Button
         variant="plain"
-        className="flex session-row-height w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-accent-ink"
+        className="rail-list-row session-row-height w-full text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-accent-ink"
         aria-expanded={isAdding}
         onClick={() => {
           setIsAdding((open) => !open);
@@ -596,14 +596,16 @@ export function SettingsDialog({
   const content = needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-(--layout-sm)">
-        <MachineRows
-          conns={shownMachines}
-          health={health}
-          primaryUrl={primaryUrl}
-          openUrls={new Set(shownMachines.map((conn) => conn.url))}
-          onRetry={retry}
-          renderPanel={(conn) => machineSettings(conn)}
-        />
+        {shownMachines.length > 0 && (
+          <MachineRows
+            conns={shownMachines}
+            health={health}
+            primaryUrl={primaryUrl}
+            openUrls={new Set(shownMachines.map((conn) => conn.url))}
+            onRetry={retry}
+            renderPanel={(conn) => machineSettings(conn)}
+          />
+        )}
         {hiddenMachines.length > 0 && (
           <Text as="p" role="status" variant="meta" className="px-(--layout-gutter) py-(--layout-md)">
             Hidden without matches: {hiddenMachines.map(machineLabel).join(', ')}
@@ -678,7 +680,7 @@ export function SettingsDialog({
               needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
             )}
           >
-            <div className="sticky top-0 z-10 bg-panel-2 px-(--layout-gutter)">
+            <div className="sticky top-0 z-10 bg-panel-2">
               <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
             </div>
             {!needle && (
