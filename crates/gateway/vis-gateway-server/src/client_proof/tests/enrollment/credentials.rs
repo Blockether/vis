@@ -131,8 +131,67 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-// Only the credential ledger is durable here. Rebuild the synthetic approval
-// from the same keys in each worker. Never send a credential to a worker.
+// Public test data only. Bind the stored approval to the pinned genesis keys.
+// This fixture has no rollback protection and is not a host authority.
+fn snapshot(row: &Registration) -> Vec<u8> {
+    let t = row.target;
+    let keys: Vec<_> = row
+        .components
+        .iter()
+        .map(|(key, owner)| (key, owner.as_bytes()))
+        .collect();
+    serde_json::to_vec(&(
+        t.gateway.as_bytes(),
+        t.human.as_bytes(),
+        t.client.as_bytes(),
+        t.surface,
+        row.gateway_epoch,
+        row.human_epoch,
+        row.client_epoch,
+        keys,
+    ))
+    .unwrap()
+}
+
+fn restore_approval(bytes: &[u8], p: &Parties<'_>, registry: &mut Host) -> Result<Target, Invalid> {
+    let target = target(p, Surface::Native);
+    let mut components = std::collections::BTreeMap::new();
+    for id in [p.gateway, p.human, p.client] {
+        for key in id.key_fingerprints() {
+            if components.insert(key, id.id()).is_some() {
+                return Err(Invalid);
+            }
+        }
+    }
+    let row = Registration {
+        target,
+        gateway_epoch: 0,
+        human_epoch: 0,
+        client_epoch: 0,
+        components,
+    };
+    if snapshot(&row) != bytes {
+        return Err(Invalid);
+    }
+    registry.insert(&row)?;
+    Ok(target)
+}
+
+fn rotation_record(bytes: &[u8]) -> Record {
+    let (parents, epoch, approval, possession) = serde_json::from_slice(bytes).unwrap();
+    Record {
+        change: vis_crypto::genesis::history::Change {
+            parents,
+            epoch,
+            identity: pair(9).public_keys().unwrap(),
+            recovery: None,
+        },
+        approval,
+        possession,
+        recovery_possession: None,
+    }
+}
+
 fn worker(phase: &str, dir: &std::path::Path) {
     let mut db = Credentials::open(dir).unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
@@ -144,7 +203,10 @@ fn worker(phase: &str, dir: &std::path::Path) {
         human: &human,
         client: &first,
     };
-    let t = approve(&mut registry, &a, 5);
+    let saved = std::fs::read(dir.join("approval")).unwrap();
+    assert!(restore_approval(&saved[..saved.len() - 1], &a, &mut registry).is_err());
+    assert!(Exchange::issue(&db, target(&a, Surface::Native), &a, &registry, None).is_err());
+    let t = restore_approval(&saved, &a, &mut registry).unwrap();
     let c = client(t).unwrap();
     let issue = || Exchange::issue(&db, t, &a, &registry, None);
     match phase {
@@ -162,8 +224,25 @@ fn worker(phase: &str, dir: &std::path::Path) {
             login.logout(&mut db).unwrap();
         }
         "rotate" | "revoke" | "denied" => {
-            let rotation = first.sign(&registry, &pair(5), &pair(9), None).unwrap();
-            first.apply(&mut registry, &rotation).unwrap();
+            let path = dir.join("rotation");
+            if phase == "rotate" {
+                let r = first.sign(&registry, &pair(5), &pair(9), None).unwrap();
+                let bytes = serde_json::to_vec(&(
+                    r.change.parents,
+                    r.change.epoch,
+                    r.approval,
+                    r.possession,
+                ))
+                .unwrap();
+                std::fs::write(&path, bytes).unwrap();
+            }
+            let saved = std::fs::read(path).unwrap();
+            let mut bad = rotation_record(&saved);
+            bad.approval[0] ^= 1;
+            assert!(first.apply(&mut registry, &bad).is_err());
+            first
+                .apply(&mut registry, &rotation_record(&saved))
+                .unwrap();
             for key in first.key_fingerprints() {
                 registry.rows[0].components.insert(key, t.client);
             }
@@ -179,14 +258,14 @@ fn worker(phase: &str, dir: &std::path::Path) {
                 return;
             }
             assert!(finish(pending.unwrap(), &mut db, &a, &registry, 5).is_err());
-            if phase == "rotate" {
-                assert_eq!(db.generation(c, None).unwrap(), 5);
-                let next = Exchange::issue(&db, t, &a, &registry, None).unwrap();
-                let active = finish(next, &mut db, &a, &registry, 9).unwrap();
-                active.validate(&db, t, &a, &registry).unwrap();
-            } else {
-                assert_eq!(db.generation(c, None).unwrap(), 6);
+            let expected = if phase == "rotate" { 5 } else { 6 };
+            assert_eq!(db.generation(c, None).unwrap(), expected);
+            let next = Exchange::issue(&db, t, &a, &registry, None).unwrap();
+            let active = finish(next, &mut db, &a, &registry, 9).unwrap();
+            active.validate(&db, t, &a, &registry).unwrap();
+            if phase == "revoke" {
                 db.revoke(c).unwrap();
+                assert!(active.validate(&db, t, &a, &registry).is_err());
             }
         }
         _ => panic!("unknown worker phase"),
@@ -227,6 +306,9 @@ fn credential_ledger_across_processes() {
     let mut db = Credentials::open(&dir).unwrap();
     let t = enroll(&mut db, &mut registry, &a, 5);
     let u = enroll(&mut db, &mut registry, &b, 7);
+    let saved = snapshot(&registry.rows[0]);
+    assert!(restore_approval(&saved, &b, &mut host(&gateway)).is_err());
+    std::fs::write(dir.join("approval"), saved).unwrap();
     let login = Exchange::issue(&db, u, &b, &registry, None).unwrap();
     let unrelated = finish(login, &mut db, &b, &registry, 7).unwrap();
     drop(db);
