@@ -25,6 +25,7 @@ import {
   EditorSlider,
   WidthSlider,
   type AnnotationSurface,
+  type MarkStyle,
 } from './AnnotationLayer';
 import {
   CheckIcon,
@@ -33,6 +34,7 @@ import {
   CopyIcon,
   MoreIcon,
   EditorAdjustmentsIcon,
+  TrashIcon,
   TrimIcon,
 } from './icons';
 import { useFileActions } from './Media';
@@ -197,6 +199,8 @@ export function ImageViewer({
   const [crop, setCrop] = useState<Rect | null>(null);
   const [tool, setTool] = useState<Tool>('select');
   const [penSize, setPenSize] = useState(1);
+  const [selection, setSelection] = useState<MarkStyle | null>(null);
+  const activeColor = selection?.color ?? penColor;
   const [strokeCount, setStrokeCount] = useState(0);
   const [busy, setBusy] = useState<'copy' | 'apply' | 'trim' | null>(null);
   const [status, setStatus] = useState('');
@@ -228,6 +232,11 @@ export function ImageViewer({
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
   const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | null>(null);
+  const deleteSelection = useCallback(() => {
+    annotationRef.current?.deleteSelection();
+    setPanel(null);
+  }, []);
+
   function togglePanel(next: NonNullable<typeof panel>) {
     setPanel((current) => current === next ? null : next);
   }
@@ -293,6 +302,17 @@ export function ImageViewer({
         if (event.key === 'Escape') setCrop(null);
         return;
       }
+      if (selection && !event.isComposing && (event.key === 'Delete' || event.key === 'Backspace')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) deleteSelection();
+        return;
+      }
+      if (selection && event.key === 'Escape') {
+        event.preventDefault();
+        annotationRef.current?.deselect();
+        return;
+      }
       if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
         const key = event.key.toLowerCase();
         if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
@@ -317,7 +337,7 @@ export function ImageViewer({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', keyDown, true);
     };
-  }, [crop, editable, onClose, stepTo, step, panel]);
+  }, [crop, editable, onClose, stepTo, step, panel, selection, deleteSelection]);
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -480,6 +500,7 @@ export function ImageViewer({
                 tool={tool}
                 zoom={scale}
                 size={penSize}
+                onSelectionChange={setSelection}
                 onStrokesChange={setStrokeCount}
                 onUndoChange={setCanUndo}
                 onRedoChange={setCanRedo}
@@ -490,6 +511,8 @@ export function ImageViewer({
             {crop && <CropFrame area={crop} onChange={setCrop} />}
           </div>
         </div>
+
+        {selection && <SelectionDelete onDelete={deleteSelection} />}
 
         {crop ? (
           <div className="absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex justify-between">
@@ -556,7 +579,12 @@ export function ImageViewer({
             <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
               <div hidden={panel !== 'settings'} className="absolute bottom-full left-1/2 mb-6 w-[min(22rem,94cqw)] -translate-x-1/2">
                 <div className="border border-dialog-edge bg-panel/95 px-4 py-2 shadow-float backdrop-blur-md">
-                  {editable && <WidthSlider size={penSize} onSize={setPenSize} />}
+                  {editable && (
+                    <WidthSlider size={selection?.size ?? penSize} onSize={(size, continuing) => {
+                      if (selection) annotationRef.current?.styleSelection({ size }, continuing);
+                      else setPenSize(size);
+                    }} />
+                  )}
                   <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
                     <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
                       <span ref={labelRef}>{Math.round(scale * 100)}%</span>
@@ -566,8 +594,9 @@ export function ImageViewer({
               </div>
               {editable && (
                 <div hidden={panel !== 'colour'} className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2">
-                  <ColorPicker color={penColor} onColor={(colour) => {
-                    setPenColor(colour);
+                  <ColorPicker color={activeColor} onColor={(colour) => {
+                    if (selection) annotationRef.current?.styleSelection({ color: colour });
+                    else setPenColor(colour);
                     setPanel(null);
                   }} />
                 </div>
@@ -592,12 +621,13 @@ export function ImageViewer({
                       tool={tool}
                       shapesOpen={panel === 'shapes'}
                       onShapes={() => setPanel('shapes')}
-                      onTool={(next) => { setPanel(null); setTool(next); }}
+                      onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTool(next); }}
                     />
                     <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
                       onClick={() => {
                         setPanel(null);
                         reset();
+                        annotationRef.current?.deselect();
                         setTool('select');
                         setError('');
                         setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
@@ -605,7 +635,7 @@ export function ImageViewer({
                       <TrimIcon className="size-4" />
                     </Button>
                     <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-                      <span className="size-4 scale-[0.875] border border-edge-strong" style={{ backgroundColor: penColor }} />
+                      <span className="size-4 scale-[0.875] border border-edge-strong" style={{ backgroundColor: activeColor }} />
                     </Button>
                   </>
                 )}
@@ -621,4 +651,45 @@ export function ImageViewer({
   );
 
   return createPortal(viewer, host);
+}
+
+function SelectionDelete({ onDelete }: { onDelete: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const action = button.current;
+    const viewer = action?.parentElement;
+    const box = viewer?.querySelector('[data-slot="selection-box"]');
+    const picture = box?.parentElement;
+    if (!action || !viewer || !box || !picture) return;
+
+    // Keep the touch target outside the zoom transform and clear of resize handles.
+    const position = () => {
+      const frame = viewer.getBoundingClientRect();
+      const bounds = box.getBoundingClientRect();
+      const right = bounds.right - frame.left;
+      const top = bounds.top - frame.top;
+      const bottom = bounds.bottom - frame.top;
+      const y = top >= 100 ? top - 36 : bottom <= frame.height - 100 ? bottom + 36 : top + 36;
+      action.style.left = Math.max(24, Math.min(frame.width - 24, right)) + 'px';
+      action.style.top = Math.max(68, Math.min(frame.height - 76, y)) + 'px';
+    };
+    position();
+    const changes = new MutationObserver(position);
+    changes.observe(box, { attributes: true });
+    changes.observe(picture, { attributes: true });
+    const resize = new ResizeObserver(position);
+    resize.observe(viewer);
+    resize.observe(picture);
+    return () => {
+      changes.disconnect();
+      resize.disconnect();
+    };
+  }, []);
+
+  return (
+    <Button ref={button} nativeClick size="icon" variant="ghost" className="absolute -translate-x-1/2 -translate-y-1/2"
+      aria-label="Delete selection" title="Delete selection" aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
+      <TrashIcon className="size-4" />
+    </Button>
+  );
 }

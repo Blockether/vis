@@ -50,8 +50,13 @@ import { cn } from '@/lib/utils';
  * and undo must put them back as surely as it takes a stroke away.
  */
 
+export type MarkStyle = { color: string; size: number };
+
 /** What an owner may ask of the layer it mounted. */
 export interface AnnotationSurface {
+  deselect(): void;
+  deleteSelection(): void;
+  styleSelection(change: Partial<MarkStyle>, continuing?: boolean): void;
   /** Match a picture's own pixel grid. Resizing a canvas erases it, so this clears. */
   fit(width: number, height: number): void;
   crop(x: number, y: number, width: number, height: number): void;
@@ -100,6 +105,7 @@ export function AnnotationLayer({
   size = 1,
   className = '',
   label = 'Drawing layer',
+  onSelectionChange,
   onStrokesChange,
   onUndoChange,
   onRedoChange,
@@ -115,6 +121,7 @@ export function AnnotationLayer({
   size?: number;
   className?: string;
   label?: string;
+  onSelectionChange?: (style: MarkStyle | null) => void;
   /** How many marks exist now — an owner enables Apply with it. */
   onStrokesChange?: (count: number) => void;
   onUndoChange?: (available: boolean) => void;
@@ -128,11 +135,6 @@ export function AnnotationLayer({
   } | null>(null);
   const selection = useRef<Stroke | null>(null);
   const [selected, setSelected] = useState<{ stroke: Stroke; width: number; height: number } | null>(null);
-  function select(stroke: Stroke | null) {
-    selection.current = stroke;
-    const canvas = canvasRef.current;
-    setSelected(stroke && canvas ? { stroke, width: canvas.width, height: canvas.height } : null);
-  }
   const past = useRef<Stroke[][]>([]);
   const future = useRef<Stroke[][]>([]);
   // The gesture in flight: a pen or shape mark, or an eraser pass.
@@ -140,14 +142,26 @@ export function AnnotationLayer({
   const erasingRef = useRef<{ erased: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
-  const callbacks = useRef({ onStrokesChange, onUndoChange, onRedoChange });
+  const callbacks = useRef({ onSelectionChange, onStrokesChange, onUndoChange, onRedoChange });
   // Read by the imperative surface, which is built once: a pointer that arrives
   // from an owner must use the pen this render holds, not the first one.
   const pen = useRef({ active, color, tool, size });
   useEffect(() => {
-    callbacks.current = { onStrokesChange, onUndoChange, onRedoChange };
+    callbacks.current = { onSelectionChange, onStrokesChange, onUndoChange, onRedoChange };
     pen.current = { active, color, tool, size };
   });
+
+  function select(stroke: Stroke | null) {
+    const previous = selection.current;
+    selection.current = stroke;
+    const canvas = canvasRef.current;
+    if (previous !== stroke && (!previous || !stroke || previous.width !== stroke.width || previous.color !== stroke.color)) {
+      callbacks.current.onSelectionChange?.(stroke && canvas
+        ? { color: stroke.color, size: stroke.width / strokeWidthFor(canvas.width, canvas.height) }
+        : null);
+    }
+    setSelected(stroke && canvas ? { stroke, width: canvas.width, height: canvas.height } : null);
+  }
 
   function busy(): boolean {
     return moving.current !== null || drawingRef.current !== null || erasingRef.current !== null;
@@ -363,9 +377,33 @@ export function AnnotationLayer({
     return true;
   }
 
+  // Replace only the picked mark. Older sheets still own their original strokes.
+  function editSelection(change: Partial<MarkStyle> | null, continuing = false) {
+    const stroke = selection.current;
+    const canvas = canvasRef.current;
+    if (!stroke || !canvas || busy()) return;
+    const index = strokesRef.current.indexOf(stroke);
+    if (index < 0) return;
+    const next = change && {
+      ...stroke,
+      color: change.color ?? stroke.color,
+      width: change.size === undefined ? stroke.width : strokeWidthFor(canvas.width, canvas.height, change.size),
+    };
+    if (next && next.width === stroke.width && next.color === stroke.color) return;
+    if (!continuing) remember();
+    future.current = [];
+    if (next) strokesRef.current[index] = next;
+    else strokesRef.current.splice(index, 1);
+    select(next);
+    repaint();
+  }
+
   useImperativeHandle(
     ref,
     (): AnnotationSurface => ({
+      deselect() { select(null); },
+      deleteSelection() { editSelection(null); },
+      styleSelection: editSelection,
       fit(width, height) {
         select(null);
         moving.current = null;
@@ -633,7 +671,7 @@ function resizeMark(stroke: Stroke, { anchor, span, direction }: Resize, dx: num
 function SelectionBox({ stroke, width, height, zoom }: { stroke: Stroke; width: number; height: number; zoom: number }) {
   const box = markBounds(stroke);
   return (
-    <div role="img" aria-label="Selected annotation" className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 outline-accent" style={{
+    <div data-slot="selection-box" role="img" aria-label="Selected annotation" className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 outline-accent" style={{
       left: ((box.x + box.width / 2) / width) * 100 + '%',
       top: ((box.y + box.height / 2) / height) * 100 + '%',
       width: ((box.width + stroke.width) / width) * 100 + '%',
@@ -833,13 +871,15 @@ export function EditorSlider({
 }: {
   label: string;
   amount: number;
-  onChange: (value: number) => void;
+  onChange: (value: number, continuing: boolean) => void;
   valueText: string;
   min?: number;
   max?: number;
   step?: number;
   children?: ReactNode;
 }) {
+  const dragging = useRef<'start' | 'moving' | null>(null);
+  const end = () => { dragging.current = null; };
   return (
     <div className="flex h-11 min-w-0 flex-1 items-center gap-3 text-sm text-dialog-hint">
       <span className="w-24 shrink-0">{label}</span>
@@ -853,14 +893,23 @@ export function EditorSlider({
         max={max}
         step={step}
         value={amount}
-        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
+        onPointerDown={() => { dragging.current = 'start'; }}
+        onKeyDown={end}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={end}
+        onBlur={end}
+        onChange={(event) => {
+          onChange(event.currentTarget.valueAsNumber, dragging.current === 'moving');
+          if (dragging.current) dragging.current = 'moving';
+        }}
       />
       <span className="w-12 text-right font-mono text-xs tabular-nums text-white">{children ?? valueText}</span>
     </div>
   );
 }
 
-export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
+export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number, continuing: boolean) => void }) {
   return (
     <EditorSlider label="Stroke width" min={0.4} max={4} step={0.1}
       amount={size} onChange={onSize} valueText={size.toFixed(1) + '×'} />

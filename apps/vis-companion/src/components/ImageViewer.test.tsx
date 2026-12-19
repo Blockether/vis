@@ -576,6 +576,58 @@ describe('a mouse while the pen is out', () => {
     return stage;
   }
 
+  function selectMark() {
+    act(() => control('Move').click());
+    const { viewport } = surface();
+    mouse(viewport, 'pointerdown', 230, 220);
+    mouse(viewport, 'pointerup', 230, 220);
+  }
+
+  it('changes only the selected mark and groups a width drag into one undo step', () => {
+    drawStroke();
+    selectMark();
+    act(() => control('Pen colour').click());
+    act(() => control('Red pen').click());
+    const range = document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
+    act(() => control('Adjustments').click());
+    act(() => {
+      range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      for (const width of ['1.5', '2']) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, width);
+        range.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      range.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    act(() => control('Pen').click());
+    expect(range.value).toBe('1');
+    expect(control('White pen')).toHaveAttribute('aria-pressed', 'true');
+    selectMark();
+    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    expect(range.value).toBe('2');
+    act(() => control('Undo').click());
+    selectMark();
+    expect(range.value).toBe('1');
+    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    act(() => control('Undo').click());
+    selectMark();
+    expect(control('White pen')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each(['button', 'Delete', 'Backspace'])('deletes a selection with %s and restores it with Undo', (key) => {
+    drawStroke();
+    selectMark();
+    expect(control('Delete selection')).toBeVisible();
+    expect(control('Delete selection').closest('[data-slot="viewer-island"]')).toBeNull();
+    if (key === 'button') act(() => control('Delete selection').click());
+    else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key })));
+    expect(document.querySelector('[aria-label="Selected annotation"]')).toBeNull();
+    selectMark();
+    expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
+    act(() => control('Undo').click());
+    selectMark();
+    expect(control('Delete selection')).toBeVisible();
+  });
+
   it('selects and moves a mark without panning and can undo the move', () => {
     const stage = drawStroke();
     const { viewport } = surface();
