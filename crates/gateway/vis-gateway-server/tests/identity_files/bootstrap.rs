@@ -6,6 +6,9 @@ use vis_gateway_server::identity_files::{
     protection::{Policy, Protection, Secrets},
 };
 
+#[path = "restart.rs"]
+mod restart;
+
 #[derive(Default)]
 struct Pins {
     current: Option<Installation>,
