@@ -21,12 +21,75 @@ function shuffle(items) {
 // Split the two versions of each text family across the first round.
 export function draw() {
   const left = shuffle(Array.from({ length: 50 }, (_, i) => 2 * i + randomInt(2)));
-  const shift = randomInt(1, 50);
-  return {
-    first: left.map((id, i) => shuffle([id, left[(i + shift) % 50] ^ 1])),
-    second: shuffle(Array.from({ length: 50 }, (_, i) => i)),
-    last: shuffle(Array.from({ length: 25 }, (_, i) => i)),
-  };
+  const shift = randomInt(14, 37);
+  return spaceDraw(
+    {
+      first: left.map((id, i) => shuffle([id, left[(i + shift) % 50] ^ 1])),
+      second: shuffle(Array.from({ length: 50 }, (_, i) => i)),
+      last: shuffle(Array.from({ length: 25 }, (_, i) => i)),
+    },
+    -1,
+  );
+}
+
+// Keep every opponent, side and bye. Only move duels that have not been shown.
+export function spaceDraw(seed, shown) {
+  const first = seed.first.slice();
+  const positions = first.map((_, i) => i);
+  const recent = new Map();
+  // Avoid consecutive code faces when a nearby swap still separates both text samples.
+  for (let i = 0; i < first.length; i++) {
+    const penalty = (match) =>
+      match.reduce((sum, id) => {
+        const prev = recent.get(pairs[id][1]) ?? -10;
+        return sum + (prev === i - 1 ? 3 : prev === i - 2 ? 1 : 0);
+      }, 0);
+    if (i > shown && penalty(first[i])) {
+      for (let j = i + 1; j < Math.min(i + 5, first.length); j++) {
+        if (penalty(first[j]) >= penalty(first[i])) continue;
+        const safe = (match, target) =>
+          match.every((id) => {
+            const other = seed.first.findIndex((row) => row.includes(id ^ 1));
+            return Math.abs(positions[other] - target) > 10;
+          });
+        if (!safe(first[i], j) || !safe(first[j], i)) continue;
+        const a = seed.first.indexOf(first[i]),
+          b = seed.first.indexOf(first[j]);
+        positions[a] = j;
+        positions[b] = i;
+        [first[i], first[j]] = [first[j], first[i]];
+        break;
+      }
+    }
+    for (const id of first[i]) recent.set(pairs[id][1], i);
+  }
+  const sources = seed.second.map((i) => positions[i]);
+  const locked = Math.max(0, Math.min(25, shown - 49));
+  // Each second-round duel must follow both sources and precede its playoff.
+  // Schedule the earliest deadline first, trying the longest feasible rest.
+  for (let rest = 14; rest >= 0; rest--) {
+    const pending = Array.from({ length: 25 }, (_, id) => {
+      const last = seed.last.indexOf(id);
+      const start = Math.max(...sources.slice(id * 2, id * 2 + 2)) + rest - 49;
+      const end = last < 10 ? 24 + Math.floor(last / 2) - rest : 24;
+      return { id, start, end };
+    });
+    const order = pending.splice(0, locked).map((row) => row.id);
+    pending.sort((a, b) => a.end - b.end);
+    while (pending.length) {
+      const i = pending.findIndex((row) => row.start <= order.length);
+      if (i < 0 || pending[i].end < order.length) break;
+      order.push(pending.splice(i, 1)[0].id);
+    }
+    if (!pending.length)
+      return {
+        first,
+        second: order.flatMap((i) => sources.slice(2 * i, 2 * i + 2)),
+        last: seed.last.map((i) => order.indexOf(i)),
+        spaced: true,
+      };
+  }
+  throw Error('Cannot schedule remaining duels');
 }
 
 export function selection(seed, votes) {
@@ -46,13 +109,23 @@ export function selection(seed, votes) {
 // Five rounds of a round robin. Each voter sees the same opponents in a fresh order.
 export function ballot(finalists) {
   const order = [...finalists];
-  return shuffle(
+  const rounds = shuffle(
     Array.from({ length: 5 }, () => {
       const round = order.slice(0, 10).map((id, i) => shuffle([id, order[19 - i]]));
       order.splice(1, 0, order.pop());
       return shuffle(round);
     }),
-  ).flat();
+  );
+  const matches = [];
+  for (const round of rounds) {
+    while (round.length) {
+      const recent = new Set(matches.slice(-4).flat());
+      const i = round.findIndex((match) => match.every((id) => !recent.has(id)));
+      if (i < 0) throw Error('Missing rested pair');
+      matches.push(round.splice(i, 1)[0]);
+    }
+  }
+  return matches;
 }
 
 export function ranking(finalists, ballots) {

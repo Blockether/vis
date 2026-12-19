@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { pairs, draw, selection, ballot, ranking } from './tournament.mjs';
+import { pairs, draw, spaceDraw, selection, ballot, ranking } from './tournament.mjs';
 
 const home = process.env.ARENA_HOME || join(homedir(), '.local/share/vis-font-arena');
 const port = Number(process.env.PORT || 47831);
@@ -34,7 +34,13 @@ if (game().catalog !== JSON.stringify(pairs)) {
     throw Error('This database uses another font list.');
   sql('UPDATE arena SET catalog=?, seed=? WHERE id=1').run(JSON.stringify(pairs), JSON.stringify(draw()));
 }
-const seed = JSON.parse(game().seed);
+// A browser may still be showing the next duel when the server restarts.
+let seed = JSON.parse(game().seed);
+if (!seed.spaced && game().phase === 'solo') {
+  const done = sql("SELECT count(*) AS n FROM votes WHERE voter='owner'").get().n;
+  seed = spaceDraw(seed, done);
+  sql('UPDATE arena SET seed=? WHERE id=1').run(JSON.stringify(seed));
+}
 const votes = (id) => sql('SELECT win,lose FROM votes WHERE voter=? ORDER BY pos').all(id);
 const solo = () =>
   selection(
@@ -58,18 +64,27 @@ const assets = new Map([
   ['ui.js', ['text/javascript; charset=utf-8', read('ui.js')]],
   ['style.css', ['text/css', read('style.css')]],
 ]);
+// Preserve anonymous font URLs for open ballots across process restarts.
+db.exec('CREATE TABLE IF NOT EXISTS aliases (asset TEXT PRIMARY KEY, token TEXT NOT NULL)');
+const tokenFor = (asset) => {
+  const existing = sql('SELECT token FROM aliases WHERE asset=?').get(asset);
+  if (existing) return existing.token;
+  const token = randomUUID();
+  sql('INSERT INTO aliases VALUES (?,?)').run(asset, token);
+  return token;
+};
 let css = '';
 const aliases = new Map();
 const notices = [];
 for (const [family, [, , count]] of Object.entries(catalog)) {
   const folder = join(home, 'fonts', family);
-  const alias = 'f' + randomUUID();
+  const alias = 'f' + tokenFor(family);
   aliases.set(family, alias);
   notices.push(readFileSync(join(folder, 'LICENSE'), 'utf8'));
   for (const weight of count === 5 ? [400, 600] : [400]) {
     for (const subset of ['latin', 'latin-ext']) {
       const file = family + '-' + subset + '-' + weight + '-normal.woff2';
-      const url = randomUUID() + '.woff2';
+      const url = tokenFor(file) + '.woff2';
       assets.set(url, ['font/woff2', readFileSync(join(folder, file))]);
       const range =
         subset === 'latin-ext' ? 'U+0100-024F,U+1E00-1EFF' : 'U+0000-00FF,U+2000-206F,U+20AC,U+2190-21FF';
