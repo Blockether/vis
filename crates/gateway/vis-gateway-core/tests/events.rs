@@ -114,6 +114,72 @@ fn emit(gw: &Gateway, sid: &str) {
         .unwrap();
 }
 
+fn register_client(gw: &Gateway, pid: i64) -> String {
+    let mut request = Request::new("POST", "/v1/clients");
+    request.headers.insert("x-vis-protocol", "25");
+    let response =
+        ready(gw.handle(request.with_body(json!({"pid": pid}).to_string().into_bytes())));
+    assert_eq!(response.status, 200);
+    json_body(response)["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+// A client lease owns the subscription, not the session or its history.
+#[test]
+fn ending_a_lease_discards_unread_replay_and_live_frames() {
+    for replace in [false, true] {
+        for replay in [false, true] {
+            for drained in 0..=2 {
+                let case = format!("replace={replace} replay={replay} drained={drained}");
+                let (gw, _) = setup();
+                gw.events().ensure_session(A, 0);
+                let first = register_client(&gw, 101);
+                let second = register_client(&gw, 102);
+                let subscribe = |id: &str, cursor| {
+                    let path = format!("/v1/events?sids={A}:{cursor}&replay=full");
+                    let mut stream = open(ready(gw.handle(get(&path, &[("x-vis-client-id", id)]))));
+                    assert_eq!(frame(&mut stream).1["type"], "subscription.ready", "{case}");
+                    stream
+                };
+                if replay {
+                    emit(&gw, A);
+                    emit(&gw, A);
+                }
+                let mut ended = subscribe(&first, 0);
+                let mut survivor = subscribe(&second, 0);
+                if !replay {
+                    emit(&gw, A);
+                    emit(&gw, A);
+                }
+                for seq in 1..=drained {
+                    assert_eq!(frame(&mut ended).1["seq"], seq, "{case}");
+                }
+                if !replace {
+                    let mut request = Request::new("DELETE", &format!("/v1/clients/{first}"));
+                    request.headers.insert("x-vis-protocol", "25");
+                    assert_eq!(ready(gw.handle(request)).status, 200, "{case}");
+                    assert_eq!(poll(&mut ended), Poll::Ready(None), "{case}");
+                }
+                let new_id = register_client(&gw, 101);
+                assert_ne!(first, new_id, "{case}");
+                let mut fresh = subscribe(&new_id, 2);
+                emit(&gw, A);
+                if replace {
+                    assert_eq!(poll(&mut ended), Poll::Ready(None), "{case}");
+                }
+                for seq in 1..=3 {
+                    assert_eq!(frame(&mut survivor).1["seq"], seq, "{case}");
+                }
+                assert_eq!(frame(&mut fresh).1["seq"], 3, "{case}");
+                assert!(poll(&mut fresh).is_pending(), "{case}");
+                assert!(poll(&mut survivor).is_pending(), "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn releasing_a_client_closes_only_its_event_streams() {
     let (gw, _) = setup();
