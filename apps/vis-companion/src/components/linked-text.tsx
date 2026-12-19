@@ -60,7 +60,7 @@ export function fileUrlLink(
   path: string,
   label: ReactNode,
   openPath: OpenPath | null,
-  key?: number,
+  key?: string | number,
   line?: number,
 ) {
   if (!openPath) return <span key={key}>{label}</span>;
@@ -157,17 +157,21 @@ export function linkedText(
   text: string,
   openPath: OpenPath | null,
 ): ReactNode[] {
-  return messageLinkParts(text).map((part, index) => {
+  const occurrences = new Map<string, number>();
+  return messageLinkParts(text).map((part) => {
     if (typeof part === "string") return part;
+    const occurrence = occurrences.get(part.url) ?? 0;
+    occurrences.set(part.url, occurrence + 1);
+    const key = `${part.url}:${occurrence}`;
     const sid = linkedSessionId(part.url);
-    if (sid) return <SessionLink key={index} sid={sid} label={part.url} />;
+    if (sid) return <SessionLink key={key} sid={sid} label={part.url} />;
     // A file URL is never a browser link, also when its encoding does not decode.
     if (/^file:/i.test(part.url)) {
       const location = fileLocation(part.url);
       return location
-        ? fileUrlLink(location.path, part.url, openPath, index, location.line)
+        ? fileUrlLink(location.path, part.url, openPath, key, location.line)
         : part.url;
     }
-    return <WebLink key={index} href={part.url} label={part.url} isShortened={false} />;
+    return <WebLink key={key} href={part.url} label={part.url} isShortened={false} />;
   });
 }

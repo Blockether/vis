@@ -134,14 +134,11 @@ export function AutomationsBoard({
     void run(async () => {
       const enabled = !automation.enabled;
       setPendingEnabled(enabled);
-      try {
-        const saved = await client.updateAutomation(automation.id, { enabled });
-        keep(saved);
-        setNotice(saved.enabled ? 'Automation resumed.' : 'Automation paused.');
-        refresh();
-      } finally {
-        setPendingEnabled(null);
-      }
+      const saved = await client.updateAutomation(automation.id, { enabled })
+        .finally(() => setPendingEnabled(null));
+      keep(saved);
+      setNotice(saved.enabled ? 'Automation resumed.' : 'Automation paused.');
+      refresh();
     });
   const save = (draft: AutomationDraft) =>
     void run(async () => {

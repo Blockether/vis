@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import userEvent from '@testing-library/user-event';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ActivityProjection, ActivityRow } from '../lib/activity';
@@ -61,7 +62,7 @@ it.each([
   ['~/vis/notes · lines 12–13', ' · lines 18–20'],
 ])(
   'opens the read target %s without its annotation %s',
-  (target, note) => {
+  async (target, note) => {
     const openPath = vi.fn();
     const activity = projection();
     activity.rows = [
@@ -86,7 +87,8 @@ it.each([
     if (group) fireEvent.click(group);
     const path = paths()[0];
     expect(path).toHaveAttribute('data-path', target);
-    expect(path).toHaveAttribute('aria-label', `Open ${target}`);
+    const button = path.querySelector('button')!;
+    expect(button).toHaveAccessibleName(`Open ${target}`);
     expect(path).toHaveAttribute('title', target);
     expect(path).toHaveTextContent(target);
     if (note) {
@@ -97,8 +99,8 @@ it.each([
       expect(openPath).not.toHaveBeenCalled();
     }
     fireEvent.click(path);
-    fireEvent.keyDown(path, { key: 'Enter' });
-    fireEvent.keyDown(path, { key: ' ' });
+    button.focus();
+    await userEvent.keyboard('{Enter} ');
     expect(openPath.mock.calls).toEqual([[target], [target], [target]]);
     expect(document.querySelector('[data-activity-content]')).toBeNull();
   },

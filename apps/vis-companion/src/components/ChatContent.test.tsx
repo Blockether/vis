@@ -479,7 +479,7 @@ it('keeps a request with an image in the same square column as a named reply', (
   expect(request).toHaveClass('bg-code', 'rounded-none');
   expect(request.firstElementChild).toHaveTextContent('You');
   expect(request.querySelector('[data-search-text] .ml-auto, .rounded-2xl')).toBeNull();
-  expect(request.querySelector('[data-image] [role=button]')).toHaveClass('bg-accent-surface');
+  expect(request.querySelector('[data-image] [data-slot="inline-button"]')).toHaveClass('bg-accent-surface');
   expect(reply.firstElementChild).toHaveTextContent('Ada');
 });
 

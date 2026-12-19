@@ -45,7 +45,7 @@ describe('Council reply', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'in reply to' }));
     const preview = screen.getByRole('dialog');
-    expect(preview).toHaveClass('border-dialog-edge/40', 'shadow-md');
+    expect(preview).toHaveClass('border-dialog-edge/40', 'shadow-float');
     expect(preview.querySelector('[data-council-body]')).toHaveClass('slant-aside', 'type-request');
     expect(preview).toHaveTextContent('Keep target/injection-bench.');
     expect(preview).toHaveTextContent('T3');
@@ -74,7 +74,7 @@ describe('Council reply', () => {
       );
       expect(session).not.toHaveBeenCalled();
       const reply = screen.getByRole('button', { name: 'in reply to' });
-      expect(reply.querySelector('svg')).toHaveClass('lucide-reply');
+      expect(reply.closest('label')?.querySelector('svg')).toHaveClass('lucide-reply');
       const sender = screen.getByRole('button', { name: 'Anti injection' });
       expect(sender.querySelector('svg')).toBeNull();
       expect(sender).toHaveClass('max-sm:max-w-[16ch]', 'emphasis-regular');

@@ -15,8 +15,8 @@ import {
   type Ref,
 } from 'react';
 
+import { archiveRefusal } from '../../components/archive-refusal';
 import {
-  archiveRefusal,
   SessionRow,
   type SessionListActions,
   type SessionRowCommands,
@@ -27,7 +27,7 @@ import {
   HeaderActions,
   HEADER_COUNTS,
   CONTEXT_TRIGGER,
-  ICON_END,
+  LIST_EDGE_END,
   HOVER_MARK,
   LIST_MARK,
   Pager,
@@ -447,7 +447,7 @@ function SetHeader({
       </span>
       {isArchived && <span className="face-app type-caption text-dialog-hint">Archived</span>}
       {(action || navigation) && (
-        <span className={`ml-auto flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-xs) ${ICON_END}`}>
+        <span className={`ml-auto flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-xs) ${LIST_EDGE_END}`}>
           {navigation}
           {action && (
             <Button
@@ -2154,17 +2154,17 @@ export const ProjectGroup = memo(function ProjectGroup({
       if (filing.current.has(id)) throw new Error('Already moving this session.');
       filing.current.add(id);
       setPendingMoves((held) => new Map(held).set(id, gid));
-      try {
+      return (async () => {
         const moved = await getClient(conn).assignSessionGroup(id, gid);
         setRefiled((held) => new Map(held).set(id, moved));
-      } finally {
+      })().finally(() => {
         filing.current.delete(id);
         setPendingMoves((held) => {
           const next = new Map(held);
           next.delete(id);
           return next;
         });
-      }
+      });
     },
     [conn, getClient],
   );
@@ -2172,17 +2172,17 @@ export const ProjectGroup = memo(function ProjectGroup({
   const putAway = rowActions.commands.archive;
   const putAwaySession = putAway ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
     setPendingArchives((ids) => new Set(ids).add(session.id));
-    try {
+    return (async () => {
       const moved = await putAway(session, rowConn, away);
       setRefiled((held) => new Map(held).set(moved.id, moved));
       return moved;
-    } finally {
+    })().finally(() => {
       setPendingArchives((ids) => {
         const next = new Set(ids);
         next.delete(session.id);
         return next;
       });
-    }
+    });
   } : undefined;
   const archiveSelected = putAwaySession ? async (session: Session, rowConn: GatewayConn, away: boolean) => {
     const held = latestSelectedIds.current;
@@ -2318,9 +2318,11 @@ export const ProjectGroup = memo(function ProjectGroup({
   // Rows keep their handlers across paging and folds, even without the compiler.
   const archiveRef = useRef(archiveSelected);
   const deleteRef = useRef(requestDelete);
+  const assignRef = useRef(assignGroup);
   useLayoutEffect(() => {
     archiveRef.current = archiveSelected;
     deleteRef.current = requestDelete;
+    assignRef.current = assignGroup;
   });
   const [deleteRow] = useState(
     () => (session: Session, target: GatewayConn) => deleteRef.current(session, target),
@@ -2362,18 +2364,14 @@ export const ProjectGroup = memo(function ProjectGroup({
   );
   // The project's only group is the one this row is under, so there is no other
   // destination to choose: Ungroup acts directly. A refused move leaves the row put.
-  const ungroupSession = useCallback(
-    (session: Session) =>
-      void (async () => {
-        try {
-          setDropFailure(null);
-          await assignGroup(session, null);
-          setGroupsRead((read) => read + 1);
-        } catch {
-          setDropFailure('Could not ungroup this session. Try again.');
-        }
-      })(),
-    [assignGroup],
+  const [ungroupSession] = useState(
+    () => (session: Session) => {
+      setDropFailure(null);
+      void assignRef.current(session, null).then(
+        () => setGroupsRead((read) => read + 1),
+        () => setDropFailure('Could not ungroup this session. Try again.'),
+      );
+    },
   );
   const soleGroupCommands = useMemo<SessionRowCommands>(
     () => ({

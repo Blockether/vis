@@ -25,7 +25,7 @@
  */
 import { Slot } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
-import { forwardRef, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, type Ref, type SyntheticEvent } from 'react';
+import { forwardRef, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode, type Ref } from 'react';
 
 import { holdPageSelection, useTapPress } from '@/lib/use-tap-press';
 import { cn } from '@/lib/utils';
@@ -41,45 +41,42 @@ export const ButtonBase = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
   return <Component ref={ref} className={cn(buttonControlClass, className)} {...props} />;
 });
 
-/** Restores the tab stop that a mouse press dropped. */
-function dropTabStopUntilRelease(control: HTMLElement) {
-  control.removeAttribute('tabindex');
-  const restore = () => {
-    control.tabIndex = 0;
-    window.removeEventListener('pointerup', restore, true);
-    window.removeEventListener('pointercancel', restore, true);
-  };
-  window.addEventListener('pointerup', restore, true);
-  window.addEventListener('pointercancel', restore, true);
-}
-
-// A native button is an atomic box. File paths and chips in prose must wrap with the line.
-// Chromium starts no text selection on a focusable element, so a mouse press drops the
-// tab stop until release: a drag that starts here selects, like the words around it.
-export function InlineButton({ onPress, className, onPointerDown, ...props }: HTMLAttributes<HTMLSpanElement> & {
+// A label can wrap with the prose and lets a drag begin on the text.
+// Its button handles keyboard activation and stays in the tab order.
+export function InlineButton({
+  onPress, className, children, 'aria-label': label, 'aria-expanded': expanded, 'aria-haspopup': popup, ...props
+}: LabelHTMLAttributes<HTMLLabelElement> & {
   onPress: () => void;
-  ref?: Ref<HTMLSpanElement>;
+  ref?: Ref<HTMLLabelElement>;
 }) {
-  const press = (event: SyntheticEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    onPress();
-  };
   return (
-    <span
+    <label
       {...props}
-      role="button"
-      tabIndex={0}
-      className={cn(buttonControlClass, 'select-text', className)}
-      onPointerDown={(event) => {
-        onPointerDown?.(event);
-        if (event.pointerType === 'mouse' && event.button === 0) dropTabStopUntilRelease(event.currentTarget);
+      data-slot="inline-button"
+      onClick={(event) => {
+        event.stopPropagation();
+        // WebKit forwards a label click even after a drag selected its text.
+        const selection = window.getSelection();
+        if (event.detail && selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(event.currentTarget)) {
+          event.preventDefault();
+        }
       }}
-      onClick={press}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') press(event);
-      }}
-    />
+      data-expanded={expanded}
+      className={cn(buttonControlClass, 'select-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent', className)}
+    >
+      {children}
+      <button
+        type="button"
+        className="sr-only"
+        aria-label={label}
+        aria-expanded={expanded}
+        aria-haspopup={popup}
+        onClick={(event) => {
+          event.stopPropagation();
+          onPress();
+        }}
+      />
+    </label>
   );
 }
 

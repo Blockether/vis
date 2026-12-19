@@ -65,118 +65,88 @@ function asComment({ anchor, body }: Draft): ReviewThread {
   return { path: anchor.path, line: anchor.line, body: range ? `[${range}] ${body}` : body };
 }
 
-export function SessionReview({ client, sid, target }: {
+type ReviewProps = {
   client: Client; sid: string; target?: { path: string; handled: () => void };
-}) {
+};
+
+function useReviewState({ client, sid, target }: ReviewProps) {
   const identity = JSON.stringify([client.base, sid, 'native-review']);
   const [selection, setSelection] = useVisitState<Selection>(identity, INITIAL);
   const [drafts, setDrafts] = useVisitState<Draft[]>(`${identity}:drafts`, []);
   const [snapshot, setSnapshot] = useState<ReviewResponse>();
-  const [filePath, setFilePath] = useState('');
+  const [filePath, setFilePath] = useState(target?.path ?? '');
   const surface = useRef<HTMLDivElement>(null);
   const rememberScroll = useReviewScroll(identity, surface, !!snapshot && !filePath);
-  const [pending, setPending] = useState<ReviewAction>();
+
   const [error, setError] = useState('');
-  const [band, setBand] = useState<HTMLDivElement | null>(null);
   const [confirmation, setConfirmation] = useState<ReviewAction>();
-  const [value, setValue] = useState('');
   const [findings, setFindings] = useState<ReviewThread[]>([]);
   const [summary, setSummary] = useState('');
   const [log, setLog] = useState<string[]>([]);
-  const inFlight = useRef<AbortController | null>(null);
 
-  const file = snapshot?.files.find((one) => one.path === filePath);
-  const visible = useMemo(() => file ? [file] : snapshot?.files ?? [], [file, snapshot]);
-  const review = useMemo(() => {
-    const notes: LiveThread[] = findings.map(({ path, line, body }) => {
-      const id = JSON.stringify([path, line, body]);
-      return { id, anchor: { path, line, side: 'new' }, draft: drafts.find((row) => row.id === id)?.body,
-        messages: [{ id, author: { kind: 'agent' }, body, created_at: 0 }] };
-    });
-    const comments: ReviewThread[] = [];
-    for (const draft of drafts) {
-      const note = notes.find((item) => item.id === draft.id);
-      if (!note) notes.push({ id: draft.id, anchor: draft.anchor, messages: [], draft: draft.body });
-      comments.push(asComment({ ...draft, body: [note?.messages[0]?.body, draft.body].filter(Boolean).join('\n') }));
-    }
-    return { notes, comments };
-  }, [findings, drafts]);
-  const patch = useMemo(() => visible.map(({ path, diff }) => {
-    if (/^(--- |diff --git )/m.test(diff)) return diff;
-    return `--- a/${path}\n+++ b/${path}\n${diff}`;
-  }).join('\n'), [visible]);
-  const mediaPreviews = useMemo(() => visible.flatMap(previews), [visible]);
+  const [request, setRequest] = useState<(ReviewRequest & Selection) | undefined>(() =>
+    target ? undefined : { action: 'read', ...selection });
+  const reveal = request ? undefined : target;
+  const pending = request?.action ?? (reveal ? 'read' : undefined);
 
-  async function run(action: ReviewAction, selected = selection, extra: Partial<ReviewRequest> = {}) {
-    if (inFlight.current) return;
-    const abort = new AbortController();
-    inFlight.current = abort;
-    setPending(action);
+  function run(action: ReviewAction, selected = selection, extra: Pick<ReviewRequest, 'branch' | 'message' | 'path' | 'threads'> = {}) {
+    if (pending) return;
     setError('');
-    try {
-      const reply = await client.sessionReview(sid, {
-        action, ...selected,
-        ...(action !== 'read' && snapshot ? { revision: snapshot.revision } : {}),
-        ...extra,
-      }, abort.signal);
-      if (abort.signal.aborted) return;
-      setSnapshot(reply);
-      setSelection(selected);
-      if (reply.findings !== undefined) setFindings(reply.findings);
-      if (reply.summary !== undefined) setSummary(reply.summary);
-      if (reply.log !== undefined) setLog(reply.log);
-      if (action === 'send') setDrafts([]);
-      setConfirmation(undefined);
-    } catch (cause) {
-      if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : 'Review request failed.');
-    } finally {
-      if (inFlight.current === abort) {
-        inFlight.current = null;
-        setPending(undefined);
-      }
-    }
+    setRequest({ action, ...selected,
+      ...(action !== 'read' && snapshot ? { revision: snapshot.revision } : {}), ...extra });
   }
 
-  const load = useEffectEvent(() => {
-    if (!target) void run('read');
-  });
-  useEffect(() => {
-    load();
-    return () => {
-      inFlight.current?.abort();
-      inFlight.current = null;
-    };
-  }, []);
-
-  const revealFile = useEffectEvent((path: string) => {
-    setFilePath(path);
+  const receive = useEffectEvent((next: ReviewRequest & Selection, reply: ReviewResponse) => {
+    setSnapshot(reply);
+    setError('');
+    setSelection({ scope: next.scope, checkpoint: next.checkpoint, full: next.full, merged: next.merged });
+    if (reply.findings !== undefined) setFindings(reply.findings);
+    if (reply.summary !== undefined) setSummary(reply.summary);
+    if (reply.log !== undefined) setLog(reply.log);
+    if (next.action === 'send') setDrafts([]);
     setConfirmation(undefined);
-    if (surface.current) surface.current.scrollTop = 0;
-    void run('read', { ...INITIAL, full: selection.full, merged: selection.merged });
+  });
+
+  const finish = useEffectEvent(() => {
+    if (reveal) {
+      setFilePath(reveal.path);
+      setConfirmation(undefined);
+      if (surface.current) surface.current.scrollTop = 0;
+      reveal.handled();
+    }
+    setRequest(undefined);
+  });
+
+  const read = useEffectEvent((signal: AbortSignal) => {
+    const next: ReviewRequest & Selection = request ?? { ...INITIAL, action: 'read', full: selection.full, merged: selection.merged };
+    void client.sessionReview(sid, next, signal).then((reply) => {
+      if (!signal.aborted) receive(next, reply);
+    }).catch((cause) => {
+      if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Review request failed.');
+    }).finally(() => {
+      if (!signal.aborted) finish();
+    });
   });
   useEffect(() => {
-    if (!target || pending) return;
-    revealFile(target.path);
-    target.handled();
-  }, [target, pending]);
+    if (!request && !reveal) return;
+    const controller = new AbortController();
+    read(controller.signal);
+    return () => controller.abort();
+  }, [request, reveal]);
+  return { identity, selection, drafts, setDrafts, snapshot, filePath, setFilePath, surface, rememberScroll,
+    pending, error, confirmation, setConfirmation, findings, summary, log, run };
+}
 
-  if (!snapshot) {
-    return <section aria-label="Review changes" className="sidebar-scroll min-h-0 min-w-0 flex-1 bg-panel p-(--layout-lg) text-center type-document-detail text-fg">
-      {error ? <div role="alert" className="flex flex-col items-center gap-(--layout-md)">
-        <p className="max-w-full whitespace-pre-wrap break-words text-err-ink">
-          {error === 'no such route' ? 'This gateway does not support Review. Update the gateway and retry.' : error}
-        </p>
-        <Button type="button" size="sm" variant="outline" onClick={() => void run('read')}>Reload review</Button>
-      </div> : <p role="status" className="text-dialog-hint">Loading changes…</p>}
-    </section>;
-  }
+type ReviewState = ReturnType<typeof useReviewState>;
 
+function reviewCommands(state: ReviewState, snapshot: ReviewResponse, file: ReviewFile | undefined, comments: ReviewThread[]) {
+  const { selection, pending, drafts, confirmation, setConfirmation, setFilePath, run } = state;
   const gitScope = selection.scope === 'head' || selection.scope === 'base';
   const busy = pending !== undefined;
   const canAct = !busy;
   const enabled = (action: ReviewAction) => {
     if (!canAct) return false;
-    if (action === 'checks' || action === 'tests' || action === 'ai') return visible.length > 0;
+    if (action === 'checks' || action === 'tests' || action === 'ai') return snapshot.files.length > 0;
     if (action === 'undo_file') return !gitScope && !!file;
     if (action === 'undo_checkpoint' || action === 'restore') return !!selection.checkpoint;
     if (action === 'send') return drafts.length > 0;
@@ -190,25 +160,12 @@ export function SessionReview({ client, sid, target }: {
     void run('read', selected);
   };
   const changeScope = (scope: ReviewScope, checkpoint?: string) => choose({ ...selection, scope, checkpoint });
-  const initialFor = (action: ReviewAction) => action === 'push_branch' ? snapshot?.git?.branch ?? '' : '';
   const start = (action: ReviewAction) => {
     if (!enabled(action) || confirmation) return;
-    if (action === 'send') void run(action, selection, { threads: review.comments });
+    if (action === 'send') void run(action, selection, { threads: comments });
     else if (ANALYZE.some((one) => one === action)) void run(action);
-    else { setConfirmation(action); setValue(initialFor(action)); }
+    else setConfirmation(action);
   };
-  const draft: AppNodeActions['draft'] = async (_, target) => {
-    const anchor = target.anchor ?? review.notes.find((note) => note.id === target.threadId)?.anchor;
-    if (!anchor) return { status: 'stale' };
-    const id = target.threadId ?? randomUuid();
-    const { body } = target;
-    setDrafts((held) => {
-      const rest = held.filter((item) => item.id !== id);
-      return body === null ? rest : [...rest, { id, anchor, body }];
-    });
-    return { status: 'saved', threadId: id };
-  };
-
   const scope = selection.scope;
   const scopeLabel = scope === 'checkpoint' ? `Checkpoint #${selection.checkpoint}` : SCOPES[scope];
   const scopes: LiveNode[] = (['session', 'all', 'head', 'latest', 'base'] as const).map((id) =>
@@ -266,9 +223,110 @@ export function SessionReview({ client, sid, target }: {
     event.stopPropagation();
   };
 
+  return { keyDown, activate, toolbar, enabled, choose, start, busy };
+}
+
+function ReviewConfirmation({ action: confirmation, file, state, enabled }: {
+  action: ReviewAction; file: ReviewFile | undefined; state: ReviewState; enabled: (action: ReviewAction) => boolean;
+}) {
+  const { selection, run, pending, setConfirmation, snapshot } = state;
+  const busy = !!pending;
+  const [value, setValue] = useState(() => confirmation === 'push_branch' ? snapshot?.git?.branch ?? '' : '');
   const needsMessage = confirmation === 'commit' || confirmation === 'commit_push';
   const needsBranch = confirmation === 'push_branch';
-  const actionLabel = confirmation ? ACTIONS[confirmation]?.[0] : undefined;
+  const actionLabel = ACTIONS[confirmation]?.[0];
+  return <form aria-label={actionLabel} className="space-y-(--layout-sm) border-l border-turn-edge pl-(--layout-md)" onSubmit={(event) => {
+    event.preventDefault();
+    if (!enabled(confirmation) || ((needsMessage || needsBranch) && !value.trim())) return;
+    void run(confirmation, selection, {
+      ...(needsMessage ? { message: value.trim() } : {}),
+      ...(needsBranch ? { branch: value.trim() } : {}),
+      ...(confirmation === 'undo_file' ? { path: file?.path } : {}),
+    });
+  }}>
+    <p className="type-review-note emphasis-strong">{actionLabel}{confirmation === 'undo_file' ? `: ${file?.path}` : ''}?</p>
+    {(needsMessage || needsBranch) && <Input aria-label={needsMessage ? 'Commit message' : 'Remote branch'} value={value}
+      disabled={busy} onChange={(event) => setValue(event.target.value)} required />}
+    <div className="flex flex-wrap gap-(--layout-gap)">
+      <Button size="sm" type="submit" variant="destructive" disabled={busy || ((needsMessage || needsBranch) && !value.trim())}>Confirm {actionLabel?.toLowerCase()}</Button>
+      <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setConfirmation(undefined)}>Cancel</Button>
+    </div>
+  </form>;
+}
+
+function ReviewStatus({ state, file, reload }: { state: ReviewState; file?: ReviewFile; reload: () => void }) {
+  const { pending, error, filePath, snapshot } = state;
+  const busy = !!pending;
+  return <>
+    {pending && <p role="status" className="type-review-note">{pending === 'read' ? 'Loading changes…' : `${ACTIONS[pending]?.[0]} in progress…`}</p>}
+    {error && <div role="alert" className="space-y-(--layout-sm) p-(--layout-md) type-document-detail text-err-ink">
+      <p className="whitespace-pre-wrap break-words">{error}</p>
+      {!busy && <Button type="button" size="sm" variant="outline" onClick={reload}>Reload snapshot</Button>}
+    </div>}
+    {!busy && !error && snapshot && filePath && !file && (
+      <p role="status" className="type-review-note">No changes for {filePath} in this range. Showing all files.</p>
+    )}
+    {!busy && !error && snapshot?.message && <p role="status" className="whitespace-pre-wrap type-review-note">{snapshot.message}</p>}
+  </>;
+}
+
+export function SessionReview(props: ReviewProps) {
+  const state = useReviewState(props);
+  const { snapshot, error, run } = state;
+  if (!snapshot) {
+    return <section aria-label="Review changes" className="sidebar-scroll min-h-0 min-w-0 flex-1 bg-panel p-(--layout-lg) text-center type-document-detail text-fg">
+      {error ? <div role="alert" className="flex flex-col items-center gap-(--layout-md)">
+        <p className="max-w-full whitespace-pre-wrap break-words text-err-ink">
+          {error === 'no such route' ? 'This gateway does not support Review. Update the gateway and retry.' : error}
+        </p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void run('read')}>Reload review</Button>
+      </div> : <p role="status" className="text-dialog-hint">Loading changes…</p>}
+    </section>;
+  }
+
+  return <ReviewSurface state={state} snapshot={snapshot} />;
+}
+
+function ReviewSurface({ state, snapshot }: { state: ReviewState; snapshot: ReviewResponse }) {
+  const { identity, selection, drafts, setDrafts, filePath, surface, rememberScroll,
+    confirmation, findings, summary, log } = state;
+  const [band, setBand] = useState<HTMLDivElement | null>(null);
+  const file = snapshot?.files.find((one) => one.path === filePath);
+  const visible = useMemo(() => file ? [file] : snapshot?.files ?? [], [file, snapshot]);
+  const review = useMemo(() => {
+    const notes: LiveThread[] = findings.map(({ path, line, body }) => {
+      const id = JSON.stringify([path, line, body]);
+      return { id, anchor: { path, line, side: 'new' }, draft: drafts.find((row) => row.id === id)?.body,
+        messages: [{ id, author: { kind: 'agent' }, body, created_at: 0 }] };
+    });
+    const comments: ReviewThread[] = [];
+    for (const draft of drafts) {
+      const note = notes.find((item) => item.id === draft.id);
+      if (!note) notes.push({ id: draft.id, anchor: draft.anchor, messages: [], draft: draft.body });
+      comments.push(asComment({ ...draft, body: [note?.messages[0]?.body, draft.body].filter(Boolean).join('\n') }));
+    }
+    return { notes, comments };
+  }, [findings, drafts]);
+  const patch = useMemo(() => visible.map(({ path, diff }) => {
+    if (/^(--- |diff --git )/m.test(diff)) return diff;
+    return `--- a/${path}\n+++ b/${path}\n${diff}`;
+  }).join('\n'), [visible]);
+  const mediaPreviews = useMemo(() => visible.flatMap(previews), [visible]);
+
+  const draft: AppNodeActions['draft'] = async (_, target) => {
+    const anchor = target.anchor ?? review.notes.find((note) => note.id === target.threadId)?.anchor;
+    if (!anchor) return { status: 'stale' };
+    const id = target.threadId ?? randomUuid();
+    const { body } = target;
+    setDrafts((held) => {
+      const rest = held.filter((item) => item.id !== id);
+      return body === null ? rest : [...rest, { id, anchor, body }];
+    });
+    return { status: 'saved', threadId: id };
+  };
+
+  const { keyDown, activate, toolbar, enabled, choose, start, busy } = reviewCommands(state, snapshot, file, review.comments);
+  const scope = selection.scope;
   const base = scope === 'head' ? 'HEAD' : scope === 'base' ? 'base' : `#${selection.checkpoint ?? 0}`;
   return <section aria-label="Review changes" onKeyDown={keyDown} className="app-header-container flex min-h-0 min-w-0 flex-1 flex-col bg-panel text-fg">
     <div className="pane-header flex min-h-11 shrink-0 items-center gap-(--layout-xs) border-b border-edge px-(--layout-sm) face-app type-document-detail mouse:min-h-9">
@@ -276,32 +334,8 @@ export function SessionReview({ client, sid, target }: {
       {drafts.length > 0 && <Button className="ml-auto shrink-0" size="sm" disabled={busy || !!confirmation} onClick={() => start('send')}>Send review</Button>}
     </div>
     <div ref={surface} onScroll={rememberScroll} data-app-surface="review" className="sidebar-scroll min-h-0 min-w-0 flex-1">
-      {confirmation && <form aria-label={actionLabel} className="space-y-(--layout-sm) border-l-2 border-turn-edge pl-(--layout-md)" onSubmit={(event) => {
-        event.preventDefault();
-        if (!enabled(confirmation) || ((needsMessage || needsBranch) && !value.trim())) return;
-        void run(confirmation, selection, {
-          ...(needsMessage ? { message: value.trim() } : {}),
-          ...(needsBranch ? { branch: value.trim() } : {}),
-          ...(confirmation === 'undo_file' ? { path: file?.path } : {}),
-        });
-      }}>
-        <p className="type-review-note emphasis-strong">{actionLabel}{confirmation === 'undo_file' ? `: ${file?.path}` : ''}?</p>
-        {(needsMessage || needsBranch) && <Input aria-label={needsMessage ? 'Commit message' : 'Remote branch'} value={value}
-          disabled={busy} onChange={(event) => setValue(event.target.value)} required />}
-        <div className="flex flex-wrap gap-(--layout-gap)">
-          <Button size="sm" type="submit" variant="destructive" disabled={busy || ((needsMessage || needsBranch) && !value.trim())}>Confirm {actionLabel?.toLowerCase()}</Button>
-          <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setConfirmation(undefined)}>Cancel</Button>
-        </div>
-      </form>}
-      {pending && <p role="status" className="type-review-note">{pending === 'read' ? 'Loading changes…' : `${ACTIONS[pending]?.[0]} in progress…`}</p>}
-      {error && <div role="alert" className="space-y-(--layout-sm) p-(--layout-md) type-document-detail text-err-ink">
-        <p className="whitespace-pre-wrap break-words">{error}</p>
-        {!busy && <Button type="button" size="sm" variant="outline" onClick={() => choose(selection)}>Reload snapshot</Button>}
-      </div>}
-      {!busy && !error && snapshot && filePath && !file && (
-        <p role="status" className="type-review-note">No changes for {filePath} in this range. Showing all files.</p>
-      )}
-      {!busy && !error && snapshot?.message && <p role="status" className="whitespace-pre-wrap type-review-note">{snapshot.message}</p>}
+      {confirmation && <ReviewConfirmation action={confirmation} file={file} state={state} enabled={enabled} />}
+      <ReviewStatus state={state} file={file} reload={() => choose(selection)} />
       <BandSlotContext value={band}>
         <ReviewMemoryContext value={identity}>
           <ReviewPrefsContext value={identity}>

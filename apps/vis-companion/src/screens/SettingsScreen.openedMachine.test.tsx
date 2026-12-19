@@ -100,7 +100,7 @@ describe('machine settings disclosures', () => {
     const machines = within(nav).getByRole('group', { name: 'Machines' });
     expect(machines).not.toHaveClass('px-(--layout-sm)');
     expect(within(machines).getByRole('button', { name: 'Add machine' }))
-      .toHaveClass('session-row-height', 'type-navigation-detail', 'px-(--layout-gutter)');
+      .toHaveClass('session-row-height', 'type-navigation-detail', 'rail-list-row');
     expect(within(machines).getByRole('heading', { name: 'Machines' })).toHaveClass('type-navigation-section');
     const app = within(nav).getByRole('group', { name: 'Application' });
     expect(within(app).getByRole('button', { name: 'General' })).toHaveClass('session-row-height', 'type-navigation-detail');

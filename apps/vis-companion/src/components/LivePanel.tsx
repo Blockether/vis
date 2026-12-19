@@ -196,7 +196,7 @@ export function ResizablePanel({ children, panelKey }: { children: ReactNode; pa
   const width = Math.min(clampWidth(chosen ?? initial, bounds), rowWidth > 0 ? rowWidth : Infinity);
   return (
     <div ref={box} style={{ width }}
-      className="absolute inset-y-0 right-0 z-30 flex min-h-0 border-l border-edge-strong bg-panel shadow-xl">
+      className="absolute inset-y-0 right-0 z-30 flex min-h-0 border-l border-edge-strong bg-panel shadow-float">
       <ResizeEdge label="Resize live views" side="start" bounds={bounds} width={width} onWidth={choose} />
       <div className="min-h-0 min-w-0 flex-1">{children}</div>
     </div>

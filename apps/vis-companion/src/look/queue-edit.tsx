@@ -36,8 +36,8 @@ export function QueueEditScene({ ready, state }: { ready: () => void; state: str
       <QueuedTurnsTray client={client} sid="s" queued={[item]} running paused={null}
         onEdit={async () => {}} onMove={noop} onError={noop} />
       <div className="flex items-center gap-(--layout-xs) border border-field-edge bg-input p-(--layout-xs)">
-        <Button variant="ghost" size="icon"><PlusIcon className="size-4" /></Button>
-        <Button variant="ghost" size="icon"><MicIcon className="size-4" /></Button>
+        <Button variant="ghost" size="icon" aria-label="Add attachment"><PlusIcon className="size-4" /></Button>
+        <Button variant="ghost" size="icon" aria-label="Record audio"><MicIcon className="size-4" /></Button>
         A potem sprawdź wersję mobilną.<SendIcon className="ml-auto mr-(--layout-sm) size-4" />
       </div>
       <div className="py-(--layout-sm) type-caption text-dialog-hint">OPENAI-CODEX/GPT-6.3-ASTRA　　 BALANCED</div>

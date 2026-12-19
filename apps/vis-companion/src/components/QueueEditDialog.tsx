@@ -16,10 +16,16 @@ import type { ComposerMark } from './ComposerMarks';
 import { SendIcon } from './icons';
 import { QueueEditTools } from './QueueEditTools';
 import { Button, CloseButton } from './ui/button';
-import { Dialog, useDialogFocus } from './ui/dialog';
+import { useDialogFocus } from './ui/use-dialog-focus';
+import { Dialog } from './ui/dialog';
 
 export type QueueEdit = { sid: string; item: QueuedTurn; token: string };
 type Authored = { request: string; attachments: PendingAttachment[]; pastes: Map<number, ComposerPaste> };
+
+async function release(client: GatewayClient, sid: string, tid: string, token: string, refresh: React.RefObject<Promise<void> | null>) {
+  if (refresh.current) await refresh.current;
+  await client.editQueuedTurn(sid, tid, token, 'cancel').catch(() => {});
+}
 
 export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   client: GatewayClient;
@@ -31,13 +37,6 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   const { item, sid, token } = edit;
   const tid = item.turnId;
   const frame = useRef<HTMLElement>(null);
-  const dialogKey = useDialogFocus(frame, () => void finish(false), (event) => {
-    if ((event.target === editor.current || event.ctrlKey || event.metaKey) && isSubmitEnter(event.nativeEvent)) {
-      event.preventDefault();
-      event.stopPropagation();
-      void finish(true);
-    }
-  });
   const editor = useRef<ComposerEditorElement>(null);
   const inner = useRef<HTMLTextAreaElement>(null);
   const [initial] = useState(() => queuedPastes(item.request, item.preview));
@@ -50,16 +49,12 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   const [voice, setVoice] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const imageNumber = useRef(0);
-  const pasteNumber = useRef(Math.max(0, ...initial.pastes.keys()));
+  const [lastPaste] = useState(() => Math.max(0, ...initial.pastes.keys()));
+  const pasteNumber = useRef(lastPaste);
   const mounted = useRef(false);
   const finishing = useRef(false);
   const refresh = useRef<Promise<void> | null>(null);
   const [saving, setSaving] = useState(false);
-
-  async function release() {
-    if (refresh.current) await refresh.current;
-    await client.editQueuedTurn(sid, tid, token, 'cancel').catch(() => {});
-  }
 
   useEffect(() => {
     mounted.current = true;
@@ -88,7 +83,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
       // Strict Mode can remount the same lease immediately. A disconnected
       // client cannot release it, so the gateway also expires abandoned holds.
       queueMicrotask(() => {
-        if (!mounted.current && !finishing.current) void release();
+        if (!mounted.current && !finishing.current) void release(client, sid, tid, token, refresh);
       });
     };
   }, [client, item, sid, tid, token]);
@@ -124,8 +119,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
     if (!limits) return setError(ATTACHMENTS_UNAVAILABLE);
     if (incoming.length + files.length > limits.maxFiles) return setError(`At most ${limits.maxFiles} attachments.`);
     setBusy(true);
-    try {
-      const result = await attachmentsFromFiles(incoming, limits);
+    await attachmentsFromFiles(incoming, limits).then((result) => {
       setError(rejectionNotice(result.rejected));
       const field = editor.current;
       if (!field || !result.attachments.length) return;
@@ -133,11 +127,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
       imageNumber.current = next.counter;
       setFiles((current) => [...current, ...next.attachments]);
       write(next.text, next.caret);
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    }).catch((cause: Error) => setError(cause.message)).finally(() => setBusy(false));
   }
 
   function removeFile(id: string) {
@@ -174,20 +164,28 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
     const attachments = referencedAttachments(value, files);
     const request = expandPastePlaceholders(value, pastes) || 'Please inspect the attached file(s).';
     const displayRequest = collapsePastePlaceholders(value, pastes);
-    try {
-      if (refresh.current) await refresh.current;
-      const row = await client.editQueuedTurn(sid, tid, token, 'save', { request, displayRequest, attachments });
+    await Promise.resolve(refresh.current).then(() =>
+      client.editQueuedTurn(sid, tid, token, 'save', { request, displayRequest, attachments }),
+    ).then((row) => {
       if (!mounted.current) return;
       onSaved(row, { request: value, pastes, attachments });
       onClose();
-    } catch (cause) {
+    }).catch((cause: Error) => {
       finishing.current = false;
-      if (!mounted.current) return release();
-      setError((cause as Error).message);
-      setSaving(false);
-    }
+      if (!mounted.current) return release(client, sid, tid, token, refresh);
+      setError(cause.message);
+    }).finally(() => {
+      if (mounted.current && !finishing.current) setSaving(false);
+    });
   }
 
+  const dialogKey = useDialogFocus(frame, () => void finish(false), (event) => {
+    if ((event.target === editor.current || event.ctrlKey || event.metaKey) && isSubmitEnter(event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+      void finish(true);
+    }
+  });
   const cancel = () => void finish(false);
   const apply = () => void finish(true);
   const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-(--layout-lg) pr-(--layout-touch) type-composer-copy rhythm-editor outline-none';

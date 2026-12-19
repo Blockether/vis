@@ -1,9 +1,10 @@
+import { commandName, shareOfCores } from './process-metrics';
 import { useEffect, useRef, useState } from 'react';
 import type { GatewayClient, ResourceSnapshot, RunningProcess } from '../lib/gateway';
 import { onAway, onWake } from '../lib/wake';
 import { AppIcon, ChevronIcon, RefreshIcon } from './icons';
 import { ButtonBase } from './ui/button';
-import { useDialogFocus } from './ui/dialog';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';
 
 type Metric = 'cpu_percent' | 'rss_bytes';
@@ -117,16 +118,6 @@ function ProcessRow({ name, title, pid, tty, depth = 1, cpu_percent, rss_bytes }
   );
 }
 
-// Drop a leading `cd dir &&` and `VAR=value` words so the row names the program that runs.
-export function commandName(label: string) {
-  let rest = label.trim();
-  for (;;) {
-    const next = rest.replace(/^cd\s+\S+\s*(&&|;)\s*/, '').replace(/^[A-Za-z_][A-Za-z0-9_]*=\S*\s+/, '');
-    if (next === rest) return rest || label;
-    rest = next;
-  }
-}
-
 function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metric) {
   const bySession = new Map<string, RunningProcess[]>();
   for (const row of rows) {
@@ -142,20 +133,6 @@ function groupSessions(client: GatewayClient, rows: RunningProcess[], sort: Metr
     title: client.cachedSession(sid)?.title || titles.get(sid) || '',
     cpu_percent: total(children, 'cpu_percent'), rss_bytes: total(children, 'rss_bytes'),
   })).sort(compare);
-}
-
-// ps counts 100% per busy core. Show every CPU value as a share of all cores, so rows and meters agree.
-export function shareOfCores(snapshot: ResourceSnapshot): ResourceSnapshot {
-  const cores = snapshot.host_cpu_count;
-  if (!cores) return snapshot;
-  const share = (value: number | null) => (value === null ? null : value / cores);
-  return {
-    ...snapshot,
-    host_cpu_percent: snapshot.host_cpu_percent == null ? snapshot.host_cpu_percent : snapshot.host_cpu_percent / cores,
-    gateway: { ...snapshot.gateway, cpu_percent: share(snapshot.gateway.cpu_percent) },
-    other: { ...snapshot.other, cpu_percent: share(snapshot.other.cpu_percent) },
-    processes: snapshot.processes.map((row) => ({ ...row, cpu_percent: share(row.cpu_percent) })),
-  };
 }
 
 function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: ResourceSnapshot }) {

@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Subagent } from '../lib/types';
-import { agentHop, agentPath, arrowsTaken } from './AgentCrumb';
+import { agentHop, arrowsTaken } from './agent-navigation';
+import { agentPath } from './AgentCrumb';
 import { AgentDock } from './AgentDock';
 
 const base: Subagent = { session_id: 'a1', parent_id: 'lead', leader_id: 'lead', team_id: 'turn-1',

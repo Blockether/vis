@@ -1,3 +1,4 @@
+import { settingPreview, type SettingAction } from './setting-preview';
 import { NestedFieldStatus, useFieldSaves } from '@/components/ui/use-field-saves';
 import { SaveIndicator } from '@/components/ui/save-status';
 import { SettingFeedback, useSaveStatus } from '@/components/ui/use-save-status';
@@ -74,7 +75,8 @@ import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { matchesEngineModel } from './engine-model-search';
 import { SettingsGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
 import { SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
-import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, splitExtensionSkills, type SettingHead } from './ExtensionSettings';
+import { isExtensionGroup, isSkillGroup, splitExtensionSkills } from './extension-groups';
+import { ExtensionsPanel, SkillSources, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
 import { machineLabel } from '../../lib/fleet';
 import { PresetsField } from './PresetsField';
@@ -542,15 +544,6 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
   );
 }
 
-type SettingAction = 'toggle' | 'value' | 'inherit';
-
-/** Preview the control only; the gateway still decides provenance, locks and dependent rows. */
-export function settingPreview(toggle: Toggle, action: SettingAction, value?: SettingValue): boolean | string | undefined {
-  if (toggle.inheritance === 'restrict') return undefined; // A wider scope may decide the effective value.
-  if (action === 'toggle' && toggle.type === 'boolean') return !toggle.enabled;
-  if (action === 'value' && toggle.type === 'enum' && typeof value === 'string') return value;
-}
-
 /** The machine and scoped dialogs share the value row; only scopes can inherit. */
 export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPick, onInherit, onRemove, onOpenSettings }: {
   toggle: Toggle;
@@ -572,14 +565,12 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   const { status, setStatus } = feedback;
   const track = async (write: () => Promise<boolean>) => {
     setStatus('saving');
-    try {
-      const ok = await write();
-      setStatus(ok ? 'saved' : 'error');
-      return ok;
-    } catch (error) {
+    const ok = await write().catch((error) => {
       setStatus('error');
       throw error;
-    }
+    });
+    setStatus(ok ? 'saved' : 'error');
+    return ok;
   };
   const pick = (value: SettingValue) => track(() => onPick(value));
   const remove = onRemove ?? onInherit;
@@ -652,20 +643,6 @@ const MODELS_TITLE = 'Models';
 /** One page of a machine's settings: a fixed section, or a group the gateway names. */
 export type MachineSection = 'general' | 'engines' | 'models' | 'skills' | 'mcp' | 'extensions' | `group:${string}`;
 
-/** The pages of one machine, in order, from its catalog. Unknown catalogs list the fixed ones. */
-export function machineSections(groups: readonly ToggleGroup[] | null): { id: MachineSection; title: string }[] {
-  const found = groups ? searchMachine(groups, '') : null;
-  return [
-    { id: 'general', title: found?.general?.title ?? 'General' },
-    ...(!found || found.isEnginesShown ? [{ id: 'engines' as const, title: 'Engines' }] : []),
-    { id: 'models', title: MODELS_TITLE },
-    ...(found?.otherGroups ?? []).map((group) => ({ id: `group:${group.id}` as const, title: group.title })),
-    ...(found?.skills.length ? [{ id: 'skills' as const, title: 'Skills' }] : []),
-    { id: 'mcp', title: 'MCP servers' },
-    ...(found?.extensions.length ? [{ id: 'extensions' as const, title: 'Extensions' }] : []),
-  ];
-}
-
 const behaviorLabels: Record<string, string> = {
   provider_fallback: 'Provider fallback',
   vision_fallback_describe: 'Image descriptions',
@@ -708,7 +685,9 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const engineModelMatches = (row: Toggle) => row.id.startsWith(idlePrefix) &&
     matchesEngineModel(row.id.slice(idlePrefix.length), needle);
   const engineGroup = catalog.find((group) => group.id === 'engines');
-  const engineOptions = engineGroup?.toggles.filter((row) => !speechRows.includes(row)) ?? [];
+  const speechSet = new Set(speechRows);
+  const soundSet = new Set(soundRows);
+  const engineOptions = engineGroup?.toggles.filter((row) => !speechSet.has(row)) ?? [];
   const engineRows = hit('Engines') || hit('Idle timeout per model', 'Resources') ? engineOptions :
     filterSettings(engineOptions, (row) => hit(row.label, row.description ?? '', row.id) || engineModelMatches(row));
   const showDecisionGroup = hit('Engines') || hit('Decision models', 'System One', 'SystemOne');
@@ -716,7 +695,7 @@ export function searchMachine(groups: readonly ToggleGroup[], search: string) {
   const decisionSearch = showDecisionGroup ? '' : needle;
   const shown = catalog
     .map((group) => {
-      const rows = group.toggles.filter((row) => !soundRows.includes(row) && !speechRows.includes(row));
+      const rows = group.toggles.filter((row) => !soundSet.has(row) && !speechSet.has(row));
       const toggles = (group.id === 'providers' ? hit(MODELS_TITLE, 'Behavior') : hit(group.title)) || (isSkillGroup(group) && hit('Skills'))
         ? rows
         : filterSettings(rows, (toggle) => hit(toggle.label, behaviorLabels[toggle.id] ?? '', toggle.description ?? ''));
@@ -809,127 +788,8 @@ export function MachineSettings({
   );
   const machineTitle = machineLabel(gateway);
   const settingMachine = useMemo(() => ({ client, label: machineTitle }), [client, machineTitle]);
-  // Reopening the dialog paints the gateway's last known toggles immediately;
-  // `load` below refreshes them (and `setSetting` patches the cache in place).
-  const [groups, setGroups] = useState<ToggleGroup[] | null>(
-    () => client.cachedSettings()?.groups ?? null,
-  );
-  const onGroupsRef = useRef(onGroups);
-  useLayoutEffect(() => {
-    onGroupsRef.current = onGroups;
-  });
-  useEffect(() => {
-    if (groups) onGroupsRef.current?.(groups);
-  }, [groups]);
-  const [err, setErr] = useState<string | null>(null);
-  // A refusal that a row shows at its own editor, such as a presets row.
-  const [rowErr, setRowErr] = useState<{ id: string; message: string } | null>(null);
-  // The project extensions of the open session; a machine reload report names them (#373).
-  const [projectExtensions, setProjectExtensions] = useState<SettingsProjectExtensions | undefined>();
-  const writes = useRef(new Map<string, boolean | string | undefined>());
-  const [pending, setPending] = useState(() => new Map<string, boolean | string | undefined>());
-  const catalogEpoch = useRef(0);
-  const refreshAfterWrite = useRef(false);
-  const [failure, setFailure] = useState<'unreachable' | 'unauthorized' | 'incompatible' | null>(
-    null,
-  );
-  const load = useCallback(
-    async (signal?: AbortSignal, background = false) => {
-      const version = ++catalogEpoch.current;
-      // Status flags are assigned only after the request settles, and never once the
-      // caller has been torn down — so mounting this loader writes no state
-      // synchronously and none after unmount.
-      try {
-        const settings = await client.settings(undefined, undefined, contextSessionId);
-        if (signal?.aborted || version !== catalogEpoch.current) return;
-        if (!background) setErr(null);
-        setFailure(null);
-        setGroups(settingsGroups(settings));
-        setProjectExtensions(settings.project_extensions);
-      } catch (e) {
-        if (signal?.aborted || version !== catalogEpoch.current) return;
-        if (background) {
-          setErr((current) => current ?? (e as Error).message);
-          return;
-        }
-        // A token-gated gateway that's actually up answers /healthz (so the list
-        // reads Online) but 401s on /v1/settings. Surface that as "unauthorized",
-        // NOT "offline" — otherwise the dialog contradicts the reachable list.
-        if (e instanceof GatewayError && e.status === 401) {
-          setErr(null);
-          setFailure('unauthorized');
-          setGroups(null);
-          return;
-        }
-        setErr((e as Error).message);
-        setGroups(null);
-        if (e instanceof GatewayError && e.status === INCOMPATIBLE_STATUS) {
-          setFailure('incompatible');
-          return;
-        }
-        setFailure('unreachable');
-      }
-    },
-    [client, contextSessionId],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    // Mount-time settings fetch: `load` writes state only after it settles, and
-    // never once the signal aborts.
-    void load(controller.signal);
-    // Another client can save a setting while this dialog is open.
-    const offChanged = onSettingsChanged(client.base, () => {
-      if (writes.current.size) refreshAfterWrite.current = true;
-      else void load(controller.signal);
-    });
-    return () => { controller.abort(); offChanged(); };
-  }, [client, load]);
-
-  // Escape belongs to the dialog that frames these panels.
-
-  function patch(updated: Toggle) {
-    setGroups(
-      (current) =>
-        current?.map((group) => ({
-          ...group,
-          toggles: replaceSetting(group.toggles, updated),
-        })) ?? null,
-    );
-    // The gateway returns the effective row even when storage or a change hook fails.
-    if (updated.change_error) setErr(updated.change_error);
-  }
-
-  async function save(toggle: Toggle, action: SettingAction, value?: SettingValue) {
-    if (writes.current.has(toggle.id)) return false;
-    writes.current.set(toggle.id, settingPreview(toggle, action, value));
-    setPending(new Map(writes.current));
-    setErr(null);
-    setRowErr(null);
-    try {
-      const updated = action === 'value'
-        ? await client.setSetting(toggle.id, action, value)
-        : await client.setSetting(toggle.id, action);
-      catalogEpoch.current += 1;
-      patch(updated);
-      // Feature flags can reveal or hide dependent settings.
-      if (toggle.is_experimental) refreshAfterWrite.current = true;
-      return !updated.change_error;
-    } catch (e) {
-      const message = settingWriteMessage((e as Error).message, toggle, value);
-      if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
-      else setErr(message);
-      return false;
-    } finally {
-      writes.current.delete(toggle.id);
-      setPending(new Map(writes.current));
-      if (!writes.current.size && refreshAfterWrite.current) {
-        refreshAfterWrite.current = false;
-        void load(undefined, true);
-      }
-    }
-  }
-
+  const { groups, pending, rowErr, save, failure, err, load, projectExtensions } =
+    useMachineCatalog(client, contextSessionId, onGroups);
   // A Vis band and an extension under Extensions draw and save their rows the same way.
   const settingRow = (toggle: Toggle, head?: SettingHead) =>
     settingTree(
@@ -1094,6 +954,139 @@ export function MachineSettings({
     </div>
     </SettingMachine.Provider>
   );
+}
+
+function writeSetting(client: GatewayClient, id: string, action: SettingAction, value?: SettingValue) {
+  return action === 'value' ? client.setSetting(id, action, value) : client.setSetting(id, action);
+}
+
+function useMachineCatalog(client: GatewayClient, contextSessionId?: string, onGroups?: (groups: ToggleGroup[]) => void) {
+  // Reopening the dialog paints the gateway's last known toggles immediately;
+  // `load` below refreshes them (and `setSetting` patches the cache in place).
+  const [groups, setGroups] = useState<ToggleGroup[] | null>(
+    () => client.cachedSettings()?.groups ?? null,
+  );
+  const onGroupsRef = useRef(onGroups);
+  useLayoutEffect(() => {
+    onGroupsRef.current = onGroups;
+  });
+  const latestGroups = useRef(groups);
+  const publishGroups = useCallback((next: ToggleGroup[] | null) => {
+    latestGroups.current = next;
+    setGroups(next);
+    if (next) onGroupsRef.current?.(next);
+  }, []);
+  const [err, setErr] = useState<string | null>(null);
+  // A refusal that a row shows at its own editor, such as a presets row.
+  const [rowErr, setRowErr] = useState<{ id: string; message: string } | null>(null);
+  // The project extensions of the open session; a machine reload report names them (#373).
+  const [projectExtensions, setProjectExtensions] = useState<SettingsProjectExtensions | undefined>();
+  const writes = useRef(new Map<string, boolean | string | undefined>());
+  const [pending, setPending] = useState(() => new Map<string, boolean | string | undefined>());
+  const catalogEpoch = useRef(0);
+  const refreshAfterWrite = useRef(false);
+  const [failure, setFailure] = useState<'unreachable' | 'unauthorized' | 'incompatible' | null>(
+    null,
+  );
+  const load = useCallback(
+    async (signal?: AbortSignal, background = false) => {
+      const version = ++catalogEpoch.current;
+      const stale = () => signal?.aborted || version !== catalogEpoch.current;
+      // Status flags are assigned only after the request settles, and never once the
+      // caller has been torn down — so mounting this loader writes no state
+      // synchronously and none after unmount.
+      try {
+        const settings = await client.settings(undefined, undefined, contextSessionId);
+        if (stale()) return;
+        if (!background) setErr(null);
+        setFailure(null);
+        publishGroups(settingsGroups(settings));
+        setProjectExtensions(settings.project_extensions);
+      } catch (e) {
+        if (stale()) return;
+        if (background) {
+          const reason = (e as Error).message;
+          setErr((current) => current ?? reason);
+          return;
+        }
+        // A token-gated gateway that's actually up answers /healthz (so the list
+        // reads Online) but 401s on /v1/settings. Surface that as "unauthorized",
+        // NOT "offline" — otherwise the dialog contradicts the reachable list.
+        if (e instanceof GatewayError && e.status === 401) {
+          setErr(null);
+          setFailure('unauthorized');
+          publishGroups(null);
+          return;
+        }
+        setErr((e as Error).message);
+        publishGroups(null);
+        if (e instanceof GatewayError && e.status === INCOMPATIBLE_STATUS) {
+          setFailure('incompatible');
+          return;
+        }
+        setFailure('unreachable');
+      }
+    },
+    [client, contextSessionId, publishGroups],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    // Mount-time settings fetch: `load` writes state only after it settles, and
+    // never once the signal aborts.
+    void load(controller.signal);
+    // Another client can save a setting while this dialog is open.
+    const offChanged = onSettingsChanged(client.base, () => {
+      if (writes.current.size) refreshAfterWrite.current = true;
+      else void load(controller.signal);
+    });
+    return () => { controller.abort(); offChanged(); };
+  }, [client, load]);
+
+  // Escape belongs to the dialog that frames these panels.
+
+  function patch(updated: Toggle) {
+    publishGroups(latestGroups.current?.map((group) => ({
+      ...group,
+      toggles: replaceSetting(group.toggles, updated),
+    })) ?? null);
+    // The gateway returns the effective row even when storage or a change hook fails.
+    if (updated.change_error) setErr(updated.change_error);
+  }
+
+  async function save(toggle: Toggle, action: SettingAction, value?: SettingValue) {
+    if (writes.current.has(toggle.id)) return false;
+    writes.current.set(toggle.id, settingPreview(toggle, action, value));
+    setPending(new Map(writes.current));
+    setErr(null);
+    setRowErr(null);
+    return persist(toggle, action, value).finally(() => {
+      writes.current.delete(toggle.id);
+      setPending(new Map(writes.current));
+      if (!writes.current.size && refreshAfterWrite.current) {
+        refreshAfterWrite.current = false;
+        void load(undefined, true);
+      }
+    });
+  }
+
+  async function persist(toggle: Toggle, action: SettingAction, value?: SettingValue) {
+    try {
+      const updated = await writeSetting(client, toggle.id, action, value);
+      catalogEpoch.current += 1;
+      patch(updated);
+      // Feature flags can reveal or hide dependent settings.
+      if (toggle.is_experimental) refreshAfterWrite.current = true;
+      return !updated.change_error;
+    } catch (e) {
+      const message = settingWriteMessage((e as Error).message, toggle, value);
+      if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
+      else setErr(message);
+      return false;
+    }
+  }
+
+  return { groups, pending, rowErr, save, failure, err, load, projectExtensions };
 }
 
 /**

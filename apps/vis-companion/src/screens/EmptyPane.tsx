@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { sessionBarClass } from '../components/SessionHeader';
+import { sessionBarClass } from '../components/session-bar';
 import { Text } from '@/components/ui/text';
 
 /**

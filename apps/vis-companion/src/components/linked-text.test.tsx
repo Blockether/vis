@@ -33,7 +33,7 @@ it('keeps a label that the writer chose, and other sites as they are', () => {
 
 it('shows a link to a folder with a folder mark, and a home path as ~', () => {
   render(<p>{fileUrlLink('/Users/ana/vis/look/', 'look', () => {})}</p>);
-  const link = screen.getByRole('button', { name: 'look' });
+  const link = screen.getByRole('button', { name: 'look' }).closest('label')!;
   expect(link.querySelector('svg.lucide-folder')).not.toBeNull();
   expect(link.getAttribute('title')).toBe('~/vis/look/');
 });

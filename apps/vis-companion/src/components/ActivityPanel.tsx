@@ -964,24 +964,11 @@ function TestCounts({ row }: { row: ActivityRow }) {
   );
 }
 
-function ActivityStep({
-  row,
-  groupLabel,
-  depth = 0,
-  onToggle,
-}: {
-  row: ActivityRow;
-  groupLabel?: string;
-  depth?: number;
-  onToggle?: (open: boolean) => void;
-}) {
+function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const nested = depth > 0;
   const failed = row.state === 'failed';
   const running = row.state === 'running';
   const cancelled = row.state === 'cancelled';
-  // EVERY STEP OPENS SHUT — running, failed and grouped work too. A closed step is its
-  // head line alone: the mark and the tone say how it went, and a press shows the rest.
-  const [open, setOpen] = useState(false);
   const presentation = row.presentation;
   const headline = presentation?.headline ?? row.fallback?.headline ?? row.operation;
   const error = stepError(row);
@@ -1030,7 +1017,7 @@ function ActivityStep({
   const shellHandle = row.presenter === 'shell' && row.handle_id !== undefined;
   const children = nested || shellHandle ? [] : (row.children ?? []);
   const hasChildren = children.length > 0;
-  const Headline = nested ? 'p' : 'h4';
+  const Headline: 'p' | 'h4' = nested ? 'p' : 'h4';
   const diffs = row.evidence.filter((item): item is ActivityDiffEvidence => item.kind === 'diff');
   const patch = row.operation === 'patch' && diffs.length === 1 ? diffs[0] : undefined;
   // A failed step says WHY once: the machine's own text when it left one, and
@@ -1067,6 +1054,38 @@ function ActivityStep({
   const argumentOnly =
     groupLabel === lead && !rich && !linkedSummary && !cancelled && !testRun &&
     Boolean(object || (caption && !captionIsOutcome));
+  return {
+    nested, running, cancelled, presentation, headline, error,
+    firstTally, content, sections, testRun, rich,
+    tone, caption, captionIsOutcome, aside, terminal,
+    groupedShell, lead, linkedSummary, commandError, delta, duration,
+    children, hasChildren, Headline, diffs, patch, outcome,
+    touched, object, showsOutcome, showsFiles, openable, argumentOnly,
+  };
+}
+
+function ActivityStep({
+  row,
+  groupLabel,
+  depth = 0,
+  onToggle,
+}: {
+  row: ActivityRow;
+  groupLabel?: string;
+  depth?: number;
+  onToggle?: (open: boolean) => void;
+}) {
+  // EVERY STEP OPENS SHUT — running, failed and grouped work too. A closed step is its
+  // head line alone: the mark and the tone say how it went, and a press shows the rest.
+  const [open, setOpen] = useState(false);
+  const {
+    nested, running, cancelled, presentation, headline, error,
+    firstTally, content, sections, testRun, rich,
+    tone, caption, captionIsOutcome, aside, terminal,
+    groupedShell, lead, linkedSummary, commandError, delta, duration,
+    children, hasChildren, Headline, diffs, patch, outcome,
+    touched, object, showsOutcome, showsFiles, openable, argumentOnly,
+  } = stepDetails(row, depth, groupLabel);
   const captionLabel = caption && (
     <>
       {!argumentOnly && (
@@ -1482,10 +1501,7 @@ function ActivityGroup({
   onStepToggle?: (open: boolean) => void;
 }) {
   const repeated = parent !== undefined;
-  const operation = parent ?? group;
-  const groupLabel = operation.rows.length > 1 || operation.language ? operation.label : undefined;
-  const singleton = group.rows.length === 1 && !group.language;
-  const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
+  const { groupLabel, singleton, lone } = groupHeading(group, parent);
   // EVERY GROUP OPENS SHUT. A panel that opens half unfolded — these rows showing, their
   // neighbours counted — hands the reader a shape nobody chose; it is only the order the rows
   // happened to arrive in. A lone row has no head of its own to press, so it carries the press
@@ -1810,4 +1826,12 @@ export function ActivityPanel({
       </div>
     </section>
   );
+}
+
+function groupHeading(group: OperationGroup, parent?: OperationGroup) {
+  const operation = parent ?? group;
+  const groupLabel = operation.rows.length > 1 || operation.language ? operation.label : undefined;
+  const singleton = group.rows.length === 1 && !group.language;
+  const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
+  return { groupLabel, singleton, lone };
 }

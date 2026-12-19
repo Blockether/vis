@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ComposerResponseControls, modelName } from './ComposerResponseControls';
+import { modelName } from './model-name';
+import { ComposerResponseControls } from './ComposerResponseControls';
 
 afterEach(cleanup);
 

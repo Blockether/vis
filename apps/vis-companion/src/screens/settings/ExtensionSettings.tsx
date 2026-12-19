@@ -1,3 +1,4 @@
+import { memberLabel } from './extension-groups';
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { RefreshIcon } from '../../components/icons';
 import { Alert } from '@/components/ui/alert';
@@ -17,10 +18,6 @@ import type {
 } from '../../lib/types';
 import { SettingsNested, SettingsPanel, SettingsSection } from './SettingsLayout';
 
-export function isSkillGroup(group: ToggleGroup): boolean {
-  return group.id.startsWith('skills:');
-}
-
 export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
   groups: ToggleGroup[];
   rows: (group: ToggleGroup) => ReactNode;
@@ -39,11 +36,6 @@ export function SkillSources({ groups, rows, searching, headingLevel = 4 }: {
       </Tabs>
     </SettingsSection>
   );
-}
-
-/** Extension sections stand under Extensions. Older gateways do not mark them. */
-export function isExtensionGroup(group: ToggleGroup): boolean {
-  return Boolean(group.extension);
 }
 
 /** Where an extension is installed. Built-in extensions ship with Vis and need no scope. */
@@ -126,34 +118,6 @@ export interface SettingHead {
 /** The Auto/On/Off choice of an optional tool extension. The gateway names it after the extension. */
 export function isEngineToggle(toggle: Toggle): boolean {
   return toggle.id.startsWith('engines_');
-}
-
-/** A skill that the extension packages. The gateway gives its row a `skills_` id. */
-function isSkillToggle(toggle: Toggle): boolean {
-  return toggle.id.startsWith('skills_');
-}
-
-/** A packaged skill repeats its extension's name, for example `vis-spel/browser` under `vis-spel`. */
-function memberLabel(group: ToggleGroup, label: string): string {
-  const prefix = `${group.title}/`;
-  return label.startsWith(prefix) && label.length > prefix.length ? label.slice(prefix.length) : label;
-}
-
-/** Give packaged skills their own source before filtering settings by search. */
-export function splitExtensionSkills(groups: ToggleGroup[]): ToggleGroup[] {
-  const sources: ToggleGroup[] = [];
-  const sections = groups.map((group) => {
-    if (!isExtensionGroup(group)) return group;
-    const skills = group.toggles.filter(isSkillToggle);
-    if (!skills.length) return group;
-    sources.push({
-      id: `skills:${group.id}`,
-      title: group.title,
-      toggles: skills.map((toggle) => ({ ...toggle, label: memberLabel(group, toggle.label) })),
-    });
-    return { ...group, toggles: group.toggles.filter((toggle) => !isSkillToggle(toggle)) };
-  });
-  return [...sections, ...sources];
 }
 
 function ExtensionGroup({

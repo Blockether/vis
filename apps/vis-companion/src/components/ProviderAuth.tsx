@@ -436,11 +436,13 @@ export function useProviderFleet(
   );
 
   const generation = useRef(0);
-  useEffect(() => {
+  const [scope, setScope] = useState({ client, contextSessionId });
+  if (scope.client !== client || scope.contextSessionId !== contextSessionId) {
+    setScope({ client, contextSessionId });
     setProviders(client.cachedRouter(contextSessionId));
-    setErr(null);
-    return () => { generation.current++; };
-  }, [client, contextSessionId, setErr]);
+    setErrMessage(null);
+  }
+  useEffect(() => () => { generation.current++; }, [client, contextSessionId]);
   const publish = useCallback((rows: RouterProvider[]) => {
     setProviders(previous => rows.map(row => keepQuota(previous?.find(p => p.id === row.id), row)));
     setErr(null);
@@ -449,15 +451,14 @@ export function useProviderFleet(
     async (signal?: AbortSignal, opts?: { force?: boolean; live?: boolean }) => {
       const request = ++generation.current;
       const options = contextSessionId ? { ...opts, contextSessionId } : opts;
-      try {
-        const rows = await client.router(signal, options);
+      await client.router(signal, options).then((rows) => {
         if (signal?.aborted || request !== generation.current) return;
         publish(rows);
-      } catch (e) {
+      }).catch((e) => {
         if (signal?.aborted || request !== generation.current) return;
         setErr((e as Error).message);
         setProviders(previous => previous ?? []);
-      }
+      });
     },
     [client, contextSessionId, setErr, publish],
   );
@@ -691,35 +692,32 @@ export function useProviderAuth(
       setNote(null);
       setRedirectUrl('');
       setApiKey('');
-      await (async () => {
-        try {
-          const started = await client.startProviderAuth(
-            provider.id,
-            contextSessionId,
-            purpose,
-            ...accountArgs(account?.account),
-          );
-          if (generation !== startGeneration.current) {
-            void client
-              .cancelProviderAuth(started.provider_id, started.flow_id, ...accountArgs(account?.account))
-              .catch(() => {});
-            return;
-          }
-          let url = started.url;
-          if (url == null) url = started.verification_uri;
-          const presented = clientAuthFlow(
-            account
-              ? { ...started, url, account: account.account, account_label: account.label }
-              : { ...started, url },
-            client.base,
-          );
-          setFlow(presented);
-          watchFlow(presented);
-        } catch (e) {
-          if (generation === startGeneration.current)
-            setErr(account ? accountErrorText(e) : (e as Error).message, provider.id);
+      await client.startProviderAuth(
+        provider.id,
+        contextSessionId,
+        purpose,
+        ...accountArgs(account?.account),
+      ).then((started) => {
+        if (generation !== startGeneration.current) {
+          void client
+            .cancelProviderAuth(started.provider_id, started.flow_id, ...accountArgs(account?.account))
+            .catch(() => {});
+          return;
         }
-      })().finally(() => {
+        let url = started.url;
+        if (url == null) url = started.verification_uri;
+        const presented = clientAuthFlow(
+          account
+            ? { ...started, url, account: account.account, account_label: account.label }
+            : { ...started, url },
+          client.base,
+        );
+        setFlow(presented);
+        watchFlow(presented);
+      }).catch((e) => {
+        if (generation === startGeneration.current)
+          setErr(account ? accountErrorText(e) : (e as Error).message, provider.id);
+      }).finally(() => {
         if (generation === startGeneration.current) setPending(null);
       });
     },
@@ -991,7 +989,10 @@ export function useProviderAuth(
         if (verdict.status === 'ok') {
           setNote(`Signed in to ${id}.`, id);
           void reload(undefined, { force: true });
-        } else setErr(verdict.message ?? 'Authorization failed.', id);
+        } else {
+          if (verdict.message == null) setErr('Authorization failed.', id);
+          else setErr(verdict.message, id);
+        }
       } catch (e) {
         setErr((e as Error).message, id);
       }

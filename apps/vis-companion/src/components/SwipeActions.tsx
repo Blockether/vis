@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { CONTEXT_TRIGGER, ICON_END, LIST_EDGE_END } from './SessionNavigator';
+import { CONTEXT_TRIGGER, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
@@ -572,7 +572,7 @@ export function SwipeActions({
         {trailing && <div className="flex shrink-0">{trailing}</div>}
       </div>
       <div
-        className={compactMenu ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : trailing ? ICON_END : LIST_EDGE_END}`}
+        className={compactMenu ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : LIST_EDGE_END}`}
       >
         <RowActionMenu compact={compactMenu} actions={actions} label={label} handle={menuRef} />
       </div>

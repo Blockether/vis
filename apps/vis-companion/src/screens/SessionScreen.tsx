@@ -20,25 +20,26 @@ import {
   type Ref,
   type SetStateAction,
 } from 'react';
+import { TraceGrowthContext } from '../components/trace-growth';
 import {
   AssistantMessage,
   TurnPhaseLine,
   ProviderSettingsContext,
-  TraceGrowthContext,
   earlierStepsPendingInView,
   transcriptEnterClass,
   UserMessage,
 } from '../components/ChatContent';
+import { TRANSCRIPT_SCROLLER_CLASS } from '../components/transcript-layout';
 import {
   StoredTurnRow,
-  TRANSCRIPT_SCROLLER_CLASS,
   transcriptColumnClass,
   TurnChunks,
 } from '../components/TranscriptRows';
 import { ArtifactsSheet } from '../components/ArtifactsSheet';
 import { PromptAudit } from '../components/PromptAudit';
 import { TurnAgents, agentsByTurn, currentTurn, dockTeams, leaderLane, storedAgents, storedClocks, storedLeaderLane, useAgentTeam, waitLine, type LeaderLane } from '../components/AgentTeam';
-import { agentHop, agentPath, arrowsTaken } from '../components/AgentCrumb';
+import { agentHop, arrowsTaken } from '../components/agent-navigation';
+import { agentPath } from '../components/AgentCrumb';
 import { SessionSidebar } from '../components/SessionSidebar';
 import { SessionReview } from '../components/SessionReview';
 import type { TranscriptSearchTarget } from '../lib/gateway';
@@ -76,7 +77,7 @@ import type { SessionArtifact } from '../lib/artifacts';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { DraftVoiceContext } from '../lib/draft-voice';
 import { PreviewSession, VisualizationPrompt } from '../lib/visualization-prompt';
-import { CodeCommentsContext } from '../components/CodeArtifact';
+import { CodeCommentsContext } from '../components/code-comments';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
 import { holdWidthWhileResizing } from '../lib/settled-width';
 import { dropOverlayHandovers } from '../lib/sticky-overlay';
@@ -100,8 +101,8 @@ import { fileComment, type FileComment } from '../lib/file-comments';
 import { nextActiveFile, withOpenFile, type OpenFile } from '../lib/open-files';
 import { HumanInputPrompt } from '../components/HumanInputPrompt';
 import { PasteEditor } from '../components/PasteEditor';
+import { SlashCatalog } from '../components/slash-catalog';
 import { NativeRecorder } from '../components/NativeRecorder';
-import { SlashCatalog } from '../components/CommandChip';
 import { ComposerEditor, type ComposerEditorElement } from '../components/ComposerEditor';
 import { type ComposerMark, type ComposerMarkCommands } from '../components/ComposerMarks';
 import { BackgroundTasks } from '../components/BackgroundTasks';
@@ -1321,13 +1322,10 @@ export function SessionScreen({
     },
     [confirmedText, draftMessageId],
   );
-  const [draftMessageReady, setDraftMessageReady] = useState(false);
-  // Same fact, readable SYNCHRONOUSLY: the effects below run in declaration
-  // order inside ONE commit, so a session switch reaches the recording effect
-  // while `draftMessageReady` still holds the previous render's `true`. The ref
-  // flips with the switch itself, which is what keeps the old composer text from
-  // being written under the new session's key.
-  const draftMessageReadyRef = useRef(false);
+  const [readyDraft, setReadyDraft] = useState<string>();
+  const draftMessageReady = readyDraft === draftMessageId;
+  // Input handlers need the current status even before the next render.
+  const draftMessageReadyRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The toasts of this session: the `vis.notice` notices and the result of an export.
   const notices = useNotices();
@@ -1421,11 +1419,10 @@ export function SessionScreen({
   const visibleQueue = sendingQueued.length ? [...orderedQueue, ...sendingQueued] : orderedQueue;
   // A row the gateway shows, by a frame or a read, ends its stand-in for good: by id once
   // the reply named it, else the first unnamed stand-in with the same text.
-  useLayoutEffect(() => {
-    if (!sendingQueued.length) return;
+  if (sendingQueued.length) {
     const left = endedStandIns(queued, sendingQueued);
     if (left !== sendingQueued) setSendingQueued(left);
-  }, [queued, sendingQueued]);
+  }
   const noteQueueDelta = useCallback(
     (tid: string, row: QueuedTurn | null) => {
       if (!tid) return;
@@ -1731,6 +1728,14 @@ export function SessionScreen({
     () => client.cachedCapabilities()?.features.voice.model ?? null,
   );
   const [voicePhase, setVoicePhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const [dictationPreview, setVoicePreview] = useState('');
+  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
+  const voicePhaseRef = useRef(voicePhase);
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  const jumpPagingRef = useRef<{ id: string; index: number; attempted: boolean } | null>(null);
+  const outlineLandingRef = useRef<{ seat: () => void; expires: number } | null>(null);
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const retryPendingVoiceRef = useRef<(() => Promise<void>) | null>(null);
   const [liveVoiceActive, setLiveVoiceActive] = useState(false);
   const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
@@ -1779,7 +1784,7 @@ export function SessionScreen({
       setVoicePreview('');
       if (!saved) return;
       setComposerNotice('Dictation stopped when the screen reloaded — transcribing what was said.');
-      void retryPendingVoiceRef.current();
+      void retryPendingVoiceRef.current?.();
     });
   };
   const pasteCounterRef = useRef(peekDraftMessage(draftMessageId).counter);
@@ -1968,9 +1973,9 @@ export function SessionScreen({
 
   const [queueEdit, setQueueEdit] = useState<QueueEdit | null>(null);
   const editing = useRef(false);
+  if (queueEdit && queueEdit.sid !== sid) setQueueEdit(null);
   useEffect(() => {
     editing.current = false;
-    setQueueEdit(null);
   }, [sid]);
   const editQueued = async (item: QueuedTurn) => {
     if (editing.current || queueEdit) return;
@@ -1978,16 +1983,15 @@ export function SessionScreen({
     const visit = intakeGenerationRef.current;
     const token = randomUuid();
     const tid = item.turnId;
-    try {
-      const held = await client.editQueuedTurn(sid, tid, token, 'hold');
+    await client.editQueuedTurn(sid, tid, token, 'hold').then(async (held) => {
       if (visit !== intakeGenerationRef.current) {
         await client.editQueuedTurn(sid, tid, token, 'cancel');
         return;
       }
       setQueueEdit({ sid, item: held, token });
-    } finally {
+    }).finally(() => {
       if (visit === intakeGenerationRef.current) editing.current = false;
-    }
+    });
   };
   const moveQueued = (item: QueuedTurn, position: number) => {
     if (queueMove) return;
@@ -2052,6 +2056,23 @@ export function SessionScreen({
     client.rememberRunningTurn(sid, runningTurn);
   }, [client, sid, runningTurn]);
 
+  // Clear transient state before painting the next visit.
+  const [visitState, setVisitState] = useState({ draftMessageId, fresh });
+  if (visitState.draftMessageId !== draftMessageId || visitState.fresh !== fresh) {
+    setVisitState({ draftMessageId, fresh });
+    if (visitState.draftMessageId !== draftMessageId) setReadyDraft(undefined);
+    setSendingQueued([]);
+    setError(null);
+    setQueuePaused(null);
+    setVoicePreview('');
+    setVoicePhase('idle');
+    setVoiceRequested(false);
+    setVoiceFailures(0);
+    setQueueMove(null);
+    setComposerNotice(null);
+    setJumpTarget(null);
+  }
+
   // Switching session identity resets this screen's whole view state. React's
   // alternative is remounting via `key`, which would also tear down the live SSE
   // subscription mid-stream, so the reset stays explicit here.
@@ -2070,7 +2091,6 @@ export function SessionScreen({
     voiceHandoffRef.current = null;
     shelveRecording(false);
     pendingVoiceRef.current = null;
-    setVoiceFailures(0);
     setTurns(cachedTranscript ?? []);
     setAttachmentCache((held) => ({ ...held, recent: new Map(), metadata: new Map() }));
     setTurnsFresh(false);
@@ -2090,9 +2110,6 @@ export function SessionScreen({
     queueDeltasRef.current.clear();
     queueOrderRef.current = null;
     setQueued(client.cachedQueuedTurns(sid) ?? []);
-    setQueueMove(null);
-    setSendingQueued([]);
-    setQueuePaused(null);
     runningTurnRef.current = seed ?? null;
     const seededTurn = seed;
     endedTurnIdsRef.current = new Set(
@@ -2105,18 +2122,7 @@ export function SessionScreen({
     setEditingPaste(null);
     pasteCounterRef.current = 0;
     imageCounterRef.current = peekDraftMessage(draftMessageId).imageCounter ?? 0;
-    // The composer belongs to ONE session. Everything else here is reset per sid;
-    // leaving the prompt behind meant the text typed for the previous session
-    // stayed in the box, got re-recorded under THIS session's draft-message key,
-    // and then sent to the wrong session.
-    draftMessageReadyRef.current = false;
-    setDraftMessageReady(false);
-    setComposerNotice(null);
-    setError(null);
     readingRef.current = null;
-    setVoicePreview('');
-    setVoicePhase('idle');
-    setVoiceRequested(false);
     speechOutput.stop();
     const needsColdLoad = !fresh && cachedTranscript === null;
     // The mount run follows the opening layout effect, which can hold the sheet over a
@@ -2133,7 +2139,6 @@ export function SessionScreen({
     // session/visit change resets where the reader is.
     if (isNewVisit) {
       setReadingPlace(fresh ? null : readPlace(placeKey));
-      setJumpTarget(null);
       outlineLandingRef.current = null;
       scrollAnchorRef.current = null;
       setVisibleTurnCount(INITIAL_VISIBLE_TURNS);
@@ -2182,7 +2187,9 @@ export function SessionScreen({
   const [reasoning, setReasoning] = useState<Toggle | null>(() =>
     creation?.settings.reasoning_level ?? client.cachedSetting('reasoning_level', settingsTarget),
   );
-  const [reasoningBusy, setReasoningBusy] = useState(false);
+  const [pendingReasoning, setPendingReasoning] = useState<{ target: typeof settingsTarget; level: string | null }>();
+  const reasoningBusy = pendingReasoning?.target === settingsTarget;
+  const pendingLevel = reasoningBusy ? pendingReasoning.level : null;
   // With simplified thinking modes off, the chip lists the model's exact levels and
   // saves the pick in `reasoning_effort`.
   const [reasoningEffort, setReasoningEffort] = useState<Toggle | null>(() =>
@@ -2206,8 +2213,6 @@ export function SessionScreen({
   const ownSwitchWrites = useRef(new Map<string, number>());
   // The latest tap of each switch. Only its answer replaces what the switch shows.
   const switchTaps = useRef(new Map<string, number>());
-  // The level the user just asked for, shown until the gateway confirms it.
-  const [pendingLevel, setPendingLevel] = useState<string | null>(null);
 
   // The mount read goes over HTTP, so the first connect after open repeats it for
   // nothing. Count only a connect after a drop, or after a failed control read.
@@ -2218,8 +2223,6 @@ export function SessionScreen({
   useEffect(() => {
     ownSwitchWrites.current = new Map();
     switchTaps.current.clear();
-    setPendingLevel(null);
-    setReasoningBusy(false);
   }, [settingsTarget]);
 
   // A failed read is not a model capability. Retry the control data on reconnect,
@@ -2314,14 +2317,15 @@ export function SessionScreen({
     receive({ ...setting, enabled: !shown });
     const writes = ownSwitchWrites.current;
     writes.set(id, (writes.get(id) ?? 0) + 1);
+    const isCurrentTap = () => activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap;
     try {
       const saved = await client.setSetting(id, 'value', !shown, settingsTarget);
-      if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) {
+      if (isCurrentTap()) {
         receive(saved);
         clearSettingNotice(id);
       }
     } catch (e) {
-      if (activeSettingsTarget.current === settingsTarget && switchTaps.current.get(id) === tap) {
+      if (isCurrentTap()) {
         receive(setting);
         setComposerNotice({ settingId: id, message: (e as Error).message });
       }
@@ -2338,20 +2342,19 @@ export function SessionScreen({
     if (reasoningBusy) return;
     // Optimistic: the chip shows the pick at once, and the gateway's answer below
     // replaces it — a disagreement re-keys the word and plays the swap again.
-    setPendingLevel(value);
-    setReasoningBusy(true);
-    try {
-      const saved = await client.setSetting(setting.id, 'value', value, settingsTarget);
+    setPendingReasoning({ target: settingsTarget, level: value });
+    await client.setSetting(setting.id, 'value', value, settingsTarget).then((saved) => {
       if (activeSettingsTarget.current !== settingsTarget) return;
       if (setting.id === 'reasoning_effort') setReasoningEffort(saved);
       else setReasoning(saved);
       clearSettingNotice(setting.id);
-    } catch (e) {
+    }).catch((e: unknown) => {
       if (activeSettingsTarget.current !== settingsTarget) return;
       setComposerNotice({ settingId: setting.id, message: (e as Error).message });
-    }
-    setPendingLevel(null);
-    setReasoningBusy(false);
+    }).finally(() => {
+      if (activeSettingsTarget.current !== settingsTarget) return;
+      setPendingReasoning(undefined);
+    });
   }
 
   // Simplified thinking modes have three levels, so a tap steps to the next one.
@@ -2359,19 +2362,18 @@ export function SessionScreen({
     if (reasoningBusy) return;
     // Optimistic like `chooseReasoning`: the gateway's answer replaces the guess.
     const at = choices.indexOf(current);
-    setPendingLevel(choices[(at + 1) % choices.length] ?? null);
-    setReasoningBusy(true);
-    try {
-      const saved = await client.setSetting(setting.id, 'cycle', undefined, settingsTarget);
+    setPendingReasoning({ target: settingsTarget, level: choices[(at + 1) % choices.length] ?? null });
+    await client.setSetting(setting.id, 'cycle', undefined, settingsTarget).then((saved) => {
       if (activeSettingsTarget.current !== settingsTarget) return;
       setReasoning(saved);
       clearSettingNotice(setting.id);
-    } catch (e) {
+    }).catch((e: unknown) => {
       if (activeSettingsTarget.current !== settingsTarget) return;
       setComposerNotice({ settingId: setting.id, message: (e as Error).message });
-    }
-    setPendingLevel(null);
-    setReasoningBusy(false);
+    }).finally(() => {
+      if (activeSettingsTarget.current !== settingsTarget) return;
+      setPendingReasoning(undefined);
+    });
   }
 
   async function cycleResponseControl(
@@ -2385,21 +2387,20 @@ export function SessionScreen({
     const value = choices.length ? choices[(at + 1) % choices.length] : undefined;
     // Only the chip previews the change. The gateway still cycles its own saved value.
     setPendingCycles((current) => ({ ...current, [id]: { target: settingsTarget, value } }));
-    try {
-      const saved = await client.setSetting(setting.id, 'cycle', undefined, settingsTarget);
+    await client.setSetting(setting.id, 'cycle', undefined, settingsTarget).then((saved) => {
       if (activeSettingsTarget.current === settingsTarget) {
         receive(saved);
         clearSettingNotice(setting.id);
       }
-    } catch (e) {
+    }).catch((e: unknown) => {
       if (activeSettingsTarget.current === settingsTarget) {
         setComposerNotice({ settingId: setting.id, message: (e as Error).message });
       }
-    } finally {
+    }).finally(() => {
       setPendingCycles((current) => current[id]?.target === settingsTarget
         ? { ...current, [id]: undefined }
         : current);
-    }
+    });
   }
 
   // The picker's foot names the exact value, so a tap ends in the value it shows.
@@ -2436,7 +2437,7 @@ export function SessionScreen({
   // point of the swap.
   const reasoningPick = reasoningChoices(modelInfo, reasoning, reasoningEffort, simplifiedThinking);
   const reasoningLevel = pendingLevel ?? reasoningPick?.current ?? 'default';
-  const verbosityAvailable = modelInfo?.verbosity_style != null && verbosity;
+  const verbosityAvailable = modelInfo?.verbosity_style != null ? verbosity : null;
   // Only Claude adaptive thinking can show or omit its summary; Z.ai GLM cannot.
   const thinkingSummaryAvailable = modelInfo?.thinking_display_style != null && thinkingSummary;
 
@@ -2623,7 +2624,6 @@ export function SessionScreen({
 
   // A jump clamped at the end follows layout changes, not the next reader gesture.
   const jumpToEndRef = useRef(false);
-  const outlineLandingRef = useRef<{ seat: () => void; expires: number } | null>(null);
   const releasePin = useCallback(() => {
     jumpToEndRef.current = false;
     outlineLandingRef.current = null;
@@ -2636,7 +2636,6 @@ export function SessionScreen({
   // that loading earlier turns stays stable — so anchor it ourselves: remember
   // the turn at the top edge before the flip and put it back after, or simply
   // stay pinned to the bottom when that is where the reader was.
-  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
   // The frame in which `handleScroll` read the anchor. The observer below asks for the
   // same reading in the same frame, and the transcript is deep: one reading is enough.
   const anchorFrameRef = useRef(-1);
@@ -3271,8 +3270,6 @@ export function SessionScreen({
   // notice (Android) then say "Transcribed" until the next transcription starts.
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
-  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
-  const [dictationPreview, setVoicePreview] = useState('');
   const liveView = isVoiceHere && isLiveVoiceActive(deviceVoice) ? deviceVoice.view : null;
   const inVoice = liveVoiceActive || !!liveView;
   const voicePreview = liveView?.transcript ?? (voicePhase === 'idle' ? '' : dictationPreview);
@@ -3330,7 +3327,7 @@ export function SessionScreen({
       // writing it again would renew its seven-day lifetime on every wake.
       pendingVoiceRef.current = wav;
       if (!options.isOutboxRetry) await savePendingVoice(voiceMailboxId, wav);
-      try {
+      const decode = async () => {
         const engine = await chosenAsrEngine(capabilities);
         const transcript = options.socket ? await options.socket.finish(wav) : await client.transcribeVoice(sid, wav, {
           onProgress: (progress) => {
@@ -3359,6 +3356,10 @@ export function SessionScreen({
         } else if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');
         }
+      };
+      try {
+        await decode();
+        if (visit !== voiceVisitRef.current) return;
       } catch (cause) {
         if (visit !== voiceVisitRef.current) return;
         const message = (cause as Error).message;
@@ -3434,11 +3435,7 @@ export function SessionScreen({
         setVoicePhase('idle');
         return;
       }
-      try {
-        await transcribeVoice(wav, { socket: recording.socket });
-      } finally {
-        recording.socket?.close();
-      }
+      await transcribeVoice(wav, { socket: recording.socket }).finally(() => recording.socket?.close());
     },
     [transcribeVoice, voiceMailboxId],
   );
@@ -3504,7 +3501,6 @@ export function SessionScreen({
   // Audio the gateway has not turned into text yet — because the webview was
   // backgrounded mid-request, because the phone had no link, or because the app
   // was killed between the two. Drain it whenever the app is live again.
-  const voicePhaseRef = useRef(voicePhase);
   useEffect(() => {
     voicePhaseRef.current = voicePhase;
   });
@@ -3522,18 +3518,18 @@ export function SessionScreen({
     await transcribeVoice(wav, { isOutboxRetry: true });
   }, [transcribeVoice, voiceMailboxId]);
   useEffect(() => onWake(() => void retryPendingVoice()), [retryPendingVoice]);
+  const retryOnTimer = useEffectEvent(retryPendingVoice);
   // A gateway can recover without a browser online event or an app wake.
   useEffect(() => {
     if (!voiceFailures || voicePhase !== 'idle' || !pendingVoiceRef.current) return;
     const delay = Math.min(30_000, 1000 * 2 ** (voiceFailures - 1));
-    const timer = setTimeout(() => void retryPendingVoice(), delay);
+    const timer = setTimeout(() => void retryOnTimer(), delay);
     return () => clearTimeout(timer);
-  }, [voiceFailures, voicePhase, retryPendingVoice]);
+  }, [voiceFailures, voicePhase]);
   // Cold start / session switch: adopt whatever this session still owes.
   useEffect(() => {
     void retryPendingVoice();
   }, [retryPendingVoice]);
-  const retryPendingVoiceRef = useRef(retryPendingVoice);
   useEffect(() => {
     retryPendingVoiceRef.current = retryPendingVoice;
   });
@@ -3945,7 +3941,7 @@ export function SessionScreen({
     const unsubscribeConnection = subscriptions.subscribeConnection(setConnected, sid);
     const unsubscribeEvents = subscriptions.subscribeOpenSession(sid, (event) => {
       if (event.type === 'session.deleted') {
-        draftMessageReadyRef.current = false;
+        draftMessageReadyRef.current = null;
         runningTurnSidRef.current = '';
         eventQueue.length = 0;
         disposed = true;
@@ -4054,7 +4050,8 @@ export function SessionScreen({
             row.partial && row.position !== undefined && row.position < snapshot.turn!.iteration ? [row.position] : [])) } : null;
         // The opening page can cut through a digest. Wait for its head, not
         // for the live step. Never hide history already shown on reconnect.
-        setOpeningPrefix(held?.id === next?.id ? null : prefix);
+        const sameTurn = held?.id === next?.id;
+        setOpeningPrefix(sameTurn ? null : prefix);
         setPrefixRead(prefix);
         if (snapshot.turn?.is_truncated) elidedSteps.add(snapshot.turn.iteration);
         for (const frame of snapshot.turn?.frames ?? []) {
@@ -4462,8 +4459,7 @@ export function SessionScreen({
   // initial composer first would erase the very message we are about to restore.
   useEffect(() => {
     let cancelled = false;
-    draftMessageReadyRef.current = false;
-    setDraftMessageReady(false);
+    draftMessageReadyRef.current = null;
     watchDraftMessageExits();
     const stopWatching = watchRecordingErrors((key) => {
       if (key === draftMessageId) setError('Could not save this recording. Send it before closing the app.');
@@ -4480,8 +4476,8 @@ export function SessionScreen({
         pasteCounterRef.current = Math.max(pasteCounterRef.current, message.counter);
         imageCounterRef.current = Math.max(imageCounterRef.current, message.imageCounter ?? 0);
       }
-      draftMessageReadyRef.current = true;
-      setDraftMessageReady(true);
+      draftMessageReadyRef.current = draftMessageId;
+      setReadyDraft(draftMessageId);
     });
     // Leaving the screen is one of the moments the message must be on disk.
     return () => {
@@ -4489,13 +4485,13 @@ export function SessionScreen({
       cancelled = true;
       void flushDraftMessages();
     };
-  }, [draftMessageId]);
+  }, [draftMessageId, setAttachments, setPrompt]);
 
   // Keep the memory draft current before yielding to React. Disk writes remain
   // debounced by the store; leaving/backgrounding must not save an older snapshot.
   const recordComposerDraft = useCallback(
     (text: string) => {
-      if (!draftMessageReadyRef.current) return;
+      if (draftMessageReadyRef.current !== draftMessageId) return;
       writeDraftMessage(draftMessageId, {
         text,
         pastes: pastes.values(),
@@ -4504,7 +4500,7 @@ export function SessionScreen({
         counter: pasteCounterRef.current,
       });
     },
-    [draftMessageId, pastes, attachments],
+    [draftMessageId, pastes],
   );
 
   // Hydration, application edits and payload changes also update the draft. Read
@@ -4512,7 +4508,7 @@ export function SessionScreen({
   useEffect(() => {
     if (!draftMessageReady) return;
     recordComposerDraft(confirmedText(composerRef.current?.value ?? ''));
-  }, [confirmedText, draftMessageReady, prompt, recordComposerDraft]);
+  }, [attachments, confirmedText, draftMessageReady, prompt, recordComposerDraft]);
 
   // Every chooser ends the same way — the OS sheet, then the ONE gate, then the
   // composer's own notice — so only the picker itself varies. Keeping that shape
@@ -4994,8 +4990,8 @@ export function SessionScreen({
       await acquisition;
       const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current;
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
-      const engine = await chosenAsrEngine(capabilities);
       if (socket && preview) return;
+      const engine = await chosenAsrEngine(capabilities);
       const transcript = socket ? await socket.finish(wav) : await client.transcribeVoice(sid, wav, { signal, engine });
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       const words = transcript.text.trim();
@@ -5133,17 +5129,16 @@ export function SessionScreen({
     const visit = intakeGenerationRef.current;
     setUnarchiving(true);
     setUnarchiveError(null);
-    try {
-      const row = await client.setSessionArchived(sid, false);
+    await client.setSessionArchived(sid, false).then((row) => {
       if (visit !== intakeGenerationRef.current) return;
       archiveRevisionRef.current += 1;
       setSession(row);
       setRefusedDraft(null);
-    } catch (cause) {
+    }).catch((cause: unknown) => {
       if (visit === intakeGenerationRef.current) setUnarchiveError({ key: draftMessageId, message: (cause as Error).message });
-    } finally {
+    }).finally(() => {
       setUnarchiving(false);
-    }
+    });
   }
 
   async function send() {
@@ -5770,6 +5765,13 @@ export function SessionScreen({
   const shelvedAttachments = attachments.filter((attachment) => !isChip(attachment));
   // provider@label/model when the provider has several accounts: the account the session runs on.
   const modelLabel = routeText(modelPref?.model ? modelPref : defaultPref, modelFleet) ?? selectedModel;
+  const speedValue = speedCycle?.value ?? (typeof codexSpeedAvailable?.value === 'string'
+    ? codexSpeedAvailable.value
+    : codexSpeedAvailable?.enabled ? 'fast' : 'normal');
+  const verbosityValue = verbosityCycle?.value ?? (typeof verbosityAvailable?.value === 'string'
+    ? verbosityAvailable.value
+    : 'default');
+  const hasVerbosity = !!verbosityAvailable?.choices?.length;
   const responseControls: ComposerResponseControlsModel = {
     model: {
       value: modelLabel ?? 'model',
@@ -5806,12 +5808,10 @@ export function SessionScreen({
             choose: (value: string) => chooseReasoning(reasoningPick.setting, value),
           },
     verbosity:
-      verbosityAvailable && (verbosityAvailable.choices?.length ?? 0) > 0
+      verbosityAvailable && hasVerbosity
         ? {
             label: verbosityAvailable.label,
-            value: verbosityCycle?.value ?? (typeof verbosityAvailable.value === 'string'
-              ? verbosityAvailable.value
-              : 'default'),
+            value: verbosityValue,
             busy: Boolean(verbosityCycle),
             cycle: () => cycleResponseControl('verbosity', verbosityAvailable, setVerbosity),
           }
@@ -5831,9 +5831,7 @@ export function SessionScreen({
     speed: codexSpeedAvailable
       ? {
           label: 'Speed',
-          value: speedCycle?.value ?? (typeof codexSpeedAvailable.value === 'string'
-            ? codexSpeedAvailable.value
-            : codexSpeedAvailable.enabled ? 'fast' : 'normal'),
+          value: speedValue,
           busy: Boolean(speedCycle),
           cycle: () => codexSpeedAvailable.type === 'boolean'
             ? flipSwitch(codexSpeedAvailable, codexSpeedAvailable.enabled ?? false, setCodexSpeed)
@@ -5841,46 +5839,44 @@ export function SessionScreen({
         }
       : undefined,
   };
-  const pickerKnobs: PickerKnob[] = [];
-  if (codexSpeedAvailable && responseControls.speed) {
-    const isSwitch = codexSpeedAvailable.type === 'boolean';
-    pickerKnobs.push({
-      id: 'speed',
-      label: 'Speed',
-      value: responseControls.speed.value,
-      choices: isSwitch ? ['normal', 'fast'] : codexSpeedAvailable.choices ?? [],
-      busy: responseControls.speed.busy,
-      choose: async (value) => {
-        if (!isSwitch) return chooseResponseValue(codexSpeedAvailable, value, setCodexSpeed);
-        const on = codexSpeedAvailable.enabled ?? false;
-        if ((value === 'fast') !== on) await flipSwitch(codexSpeedAvailable, on, setCodexSpeed);
-      },
-    });
-  }
-  if (verbosityAvailable && responseControls.verbosity) {
-    pickerKnobs.push({
-      id: 'verbosity',
-      label: verbosityAvailable.label,
-      value: responseControls.verbosity.value,
-      choices: verbosityAvailable.choices ?? [],
-      busy: responseControls.verbosity.busy,
-      choose: (value) => chooseResponseValue(verbosityAvailable, value, setVerbosity),
-    });
-  }
-  if (thinkingSummaryAvailable) {
-    const shown = thinkingSummaryAvailable.enabled ?? true;
-    pickerKnobs.push({
-      id: 'thinking',
-      label: 'Thinking summary',
-      value: shown ? 'summarized' : 'omitted',
-      choices: ['summarized', 'omitted'],
-      busy: false,
-      choose: async (value) => {
-        if ((value === 'summarized') !== shown) await flipSwitch(thinkingSummaryAvailable, shown, setThinkingSummary);
-      },
-    });
-  }
-  const title = sessionTitle(session?.title, confirmedText(prompt), runningTurn?.request);
+  const isSwitch = codexSpeedAvailable?.type === 'boolean';
+  const speedKnob: PickerKnob | null = codexSpeedAvailable ? {
+    id: 'speed',
+    label: 'Speed',
+    value: speedValue,
+    choices: isSwitch ? ['normal', 'fast'] : codexSpeedAvailable.choices ?? [],
+    busy: Boolean(speedCycle),
+    choose: async (value) => {
+      if (!isSwitch) return chooseResponseValue(codexSpeedAvailable, value, setCodexSpeed);
+      const on = codexSpeedAvailable.enabled ?? false;
+      if ((value === 'fast') !== on) await flipSwitch(codexSpeedAvailable, on, setCodexSpeed);
+    },
+  } : null;
+  const verbosityKnob: PickerKnob | null = verbosityAvailable && hasVerbosity ? {
+    id: 'verbosity',
+    label: verbosityAvailable.label,
+    value: verbosityValue,
+    choices: verbosityAvailable.choices ?? [],
+    busy: Boolean(verbosityCycle),
+    choose: (value) => chooseResponseValue(verbosityAvailable, value, setVerbosity),
+  } : null;
+  const shown = thinkingSummaryAvailable ? thinkingSummaryAvailable.enabled ?? true : false;
+  const thinkingKnob: PickerKnob | null = thinkingSummaryAvailable ? {
+    id: 'thinking',
+    label: 'Thinking summary',
+    value: shown ? 'summarized' : 'omitted',
+    choices: ['summarized', 'omitted'],
+    busy: false,
+    choose: async (value) => {
+      if ((value === 'summarized') !== shown) await flipSwitch(thinkingSummaryAvailable, shown, setThinkingSummary);
+    },
+  } : null;
+  const pickerKnobs = [
+    ...(codexSpeedAvailable ? [speedKnob!] : []),
+    ...(verbosityAvailable && hasVerbosity ? [verbosityKnob!] : []),
+    ...(thinkingSummaryAvailable ? [thinkingKnob!] : []),
+  ];
+  const title = sessionTitle(session?.title, prompt, runningTurn?.request);
   const runningTurnId = runningTurn?.id;
   // Which turns can be PAINTED at all, measured BEFORE the render window.
   //
@@ -6050,13 +6046,11 @@ export function SessionScreen({
   const listedApps = useMemo(() => sessionApps(sessionAppViews), [sessionAppViews]);
   const [appsAsked, setAppsAsked] = useState(0);
   const [launchers, setLaunchers] = useState<Awaited<ReturnType<GatewayClient['sessionAppLaunchers']>>>([]);
-  const refreshAppLaunchers = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const apps = await client.sessionAppLaunchers(sid, signal);
+  const refreshAppLaunchers = useCallback((signal?: AbortSignal) => {
+    // Discovery is optional; the menu still lists open Views.
+    return client.sessionAppLaunchers?.(sid, signal).then((apps) => {
       if (!signal?.aborted) setLaunchers(apps);
-    } catch {
-      // Discovery is optional; the menu still lists open Views.
-    }
+    }).catch(() => undefined);
   }, [client, sid]);
   useEffect(() => {
     const controller = new AbortController();
@@ -6136,17 +6130,18 @@ export function SessionScreen({
     setPanelChoice(!(isPanelOpen && selectedTab === 'review'));
     setSideTab('review');
   }, [pickedApp?.slot, setPickedAppId, isPanelOpen, selectedTab, setPanelChoice, setSideTab]);
+  const reviewShortcut = useEffectEvent(toggleReview);
   useEffect(() => {
     if (!reviewAvailable || !isActive) return;
     const onReviewKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey) return;
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'd') return;
       event.preventDefault();
-      toggleReview();
+      reviewShortcut();
     };
     window.addEventListener('keydown', onReviewKey);
     return () => window.removeEventListener('keydown', onReviewKey);
-  }, [reviewAvailable, toggleReview, isActive]);
+  }, [reviewAvailable, isActive]);
   const watching = liveViews.at(-1)?.title ?? null;
   // The sender's own copy of a recording has its bytes but not the local transcript
   // the gateway started at upload. Revalidate while that transcript is pending; the
@@ -6366,16 +6361,24 @@ export function SessionScreen({
   };
   // Comments on lines of open files. They stay when a tab closes; a prompt takes them all.
   const [fileComments, setFileComments] = useState<FileComment[]>([]);
-  const addFileComment = (comment: Omit<FileComment, 'id'>) => setFileComments((comments) => [...comments, fileComment(comment)]);
-  const dropFileComment = (id: string) => setFileComments((comments) => comments.filter((comment) => comment.id !== id));
+  const addFileComment = useCallback((comment: Omit<FileComment, 'id'>) => {
+    const next = fileComment(comment);
+    setFileComments((comments) => [...comments, next]);
+  }, []);
+  const dropFileComment = useCallback((id: string) => {
+    setFileComments((comments) => comments.filter((comment) => comment.id !== id));
+  }, []);
   const appendToPrompt = useCallback((text: string) => {
     setPrompt((current) => [current.trimEnd(), text].filter(Boolean).join('\n\n'));
     requestAnimationFrame(() => composerRef.current?.focus());
   }, [setPrompt]);
-  const promptFileComments = (text: string) => {
+  const promptFileComments = useCallback((text: string) => {
     appendToPrompt(text);
     setFileComments([]);
-  };
+  }, [appendToPrompt]);
+  const codeComments = useMemo(() => ({
+    comments: fileComments, onAdd: addFileComment, onDrop: dropFileComment, onPrompt: promptFileComments,
+  }), [fileComments, addFileComment, dropFileComment, promptFileComments]);
   const promptDesign = useCallback((text: string, label: string) => {
     closeArtifacts();
     const annotation = designAnnotation(++pasteCounterRef.current, text, label);
@@ -6515,11 +6518,10 @@ export function SessionScreen({
     sessionAgentName,
   ]);
   // A row that lands by another read (the reconcile tick, a reopen) retires the copy too.
+  if (settlingTurn && !settlingShown) setSettlingTurn(null);
   useEffect(() => {
-    if (!settlingTurn || settlingShown) return;
-    settlingTurnRef.current = null;
-    setSettlingTurn(null);
-  }, [settlingTurn, settlingShown]);
+    if (!settlingTurn) settlingTurnRef.current = null;
+  }, [settlingTurn]);
   // Rows are about to land ABOVE the viewport. Stopping the follow is all this
   // has to do: the anchor observer holds the reader's line for every mutation.
   const anchorPrepend = () => {
@@ -6685,10 +6687,8 @@ export function SessionScreen({
   // on screen, held outside the render window, or still on the gateway. The target
   // waits until the layout effect below finds its row mounted, and then puts it at
   // the top of the transcript. A turn still on the gateway is paged in first.
-  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const revealRef = useRef<{ hit: TranscriptHit; done: (found: boolean) => void; stop: AbortController } | null>(null);
   const feedFocusRef = useRef<string | null>(null);
-  const jumpPagingRef = useRef<{ id: string; index: number; attempted: boolean } | null>(null);
   // Reads only refs and state setters, so one function serves every render.
   const cancelSearchReveal = useCallback(() => {
     const pending = revealRef.current;
@@ -7066,7 +7066,7 @@ export function SessionScreen({
 
   // Recorded audio for a model comes from the + menu. The microphone only dictates.
   const recordAudio = nativeAudio && voicePhase === 'idle';
-  const renderVoiceControl = () => (
+  const voiceControl = (
     <>
       {voiceSupported && (
         <Button
@@ -7743,7 +7743,7 @@ export function SessionScreen({
                       }
                       recordComposerDraft(text);
                       startTransition(() => {
-                        setPromptSnapshot(text);
+                        setPromptSnapshot(confirmedText(text));
                         setCaret(position);
                         setSlashIndex(0);
                         setSlashDismissed(false);
@@ -7929,7 +7929,7 @@ export function SessionScreen({
                     commands={attachmentCommands}
                   />
                   {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
-                  {!inVoice && renderVoiceControl()}
+                  {!inVoice && voiceControl}
                   <div className="contents" ref={setVoiceToolbar} />
                   </div>
                   {isActive && (nativeAudio || videoRoute) && (
@@ -8036,7 +8036,7 @@ export function SessionScreen({
       <OpenPathContext.Provider value={openPath}>
         <OpenSessionContext.Provider value={onOpenSession}>
         <ArtifactLinkContext.Provider value={artifactLinks}>
-        <CodeCommentsContext.Provider value={{ comments: fileComments, onAdd: addFileComment, onDrop: dropFileComment, onPrompt: promptFileComments }}>
+        <CodeCommentsContext.Provider value={codeComments}>
           <ProviderSettingsContext.Provider value={onManageProviders}>
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
               <SessionLinksContext.Provider value={client}>

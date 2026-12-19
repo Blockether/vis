@@ -46,7 +46,7 @@ export function CouncilReplyScene({ state, ready }: { state: string; ready: () =
   useEffect(() => {
     void (async () => {
       await frame();
-      const chip = document.querySelector<HTMLElement>('[data-council] [role=button]');
+      const chip = document.querySelector<HTMLElement>('[data-council] [data-slot="inline-button"]');
       if (state === 'open') chip?.click();
       if (state === 'hover') {
         chip?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));

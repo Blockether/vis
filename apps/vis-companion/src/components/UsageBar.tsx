@@ -9,7 +9,7 @@ import { AlertIcon, AppIcon, ChevronIcon } from './icons';
 import { legacyQuotaValue } from './provider-limits';
 import { useProviderFleet } from './ProviderAuth';
 import { ButtonBase } from './ui/button';
-import { useDialogFocus } from './ui/dialog';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';
 
 function resetIn(ms: number) {

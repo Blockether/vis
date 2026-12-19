@@ -5,7 +5,7 @@ import { cn } from '../lib/utils';
 import { SidebarTabIcon } from './icons';
 import { FileFinder } from './FileFinder';
 import { CloseButton } from './ui/button';
-import { sessionBarClass } from './SessionHeader';
+import { sessionBarClass } from './session-bar';
 import { BandActionsContext } from './ui/band-slot';
 import { Tabs } from './ui/tabs';
 

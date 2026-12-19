@@ -1,3 +1,4 @@
+import { TraceGrowthContext } from './trace-growth';
 import { flushSync } from 'react-dom';
 import {
   Children,
@@ -107,7 +108,8 @@ import remarkBreaks from 'remark-breaks';
 import { councilMarkdown } from '../lib/council-markdown';
 import { inlineChip } from './ui/inline-chip-variants';
 import { FileReferenceChip } from './FileReferenceChip';
-import { CommandChip, leadingCommand, SlashCatalog } from './CommandChip';
+import { leadingCommand, SlashCatalog } from './slash-catalog';
+import { CommandChip } from './CommandChip';
 import { copyWithPastes, parseUserMessage, pasteChipLabel, type UserMessagePart } from '../lib/paste';
 import { useMediaMatch } from '../lib/fit-rows';
 import { NARROW_SCREEN } from '../lib/transcript-outline';
@@ -3838,8 +3840,6 @@ function iterationAttachment(
   };
 }
 
-export const TraceGrowthContext = createContext<(() => void) | null>(null);
-
 export const IterationTrace = memo(function IterationTrace({
   iterations,
   answered = NOTHING_ANSWERED,
@@ -6398,13 +6398,13 @@ function InlineChip({
   // A press pins the peek unless the chip opens its own viewer.
   const [pinned, setPinned] = useState(false);
   useHoldChunk(at !== null);
-  const chipRef = useRef<HTMLSpanElement>(null);
+  const chipRef = useRef<HTMLLabelElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const close = () => {
     window.clearTimeout(hoverTimer.current);
     setAt(null);
-    if (pinned) chipRef.current?.focus({ preventScroll: true });
+    if (pinned) chipRef.current?.control?.focus({ preventScroll: true });
     setPinned(false);
   };
   useLayoutEffect(() => {
@@ -6476,7 +6476,7 @@ function InlineChip({
         }}
         className={kind === 'council'
           ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'emphasis-regular text-you-role' : 'emphasis-heading text-accent-ink'}`
-          : inlineChip({ className: `mr-(--layout-hairline) hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent ${SELECTED_CHIP}` })}
+          : inlineChip({ className: `mr-(--layout-hairline) hover:underline data-[expanded=true]:underline ${SELECTED_CHIP}` })}
       >
         {icon}
         {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
@@ -6498,7 +6498,7 @@ function InlineChip({
             event.stopPropagation();
             close();
           }}
-          className={kind === 'council' ? 'border-dialog-edge/40 shadow-md outline-none' : 'outline-none'}
+          className={kind === 'council' ? 'border-dialog-edge/40 shadow-float outline-none' : 'outline-none'}
         >
           <CloseButton
             aria-label={`Close ${label}`}

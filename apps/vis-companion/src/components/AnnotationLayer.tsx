@@ -104,23 +104,7 @@ interface Draft {
   text: string;
 }
 
-export function AnnotationLayer({
-  ref,
-  active,
-  color,
-  tool = 'pen',
-  redraw = false,
-  zoom = 1,
-  size = 1,
-  className = '',
-  label = 'Drawing layer',
-  textColorAt,
-  onCropRestore,
-  onSelectionChange,
-  onStrokesChange,
-  onUndoChange,
-  onRedoChange,
-}: {
+type AnnotationProps = {
   ref?: Ref<AnnotationSurface>;
   /** Off, the sheet is inert and every pointer reaches the picture below it. */
   active: boolean;
@@ -140,7 +124,22 @@ export function AnnotationLayer({
   onStrokesChange?: (count: number) => void;
   onUndoChange?: (available: boolean) => void;
   onRedoChange?: (available: boolean) => void;
-}) {
+};
+
+function useAnnotationSurface({
+  ref,
+  active,
+  color,
+  tool = 'pen',
+  redraw = false,
+  size = 1,
+  textColorAt,
+  onCropRestore,
+  onSelectionChange,
+  onStrokesChange,
+  onUndoChange,
+  onRedoChange,
+}: AnnotationProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const source = useRef<string | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
@@ -574,10 +573,7 @@ export function AnnotationLayer({
   );
 
   // Leaving the text tool, or the editor, keeps what was typed.
-  const finishText = useEffectEvent(commitDraft);
-  useEffect(() => {
-    finishText();
-  }, [active, tool]);
+  useCommitOnToolChange(active, tool, commitDraft);
 
   function begin(event: ReactPointerEvent<HTMLCanvasElement>): void {
     const canvas = canvasRef.current;
@@ -616,6 +612,25 @@ export function AnnotationLayer({
     }
   }
 
+  function changeText(text: string) {
+    if (!draft) return;
+    const next = { ...draft, text };
+    draftRef.current = next;
+    setDraft(next);
+  }
+  return { canvasRef, begin, extend, finish, selected, draft, changeText, typed, commitDraft };
+}
+
+function useCommitOnToolChange(active: boolean, tool: Tool, commit: () => void) {
+  const finish = useEffectEvent(commit);
+  useEffect(() => {
+    finish();
+  }, [active, tool]);
+}
+
+export function AnnotationLayer(props: AnnotationProps) {
+  const { active, tool = 'pen', zoom = 1, className = '', label = 'Drawing layer' } = props;
+  const { canvasRef, begin, extend, finish, selected, draft, changeText, typed, commitDraft } = useAnnotationSurface(props);
   const cursor =
     tool === 'select' ? 'pointer-events-none' : tool === 'text' ? 'cursor-text' : 'cursor-crosshair';
 
@@ -649,11 +664,7 @@ export function AnnotationLayer({
           rows={1}
           value={draft.text}
           ref={(field) => field?.focus({ preventScroll: true })}
-          onChange={(event) => {
-            const next = { ...draft, text: event.target.value };
-            draftRef.current = next;
-            setDraft(next);
-          }}
+          onChange={(event) => changeText(event.target.value)}
           onKeyDown={typed}
           onBlur={commitDraft}
           onPointerDown={(event) => event.stopPropagation()}

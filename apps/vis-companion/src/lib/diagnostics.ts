@@ -608,23 +608,19 @@ async function readRetainedLogs(): Promise<string[]> {
       (left.mtime ?? left.ctime ?? 0) - (right.mtime ?? right.ctime ?? 0) ||
       left.name.localeCompare(right.name),
   );
-  const chunks: string[] = [];
-  for (const file of files) {
+  return Promise.all(files.map(async (file) => {
     try {
-      chunks.push(await readLogFile(file));
+      return await readLogFile(file);
     } catch (cause) {
-      chunks.push(
-        `${JSON.stringify({
+      return `${JSON.stringify({
           schema: SCHEMA,
           level: 'error',
           scope: 'diagnostics',
           event: 'log_read_failed',
           details: { file: file.name, error: safeValue(errorOf(cause)) },
-        })}\n`,
-      );
+      })}\n`;
     }
-  }
-  return chunks;
+  }));
 }
 
 /** Flush, bundle and hand retained app logs to the platform share sheet or browser download. */

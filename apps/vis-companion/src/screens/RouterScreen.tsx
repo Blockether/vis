@@ -148,80 +148,14 @@ export function ProviderRouterDialog({
   reasoning,
   knobs,
 }: Props) {
-  // The session's project decides the providers that only projects register (#410).
-  const fleet = useProviderFleet(client, sid);
+  const { fleet, pref, pick, picking } = useModelSelection({ client, sid, pin, onChoose, onPicked, onClose });
   const { providers, err, note } = fleet;
-  const [pinned, setPref] = useState<ModelPref | null>(null);
-  const pref = onChoose ? null : pin === undefined ? pinned : pin;
   const canPick = Boolean(sid || onChoose);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [picking, setPicking] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const at = useAnchorPosition(anchor);
   // Reset hints are coarse: render once a minute.
   const now = useClock(true, 60_000);
-
-  const loadPref = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!sid) return;
-      try {
-        const current = await client.sessionModel(sid, signal);
-        if (signal) {
-          if (signal.aborted) return;
-        }
-        setPref(current);
-      } catch {
-        // The fleet is the point of this dialog: an unreadable pin paints as
-        // "no model pinned" instead of blocking the picker.
-      }
-    },
-    [client, sid],
-  );
-
-  useEffect(() => {
-    if (pin !== undefined) return;
-    const controller = new AbortController();
-    void loadPref(controller.signal);
-    return () => controller.abort();
-  }, [loadPref, pin]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  async function choose(next: ModelPref, key: string) {
-    setPicking(key);
-    await (async () => {
-      if (await onChoose!(next)) onClose();
-    })().finally(() => {
-      setPicking(null);
-    });
-  }
-
-  // `account` only when the person picked one; the gateway router picks otherwise.
-  // A refused pick shows its error; the picker never tries another account.
-  async function pick(provider: RouterProvider, model: string, account?: string) {
-    if (onChoose) return choose({ provider: provider.id, model }, `${provider.id}:${model}`);
-    if (!sid) return;
-    setPicking(rowKey(provider.id, model, account));
-    try {
-      const next = await client.setSessionModel(sid, provider.id, model, account);
-      setPref(next);
-      if (next) {
-        if (onPicked) onPicked(next);
-      }
-      onClose();
-    } catch (e) {
-      fleet.setErr((e as Error).message);
-    }
-    setPicking(null);
-  }
 
   const isPinned = (provider: RouterProvider, model: string, account?: string) =>
     pref?.provider === provider.id && pref?.model === model && (pref?.account ?? undefined) === account;
@@ -269,11 +203,6 @@ export function ProviderRouterDialog({
         {mark}
       </ButtonBase>
     );
-    // Reasoning leads the foot; the other next-turn knobs follow it.
-    const footKnobs = [
-      ...(reasoning && reasoning.choices.length > 0 ? [{ key: 'reasoning', Icon: ReasoningIcon, knob: reasoning }] : []),
-      ...(knobs ?? []).map((knob) => ({ key: knob.id, Icon: KNOB_ICONS[knob.id], knob })),
-    ];
     return (
       <Popover open onOpenChange={(open) => !open && onClose()}>
         <PopoverContent
@@ -364,47 +293,14 @@ export function ProviderRouterDialog({
               </div>
             </div>
           </div>
-          {footKnobs.length > 0 && (
-            <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-sm)">
-              {footKnobs.map(({ key, Icon, knob }) => (
-                <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
-                  <Icon className="size-3.5 text-muted" />
-                  <span className="text-muted max-sm:sr-only">{knob.label}</span>
-                  <div className="flex gap-(--layout-hairline)">
-                    {knob.choices.map((choice) => (
-                      <ButtonBase
-                        key={choice}
-                        type="button"
-                        disabled={knob.busy}
-                        aria-pressed={choice === knob.value}
-                        onClick={() => void knob.choose(choice)}
-                        className="app-focus-ring h-7 px-(--layout-control) capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
-                      >
-                        {choice}
-                      </ButtonBase>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <ModelControls reasoning={reasoning} knobs={knobs} />
         </PopoverContent>
       </Popover>
     );
   }
 
   return (
-    // A model pick is a QUESTION — six provider rows, and the models under one of
-    // them — so it opens in the sheet a question opens in: up from the bottom edge,
-    // as tall as it needs and no taller. It used to hand-roll its own scrim around a
-    // panel pinned at 92% of the glass, which put half a phone of empty paper between
-    // the last provider and the two verbs welded to its foot.
-    //
-    // The pin it writes belongs to ONE session (`setSessionModel`), so the sheet stands
-    // in THAT session's pane (`within="session"`). Reported on a wide window: centred on
-    // the whole application it straddled the session list beside the transcript, dimming
-    // and covering a list this pick has nothing to do with.
-    // A model setting belongs to no session, so its picker stands over the settings.
+    // Session picks stay in their pane. Settings picks cover the app.
     <Dialog variant="fit" within={onChoose ? 'app' : 'session'} onOpenChange={onClose}>
       <DialogContent
         title="Model"
@@ -533,6 +429,111 @@ export function ProviderRouterDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function ModelControls({ reasoning, knobs }: Pick<Props, 'reasoning' | 'knobs'>) {
+  // Reasoning leads the foot; the other next-turn knobs follow it.
+  const footKnobs = [
+    ...(reasoning && reasoning.choices.length > 0 ? [{ key: 'reasoning', Icon: ReasoningIcon, knob: reasoning }] : []),
+    ...(knobs ?? []).map((knob) => ({ key: knob.id, Icon: KNOB_ICONS[knob.id], knob })),
+  ];
+  if (!footKnobs.length) return null;
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-gutter) py-(--layout-sm)">
+      {footKnobs.map(({ key, Icon, knob }) => (
+        <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
+          <Icon className="size-3.5 text-muted" />
+          <span className="text-muted max-sm:sr-only">{knob.label}</span>
+          <div className="flex gap-(--layout-hairline)">
+            {knob.choices.map((choice) => (
+              <ButtonBase
+                key={choice}
+                type="button"
+                disabled={knob.busy}
+                aria-pressed={choice === knob.value}
+                onClick={() => void knob.choose(choice)}
+                className="app-focus-ring h-7 px-(--layout-control) capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
+              >
+                {choice}
+              </ButtonBase>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function useModelSelection({ client, sid, pin, onChoose, onPicked, onClose }: Pick<Props,
+  'client' | 'sid' | 'pin' | 'onChoose' | 'onPicked' | 'onClose'>) {
+  // The session's project decides the providers that only projects register (#410).
+  const fleet = useProviderFleet(client, sid);
+  const [pinned, setPref] = useState<ModelPref | null>(null);
+  const pref = onChoose ? null : pin === undefined ? pinned : pin;
+  const [picking, setPicking] = useState<string | null>(null);
+  const loadPref = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!sid) return;
+      try {
+        const current = await client.sessionModel(sid, signal);
+        if (signal) {
+          if (signal.aborted) return;
+        }
+        setPref(current);
+      } catch {
+        // The fleet is the point of this dialog: an unreadable pin paints as
+        // "no model pinned" instead of blocking the picker.
+      }
+    },
+    [client, sid],
+  );
+
+  useEffect(() => {
+    if (pin !== undefined) return;
+    const controller = new AbortController();
+    void loadPref(controller.signal);
+    return () => controller.abort();
+  }, [loadPref, pin]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  async function choose(next: ModelPref, key: string) {
+    setPicking(key);
+    await (async () => {
+      if (await onChoose!(next)) onClose();
+    })().finally(() => {
+      setPicking(null);
+    });
+  }
+
+  // `account` only when the person picked one; the gateway router picks otherwise.
+  // A refused pick shows its error; the picker never tries another account.
+  async function pick(provider: RouterProvider, model: string, account?: string) {
+    if (onChoose) return choose({ provider: provider.id, model }, `${provider.id}:${model}`);
+    if (!sid) return;
+    setPicking(rowKey(provider.id, model, account));
+    try {
+      const next = await client.setSessionModel(sid, provider.id, model, account);
+      setPref(next);
+      if (next) {
+        if (onPicked) onPicked(next);
+      }
+      onClose();
+    } catch (e) {
+      fleet.setErr((e as Error).message);
+    }
+    setPicking(null);
+  }
+
+  return { fleet, pref, pick, picking };
 }
 
 function rowKey(provider: string, model: string, account?: string): string {

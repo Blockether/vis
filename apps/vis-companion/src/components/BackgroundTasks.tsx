@@ -49,10 +49,33 @@ type BackgroundProps = {
 };
 
 export function BackgroundTasks(props: BackgroundProps & { children: (panel: ReactNode) => ReactNode }) {
-  const { subscriptions, sid, enabled, open, onOpen, onClose } = props;
-  const [now, setNow] = useState(() => Date.now());
+  const { sid, enabled, open, onOpen, onClose } = props;
   const [detail, setDetail] = useState<Detail>('list');
   if ((!open || !enabled) && detail !== 'list') setDetail('list');
+  const { tasks, agents, showInternal, all, setInternalSid, now, setNow } = useTaskRows(props);
+
+  const { visible, setHolding } = useTaskTab(enabled, open, tasks.length);
+  useCommands({
+    'toggle-internal-tasks': enabled && (showInternal || !!all?.some((task) => task.origin?.extension)) && (() => {
+      setInternalSid(showInternal ? undefined : sid);
+      setNow(Date.now());
+      setDetail('list');
+      setHolding(false);
+    }),
+    [TOGGLE]: visible && (open ? onClose : onOpen),
+    [STOP_ALL]: visible && (tasks.length > 0 || (open && agents.length > 0)) && (() => {
+      setDetail('confirm');
+      onOpen();
+    }),
+  });
+
+  return props.children(visible ? (
+    <ProcessPanel key={String(showInternal)} {...props} tasks={tasks} agents={agents} now={now} detail={detail} setDetail={setDetail} />
+  ) : null);
+}
+
+function useTaskRows({ subscriptions, sid, enabled }: BackgroundProps) {
+  const [now, setNow] = useState(() => Date.now());
   const subscribe = useCallback((notify: () => void) => {
     if (!enabled) return () => {};
     let previous = subscriptions.tasks(sid);
@@ -92,28 +115,7 @@ export function BackgroundTasks(props: BackgroundProps & { children: (panel: Rea
     return () => window.clearTimeout(timer);
   }, [next]);
 
-  // Keep the tab while the open panel still shows finished rows.
-  const [holding, setHolding] = useState(false);
-  const keepRows = enabled && open && (tasks.length > 0 || holding);
-  if (holding !== keepRows) setHolding(keepRows);
-  const visible = enabled && (tasks.length > 0 || keepRows);
-  useCommands({
-    'toggle-internal-tasks': enabled && (showInternal || !!all?.some((task) => task.origin?.extension)) && (() => {
-      setInternalSid(showInternal ? undefined : sid);
-      setNow(Date.now());
-      setDetail('list');
-      setHolding(false);
-    }),
-    [TOGGLE]: visible && (open ? onClose : onOpen),
-    [STOP_ALL]: visible && (tasks.length > 0 || (open && agents.length > 0)) && (() => {
-      setDetail('confirm');
-      onOpen();
-    }),
-  });
-
-  return props.children(visible ? (
-    <ProcessPanel key={String(showInternal)} {...props} tasks={tasks} agents={agents} now={now} detail={detail} setDetail={setDetail} />
-  ) : null);
+  return { tasks, agents, showInternal, all, setInternalSid, now, setNow };
 }
 
 type Detail = 'list' | 'confirm' | 'output';
@@ -382,11 +384,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         }}>
         <div className="mb-(--layout-lg) break-all emphasis-strong"><span aria-hidden className="text-accent">{task.kind === 'shell' && !repl ? '$' : '›'} </span>{name}</div>
         {failed && <p role="alert" className="text-code-error">Could not read the output.</p>}
-        <div className="text-code-duration">
-          {lines === undefined && !failed && 'Reading the output…'}
-          {lines === null && 'This task keeps no output.'}
-          {lines?.length === 0 && (ended ? 'No output.' : repl ? 'Evaluation results appear in the conversation.' : 'No output yet.')}
-        </div>
+        <div className="text-code-duration">{outputHint(lines, failed, ended, repl)}</div>
         {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all face-app">{text}</pre>}
       </div>
       <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-gutter) py-(--layout-sm) type-trace-caption text-dialog-hint">
@@ -408,4 +406,20 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
       </DialogContent>
     </Dialog>
   );
+}
+
+function outputHint(lines: readonly string[] | null | undefined, failed: boolean, ended: boolean, repl: boolean) {
+  if (lines === undefined) return failed ? null : 'Reading the output…';
+  if (lines === null) return 'This task keeps no output.';
+  if (lines.length) return null;
+  if (ended) return 'No output.';
+  return repl ? 'Evaluation results appear in the conversation.' : 'No output yet.';
+}
+
+function useTaskTab(enabled: boolean, open: boolean, count: number) {
+  // Keep the tab while the open panel still shows finished rows.
+  const [holding, setHolding] = useState(false);
+  const keepRows = enabled && open && (count > 0 || holding);
+  if (holding !== keepRows) setHolding(keepRows);
+  return { visible: enabled && (count > 0 || keepRows), setHolding };
 }

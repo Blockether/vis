@@ -1,4 +1,5 @@
-import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react';
+import { CodeCommentsContext } from './code-comments';
+import { memo, useContext, useEffect, useMemo, useState } from 'react';
 
 import { commentLines, fileCommentsPrompt } from '../lib/file-comments';
 import type { FileWindow } from '../lib/types';
@@ -8,14 +9,8 @@ import { readArtifactText } from './TextArtifact';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 
-/** The comments of the session on lines of files, and the way to send them as a prompt. */
-export type CodeComments = LineComments & { onPrompt: (text: string) => void };
-
-/** The session's comments; without it, code reads without comments. */
-export const CodeCommentsContext = createContext<CodeComments | null>(null);
-
 /** The lines of a text as the window the file reader paints. */
-export function codeWindow(name: string, text: string): FileWindow {
+function codeWindow(name: string, text: string): FileWindow {
   const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
   return { kind: 'text', path: name, size_bytes: text.length, line: 1, first_line: 1, lines, is_truncated: false };
 }

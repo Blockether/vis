@@ -28,7 +28,9 @@ describe('SessionHeader', () => {
     expect(heading.nextElementSibling).toBe(trigger);
     expect(trigger.querySelector('svg')).toHaveClass('lucide-chevron-down');
     expect(document.querySelector('.lucide-ellipsis-vertical')).toBeNull();
-    fireEvent.click(heading);
+    const title = within(heading).getByRole('button', { name: model.title });
+    expect(title).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(title);
     expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();
   });
 

@@ -76,7 +76,7 @@ it.each([UserMessage, Markdown])('opens a marked session from transcript prose (
 
 /** The links of a rendered message in order: a web link by its href, a file link by its text. */
 function links(container: HTMLElement): string[] {
-  return [...container.querySelectorAll('a, span[role="button"]')].map(
+  return [...container.querySelectorAll('a, [data-slot="inline-button"]')].map(
     (link) => link.getAttribute('href') ?? link.textContent ?? '',
   );
 }
@@ -123,13 +123,13 @@ it('keeps a file URL as text when its encoding does not decode', () => {
       <UserMessage>{'Broken file:///tmp/a%E0%A4%A.mp3 here'}</UserMessage>
     </OpenPathContext.Provider>,
   );
-  expect(view.container.querySelector('a, [role="button"]')).toBeNull();
+  expect(view.container.querySelector('a, [data-slot="inline-button"]')).toBeNull();
   expect(view.container.textContent).toContain('Broken file:///tmp/a%E0%A4%A.mp3 here');
 });
 
 it('keeps a file URL as text when nothing can open it', () => {
   const view = render(<UserMessage>{'See file:///tmp/a.mp3 now'}</UserMessage>);
-  expect(view.container.querySelector('a, [role="button"]')).toBeNull();
+  expect(view.container.querySelector('a, [data-slot="inline-button"]')).toBeNull();
   expect(view.container.textContent).toContain('See file:///tmp/a.mp3 now');
 });
 
@@ -177,7 +177,7 @@ it('opens the file preview from a model link that names an absolute path', () =>
   cleanup();
   // Without an opener the path stays text, never a link to the gateway origin.
   const plain = render(<Markdown>{'Play [ton](/var/folders/x/tone.mp3) or [root](/) now.'}</Markdown>);
-  expect(plain.container.querySelector('a, [role="button"]')).toBeNull();
+  expect(plain.container.querySelector('a, [data-slot="inline-button"]')).toBeNull();
   expect(plain.container.textContent).toContain('Play ton or root now.');
 });
 
@@ -246,5 +246,5 @@ it('preserves the full address of a bare mail link', () => {
 it.each(['t3code://threads/remote/abc', 't3code-beta://new'])('leaves %s as text', (url) => {
   const view = render(<Markdown>{`${url} [thread](${url})`}</Markdown>);
   expect(view.container.textContent).toBe(url + ' thread');
-  expect(view.container.querySelector('a, [role="button"]')).toBeNull();
+  expect(view.container.querySelector('a, [data-slot="inline-button"]')).toBeNull();
 });

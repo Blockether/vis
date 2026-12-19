@@ -367,6 +367,10 @@ interface AppProps {
   launch?: WebLaunch | null;
 }
 
+function sessionRoot(origin: Parameters<typeof projectPath>[0]) {
+  return projectPath(origin) || undefined;
+}
+
 export function App({ launch = null }: AppProps = {}) {
   // Warm the split screens once the shell is up — off the critical path, so the
   // launch frame stays the list and the first tap still opens instantly.
@@ -632,7 +636,7 @@ export function App({ launch = null }: AppProps = {}) {
     try {
       const origin = await client.session(sid);
       const created = await client.createSession({
-        root: projectPath(origin) || undefined,
+        root: sessionRoot(origin),
         idempotencyKey: `companion:${randomUuid()}`,
       });
       setNewHere({ isBusy: false, error: null });
@@ -900,9 +904,10 @@ export function App({ launch = null }: AppProps = {}) {
 
   useEffect(() => {
     // Keep the splash bounded while the stored gateways are restored.
+    let cancelled = false;
     let revealed = false;
     const reveal = () => {
-      if (revealed) return;
+      if (cancelled || revealed) return;
       revealed = true;
       setReady(true);
     };
@@ -913,17 +918,22 @@ export function App({ launch = null }: AppProps = {}) {
       try {
         const conn = await connectWebLaunch(window.location.origin, launch);
         await refresh();
+        if (cancelled) return;
         setActive(conn);
         // The first route reads the address: a launch that names a session opens it.
         if (launch.open) window.history.replaceState(window.history.state, '', launch.open);
       } catch (error) {
         await refresh();
+        if (cancelled) return;
         setLaunchNotice(error instanceof Error ? error.message : String(error));
         window.history.replaceState(window.history.state, '', '#/');
       }
     };
     void boot().finally(reveal);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [refresh, launch]);
 
   // The palette is STATIC CSS shipped with the app, so the first frame paints from
@@ -1473,9 +1483,6 @@ export function App({ launch = null }: AppProps = {}) {
     };
   });
 
-  const machineActions = useMemo(() => (
-    <SessionActions onAppSettings={openSettings} />
-  ), [openSettings]);
   // Cmd/Ctrl+F opens the one search; the open session's hits stand first in it.
   useFindKey(ready && routeApplied && conns.length > 0 && !!active ? openSearch : null);
   if (!ready) return <Splash />;
@@ -1625,7 +1632,7 @@ export function App({ launch = null }: AppProps = {}) {
                 <SessionsList
                   conns={conns}
                   primary={primary}
-                  machineActions={machineActions}
+                  machineActions={<SessionActions onAppSettings={openSettings} />}
                   isVisible={sessionsVisible}
                   query={query}
                   onQuery={setQuery}

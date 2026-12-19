@@ -2,7 +2,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { CodeArtifact, CodeCommentsContext } from './CodeArtifact';
+import { CodeCommentsContext } from './code-comments';
+import { CodeArtifact } from './CodeArtifact';
 import type { FileComment } from '../lib/file-comments';
 
 const chrome = ({ body }: { body: React.ReactNode }) => <div>{body}</div>;

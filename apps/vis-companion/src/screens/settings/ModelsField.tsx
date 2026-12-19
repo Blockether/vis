@@ -19,7 +19,8 @@ import {
 import type { SettingValue, Toggle } from '../../lib/types';
 import presetsJson from '../../../../../contract/engine/model-presets.json';
 import { ProviderRouterDialog } from '../RouterScreen';
-import { ModelPriorityEditor, profiles } from './ModelPriorityEditor';
+import { profiles } from './priority-profiles';
+import { ModelPriorityEditor } from './ModelPriorityEditor';
 import { SettingsDisclosure } from './SettingsSection';
 import { SettingMachine, SettingTag } from './SettingField';
 

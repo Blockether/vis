@@ -16,8 +16,8 @@ function deferred<T>() {
 
 const linger = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-function live(): string {
-  return document.querySelector('[data-live="true"]')?.textContent ?? '';
+function livePhase(): string {
+  return document.querySelector('[data-live-phase]')?.textContent ?? '';
 }
 
 // Regression, reported from a phone: "sometimes when I send the message I just
@@ -69,7 +69,7 @@ describe('the message just sent', () => {
 
     // The rail must carry a SENTENCE, not a bare "Vis". With no phase marker
     // from the engine yet, the honest one names what this screen knows: sent.
-    expect(live()).toMatch(/Vis sent your message/);
+    expect(livePhase()).toMatch(/Vis sent your message/);
   });
 });
 
@@ -201,8 +201,7 @@ describe('a turn cancelled from this screen', () => {
 
     expect(await screen.findByText('stop this turn')).toBeInTheDocument();
     const liveRow = document.querySelector('[data-live="true"]') as HTMLElement;
-    const phaseSlot = liveRow.querySelector('[aria-hidden="true"][class~="mt-(--layout-xl)"]');
-    expect(phaseSlot).toBeVisible();
+    expect(document.querySelector('[data-live-phase]')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     events.emit({
       type: 'turn.cancelled',
@@ -215,7 +214,8 @@ describe('a turn cancelled from this screen', () => {
     expect(screen.queryByText('Loading latest changes')).toBeNull();
     const cancelledRow = document.querySelector('[data-live="true"]') as HTMLElement;
     expect(cancelledRow).toBeInTheDocument();
-    expect(cancelledRow.querySelector('[aria-hidden="true"][class~="mt-(--layout-xl)"]')).toBe(phaseSlot);
+    expect(cancelledRow).toBe(liveRow);
+    expect(document.querySelector('[data-live-phase]')).toBeNull();
     // Cancelling before output arrives must not create an empty answer bubble.
     expect(cancelledRow.querySelector('.bg-answer')).toBeNull();
   });
@@ -428,12 +428,12 @@ describe('a message whose POST is still on the wire', () => {
     fireEvent.change(box, { target: { value: 'run the tests' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     expect(await screen.findByText('run the tests')).toBeInTheDocument();
-    expect(live()).toMatch(/Vis sent your message/);
+    expect(livePhase()).toMatch(/Vis sent your message/);
 
     await act(async () => events.emit(attached('s1', { reset: false })));
 
     // Still saying what it is doing. A rail that says only "Vis" is the bug.
-    expect(live()).toMatch(/Vis sent your message/);
+    expect(livePhase()).toMatch(/Vis sent your message/);
   });
 });
 

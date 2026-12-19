@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { globSync, readFileSync } from 'node:fs';
 import { fireEvent, render } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { Button, CloseButton, InlineButton } from './button';
 import { Item } from './item';
 import { Toggle } from './toggle';
@@ -21,18 +21,23 @@ it('keeps the cursor on the control, including over its icon', () => {
   }
 });
 
-// Regression: Chromium starts no text selection on a focusable element, so a drag
-// that began on a paste chip in a message selected nothing.
-it('drops the inline button tab stop during a mouse press, so a drag selects text', () => {
-  const view = render(<InlineButton onPress={() => {}}>Pasted #1</InlineButton>);
-  const chip = view.getByRole('button');
+// Chromium needs a non-focusable text surface for drag selection.
+it('keeps the inline label selectable and delegates activation to a native button', () => {
+  const press = vi.fn();
+  const view = render(<InlineButton onPress={press}>Pasted #1</InlineButton>);
+  const button = view.getByRole('button', { name: 'Pasted #1' });
+  const chip = view.getByText('Pasted #1');
+  expect(button.tagName).toBe('BUTTON');
+  expect(button.tabIndex).toBe(0);
   expect(chip).toHaveClass('select-text');
-  fireEvent.pointerDown(chip, { pointerType: 'mouse', button: 0 });
   expect(chip).not.toHaveAttribute('tabindex');
-  fireEvent.pointerUp(window);
-  expect(chip).toHaveAttribute('tabindex', '0');
-  fireEvent.pointerDown(chip, { pointerType: 'touch', button: 0 });
-  expect(chip).toHaveAttribute('tabindex', '0');
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(chip);
+  fireEvent.click(chip, { detail: 1 });
+  expect(press).not.toHaveBeenCalled();
+  selection.removeAllRanges();
+  fireEvent.click(chip);
+  expect(press).toHaveBeenCalledTimes(1);
 });
 
 it('keeps native and inline buttons in the shared button component', () => {

@@ -51,7 +51,8 @@ import {
   useLocalEngine,
 } from '../lib/local-engine';
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
-import { MachineSettings, machineSections, searchMachine, type MachineSection } from './settings/MachineSettings';
+import { machineSections } from './settings/machine-sections';
+import { MachineSettings, searchMachine, type MachineSection } from './settings/MachineSettings';
 import { machineLabel } from '../lib/fleet';
 import { SettingsBandsOpen } from './settings/SettingsLayout';
 import { SettingsPage } from './settings/settings-page';

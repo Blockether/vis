@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { recordMedia, type Capture, type CaptureKind } from '../lib/native-recording';
 import { StopIcon } from './icons';
@@ -64,7 +64,7 @@ type Session = {
   onBusy: Props['onBusy'];
 };
 
-export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioBytes, maxVideoBytes, trigger, disabled, onFile, onError, onBusy }: Props) {
+function useRecording({ audio, compactAudio, video, maxAudioBytes, maxVideoBytes, trigger, disabled, onFile, onError, onBusy }: Props) {
   const current = useRef<Session | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -72,15 +72,15 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
   const [capture, setCapture] = useState<Capture | null>(null);
   const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
 
-  function release() {
+  const release = useCallback(() => {
     const active = current.current;
     if (!active) return;
     current.current = null;
     active.controller.abort();
     if (active.url) URL.revokeObjectURL(active.url);
     active.onBusy(false);
-  }
-  useEffect(() => release, []);
+  }, []);
+  useEffect(() => release, [release]);
 
   function cancel() {
     if (saving) return;
@@ -98,21 +98,23 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
     setSource(kind);
     onBusy(true);
     const limit = kind === 'audio' ? maxAudioBytes : maxVideoBytes;
-    try {
-      const blob = await recordMedia(kind, next.controller.signal, setCapture, limit, compactAudio);
+    await recordMedia(kind, next.controller.signal, (ready) => {
+      if (current.current !== next) return;
+      setCapture(ready);
+    }, limit, compactAudio).then((blob) => {
       if (current.current !== next) return;
       const extension = blob.type === 'audio/mp4' ? 'm4a' : kind === 'audio' ? 'wav' : 'mp4';
       const file = new File([blob], `${kind}-${Date.now()}.${extension}`, { type: blob.type });
       next.url = URL.createObjectURL(file);
       setCapture(null);
       setPreview({ file, url: next.url });
-    } catch (error) {
+    }).catch((error) => {
       if (current.current !== next) return;
       cancel();
       // A denied prompt is the person's own answer: end quietly, with no notice.
       if (error instanceof Error && ['NotAllowedError', 'SecurityError'].includes(error.name)) return;
       onError(error instanceof Error ? error.message : 'Recording failed.');
-    }
+    });
   }
 
   useImperativeHandle(trigger, () => (kind) => {
@@ -128,42 +130,58 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
     else cancel();
   }
 
+  return { capture, source, preview, failure, saving, cancel, attach };
+}
+
+function showSwitchNotice(preview: unknown, source: CaptureKind, switchTo?: string) {
+  return preview != null && source !== 'audio' && !!switchTo;
+}
+
+export function NativeRecorder(props: Props) {
+  const { switchTo } = props;
+  const recording = useRecording(props);
+  const { capture, source, preview, failure, cancel } = recording;
+  if (!source || (!capture && !preview)) return null;
   return (
-    <>
-      {source && (capture || preview) && (
-        <Dialog variant="fit" paneClassName={source === 'audio' ? undefined : 'sm:max-w-2xl'} onOpenChange={cancel}>
-          <DialogContent manageFocus title={preview ? 'Review recording' : `Recording ${source}`}
-            onClose={cancel} closeLabel="Discard recording">
-            <div className="flex flex-col gap-(--layout-md) p-(--layout-lg)">
-              {preview ? (
-                source === 'audio'
-                  ? <audio controls src={preview.url} className="w-full" />
-                  : <video controls playsInline src={preview.url} className="max-h-[50dvh] w-full" />
-              ) : capture && (
-                <Monitor capture={capture} video={source !== 'audio'} />
-              )}
-              {preview && source !== 'audio' && switchTo && (
-                <p>Attaching this video switches the session to {switchTo}.</p>
-              )}
-              {failure && <p role="alert">{failure}</p>}
-              <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
-                <Button type="button" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
-                {capture && (
-                  <Button type="button" className="inline-flex items-center justify-center gap-(--layout-gap) whitespace-nowrap" onClick={capture.stop}>
-                    <StopIcon className="size-3.5" /> Stop recording
-                  </Button>
-                )}
-                {preview && (
-                  <Button type="button" disabled={saving || disabled || !(source === 'audio' ? audio : video)}
-                    onClick={() => void attach(preview.file)}>
-                    Attach recording
-                  </Button>
-                )}
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
+    <Dialog variant="fit" paneClassName={source === 'audio' ? undefined : 'sm:max-w-2xl'} onOpenChange={cancel}>
+      <DialogContent manageFocus title={preview ? 'Review recording' : `Recording ${source}`}
+        onClose={cancel} closeLabel="Discard recording">
+        <div className="flex flex-col gap-(--layout-md) p-(--layout-lg)">
+          {preview ? (
+            source === 'audio'
+              ? <audio controls src={preview.url} className="w-full" />
+              : <video controls playsInline src={preview.url} className="max-h-[50dvh] w-full" />
+          ) : capture && (
+            <Monitor capture={capture} video={source !== 'audio'} />
+          )}
+          {showSwitchNotice(preview, source, switchTo) && (
+            <p>Attaching this video switches the session to {switchTo}.</p>
+          )}
+          {failure && <p role="alert">{failure}</p>}
+          <RecordingActions recording={recording} options={props} />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RecordingActions({ recording, options }: { recording: ReturnType<typeof useRecording>; options: Props }) {
+  const { audio, video, disabled } = options;
+  const { capture, source, preview, saving, cancel, attach } = recording;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
+      <Button type="button" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
+      {capture && (
+        <Button type="button" className="inline-flex items-center justify-center gap-(--layout-gap) whitespace-nowrap" onClick={capture.stop}>
+          <StopIcon className="size-3.5" /> Stop recording
+        </Button>
       )}
-    </>
+      {preview && (
+        <Button type="button" disabled={saving || disabled || !(source === 'audio' ? audio : video)}
+          onClick={() => void attach(preview.file)}>
+          Attach recording
+        </Button>
+      )}
+    </div>
   );
 }

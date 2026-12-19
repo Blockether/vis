@@ -3,7 +3,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { GatewayStatus } from '../lib/types';
 import { HelpIcon, KeepAwakeIcon } from './icons';
 import { ButtonBase } from './ui/button';
-import { useDialogFocus } from './ui/dialog';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { Popover, PopoverContent } from './ui/popover';
 
 const choices = [
@@ -47,9 +47,12 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      if (!document.hidden) {
-        const result = await client.status(signal).catch(() => null);
+    function schedule() {
+      timer = setTimeout(refresh, open ? 1500 : 15000);
+    }
+    function refresh() {
+      if (document.hidden) return schedule();
+      void client.status(signal).catch(() => null).then((result) => {
         if (signal.aborted) return;
         if (result && !result.keep_awake) {
           setOpen(false);
@@ -59,8 +62,8 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
         }
         if (result?.keep_awake) lastStatus.set(client.base, result.keep_awake);
         setStatus(result?.keep_awake);
-      }
-      timer = setTimeout(() => void refresh(), open ? 1500 : 15000);
+        schedule();
+      });
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -69,14 +72,9 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   async function choose(value: string) {
     setSaving(true);
     setError('');
-    try {
-      const saved = await client.setSetting('keep_awake', 'value', value);
+    await client.setSetting('keep_awake', 'value', value).then((saved) => {
       if (typeof saved.value === 'string') setMode(saved.value);
-    } catch {
-      setError('Could not save the sleep mode.');
-    } finally {
-      setSaving(false);
-    }
+    }).catch(() => setError('Could not save the sleep mode.')).finally(() => setSaving(false));
   }
 
   const selected = choices.find(([id]) => id === mode)?.[1];

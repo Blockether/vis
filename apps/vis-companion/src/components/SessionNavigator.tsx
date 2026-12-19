@@ -104,13 +104,11 @@ export const LIST_EDGE_END = 'pr-(--layout-gutter)';
  */
 const LIST_TRAIL = 'flex shrink-0 items-stretch gap-(--layout-gap) self-stretch pr-(--layout-fixed-7) mouse:gap-(--layout-control) mouse:pr-(--layout-hairline)';
 
-export const ICON_END = LIST_EDGE_END;
-
 // A right-click opens the same menu. Keep the trigger for touch and keyboard focus.
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
 
 /** Header menus sit centered in the band, with the glyph on the shared edge. */
-export const HEADER_TRAIL = `flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-control) ${ICON_END}`;
+export const HEADER_TRAIL = `flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-control) ${LIST_EDGE_END}`;
 
 /** Machine and project headers align their identity and disclosure marks. */
 export const LIST_MARK = 'grid size-(--layout-icon) shrink-0 place-items-center';

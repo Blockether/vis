@@ -114,6 +114,13 @@ function OpenFileView({
   );
 }
 
+function previewFormat(read: SessionFileRead, file: OpenFile) {
+  const text = read.file?.kind === "text" && read.file.lines.length ? read.file : null;
+  return text && isMarkdownMedia(undefined, file.path) ? "Markdown"
+    : text && !text.is_truncated && text.first_line === 1 && /\.html?$/i.test(file.path) ? "HTML"
+    : null;
+}
+
 export function SessionFileView({
   client,
   sid,
@@ -132,10 +139,7 @@ export function SessionFileView({
   onClose?: () => void;
 }) {
   const [preview, setPreview] = useState(false);
-  const text = read.file?.kind === "text" && read.file.lines.length ? read.file : null;
-  const format = text && isMarkdownMedia(undefined, file.path) ? "Markdown"
-    : text && !text.is_truncated && text.first_line === 1 && /\.html?$/i.test(file.path) ? "HTML"
-    : null;
+  const format = previewFormat(read, file);
   const toggle = format && (
     <Button
       variant="plain"
@@ -176,6 +180,13 @@ export function SessionFileView({
   );
 }
 
+function commentCounts(comments: readonly FileComment[]) {
+  const counts = new Map<string, number>();
+  for (const comment of comments)
+    counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1);
+  return counts;
+}
+
 /** The panel of open files: one tab for each file, and the file of the chosen tab. */
 export function FilePanel({
   client,
@@ -211,7 +222,7 @@ export function FilePanel({
   const rightArrow = useRef<HTMLButtonElement>(null);
   const tabStrip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
-  const overflow = edges.left || edges.right;
+  const overflow = Object.values(edges).some(Boolean);
   const thumb = useRef<HTMLDivElement>(null);
   function measureTabs() {
     const strip = tabStrip.current;
@@ -286,9 +297,7 @@ export function FilePanel({
     return () => strip.removeEventListener("wheel", wheel);
   }, []);
 
-  const counts = new Map<string, number>();
-  for (const comment of comments)
-    counts.set(comment.path, (counts.get(comment.path) ?? 0) + 1);
+  const counts = commentCounts(comments);
   const selectByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;

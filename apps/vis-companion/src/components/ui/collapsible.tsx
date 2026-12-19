@@ -137,7 +137,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
         motion.current = null;
         opened.current?.();
       } else setMounted(false);
-    });
+    }, { once: true });
     return true;
   }, []);
   useLayoutEffect(() => {

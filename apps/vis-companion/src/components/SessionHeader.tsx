@@ -1,3 +1,4 @@
+import { sessionBarClass } from './session-bar';
 import { Input } from '@/components/ui/input';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
@@ -6,7 +7,6 @@ import { PathStep, type AgentPath } from './AgentCrumb';
 import { menuPosition, type AnchorBox, type MenuPosition } from '../lib/anchored-menu';
 import { useClock } from '../lib/clock';
 import { appStateWord, canOpenApp } from '../lib/app-view';
-import { isIosNativeApp } from '../lib/host';
 import { copiedSessionId } from '../lib/session-id';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { MENU_WIDTH } from '@/components/ui/menu-sizes';
@@ -50,13 +50,6 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
   );
 }
 
-export const PANE_BAR =
-  'flex shrink-0 items-stretch border-b border-edge bg-panel-2 box-content pt-(--layout-safe-top)';
-
-export function sessionBarClass() {
-  return `${PANE_BAR} ${isIosNativeApp() ? 'sm:pt-0' : 'mouse:pt-0'}`;
-}
-
 export type SessionHeaderModel = Readonly<{
   title: string;
   /** The path of a subagent session from its leader. It replaces the title, like the TUI header. */
@@ -84,6 +77,51 @@ export type SessionHeaderCommands = Readonly<{
   /** Delete for good. The row asks twice. */
   remove?: () => void;
 }>;
+
+function SessionTitle({ model, rename, stopRename, openMenu, expanded }: {
+  model: SessionHeaderModel;
+  rename?: (title: string) => void;
+  stopRename: () => void;
+  openMenu: () => void;
+  expanded: boolean;
+}) {
+  const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
+  const path = model.agentPath;
+  return (
+    <h1 className="flex min-w-0 items-center type-navigation-copy emphasis-heading text-white">
+      {rename && !path ? (
+        <Input
+          autoFocus
+          aria-label="Session title"
+          defaultValue={model.title}
+          className="min-w-0 flex-1"
+          onFocus={(event) => event.currentTarget.select()}
+          onBlur={() => stopRename()}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); stopRename(); }
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            const next = event.currentTarget.value.trim();
+            stopRename();
+            if (next && next !== model.title) rename(next);
+          }}
+        />
+      ) : path ? (
+        <span data-agent-path className="min-w-0 truncate">
+          <PathStep step={path.parent} />
+          {' → '}
+          <PathStep step={path.self} />
+        </span>
+      ) : (
+        <Button type="button" variant="plain" className="min-w-0 truncate text-left"
+          aria-haspopup="dialog" aria-expanded={expanded} onClick={openMenu}>
+          {model.title}
+        </Button>
+      )}
+      {goal && <GoalMark key={goal.id} goal={goal} />}
+    </h1>
+  );
+}
 
 /** The session menu is narrow, like the menu it copies: verbs, not sentences. */
 const SESSION_MENU_WIDTH = 240;
@@ -216,10 +254,6 @@ export function SessionHeader({
     }
     copyReset.current = window.setTimeout(() => setCopy(null), 1_500);
   }
-  // A cleared goal was forgotten. It stays only so that its revision keeps older snapshots out.
-  // A complete goal leaves the header: the transcript keeps the final reply of the model.
-  const goal = model.goal?.status === 'cleared' || model.goal?.status === 'complete' ? null : model.goal;
-  const path = model.agentPath;
   return (
     /* On iPhone the entire session row sits below the island, with the header
        background extending behind it. iPad has no island; browsers keep their
@@ -234,44 +268,8 @@ export function SessionHeader({
         {/* Like Codex, the session menu hangs from a down chevron beside the title, always
             shown. A press on the title opens it too; a path step keeps its own press. */}
         <div ref={titleRow} className="flex min-w-0 items-center gap-(--layout-xs)" data-session-title>
-        <h1
-          className="flex min-w-0 cursor-pointer items-center type-navigation-copy emphasis-heading text-white"
-          onClick={(event) => {
-            // A path step and the goal mark keep their own press.
-            if ((event.target as HTMLElement).closest('button, a, [role="img"]')) return;
-            openMenu();
-          }}
-        >
-          {/* A subagent session names its path from the leader instead of its title. ← and →
-              move along it. */}
-          {path ? (
-            <span className="truncate" data-agent-path>
-              <PathStep step={path.parent} />
-              {' → '}
-              <PathStep step={path.self} />
-            </span>
-          ) : renaming && commands.rename ? (
-            <Input
-              autoFocus
-              aria-label="Session title"
-              defaultValue={model.title}
-              className="min-w-0 flex-1"
-              onFocus={(event) => event.currentTarget.select()}
-              onBlur={() => setRenaming(false)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenaming(false); }
-                if (event.key !== 'Enter') return;
-                event.preventDefault();
-                const next = event.currentTarget.value.trim();
-                setRenaming(false);
-                if (next && next !== model.title) commands.rename?.(next);
-              }}
-            />
-          ) : (
-            <span className="truncate">{model.title}</span>
-          )}
-          {goal && <GoalMark key={goal.id} goal={goal} />}
-        </h1>
+          <SessionTitle model={model} rename={renaming ? commands.rename : undefined}
+            stopRename={() => setRenaming(false)} openMenu={openMenu} expanded={menu !== null} />
         <Button
           size="icon"
           ref={kebab}

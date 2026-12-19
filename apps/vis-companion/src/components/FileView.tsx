@@ -20,7 +20,7 @@ import type { FileMedia, FileWindow, TranscriptionSegment } from "../lib/types";
 import { commentLines, type FileComment } from "../lib/file-comments";
 import { Markdown } from "./ChatContent";
 import { MediaRecording, mediaMeta, RecordingPlayer } from "./Media";
-import { Button } from "@/components/ui/button";
+import { Button, ButtonBase } from "@/components/ui/button";
 import { DraftEditor } from "./ReviewDraft";
 import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
@@ -157,7 +157,7 @@ export function FileLines({
   }, [dragging]);
   const width = String(file.first_line + file.lines.length - 1).length;
   // The window is built around the anchor, so the anchor is where the view opens.
-  const standAt = useCallback((element: HTMLDivElement | null) => {
+  const standAt = useCallback((element: HTMLElement | null) => {
     element?.scrollIntoView?.({ block: "center" });
   }, []);
   const mark = (number: number, isRange: boolean) =>
@@ -170,6 +170,7 @@ export function FileLines({
           }
         : { from: number, start: number, end: number },
     );
+  const Line = notes ? ButtonBase : "div";
   const numberClass =
     "mr-(--layout-md) shrink-0 select-none border-r border-edge pr-(--layout-sm) pl-(--layout-md) text-right figures-table";
   return (
@@ -191,7 +192,12 @@ export function FileLines({
               : "text-code-duration";
         return (
           <Fragment key={number}>
-            <div
+            <Line
+              {...(notes && { type: "button" as const })}
+              aria-label={notes ? `Mark line ${number}` : undefined}
+              aria-description={notes ? file.lines[at] : undefined}
+              aria-pressed={notes ? isMarked : undefined}
+              title={notes ? "Comment on this line. Shift marks a range." : undefined}
               ref={isAnchor ? standAt : undefined}
               onMouseDown={(event) => {
                 if (!notes || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -212,29 +218,15 @@ export function FileLines({
               data-line={number}
               data-anchor={isAnchor ? "true" : undefined}
               data-marked={isMarked ? "true" : undefined}
-              className={`group/line flex pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
+              className={`group/line flex w-full items-start text-left select-text pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
             >
-              {notes ? (
-                <Button
-                  variant="plain"
-                  nativeClick
-                  title="Comment on this line. Shift marks a range."
-                  aria-label={`Mark line ${number}`}
-                  aria-pressed={isMarked}
-                  className={`${numberClass} ${numberColour} flex items-start justify-end hover:text-accent-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent`}
-                  style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
-                >
-                  {number}
-                </Button>
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className={`${numberClass} ${numberColour}`}
-                  style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
-                >
-                  {number}
-                </span>
-              )}
+              <span
+                aria-hidden="true"
+                className={`${numberClass} ${numberColour} group-hover/line:text-accent-ink`}
+                style={{ width: `calc(${width}ch + 1.25rem + 1px)` }}
+              >
+                {number}
+              </span>
               <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {segments.length === 0
                   ? " "
@@ -248,7 +240,7 @@ export function FileLines({
                       ),
                     )}
               </span>
-            </div>
+            </Line>
             {notes?.comments
               .filter((comment) => comment.end === number)
               .map((comment) => (

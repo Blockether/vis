@@ -44,8 +44,8 @@ export function availableChoices(
   allowed: Readonly<Record<string, readonly string[]>>,
 ): ModelChoice[] {
   return fleet.flatMap(({ id, models }) => {
-    const list = Object.hasOwn(allowed, id) ? allowed[id] : undefined;
-    return models.filter((model) => !list || list.includes(model)).map((model) => ({ provider: id, model }));
+    const list = Object.hasOwn(allowed, id) ? new Set(allowed[id]) : undefined;
+    return models.filter((model) => !list || list.has(model)).map((model) => ({ provider: id, model }));
   });
 }
 

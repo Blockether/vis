@@ -35,6 +35,17 @@ import {
 
 const VOICE_ELSEWHERE = 'Hands-free voice is live in another session. End it there first.';
 
+function useSessionVoice(base: string, sid: string, title: string, dismissed: object | null) {
+  const voice = useLiveVoice();
+  const mine = isLiveVoiceOf(voice, base, sid) ? voice : null;
+  const view = mine && mine.session !== dismissed ? mine.view : null;
+  const mineSession = mine?.session;
+  useEffect(() => {
+    if (mineSession) updateLiveVoice(mineSession, { title });
+  }, [mineSession, title]);
+  return { mine, mineSession, view };
+}
+
 /** Start voice only after an explicit microphone action. Leaving the session keeps the voice. */
 export function LiveVoicePanel({
   client,
@@ -57,15 +68,9 @@ export function LiveVoicePanel({
   onActive: (active: boolean) => void;
   onBegin: () => void;
 }) {
-  const voice = useLiveVoice();
-  const mine = isLiveVoiceOf(voice, client.base, sid) ? voice : null;
   // A restart hides the closed view of the voice that it replaces.
   const [dismissed, setDismissed] = useState<object | null>(null);
-  const view = mine && mine.session !== dismissed ? mine.view : null;
-  const mineSession = mine?.session;
-  useEffect(() => {
-    if (mineSession) updateLiveVoice(mineSession, { title });
-  }, [mineSession, title]);
+  const { mine, mineSession, view } = useSessionVoice(client.base, sid, title, dismissed);
   const [reason, setReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [requested, setRequested] = useState(false);
@@ -96,7 +101,6 @@ export function LiveVoicePanel({
     // A lock-screen control can mute. A retry starts with the same microphone state.
     if (active) muted.current = view.muted;
     onActive(active);
-    if (!active) setConsent(false);
   }, [view, onActive]);
   const start = useCallback(async () => {
     if (disabled || pending.current) return;
@@ -107,6 +111,7 @@ export function LiveVoicePanel({
     }
     const id = ++attempt.current;
     pending.current = true;
+    setConsent(false);
     setLoading(true);
     setReason(null);
     onBegin();

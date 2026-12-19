@@ -3,9 +3,9 @@ import { flushSync } from 'react-dom';
 import { agentStep, LEADER_STEP, PathStep, type AgentStep } from '../components/AgentCrumb';
 import { agentsByTurn, storedLeaderLane, TurnAgents } from '../components/AgentTeam';
 import { SessionStatsPanel } from '../components/SessionList';
+import { TRANSCRIPT_SCROLLER_CLASS } from '../components/transcript-layout';
 import {
   StoredTurnRow,
-  TRANSCRIPT_SCROLLER_CLASS,
   transcriptColumnClass,
 } from '../components/TranscriptRows';
 import { SyntaxCodeBlock } from '../components/ChatContent';

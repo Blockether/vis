@@ -36,25 +36,19 @@ function modelLabel(model: GenerationCatalog['models'][number], catalog: Generat
 }
 
 export function GenerationModelsPanel({ defaultOpen = false, client }: { defaultOpen?: boolean; client: Client }) {
-  const [catalog, setCatalog] = useState<GenerationCatalog | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{ client: Client; refresh: number; catalog: GenerationCatalog | null }>();
   const [expanded, setExpanded] = useState(defaultOpen);
   const [refresh, setRefresh] = useState(0);
+  const catalog = result?.client === client && result.refresh === refresh ? result.catalog : undefined;
+  const failed = catalog === null;
   useEffect(() => {
     let active = true;
-    setFailed(false);
-    setCatalog(null);
-    async function read() {
-      try {
-        const result = await readCatalog(client);
-        if (!active) return;
-        if (Array.isArray(result.backends) && Array.isArray(result.models)) setCatalog(result);
-        else setFailed(true);
-      } catch {
-        if (active) setFailed(true);
-      }
+    function finish(catalog: GenerationCatalog | null) {
+      if (active) setResult({ client, refresh, catalog });
     }
-    void read();
+    void readCatalog(client).then((value) => {
+      finish(Array.isArray(value.backends) && Array.isArray(value.models) ? value : null);
+    }).catch(() => finish(null));
     return () => { active = false; };
   }, [client, refresh]);
 

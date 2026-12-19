@@ -9,6 +9,7 @@ import { DropdownMenuItem, DropdownMenuNote, DropdownMenuSeparator } from './ui/
 import { dropdownSurface } from './ui/dropdown-menu-variants';
 import { COMPACT_MENU, PANEL_SIZES } from './ui/menu-sizes';
 import { Popover, PopoverContent } from './ui/popover';
+import { ButtonBase } from './ui/button';
 import { SearchInput } from './ui/search-input';
 
 type Choice = { id: string; name: string; root: string; note?: string };
@@ -90,7 +91,7 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
       <h2 className="type-page emphasis-heading text-balance text-dialog-foreground"
         aria-label={loose ? "What's next?" : `What's next in ${name}?`}>
         {!loose && "What's next in "}
-        <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={!!panel}
+        <ButtonBase ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={!!panel}
           data-project-name=""
           className="cursor-pointer underline decoration-brand-yellow decoration-4 underline-offset-4 [text-decoration-skip-ink:none] hover:text-accent-ink"
           onClick={(event) => {
@@ -101,7 +102,7 @@ export function WelcomeProjectPicker({ client, session, onChange }: {
             setPanel('menu');
           }}>
           {loose ? "What's next?" : name}
-        </button>{!loose && '?'}
+        </ButtonBase>{!loose && '?'}
       </h2>
       <Popover open={panel === 'menu'} onOpenChange={() => { if (!saving) close(); }}>
         <PopoverContent size="menu" label="Switch project" className={dropdownSurface}

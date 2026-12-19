@@ -16,7 +16,8 @@ import { pastedPageTitle } from '../lib/page-titles';
 import { useOpenPath } from '../lib/open-path';
 import { linkedText } from './linked-text';
 import { ImageViewer } from './ImageViewer';
-import { CommandChip, commandFor, leadingCommand, SlashCatalog } from './CommandChip';
+import { commandFor, leadingCommand, SlashCatalog } from './slash-catalog';
+import { CommandChip } from './CommandChip';
 import type { SlashCommand } from '../lib/types';
 import { MarkChip, type ComposerMark, type ComposerMarkCommands } from './ComposerMarks';
 

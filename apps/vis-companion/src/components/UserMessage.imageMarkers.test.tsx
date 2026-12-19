@@ -35,5 +35,5 @@ it('keeps a marker that no sent picture backs as text', () => {
 it('shows only the picture number', () => {
   const view = render(<UserMessage attachments={[shot]}>{'[IMAGE #1] look'}</UserMessage>);
   const chip = view.getByRole('button', { name: /Image #1/ });
-  expect(chip.textContent).toBe('Image #1');
+  expect(chip.closest('label')?.textContent).toBe('Image #1');
 });

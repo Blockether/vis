@@ -1,3 +1,4 @@
+import { useDialogFocus } from './use-dialog-focus';
 import { Slot } from '@radix-ui/react-slot';
 import type { VariantProps } from 'class-variance-authority';
 import {
@@ -6,10 +7,8 @@ import {
   useContext,
   useId,
   useImperativeHandle,
-  useLayoutEffect,
   useRef,
   type ComponentPropsWithoutRef,
-  type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -196,6 +195,11 @@ type DialogHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onC
 
 // Align the title at the start to make room for a subtitle. Match the list band height
 // and keep a full-width edge where the scrolling body meets the header.
+function headerHeight(screen: boolean, band: ReactNode) {
+  if (screen) return 'screen';
+  return band ? 'band' : 'default';
+}
+
 export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function DialogHeader({
   title,
   titleId,
@@ -216,7 +220,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   className,
   ...props
 }, ref) {
-  const height = useContext(IsScreen) ? 'screen' : band ? 'band' : 'default';
+  const height = headerHeight(useContext(IsScreen), band);
   const close = onClose
     ? <CloseButton className="w-9" size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
@@ -342,8 +346,8 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
       className={cn(
         'flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel',
         !isContentSheet && 'pt-(--layout-safe-top)',
-        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2',
-        isScreen && 'sm:border-0 sm:shadow-none',
+        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:duration-200 sm:starting:translate-y-2',
+        isScreen ? 'sm:border-0' : 'sm:shadow-float',
         manageFocus && 'outline-none',
         wrapActions && 'app-header-container',
         className,
@@ -374,46 +378,3 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   );
 });
 DialogContent.displayName = 'DialogContent';
-
-/** Shared keyboard boundary for framed dialogs and compact editors. */
-export function useDialogFocus(
-  frame: React.RefObject<HTMLElement | null>,
-  onClose: DialogContentProps['onClose'],
-  onKeyDown?: DialogContentProps['onKeyDown'],
-  manageFocus = true,
-) {
-  useLayoutEffect(() => {
-    if (!manageFocus) return;
-    const node = frame.current;
-    if (!node) return;
-    const opener = node.ownerDocument.activeElement;
-    if (!node.contains(opener)) node.focus({ preventScroll: true });
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected && !node.contains(opener)) {
-        opener.focus({ preventScroll: true });
-      }
-    };
-  }, [manageFocus]);
-
-  return (event: KeyboardEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    const dialog = event.currentTarget;
-    if (!dialog.contains(event.target as Node)) return;
-    onKeyDown?.(event);
-    if (event.defaultPrevented) return;
-    if (event.key === 'Escape' && onClose) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    } else if (event.key === 'Tab') {
-      const tabs = [...dialog.querySelectorAll<HTMLElement>(
-        'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]',
-      )].filter((node) => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length !== 0);
-      const index = tabs.indexOf(event.target as HTMLElement);
-      if (!tabs.length || index === -1 || (event.shiftKey ? index === 0 : index === tabs.length - 1)) {
-        event.preventDefault();
-        (event.shiftKey ? tabs.at(-1) : tabs[0])?.focus();
-      }
-    }
-  };
-}

@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GatewayClient, type ResourceSnapshot } from '../lib/gateway';
-import { commandName, ResourcePanel } from './ResourcePanel';
+import { commandName } from './process-metrics';
+import { ResourcePanel } from './ResourcePanel';
 
 const mb = 1024 ** 2;
 const row = { id: 't1', session_id: 'beta', label: 'build', pid: 10, is_tty: false, cpu_percent: 5, rss_bytes: mb };

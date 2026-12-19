@@ -48,14 +48,14 @@ export function ProviderAccounts({
   /** Run one verb of one account; a failure stays on that account's row. */
   async function run(key: string, verb: () => Promise<void>) {
     setBusy(key);
-    setErrors(({ [key]: _, ...rest }) => rest);
-    try {
-      await verb();
-    } catch (e) {
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    await Promise.resolve().then(verb).catch((e) => {
       setErrors((current) => ({ ...current, [key]: accountErrorText(e) }));
-    } finally {
-      setBusy(null);
-    }
+    }).finally(() => setBusy(null));
   }
 
   async function add(event: FormEvent) {
@@ -63,15 +63,10 @@ export function ProviderAccounts({
     if (!isLabel(trimmed)) return;
     setBusy('add');
     setAddError(null);
-    try {
-      await onAdd(trimmed);
+    await Promise.resolve().then(() => onAdd(trimmed)).then(() => {
       setLabel('');
       setIsAdding(false);
-    } catch (e) {
-      setAddError(accountErrorText(e));
-    } finally {
-      setBusy(null);
-    }
+    }).catch((e) => setAddError(accountErrorText(e))).finally(() => setBusy(null));
   }
 
   return (

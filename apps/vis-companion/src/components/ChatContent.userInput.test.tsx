@@ -9,14 +9,14 @@ import type { TranscriptIteration } from '../lib/types';
 it('renders a leading command beside a paste without changing the text', () => {
   const { container, rerender } = render(<UserMessage>{'/goal check \n````vis-paste\n[Pasted #2: 1 line, 4B]\ntest\n````\n now'}</UserMessage>);
   expect(container.querySelector('[data-command]')?.textContent).toBe('GOAL');
-  const chips = container.querySelectorAll('[data-command], [data-paste] [role=button]');
+  const chips = container.querySelectorAll('[data-command], [data-paste] [data-slot="inline-button"]');
   expect(chips).toHaveLength(2);
   for (const chip of chips) {
     expect(chip).toHaveClass('inline-flex', 'h-4', 'border-transparent', 'py-(--layout-pixel)', 'items-center');
     expect(chip).not.toHaveClass('mx-(--layout-hairline)');
     expect(chip.querySelector('svg')).toHaveClass('size-3');
   }
-  expect(container.querySelector('[data-paste] [role=button]')?.textContent).toContain('Pasted #2');
+  expect(container.querySelector('[data-paste] [data-slot="inline-button"]')?.textContent).toContain('Pasted #2');
   rerender(<UserMessage>/goal check this</UserMessage>);
   const message = container.querySelector('[data-search-text]')!;
   expect(message.textContent).toBe('GOAL check this');
@@ -99,8 +99,8 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.textContent).toContain('Compare with this [paste 3 lines]');
     expect(band?.textContent).not.toContain('raw paste');
     expect(band?.textContent).toContain('Image #1');
-    expect(band?.querySelector('[data-image] [role=button]')).not.toHaveClass('mx-(--layout-hairline)');
-    expect(band?.querySelector('[data-image] [role=button]')).toHaveClass('h-4', 'border-transparent', 'align-top');
+    expect(band?.querySelector('[data-image] [data-slot="inline-button"]')).not.toHaveClass('mx-(--layout-hairline)');
+    expect(band?.querySelector('[data-image] [data-slot="inline-button"]')).toHaveClass('h-4', 'border-transparent', 'align-top');
   });
 
   // User report: a paste sent with `→` showed its raw ````vis-paste fence in the band.
@@ -127,9 +127,9 @@ describe('a queued message delivered into the turn', () => {
     expect(band?.textContent).not.toContain('````');
     expect(band?.textContent).not.toContain('vis-paste');
     expect(band?.querySelector('details')).toBeNull();
-    const chip = band?.querySelector('[data-paste] [role=button]');
+    const chip = band?.querySelector('[data-paste] [data-slot="inline-button"]');
     expect(chip?.textContent).toBe('Pasted #1');
-    expect(chip?.getAttribute('aria-expanded')).toBe('false');
+    expect(chip?.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
     expect(band?.querySelector('[data-paste] code')?.textContent).toBe(paste);
     expect(band?.textContent).toContain('PIN THE SDK!');
   });
@@ -158,7 +158,7 @@ describe('a queued message delivered into the turn', () => {
     // The chip and the words around it share one line: no row element around the chip.
     expect(chip.parentElement?.textContent).toContain('See Pasted #1');
     expect(chip.parentElement?.querySelectorAll('p')).toHaveLength(0);
-    fireEvent.click(chip.querySelector('[role=button]') as HTMLElement);
+    fireEvent.click(chip.querySelector('[data-slot="inline-button"]') as HTMLElement);
     const panel = document.body.querySelector('[data-slot="popover-content"]') as HTMLElement;
     expect(panel.getAttribute('aria-label')).toBe('Pasted #1');
     // No header and no copy: the chip names the paste, and close is the one control.
@@ -199,7 +199,7 @@ describe('a queued message delivered into the turn', () => {
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
     const setData = vi.fn();
-    fireEvent.copy(bubble.querySelector('[data-paste] [role=button]') as HTMLElement, { clipboardData: { setData } });
+    fireEvent.copy(bubble.querySelector('[data-paste] [data-slot="inline-button"]') as HTMLElement, { clipboardData: { setData } });
 
     // The chip sits inline, so the copy keeps the paste in the sentence it was typed in.
     expect(setData).toHaveBeenCalledWith('text/plain', `Look:${paste} PIN THE SDK!`);
@@ -224,7 +224,7 @@ describe('a queued message delivered into the turn', () => {
       />,
     );
 
-    const chip = bands(container)[0]?.querySelector('[data-paste] [role=button]') as HTMLElement;
+    const chip = bands(container)[0]?.querySelector('[data-paste] [data-slot="inline-button"]') as HTMLElement;
     const label = Array.from(chip.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)!;
     const range = document.createRange();
     range.setStart(label, 1);
@@ -306,7 +306,7 @@ describe('a queued message delivered into the turn', () => {
       // User request: the human saw the picture they sent. It stays a chip in the line,
       // and the chip opens the stored picture.
       expect(band?.querySelector('img')).toBeNull();
-      const chip = band?.querySelector('[data-image] [role=button]') as HTMLElement;
+      const chip = band?.querySelector('[data-image] [data-slot="inline-button"]') as HTMLElement;
       fireEvent.pointerEnter(chip, { pointerType: 'mouse' });
       await settle(300);
       expect(document.body.querySelector('[data-image-body] img')).not.toBeNull();

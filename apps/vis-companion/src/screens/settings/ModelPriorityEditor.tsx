@@ -1,3 +1,4 @@
+import { profiles } from './priority-profiles';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Button } from '@/components/ui/button';
 import { Item } from '@/components/ui/item';
@@ -7,12 +8,6 @@ import { MoveDownIcon, MoveUpIcon, PlusIcon, TrashIcon } from '@/components/icon
 import { resolvePriority, type ModelChoice, type ModelPresets, type ModelPriority } from '@/lib/model-priority';
 
 const modes = [{ id: 'recommended', label: 'Recommended' }, { id: 'custom', label: 'Custom' }];
-export const profiles = [
-  ['quality', 'Max quality', 'Strongest models first'],
-  ['balanced', 'Balanced', 'Balance quality and cost'],
-  ['cost', 'Cost effective', 'Lowest cost first'],
-] as const;
-
 export function ModelPriorityEditor({ label, value, presets, available, labels, onChange, onAdd }: {
   label: string;
   value: ModelPriority;

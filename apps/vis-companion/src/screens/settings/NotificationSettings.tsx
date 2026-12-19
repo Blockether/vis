@@ -245,9 +245,8 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
       const permission = await requestDesktopNotificationPermission();
       setPerm(permission);
       if (permission !== 'granted') {
-        setErr(permission === 'unsupported'
-          ? 'This window cannot raise system alerts.'
-          : 'Allow notifications for Vis in System Settings on your Mac.');
+        if (permission === 'unsupported') setErr('This window cannot raise system alerts.');
+        else setErr('Allow notifications for Vis in System Settings on your Mac.');
         setStatus('error');
       } else {
         await applyLocalGatewayNotify(gateway.url, true);
