@@ -360,9 +360,15 @@ fn check_fast_phrase(
         return None;
     }
     let confirmation = transcribe(&shifted).ok()?;
-    words(&candidate)
-        .eq(words(&confirmation))
-        .then_some(candidate)
+    if words(&candidate).eq(words(&confirmation)) {
+        return Some(candidate);
+    }
+    // Only break a tie if the second pass agreed with the original reading.
+    if !words(text).eq(words(&confirmation)) {
+        return None;
+    }
+    let tie_break = transcribe(&shifted[MARGIN - 240 * MS..]).ok()?;
+    words(&candidate).eq(words(&tie_break)).then_some(candidate)
 }
 
 fn decode_part(
@@ -895,7 +901,7 @@ mod tests {
             repeat,
             "To działa bardzo bardzo bardzo dobrze"
         ));
-        let mut results = [repeat, text].into_iter();
+        let mut results = [repeat, text, text].into_iter();
         assert!(
             super::check_fast_phrase(&vec![0.; 16000], text, &mut |_| {
                 Ok(results.next().unwrap().to_owned())
@@ -903,6 +909,11 @@ mod tests {
             .is_none()
         );
         assert_eq!(results.len(), 0);
+        let mut tied = [repeat, text, repeat].into_iter();
+        let recovered = super::check_fast_phrase(&vec![0.; 16000], text, &mut |_| {
+            Ok(tied.next().unwrap().to_owned())
+        });
+        assert_eq!(recovered.as_deref(), Some(repeat));
     }
 
     #[test]
