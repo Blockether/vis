@@ -597,6 +597,13 @@ impl Inference for NativeInference {
         })
     }
 
+    fn dictation(&self, id: String, offset: usize, pcm: Vec<i16>) -> ApiFuture<'_, String> {
+        let worker = self.work.clone();
+        Box::pin(async move {
+            blocking(move || worker.asr.dictation(&worker.assets, id, offset, &pcm)).await
+        })
+    }
+
     fn live(&self, id: String, work: LiveWork) -> ApiFuture<'_, LiveUpdates> {
         let worker = self.work.clone();
         Box::pin(async move {

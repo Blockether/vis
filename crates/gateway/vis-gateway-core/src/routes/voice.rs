@@ -24,6 +24,7 @@ pub(super) const ROUTES: super::Area = &[
     (Method::Delete, "/v1/voice/jobs/:job-id", speech::job),
     (Method::Get, "/v1/voice/jobs/:job-id/events", speech::events),
     (Method::Get, "/v1/voice/live/capabilities", capabilities),
+    (Method::Post, "/v1/sessions/:sid/voice/dictation", dictation),
     (Method::Post, "/v1/sessions/:sid/voice/live", start),
     (Method::Get, "/v1/sessions/:sid/voice/live/:vid", session),
     (Method::Delete, "/v1/sessions/:sid/voice/live/:vid", session),
@@ -93,6 +94,51 @@ async fn readiness(g: &Gateway) -> LiveReadiness {
 
 fn capabilities<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move { Ok(Response::json(200, &readiness(g).await.capabilities())) })
+}
+
+fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let session = speech::check_session(g, &path_id(p, "sid"), true).await?;
+        let invalid = || {
+            ApiError::new(
+                400,
+                "invalid-audio",
+                "Expected a stream UUID, sample offset and up to two seconds of mono PCM16",
+            )
+        };
+        let id = req
+            .query_str("stream_id")
+            .filter(|id| valid_uuid(id))
+            .ok_or_else(invalid)?;
+        let offset = req
+            .query_str("sample_offset")
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or_else(invalid)?;
+        let bytes = req.body_bytes().await?;
+        if bytes.is_empty()
+            || bytes.len() > 64000
+            || !bytes.len().is_multiple_of(2)
+            || offset.saturating_add(bytes.len() / 2) > 480000
+        {
+            return Err(invalid());
+        }
+        let pcm = bytes
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let port = g
+            .services()
+            .inference
+            .as_deref()
+            .ok_or_else(|| ApiError::new(503, "engine-unavailable", "Local ASR unavailable"))?;
+        let text = port
+            .dictation(format!("{session}/{id}"), offset, pcm)
+            .await?;
+        Ok(Response::json(
+            200,
+            &json!({"text":text,"sample_offset":offset + bytes.len()/2}),
+        ))
+    })
 }
 
 fn start_body(body: Value) -> Result<Value, ApiError> {

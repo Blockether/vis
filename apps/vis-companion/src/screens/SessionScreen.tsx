@@ -1,3 +1,5 @@
+import { downloadArtifact } from '../lib/artifact-share';
+import { createReading, paintReading } from '../lib/dictation-preview';
 import { readPlace, savePlace, placeLine, type TranscriptPlace } from '../lib/transcript-place';
 import { writeParked } from '../lib/parked';
 import {
@@ -262,6 +264,7 @@ import type {
   TranscriptAttachment,
 } from '../lib/types';
 import {
+  completeReading,
   startWavRecording,
   voiceProgressLabel,
   voiceProgressPercent,
@@ -1281,7 +1284,7 @@ export function SessionScreen({
   const [prediction, setPrediction] = useState('');
   const [prompt, setPromptSnapshot] = useState(() => peekDraftMessage(draftMessageId).text);
   // The editor shows the hypothesis, but only confirmed words belong in storage.
-  const provisional = useRef<{ draft: string; shown: string } | null>(null);
+  const provisional = useRef<{ draft: string; shown: string; host: HTMLElement } | null>(null);
   const confirmedText = useCallback((value: string) => {
     const preview = provisional.current;
     return preview?.shown === value ? preview.draft : value;
@@ -1295,6 +1298,7 @@ export function SessionScreen({
     (change: SetStateAction<string>) => {
       const textarea = composerRef.current;
       const current = confirmedText(textarea?.value ?? peekDraftMessage(draftMessageId).text);
+      provisional.current?.host.remove();
       provisional.current = null;
       const next = typeof change === 'function' ? change(current) : change;
       // Application edits are immediate, even if the rendering snapshot is behind
@@ -1701,7 +1705,7 @@ export function SessionScreen({
   // The paste editor is absolute inside this screen's positioned root, so it
   // inherits the app shell's keyboard pin without a second viewport listener or
   // a lagging fixed WebKit layer.
-  const [notice, setComposerNotice] = useState<string | { settingId: string; message: string } | null>(null);
+  const [notice, setComposerNotice] = useState<string | { settingId?: string; message: string; recording?: Blob } | null>(null);
   const composerNotice = typeof notice === 'string' ? notice : notice?.message;
   // A drag carrying files is over the composer: the box has to say so, or the
   // reader is guessing where to let go with a file already in hand.
@@ -3265,24 +3269,40 @@ export function SessionScreen({
   // notice (Android) then say "Transcribed" until the next transcription starts.
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
-  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
+  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number; streamed?: boolean } | null>(null);
   const [dictationPreview, setVoicePreview] = useState('');
   const liveView = isVoiceHere && isLiveVoiceActive(deviceVoice) ? deviceVoice.view : null;
   const inVoice = liveVoiceActive || !!liveView;
   const voicePreview = liveView?.transcript ?? (voicePhase === 'idle' ? '' : dictationPreview);
+  const previewActive = !!voicePreview;
+  useLayoutEffect(() => {
+    const editor = composerRef.current;
+    if (!editor || !previewActive) return;
+    return () => {
+      const reading = provisional.current;
+      if (reading && editor.value === reading.shown) {
+        reading.host.remove();
+        editor.value = reading.draft;
+      }
+      provisional.current = null;
+    };
+  }, [previewActive, prompt, sid]);
   useLayoutEffect(() => {
     const editor = composerRef.current;
     if (!editor || !voicePreview) return;
-    const draft = editor.value;
+    const previous = provisional.current;
+    const draft = previous?.draft ?? editor.value;
     const shown = withDictation(draft, voicePreview);
-    provisional.current = { draft, shown };
-    editor.value = shown;
-    revealComposerEnd();
-    return () => {
-      if (provisional.current && editor.value === shown) editor.value = draft;
-      provisional.current = null;
-    };
-  }, [voicePreview, prompt, revealComposerEnd, sid]);
+    const host = previous?.host ?? createReading();
+    if (host.parentNode !== editor) {
+      editor.value = draft.trimEnd();
+      editor.append(host);
+    }
+    const words = shown.slice(draft.trimEnd().length);
+    paintReading(host, words);
+    provisional.current = { draft, shown, host };
+    editor.scrollTop = editor.scrollHeight;
+  }, [voicePreview, prompt, sid]);
   const dictatedRef = useRef(false);
   const appendDictation = useCallback((words: string) => {
     const text = words.trim();
@@ -3327,12 +3347,17 @@ export function SessionScreen({
           await reading.pending.catch(() => undefined);
           if (visit !== voiceVisitRef.current) return;
         }
-        appendDictation(text || reading?.words || '');
+        const result = await completeReading(wav, text, reading, async (audio) =>
+          (await client.transcribeVoice(sid, audio, { engine })).text);
+        if (visit !== voiceVisitRef.current) return;
+        appendDictation(result || reading?.words || '');
         pendingVoiceRef.current = null;
         setVoiceFailures(0);
         if (options.isOutboxRetry) setComposerNotice(null);
         void clearPendingVoice(voiceMailboxId);
-        if (!dictatedRef.current) {
+        if (!text && transcript.speechDetected) {
+          setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
+        } else if (!dictatedRef.current) {
           setComposerNotice('No speech recognised — nothing was captured.');
         }
       } catch (cause) {
@@ -4943,6 +4968,26 @@ export function SessionScreen({
     setVoiceStarting(true);
     let recording: WavRecording | null = null;
     readingRef.current = {};
+    let streamId = '';
+    const streamPreview = async (pcm: Int16Array, offset: number, signal: AbortSignal) => {
+      const reading = readingRef.current;
+      await acquisition;
+      const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current || reading !== readingRef.current;
+      if (!reading || stale()) return;
+      if (offset === 0) {
+        const engine = await chosenAsrEngine(capabilities) ?? voiceModel?.engine ?? capabilities?.features.voice.selected;
+        if (engine && engine !== 'gigaam-local') throw new Error('Use the selected speech provider');
+        if (stale()) return;
+        streamId = crypto.randomUUID();
+      }
+      const text = await client.dictationPreview(sid, streamId, offset, pcm, signal);
+      // An unchanged reading belongs to the earliest samples that produced it.
+      if (!text || stale() || text === reading.words) return;
+      reading.streamed = true;
+      reading.bytes = 44 + (offset + pcm.length) * 2;
+      reading.words = text;
+      setVoicePreview(text);
+    };
     const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
       const reading = readingRef.current;
       // Frames can arrive while the voice model is still being checked.
@@ -4956,6 +5001,7 @@ export function SessionScreen({
       if (preview) {
         if (words) {
           if (!reading || reading !== readingRef.current) return;
+          reading.streamed = false;
           reading.bytes = wav.size;
           reading.words = words;
           setVoicePreview(words);
@@ -4966,15 +5012,25 @@ export function SessionScreen({
         await reading.pending.catch(() => undefined);
         if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       }
+      // Rejecting keeps this audio in DictationBuffer for a longer decode or Stop.
+      if (!words && transcript.speechDetected) throw new Error('Speech detected without words.');
       // Only reuse words fully covered by this PCM segment.
       const fallback = reading?.bytes && reading.bytes <= wav.size ? reading.words : '';
-      appendDictation(words || fallback || '');
+      const result = await completeReading(wav, words, reading ?? null, async (audio) =>
+        (await client.transcribeVoice(sid, audio, { signal, engine })).text);
+      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      appendDictation(result || fallback || '');
       readingRef.current = {};
       setVoicePreview('');
     };
     const acquire = async () => {
       recording = await startWavRecording({
         onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
+        onStream: (pcm, offset, signal) => {
+          const pending = streamPreview(pcm, offset, signal);
+          if (readingRef.current) readingRef.current.pending = pending;
+          return pending;
+        },
         onPreview: (wav, signal) => {
           const pending = decode(wav, signal, true);
           if (readingRef.current) readingRef.current.pending = pending;
@@ -7586,6 +7642,15 @@ export function SessionScreen({
                     {composerNotice ? (
                       <>
                         <span className="min-w-0 break-words">{composerNotice}</span>
+                        {typeof notice === 'object' && notice?.recording && (
+                          <ButtonBase
+                            type="button"
+                            className="pointer-events-auto shrink-0 underline"
+                            onClick={() => { if (notice.recording) downloadArtifact(notice.recording, 'dictation.wav'); }}
+                          >
+                            Save audio
+                          </ButtonBase>
+                        )}
                         <CloseButton
                           type="button"
                           size="sm"

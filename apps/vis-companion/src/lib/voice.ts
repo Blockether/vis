@@ -1,3 +1,4 @@
+import dictationWorkletUrl from './dictation-worklet?worker&url';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { desktopInvoke } from './desktop';
 import type { VoiceProgress } from './types';
@@ -59,6 +60,8 @@ export interface WavRecordingOptions {
   onSegment?: (wav: Blob, signal: AbortSignal) => Promise<void>;
   /** A replaceable hypothesis. Never acknowledge or persist these samples. */
   onPreview?: (wav: Blob, signal: AbortSignal) => Promise<void>;
+  /** Consecutive mono PCM16 samples. A failed preview never consumes the WAV. */
+  onStream?: (pcm: Int16Array, offset: number, signal: AbortSignal) => Promise<void>;
   onPending?: (wav: Blob) => Promise<void>;
 }
 
@@ -117,12 +120,34 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+// Only a preview inside this cut can give evidence that a final lost words.
+// Moving the start by half a second changes GigaAM's attention boundaries.
+export async function completeReading(
+  wav: Blob,
+  final: string,
+  reading: { streamed?: boolean; bytes?: number; words?: string } | null,
+  retry: (audio: Blob) => Promise<string>,
+): Promise<string> {
+  if (!final || !reading?.streamed || !reading.words || !reading.bytes || reading.bytes > wav.size) return final;
+  const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const preview = words(reading.words);
+  const original = words(final);
+  if (preview.length < original.length + 2 || preview.length < original.length * 1.5) return final;
+  const pcm = new Int16Array(await wav.arrayBuffer(), 44);
+  const shifted = encodePcmWav([new Int16Array(TARGET_SAMPLE_RATE / 2), pcm], TARGET_SAMPLE_RATE);
+  const alternative = (await retry(shifted).catch(() => '')).trim();
+  const candidate = words(alternative);
+  // A second reading must corroborate at least two words from the stream.
+  const shared = new Set(preview.filter((word) => candidate.includes(word)));
+  return candidate.length >= original.length + 2 && shared.size >= 2 ? alternative : final;
+}
+
 // A phrase this long ends at its next pause. Its words then stay in the draft, and the
 // preview covers only the phrase still being spoken.
 const PHRASE_SECONDS = 6;
 
-// One preview at a time, at most this often. Each one decodes the whole unfinished phrase.
-const PREVIEW_EVERY_SECONDS = 2;
+// The local gateway rejects WAVs shorter than one second.
+const FIRST_PREVIEW_SECONDS = 1;
 
 // Match vis-inference-c's pause: 300 ms below a tenth of the buffer's RMS. Returns the
 // centre of the last pause at least two seconds in, or 0.
@@ -201,13 +226,17 @@ class DictationBuffer {
   private paused = false;
   private retryAt = 0;
   private samples = 0;
-  private nextPreview = 1;
+  private nextPreview = FIRST_PREVIEW_SECONDS;
   private freshAudio = false;
   private readonly rate: number;
   private readonly send: NonNullable<WavRecordingOptions['onSegment']>;
   private readonly show?: WavRecordingOptions['onPreview'];
 
-  constructor(rate: number, send: typeof this.send, show?: typeof this.show) {
+  private sent = 0;
+  private stream?: WavRecordingOptions['onStream'];
+
+  constructor(rate: number, send: typeof this.send, show?: typeof this.show, stream?: WavRecordingOptions['onStream']) {
+    this.stream = rate === TARGET_SAMPLE_RATE ? stream : undefined;
     this.rate = rate;
     this.send = send;
     this.show = show;
@@ -227,7 +256,10 @@ class DictationBuffer {
   private drain() {
     if (this.paused || this.pending || this.samples < this.retryAt) return;
     for (;;) {
-      let count = this.samples >= PHRASE_SECONDS * this.rate ? pauseCut(this.frames, this.rate) : 0;
+      // A stream has already shown the next sentence if we wait six seconds
+      // and then rewind to an old pause. Commit as soon as the pause is known.
+      const threshold = this.stream ? 2 : PHRASE_SECONDS;
+      let count = this.samples >= threshold * this.rate ? pauseCut(this.frames, this.rate) : 0;
       if (!count && this.samples > 20 * this.rate) count = dictationCut(this.frames, this.rate);
       if (!count) break;
       let left = count;
@@ -252,10 +284,34 @@ class DictationBuffer {
       }
       this.consume(count);
     }
-    if (!this.show || this.preview || this.samples < this.nextPreview * this.rate) return;
+    if (this.preview) return;
+    if (this.stream) {
+      const length = Math.min(this.samples - this.sent, 2 * this.rate);
+      if (length < 0.32 * this.rate) return;
+      const pcm = new Int16Array(length);
+      let written = 0;
+      for (const frame of afterSamples(this.frames, this.sent)) {
+        const slice = frame.subarray(0, length - written);
+        pcm.set(slice, written);
+        written += slice.length;
+        if (written === length) break;
+      }
+      const request = new AbortController();
+      this.preview = request;
+      void this.stream(pcm, this.sent, request.signal)
+        .then(() => { if (!request.signal.aborted) this.sent += length; })
+        .catch(() => { if (!request.signal.aborted) this.stream = undefined; })
+        .finally(() => {
+          this.preview = undefined;
+          this.drain();
+        });
+      return;
+    }
+    if (!this.show || this.samples < this.nextPreview * this.rate) return;
     if (!this.freshAudio) return;
     this.freshAudio = false;
-    this.nextPreview = this.samples / this.rate + PREVIEW_EVERY_SECONDS;
+    const seconds = this.samples / this.rate;
+    this.nextPreview = seconds + (seconds < 2 ? 1 : seconds < 6 ? 2 : 3);
     this.preview = new AbortController();
     void this.show(encodePcmWav(this.frames, this.rate), this.preview.signal)
       .catch(() => { /* The final decode still owns all the audio. */ })
@@ -268,7 +324,8 @@ class DictationBuffer {
 
   private consume(count: number) {
     this.preview?.abort();
-    this.nextPreview = 1;
+    this.sent = 0;
+    this.nextPreview = FIRST_PREVIEW_SECONDS;
     this.retryAt = 0;
     this.samples -= count;
     this.frames = afterSamples(this.frames, count);
@@ -443,14 +500,25 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const context = new AudioContext({ latencyHint: 'interactive' });
   const source = context.createMediaStreamSource(stream);
   const frameSize = 4096;
-  const processor = context.createScriptProcessor(frameSize, 1, 1);
+  let capture: AudioWorkletNode | undefined;
+  if (options.onSegment && context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+    try {
+      await context.audioWorklet.addModule(dictationWorkletUrl);
+      capture = new AudioWorkletNode(context, 'vis-dictation', {
+        numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
+      });
+    } catch {
+      // Older webviews can expose AudioWorklet but reject local modules.
+    }
+  }
+  const processor = capture ?? context.createScriptProcessor(frameSize, 1, 1);
   const sink = context.createAnalyser();
   const chunks: Int16Array[] = [];
   // Ratio is >= 1; a device already at or below 16 kHz passes through untouched.
   const ratio = Math.max(1, context.sampleRate / TARGET_SAMPLE_RATE);
   const outputRate = context.sampleRate / ratio;
   const limitSamples = MAX_BUFFERED_SECONDS * outputRate;
-  const dictation = options.onSegment && new DictationBuffer(outputRate, options.onSegment, options.onPreview);
+  const dictation = options.onSegment && new DictationBuffer(outputRate, options.onSegment, options.onPreview, options.onStream);
   // Box-filter resampler state, carried ACROSS frames on purpose: a fractional
   // ratio (44100/16000 = 2.756…) never lines up with a 4096-sample frame, so
   // restarting the accumulator per frame would click every 85 ms.
@@ -466,9 +534,8 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   let finishFrame: (() => void) | undefined;
   let onLimit: ((reason: string) => void) | null = null;
 
-  processor.onaudioprocess = (event) => {
+  const receive = (input: Float32Array) => {
     if (closed) return;
-    const input = event.inputBuffer.getChannelData(0);
     const frame = new Int16Array(Math.ceil(input.length / ratio) + 1);
     let written = 0;
     for (let index = 0; index < input.length; index += 1) {
@@ -504,7 +571,20 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   // unconnected destination also keeps its background override
   // (AudioContext::shouldOverrideBackgroundPlaybackRestriction).
   source.connect(processor);
-  processor.connect(sink);
+  let drained: (() => void) | undefined;
+  if (capture) {
+    const port = capture.port;
+    capture.onprocessorerror = () => onLimit?.('Dictation stopped — the microphone processor failed.');
+    port.onmessage = ({ data }: MessageEvent<Float32Array | 'overflow' | null>) => {
+      if (data === null) return drained?.();
+      if (data === 'overflow') return onLimit?.('Dictation stopped — microphone queue full.');
+      port.postMessage('ack');
+      receive(data);
+    };
+  } else if ('onaudioprocess' in processor) {
+    processor.onaudioprocess = (event) => receive(event.inputBuffer.getChannelData(0));
+    processor.connect(sink);
+  }
 
   // ORDER MATTERS ON iOS. WebKit deactivates the audio session when capture stops, but it keeps
   // the session while the page still declares `play-and-record` or a live AudioContext needs it
@@ -515,6 +595,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const release = async () => {
     releaseAudioSession();
     source.disconnect();
+    capture?.port.close();
     processor.disconnect();
     sink.disconnect();
     await context.close().catch(() => undefined);
@@ -559,7 +640,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     if (closed) return;
     closed = true;
     finishFrame?.();
-    processor.onaudioprocess = null;
+    if ('onaudioprocess' in processor) processor.onaudioprocess = null;
     context.onstatechange = null;
     await release();
   };
@@ -582,6 +663,15 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
           };
         });
         finishFrame = undefined;
+      }
+      if (capture && !closed && context.state === 'running') {
+        // The acknowledgement follows every queued frame and the partial last frame.
+        const port = capture.port;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 300);
+          drained = () => { clearTimeout(timer); resolve(); };
+          port.postMessage('stop');
+        });
       }
       await close();
       if (!sampleCount) throw new Error('No audio was recorded');

@@ -230,7 +230,7 @@ it('skips superseded previews but not their audio when recognition falls behind'
   expect(onPreview).toHaveBeenCalledTimes(2);
 });
 
-it('starts previewing at one second and catches up without waiting for another frame', async () => {
+it('starts previewing by one second and catches up without waiting for another frame', async () => {
   const feed = dictationAudio();
   let done!: () => void;
   const onPreview = vi.fn((_wav: Blob) => new Promise<void>((resolve) => { done = resolve; }));
@@ -256,6 +256,7 @@ it('previews speech across pauses but returns the whole utterance for final deco
   const recording = await startWavRecording({ onSegment, onPreview });
   feed(0.75);
   feed(0.125, 0);
+  expect(onPreview).not.toHaveBeenCalled();
   feed(2.625);
   await vi.waitFor(() => expect(onPreview).toHaveBeenCalledTimes(1));
   expect(onSegment).not.toHaveBeenCalled();
@@ -412,14 +413,120 @@ it('ends a long phrase in its pause even after a newer preview', async () => {
   await recording.cancel();
 });
 
-it('previews at most every two seconds while speech goes on', async () => {
+it('front-loads previews and backs off as the phrase grows', async () => {
   const feed = dictationAudio();
   const onPreview = vi.fn(async (_wav: Blob) => {});
   const recording = await startWavRecording({ onSegment: async () => {}, onPreview });
-  for (let i = 0; i < 8; i++) {
-    feed(0.5);
+  for (let i = 0; i < 16; i++) {
+    feed(0.25);
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
-  expect(onPreview.mock.calls.map(([wav]) => (wav.size - 44) / 32000)).toEqual([1, 3]);
+  expect(onPreview.mock.calls.map(([wav]) => (wav.size - 44) / 32000)).toEqual([1, 2, 4]);
   await recording.cancel();
+});
+
+it('drains queued microphone frames before closing a worklet recording', async () => {
+  fakeAudio();
+  const addModule = vi.fn(async () => {});
+  Object.assign(AudioContext.prototype, { audioWorklet: { addModule } });
+  const port = {
+    onmessage: null as ((event: { data: Float32Array | null }) => void) | null,
+    postMessage: (message: string) => {
+      if (message !== 'stop') return;
+      port.onmessage?.({ data: new Float32Array(400).fill(0.1) });
+      port.onmessage?.({ data: null });
+    },
+    close: vi.fn(),
+  };
+  vi.stubGlobal('AudioWorkletNode', class {
+    port = port;
+    disconnect() {}
+  });
+  const recording = await startWavRecording({ onSegment: async () => {} });
+  expect(addModule).toHaveBeenCalledOnce();
+  port.onmessage?.({ data: new Float32Array(16000).fill(0.2) });
+  const done = recording.stop();
+  port.onmessage?.({ data: new Float32Array(8000).fill(0.3) });
+  expect((await done).size).toBe(44 + 2 * (16000 + 8000 + 400 + 9600));
+  expect(port.close).toHaveBeenCalledOnce();
+});
+
+it('streams each microphone sample once while a slow preview is pending', async () => {
+  const feed = dictationAudio();
+  const offsets: number[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const recording = await startWavRecording({
+    onSegment: async () => {},
+    onStream: async (pcm, offset) => {
+      offsets.push(offset, pcm.length);
+      await gate;
+    },
+  });
+  feed(0.32);
+  feed(0.32);
+  feed(0.32);
+  expect(offsets).toEqual([0, 5120]);
+  release();
+  await vi.waitFor(() => expect(offsets).toEqual([0, 5120, 5120, 10240]));
+  const tail = recording.stop();
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 2 * (15360 + 8000 + 9600));
+});
+
+it('settles a streaming phrase at its pause before previewing the next sentence', async () => {
+  const feed = dictationAudio();
+  const onSegment = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({ onSegment, onStream: async () => {} });
+  feed(2.9);
+  feed(0.32, 0);
+  expect(onSegment).toHaveBeenCalledOnce();
+  feed(1.25);
+  const tail = recording.stop();
+  feed(0.5);
+  const sent = onSegment.mock.calls[0][0].size - 44;
+  expect(sent + (await tail).size - 44).toBe(32000 * 5.57);
+});
+
+it('keeps the complete WAV when the streaming connection fails', async () => {
+  const feed = dictationAudio();
+  const onPreview = vi.fn(async (_wav: Blob) => {});
+  const recording = await startWavRecording({
+    onSegment: async () => {}, onPreview,
+    onStream: async () => { throw new Error('offline'); },
+  });
+  feed(0.5);
+  feed(0.75);
+  await vi.waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+  expect(onPreview.mock.calls[0][0].size).toBe(44 + 32000 * 1.25);
+  const tail = recording.stop();
+  feed(0.5);
+  expect((await tail).size).toBe(44 + 32000 * 2.35);
+});
+
+it('rechecks a shortened final once without changing the PCM or duplicating the preview', async () => {
+  const { completeReading } = await import('./voice');
+  const feed = dictationAudio();
+  const recording = await startWavRecording({ onSegment: async () => {} });
+  feed(2.5);
+  const done = recording.stop();
+  feed(0.5);
+  const wav = await done;
+  const retry = vi.fn(async (_wav: Blob) => 'Dobra zrobić, co nie, tak że da się z.');
+  const reading = { streamed: true, bytes: wav.size - 3200, words: 'Dobro zrobić, co nie, tak' };
+  const text = await completeReading(wav, 'Dobra sobi.', reading, retry);
+  expect(text).toBe('Dobra zrobić, co nie, tak że da się z.');
+  const padded = await retry.mock.calls[0][0].arrayBuffer();
+  expect(padded.slice(44 + 16000)).toEqual((await wav.arrayBuffer()).slice(44));
+  expect(await completeReading(wav, text, reading, retry)).toBe(text);
+  expect(await completeReading(wav, 'Tak.', { ...reading, bytes: wav.size + 2 }, retry)).toBe('Tak.');
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+it('retries a two-word final when a four-word preview covered the same audio', async () => {
+  const { completeReading } = await import('./voice');
+  const wav = new Blob([new Uint8Array(44 + 3 * 32000)]);
+  const retry = vi.fn(async () => 'Dobra sobić, co nie, tak że da się z tym');
+  const reading = { streamed: true, bytes: 44 + 2.9 * 32000, words: 'Dobro zrobić, co nie,' };
+  expect(await completeReading(wav, 'Dobra sobi.', reading, retry)).toContain('co nie, tak');
 });

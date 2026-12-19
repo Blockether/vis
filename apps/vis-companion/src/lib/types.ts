@@ -1449,6 +1449,7 @@ export interface GatewayCapabilities {
 }
 
 export interface VoiceTranscript {
+  speechDetected?: boolean;
   text: string;
 }
 
@@ -1549,6 +1550,7 @@ export type VoicePhase = 'uploading' | 'queued' | 'preparing' | 'transcribing' |
 
 /** A transcription job, as its own `/voice/jobs/:id/events` stream reports it. */
 export interface VoiceJob {
+  speech_spans?: { start_ms: number; end_ms: number }[];
   id: string;
   engine?: string;
   phase: VoicePhase;

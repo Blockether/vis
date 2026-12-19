@@ -428,6 +428,9 @@ pub trait Inference {
     fn live_readiness(&self) -> ApiFuture<'_, LiveReadiness> {
         Box::pin(async { Ok(LiveReadiness::default()) })
     }
+    fn dictation(&self, _id: String, _offset: usize, _pcm: Vec<i16>) -> ApiFuture<'_, String> {
+        unavailable()
+    }
     fn live(&self, _id: String, _work: LiveWork) -> ApiFuture<'_, LiveUpdates> {
         unavailable()
     }

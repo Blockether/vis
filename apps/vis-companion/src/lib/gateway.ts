@@ -3281,6 +3281,31 @@ export class GatewayClient {
     }
   }
 
+  async dictationPreview(sid: string, stream: string, offset: number, pcm: Int16Array, signal: AbortSignal): Promise<string> {
+    const query = new URLSearchParams({ stream_id: stream, sample_offset: String(offset) });
+    const abort = new AbortController();
+    const unlink = () => abort.abort();
+    signal.addEventListener('abort', unlink, { once: true });
+    const timer = setTimeout(unlink, 4000);
+    try {
+      if (signal.aborted) throw new DOMException('Dictation ended', 'AbortError');
+      const response = await fetch(this.base + '/v1/sessions/' + encodeURIComponent(sid) + '/voice/dictation?' + query, {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/octet-stream' }),
+        body: new Int16Array(pcm),
+        signal: abort.signal,
+      });
+      if (!response.ok) throw new Error('Dictation preview unavailable');
+      const row = await response.json();
+      if (row.sample_offset !== offset + pcm.length || typeof row.text !== 'string')
+        throw new Error('Unexpected dictation offset');
+      return row.text;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', unlink);
+    }
+  }
+
   /**
    * Transcribe a recording, SAYING WHERE IT IS the whole way: `uploading` while
    * the bytes travel, then the gateway job's own `queued` / `preparing` /
@@ -3340,7 +3365,9 @@ export class GatewayClient {
     if (job.phase === 'failed' || job.error) {
       throw new GatewayError(0, job.error || 'transcription failed');
     }
-    return { text: job.text ?? '' };
+    const text = job.text ?? '';
+    const voiced = job.speech_spans?.reduce((sum, span) => sum + span.end_ms - span.start_ms, 0) ?? 0;
+    return !text.trim() && voiced >= 500 ? { text, speechDetected: true } : { text };
   }
 
   // ── Settings (shared feature-toggle registry, same as TUI) ──────

@@ -26,9 +26,22 @@ struct State {
     model: Option<asr::Model>,
     used: Option<Instant>,
     active: Option<(String, asr::Stream)>,
+    previews: std::collections::HashMap<String, Preview>,
+}
+
+struct Preview {
+    stream: vis_inference_c::Stream,
+    next: usize,
+    used: Instant,
 }
 
 impl State {
+    fn expire_previews(&mut self, now: Instant) {
+        self.previews.retain(|_, preview| {
+            now.saturating_duration_since(preview.used) < Duration::from_secs(30)
+        });
+    }
+
     fn model(&mut self, assets: &Assets) -> Result<&mut asr::Model, String> {
         if self.model.is_none() {
             let asset = assets.entry(asr::ASSET);
@@ -83,8 +96,12 @@ impl Decoder {
     }
 
     pub(crate) fn sweep(&self, now: Instant, limit: Option<Duration>, pressure: bool) {
-        if let Ok(mut state) = self.state.try_lock()
-            && state.active.is_none()
+        let Ok(mut state) = self.state.try_lock() else {
+            return;
+        };
+        state.expire_previews(now);
+        if state.active.is_none()
+            && state.previews.is_empty()
             && state
                 .used
                 .is_some_and(|used| crate::resident::expired(now, used, limit, pressure))
@@ -92,6 +109,57 @@ impl Decoder {
             state.model = None;
             state.used = None;
         }
+    }
+
+    // A preview owns only decoder caches. The WAV and final result stay on
+    // the normal path, so disconnecting never holds the live voice channel.
+    pub(crate) fn dictation(
+        &self,
+        assets: &Assets,
+        id: String,
+        offset: usize,
+        pcm: &[i16],
+    ) -> Result<String, String> {
+        let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
+        state.expire_previews(Instant::now());
+        if offset == 0 && !state.previews.contains_key(&id) {
+            // Evict the oldest idle phrase before the next one starts.
+            if state.previews.len() >= 4 {
+                let oldest = state
+                    .previews
+                    .iter()
+                    .min_by_key(|(_, preview)| preview.used)
+                    .map(|(key, _)| key.clone())
+                    .ok_or("Missing dictation stream")?;
+                state.previews.remove(&oldest);
+            }
+            let stream = state.model(assets)?.dictation()?;
+            state.previews.insert(
+                id.clone(),
+                Preview {
+                    stream,
+                    next: 0,
+                    used: Instant::now(),
+                },
+            );
+        }
+        let preview = state
+            .previews
+            .get_mut(&id)
+            .ok_or("Dictation stream expired")?;
+        if preview.next != offset {
+            return Err("Out-of-order dictation audio".into());
+        }
+        let samples = pcm
+            .iter()
+            .map(|&v| f32::from(v) / 32768.)
+            .collect::<Vec<_>>();
+        preview.stream.feed(&samples).map_err(|e| e.to_string())?;
+        preview.next += pcm.len();
+        preview.used = Instant::now();
+        let text = preview.stream.text().trim().to_owned();
+        state.used = Some(Instant::now());
+        Ok(text)
     }
 
     pub(crate) fn batch(
@@ -245,4 +313,25 @@ impl Worker {
     pub(crate) fn live_asr(&self, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
         self.asr.run(self, id, work)
     }
+}
+
+#[test]
+fn dictation_rejects_gaps_and_duplicates_without_advancing() {
+    let Some(home) = crate::env_path("VIS_DICTATION_TEST_HOME") else {
+        return;
+    };
+    let assets = Assets::new(&home);
+    let decoder = Decoder::default();
+    let feed = |id: &str, offset| decoder.dictation(&assets, id.to_owned(), offset, &[0; 5120]);
+    assert!(feed("first", 5120).is_err());
+    assert_eq!(feed("first", 0).unwrap(), "");
+    assert!(feed("first", 0).is_err());
+    assert!(feed("first", 10240).is_err());
+    assert!(feed("first", 5120).is_ok());
+    for id in ["two", "three", "four", "five", "six"] {
+        assert!(feed(id, 0).is_ok());
+    }
+    assert!(feed("first", 10240).is_err());
+    decoder.sweep(Instant::now() + Duration::from_secs(31), None, false);
+    assert!(feed("six", 5120).is_err());
 }

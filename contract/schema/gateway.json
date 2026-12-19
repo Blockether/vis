@@ -7596,6 +7596,41 @@
       "audience": "sdk",
       "operations": {
         "post": {
+          "request": "binary",
+          "request_media": ["application/octet-stream"],
+          "response": "json",
+          "response_schema": "dictation_preview",
+          "statuses": {
+            "200": {"description": "Cumulative provisional text and the next sample offset."}
+          },
+          "parameters": [
+            {
+              "name": "stream_id",
+              "in": "query",
+              "required": true,
+              "schema": {"type": "string", "format": "uuid"},
+              "description": "Fresh UUID for this phrase."
+            },
+            {
+              "name": "sample_offset",
+              "in": "query",
+              "required": true,
+              "schema": {"type": "integer", "minimum": 0},
+              "description": "Zero-based position of the first sample. Zero starts a phrase."
+            }
+          ],
+          "tag": "mutation",
+          "summary": "Stream local dictation previews",
+          "description": "Append up to two seconds of mono signed 16-bit little-endian PCM at 16000 Hz to GigaAM. Send consecutive chunks in order. A preview never submits a turn. Streams expire after 30 seconds idle. Keep the WAV for final transcription.",
+          "section": "Voice"
+        }
+      },
+      "path": "/v1/sessions/:sid/voice/dictation"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
+        "post": {
           "request": "json",
           "response": "json",
           "response_schema": "voice_live_start",
@@ -19462,6 +19497,15 @@
         "status",
         "engine"
       ]
+    },
+    "dictation_preview": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string"},
+        "sample_offset": {"type": "integer", "minimum": 0}
+      },
+      "required": ["text", "sample_offset"],
+      "additionalProperties": false
     },
     "voice_job": {
       "type": "object",

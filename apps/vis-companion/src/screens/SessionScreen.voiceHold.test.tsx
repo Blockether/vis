@@ -42,7 +42,7 @@ const capabilities = {
 };
 
 async function startDictation() {
-  const transcribeVoice = vi.fn(() => Promise.resolve({ text: 'Spoken words' }));
+  const transcribeVoice = vi.fn<() => Promise<{ text: string; speechDetected?: boolean }>>().mockResolvedValue({ text: 'Spoken words' });
   const { rerenderSession } = renderSessionScreen({
     client: {
       cachedCapabilities: () => capabilities,
@@ -147,6 +147,21 @@ describe('a press on the microphone during dictation', () => {
     await act(async () => retry.resolve({ text: 'Other session' }));
   });
 
+  it('offers the audio when Stop cannot decode detected speech', async () => {
+    const { transcribeVoice, mic } = await startDictation();
+    transcribeVoice.mockResolvedValueOnce({ text: '', speechDetected: true });
+    fireEvent.click(mic);
+    expect(await screen.findByRole('button', { name: 'Save audio' })).toBeVisible();
+  });
+
+  it('keeps a voiced segment in the buffer when recognition gives no words', async () => {
+    const { transcribeVoice } = await startDictation();
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    transcribeVoice.mockResolvedValueOnce({ text: '', speechDetected: true });
+    await expect(options!.onSegment!(new Blob(['speech']), new AbortController().signal))
+      .rejects.toThrow(/speech/i);
+  });
+
   it('waits for the last reading when a complete segment decodes blank', async () => {
     const { transcribeVoice, mic } = await startDictation();
     const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
@@ -229,9 +244,14 @@ describe('a press on the microphone during dictation', () => {
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i' });
     await act(async () => options!.onPreview!(new Blob(['more']), new AbortController().signal));
     expect(editor().value).toBe('Dobrze, i');
+    expect(editor().querySelectorAll('[data-dictation-change]')).toHaveLength(2);
+    transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i teraz' });
+    await act(async () => options!.onPreview!(new Blob(['next']), new AbortController().signal));
+    expect(editor().querySelector('[data-dictation-change]')).toHaveTextContent('teraz');
     transcribeVoice.mockResolvedValueOnce({ text: 'Dobrze, i później' });
     fireEvent.click(mic);
     await waitFor(() => expect(editor().value).toBe('Dobrze, i później'));
+    expect(editor().querySelector('[data-dictation-change]')).toBeNull();
     expect(screen.queryByText('Добра')).not.toBeInTheDocument();
   });
 

@@ -60,6 +60,11 @@ impl Model {
         Ok(Self(model))
     }
 
+    pub(crate) fn dictation(&mut self) -> Result<vis_inference_c::Stream, String> {
+        self.0.set_language(None).map_err(failed)?;
+        self.0.stream(CHUNK_MS, threads()).map_err(failed)
+    }
+
     /// Opens a live stream. `language` is a code the model knows; `None` detects it.
     pub(crate) fn start(&mut self, language: Option<&str>) -> Result<Stream, String> {
         self.0.set_language(language).map_err(failed)?;
@@ -92,6 +97,7 @@ impl Model {
             windows,
             context,
             |part| recognize(&self.0, part),
+            |part| stream_reading(&self.0, part),
             report,
         )
     }
@@ -237,11 +243,26 @@ fn retry_sparse(
     Ok(readings.join(" "))
 }
 
+// Full-context recognition can return only blanks even with several seconds
+// of clear speech. The streaming decoder uses a different attention window.
+fn stream_reading(
+    model: &vis_inference_c::Model,
+    part: &[f32],
+) -> Result<String, vis_inference_c::Error> {
+    let mut stream = model.stream(CHUNK_MS, threads())?;
+    for frame in part.chunks(20 * MS) {
+        stream.feed(frame)?;
+    }
+    stream.finish()?;
+    Ok(stream.text().trim().to_owned())
+}
+
 fn decode_part(
     part: &[f32],
     split: bool,
     context: Final<'_>,
     transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+    stream: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
 ) -> Result<String, String> {
     let mut text = transcribe(part).map_err(failed)?;
     // A tight cut can yield only blanks. Try one quiet margin on each side,
@@ -255,7 +276,7 @@ fn decode_part(
     let sparse = |samples, text: &str| {
         samples > (1500 * MS).max(words(text).count().saturating_mul(450 * MS))
     };
-    if blank || (split && sparse(part.len(), &text)) {
+    if text.trim().is_empty() || (split && sparse(part.len(), &text)) {
         let regions = (context.speech)(part);
         if blank && regions.voiced > 0 {
             let mut padded = vec![0.; MARGIN];
@@ -270,6 +291,9 @@ fn decode_part(
         {
             text = candidate;
         }
+        if text.trim().is_empty() && regions.voiced >= 500 * MS {
+            text = stream(part).map_err(failed)?;
+        }
     }
     Ok(text)
 }
@@ -280,6 +304,7 @@ fn decode(
     windows: &[std::ops::Range<usize>],
     context: Final<'_>,
     mut transcribe: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+    mut stream: impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
     report: &mut impl FnMut(u32),
 ) -> Result<Value, String> {
     let mut spans = Vec::new();
@@ -302,7 +327,7 @@ fn decode(
     let mut chunks: Vec<(_, _, String)> = Vec::with_capacity(spans.len());
     for (index, (span, split, boundary)) in spans.iter().enumerate() {
         let part = &pcm[span.clone()];
-        let mut text = decode_part(part, *split, context, &mut transcribe)?;
+        let mut text = decode_part(part, *split, context, &mut transcribe, &mut stream)?;
         if let Some((window, cut)) = boundary
             && let Some((_, _, left)) = chunks.last_mut()
             && let Some(audio) = pcm.get((*window).clone())
@@ -359,6 +384,7 @@ impl Stream {
             std::slice::from_ref(&(0..self.pcm.len())),
             context,
             |part| recognize(&self.model, part),
+            |part| stream_reading(&self.model, part),
             &mut |_| {},
         )
     }
@@ -537,12 +563,34 @@ mod tests {
                     calls += 1;
                     Ok(reply.into())
                 },
+                |_| panic!("unexpected streaming retry"),
                 &mut |_| {},
             )
             .unwrap();
             assert_eq!(calls, 1);
             assert_eq!(row["text"], reply);
         }
+    }
+
+    #[test]
+    fn blank_voiced_window_keeps_stream_words() {
+        let pcm = vec![0.1; 4460 * MS];
+        let row = decode(
+            &pcm,
+            std::slice::from_ref(&(0..pcm.len())),
+            Final {
+                speech: &|_| crate::regions::Regions::from_scores(&[1.; 415]),
+                ..context()
+            },
+            |_| Ok(String::new()),
+            |part| {
+                assert_eq!(part.len(), pcm.len());
+                Ok("To działa tak wolno.".into())
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(row["text"], "To działa tak wolno.");
     }
 
     #[test]
@@ -561,6 +609,7 @@ mod tests {
                     "Tak.".into()
                 })
             },
+            |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
         .unwrap();
@@ -590,6 +639,7 @@ mod tests {
                 }
                 .into())
             },
+            |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
         .unwrap();
@@ -627,6 +677,7 @@ mod tests {
                 ..context()
             },
             |_| Ok(replies.next().unwrap().into()),
+            |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
         .unwrap();
@@ -694,6 +745,7 @@ mod tests {
                     ..context()
                 },
                 |_| Ok(replies.next().unwrap().into()),
+                |_| panic!("unexpected streaming retry"),
                 &mut |_| {},
             )
             .unwrap();
@@ -711,10 +763,26 @@ mod tests {
             std::slice::from_ref(&(0..pcm.len())),
             context(),
             |_| Ok(replies.next().unwrap().to_owned()),
+            |_| panic!("unexpected streaming retry"),
             &mut |_| {},
         )
         .unwrap();
         assert_eq!(row["text"], "Tak. Tak, dalej.");
+    }
+
+    /// Run with a local speech fixture that previously returned no words.
+    #[test]
+    fn voiced_recording_survives_blank_batch() {
+        let (Some(home), Some(path)) = (
+            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
+            std::env::var_os("VIS_INFER_BLANK_WAV"),
+        ) else {
+            return;
+        };
+        let worker = crate::speech::Worker::new(Path::new(&home));
+        let wav = std::fs::read(path).unwrap();
+        let row = worker.transcribe(ENGINE, &wav, true, |_| {}).unwrap();
+        assert!(row["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
     }
 
     /// Set VIS_INFER_GIGAAM to the model directory and VIS_INFER_WAV to a speech clip.

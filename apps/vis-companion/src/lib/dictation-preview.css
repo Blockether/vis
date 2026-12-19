@@ -1,0 +1,15 @@
+[data-dictation-reading] {
+  color: var(--color-dialog-foreground);
+}
+[data-dictation-change] {
+  color: color-mix(in srgb, var(--color-machine-blue) 75%, var(--dialog-fg));
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-dictation-change] {
+    animation: dictation-arrive 150ms ease-out backwards;
+  }
+}
+@keyframes dictation-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

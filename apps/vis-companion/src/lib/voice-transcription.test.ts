@@ -151,6 +151,15 @@ afterEach(() => {
 const wav = () => new Blob([new Uint8Array(4096)], { type: 'audio/wav' });
 
 describe('transcribeVoice', () => {
+  it('distinguishes blank speech from silence', async () => {
+    upload.body = {
+      id: 'vj_blank', phase: 'done', progress: 100, is_done: true, text: '',
+      speech_spans: [{ start_ms: 190, end_ms: 4345 }],
+    };
+    await expect(new GatewayClient(CONN).transcribeVoice('s1', wav()))
+      .resolves.toEqual({ text: '', speechDetected: true });
+  });
+
   it('reports the upload, then every pushed frame, and returns the transcript', async () => {
     upload.body = {
       id: 'vj_1',
