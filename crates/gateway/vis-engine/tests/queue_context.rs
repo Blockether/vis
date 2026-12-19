@@ -543,6 +543,43 @@ fn pending_fold_shows_the_estimate_but_never_supplies_a_stale_worker_budget() {
     );
 }
 
+// Rust e6dc2360d2 requires action at the cap; b692ea3 context/engine.clj used >.
+#[test]
+fn pressure_guidance_tracks_budget_boundaries() {
+    let hint = |used, limit| {
+        context::utilization(
+            context::Budget {
+                model_input_limit: limit,
+                auto_compress_above: 800,
+            },
+            used,
+            true,
+            || Some("fold(t3)".into()),
+        )
+        .hint
+    };
+    assert!(hint(None, 1000).is_none());
+    assert!(hint(Some(599), 1000).is_none());
+    for (readings, label, advice) in [
+        ([600, 601, 719], "FOLD SOON", "phase boundary"),
+        ([720, 721, 799], "FOLD NOW", "before another large"),
+        ([800, 801, 999], "ACTION REQUIRED", "Reduce context now"),
+    ] {
+        for used in readings {
+            let text = hint(Some(used), 1000).unwrap();
+            assert!(text.starts_with(label) && text.contains(advice), "{text}");
+            assert!(text.contains("Suggested scope: fold(t3)"));
+            assert!(!text.contains("saved"));
+        }
+    }
+    assert!(hint(Some(499), 500).is_none());
+    assert!(
+        hint(Some(500), 500)
+            .unwrap()
+            .contains("Input limit reached: 500 of 500")
+    );
+}
+
 #[test]
 fn window_priority_and_pressure_do_not_mutate_exact_utilization() {
     let budget = context::context_budget(

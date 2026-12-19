@@ -407,12 +407,24 @@ fn hint(used: u64, budget: Budget, fold_call: impl FnOnce() -> Option<String>) -
             }
         });
     };
-    if urgent {
-        text.push_str("Reduce context before another large tool call. ");
+    if at_limit {
+        let _ = write!(
+            text,
+            "Input limit reached: {} of {}. ",
+            fmt(used),
+            fmt(budget.model_input_limit)
+        );
     }
+    text.push_str(if required {
+        "Reduce context now. "
+    } else if urgent {
+        "Make room before another large tool call. "
+    } else {
+        "Plan a fold at the next phase boundary. "
+    });
     let _ = write!(
         text,
-        "Suggested scope: {call}. Choose settled work, keep a gist and continue the task. Do not replace an earlier gist unless you preserve its facts."
+        "Suggested scope: {call}. Choose only settled work. Keep a gist and preserve earlier facts."
     );
     Some(text)
 }

@@ -1,6 +1,6 @@
 //! Model-facing pressure uses the newest provider measurement for this session.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use vis_engine::{
     context::{self, Budget, Limits, Utilization},
     fold::{Intent, Scope},
@@ -14,9 +14,15 @@ pub(super) struct Measurement {
     stale: bool,
     consumed: bool,
     sent_revision: Option<u64>,
+    budget: Option<Budget>,
+    low_yield: u8,
 }
 
 impl Measurement {
+    fn broaden(self, budget: Budget) -> bool {
+        self.low_yield >= 2 && self.budget == Some(budget)
+    }
+
     fn compaction_limit(self, revision: u64, cap: u64) -> Option<u64> {
         (self.fresh_tokens(Some(revision))? >= cap).then_some(cap)
     }
@@ -30,12 +36,41 @@ impl Measurement {
 
     /// Use a reading once. A reply with no usage cannot renew it.
     fn sent(&mut self, revision: Option<u64>, attempt: usize) -> Option<u64> {
+        if self.consumed || attempt != 0 {
+            self.budget = None;
+            self.low_yield = 0;
+        }
         self.sent_revision = revision;
         let tokens = (attempt == 0)
             .then(|| self.fresh_tokens(revision))
             .flatten();
         self.consumed = true;
         tokens
+    }
+
+    // Compare successive provider inputs, not estimated savings. New work and
+    // receipts also count toward the room left after a manual fold.
+    fn observed(self, tokens: u64, revision: Option<u64>, budget: Budget, manual: bool) -> Self {
+        let cap = budget.auto_compress_above;
+        let mut next = Self {
+            tokens: Some(tokens),
+            revision,
+            budget: Some(budget),
+            ..Self::default()
+        };
+        if self.stale || self.budget != Some(budget) || cap == 0 || tokens < cap - cap / 4 {
+            return next;
+        }
+        if self.revision == revision {
+            next.low_yield = self.low_yield;
+        } else if manual
+            && self.tokens.is_some_and(|before| {
+                before >= cap - cap / 4 && before.saturating_sub(tokens) < cap.div_ceil(100)
+            })
+        {
+            next.low_yield = self.low_yield.saturating_add(1);
+        }
+        next
     }
 
     pub(super) fn load(view: Option<Value>, revision: Option<u64>) -> Self {
@@ -138,11 +173,23 @@ impl TurnPolicy {
             let steps = request.request.messages.iter().filter_map(|message| {
                 let parts = &message.parts;
                 let (turn, iteration) = parts.result_scope()?;
-                (!parts.protected_step()
-                    && (turn < self.turn_position || iteration < request.iteration))
-                    .then_some(Scope { turn, iteration })
+                if parts.protected_step()
+                    || (turn == self.turn_position && iteration >= request.iteration)
+                {
+                    return None;
+                }
+                let bytes = parts
+                    .iter()
+                    .filter_map(|part| match &part.content {
+                        canonical::Content::ToolResult { text, .. } => Some(text.len()),
+                        _ => None,
+                    })
+                    .sum();
+                Some((Scope { turn, iteration }, bytes))
             });
-            let key = fold_key(self.turn_position, prior, steps, ledger)?;
+            let sample = self.measured.get();
+            let broaden = sample.broaden(budget);
+            let key = fold_key(self.turn_position, prior, steps, ledger, broaden)?;
             Some(self.runtime.as_ref()?.fold_call(&key))
         })
     }
@@ -169,11 +216,19 @@ impl TurnPolicy {
             .save_pressure(request.run.clone(), measurement)
             .await
         {
-            Ok(true) => self.measured.set(Measurement {
-                tokens: Some(measured),
-                revision,
-                ..Default::default()
-            }),
+            Ok(true) => {
+                let manual = self.folds.as_ref().is_some_and(|ledger| {
+                    ledger
+                        .borrow()
+                        .last()
+                        .is_some_and(|intent| intent.compaction.is_none())
+                });
+                self.measured.set(
+                    self.measured
+                        .get()
+                        .observed(measured, revision, budget, manual),
+                );
+            }
             Ok(false) => self.measured.set(Measurement::default()),
             Err(error) => {
                 self.measured.set(Measurement::default());
@@ -204,8 +259,9 @@ impl TurnPolicy {
 fn fold_key(
     turn: u64,
     prior: impl Iterator<Item = u64>,
-    steps: impl Iterator<Item = Scope>,
+    steps: impl Iterator<Item = (Scope, usize)>,
     ledger: &[Intent],
+    broaden: bool,
 ) -> Option<String> {
     let mut blocked_steps = BTreeSet::new();
     let mut blocked_turns = BTreeSet::new();
@@ -218,51 +274,83 @@ fn fold_key(
     blocked_turns.extend(whole.iter().copied());
     blocked_turns.extend(blocked_steps.iter().map(|scope| scope.turn));
     let prior: BTreeSet<_> = prior.filter(|&t| t > 0 && t < turn).collect();
-    let steps: BTreeSet<_> = steps
-        .filter(|s| {
+    let steps: BTreeMap<_, _> = steps
+        .filter(|(s, _)| {
             s.iteration > 0
                 && (s.turn == turn || prior.contains(&s.turn))
                 && !whole.contains(&s.turn)
                 && !blocked_steps.contains(s)
         })
         .collect();
-    let step_key = |turn| {
-        let span = Scope { turn, iteration: 1 }..=Scope {
+    let turns = widest_range(prior.difference(&blocked_turns).copied());
+    let turn_key = |(first, last)| {
+        if first == last {
+            format!("t{first}")
+        } else {
+            format!("t{first}-t{last}")
+        }
+    };
+    let span = |turn| {
+        let range = Scope { turn, iteration: 1 }..=Scope {
             turn,
             iteration: u64::MAX,
         };
-        widest_range(steps.range(span).map(|s| s.iteration)).map(|(first, last)| {
-            if first == last {
-                format!("t{turn}/i{first}")
-            } else {
-                format!("t{turn}/i{first}-i{last}")
-            }
-        })
+        widest_range(steps.range(range).map(|(s, _)| s.iteration))
     };
-    // Old settled turns hold most of the context. Recent steps free little, so
-    // suggesting them first loops: fold, regrow, warn again (Revamp session, t7).
+    let step_key = |turn, (first, last)| {
+        if first == last {
+            format!("t{turn}/i{first}")
+        } else {
+            format!("t{turn}/i{first}-i{last}")
+        }
+    };
+    if broaden {
+        // Never bridge a gap or reuse a receipt to make the range larger.
+        if let Some(range) = turns.filter(|(a, b)| b > a) {
+            return Some(turn_key(range));
+        }
+        let candidates = prior.iter().copied().chain(std::iter::once(turn));
+        let best = candidates
+            .filter_map(|t| Some((t, span(t)?)))
+            .filter(|(_, (a, b))| b > a)
+            .max_by_key(|(_, (a, b))| b - a);
+        return best
+            .map(|(t, r)| step_key(t, r))
+            .or_else(|| turns.map(turn_key));
+    }
+    let current = span(turn);
+    // Break ties on visible result bytes, not a prediction of savings. Keep
+    // the prefix when the recent range covers at least 80% as much text.
+    let comparable = |older| {
+        let Some((a, b)) = current else { return false };
+        let mut old = steps.iter().filter(|(s, _)| s.turn == older);
+        let Some((_, &bytes)) = old.next() else {
+            return false;
+        };
+        if old.next().is_some() || bytes == 0 {
+            return false;
+        }
+        let recent: usize = steps
+            .range(Scope { turn, iteration: a }..=Scope { turn, iteration: b })
+            .map(|(_, n)| n)
+            .sum();
+        recent >= bytes - bytes / 5
+    };
     let next = vis_engine::fold::folded_turn_prefix(ledger).saturating_add(1);
-    if let Some((first, last)) = widest_range(prior.difference(&blocked_turns).copied())
+    if let Some(range @ (first, last)) = turns
         && first == next
+        && (first != last || !comparable(first))
     {
-        return Some(if first == last {
-            format!("t{first}")
-        } else {
-            format!("t{first}-t{last}")
-        });
+        return Some(turn_key(range));
     }
-    if let Some(key) = step_key(turn) {
-        return Some(key);
+    if let Some(range) = current {
+        return Some(step_key(turn, range));
     }
-    if let Some((first, last)) = widest_range(prior.difference(&blocked_turns).copied()) {
-        return Some(if first == last {
-            format!("t{first}")
-        } else {
-            format!("t{first}-t{last}")
-        });
+    if let Some(range) = turns {
+        return Some(turn_key(range));
     }
-    // Partially folded turns may still have useful tool results beside a gist.
-    step_key(steps.last()?.turn)
+    let recent = steps.last_key_value()?.0.turn;
+    Some(step_key(recent, span(recent)?))
 }
 
 /// Pick the broadest contiguous range of sorted keys; keep more prefix on ties.
@@ -323,6 +411,71 @@ mod tests {
         iterations
             .into_iter()
             .map(move |iteration| Scope { turn, iteration })
+    }
+
+    #[test]
+    fn pressure_guidance_keeps_the_prefix_for_equally_short_ranges() {
+        for (old, recent, expected) in [(100, 80, "t2/i156"), (8192, 80, "t1")] {
+            let steps = scopes(1, [1]).chain(scopes(2, [156])).zip([old, recent]);
+            assert_eq!(
+                super::fold_key(2, 1..2, steps, &[], false).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    fn fold_key(
+        turn: u64,
+        prior: impl Iterator<Item = u64>,
+        steps: impl Iterator<Item = Scope>,
+        ledger: &[Intent],
+    ) -> Option<String> {
+        super::fold_key(turn, prior, steps.map(|s| (s, 1)), ledger, false)
+    }
+
+    #[test]
+    fn pressure_guidance_broadens_after_two_low_yield_measurements() {
+        let budget = Budget {
+            model_input_limit: 1200,
+            auto_compress_above: 1000,
+        };
+        let base = Measurement::default().observed(945, Some(1), budget, false);
+        let first = base.observed(936, Some(2), budget, true);
+        let second = first.observed(940, Some(3), budget, true);
+        let key = |m: Measurement| {
+            super::fold_key(
+                3,
+                [2].into_iter(),
+                scopes(3, [7])
+                    .chain(scopes(2, [1, 2, 4, 5, 6]))
+                    .map(|s| (s, 1)),
+                &[],
+                m.broaden(budget),
+            )
+        };
+        assert_eq!(key(first).as_deref(), Some("t3/i7"));
+        assert_eq!(key(second).as_deref(), Some("t2/i4-i6"));
+        assert_eq!(
+            super::fold_key(
+                3,
+                std::iter::empty(),
+                scopes(3, [7]).map(|s| (s, 1)),
+                &[],
+                true
+            ),
+            None
+        );
+        assert_eq!(second.observed(930, Some(4), budget, true).low_yield, 0);
+        assert_eq!(second.observed(939, Some(4), budget, false).low_yield, 0);
+        assert_eq!(second.observed(740, Some(4), budget, true).low_yield, 0);
+        assert_eq!(first.observed(940, Some(2), budget, true).low_yield, 1);
+        assert!(!second.broaden(Budget {
+            auto_compress_above: 1200,
+            ..budget
+        }));
+        let mut retry = second;
+        assert_eq!(retry.sent(Some(3), 1), None);
+        assert_eq!(retry.low_yield, 0);
     }
 
     #[test]
