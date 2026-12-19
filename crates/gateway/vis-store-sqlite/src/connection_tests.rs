@@ -296,6 +296,58 @@ fn upgrades_old_iteration_layout_without_rewriting_rows() {
 }
 
 #[test]
+fn upgrade_preserves_local_and_explicit_ownership_and_history() {
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    let root = temp.0.join("project");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let path = root.to_str().unwrap();
+    db.execute_batch(
+        "INSERT INTO owner(id,name,created_at) VALUES('explicit','Existing',1);
+         INSERT INTO project(id,owner_id,name,created_at) VALUES
+             ('original','local','Original',1),('separate','explicit','Separate',2);
+         INSERT INTO session_group(id,project_id,name,color,created_at)
+             VALUES('group','original','Original','blue',1);
+         UPDATE session_soul SET owner_id='local',project_id='original',group_id='group'
+             WHERE id='session';
+         INSERT INTO session_soul(id,owner_id,project_id,created_at)
+             VALUES('other','explicit','separate',2);",
+    )
+    .unwrap();
+    db.execute("UPDATE project SET root=?1", [path]).unwrap();
+    db.execute("UPDATE session_root SET root=?1", [path])
+        .unwrap();
+    let snapshot = |db: &Connection| -> Result<Vec<String>> {
+        rows(
+            db,
+            "SELECT json_array(o.id,p.id,p.root,s.id,s.owner_id,s.group_id,g.project_id,
+                    r.root,st.id,st.parent_state_id,t.id)
+             FROM owner o LEFT JOIN project p ON p.owner_id=o.id
+             LEFT JOIN session_soul s ON s.project_id=p.id
+             LEFT JOIN session_group g ON g.id=s.group_id
+             LEFT JOIN session_state st ON st.session_soul_id=s.id
+             LEFT JOIN session_root r ON r.id=st.root_id
+             LEFT JOIN session_turn_soul t ON t.session_state_id=st.id
+             ORDER BY o.id,p.id,s.id,st.id,t.id",
+            [],
+            |r| r.get(0),
+        )
+    };
+    let before = snapshot(&db).unwrap();
+    assert_eq!(before.len(), 4);
+    drop(db);
+    for _ in 0..2 {
+        let store = SqliteStore::open(&temp.0).unwrap();
+        assert_eq!(store.read(snapshot).unwrap(), before);
+        assert_eq!(
+            store.session_reinspections("session").unwrap()["photo"],
+            serde_json::json!({"turn_id":"a","iteration":1})
+        );
+    }
+}
+
+#[test]
 fn upgrades_generation_31_with_display_request() {
     let temp = Temp::new();
     let conn = legacy_turn_store(&temp);

@@ -383,6 +383,31 @@ fn session_peer_manifest() -> serde_json::Value {
     descriptor
 }
 
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+fn install_toy(home: &std::path::Path) {
+    let package = home.join("runtimes/toy/1.0.0");
+    fs::create_dir_all(package.join("bin")).unwrap();
+    fs::write(package.join("bin/toy"), "not started in this test").unwrap();
+    let descriptor = session_peer_manifest();
+    fs::write(package.join("vis-runtime.json"), descriptor.to_string()).unwrap();
+    fs::write(
+        home.join("config.yml"),
+        r#"{"providers":[{"id":"owned-test","base_url":"http://127.0.0.1:1/v1","api_style":"openai","models":["test-model"]}]}"#,
+    )
+    .unwrap();
+}
+
+#[cfg(all(
+    feature = "identity-bootstrap",
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[path = "start/upgrade.rs"]
+mod upgrade;
+
 #[test]
 #[cfg(all(
     any(target_os = "macos", target_os = "linux"),
@@ -396,16 +421,7 @@ fn gateway_discovers_declared_runtime_before_ready() {
     };
     fs::create_dir(&test.root).unwrap();
     let home = test.root.join("vis-home");
-    let package = home.join("runtimes/toy/1.0.0");
-    fs::create_dir_all(package.join("bin")).unwrap();
-    fs::write(package.join("bin/toy"), "not started in this test").unwrap();
-    let descriptor = session_peer_manifest();
-    fs::write(package.join("vis-runtime.json"), descriptor.to_string()).unwrap();
-    fs::write(
-        home.join("config.yml"),
-        r#"{"providers":[{"id":"owned-test","base_url":"http://127.0.0.1:1/v1","api_style":"openai","models":["test-model"]}]}"#,
-    )
-    .unwrap();
+    install_toy(&home);
     let (daemon, port) = start_ready(&test.root, &test.root);
     test.daemon = Some(daemon);
     let mut session = String::new();
