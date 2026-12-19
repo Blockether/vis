@@ -821,14 +821,14 @@ export function HistoryButtons({
 }
 
 /** The ink row: a free colour first, then the palette. Square swatches. */
-export function ColorPicker({ color, onColor }: { color: string; onColor: (color: string) => void }) {
+export function ColorPicker({ color, onColor, compact }: { compact?: boolean; color: string; onColor: (color: string) => void }) {
   const custom = !PEN_COLORS.some((pen) => pen.value === color);
   const ring = 'outline outline-2 outline-offset-2 outline-accent';
   return (
     <div
       role="group"
       aria-label="Pen colours"
-      className="flex items-center gap-4"
+      className={cn('flex items-center', compact ? 'justify-between' : 'gap-4')}
     >
       <label
         title="Custom colour"
@@ -867,10 +867,11 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
 }
 
 export function EditorSlider({
-  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
+  label, amount, onChange, valueText, compact, min = 0, max = 1, step = 0.001, children,
 }: {
   label: string;
   amount: number;
+  compact?: boolean;
   onChange: (value: number, continuing: boolean) => void;
   valueText: string;
   min?: number;
@@ -882,7 +883,7 @@ export function EditorSlider({
   const end = () => { dragging.current = null; };
   return (
     <div className="flex h-11 min-w-0 flex-1 items-center gap-3 text-sm text-dialog-hint">
-      <span className="w-24 shrink-0">{label}</span>
+      <span className={compact ? 'sr-only' : 'w-24 shrink-0'}>{label}</span>
       <input
         type="range"
         aria-label={label}
@@ -909,9 +910,9 @@ export function EditorSlider({
   );
 }
 
-export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number, continuing: boolean) => void }) {
+export function WidthSlider({ size, onSize, compact }: { compact?: boolean; size: number; onSize: (size: number, continuing: boolean) => void }) {
   return (
-    <EditorSlider label="Stroke width" min={0.4} max={4} step={0.1}
+    <EditorSlider compact={compact} label="Stroke width" min={0.4} max={4} step={0.1}
       amount={size} onChange={onSize} valueText={size.toFixed(1) + '×'} />
   );
 }

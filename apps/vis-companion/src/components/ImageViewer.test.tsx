@@ -591,20 +591,29 @@ describe('a mouse while the pen is out', () => {
     expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
     act(() => trigger.click());
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    const tools = control('Delete selection').parentElement;
+    const tools = trigger.parentElement!.querySelector('[data-slot="dropdown-menu-content"]');
+    expect(tools).toBeVisible();
+    expect(control('Delete selection')).toHaveClass('text-err-ink');
+    expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeVisible();
     for (const label of ['Pen colour', 'Selection actions', 'Selection colour', 'Selection stroke width', 'Delete selection']) {
       expect(control(label).querySelector('svg')).toHaveAttribute('fill', 'none');
     }
     expect(tools).toContainElement(control('Selection colour'));
     expect(tools).toContainElement(control('Selection stroke width'));
     act(() => control('Selection colour').click());
-    expect(document.querySelector('[aria-label="Pen colours"]')).toBeVisible();
+    expect(trigger.parentElement).toContainElement(control('Red pen'));
+    expect(control('Red pen')).toBeVisible();
+    expect(control('Pen colour')).toHaveAttribute('aria-expanded', 'false');
     act(() => control('Red pen').click());
-    const range = document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
+    const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     act(() => trigger.click());
     act(() => control('Selection stroke width').click());
+    const range = width();
+    expect(trigger.parentElement).toContainElement(range);
     expect(range).toBeVisible();
+    expect(control('Adjustments')).toHaveAttribute('aria-expanded', 'false');
+    expect(document.querySelector('input[aria-label="Zoom"]')).not.toBeVisible();
     act(() => {
       range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       for (const width of ['1.5', '2']) {
@@ -614,14 +623,14 @@ describe('a mouse while the pen is out', () => {
       range.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     });
     act(() => control('Pen').click());
-    expect(range.value).toBe('1');
+    expect(width().value).toBe('1');
     expect(control('White pen')).toHaveAttribute('aria-pressed', 'true');
     selectMark();
     expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
-    expect(range.value).toBe('2');
+    expect(width().value).toBe('2');
     act(() => control('Undo').click());
     selectMark();
-    expect(range.value).toBe('1');
+    expect(width().value).toBe('1');
     expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
     act(() => control('Undo').click());
     selectMark();
