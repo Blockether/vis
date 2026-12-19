@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { keepKeyboard } from '../lib/keyboard';
-import { pasteSummary, type ComposerPaste } from '../lib/paste';
+import { designLabel, pasteSummary, type ComposerPaste } from '../lib/paste';
 import { useSafeBottomStyle } from '../lib/viewport';
 import { Button } from '@/components/ui/button';
 import { DialogHeader } from '@/components/ui/dialog';
@@ -17,6 +17,7 @@ export function PasteEditor({
 }) {
   // The draft belongs to the dialog. Its caller owns only the selected domain
   // object and the persistence boundary, so typing does not rerender the screen.
+  const design = designLabel(paste.token);
   const [draft, setDraft] = useState(paste.content);
   // `--safe-bottom` rides in on this element instead of the document root: it
   // changes with every keyboard movement, and a root-scoped custom property is
@@ -52,8 +53,8 @@ export function PasteEditor({
         <DialogHeader
           isUnderNotch
           titleId="paste-editor-title"
-          title={`Pasted #${paste.id}`}
-          subtitle={pasteSummary(paste.id, draft)}
+          title={design ?? `Pasted #${paste.id}`}
+          subtitle={design ? "Design annotation" : pasteSummary(paste.id, draft)}
           closeLabel="Close paste editor"
           onClose={onDismiss}
         />
@@ -67,7 +68,7 @@ export function PasteEditor({
           autoCapitalize="off"
           autoCorrect="off"
           className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain border-t border-field-edge bg-input p-3 font-mono text-body text-dialog-foreground outline-none sm:p-4"
-          aria-label={`Content of pasted block ${paste.id}`}
+          aria-label={design ?? `Content of pasted block ${paste.id}`}
         />
 
         <footer

@@ -32,6 +32,15 @@ export function shouldCollapsePaste(text: string): boolean {
   return text.includes('\n') || (text.length > PASTE_INLINE_MAX_CHARS && !isMessageLink(text));
 }
 
+export function designLabel(token: string): string | undefined {
+  return /^\[Pasted #\d+: (Design · [^\]\n]+)\]$/.exec(token)?.[1];
+}
+
+export function designAnnotation(id: number, content: string, label: string): ComposerPaste {
+  const title = label.replace(/[\]\[\r\n\u2028\u2029]/g, ' ').trim().slice(0, 80);
+  return { id, content, token: `[Pasted #${id}: Design · ${title || 'Preview'}]` };
+}
+
 export function createComposerPaste(id: number, content: string): ComposerPaste {
   return { id, content, token: pasteSummary(id, content) };
 }
@@ -68,7 +77,7 @@ export function collapsePastePlaceholders(
   return text.replace(PLACEHOLDER, (whole, rawId: string) => {
     const paste = pastes.get(Number(rawId));
     if (!paste) return whole;
-    return `\n\`\`\`\`vis-paste\n${pasteSummary(paste.id, paste.content)}\n${paste.content}\n\`\`\`\`\n`;
+    return `\n\`\`\`\`vis-paste\n${designLabel(paste.token) ? paste.token : pasteSummary(paste.id, paste.content)}\n${paste.content}\n\`\`\`\`\n`;
   });
 }
 
@@ -78,7 +87,7 @@ export function queuedPastes(request: string, preview: string) {
   const text = preview.replace(FENCE, (fence, kind, summary, content) => {
     const id = Number(/^\[Pasted #(\d+)/.exec(summary)?.[1]);
     if (kind !== 'paste' || !id) return fence;
-    const paste = createComposerPaste(id, content);
+    const paste = designLabel(summary) ? { id, content, token: summary } : createComposerPaste(id, content);
     pastes.set(id, paste);
     return paste.token;
   });
@@ -219,7 +228,7 @@ function selectedText(node: Node, range: Range): string {
 }
 
 export function pasteChipLabel(summary: string): string {
-  return summary.replace(/^\[|\]$/g, '').replace(/: .*/, '');
+  return designLabel(summary) ?? summary.replace(/^\[|\]$/g, '').replace(/: .*/, '');
 }
 
 function formatBytes(bytes: number): string {

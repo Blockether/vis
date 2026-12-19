@@ -6301,6 +6301,41 @@
     {
       "audience": "sdk",
       "operations": {
+        "get": {
+          "request": "none",
+          "response": "json",
+          "response_schema": "visualization_state",
+          "tag": "observation",
+          "summary": "Read visualization settings",
+          "description": "Read the selected variant and control values for one visualization revision. Settings are private to the session and stay out of the model context.",
+          "section": "Attachments",
+          "statuses": {
+            "200": {
+              "description": "The saved choices or an empty object for a new preview."
+            }
+          }
+        },
+        "put": {
+          "request": "json",
+          "response": "json",
+          "response_schema": "visualization_state",
+          "tag": "mutation",
+          "summary": "Save visualization settings",
+          "description": "Save the selected variant and control values for one visualization revision. Settings are private to the session and stay out of the model context.",
+          "section": "Attachments",
+          "statuses": {
+            "200": {
+              "description": "The saved choices or an empty object for a new preview."
+            }
+          },
+          "request_schema": "visualization_state"
+        }
+      },
+      "path": "/v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization"
+    },
+    {
+      "audience": "sdk",
+      "operations": {
         "patch": {
           "request": "json",
           "response": "json",
@@ -10900,6 +10935,30 @@
                 "minLength": 1
               }
             }
+          }
+        }
+      }
+    },
+    "visualization_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edits": {
+          "type": "array",
+          "maxItems": 18433,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "variant": { "type": "integer", "minimum": 0, "maximum": 63 },
+              "group": { "type": "integer", "minimum": 0 },
+              "field": { "type": "integer", "minimum": 0, "maximum": 11 },
+              "value": { "type": ["boolean", "number", "string"], "maxLength": 160 }
+            },
+            "oneOf": [
+              { "required": ["variant"], "maxProperties": 1 },
+              { "required": ["group", "field", "value"], "maxProperties": 3 }
+            ]
           }
         }
       }

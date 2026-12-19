@@ -72,6 +72,16 @@ pub(super) const ROUTES: super::Area = &[
         "/v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note",
         attachments::agent_note,
     ),
+    (
+        Method::Get,
+        "/v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization",
+        attachments::visualization,
+    ),
+    (
+        Method::Put,
+        "/v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization",
+        attachments::visualization,
+    ),
     // Trace reads only persisted iterations, including for a live or missing turn.
 ];
 

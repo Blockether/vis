@@ -6666,6 +6666,11 @@ export class GatewayClient {
     return `${this.base}/v1/sessions/${encodeURIComponent(sid)}/iterations/${encodeURIComponent(iterationId)}/attachments/${index}`;
   }
 
+  visualizationState(sid: string, iterationId: string, index: number, edits?: readonly unknown[]) {
+    const path = `/v1/sessions/${encodeURIComponent(sid)}/iterations/${encodeURIComponent(iterationId)}/attachments/${index}/visualization`;
+    return this.request<{ edits?: unknown[] }>(edits ? 'PUT' : 'GET', path, edits ? { edits } : undefined);
+  }
+
   /**
    * Keep the state that an HTML page tells the model. The model reads it with the
    * next user message. A new note replaces the old one, and a blank text removes it.

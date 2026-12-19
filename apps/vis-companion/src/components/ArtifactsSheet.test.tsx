@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ArtifactsSheet, previewBlocks, previewLines } from './ArtifactsSheet';
 import type { GatewayClient } from '../lib/gateway';
 import type { SessionArtifact } from '../lib/artifacts';
-import { PreviewSession, previewEdits } from '../lib/visualization-prompt';
+import { PreviewSession } from '../lib/visualization-prompt';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { dismissTopLayer } from '../lib/edge-back';
 import { buildZip } from '../lib/zip-harness';
@@ -214,10 +214,9 @@ describe('the artifacts sheet', () => {
   it('opens a visualization with the settings saved in the transcript', async () => {
     readable();
     const page = artifact({ kind: 'doc', name: 'player.visualize.html', media: 'HTML', mediaType: 'text/html' });
-    const edits = previewEdits(JSON.stringify(['session', page.key]));
-    edits.edit({ variant: 1 });
+    const visualizationState = vi.fn(async () => ({ edits: [{ variant: 1 }] }));
     const view = render(
-      <PreviewSession.Provider value="session">
+      <PreviewSession.Provider value={{ key: "session", sid: "s1", client: { visualizationState } }}>
         <ArtifactsSheet client={client} sid="s1" artifacts={[page]} onClose={() => {}} />
       </PreviewSession.Provider>,
     );
@@ -234,7 +233,7 @@ describe('the artifacts sheet', () => {
           source, data: { visualControls: { variants: ['Compact', 'Full'], active: 0, groups: [] } },
         }));
       });
-      expect(post).toHaveBeenCalledWith({visualEdit: {variant: 1}}, '*');
+      await waitFor(() => expect(post).toHaveBeenCalledWith({visualEdit: {variant: 1}}, '*'));
     } finally {
       view.unmount();
       vi.unstubAllGlobals();

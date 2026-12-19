@@ -392,6 +392,15 @@ pub trait Store {
         Box::pin(async { Ok(None) })
     }
 
+    fn visualization(
+        &self,
+        _sid: String,
+        _id: String,
+        _save: Option<Value>,
+    ) -> StoreFuture<'_, Value> {
+        Box::pin(async { Err(StoreError::Unavailable) })
+    }
+
     fn attachment_note_put(
         &self,
         _sid: String,

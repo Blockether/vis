@@ -3868,6 +3868,7 @@
       "GET /v1/sessions/:sid/fs/file/content",
       "GET /v1/sessions/:sid/fs/openers",
       "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/link",
+      "GET /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization",
       "GET /v1/sessions/:sid/prompt",
       "GET /v1/sessions/:sid/resources",
       "GET /v1/sessions/:sid/suggest",
@@ -3945,6 +3946,7 @@
       "POST /v1/voice/model",
       "PUT /v1/sessions/:sid/client-extensions",
       "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/agent-note",
+      "PUT /v1/sessions/:sid/iterations/:iid/attachments/:idx/visualization",
       "PUT /v1/sessions/:sid/read"
     ],
     "host_denied": [

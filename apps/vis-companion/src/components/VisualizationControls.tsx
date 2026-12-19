@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '../lib/visualization-settings';
 import { SettingsHeader, SettingsItemList } from '../screens/settings/SettingsSection';
-import { ChevronIcon, MessageIcon, ViewOptionsIcon } from './icons';
+import { ChevronIcon, DropdownChevronIcon, MessageIcon, ViewOptionsIcon } from './icons';
 import { Button } from './ui/button';
+import { DropdownMenu } from './ui/dropdown-menu';
 import { Input } from './ui/input';
 import { RangeSlider } from './ui/range-slider';
 import { Switch } from './ui/switch';
@@ -62,7 +63,7 @@ export function VisualizationControls({ view, edit, prepare }: {
   const move = (offset: number) => edit({ variant: (view.active + offset + count) % count });
   if (!view.groups.length && count < 2 && !prepare) return null;
   return (
-    <div className="max-h-[45dvh] shrink-0 overflow-auto border-t border-edge">
+    <div className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
       <div className="grid min-h-11 grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center">
         {prepare && (
           <Button variant="ghost" size="icon" className="size-11 justify-self-center"
@@ -75,10 +76,17 @@ export function VisualizationControls({ view, edit, prepare }: {
             <Button variant="ghost" size="icon" className="size-11" aria-label="Previous variant" onClick={() => move(-1)}>
               <ChevronIcon back className="size-3" />
             </Button>
-            <span aria-live="polite" className="flex min-w-0 items-center gap-2 font-mono text-meta">
-              <span className="shrink-0 tabular-nums text-muted">{view.active + 1} / {count}</span>
-              <span className="truncate text-white" title={view.variants[view.active]}>{view.variants[view.active]}</span>
-            </span>
+            <DropdownMenu
+              label="Choose variant"
+              className="min-w-0 border-0 bg-transparent px-1 text-meta text-white hover:bg-transparent hover:text-accent-ink"
+              icon={<>
+                <span className="shrink-0 tabular-nums text-muted">{view.active + 1} / {count}</span>
+                <span className="truncate" aria-live="polite">{view.variants[view.active]}</span>
+                <DropdownChevronIcon className="size-3 shrink-0" />
+              </>}
+              items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
+              onSelect={id => edit({ variant: Number(id) })}
+            />
             <Button variant="ghost" size="icon" className="size-11" aria-label="Next variant" onClick={() => move(1)}>
               <ChevronIcon className="size-3" />
             </Button>

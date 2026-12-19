@@ -61,6 +61,14 @@ describe('draft message subscribers', () => {
     clearDraftMessage(key);
   });
 
+  it('keeps edits to a design annotation when its label stays the same', () => {
+    const token = '[Pasted #1: Design · Full]';
+    for (const content of ['35px', '29px']) {
+      writeDraftMessage(key, { text: token, pastes: [{ id: 1, token, content }] });
+    }
+    expect(peekDraftMessage(key).pastes[0].content).toBe('29px');
+  });
+
   it('notifies on write and on clear, with the new text already readable', async () => {
     const seen: string[] = [];
     const stop = subscribe(() => {

@@ -678,7 +678,14 @@ export const DocOverlay = memo(function DocOverlay({
 
 export function PreviewScope({ revision, children }: { revision: string; children: ReactNode }) {
   const session = useContext(PreviewSession);
-  const edits = useMemo(() => previewEdits(session ? JSON.stringify([session, revision]) : undefined), [session, revision]);
+  const edits = useMemo(() => {
+    if (!session) return previewEdits();
+    const split = revision.lastIndexOf(':');
+    const iteration = revision.slice(0, split);
+    const index = Number(revision.slice(split + 1));
+    return previewEdits(JSON.stringify([session.key, revision]), edits =>
+      session.client.visualizationState(session.sid, iteration, index, edits));
+  }, [session, revision]);
   return <PreviewEdits.Provider value={edits}>{children}</PreviewEdits.Provider>;
 }
 

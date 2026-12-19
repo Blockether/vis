@@ -283,6 +283,76 @@ pub(super) fn turn_bytes<'a>(
     })
 }
 
+fn valid_edit(edit: &Value) -> bool {
+    let Some(fields) = edit.as_object() else {
+        return false;
+    };
+    if fields.len() == 1 {
+        return edit["variant"].as_u64().is_some_and(|v| v < 64);
+    }
+    fields.len() == 3
+        && edit["group"].is_u64()
+        && edit["field"].as_u64().is_some_and(|v| v < 12)
+        && (edit["value"].is_boolean()
+            || edit["value"].is_number()
+            || edit["value"]
+                .as_str()
+                .is_some_and(|s| s.encode_utf16().count() <= 160))
+}
+
+pub(super) fn visualization<'a>(
+    g: &'a Gateway,
+    req: &'a Request,
+    p: Params<'a>,
+) -> ApiFuture<'a, Response> {
+    Box::pin(async move {
+        let raw_sid = path_id(p.clone(), "sid");
+        let id = sessions::lookup(g, &raw_sid)
+            .await?
+            .ok_or_else(|| not_found("session", &raw_sid))?
+            .session
+            .id;
+        let iid = path_id(p.clone(), "iid");
+        let idx = path_id(p, "idx").parse::<i64>().ok();
+        let store = &g.services().store;
+        let missing =
+            || iteration_error(&iid, idx, 404, "attachment-not-found", "unknown HTML page");
+        let n = idx
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(missing)?;
+        let row = store
+            .artifact_meta(id.clone(), iid.clone(), n as usize)
+            .await?
+            .ok_or_else(missing)?;
+        let aid = row["id"]
+            .as_str()
+            .filter(|_| {
+                row["filename"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with(".visualize.html"))
+                    && row["media_type"]
+                        .as_str()
+                        .and_then(|s| s.split(';').next())
+                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/html"))
+            })
+            .ok_or_else(missing)?;
+        let save = if req.method == "PUT" {
+            let body = req.body_json().await?;
+            if !body.as_object().is_some_and(|o| o.len() == 1)
+                || !body["edits"]
+                    .as_array()
+                    .is_some_and(|edits| edits.len() <= 18433 && edits.iter().all(valid_edit))
+            {
+                return Err(invalid("Expected visualization edits."));
+            }
+            Some(body)
+        } else {
+            None
+        };
+        answer(200, store.visualization(id, aid.into(), save).await?)
+    })
+}
+
 pub(super) fn agent_note<'a>(
     g: &'a Gateway,
     req: &'a Request,

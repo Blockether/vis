@@ -185,6 +185,8 @@ import { type SessionRecovery, type SessionSubscriptionHub } from '../lib/subscr
 import {
   collapsePastePlaceholders,
   createComposerPaste,
+  designAnnotation,
+  designLabel,
   expandPastePlaceholders,
   fileReferences,
   insertPasteReference,
@@ -1248,6 +1250,7 @@ export function SessionScreen({
   // typed on the FIRST frame; the effect below covers the cold start, where
   // storage still has to be read.
   const draftMessageId = draftMessageKey(client.base, sid);
+  const previewSession = useMemo(() => ({ key: draftMessageId, sid, client }), [draftMessageId, sid, client]);
   // An archived session is read-only: the gateway takes no new turn in it.
   const [refusedDraft, setRefusedDraft] = useState<string | null>(null);
   const isArchived = refusedDraft === draftMessageId || (session !== null && sessionIsArchived(session));
@@ -4727,7 +4730,7 @@ export function SessionScreen({
       closePasteEditor();
       return;
     }
-    const updated = createComposerPaste(editing.id, content);
+    const updated = designLabel(editing.token) ? { ...editing, content } : createComposerPaste(editing.id, content);
     replaceComposerToken(previous.token, updated.token);
     setPastes((current) => new Map(current).set(updated.id, updated));
     closePasteEditor();
@@ -5670,7 +5673,7 @@ export function SessionScreen({
       kind: 'paste',
       id: paste.id,
       token: paste.token,
-      name: `pasted block ${paste.id}`,
+      name: designLabel(paste.token) ?? `pasted block ${paste.id}`,
     })),
   ];
   const shelvedAttachments = attachments.filter((attachment) => !isChip(attachment));
@@ -6282,10 +6285,14 @@ export function SessionScreen({
     appendToPrompt(text);
     setFileComments([]);
   };
-  const promptDesign = useCallback((text: string) => {
+  const promptDesign = useCallback((text: string, label: string) => {
     closeArtifacts();
-    appendToPrompt(text);
-  }, [appendToPrompt, closeArtifacts]);
+    const annotation = designAnnotation(++pasteCounterRef.current, text, label);
+    setPastes(current => new Map(current).set(annotation.id, annotation));
+    setPrompt(current => current.trim() === text ? annotation.token :
+      [current.trimEnd(), annotation.token].filter(Boolean).join(' '));
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [closeArtifacts, setPrompt]);
   // Every live view is now a view. Protocol 7 gave Activity to the form that
   // produced it, so no picture below the transcript is a Python slot's twin and
   // nothing has to be held back from the rail to avoid painting it twice.
@@ -7865,7 +7872,7 @@ export function SessionScreen({
             <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
               <SessionLinksContext.Provider value={client}>
                 <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
-                  <PreviewSession.Provider value={draftMessageId}>
+                  <PreviewSession.Provider value={previewSession}>
                     <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
                   </PreviewSession.Provider>
                 </VisualizationPrompt.Provider>

@@ -325,10 +325,8 @@ export function writeDraftMessage(
     if (
       previous &&
       previous.text === text &&
-      sameKeys(
-        previous.pastes.map((paste) => paste.token),
-        pastes.map((paste) => paste.token),
-      ) &&
+      previous.pastes.length === pastes.length &&
+      previous.pastes.every((paste, i) => paste.token === pastes[i].token && paste.content === pastes[i].content) &&
       (previous.imageCounter ?? 0) === (message.imageCounter ?? 0) &&
       previous.attachments.length === attachments.length &&
       previous.attachments.every((attachment, index) => attachment === attachments[index])
@@ -349,10 +347,6 @@ export function writeDraftMessage(
   }
   schedule();
   if (draftMessageHasUnsent(current[key]) !== held) announce();
-}
-
-function sameKeys(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((key, i) => key === b[i]);
 }
 
 /** Forget one session's draft message (it was sent, or its session is gone). */

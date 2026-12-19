@@ -1263,6 +1263,15 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Option<ArtifactBytes>> {
         self.call(move |w| transcript::bytes(&*w.db, &id, &iteration, index))
     }
+    fn visualization(
+        &self,
+        sid: String,
+        id: String,
+        save: Option<Value>,
+    ) -> StoreFuture<'_, Value> {
+        self.call(move |w| w.views.visualization(&sid, &id, save))
+    }
+
     fn attachment_note_put(
         &self,
         sid: String,

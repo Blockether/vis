@@ -251,6 +251,29 @@ impl ViewStore {
         result
     }
 
+    pub(crate) fn visualization(
+        &self,
+        sid: &str,
+        aid: &str,
+        save: Option<serde_json::Value>,
+    ) -> db::Result<serde_json::Value> {
+        let dir = self
+            .scope(Some(sid))
+            .filter(|_| is_uuid(aid))
+            .ok_or(db::Error::Invalid("Invalid visualization identity."))?
+            .join("visualizations");
+        let target = dir.join(format!("{aid}.json"));
+        let Some(value) = save else {
+            return match fs::read(target) {
+                Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({})),
+                Err(err) => Err(err.into()),
+            };
+        };
+        Self::write_snapshot(&dir, aid, &value)?;
+        Ok(value)
+    }
+
     pub(crate) fn put(&mut self, row: &ViewRecord) -> db::Result<()> {
         if let Some(sid) = row.view["session_id"].as_str() {
             self.invalidate(sid);
@@ -262,7 +285,11 @@ impl ViewStore {
         let dir = self
             .scope(row.view["session_id"].as_str())
             .ok_or(db::Error::Invalid("Invalid View session ID."))?;
-        fs::create_dir_all(&dir)?;
+        Self::write_snapshot(&dir, id, row)
+    }
+
+    fn write_snapshot(dir: &Path, id: &str, row: &impl serde::Serialize) -> db::Result<()> {
+        fs::create_dir_all(dir)?;
         let id = id.to_ascii_lowercase();
         let target = dir.join(format!("{id}.json"));
         let temp = dir.join(format!(".{id}.{}.tmp", std::process::id()));
@@ -330,4 +357,27 @@ fn cached_notes_follow_external_writes_and_deletion() {
     assert_eq!(reader.app_notes(sid).unwrap().1[0]["agent_note"], "web");
     fs::remove_dir_all(home).unwrap();
     assert!(reader.app_notes(sid).unwrap().1.is_empty());
+}
+
+#[test]
+fn visualization_choices_survive_reopen_without_becoming_model_notes() {
+    use crate::server::NativeRandom;
+    use vis_gateway_core::ports::Random;
+    let home = std::env::temp_dir().join(format!("vis-preview-{}", NativeRandom.uuid().unwrap()));
+    let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    let aid = "aaaaaaaa-0000-4000-8000-000000000002";
+    let choices = serde_json::json!({"edits":[{"variant":1}]});
+    ViewStore::new(&home)
+        .visualization(sid, aid, Some(choices.clone()))
+        .unwrap();
+    let mut store = ViewStore::new(&home);
+    assert_eq!(store.visualization(sid, aid, None).unwrap(), choices);
+    assert_eq!(
+        store.visualization(aid, sid, None).unwrap(),
+        serde_json::json!({})
+    );
+    assert!(store.app_notes(sid).unwrap().1.is_empty());
+    assert!(store.list(Some(sid)).unwrap().is_empty());
+    assert!(store.visualization(sid, "../bad", Some(choices)).is_err());
+    fs::remove_dir_all(home).unwrap();
 }

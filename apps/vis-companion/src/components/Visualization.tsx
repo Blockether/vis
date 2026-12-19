@@ -69,14 +69,14 @@ export function Visualization({ name, url, source = name, fill = false, onClose 
         setControls(event.data.visualControls);
       }
       const next = event.data?.visualHeight;
-      if (Number.isFinite(next)) setHeight(Math.max(80, Math.min(720, Math.ceil(next))));
+      if (Number.isFinite(next)) setHeight(Math.max(80, Math.min(fill ? 12000 : 720, Math.ceil(next))));
     };
     window.addEventListener('message', receive);
     return () => {
       alive = false;
       window.removeEventListener('message', receive);
     };
-  }, [url]);
+  }, [url, fill]);
 
   const ready = !!controls;
   useEffect(() => {
@@ -86,25 +86,27 @@ export function Visualization({ name, url, source = name, fill = false, onClose 
 
   if (page === '') return <p role="alert">Could not load preview.</p>;
   return page ? (
-    <>
-      <iframe
-        ref={frame}
-        title={name}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        srcDoc={page}
-        height={height}
-        className={fill ? 'min-h-0 w-full flex-1 border-0' : 'block max-h-[75dvh] w-full border-0'}
-      />
+    <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden pb-[env(safe-area-inset-bottom)]' : 'contents'}>
+      <div className={fill ? 'flex min-h-0 w-full flex-1 flex-col overflow-auto overscroll-contain' : 'contents'}>
+        <iframe
+          ref={frame}
+          title={name}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          srcDoc={page}
+          height={height}
+          className={fill ? 'my-auto block w-full shrink-0 border-0' : 'block max-h-[75dvh] w-full border-0'}
+        />
+      </div>
       {controls && (
         <VisualizationControls view={controls}
           edit={shared?.edit ?? (visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*'))}
           prepare={prepare ? () => {
-            prepare(designPrompt(source, controls));
+            prepare(designPrompt(source, controls), controls.variants[controls.active] || source.replace(/\.visualize\.html$/, ''));
             onClose?.();
           } : undefined} />
       )}
-    </>
+    </div>
   ) : null;
 }

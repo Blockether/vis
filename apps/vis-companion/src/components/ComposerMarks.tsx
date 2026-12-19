@@ -1,8 +1,9 @@
+import { designLabel } from '../lib/paste';
 import { inlineChip } from './ui/inline-chip-variants';
 import { FileReferenceChip } from './FileReferenceChip';
 import { Button } from './ui/button';
 import { keepKeyboard } from '../lib/keyboard';
-import { CloseIcon, ImageIcon, PasteIcon } from './icons';
+import { CloseIcon, ImageIcon, PasteIcon, ViewOptionsIcon } from './icons';
 
 /** One composer marker that stands for staged content: a file, picture or long paste. */
 export type ComposerMark = {
@@ -32,20 +33,21 @@ export function MarkChip({
   onView: () => void;
 }) {
   if (mark.kind === 'file') return <FileReferenceChip token={mark.token} path={mark.name} editing />;
-  const Icon = mark.kind === 'image' ? ImageIcon : PasteIcon;
-  const label = mark.kind === 'image' ? mark.token.slice(1, -1).replace(/^IMAGE/, 'Image') : `Pasted #${mark.id}`;
+  const design = designLabel(mark.token);
+  const Icon = mark.kind === 'image' ? ImageIcon : design ? ViewOptionsIcon : PasteIcon;
+  const label = mark.kind === 'image' ? mark.token.slice(1, -1).replace(/^IMAGE/, 'Image') : design ?? `Pasted #${mark.id}`;
   return (
     <span className={inlineChip({ editing: true, split: true })}>
       <Button variant="plain" nativeClick
         type="button"
         aria-label={mark.kind === 'image' ? `Open ${mark.name} full screen` : `Edit ${mark.name}`}
-        title={mark.kind === 'image' ? 'Open and edit this picture' : 'Edit this paste'}
+        title={mark.kind === 'image' ? 'Open and edit this picture' : design ?? 'Edit this paste'}
         onMouseDown={keepKeyboard}
         onClick={mark.kind === 'image' ? onView : () => commands.openPaste(mark.id)}
         className="inline-flex h-4 items-center gap-1 pl-[5px] hover:text-dialog-foreground"
       >
         <Icon className="size-3" />
-        {label}
+        {design ? <span className="max-w-[46vw] truncate">{label}</span> : label}
       </Button>
       <Button variant="plain" nativeClick
         type="button"

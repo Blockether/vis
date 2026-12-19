@@ -1,7 +1,8 @@
 import { createContext } from 'react';
+import type { GatewayClient } from './gateway';
 import type { VisualControls, VisualEdit, VisualField } from './visualization-settings';
 
-export const VisualizationPrompt = createContext<((text: string) => void) | null>(null);
+export const VisualizationPrompt = createContext<((text: string, label: string) => void) | null>(null);
 
 // Quote labels as data. The preview cannot add lines or hide text with direction marks.
 function quote(text: string) {
@@ -29,74 +30,147 @@ export function designPrompt(source: string, view: VisualControls) {
   return lines.join('\n');
 }
 
-export const PreviewSession = createContext<string | null>(null);
+export const PreviewSession = createContext<{
+  key: string;
+  sid: string;
+  client: Pick<GatewayClient, 'visualizationState'>;
+} | null>(null);
 
 type SavedEdit = Exclude<VisualEdit, { reset: true }>;
-type PreviewState = { changes: Map<string, SavedEdit>; frames: Set<Window> };
+type Remote = (edits?: SavedEdit[]) => Promise<{ edits?: unknown[] }>;
+type PreviewState = {
+  changes: Map<string, SavedEdit>;
+  frames: Set<Window>;
+  loading?: VisualEdit[];
+  dirty: boolean;
+  busy: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+};
 const mounted = new Map<string, PreviewState>();
 
 function editKey(edit: SavedEdit) {
   return 'variant' in edit ? 'variant' : edit.group + '/' + edit.field;
 }
 
-function restore(key: string) {
+function decode(saved: unknown) {
   const changes = new Map<string, SavedEdit>();
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    if (!Array.isArray(saved) || saved.length > 1 + 64 * 24 * 12) return changes;
-    for (const edit of saved) {
-      if (!edit || typeof edit !== 'object') continue;
-      const { variant, group, field, value } = edit;
-      if (Number.isInteger(variant) && variant >= 0 && variant < 64) {
-        changes.set('variant', { variant });
-      } else if (Number.isSafeInteger(group) && group >= 0 && Number.isInteger(field) && field >= 0 && field < 12
-        && (typeof value === 'boolean' || Number.isFinite(value) || (typeof value === 'string' && value.length <= 160))) {
-        changes.set(editKey({ group, field, value }), { group, field, value });
-      }
+  if (!Array.isArray(saved) || saved.length > 1 + 64 * 24 * 12) return changes;
+  for (const edit of saved) {
+    if (!edit || typeof edit !== 'object') continue;
+    const { variant, group, field, value } = edit;
+    if (Number.isInteger(variant) && variant >= 0 && variant < 64) {
+      changes.set('variant', { variant });
+    } else if (Number.isSafeInteger(group) && group >= 0 && Number.isInteger(field) && field >= 0 && field < 12
+      && (typeof value === 'boolean' || Number.isFinite(value) || (typeof value === 'string' && value.length <= 160))) {
+      changes.set(editKey({ group, field, value }), { group, field, value });
     }
-  } catch {
-    // A missing or unreadable preference leaves the preview at its defaults.
   }
   return changes;
 }
 
-// Share live frames only while mounted. Store user edits, never messages from the sandbox.
-export function previewEdits(revision?: string) {
-  const key = revision && 'vis.visualization.' + revision;
-  let state: PreviewState = { changes: new Map(), frames: new Set() };
-  function send(frame: Window, visualEdit: VisualEdit) {
-    frame.postMessage({ visualEdit }, '*');
+function readCache(key: string) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return { changes: decode(saved?.edits ?? saved), dirty: saved?.pending === true };
+  } catch {
+    return { changes: new Map<string, SavedEdit>(), dirty: false };
   }
+}
+
+function cache(key: string, state: PreviewState) {
+  try {
+    localStorage.setItem(key, JSON.stringify({ edits: [...state.changes.values()], pending: state.dirty }));
+  } catch {
+    // The gateway still works when browser storage is disabled.
+  }
+}
+
+function send(frame: Window, visualEdit: VisualEdit) {
+  frame.postMessage({ visualEdit }, '*');
+}
+
+function applyEdit(changes: PreviewState['changes'], change: VisualEdit) {
+  if ('reset' in change) {
+    for (const [id, previous] of changes) {
+      if ('group' in previous && previous.group === change.group) changes.delete(id);
+    }
+  } else changes.set(editKey(change), change);
+}
+
+// Keep one write in flight. A slider move during a save schedules the latest snapshot.
+async function sync(key: string, state: PreviewState, remote: Remote, load: boolean) {
+  if (state.busy) return;
+  state.busy = true;
+  let failed = false;
+  let writing = false;
+  try {
+    if (load && !state.dirty) {
+      state.loading = [];
+      const result = await remote();
+      if (Array.isArray(result.edits)) {
+        state.changes = decode(result.edits);
+        for (const change of state.loading) applyEdit(state.changes, change);
+        cache(key, state);
+      } else if (!result.edits && state.changes.size) {
+        // Migrate the first device's local choices only for a new gateway record.
+        state.dirty = true;
+      }
+    }
+    state.loading = undefined;
+    if (load) state.frames.forEach(frame => state.changes.forEach(change => send(frame, change)));
+    while (state.dirty) {
+      writing = true;
+      state.dirty = false;
+      await remote([...state.changes.values()]);
+      cache(key, state);
+    }
+  } catch {
+    failed = true;
+    if (writing) state.dirty = true;
+    else state.frames.forEach(frame => state.changes.forEach(change => send(frame, change)));
+    cache(key, state);
+  } finally {
+    state.loading = undefined;
+    state.busy = false;
+    if (!state.frames.size && (!state.dirty || failed)) mounted.delete(key);
+  }
+}
+
+export function previewEdits(revision?: string, remote?: Remote) {
+  const key = revision && 'vis.visualization.' + revision;
+  let state: PreviewState = { changes: new Map(), frames: new Set(), busy: false, dirty: false };
   return {
     connect(frame: Window) {
+      const existing = key ? mounted.get(key) : undefined;
       if (key) {
-        state = mounted.get(key) ?? { changes: restore(key), frames: new Set() };
+        state = existing ?? { ...readCache(key), frames: new Set(), busy: false };
         mounted.set(key, state);
       }
-      const { frames, changes } = state;
-      frames.add(frame);
-      changes.forEach(change => send(frame, change));
+      const current = state;
+      current.frames.add(frame);
+      if (key && remote && !existing) void sync(key, current, remote, true);
+      if (!remote || existing) current.changes.forEach(change => send(frame, change));
       return () => {
-        frames.delete(frame);
-        if (key && !frames.size) mounted.delete(key);
+        current.frames.delete(frame);
+        if (!key || current.frames.size || current.busy) return;
+        clearTimeout(current.timer);
+        if (remote && current.dirty) void sync(key, current, remote, false);
+        else mounted.delete(key);
       };
     },
     edit(change: VisualEdit) {
       const { changes, frames } = state;
-      if ('reset' in change) {
-        for (const [key, previous] of changes) {
-          if ('group' in previous && previous.group === change.group) changes.delete(key);
-        }
-      } else changes.set(editKey(change), change);
-      if (key) {
-        try {
-          if (changes.size) localStorage.setItem(key, JSON.stringify([...changes.values()]));
-          else localStorage.removeItem(key);
-        } catch {
-          // A full or disabled store must not block live controls.
-        }
-      }
+      applyEdit(changes, change);
+      state.loading?.push(change);
       frames.forEach(frame => send(frame, change));
+      if (!key) return;
+      state.dirty = !!remote;
+      cache(key, state);
+      if (remote && !state.busy) {
+        clearTimeout(state.timer);
+        const current = state;
+        state.timer = setTimeout(() => void sync(key, current, remote, false), 180);
+      }
     },
   };
 }

@@ -33,7 +33,9 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   await user.click(screen.getByRole('button', { name: 'Next variant' }));
   expect(post).toHaveBeenCalledWith({ visualEdit: { variant: 1 } }, '*');
   send({ ...controls, active: 1 }, source);
-  expect(screen.getByText('Full')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Choose variant' }));
+  await user.click(screen.getByText('Compact'));
+  expect(post).toHaveBeenLastCalledWith({ visualEdit: { variant: 0 } }, '*');
   await user.click(screen.getByRole('button', { name: 'Design settings' }));
   expect(screen.getByRole('button', { name: 'Design settings' }).className).toContain('text-accent-ink');
   await user.click(screen.getByRole('switch'));
@@ -47,7 +49,7 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
     {id: 1, type: 'color', label: 'Ink', value: '#ff0011'},
   ]}] }, source);
   await user.click(screen.getByRole('button', { name: 'Add to prompt' }));
-  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*Player.*31px.*#ff0011/s));
+  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*Player.*31px.*#ff0011/s), 'Full');
 });
 
 it('replays the latest settings in an expanded preview and stops updating closed frames', () => {
@@ -109,4 +111,27 @@ it('keeps controls live when the browser refuses storage', () => {
   edits.edit({group: 0, reset: true});
   expect(frame.postMessage).toHaveBeenCalledTimes(2);
   close();
+});
+
+it('merges edits made during the gateway read and serializes saves across devices', async () => {
+  const remote = vi.fn().mockResolvedValueOnce({edits: [{variant: 0}, {group: 0, field: 1, value: 35}]})
+    .mockResolvedValue({});
+  const frame = {postMessage: vi.fn()};
+  const edits = previewEdits('remote', remote);
+  const close = edits.connect(frame as unknown as Window);
+  edits.edit({variant: 1});
+  await Promise.resolve();
+  expect(remote).toHaveBeenLastCalledWith([{variant: 1}, {group: 0, field: 1, value: 35}]);
+  edits.edit({group: 0, field: 1, value: 29});
+  expect(remote).toHaveBeenCalledTimes(2);
+  await Promise.resolve();
+  expect(remote).toHaveBeenLastCalledWith([{variant: 1}, {group: 0, field: 1, value: 29}]);
+  close();
+  await Promise.resolve();
+  const next = previewEdits('other-device', async () => ({edits: remote.mock.lastCall![0]}));
+  const other = {postMessage: vi.fn()};
+  const disconnect = next.connect(other as unknown as Window);
+  await Promise.resolve();
+  expect(other.postMessage).toHaveBeenCalledWith({visualEdit: {group: 0, field: 1, value: 29}}, '*');
+  disconnect();
 });
