@@ -17,11 +17,32 @@ try {
   })) {
     const context = await browser.newContext(options);
     const page = await context.newPage();
+    await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=messages&theme=blockether-dark`);
+    await page.waitForSelector('body[data-look-ready="messages"]');
+    await page.evaluate(() => document.fonts.ready);
+    const metrics = (selector) => page.locator(selector).first().evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.fontSize, style.lineHeight];
+    });
+    const samples = {
+      request: await metrics('.type-request p'),
+      answer: await metrics('.type-answer p'),
+      inline: await metrics('.type-answer p code'),
+      block: await metrics('.type-answer pre code'),
+      literal: await metrics('.type-request p.text-left'),
+    };
+    const code = device === 'phone' ? ['11px', '16px'] : ['12px', '18px'];
+    assert.deepEqual(samples.inline, code);
+    assert.deepEqual(samples.literal, code);
+    assert.deepEqual(samples.block, ['11px', '16px']);
+    assert.deepEqual(samples.request, ['14px', '22px']);
+    assert.deepEqual(samples.answer, ['14px', '22px']);
     let expected;
     for (const state of ['closed', 'open', 'expanded', 'live']) {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
       await page.waitForSelector(`body[data-look-ready="${state}"]`);
       await page.evaluate(() => document.fonts.ready);
+      assert.deepEqual(await metrics('.type-progress p'), ['14px', '22px']);
       if (state === 'open') {
         const tabs = page.getByRole('tablist', { name: 'Step view' });
         assert.ok(await tabs.count());

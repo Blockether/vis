@@ -22,6 +22,8 @@
   --text-body--line-height: 18px;
   --text-title: 13px;
   --text-title--line-height: 20px;
+  --text-message: 14px;
+  --text-message--line-height: 22px;
   --text-subhead: 15px;
   --text-subhead--line-height: 22px;
   --text-head: 17px;
@@ -35,9 +37,12 @@
    Use viewport width even when a tablet has a mouse attached. */
 @layer components {
   /*                    Phone     Tablet       Desktop */
-  .type-request       { @apply text-ui   sm:text-body lg:text-body; }
-  .type-answer        { @apply text-ui   sm:text-body lg:text-body; }
-  .type-progress      { @apply text-ui   sm:text-body lg:text-body; }
+  .type-request, .type-answer, .type-progress { @apply text-message; }
+
+  /* Inline code and literal request lines used to inherit the message scale. */
+  :is(.type-request, .type-answer, .type-progress) code:not(pre code),
+  .type-request .type-literal { @apply text-ui sm:text-body; }
+
   .type-turn-meta     { @apply text-meta sm:text-meta lg:text-ui; }
   .type-digest-time   { @apply text-meta sm:text-meta lg:text-ui; }
   .type-thinking      { @apply text-ui   sm:text-ui   lg:text-ui; }

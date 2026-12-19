@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import runCases from '../../../vis-tui/fixtures/gallery/inputs/run-cases.json';
-import { IterationTrace } from '../components/ChatContent';
+import { AssistantMessage, IterationTrace, UserMessage } from '../components/ChatContent';
 import type { TranscriptIteration } from '../lib/types';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -25,6 +25,16 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
       ready();
     })();
   }, [ready, state]);
+  if (state === 'messages') {
+    return (
+      <div className="mx-auto max-w-3xl p-(--layout-lg)">
+        <UserMessage>{'How do I filter files?\n```js\nfiles.filter(test)\n```'}</UserMessage>
+        <AssistantMessage turn={{ turn_id: 'filter', content: [
+          { id: 'example', type: 'prose', markdown: 'Use `filter` with a predicate.\n\n```js\nfiles.filter(test)\n```' },
+        ] }} />
+      </div>
+    );
+  }
   const live = state === 'live';
   const iterations = (live ? runCases.live : runCases.settled) as unknown as TranscriptIteration[];
   return (

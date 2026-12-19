@@ -5699,8 +5699,6 @@ export const AssistantMessage = memo(function AssistantMessage({
           beforeCard={team != null}
         />
         {team}
-        {/* Messages read at 11px on touch, like the trace notes, and 13px with a mouse.
-            Controls and tool payloads stay compact. */}
         {(shownBlocks.length > 0 || fallback || emptyStatus) && (
           <div
             className={`space-y-(--layout-control) bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
@@ -6224,7 +6222,7 @@ function UserRequestText({ text, openPath }: { text: string; openPath: OpenPath 
     ) : (
       <p
         key={key}
-        className={`min-h-[1lh] whitespace-pre-wrap break-words ${prose ? PROSE : 'text-left'}`}
+        className={`min-h-[1lh] whitespace-pre-wrap break-words ${prose ? PROSE : 'text-left'} ${literal ? 'type-literal' : ''}`}
       >
         {literal ? line : linkedText(line, openPath)}
       </p>
