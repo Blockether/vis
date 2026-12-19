@@ -1,30 +1,28 @@
 <!doctype html>
 <html lang="pl">
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Vis · Pojedynek krojów</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>A czy B?</title>
   <link rel="stylesheet" href="fonts.css" />
   <link rel="stylesheet" href="style.css" />
   <script type="module" src="ui.js"></script>
-  <header>
-    <div class="wrap bar">
-      <div class="brand">
-        <svg
-          width="26"
-          height="24"
-          viewBox="0 0 26 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="4"
-          aria-hidden="true"
-        >
-          <path d="M2 3l8 17h3L21 3M22 17h4" /></svg
-        >Vis <span>/</span> <span>Typografia</span>
-      </div>
-      <div id="progress"></div>
-    </div>
+  <header class="wrap bar">
+    <div id="progress"></div>
+    <div id="track"><div></div></div>
+    <button id="back" aria-label="Cofnij ostatni wybór" hidden>
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        aria-hidden="true"
+      >
+        <path d="M9 4L3 10l6 6M4 10h10a6 6 0 0 1 0 12h-2" />
+      </svg>
+    </button>
   </header>
-  <div id="track"><div></div></div>
   <main class="wrap" id="app"></main>
   <div id="toast" role="status"></div>
   <dialog id="detail">

@@ -12,7 +12,7 @@ Public Sans|Red Hat Mono|Source Code Pro
 Work Sans|Fira Mono|IBM Plex Mono
 Plus Jakarta Sans|Geist Mono|Google Sans Code
 Figtree|DM Mono|JetBrains Mono
-Noto Sans|Roboto Mono|Intel One Mono
+Noto Sans|Roboto Mono|Source Code Pro
 PT Sans|PT Mono|Inconsolata
 Instrument Sans|Geist Mono|Fragment Mono
 Hanken Grotesk|JetBrains Mono|Red Hat Mono
@@ -28,8 +28,8 @@ Space Grotesk|Space Mono|Geist Mono
 Archivo|Chivo Mono|JetBrains Mono
 Barlow|Overpass Mono|Fira Code
 Be Vietnam Pro|IBM Plex Mono|Sometype Mono
-Schibsted Grotesk|Geist Mono|Reddit Mono
-Inter Tight|JetBrains Mono|Inconsolata
+Schibsted Grotesk|Geist Mono|IBM Plex Mono
+Inter Tight|JetBrains Mono|IBM Plex Mono
 Roboto Flex|Roboto Mono|Google Sans Code
 Arimo|Cousine|Fira Mono
 Merriweather Sans|Source Code Pro|IBM Plex Mono
@@ -39,10 +39,10 @@ Poppins|Fira Code|DM Mono
 Jost|Space Mono|Roboto Mono
 Montserrat|Geist Mono|Azeret Mono
 Raleway|Source Code Pro|Fira Mono
-Nunito|Roboto Mono|Victor Mono
+Nunito|Roboto Mono|IBM Plex Mono
 Titillium Web|Fira Code|Overpass Mono
 Maven Pro|Chivo Mono|JetBrains Mono
-Bricolage Grotesque|Martian Mono|Geist Mono
+Bricolage Grotesque|Chivo Mono|Geist Mono
 Source Serif 4|Source Code Pro|JetBrains Mono
 IBM Plex Serif|IBM Plex Mono|Inconsolata
 Literata|Source Code Pro|Fira Code

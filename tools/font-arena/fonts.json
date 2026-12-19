@@ -34,7 +34,6 @@
   "literata": ["5.3.1", "539b4d282a4007dc57cbeec169ceee9df2f87f4913b91044f3772a18dce641a7", 5],
   "lora": ["5.3.1", "ed3d894dd4e039ab2c2fbb575446ca897e3e2edf3a2190867e07a7ab365d4d5e", 5],
   "manrope": ["5.3.2", "e5a23de29f8bb84c57cd8ccedfd713feb25c70889fd14f4d1a17cda0810c3d6c", 5],
-  "martian-mono": ["5.3.1", "0b1ca00a8a04c6b506b71d2492910a21ef4efb34f28bfd6637cb21b5a0c62672", 3],
   "maven-pro": ["5.3.1", "0769dd197a673d2a39d2f40fea19eb83bd272dd338dd99cdcacbde2a3576d767", 5],
   "merriweather": ["5.3.1", "9a202911ea8eaa58287265827d868a4769376438c96615ef862ae51996dd74ec", 5],
   "merriweather-sans": ["5.3.1", "44a8d3668a70d38d6faab795533b6e3807b8fe732d7c51f482f66d6c27df63f7", 5],
@@ -56,7 +55,6 @@
   "raleway": ["5.3.1", "edb306af9ea2af1b3c2cea7ff14f99bf694e501c29bd44fb1067ce87ebb8812b", 5],
   "red-hat-mono": ["5.3.1", "e66c8b36a3f77a4af5d8c34bd6b32bd6231fd5d0aaa9744576fecfa303a8c015", 3],
   "red-hat-text": ["5.3.1", "5f7cabdcd2a96f1da3b4632fa6f2292a2d61ec5f1f6a5d0fe48fb2d5ad58a57e", 5],
-  "reddit-mono": ["5.3.1", "d2942b559ffb2c2f24327224cd0609204606b9281b7c2fd1f1bd5d61e7373c45", 3],
   "roboto": ["5.3.1", "fd7aa553f31dd5ff1cad47a5562dc7f3fa7f09ed2568af9dcfc9fced862f6322", 5],
   "roboto-flex": ["5.3.2", "8f6abab4739fcc70ce5de51ee3d3059b00ced195e3bc5e00a31c7e66f5f69cac", 3],
   "roboto-mono": ["5.3.1", "b29bf5bc4c901d14f73f92713624afd3679864c1a6075c85b615ae823c0d5a93", 3],
@@ -71,6 +69,5 @@
   "space-mono": ["5.3.1", "8ecc82ee891a93edb4f5406cc4357d5e797d30142b937a8af7698807d77f7d38", 3],
   "spline-sans-mono": ["5.3.1", "015d12287098ea201cc42757ba3f5be8af577c43b0958a9cb886d3cd68977c49", 3],
   "titillium-web": ["5.3.1", "ea3553206763cdcbe70304896ff15cb7a5002094b91f7808e8f8fb62a9a6e5c8", 5],
-  "victor-mono": ["5.3.1", "0ecb5e2f984711f7db94d5bf61c6c3882d219c7531380ff01a59edb4bcd48f59", 3],
   "work-sans": ["5.3.1", "988d9748dec7640a3b0db7e747c6b27ecf70e98045097305fb59d1892585213e", 5]
 }

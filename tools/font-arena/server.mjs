@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +29,11 @@ db.exec(`
 const sql = (s) => db.prepare(s);
 sql("INSERT OR IGNORE INTO arena VALUES (1,?,?,'solo')").run(JSON.stringify(draw()), JSON.stringify(pairs));
 const game = () => sql('SELECT * FROM arena WHERE id=1').get();
-if (game().catalog !== JSON.stringify(pairs)) throw Error('This database uses another font list.');
+if (game().catalog !== JSON.stringify(pairs)) {
+  if (game().phase !== 'solo' || sql('SELECT count(*) AS n FROM votes').get().n)
+    throw Error('This database uses another font list.');
+  sql('UPDATE arena SET catalog=?, seed=? WHERE id=1').run(JSON.stringify(pairs), JSON.stringify(draw()));
+}
 const seed = JSON.parse(game().seed);
 const votes = (id) => sql('SELECT win,lose FROM votes WHERE voter=? ORDER BY pos').all(id);
 const solo = () =>
@@ -55,19 +59,28 @@ const assets = new Map([
   ['style.css', ['text/css', read('style.css')]],
 ]);
 let css = '';
+const aliases = new Map();
+const notices = [];
 for (const [family, [, , count]] of Object.entries(catalog)) {
   const folder = join(home, 'fonts', family);
-  assets.set('license/' + family, ['text/plain; charset=utf-8', readFileSync(join(folder, 'LICENSE'))]);
+  const alias = 'f' + randomUUID();
+  aliases.set(family, alias);
+  notices.push(readFileSync(join(folder, 'LICENSE'), 'utf8'));
   for (const weight of count === 5 ? [400, 600] : [400]) {
     for (const subset of ['latin', 'latin-ext']) {
       const file = family + '-' + subset + '-' + weight + '-normal.woff2';
-      assets.set(file, ['font/woff2', readFileSync(join(folder, file))]);
+      const url = randomUUID() + '.woff2';
+      assets.set(url, ['font/woff2', readFileSync(join(folder, file))]);
       const range =
         subset === 'latin-ext' ? 'U+0100-024F,U+1E00-1EFF' : 'U+0000-00FF,U+2000-206F,U+20AC,U+2190-21FF';
-      css += `@font-face{font-family:"${family}";font-weight:${weight};src:url("${file}") format("woff2");unicode-range:${range};font-display:swap}\n`;
+      css += `@font-face{font-family:"${alias}";font-weight:${weight};src:url("${url}") format("woff2");unicode-range:${range};font-display:swap}\n`;
     }
   }
 }
+assets.set('notices', ['text/plain; charset=utf-8', notices.join('\n\n')]);
+const anonymous = pairs.map((pair) =>
+  pair.map((name) => aliases.get(name.toLowerCase().replaceAll(' ', '-'))),
+);
 assets.set('fonts.css', ['text/css', css]);
 
 let tunnel, invite, tunnelError, guestServer;
@@ -111,47 +124,46 @@ function share() {
   });
 }
 
-function state(admin, id) {
-  const phase = game().phase;
-  const user = admin ? null : voter(id);
-  if (!admin && !user) {
-    if (phase !== 'closed') return { login: true, phase };
-    const ranking = results().slice(0, 5);
-    return {
-      admin,
-      phase,
-      done: 50,
-      total: 50,
-      sample,
-      ranking,
-      pairs: Object.fromEntries(ranking.map(({ id }) => [id, pairs[id]])),
-    };
-  }
+function current(id) {
   const done = votes(id).length;
-  const match = admin ? solo().match : JSON.parse(user.schedule)[done];
-  const visible = admin ? pairs : Object.fromEntries(solo().finalists.map((i) => [i, pairs[i]]));
+  const match = id === 'owner' ? solo().match : JSON.parse(voter(id).schedule)[done];
+  return { match, done };
+}
+
+function state(admin, id, phone) {
+  const phase = game().phase;
+  const owner = admin || phone;
+  const user = owner ? null : voter(id);
+  if (!owner && !user && phase !== 'closed') return { login: true, phase };
+  const { done, match } = owner || user ? current(id) : { done: 50 };
+  const { note, activity, thinking, code } = sample;
   const base = {
     admin,
+    phone,
     phase,
     done,
-    total: admin ? 80 : 50,
-    name: user?.name,
-    sample,
-    pairs: visible,
-    match,
+    total: owner ? 80 : 50,
+    sample: { note, activity, thinking, code },
   };
-  if (admin && !match)
+  if (match && phase !== 'closed') {
+    return { ...base, match: [0, 1], pairs: match.map((i) => anonymous[i]) };
+  }
+  if (admin)
     Object.assign(base, {
       participants: participants(),
       invite,
       tunnelError,
       starting: !!guestServer && !invite,
     });
-  if ((admin && !match) || phase === 'closed') base.ranking = results();
+  if (owner || phase === 'closed') {
+    const rows = results().slice(0, phase === 'closed' ? 5 : 20);
+    base.pairs = rows.map(({ id }) => anonymous[id]);
+    base.ranking = rows.map(({ wins }, id) => ({ id, wins }));
+  }
   return base;
 }
 
-function handler(key) {
+function handler(key, phone = false) {
   const admin = !key;
   const prefix = admin ? '/' : '/' + key + '/';
   return async (req, res) => {
@@ -170,20 +182,27 @@ function handler(key) {
     try {
       if (admin && ![host + ':' + port, 'localhost:' + port].includes(req.headers.host))
         return error('Host', 403);
+      if (phone && req.headers.host !== process.env.ARENA_LAN + ':' + port) return error('Host', 403);
       if (!req.url.startsWith(prefix)) return error('Brak strony', 404);
       const path = req.url.slice(prefix.length);
       const asset = assets.get(path);
       if (req.method === 'GET' && asset) {
-        if (asset[0] === 'font/woff2') res.setHeader('Cache-Control', 'private, max-age=86400');
+        if (asset[0] === 'font/woff2') {
+          res.setHeader('Cache-Control', 'private, max-age=86400');
+          res.setHeader('Link', '<notices>; rel="license"');
+        }
         res.writeHead(200, { 'Content-Type': asset[0] });
         return res.end(asset[1]);
       }
-      let id = admin ? 'owner' : req.headers.cookie?.match(/(?:^|; )arena=([a-f0-9-]{36})(?:;|$)/)?.[1] || '';
-      if (req.method === 'GET' && path === 'state') return send(200, state(admin, id));
+      let id =
+        admin || phone
+          ? 'owner'
+          : req.headers.cookie?.match(/(?:^|; )arena=([a-f0-9-]{36})(?:;|$)/)?.[1] || '';
+      if (req.method === 'GET' && path === 'state') return send(200, state(admin, id, phone));
       if (
         req.method !== 'POST' ||
         req.headers['content-type'] !== 'application/json' ||
-        req.headers.origin !== (admin ? 'http://' : 'https://') + req.headers.host
+        req.headers.origin !== (admin || phone ? 'http://' : 'https://') + req.headers.host
       )
         return error('Brak dostępu', 403);
       let raw = '';
@@ -205,7 +224,7 @@ function handler(key) {
         participants().filter((p) => p.done === 50).length >= 2
       ) {
         sql("UPDATE arena SET phase='closed'").run();
-      } else if (!admin && path === 'join' && phase === 'group' && !voter(id)) {
+      } else if (!admin && !phone && path === 'join' && phase === 'group' && !voter(id)) {
         const name = String(data.name || '')
           .trim()
           .normalize('NFC');
@@ -221,24 +240,24 @@ function handler(key) {
           'arena=' + id + '; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000',
         );
       } else if (
-        (admin ? phase === 'solo' : phase === 'group' && voter(id)) &&
+        (admin || phone ? phase === 'solo' : phase === 'group' && voter(id)) &&
         ['vote', 'undo'].includes(path)
       ) {
-        const { match, done } = state(admin, id);
+        const { match, done } = current(id);
         if (data.done !== done) return error('Wynik zmienił się. Odświeżono stan.', 409);
         if (path === 'undo' && done > 0) {
           sql('DELETE FROM votes WHERE voter=? AND pos=?').run(id, done - 1);
-        } else if (path === 'vote' && match?.includes(data.win)) {
+        } else if (path === 'vote' && match && [0, 1].includes(data.win)) {
           sql('INSERT INTO votes VALUES (?,?,?,?,?)').run(
             id,
             done,
-            data.win,
-            match.find((x) => x !== data.win),
+            match[data.win],
+            match[1 - data.win],
             Date.now(),
           );
         } else return error('Nieaktualna para', 409);
       } else return error('Głosowanie niedostępne', 403);
-      send(200, state(admin, id));
+      send(200, state(admin, id, phone));
     } catch (e) {
       console.error(e.message);
       error('Nie udało się wykonać operacji.');
@@ -249,3 +268,17 @@ process.on('exit', stop);
 process.on('SIGTERM', () => process.exit());
 process.on('SIGINT', () => process.exit());
 createServer(handler(null)).listen(port, host, () => console.log('http://' + host + ':' + port));
+
+// Use a separate capability URL for the owner's phone. Never expose the control panel.
+const lan = process.env.ARENA_LAN;
+if (lan) {
+  if (!/^(?:192\.168\.|10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(lan))
+    throw Error('Use a private LAN address');
+  const keyFile = join(home, 'phone-key');
+  if (!existsSync(keyFile)) writeFileSync(keyFile, randomUUID(), { mode: 0o600 });
+  const phoneKey = readFileSync(keyFile, 'utf8').trim();
+  if (!/^[a-f0-9-]{36}$/.test(phoneKey)) throw Error('Invalid phone key');
+  const phoneServer = createServer(handler(phoneKey, true));
+  phoneServer.on('error', (e) => console.error('Phone listener:', e.message));
+  phoneServer.listen(port, lan);
+}

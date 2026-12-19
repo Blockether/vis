@@ -3,8 +3,8 @@
 This local comparison tool uses Node's built-in SQLite driver and a separate
 cloudflared executable for optional sharing. Neither ships in Companion.
 The installer downloads unmodified Latin and Latin Extended WOFF2 subsets and
-the copyright and OFL 1.1 notice for each family. Each preview links to its notices
-under Rules or the pair details. Sizes include notices. The tool loads only the
+the copyright and OFL 1.1 notice for each family. Font responses link to the combined notices
+through a license header. Sizes include notices. The tool loads only the
 faces it displays.
 
 | Fontsource package | Use | Installed bytes |
@@ -44,7 +44,6 @@ faces it displays.
 | `@fontsource/literata@5.3.1` | Text sample | 82662 |
 | `@fontsource/lora@5.3.1` | Text sample | 71915 |
 | `@fontsource/manrope@5.3.2` | Text sample | 49906 |
-| `@fontsource/martian-mono@5.3.1` | Code sample | 22277 |
 | `@fontsource/maven-pro@5.3.1` | Text sample | 50090 |
 | `@fontsource/merriweather@5.3.1` | Text sample | 188347 |
 | `@fontsource/merriweather-sans@5.3.1` | Text sample | 72841 |
@@ -66,7 +65,6 @@ faces it displays.
 | `@fontsource/raleway@5.3.1` | Text sample | 84014 |
 | `@fontsource/red-hat-mono@5.3.1` | Code sample | 19971 |
 | `@fontsource/red-hat-text@5.3.1` | Text sample | 47647 |
-| `@fontsource/reddit-mono@5.3.1` | Code sample | 29959 |
 | `@fontsource/roboto@5.3.1` | Text sample | 78864 |
 | `@fontsource/roboto-flex@5.3.2` | Text sample | 28462 |
 | `@fontsource/roboto-mono@5.3.1` | Code sample | 26785 |
@@ -81,5 +79,4 @@ faces it displays.
 | `@fontsource/space-mono@5.3.1` | Code sample | 37078 |
 | `@fontsource/spline-sans-mono@5.3.1` | Code sample | 25913 |
 | `@fontsource/titillium-web@5.3.1` | Text sample | 44031 |
-| `@fontsource/victor-mono@5.3.1` | Code sample | 27201 |
 | `@fontsource/work-sans@5.3.1` | Text sample | 76875 |

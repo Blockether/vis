@@ -3,6 +3,6 @@
   "note":"Najpierw czytam kolejkę. Poprawiam licznik prób.",
   "activity":["src/queue.rs","src/worker.rs","cargo test -p queue"],
   "thinking":"Licznik musi rosnąć przed sprawdzeniem limitu, inaczej ostatnia próba wypada.",
-  "code":["max_attempts = 5","print([n for n in range(max_attempts)])"],
+  "code":["limit = 5","print([n for n in range(limit)])"],
   "source":"Vis · przykład z galerii RunCases"
 }
