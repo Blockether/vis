@@ -588,7 +588,7 @@ async fn large_tool_output_stays_in_an_expiring_log_not_the_transcript() {
     );
     let terminal = publish(Kind::TurnCompleted, json!({"turn_id":old,"status":"done"}));
     let (id, stub) = read(ready(poll_fn(|cx| stream.as_mut().poll_next(cx))).unwrap());
-    assert_eq!(id, seq.to_string());
+    assert_eq!(&*id, seq.to_string());
     assert_eq!(
         stub,
         json!({"schema":1,"type":"event.elided","reason":"frame_size",

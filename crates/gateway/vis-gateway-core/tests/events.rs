@@ -92,7 +92,7 @@ fn frame(stream: &mut Pin<Box<dyn Stream<Item = Vec<u8>>>>) -> (String, Value) {
         };
         assert_schema("gateway.json", def, &wire);
     }
-    (frame.id, wire)
+    (frame.id.to_string(), wire)
 }
 
 fn json_body(response: Response) -> Value {

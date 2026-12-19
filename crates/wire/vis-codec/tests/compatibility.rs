@@ -199,7 +199,7 @@ fn sse_frame_limit_matches_contract_and_multibyte_property() {
             assert!(frame.bytes.len() <= sse::MAX_FRAME_BYTES);
             assert_eq!(frame.elided, offset > 0);
             let frame_event = sse_event(&frame.bytes);
-            assert_eq!(frame_event.id, "42");
+            assert_eq!(&*frame_event.id, "42");
             let body = wire::parse_json(&frame_event.data).unwrap();
             if offset <= 0 {
                 assert_eq!(body, event);
@@ -236,7 +236,7 @@ fn sse_repair_markers_keep_routing_identity() {
     )
     .unwrap();
     let event = sse_event(&fleet.bytes);
-    assert_eq!(event.id, "");
+    assert_eq!(&*event.id, "");
     let body = wire::parse_json(&event.data).unwrap();
     assert_eq!(body["seq"], 7);
     assert!(body.get("cursor").is_none());
@@ -249,6 +249,23 @@ fn sse_repair_markers_keep_routing_identity() {
         let bytes = sse::encode_job_frame(name, &json!({"id":"job-1","is_done":true})).unwrap();
         assert_eq!(sse_event(&bytes).data, r#"{"id":"job-1","is_done":true}"#);
         assert!(bytes.starts_with(format!("event: {name}\ndata: ").as_bytes()));
+    }
+}
+
+#[test]
+fn sse_events_share_the_committed_id() {
+    let id = "a".repeat(2046);
+    let stream = format!("id: {id}\n{}", "data:\n\n".repeat(292));
+    assert_eq!(stream.len(), 4095);
+    let mut decoder = sse::Decoder::default();
+    let items = decoder.push(stream.as_bytes()).unwrap();
+    assert_eq!(items.len(), 292);
+    assert_eq!(decoder.last_id(), id);
+    for item in items {
+        let sse::Item::Event(event) = item else {
+            panic!("expected an event");
+        };
+        assert!(std::ptr::eq::<str>(&*event.id, decoder.last_id()));
     }
 }
 

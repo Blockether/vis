@@ -3,6 +3,7 @@
 use crate::wire::write_canonical;
 use serde_json::{Map, Value};
 use std::fmt::{self, Write};
+use std::sync::Arc;
 
 pub use vis_contract::MAX_SSE_FRAME_BYTES as MAX_FRAME_BYTES;
 pub const HEARTBEAT_MS: u64 = 15_000;
@@ -252,7 +253,7 @@ pub fn encode_job_frame(event: &str, job: &Value) -> Result<Vec<u8>, Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub event: String,
-    pub id: String,
+    pub id: Arc<str>,
     pub data: String,
 }
 
@@ -273,8 +274,8 @@ pub struct Decoder {
     after_cr: bool,
     after_boundary_cr: bool,
     event: String,
-    id: String,
-    pending_id: Option<String>,
+    id: Arc<str>,
+    pending_id: Option<Arc<str>>,
     data: String,
     failed: bool,
 }
@@ -295,7 +296,7 @@ impl Decoder {
             after_cr: false,
             after_boundary_cr: false,
             event: String::new(),
-            id: String::new(),
+            id: Arc::default(),
             pending_id: None,
             data: String::new(),
             failed: false,
@@ -304,8 +305,7 @@ impl Decoder {
 
     /// Set the cursor of the stream this response continues.
     pub fn resume_from(&mut self, id: &str) {
-        self.id.clear();
-        self.id.push_str(id);
+        self.id = id.into();
     }
 
     /// Return the last ID committed by a complete frame.
@@ -373,7 +373,7 @@ impl Decoder {
                     } else {
                         event
                     },
-                    id: self.id.clone(),
+                    id: Arc::clone(&self.id),
                     data: std::mem::take(&mut self.data),
                 }));
             }
