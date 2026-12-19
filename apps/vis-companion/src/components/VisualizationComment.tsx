@@ -52,7 +52,7 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
           submitLabel={pick.comment ? 'Save' : 'Comment'}
           maxLength={2000}
           action={pick.comment && (
-            <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8 enabled:hover:text-err-ink" onClick={remove}
+            <Button nativeClick type="button" variant="ghost" size="icon" className="enabled:hover:text-err-ink" onClick={remove}
               aria-label="Remove selection" title="Remove selection">
               <TrashIcon className="size-3.5" />
             </Button>

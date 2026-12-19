@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { APP_ACTION_WORDS, isRetryable, type AppActionResult, type AppActionStatus } from '../lib/app-actions';
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '../lib/live-view';
 import { isSubmitEnter } from '../lib/keyboard';
@@ -105,6 +105,23 @@ export function DraftEditor({
     if (!isBusy && !isConflict) setOutcome({ status: 'idle' });
   };
   const saving = useRef(false);
+  const dismissOutside = useEffectEvent((event: MouseEvent) => {
+    const form = field.current?.form;
+    if (!form || saving.current || event.composedPath().includes(form)) return;
+    // A hidden source view keeps its draft. The preview popover owns its scrim.
+    if (form.closest('[hidden], .comment-panel[data-slot="popover-content"]')) return;
+    if (event.target instanceof Element) {
+      if (event.target.closest('[data-keep-draft]')) return;
+      if (event.shiftKey && event.target.closest('[data-line]')) return;
+    }
+    close(onCancel);
+  });
+  useEffect(() => {
+    // Capture before the target handles the click. A swipe never clicks.
+    const outside = (event: MouseEvent) => dismissOutside(event);
+    document.addEventListener('click', outside, true);
+    return () => document.removeEventListener('click', outside, true);
+  }, []);
   const isBlank = isBlankDraft(text);
   const isTooLong = text.length > maxLength && Array.from(text).length > maxLength;
   const save = async () => {
@@ -127,7 +144,7 @@ export function DraftEditor({
   };
   return (
     <form
-      className="diff-draft flex min-w-0 flex-col bg-input"
+      className="diff-draft flex min-h-11 min-w-0 flex-wrap items-center gap-x-(--layout-lg) bg-input px-(--layout-md) text-muted mouse:min-h-9 [&>button]:after:w-8 [&>p]:basis-full [&>span]:basis-full"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -140,13 +157,14 @@ export function DraftEditor({
         }
       }}
     >
+      {action}
       <Textarea
         ref={field}
         autoFocus={!wasFocused}
         onFocus={() => setFocused(true)}
         rows={1}
         placeholder={placeholder}
-        className="field-sizing-content min-h-0 w-full max-h-40 resize-none rounded-none border-0 bg-transparent px-(--layout-sm) py-(--layout-sm) face-app type-detail transition-none focus:ring-0 disabled:text-muted"
+        className="field-sizing-content min-h-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-0 py-(--layout-sm) face-app type-review-note transition-none focus:ring-0 disabled:text-muted"
         value={text}
         aria-invalid={isTooLong || Boolean(failureReason) || undefined}
         aria-label={label}
@@ -164,8 +182,6 @@ export function DraftEditor({
         field={field}
         onChange={change}
         onBusy={setVoiceBusy}
-        action={action}
-        onCancel={() => close(onCancel)}
         submitLabel={saveLabel(submitLabel, status, isConflict)}
         saving={isBusy}
         disabled={voiceBusy || isWaiting || isTooLong || (submitLabel === 'Comment' && isBlank)}

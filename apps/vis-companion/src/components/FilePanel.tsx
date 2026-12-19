@@ -139,6 +139,7 @@ export function SessionFileView({
   const toggle = format && (
     <Button
       variant="plain"
+      data-keep-draft=""
       aria-label={`${format} preview`}
       aria-pressed={preview}
       title={preview ? "Show source" : "Show preview"}

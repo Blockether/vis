@@ -34,3 +34,19 @@ it.each(['ctrlKey', 'metaKey'])('keeps phone Return and saves on %s+Enter', asyn
   fireEvent.keyDown(field, {key: 'Enter', [modifier]: true});
   await waitFor(() => expect(save).toHaveBeenCalledWith('One\nTwo'));
 });
+
+it('dismisses only on a click outside the inline editor, not on a scroll gesture', async () => {
+  const close = vi.fn();
+  const save = vi.fn();
+  render(<DraftEditor label="Note" memoryId="outside" saved="Keep" onSave={save} onClose={close} />);
+  const field = screen.getByRole('textbox');
+  const user = userEvent.setup();
+  await user.type(field, ' draft');
+  fireEvent.pointerDown(document.body);
+  fireEvent.pointerCancel(document.body);
+  expect(close).not.toHaveBeenCalled();
+  await user.click(document.body);
+  expect(close).toHaveBeenCalledOnce();
+  expect(save).not.toHaveBeenCalled();
+  expect(field).toHaveValue('Keep');
+});

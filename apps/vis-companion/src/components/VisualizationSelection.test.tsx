@@ -45,9 +45,8 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   expect(comment().closest('form')).toHaveClass('diff-draft');
   const submit = screen.getByRole('button', {name: 'Comment'});
   expect(submit).toBeDisabled();
-  const actions = comment().nextElementSibling!;
-  expect(actions).toContainElement(screen.getByRole('button', {name: 'Cancel'}));
-  expect(actions).toContainElement(submit);
+  expect(screen.queryByRole('button', {name: 'Cancel'})).toBeNull();
+  expect(comment().nextElementSibling).toBe(submit);
   expect(comment()).toHaveAttribute('rows', '1');
   await user.type(comment(), 'Make smaller');
   act(() => frame.parentElement!.dispatchEvent(new Event('scroll')));
@@ -72,7 +71,7 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   const title = {visualPick: {id: 3, label: 'Title', path: 'h1', box}};
   send(title);
   expect(screen.queryByRole('button', {name: 'Remove selection'})).toBeNull();
-  await user.click(screen.getByRole('button', {name: 'Cancel'}));
+  await user.click(screen.getByRole('dialog').parentElement!);
   expect(bar.getByText('2')).toBeVisible();
   send(title);
   await user.type(comment(), 'Smaller{Control>}{Enter}{/Control}');

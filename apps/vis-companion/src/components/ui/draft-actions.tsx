@@ -1,7 +1,7 @@
-import { useContext, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useState, type RefObject } from 'react';
 import { DraftVoiceContext } from '../../lib/draft-voice';
 import { keepKeyboard } from '../../lib/keyboard';
-import { CheckIcon, CloseIcon } from '../icons';
+import { CheckIcon, CloseIcon, SendIcon } from '../icons';
 import { Button } from './button';
 import { DictateButton } from './dictate-button';
 
@@ -9,18 +9,19 @@ interface DraftActionsProps {
   field: RefObject<HTMLTextAreaElement | null>;
   onChange: (value: string) => void;
   onBusy: (busy: boolean) => void;
-  action?: ReactNode;
-  cancelLabel?: string;
-  onCancel: () => void;
   submitLabel: string;
   disabled: boolean;
   saving?: boolean;
-  onSave?: () => void;
 }
 
+type Actions = DraftActionsProps & (
+  | { onSave: () => void; onCancel: () => void; cancelLabel: string }
+  | { onSave?: never; onCancel?: never; cancelLabel?: never }
+);
+
 export function DraftActions({
-  field, onChange, onBusy, action, cancelLabel = 'Cancel', onCancel, submitLabel, disabled, saving, onSave,
-}: DraftActionsProps) {
+  field, onChange, onBusy, cancelLabel, onCancel, submitLabel, disabled, saving, onSave,
+}: Actions) {
   const voice = useContext(DraftVoiceContext);
   const [error, setError] = useState('');
   const insert = (text: string) => {
@@ -30,33 +31,45 @@ export function DraftActions({
     onChange(node.value);
     node.focus();
   };
+  const mic = voice?.client.transcribeVoice && (
+    <DictateButton client={voice.client} sid={voice.sid} disabled={saving}
+      onBusy={active => {
+        if (active) setError('');
+        onBusy(active);
+      }}
+      onError={setError} onText={insert}
+    />
+  );
+  const alert = error && <p role="alert" className="break-words type-detail text-err-ink">{error}</p>;
+  if (!onCancel) {
+    return (
+      <>
+        {mic}
+        <Button nativeClick type="submit" variant="composer-send" disabled={saving || disabled}
+          aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard}>
+          <SendIcon />
+        </Button>
+        {alert}
+      </>
+    );
+  }
   return (
     <div className="shrink-0 border-t border-edge">
       <div className="flex min-h-11 items-center justify-between text-muted mouse:min-h-8">
-        {action || (
-          <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8"
-            aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
-            <CloseIcon className="size-3.5" />
-          </Button>
-        )}
+        <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8"
+          aria-label={cancelLabel} title={cancelLabel} onClick={onCancel}>
+          <CloseIcon className="size-3.5" />
+        </Button>
         <div className="flex items-center gap-(--layout-lg)">
-          {voice?.client.transcribeVoice && (
-            <DictateButton client={voice.client} sid={voice.sid} disabled={saving}
-              onBusy={active => {
-                if (active) setError('');
-                onBusy(active);
-              }}
-              onError={setError} onText={insert}
-            />
-          )}
-          <Button nativeClick type={onSave ? undefined : 'submit'} variant="ghost" size="icon"
+          {mic}
+          <Button nativeClick type="button" variant="ghost" size="icon"
             className="size-8 text-accent-ink after:size-8" disabled={saving || disabled}
             aria-label={submitLabel} title={submitLabel} onMouseDown={keepKeyboard} onClick={onSave}>
             <CheckIcon className="size-4" />
           </Button>
         </div>
       </div>
-      {error && <p role="alert" className="break-words type-detail text-err-ink">{error}</p>}
+      {alert}
     </div>
   );
 }

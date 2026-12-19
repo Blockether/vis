@@ -129,34 +129,28 @@ describe('DiffNodeView', () => {
     const submit = screen.getByRole('button', { name: 'Comment' });
     expect(submit).toBeDisabled();
     const field = screen.getByRole('textbox');
-    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
     expect(field.closest('.comment-panel')).toContainElement(submit);
     expect(field).toHaveAttribute('rows', '1');
-    expect(field.parentElement).toHaveClass('flex');
-    const footer = field.nextElementSibling!;
-    expect(footer).toHaveClass('border-t');
-    expect(footer).toContainElement(cancel);
-    expect(footer).toContainElement(submit);
-    fireEvent.pointerDown(cancel, {button: 0, clientX: 0, clientY: 0});
-    fireEvent.pointerUp(cancel, {button: 0, clientX: 0, clientY: 0});
+    expect(field.nextElementSibling).toBe(submit);
+    expect(submit.textContent).toBe('');
+    expect(submit.querySelector('svg')).toBeInTheDocument();
+    fireEvent.pointerDown(submit, {button: 0});
+    fireEvent.pointerUp(submit, {button: 0});
     expect(field).toBeVisible();
-    for (const control of [cancel, submit]) {
-      expect(control.textContent).toBe('');
-      expect(control.querySelector('svg')).toBeInTheDocument();
-    }
     expect(screen.queryByText(/Enter to save/)).toBeNull();
     expect(app.draft).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(document.body);
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('keeps the history and the saved draft on Cancel', () => {
+  it('keeps the history and the saved draft after an outside click', () => {
     render(<DiffNodeView node={DIFF} actions={actions()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), {
       target: { value: 'changed' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(document.body);
     expect(screen.getByText('Renamed it.')).toBeInTheDocument();
     expect(screen.getByText('Looks fine')).toBeInTheDocument();
   });
@@ -516,7 +510,7 @@ describe('selected line comments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Comment on a.txt line 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Comment on a.txt line 4' }), { shiftKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(container.querySelectorAll('tr[data-selected-line]')).toHaveLength(0);
   });
