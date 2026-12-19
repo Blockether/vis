@@ -220,7 +220,11 @@ it('saves once when focus leaves the editor and restores the draft on failure', 
   const headers = screen.getByLabelText(/^Other headers/);
   const url = 'https://updated.example.com/mcp';
   fireEvent.change(endpoint, { target: { value: url } });
-  expect(screen.getByRole('status', { name: 'work: Unsaved' })).toBeVisible();
+  const indicator = screen.getByRole('status', { name: 'work: Unsaved' });
+  expect(indicator).toBeVisible();
+  expect(indicator.textContent).toBe('');
+  expect(indicator).toHaveAttribute('title', 'Unsaved');
+  expect(indicator.firstElementChild).not.toBeNull();
   expect(screen.getByRole('status', { name: 'Streamable HTTP endpoint: Unsaved' })).toBeVisible();
   expect(screen.queryByRole('status', { name: 'Other headers: Unsaved' })).toBeNull();
   fireEvent.blur(endpoint, { relatedTarget: headers });

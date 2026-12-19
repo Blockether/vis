@@ -1572,7 +1572,7 @@ export function McpServersPanel({
       <div className="flex h-9 items-center gap-(--layout-gap)">
         <TransportIcon transport={transport} />
         <Text variant="label" className="min-w-0 truncate">{editing?.name ?? 'New server'}</Text>
-        <SaveIndicator status={editorStatus} label={editing?.name ?? 'New server'} text />
+        <SaveIndicator status={editorStatus} label={editing?.name ?? 'New server'} />
       </div>
       {!editing && (
         <div className="grid grid-cols-2 gap-(--layout-xs)" role="group" aria-label="MCP transport">
@@ -1824,7 +1824,7 @@ export function McpServersPanel({
               <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-(--layout-gap)">
                 <TransportIcon transport={server.transport} />
                 <Text variant="label" ink="inherit" className="[overflow-wrap:anywhere]">{server.name}</Text>
-                {statusName === server.name && <SaveIndicator status={status} label={server.name} text icon />}
+                {statusName === server.name && <SaveIndicator status={status} label={server.name} />}
                 {server.is_managed ? (
                   <ChevronIcon className="size-3.5 shrink-0 text-dialog-hint" />
                 ) : (
