@@ -404,57 +404,55 @@ export function SettingsDialog({
       </Button>
     );
   };
-  const machineNav = (conn: GatewayConn) => {
+  const machineNav = (conn: GatewayConn, actions: ReactNode) => {
     const id = machineId(conn);
-    const open = expandedId === id;
     const label = machineLabel(conn);
+    const state = health[conn.url]?.state;
+    const checking = health[conn.url]?.retrying;
+    const problem = state === 'auth' ? 'Token required' : state === 'offline' ? 'Offline'
+      : failedUrl === conn.url ? 'Settings unavailable' : undefined;
+    const open = expandedId === id && !problem && !checking;
     return (
-      <div key={id}>
-        <Button
-          variant="plain"
-          nativeClick
-          aria-expanded={open}
-          onClick={() => {
-            setFailedUrl(undefined);
-            setExpandedId(open ? undefined : id);
-          }}
-          className="flex min-h-9 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground"
-        >
-          <AddressIcon className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-          <ChevronIcon open={open} className="size-3.5 shrink-0" />
-        </Button>
+      <>
+        <div className="flex min-h-9 items-center gap-1 pl-3 pr-1">
+          <Button
+            variant="plain"
+            nativeClick
+            aria-label={problem ? `Retry connection to ${label}` : checking ? `Checking connection to ${label}` : label}
+            title={problem ? `${label} · ${problem} · Retry` : label}
+            aria-expanded={problem || checking ? undefined : open}
+            aria-busy={checking || undefined}
+            aria-disabled={checking || undefined}
+            onClick={() => {
+              if (checking) return;
+              if (problem) {
+                setFailedUrl(undefined);
+                if (state !== 'online') void retry(conn);
+                else setExpandedId(id);
+                return;
+              }
+              setExpandedId(open ? undefined : id);
+            }}
+            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground"
+          >
+            {problem || checking ? <RefreshIcon isBusy={checking} className="size-4 shrink-0" />
+              : <AddressIcon className="size-4 shrink-0" />}
+            <span className="min-w-0 truncate">{label}</span>
+            {problem ? <Text variant="meta" className="max-w-[48%] shrink-0 truncate">{problem}</Text>
+              : !checking && <ChevronIcon open={open} className="size-3.5 shrink-0" />}
+          </Button>
+          {actions}
+        </div>
         {open && (
           <div className="pl-5">
-            {expandedHealth === 'offline' || expandedHealth === 'auth' || catalogFailed ? (
-              <div className="flex min-h-9 items-center justify-between px-3">
-                <Text variant="meta">{expandedHealth === 'auth' ? 'Token required' : expandedHealth === 'offline' ? 'Offline' : 'Settings unavailable'}</Text>
-                <Button size="icon" variant="ghost" aria-label={`Retry settings for ${label}`}
-                  onClick={() => {
-                    setFailedUrl(undefined);
-                    if (expandedHealth !== 'online') void retry(conn);
-                  }}>
-                  <RefreshIcon className="size-4" />
-                </Button>
-              </div>
-            ) : expandedGroups ? (
+            {expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
               <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3">Loading settings…</Text>
             )}
-            <MachineRows
-              managementOnly
-              conns={[conn]}
-              health={health}
-              primaryUrl={primaryUrl}
-              onMakePrimary={onMakePrimary}
-              onRename={onRename}
-              onForget={onRemove}
-              onSelectAddress={onSelectAddress}
-            />
           </div>
         )}
-      </div>
+      </>
     );
   };
   const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
@@ -553,7 +551,16 @@ export function SettingsDialog({
           />
         </div>
       )}
-      {gateways.map(machineNav)}
+      <MachineRows
+        conns={gateways}
+        renderNavigation={machineNav}
+        health={health}
+        primaryUrl={primaryUrl}
+        onMakePrimary={onMakePrimary}
+        onRename={onRename}
+        onForget={onRemove}
+        onSelectAddress={onSelectAddress}
+      />
     </>
   );
   const addMachineButton = (
@@ -573,6 +580,8 @@ export function SettingsDialog({
 
   // A search shows every match at once: the machines with their open settings, then
   // this device's own rows. Without one, the page holds one section.
+  const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online';
+  const showPage = isPageShown && machineAvailable;
   const content = needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-2">
@@ -598,8 +607,7 @@ export function SettingsDialog({
       <SettingsPageTitle.Provider value={sectionTitle(page)}>
         {page === 'app:diagnostics' ? appDiagnostics
           : page === 'app:general' || !selected ? appGeneral
-            : health[selected.url]?.state === 'online' ? machineSettings(selected, page)
-              : <MachineRows conns={[selected]} health={health} onRetry={retry} />}
+            : machineAvailable && machineSettings(selected, page)}
       </SettingsPageTitle.Provider>
     </SettingsBandsOpen.Provider>
   );
@@ -615,7 +623,7 @@ export function SettingsDialog({
         onClose={onClose}
         band={(
           <span className="flex min-w-0 items-center gap-2">
-            {isPageShown && !needle && (
+            {showPage && !needle && (
               <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
                 <ChevronIcon back className="size-3.5" />
               </Button>
@@ -638,8 +646,8 @@ export function SettingsDialog({
           <nav
             aria-label="Settings sections"
             className={cn(
-              'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 sm:w-72',
-              isPageShown && !needle && 'hidden sm:flex',
+              'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 sm:w-80',
+              showPage && !needle && 'hidden sm:flex',
               needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
             )}
           >
@@ -662,7 +670,7 @@ export function SettingsDialog({
             aria-label={needle ? 'Search results' : sectionTitle(page)}
             className={cn(
               'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain',
-              !isPageShown && !needle && 'hidden sm:block',
+              !showPage && !needle && 'hidden sm:block',
             )}
           >
             <div className="mx-auto w-full max-w-4xl sm:px-4 sm:pt-1">{content}</div>

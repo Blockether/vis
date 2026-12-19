@@ -42,7 +42,6 @@ import {
   PairIcon,
   PairLinkIcon,
   ScanPairingIcon,
-  ViewOptionsIcon,
   StopIcon,
   ChevronIcon,
   PencilIcon,
@@ -90,6 +89,7 @@ export type GwState = 'checking' | 'online' | 'offline' | 'auth';
 
 export interface GwHealth {
   state: GwState;
+  retrying?: boolean;
   /** When this verdict was MEASURED. Required: a verdict with no age is a claim. */
   at: number;
   ms?: number;
@@ -194,7 +194,7 @@ export function useFleetHealth(
         if (!lastHealth[conn.url] && isFresh(moved)) remember(conn.url, moved);
         const known = lastHealth[conn.url];
         if (forceChecking || !isFresh(known)) {
-          remember(conn.url, { state: 'checking', at: Date.now() });
+          remember(conn.url, { state: 'checking', retrying: forceChecking, at: Date.now() });
         }
         if (probeInFlight.current.has(conn.url)) return;
         probeInFlight.current.add(conn.url);
@@ -504,7 +504,7 @@ export function MachineRows({
   health,
   onPick,
   onRetry,
-  managementOnly = false,
+  renderNavigation,
   alignMenuWithHeader = false,
   onMakePrimary,
   onRename,
@@ -528,8 +528,8 @@ export function MachineRows({
   onPick?: (conn: GatewayConn) => void;
   /** Recheck only this machine without selecting it or opening settings. */
   onRetry?: (conn: GatewayConn) => void | Promise<void>;
-  /** Place the actions at the end of the expanded machine's navigation. */
-  managementOnly?: boolean;
+  /** Settings places the machine actions beside the section toggle. */
+  renderNavigation?: (conn: GatewayConn, actions: ReactNode) => ReactNode;
   /** Settings rows align the menu mark with the section action above. */
   alignMenuWithHeader?: boolean;
   /** Rank this machine first: the app opens on it, and the row wears `PRIMARY`. */
@@ -704,9 +704,32 @@ export function MachineRows({
             onSelect: () => setForgetting(conn.url),
           });
 
-        if (managementOnly) return actions.length > 0
-          ? <MachineManagement key={panelKey(conn)} name={name} actions={actions} />
-          : null;
+        if (renderNavigation) {
+          const controls = (
+            <div className="flex shrink-0 items-center">
+              {onMakePrimary && conn.url === primaryUrl && (
+                <Button variant="plain" disabled aria-label={`Primary machine ${name}`} title="Primary machine"
+                  className="grid size-8 place-items-center text-accent-ink">
+                  <StarIcon filled className="size-4" />
+                </Button>
+              )}
+              {actions.map((action) => (
+                <Button
+                  key={action.key}
+                  variant="plain"
+                  nativeClick
+                  aria-label={`${action.name ?? action.label} ${name}`}
+                  title={action.name ?? action.label}
+                  onClick={(event) => action.onSelect(event.currentTarget)}
+                  className={`grid size-8 place-items-center text-dialog-hint ${action.tone === 'danger' ? 'hover:text-err' : 'hover:text-foreground'}`}
+                >
+                  {action.icon}
+                </Button>
+              ))}
+            </div>
+          );
+          return <div key={panelKey(conn)}>{renderNavigation(conn, controls)}</div>;
+        }
 
         return (
           <div key={conn.id ?? conn.url} className="min-w-0">
@@ -806,42 +829,6 @@ export function MachineRows({
         />
       )}
     </div>
-  );
-}
-
-function MachineManagement({ name, actions }: { name: string; actions: SwipeAction[] }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button
-        variant="plain"
-        nativeClick
-        aria-label={`Manage ${name}`}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex min-h-9 w-full items-center gap-3 px-3 text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground"
-      >
-        <ViewOptionsIcon className="size-4" />
-        Manage
-        <ChevronIcon open={open} className="ml-auto size-3.5" />
-      </Button>
-      {open && (
-        <div role="group" aria-label={`${name} actions`} className="pl-5">
-          {actions.map((action) => (
-            <Button
-              key={action.key}
-              variant="plain"
-              nativeClick
-              onClick={(event) => action.onSelect(event.currentTarget)}
-              className="flex min-h-9 w-full items-center gap-3 px-3 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none"
-            >
-              {action.icon}
-              {action.name ?? action.label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </>
   );
 }
 

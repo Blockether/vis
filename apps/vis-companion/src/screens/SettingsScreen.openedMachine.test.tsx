@@ -102,19 +102,27 @@ describe('machine settings disclosures', () => {
     expect(band()).toHaveTextContent('Settings / tower / Models');
   });
 
-  it('manages only the expanded machine without changing pages', async () => {
+  it('manages each machine from its collapsed row without changing pages', async () => {
     const tower = { url: URL_A, token: 't', label: 'tower' };
     const laptop = { url: URL_B, token: 't', label: 'laptop' };
     const remove = vi.fn();
-    render(<SettingsDialog gateways={[tower, laptop]} onRemove={remove} onAddMachine={async () => {}} />);
+    const primary = vi.fn();
+    const rename = vi.fn();
+    render(<SettingsDialog gateways={[tower, laptop]} primaryUrl={URL_A} onMakePrimary={primary}
+      onRename={rename} onRemove={remove} onAddMachine={async () => {}} />);
     const nav = within(screen.getByRole('navigation'));
-    expect(nav.queryByRole('button', { name: 'Manage laptop' })).toBeNull();
-    fireEvent.click(nav.getByRole('button', { name: 'laptop' }));
-    await nav.findByRole('button', { name: 'MCP servers' });
-    const manage = nav.getByRole('button', { name: 'Manage laptop' });
-    expect(within(nav.getByRole('group', { name: 'Machines' })).getAllByRole('button').at(-1)).toBe(manage);
-    fireEvent.click(manage);
-    fireEvent.click(nav.getByRole('button', { name: 'Forget' }));
+    expect(nav.queryByText('Manage')).toBeNull();
+    expect(nav.getByRole('button', { name: 'Primary machine tower' })).toBeDisabled();
+    fireEvent.click(nav.getByRole('button', { name: 'Make primary laptop' }));
+    expect(primary).toHaveBeenCalledWith(laptop);
+    fireEvent.click(nav.getByRole('button', { name: 'Rename tower' }));
+    const input = nav.getByRole('textbox', { name: 'Rename tower' });
+    fireEvent.change(input, { target: { value: 'desktop' } });
+    fireEvent.blur(input);
+    expect(rename).toHaveBeenCalledWith(tower, 'desktop');
+    expect(nav.getByRole('button', { name: 'laptop', expanded: false })).toBeVisible();
+    fireEvent.click(nav.getByRole('button', { name: 'Forget laptop' }));
+    expect(remove).not.toHaveBeenCalled();
     fireEvent.click(nav.getByRole('button', { name: 'Yes, forget' }));
     expect(remove).toHaveBeenCalledWith(laptop);
     expect(band()).toHaveTextContent('Settings / tower / General');
@@ -244,12 +252,29 @@ describe('machine settings disclosures', () => {
     expect(paths).not.toContain('/v1/automations');
     view.unmount();
   });
+  it('keeps offline actions in one row when opened directly on a machine', async () => {
+    const laptop = { url: 'http://10.0.0.8:7891', label: 'laptop' };
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
+    const remove = vi.fn();
+    render(<SettingsDialog gateways={[laptop]} machineUrl={laptop.url}
+      onRemove={remove} onAddMachine={async () => {}} />);
+    const nav = screen.getByRole('navigation');
+    const retry = await within(nav).findByRole('button', { name: 'Retry connection to laptop' });
+    expect(screen.getAllByRole('button', { name: 'Retry connection to laptop' })).toHaveLength(1);
+    expect(retry.parentElement).toContainElement(within(nav).getByRole('button', { name: 'Forget laptop' }));
+    expect(screen.queryByText('Manage')).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('retries an offline machine without fetching or expanding its settings', async () => {
     const conn = { url: 'http://10.0.0.5:7891', label: 'laptop' };
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
     globalThis.fetch = fetcher;
     const view = open([conn]);
     const retry = await screen.findByRole('button', { name: 'Retry connection to laptop' });
+    expect(screen.getByRole('navigation')).toContainElement(retry);
+    expect(retry).toHaveTextContent('Offline');
+    expect(screen.queryByText('Manage')).toBeNull();
     expect(retry).not.toHaveAttribute('aria-expanded');
     expect(screen.queryByText('Machine unreachable')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
