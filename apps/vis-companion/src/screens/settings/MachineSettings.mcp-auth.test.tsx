@@ -53,6 +53,8 @@ it.each([
   const client = gateway({ ...SERVER, ...patch } as McpServer);
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
+  const menu = await screen.findByRole('button', { name: 'Actions for work', hidden: true });
+  expect(menu.parentElement).toHaveClass('w-10', 'sm:w-12', 'justify-center');
   expect(screen.queryByRole('button', { name: 'Sign in to work' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Sign in to work with OAuth', hidden: true })).toBeNull();
 });
@@ -61,7 +63,9 @@ it.each([
 it('saves a bearer token as the Authorization header of a project server', async () => {
   const client = gateway(SERVER);
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Add an MCP server' }));
+  const add = screen.getByRole('button', { name: 'Add an MCP server' });
+  expect(add.className).not.toMatch(/(?:^|\s)translate-x-\d/);
+  fireEvent.click(add);
   fireEvent.click(screen.getByRole('button', { name: 'Streamable HTTP' }));
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), {

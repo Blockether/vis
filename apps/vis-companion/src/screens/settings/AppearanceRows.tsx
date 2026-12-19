@@ -34,7 +34,7 @@ export function AppearanceRows({ show, theme, value, busy, onTheme, onChange }: 
   onChange: (value: Appearance) => void;
 }) {
   return (
-    <div className="min-w-0 pt-1">
+    <div className="min-w-0">
       {show.theme && (
         <GeneralRow label="Theme">
           <Select aria-label="Theme" className={picker} options={palettes} value={theme} disabled={busy} onValueChange={onTheme} />

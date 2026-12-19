@@ -1633,7 +1633,6 @@ export function McpServersPanel({
           <Button
             size="icon"
             variant="ghost"
-            align="trailing"
             aria-label="Add an MCP server"
             title="Add an MCP server"
             onClick={() => openForm(null)}

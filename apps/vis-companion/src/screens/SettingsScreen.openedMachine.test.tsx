@@ -82,6 +82,9 @@ describe('machine settings disclosures', () => {
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const machines = within(nav).getByRole('group', { name: 'Machines' });
+    expect(machines).not.toHaveClass('px-2');
+    expect(within(machines).getByRole('button', { name: 'Add a machine' }).parentElement)
+      .toHaveClass('min-h-9', 'px-3', 'sm:px-4');
     const tower = within(machines).getByRole('button', { name: 'tower', expanded: false });
     expect(within(machines).queryByText('Models')).toBeNull();
     fireEvent.click(tower);

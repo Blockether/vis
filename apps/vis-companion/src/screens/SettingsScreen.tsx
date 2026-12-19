@@ -397,7 +397,7 @@ export function SettingsDialog({
           if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
-        className="flex min-h-9 w-full min-w-0 items-center gap-3 px-3 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground"
+        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-3 sm:px-4 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground"
       >
         <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
@@ -416,7 +416,7 @@ export function SettingsDialog({
     const open = expandedId === id && (!unavailable || hasIdentity);
     return (
       <>
-        <div className="flex min-h-9 items-center gap-1 pl-3 pr-1">
+        <div className="flex min-h-9 items-center gap-1 pl-3 pr-1 sm:pl-4 sm:pr-2">
           {(!unavailable || hasIdentity) && (
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}
@@ -446,11 +446,11 @@ export function SettingsDialog({
           {actions}
         </div>
         {open && (
-          <div className="pl-5">
+          <div className="pl-6">
             {unavailable ? navItem('general', 'General', conn) : expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
-              <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3">Loading settings…</Text>
+              <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3 sm:px-4">Loading settings…</Text>
             )}
           </div>
         )}
@@ -458,8 +458,8 @@ export function SettingsDialog({
     );
   };
   const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
-    <div role="group" aria-label={title} className="px-2 pb-2">
-      <div className="flex min-h-9 items-center gap-2 px-3">
+    <div role="group" aria-label={title} className="pb-2">
+      <div className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
         <Text as="h3" variant="group" className="min-w-0 flex-1 truncate text-dialog-hint">{title}</Text>
         {action}
       </div>
@@ -544,7 +544,7 @@ export function SettingsDialog({
         </div>
       )}
       {isAdding && (
-        <div ref={addRef} className="px-3 pb-2">
+        <div ref={addRef} className="px-3 pb-2 sm:px-4">
           <AddMachine
             onAdd={async (conn, makeActive) => {
               await onAddMachine(conn, makeActive);
@@ -632,7 +632,7 @@ export function SettingsDialog({
           <span className="flex min-w-0 items-center gap-2">
             {showPage && !needle && (
               <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
-                <ChevronIcon back className="size-3.5" />
+                <ChevronIcon back className="mx-px size-3.5" />
               </Button>
             )}
             <Text as="p" variant="label" className="truncate leading-4">
@@ -658,7 +658,7 @@ export function SettingsDialog({
               needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
             )}
           >
-            <div className="sticky top-0 z-10 bg-panel-2 px-5 pt-1">
+            <div className="sticky top-0 z-10 bg-panel-2 px-3 sm:px-4">
               <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
             </div>
             {!needle && (
@@ -680,7 +680,7 @@ export function SettingsDialog({
               !showPage && !needle && 'hidden sm:block',
             )}
           >
-            <div className="mx-auto w-full max-w-4xl sm:px-4 sm:pt-1">{content}</div>
+            <div className="mx-auto w-full max-w-4xl">{content}</div>
           </main>
         </div>
       </DialogContent>

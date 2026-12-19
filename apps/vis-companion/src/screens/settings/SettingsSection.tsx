@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 // The settings chevron shares the selected fill of the adjacent engine cell.
 const SETTINGS_CHOICE_DISCLOSURE_CLASS =
-  `min-h-9 grid w-11 place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none mouse:w-10`;
+  `min-h-9 grid w-full place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none`;
 
 // With no separate action, the full settings header is the fold target.
 const SETTINGS_HEADER_CLASS =
@@ -50,20 +50,20 @@ export function SettingsChoiceDisclosure({
         aria-expanded={isOpen}
         aria-controls={controls}
         onClick={onToggle}
-        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.75rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent mouse:grid-cols-[minmax(0,1fr)_2.5rem]"
+        className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_2.5rem] text-left text-white enabled:hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:grid-cols-[minmax(0,1fr)_3rem]"
       >
-        <span className="flex min-w-0 items-center gap-3 px-3">
+        <span className="flex min-w-0 items-center gap-2 px-3 sm:px-4">
           <Text variant="option" ink="inherit" className="min-w-0 truncate">{title}</Text>
           <Text variant="meta" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
         </span>
         <span className={cn(SETTINGS_CHOICE_DISCLOSURE_CLASS, 'text-dialog-hint')}>
-          <ChevronIcon open={isOpen} className="size-3.5 shrink-0" />
+          <ChevronIcon open={isOpen} className="mx-px size-3.5 shrink-0" />
         </span>
       </Button>
     );
   }
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_2.75rem] mouse:grid-cols-[minmax(0,1fr)_2.5rem]">
+    <div className="grid grid-cols-[minmax(0,1fr)_2.5rem] sm:grid-cols-[minmax(0,1fr)_3rem]">
       <ItemChoiceCell
         title={title}
         sub={sub}
@@ -86,7 +86,7 @@ export function SettingsChoiceDisclosure({
           isSelected ? 'bg-accent text-accent-foreground' : 'text-dialog-hint enabled:hover:text-white',
         )}
       >
-        <ChevronIcon open={isOpen} className="size-3.5 shrink-0" />
+        <ChevronIcon open={isOpen} className="mx-px size-3.5 shrink-0" />
       </Button>
     </div>
   );
@@ -121,10 +121,7 @@ export function SettingsChoiceGroup({
 /**
  * One centered row for a settings heading and its trailing control.
  *
- * THE BAND ENDS ON THE GUTTER. Its switch and disclosure chevron stop at
- * the same edge as the row chevrons below. An add mark keeps a 32px action
- * box for touch but uses `align="trailing"` to place its glyph over the
- * chevrons without narrowing long row names or their values.
+ * Action icons end at the same inset as switches and row chevrons.
  *
  * A disclosure makes the whole header the button. With an action as well, the fold
  * button lies under the whole band and the action stands above it, so a press on the
@@ -151,7 +148,7 @@ export function SettingsHeader({
           chevrons end on the gutter; icon actions move their glyphs onto the
           chevron rail while retaining the full touch box. */}
       <span className="-my-1 flex shrink-0 items-center justify-end self-stretch empty:hidden">
-        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="size-3.5" /> : action}
+        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="mx-px size-3.5" /> : action}
       </span>
     </>
   );
@@ -172,7 +169,7 @@ export function SettingsHeader({
         </span>
         <span className="relative -my-1 flex shrink-0 items-center justify-end self-stretch">{action}</span>
         <span className="pointer-events-none flex shrink-0 items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
-          <ChevronIcon open={disclosure.isOpen} className="size-3.5" />
+          <ChevronIcon open={disclosure.isOpen} className="mx-px size-3.5" />
         </span>
       </div>
     );
@@ -224,7 +221,7 @@ export function SettingsDisclosure({
           {value}
         </Text>
       </span>
-      <ChevronIcon open={isOpen} className="size-3.5 shrink-0 text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="mx-px size-3.5 shrink-0 text-dialog-hint" />
     </Button>
   );
 }

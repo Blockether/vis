@@ -273,7 +273,6 @@ export function ExtensionsPanel({
           <Button
             size="icon"
             variant="ghost"
-            align="trailing"
             aria-label="Reload extensions"
             disabled={busy}
             onClick={() => void reload()}

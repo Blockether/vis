@@ -56,7 +56,6 @@ export function AutomationsPanel({
         <Button
           size="icon"
           variant="ghost"
-          align="trailing"
           aria-label={createLabel}
           title={createLabel}
           aria-expanded={isCreating}
