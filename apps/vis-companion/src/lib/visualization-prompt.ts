@@ -44,30 +44,41 @@ export const PreviewSession = createContext<{
   client: Pick<GatewayClient, 'visualizationState'>;
 } | null>(null);
 
-type SavedEdit = Exclude<VisualEdit, { reset: true }>;
+type SavedEdit = Exclude<VisualEdit, { reset: true }> | VisualPick;
+type Change = VisualEdit | VisualPick | {variant: number; path: string; remove: true};
+type SelectionListener = (picks: VisualPick[]) => void;
 type Remote = (edits?: SavedEdit[]) => Promise<{ edits?: unknown[] }>;
 type PreviewState = {
   changes: Map<string, SavedEdit>;
   frames: Set<Window>;
-  loading?: VisualEdit[];
+  listeners: Set<SelectionListener>;
+  loading?: Change[];
   dirty: boolean;
   busy: boolean;
   timer?: ReturnType<typeof setTimeout>;
 };
 const mounted = new Map<string, PreviewState>();
 
-function editKey(edit: SavedEdit) {
+function editKey(edit: Exclude<Change, {reset: true}>) {
+  if ('path' in edit) return 'pick/' + edit.variant + '/' + edit.path;
   return 'variant' in edit ? 'variant' : edit.group + '/' + edit.field;
 }
 
 function decode(saved: unknown) {
   const changes = new Map<string, SavedEdit>();
-  if (!Array.isArray(saved) || saved.length > 1 + 64 * 24 * 12) return changes;
+  if (!Array.isArray(saved) || saved.length > 1 + 64 * 24 * 12 + 12) return changes;
   for (const edit of saved) {
     if (!edit || typeof edit !== 'object') continue;
     const { variant, group, field, value } = edit;
     if (Number.isInteger(variant) && variant >= 0 && variant < 64) {
-      changes.set('variant', { variant });
+      if ('path' in edit) {
+        const {path, label, comment} = edit;
+        if (typeof path === 'string' && path.length && path.length <= 320
+          && typeof label === 'string' && label.length && label.length <= 80
+          && typeof comment === 'string' && Array.from(comment).length <= 2000) {
+          applyEdit(changes, {variant, path, label, comment});
+        }
+      } else changes.set('variant', { variant });
     } else if (Number.isSafeInteger(group) && group >= 0 && Number.isInteger(field) && field >= 0 && field < 12
       && (typeof value === 'boolean' || Number.isFinite(value) || (typeof value === 'string' && value.length <= 160))) {
       changes.set(editKey({ group, field, value }), { group, field, value });
@@ -93,12 +104,26 @@ function cache(key: string, state: PreviewState) {
   }
 }
 
-function send(frame: Window, visualEdit: VisualEdit) {
+function selections(changes: PreviewState['changes']) {
+  return [...changes.values()].filter((item): item is VisualPick => 'path' in item);
+}
+
+function notify(state: PreviewState) {
+  const picks = selections(state.changes);
+  state.listeners.forEach(listener => listener(picks));
+}
+
+function send(frame: Window, visualEdit: VisualEdit | VisualPick) {
+  if ('path' in visualEdit) return;
   frame.postMessage({ visualEdit }, '*');
 }
 
-function applyEdit(changes: PreviewState['changes'], change: VisualEdit) {
-  if ('reset' in change) {
+function applyEdit(changes: PreviewState['changes'], change: Change) {
+  if ('path' in change) {
+    const key = editKey(change);
+    if ('remove' in change) changes.delete(key);
+    else if (changes.has(key) ? change.comment !== '' : selections(changes).length < 12) changes.set(key, change);
+  } else if ('reset' in change) {
     for (const [id, previous] of changes) {
       if ('group' in previous && previous.group === change.group) changes.delete(id);
     }
@@ -140,25 +165,31 @@ async function sync(key: string, state: PreviewState, remote: Remote, load: bool
   } finally {
     state.loading = undefined;
     state.busy = false;
+    if (load) notify(state);
     if (!state.frames.size && (!state.dirty || failed)) mounted.delete(key);
   }
 }
 
 export function previewEdits(revision?: string, remote?: Remote) {
   const key = revision && 'vis.visualization.' + revision;
-  let state: PreviewState = { changes: new Map(), frames: new Set(), busy: false, dirty: false };
+  let state: PreviewState = { changes: new Map(), frames: new Set(), listeners: new Set(), busy: false, dirty: false };
   return {
-    connect(frame: Window) {
+    connect(frame: Window, listener?: SelectionListener) {
       const existing = key ? mounted.get(key) : undefined;
       if (key) {
-        state = existing ?? { ...readCache(key), frames: new Set(), busy: false };
+        state = existing ?? { ...readCache(key), frames: new Set(), listeners: new Set(), busy: false };
         mounted.set(key, state);
       }
       const current = state;
       current.frames.add(frame);
+      if (listener) {
+        current.listeners.add(listener);
+        listener(selections(current.changes));
+      }
       if (key && remote && !existing) void sync(key, current, remote, true);
       if (!remote || existing) current.changes.forEach(change => send(frame, change));
       return () => {
+        if (listener) current.listeners.delete(listener);
         current.frames.delete(frame);
         if (!key || current.frames.size || current.busy) return;
         clearTimeout(current.timer);
@@ -166,11 +197,12 @@ export function previewEdits(revision?: string, remote?: Remote) {
         else mounted.delete(key);
       };
     },
-    edit(change: VisualEdit) {
+    edit(change: Change) {
       const { changes, frames } = state;
       applyEdit(changes, change);
       state.loading?.push(change);
-      frames.forEach(frame => send(frame, change));
+      if ('path' in change) notify(state);
+      else frames.forEach(frame => send(frame, change));
       if (!key) return;
       state.dirty = !!remote;
       cache(key, state);

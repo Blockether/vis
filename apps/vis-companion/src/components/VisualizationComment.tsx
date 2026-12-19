@@ -44,7 +44,7 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
     <Popover open onOpenChange={cancel}>
       <PopoverContent ref={panel} size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
         <DraftEditor
-          memoryId={`visualization:${pick.id}`}
+          memoryId={`visualization:${pick.variant}:${pick.path}`}
           label="Element comment"
           saved={pick.comment}
           submitLabel={pick.comment ? 'Save' : 'Comment'}

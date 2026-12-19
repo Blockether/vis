@@ -10945,18 +10945,25 @@
       "properties": {
         "edits": {
           "type": "array",
-          "maxItems": 18433,
+          "maxItems": 18445,
+          "contains": { "required": ["path"] },
+          "minContains": 0,
+          "maxContains": 12,
           "items": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "variant": { "type": "integer", "minimum": 0, "maximum": 63 },
+              "path": { "type": "string", "minLength": 1, "maxLength": 320 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "comment": { "type": "string", "maxLength": 2000 },
               "group": { "type": "integer", "minimum": 0 },
               "field": { "type": "integer", "minimum": 0, "maximum": 11 },
               "value": { "type": ["boolean", "number", "string"], "maxLength": 160 }
             },
             "oneOf": [
               { "required": ["variant"], "maxProperties": 1 },
+              { "required": ["variant", "path", "label", "comment"], "maxProperties": 4 },
               { "required": ["group", "field", "value"], "maxProperties": 3 }
             ]
           }

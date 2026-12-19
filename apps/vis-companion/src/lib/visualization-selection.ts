@@ -1,9 +1,9 @@
-export type VisualPick = {id: number; label: string; path: string; comment: string};
-type PickMessage = Omit<VisualPick, 'comment'> & {box: {left: number; top: number; bottom: number}};
+export type VisualPick = {variant: number; label: string; path: string; comment: string};
+type PickMessage = Omit<VisualPick, 'comment' | 'variant'> & {box: {left: number; top: number; bottom: number}};
 
 export function isVisualPick(value: unknown): value is PickMessage {
   const item = value as PickMessage;
-  return Number.isSafeInteger(item?.id) && typeof item.label === 'string' && item.label.length > 0
+  return typeof item?.label === 'string' && item.label.length > 0
     && item.label.length <= 80 && typeof item.path === 'string' && item.path.length > 0 && item.path.length <= 320
     && [item.box?.left, item.box?.top, item.box?.bottom].every(Number.isFinite);
 }
@@ -13,7 +13,7 @@ export const VISUALIZATION_SELECTION = `
 (() => {
   const picked = new Map();
   let active = false;
-  let nextId = 0;
+  let limit = 12;
   let hover;
   function bounds(node) {
     if (node.childElementCount === 0 && node.textContent.trim() &&
@@ -44,7 +44,7 @@ export const VISUALIZATION_SELECTION = `
     if (hover) paint(node, hover);
   }
   function redraw(event) {
-    if (!active) return;
+    if (!active && !picked.size) return;
     highlight();
     picked.forEach(({mark}, node) => paint(node, mark));
     if (event.type === 'scroll') parent.postMessage({closeVisualComment: true}, '*');
@@ -73,13 +73,6 @@ export const VISUALIZATION_SELECTION = `
   }
   window.addEventListener('message', event => {
     if (event.source !== parent) return;
-    if (Number.isSafeInteger(event.data?.removeVisualPick)) {
-      for (const [node, {id, mark}] of picked) {
-        if (id !== event.data.removeVisualPick) continue;
-        mark.remove();
-        picked.delete(node);
-      }
-    }
     if (typeof event.data?.visualPicking !== 'boolean') return;
     active = event.data.visualPicking;
     document.documentElement.style.setProperty('--vis-pick-color', event.data.accent || 'Highlight');
@@ -87,6 +80,18 @@ export const VISUALIZATION_SELECTION = `
     highlight();
     picked.forEach(({mark}) => mark.remove());
     picked.clear();
+    limit = event.data.limit ?? 12;
+    for (const path of event.data.paths || []) {
+      try {
+        const node = [...document.querySelectorAll(path)].find(el => !el.closest('section[data-variant][hidden]'));
+        if (!node || !document.body.contains(node) || describe(node).path !== path) continue;
+        const mark = outline(node, 'picked');
+        paint(node, mark);
+        picked.set(node, {mark});
+      } catch {
+        // A missing element must not prevent the remaining selections from loading.
+      }
+    }
   });
   window.addEventListener('pointerover', event => {
     if (active) highlight(target(event));
@@ -107,12 +112,12 @@ export const VISUALIZATION_SELECTION = `
     if (!node) return;
     highlight();
     if (!picked.has(node)) {
-      if (picked.size >= 12) return;
-      picked.set(node, {id: ++nextId, mark: outline(node, 'picked')});
+      if (picked.size >= limit) return;
+      picked.set(node, {mark: outline(node, 'picked')});
     }
-    const {id, mark} = picked.get(node);
+    const {mark} = picked.get(node);
     const {left, top, bottom} = paint(node, mark);
-    parent.postMessage({visualPick: {id, ...describe(node), box: {left, top, bottom}}}, '*');
+    parent.postMessage({visualPick: {...describe(node), box: {left, top, bottom}}}, '*');
   }
   for (const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','auxclick']) {
     window.addEventListener(type, intercept, true);

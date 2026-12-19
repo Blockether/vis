@@ -290,6 +290,17 @@ fn valid_edit(edit: &Value) -> bool {
     if fields.len() == 1 {
         return edit["variant"].as_u64().is_some_and(|v| v < 64);
     }
+    if fields.len() == 4 {
+        let bounded = |key: &str, min, max| {
+            edit[key]
+                .as_str()
+                .is_some_and(|s| (min..=max).contains(&s.chars().count()))
+        };
+        return edit["variant"].as_u64().is_some_and(|v| v < 64)
+            && bounded("path", 1, 320)
+            && bounded("label", 1, 80)
+            && bounded("comment", 0, 2000);
+    }
     fields.len() == 3
         && edit["group"].is_u64()
         && edit["field"].as_u64().is_some_and(|v| v < 12)
@@ -298,6 +309,16 @@ fn valid_edit(edit: &Value) -> bool {
             || edit["value"]
                 .as_str()
                 .is_some_and(|s| s.encode_utf16().count() <= 160))
+}
+
+fn valid_visualization_edits(edits: &[Value]) -> bool {
+    edits.len() <= 18445
+        && edits.iter().all(valid_edit)
+        && edits
+            .iter()
+            .filter(|edit| edit.get("path").is_some())
+            .count()
+            <= 12
 }
 
 pub(super) fn visualization<'a>(
@@ -341,7 +362,7 @@ pub(super) fn visualization<'a>(
             if !body.as_object().is_some_and(|o| o.len() == 1)
                 || !body["edits"]
                     .as_array()
-                    .is_some_and(|edits| edits.len() <= 18433 && edits.iter().all(valid_edit))
+                    .is_some_and(|edits| valid_visualization_edits(edits))
             {
                 return Err(invalid("Expected visualization edits."));
             }
@@ -462,4 +483,22 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
     res.headers.insert("content-security-policy", "sandbox");
     res.headers.insert("x-content-type-options", "nosniff");
     res
+}
+
+#[test]
+fn accepts_bounded_visualization_selections() {
+    let mut pick = json!({"variant":1,"path":"button#play","label":"Play","comment":"Use green"});
+    assert!(valid_edit(&pick));
+    assert!(valid_visualization_edits(&vec![pick.clone(); 12]));
+    assert!(!valid_visualization_edits(&vec![pick.clone(); 13]));
+    pick["comment"] = json!("");
+    assert!(valid_edit(&pick));
+    pick["comment"] = json!("x".repeat(2001));
+    assert!(!valid_edit(&pick));
+    pick["comment"] = json!("ok");
+    pick["path"] = json!("");
+    assert!(!valid_edit(&pick));
+    pick["path"] = json!("button");
+    pick["html"] = json!("<button>");
+    assert!(!valid_edit(&pick));
 }

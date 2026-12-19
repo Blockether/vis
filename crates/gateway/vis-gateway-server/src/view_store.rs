@@ -366,7 +366,10 @@ fn visualization_choices_survive_reopen_without_becoming_model_notes() {
     let home = std::env::temp_dir().join(format!("vis-preview-{}", NativeRandom.uuid().unwrap()));
     let sid = "aaaaaaaa-0000-4000-8000-000000000001";
     let aid = "aaaaaaaa-0000-4000-8000-000000000002";
-    let choices = serde_json::json!({"edits":[{"variant":1}]});
+    let choices = serde_json::json!({"edits":[
+        {"variant":1},
+        {"variant":1,"path":"button#play","label":"Play","comment":"Use green"}
+    ]});
     ViewStore::new(&home)
         .visualization(sid, aid, Some(choices.clone()))
         .unwrap();

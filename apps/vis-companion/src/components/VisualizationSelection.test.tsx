@@ -2,7 +2,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { VisualizationPrompt } from '../lib/visualization-prompt';
+import { PreviewEdits, previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { VISUALIZATION_SELECTION } from '../lib/visualization-selection';
 import { VisualizationPreview } from './Visualization';
 
@@ -93,8 +93,8 @@ it('intercepts a nested click only while picking and reopens distinct controls',
   new Function('window', 'document', 'parent', 'Element', VISUALIZATION_SELECTION)(
     frame, doc, parent, doc.defaultView!.Element,
   );
-  const mode = (visualPicking: boolean) => {
-    const event = new MessageEvent('message', {data: {visualPicking}});
+  const mode = (visualPicking: boolean, paths: string[] = []) => {
+    const event = new MessageEvent('message', {data: {visualPicking, paths}});
     Object.defineProperty(event, 'source', {value: parent});
     frame.dispatchEvent(event);
   };
@@ -112,7 +112,7 @@ it('intercepts a nested click only while picking and reopens distinct controls',
     {label: 'Next', path: 'button:nth-child(2)'},
   ]);
   next.click();
-  expect(picks()[2].id).toBe(picks()[1].id);
+  expect(picks()[2].path).toBe(picks()[1].path);
   expect(doc.querySelectorAll('[data-vis-picked]')).toHaveLength(2);
   const title = doc.createElement('p');
   title.textContent = 'Song';
@@ -128,6 +128,88 @@ it('intercepts a nested click only while picking and reopens distinct controls',
   expect(parent.postMessage).toHaveBeenLastCalledWith({exitPicking: true}, '*');
   mode(false);
   expect(doc.querySelector('[data-vis-picked]')).toBeNull();
+  mode(false, ['missing', '[', 'button:nth-child(1)']);
+  expect(doc.querySelectorAll('[data-vis-picked]')).toHaveLength(1);
   play.click();
   expect(action).toHaveBeenCalledOnce();
+  doc.body.innerHTML = '<section data-variant hidden><button id="play"></button></section><section data-variant><button id="play"></button></section>';
+  const visible = vi.spyOn(doc.querySelectorAll('button')[1], 'getBoundingClientRect');
+  mode(false, ['button#play']);
+  expect(visible).toHaveBeenCalled();
+});
+
+it('restores per-variant picks across devices without sending private text into the preview', async () => {
+  const first = {variant: 0, path: 'button#play', label: 'Play', comment: 'Private note'};
+  const second = {...first, variant: 1, comment: ''};
+  const gateway = vi.fn().mockResolvedValueOnce({edits: [{variant: 1}, first]}).mockResolvedValue({});
+  const frame = {postMessage: vi.fn()};
+  const edits = previewEdits('selection-first', gateway);
+  const picks = vi.fn();
+  const close = edits.connect(frame as unknown as Window, picks);
+  await Promise.resolve();
+  expect(picks).toHaveBeenLastCalledWith([first]);
+  edits.edit(second);
+  edits.edit({...second, comment: 'Private revision'});
+  close();
+  await Promise.resolve();
+  const saved = gateway.mock.lastCall![0];
+  expect(saved).toEqual([{variant: 1}, first, {...second, comment: 'Private revision'}]);
+  const remote = vi.fn().mockResolvedValue({edits: saved});
+  const other = previewEdits('selection-second', remote);
+  const detach = other.connect(frame as unknown as Window, picks);
+  await Promise.resolve();
+  expect(picks).toHaveBeenLastCalledWith(saved.slice(1));
+  other.edit({variant: 0, path: first.path, remove: true});
+  detach();
+  expect(remote).toHaveBeenLastCalledWith([{variant: 1}, saved[2]]);
+  expect(JSON.stringify(frame.postMessage.mock.calls)).not.toContain('Private');
+});
+
+it('reopens the saved comment only on its variant with no local cache', async () => {
+  vi.stubGlobal('fetch', async () => new Response('<button>Play</button>'));
+  const user = userEvent.setup();
+  const prepare = vi.fn();
+  const pick = {variant: 1, path: 'button#play', label: 'Play', comment: 'Use green'};
+  const remote = vi.fn().mockResolvedValue({edits: [{variant: 1}, pick]});
+  const key = 'selection-reopen';
+  localStorage.removeItem('vis.visualization.' + key);
+  const view = render(<VisualizationPrompt.Provider value={prepare}>
+    <PreviewEdits.Provider value={previewEdits(key, remote)}>
+      <VisualizationPreview source="Music" url="blob:preview" failed={false} open={vi.fn()} />
+    </PreviewEdits.Provider>
+  </VisualizationPrompt.Provider>);
+  const frame = await screen.findByTitle('Visualization') as HTMLIFrameElement;
+  const source = frame.contentWindow!;
+  const send = async (data: unknown) => act(async () => {
+    window.dispatchEvent(new MessageEvent('message', {source, data}));
+  });
+  const switchTo = (active: number) => send({visualControls: {variants: ['Small', 'Full'], active, groups: []}});
+  await switchTo(0);
+  expect(remote).toHaveBeenCalledWith();
+  await user.click(screen.getByRole('button', {name: 'Add to prompt'}));
+  expect(prepare.mock.calls[0][0]).not.toContain('Use green');
+  await switchTo(1);
+  await user.click(screen.getByRole('button', {name: 'Select elements'}));
+  await send({visualPick: {path: pick.path, label: pick.label, box: {left: 0, top: 0, bottom: 20}}});
+  expect(screen.getByRole('textbox', {name: 'Element comment'})).toHaveValue('Use green');
+  await user.click(screen.getByRole('button', {name: 'Remove selection'}));
+  view.unmount();
+  expect(remote).toHaveBeenLastCalledWith([{variant: 1}]);
+  localStorage.removeItem('vis.visualization.' + key);
+});
+
+it('keeps a saved comment when the same element is picked during load and caps the snapshot', async () => {
+  const saved = {variant: 0, path: 'button#play', label: 'Play', comment: 'Use green'};
+  const remote = vi.fn().mockResolvedValueOnce({edits: [saved]}).mockResolvedValue({});
+  const edits = previewEdits('selection-loading', remote);
+  const close = edits.connect({postMessage: vi.fn()} as unknown as Window);
+  edits.edit({...saved, comment: ''});
+  await Promise.resolve();
+  await Promise.resolve();
+  for (let i = 1; i <= 12; i++) edits.edit({...saved, variant: i});
+  close();
+  const snapshot = remote.mock.lastCall![0];
+  expect(snapshot).toHaveLength(12);
+  expect(snapshot[0]).toEqual(saved);
+  localStorage.removeItem('vis.visualization.selection-loading');
 });
