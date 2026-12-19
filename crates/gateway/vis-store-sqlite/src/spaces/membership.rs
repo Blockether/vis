@@ -1,0 +1,198 @@
+//! Private host policy. The host authenticates the actor for each command and
+//! serializes it with identity revocation. An address or snapshot is not a token.
+//! After a backup restore, reconcile membership before accepting commands.
+use super::{Connection, Error, Result, SpaceId, Spaces};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use vis_crypto::genesis::{Genesis, HumanId, Participant};
+
+// Keep departures so the space revision never goes backwards on removal.
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS space_member (
+    space BLOB NOT NULL REFERENCES space(id),
+    participant BLOB NOT NULL,
+    role TEXT CHECK(role IN ('owner','admin','member','guest')),
+    generation INTEGER NOT NULL CHECK(generation>0),
+    PRIMARY KEY(space, participant), UNIQUE(space,generation)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS space_owner ON space_member(space) WHERE role='owner';";
+
+fn denied() -> Error {
+    Error::Invalid("Council membership denied")
+}
+
+/// One type byte and one fixed-width identity, followed only for sessions by
+/// the exact local ID. Never derive the host from a session name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Address(Vec<u8>);
+
+impl Address {
+    pub fn person(person: HumanId) -> Self {
+        let mut key = vec![0];
+        key.extend_from_slice(person.id().as_bytes());
+        Self(key)
+    }
+
+    pub fn verified(participant: Participant<'_>, principal: &Genesis) -> Result<Self> {
+        match participant {
+            Participant::Person(person) if person.id() == principal.id() => {
+                Ok(Self::person(person))
+            }
+            Participant::Person(_) => Err(denied()),
+            Participant::Session(session) => {
+                let local = session.local_id(principal).map_err(|_| denied())?;
+                let mut key = vec![1];
+                key.extend_from_slice(principal.id().as_bytes());
+                key.extend_from_slice(local.as_bytes());
+                Ok(Self(key))
+            }
+        }
+    }
+
+    fn is_session(&self) -> bool {
+        self.0[0] == 1
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Role {
+    Owner,
+    Admin,
+    Member,
+    Guest,
+}
+
+impl Role {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Guest => "guest",
+        }
+    }
+
+    fn manages(self, role: Self) -> bool {
+        match self {
+            Self::Owner => role != Self::Owner,
+            Self::Admin => matches!(role, Self::Member | Self::Guest),
+            Self::Member | Self::Guest => false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Change<'a> {
+    Join(&'a Address, Role),
+    SetRole(&'a Address, Role),
+    Remove(&'a Address),
+    Leave,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Membership {
+    space: SpaceId,
+    actor: Address,
+    role: Role,
+    generation: i64,
+    revision: i64,
+}
+
+impl Membership {
+    pub fn role(&self) -> Role {
+        self.role
+    }
+    pub fn generation(&self) -> i64 {
+        self.generation
+    }
+}
+
+fn lookup(
+    db: &Connection,
+    gateway: &str,
+    space: &SpaceId,
+    actor: &Address,
+) -> Result<Option<Membership>> {
+    let row = db.query_row(
+        "SELECT m.role,m.generation,(SELECT max(generation) FROM space_member WHERE space=m.space)
+         FROM space_member m JOIN space s ON s.id=m.space
+         WHERE s.gateway=?1 AND m.space=?2 AND m.participant=?3 AND m.role IS NOT NULL",
+        params![gateway,space.to_bytes(),actor.0],
+        |row| Ok((row.get::<_, String>(0)?,row.get(1)?,row.get(2)?)),
+    ).optional()?;
+    let Some((name, generation, revision)) = row else {
+        return Ok(None);
+    };
+    let role = match name.as_str() {
+        "owner" => Role::Owner,
+        "admin" => Role::Admin,
+        "member" => Role::Member,
+        "guest" => Role::Guest,
+        _ => return Err(denied()),
+    };
+    Ok(Some(Membership {
+        space: space.clone(),
+        actor: actor.clone(),
+        role,
+        generation,
+        revision,
+    }))
+}
+
+impl Spaces {
+    /// A new space and its sole owner commit together. Existing IDs cannot be claimed.
+    pub fn create_owned(&mut self, owner: HumanId) -> Result<SpaceId> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let space = Self::insert(&tx, &self.gateway)?;
+        tx.execute(
+            "INSERT INTO space_member(space,participant,role,generation) VALUES (?1,?2,'owner',1)",
+            params![space.to_bytes(), Address::person(owner).0],
+        )?;
+        tx.commit()?;
+        Ok(space)
+    }
+
+    /// Check the exact space, address and generation before using a resource grant.
+    pub fn membership(&self, space: &SpaceId, actor: &Address) -> Result<Option<Membership>> {
+        lookup(&self.db, &self.gateway, space, actor)
+    }
+
+    /// Bind the authenticated command to the reviewed roster. Never retry a
+    /// stale command against a fresh snapshot without a new decision.
+    pub fn change(&mut self, actor: &Membership, change: Change<'_>) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let read = |who| lookup(&tx, &self.gateway, &actor.space, who);
+        if read(&actor.actor)?.as_ref() != Some(actor) {
+            return Err(denied());
+        }
+        let role = actor.role;
+        let (target, next) = match change {
+            Change::Leave if role != Role::Owner => (&actor.actor, None),
+            Change::Join(who, new)
+                if role.manages(new)
+                    && (!who.is_session() || role == Role::Owner)
+                    && read(who)?.is_none() =>
+            {
+                (who, Some(new))
+            }
+            Change::SetRole(who, new)
+                if role.manages(new)
+                    && read(who)?.is_some_and(|old| role.manages(old.role) && old.role != new) =>
+            {
+                (who, Some(new))
+            }
+            Change::Remove(who) if read(who)?.is_some_and(|old| role.manages(old.role)) => {
+                (who, None)
+            }
+            _ => return Err(denied()),
+        };
+        let generation = actor.revision.checked_add(1).ok_or_else(denied)?;
+        tx.execute("INSERT INTO space_member(space,participant,role,generation) VALUES (?1,?2,?3,?4)
+            ON CONFLICT(space,participant) DO UPDATE SET role=excluded.role,generation=excluded.generation",
+            params![actor.space.to_bytes(),target.0,next.map(Role::name),generation])?;
+        tx.commit()?;
+        Ok(())
+    }
+}

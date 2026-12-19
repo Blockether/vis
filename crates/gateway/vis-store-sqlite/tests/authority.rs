@@ -1,5 +1,7 @@
 #[path = "authority/profiles.rs"]
 mod profiles;
+#[path = "authority/spaces.rs"]
+mod spaces;
 
 use std::{
     cell::{Cell, RefCell},

@@ -1,5 +1,8 @@
-//! Private host inventory. Neither creation nor lookup grants membership.
+//! Private host inventory. Only explicit owner provisioning grants initial membership.
 //! Do not expose this inventory to sessions or derive it from their groups.
+#[cfg(feature = "authority")]
+pub mod membership;
+
 use crate::{Error, Result};
 use ring::rand::{SecureRandom, SystemRandom};
 use rusqlite::Connection;
@@ -25,6 +28,8 @@ impl Spaces {
             id BLOB PRIMARY KEY CHECK(length(id)=16), gateway TEXT NOT NULL
         ) STRICT;",
         )?;
+        #[cfg(feature = "authority")]
+        db.execute_batch(membership::SCHEMA)?;
         Ok(Self {
             db,
             gateway: gateway.into(),
@@ -33,13 +38,17 @@ impl Spaces {
 
     /// Only return the address after the insert commits. Never adopt an existing ID.
     pub fn create(&self) -> Result<SpaceId> {
+        Self::insert(&self.db, &self.gateway)
+    }
+
+    fn insert(db: &Connection, gateway: &str) -> Result<SpaceId> {
         let mut bytes = [0; 16];
         SystemRandom::new()
             .fill(&mut bytes)
             .map_err(|_| Error::Invalid("Council randomness unavailable"))?;
-        self.db.execute(
+        db.execute(
             "INSERT INTO space(id,gateway) VALUES (?1,?2)",
-            rusqlite::params![bytes, self.gateway],
+            rusqlite::params![bytes, gateway],
         )?;
         Ok(SpaceId::from_bytes(bytes))
     }

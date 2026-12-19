@@ -31,6 +31,12 @@ impl SpaceId {
             .then(|| Self(text.to_owned()))
     }
 
+    pub fn to_bytes(&self) -> [u8; 16] {
+        u128::from_str_radix(&self.0[Self::PREFIX.len()..], 16)
+            .expect("SpaceId contains exactly 32 hex digits")
+            .to_be_bytes()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
