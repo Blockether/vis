@@ -41,7 +41,6 @@ import {
 import { useFileActions } from './Media';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
-import { dropdownRow } from '@/components/ui/dropdown-menu-variants';
 import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { CropFrame } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
@@ -730,16 +729,16 @@ function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
       {open && (
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
           className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)]')}>
-          <div className={cn(dropdownRow, 'min-h-11 mouse:min-h-8')}>
+          <DropdownMenuItem className={COMPACT_MENU.item}>
             <PaletteIcon className="size-3 text-dialog-hint" />
             <span className="w-20 shrink-0">Colour</span>
             {colours}
-          </div>
-          <div className={cn(dropdownRow, 'py-0 mouse:py-0')}>
+          </DropdownMenuItem>
+          <DropdownMenuItem className={COMPACT_MENU.item}>
             <EditorAdjustmentsIcon className="size-3 text-dialog-hint" />
             <span className="w-20 shrink-0">Stroke width</span>
             {widthSlider}
-          </div>
+          </DropdownMenuItem>
           <DropdownMenuSeparator className={COMPACT_MENU.separator} />
           <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
             icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />

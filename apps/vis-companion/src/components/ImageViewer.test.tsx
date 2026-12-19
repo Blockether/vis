@@ -593,6 +593,9 @@ describe('a mouse while the pen is out', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const tools = trigger.parentElement!.querySelector('[data-slot="dropdown-menu-content"]');
     expect(tools).toBeVisible();
+    const rows = tools!.querySelectorAll('[data-slot="dropdown-menu-item"]');
+    expect(rows).toHaveLength(3);
+    for (const row of rows) expect(row).toHaveClass('min-h-8', 'mouse:min-h-6', 'py-1', 'mouse:py-0.5');
     expect(control('Delete selection')).toHaveClass('text-err-ink');
     expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeVisible();
     for (const icon of [trigger, control('Pen colour'), tools!].flatMap((element) => [...element.querySelectorAll('svg')])) {

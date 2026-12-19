@@ -886,7 +886,7 @@ export function EditorSlider({
     <div className={cn('flex min-w-0 flex-1 items-center text-sm text-dialog-hint', compact ? 'gap-2' : 'h-11 gap-3')}>
       <span className={compact ? 'sr-only' : 'w-24 shrink-0'}>{label}</span>
       <RangeSlider
-        className="flex-1"
+        className={cn('flex-1', compact && 'min-h-6 mouse:min-h-5')}
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}
