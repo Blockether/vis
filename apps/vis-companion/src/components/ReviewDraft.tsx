@@ -3,8 +3,7 @@ import { APP_ACTION_WORDS, isRetryable, type AppActionResult, type AppActionStat
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '../lib/live-view';
 import { isSubmitEnter } from '../lib/keyboard';
 import { useReviewState } from '../lib/review-memory';
-import { CloseIcon, EnterIcon } from './icons';
-import { Button } from './ui/button';
+import { DraftActions } from './ui/draft-actions';
 import { Textarea } from './ui/textarea';
 
 const STATUS_INK: Record<AppActionStatus, string> = {
@@ -40,6 +39,10 @@ export function ActionStatus({ status, isOnBand = false }: ActionStatusProps) {
       {APP_ACTION_WORDS[status]}
     </span>
   );
+}
+
+function saveLabel(label: string, status: AppActionStatus, conflict: boolean) {
+  return conflict ? 'Retry save' : isRetryable(status) ? 'Retry' : label;
 }
 
 interface DraftEditorProps {
@@ -95,11 +98,17 @@ export function DraftEditor({
   const isBusy = status === 'saving';
   const isConflict = canRetryConflict !== undefined && status === 'conflict';
   const isWaiting = isConflict && !canRetryConflict;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const change = (value: string) => {
+    setText(value);
+    if (!isBusy && !isConflict) setOutcome({ status: 'idle' });
+  };
   const saving = useRef(false);
   const isBlank = isBlankDraft(text);
   const isTooLong = text.length > maxLength && Array.from(text).length > maxLength;
   const save = async () => {
-    if (saving.current || isTooLong || isWaiting) return;
+    if (voiceBusy || saving.current || isTooLong || isWaiting) return;
     if (isBlank && saved === '' && !isBlankAllowed) {
       close(onCancel);
       return;
@@ -118,7 +127,7 @@ export function DraftEditor({
   };
   return (
     <form
-      className="diff-draft min-w-0"
+      className="diff-draft flex min-w-0 flex-col bg-input"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -131,39 +140,36 @@ export function DraftEditor({
         }
       }}
     >
-      <div className="flex min-w-0 items-center border-l border-edge-strong bg-input focus-within:border-accent">
-        {action}
-        <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8"
-          aria-label="Cancel" title="Cancel (Esc)" onClick={() => close(onCancel)}>
-          <CloseIcon className="size-3.5" />
-        </Button>
-        <Textarea
-          autoFocus={!wasFocused}
-          onFocus={() => setFocused(true)}
-          rows={1}
-          placeholder={placeholder}
-          className="field-sizing-content min-h-0 min-w-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-(--layout-xs) py-(--layout-sm) face-app type-detail transition-none focus:ring-0 disabled:text-muted"
-          value={text}
-          aria-invalid={isTooLong || Boolean(failureReason) || undefined}
-          aria-label={label}
-          enterKeyHint="enter"
-          aria-keyshortcuts="Meta+Enter Control+Enter Escape"
-          disabled={isBusy}
-          onChange={(event) => {
-            setText(event.target.value);
-            if (!isBusy && !isConflict) setOutcome({ status: 'idle' });
-          }}
-          onKeyDown={(event) => {
-            if (!isSubmitEnter(event.nativeEvent)) return;
-            event.preventDefault();
-            if ((!isBlank || isBlankAllowed) && !isTooLong && !isWaiting && !saving.current) void save();
-          }}
-        />
-        <DraftSubmit
-          label={submitLabel} status={status} isConflict={isConflict}
-          disabled={isBusy || isWaiting || isTooLong || (submitLabel === 'Comment' && isBlank)}
-        />
-      </div>
+      <Textarea
+        ref={field}
+        autoFocus={!wasFocused}
+        onFocus={() => setFocused(true)}
+        rows={1}
+        placeholder={placeholder}
+        className="field-sizing-content min-h-0 w-full max-h-40 resize-none rounded-none border-0 bg-transparent px-(--layout-sm) py-(--layout-sm) face-app type-detail transition-none focus:ring-0 disabled:text-muted"
+        value={text}
+        aria-invalid={isTooLong || Boolean(failureReason) || undefined}
+        aria-label={label}
+        enterKeyHint="enter"
+        aria-keyshortcuts="Meta+Enter Control+Enter Escape"
+        disabled={isBusy}
+        onChange={event => change(event.target.value)}
+        onKeyDown={(event) => {
+          if (!isSubmitEnter(event.nativeEvent)) return;
+          event.preventDefault();
+          if (!isBlank || isBlankAllowed) void save();
+        }}
+      />
+      <DraftActions
+        field={field}
+        onChange={change}
+        onBusy={setVoiceBusy}
+        action={action}
+        onCancel={() => close(onCancel)}
+        submitLabel={saveLabel(submitLabel, status, isConflict)}
+        saving={isBusy}
+        disabled={voiceBusy || isWaiting || isTooLong || (submitLabel === 'Comment' && isBlank)}
+      />
       {isTooLong && (
         <p role="status" className="text-err-ink">Use at most {maxLength} characters.</p>
       )}
@@ -171,20 +177,5 @@ export function DraftEditor({
         <p role="alert" className="break-words face-app type-detail text-err-ink">{failureReason}</p>
       ) : <ActionStatus status={status} />}
     </form>
-  );
-}
-
-function DraftSubmit({ label, status, isConflict, disabled }: {
-  label: string;
-  status: AppActionStatus;
-  isConflict: boolean;
-  disabled: boolean;
-}) {
-  const name = isConflict ? 'Retry save' : isRetryable(status) ? 'Retry' : label;
-  return (
-    <Button type="submit" variant="ghost" size="icon" disabled={disabled}
-      className="size-8 text-accent-ink after:size-8" aria-label={name} title={`${name} (⌘/Ctrl Enter)`}>
-      <EnterIcon className="size-3.5" />
-    </Button>
   );
 }

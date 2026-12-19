@@ -133,8 +133,13 @@ describe('DiffNodeView', () => {
     expect(field.closest('.comment-panel')).toContainElement(submit);
     expect(field).toHaveAttribute('rows', '1');
     expect(field.parentElement).toHaveClass('flex');
-    expect(field.previousElementSibling).toBe(cancel);
-    expect(field.nextElementSibling).toBe(submit);
+    const footer = field.nextElementSibling!;
+    expect(footer).toHaveClass('border-t');
+    expect(footer).toContainElement(cancel);
+    expect(footer).toContainElement(submit);
+    fireEvent.pointerDown(cancel, {button: 0, clientX: 0, clientY: 0});
+    fireEvent.pointerUp(cancel, {button: 0, clientX: 0, clientY: 0});
+    expect(field).toBeVisible();
     for (const control of [cancel, submit]) {
       expect(control.textContent).toBe('');
       expect(control.querySelector('svg')).toBeInTheDocument();

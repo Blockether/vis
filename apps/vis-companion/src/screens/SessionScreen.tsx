@@ -74,6 +74,7 @@ import {
 } from '../lib/artifacts';
 import type { SessionArtifact } from '../lib/artifacts';
 import { ArtifactLinkContext } from '../lib/artifact-links';
+import { DraftVoiceContext } from '../lib/draft-voice';
 import { PreviewSession, VisualizationPrompt } from '../lib/visualization-prompt';
 import { CodeCommentsContext } from '../components/CodeArtifact';
 import { disclosureAnchor, isDisclosureMoving } from '../lib/clamp-motion';
@@ -8046,7 +8047,9 @@ export function SessionScreen({
               <SessionLinksContext.Provider value={client}>
                 <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
                   <PreviewSession.Provider value={previewSession}>
-                    <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                    <DraftVoiceContext.Provider value={previewSession}>
+                      <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                    </DraftVoiceContext.Provider>
                   </PreviewSession.Provider>
                 </VisualizationPrompt.Provider>
               </SessionLinksContext.Provider>

@@ -45,8 +45,9 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   expect(comment().closest('form')).toHaveClass('diff-draft');
   const submit = screen.getByRole('button', {name: 'Comment'});
   expect(submit).toBeDisabled();
-  expect(comment().previousElementSibling).toBe(screen.getByRole('button', {name: 'Cancel'}));
-  expect(comment().nextElementSibling).toBe(submit);
+  const actions = comment().nextElementSibling!;
+  expect(actions).toContainElement(screen.getByRole('button', {name: 'Cancel'}));
+  expect(actions).toContainElement(submit);
   expect(comment()).toHaveAttribute('rows', '1');
   await user.type(comment(), 'Make smaller');
   act(() => frame.parentElement!.dispatchEvent(new Event('scroll')));
@@ -61,12 +62,9 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   send(data);
   expect(comment()).toHaveValue('Make smaller');
   await user.type(comment(), ' discarded');
-  // Closing on release would send the following click to the frame underneath.
-  const cancel = screen.getByRole('button', {name: 'Cancel'});
-  fireEvent.pointerDown(cancel, {button: 0, clientX: 0, clientY: 0});
-  fireEvent.pointerUp(cancel, {button: 0, clientX: 0, clientY: 0});
-  expect(comment()).toBeVisible();
-  await user.click(cancel);
+  expect(screen.queryByRole('button', {name: 'Cancel'})).toBeNull();
+  expect(screen.getByRole('button', {name: 'Remove selection'})).toBeVisible();
+  await user.keyboard('{Escape}');
   send(data);
   expect(comment()).toHaveValue('Make smaller');
   await user.type(comment(), ' please');

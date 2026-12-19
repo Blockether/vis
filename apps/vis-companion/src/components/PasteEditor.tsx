@@ -1,10 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
-import { keepKeyboard } from '../lib/keyboard';
-import { designLabel, pasteSummary, type ComposerPaste } from '../lib/paste';
+import { designLabel, type ComposerPaste } from '../lib/paste';
 import { useSafeBottomStyle } from '../lib/viewport';
-import { Button } from '@/components/ui/button';
-import { DialogHeader } from '@/components/ui/dialog';
+import { DraftActions } from './ui/draft-actions';
 
 export function PasteEditor({
   paste,
@@ -23,7 +21,11 @@ export function PasteEditor({
   // changes with every keyboard movement, and a root-scoped custom property is
   // a whole-document style recalculation (see `useSafeBottomStyle`).
   const safeBottomStyle = useSafeBottomStyle();
-  const save = () => onSave(draft);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const save = () => {
+    if (!voiceBusy) onSave(draft);
+  };
 
   // This overlay lives inside SessionScreen's positioned root, so it follows
   // the app shell without creating its own fixed WebKit layer.
@@ -35,11 +37,13 @@ export function PasteEditor({
       }}
     >
       <section
-        className="flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
+        className="flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-(--safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="paste-editor-title"
+        aria-label={design ?? 'Edit paste'}
+        style={safeBottomStyle}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
@@ -50,16 +54,8 @@ export function PasteEditor({
           }
         }}
       >
-        <DialogHeader
-          isUnderNotch
-          titleId="paste-editor-title"
-          title={design ?? `Pasted #${paste.id}`}
-          subtitle={design ? "Design annotation" : pasteSummary(paste.id, draft)}
-          closeLabel="Close paste editor"
-          onClose={onDismiss}
-        />
-
         <textarea
+          ref={field}
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
           value={draft}
@@ -67,22 +63,20 @@ export function PasteEditor({
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain border-t border-field-edge bg-input px-(--layout-gutter) py-(--layout-section) face-app type-copy text-dialog-foreground outline-none"
+          className="min-h-0 flex-1 resize-none touch-pan-y overflow-y-auto overscroll-contain bg-input px-(--layout-gutter) py-(--layout-section) face-app type-copy text-dialog-foreground outline-none"
           aria-label={design ?? `Content of pasted block ${paste.id}`}
         />
 
-        <footer
-          style={safeBottomStyle}
-          className="flex shrink-0 items-center justify-end gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) pb-layout-bottom-minimum face-app type-caption text-dialog-hint"
-        >
-          <span className="mr-auto hidden truncate sm:block">Esc cancels · ⌘↵ saves</span>
-          <Button variant="outline" onMouseDown={keepKeyboard} onClick={onDismiss}>
-            Cancel
-          </Button>
-          <Button onMouseDown={keepKeyboard} onClick={save}>
-            Save
-          </Button>
-        </footer>
+        <DraftActions
+          field={field}
+          onChange={setDraft}
+          onBusy={setVoiceBusy}
+          onCancel={onDismiss}
+          cancelLabel="Close paste editor"
+          submitLabel="Save"
+          disabled={voiceBusy}
+          onSave={save}
+        />
       </section>
     </div>
   );
