@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 
 import {
   AppsIcon, AutomationsIcon, ChevronIcon, FastIcon, PencilIcon, PlusIcon, ProjectsIcon,
-  SearchIcon, SendIcon, SettingsIcon, StarIcon, TimelineIcon,
+  SearchIcon, SendIcon, SettingsIcon, PinIcon, TimelineIcon,
 } from '../../components/icons';
 import { DialogContent, Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -240,5 +240,5 @@ export function BackButton({ onClick }: { onClick: () => void }) {
 }
 
 export function PinnedIcon() {
-  return <StarIcon className="size-4" />;
+  return <PinIcon className="size-4" />;
 }

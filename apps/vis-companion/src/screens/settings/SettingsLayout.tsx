@@ -167,6 +167,7 @@ export function SettingsSection({
 }
 export function SettingsPanel({
   title,
+  titleVariant,
   headingLevel = 4,
   meta,
   note,
@@ -177,6 +178,7 @@ export function SettingsPanel({
   children,
 }: {
   title: string;
+  titleVariant?: 'label' | 'group' | 'band';
   /** Heading level beneath the surrounding dialog or settings column. */
   headingLevel?: 3 | 4;
   meta?: ReactNode;
@@ -261,7 +263,7 @@ export function SettingsPanel({
     <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-3 gap-y-1">
       <Text
         as={TitleHeading}
-        variant={isNested ? 'group' : 'band'}
+        variant={titleVariant ?? (isNested ? 'group' : 'band')}
         role="heading"
         aria-level={level}
         className={`min-w-0 truncate ${note ? '' : 'flex-auto'}`}
@@ -300,7 +302,7 @@ export function SettingsPanel({
     return (
       <section className="min-w-0 bg-panel">
         <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
-          <Text as={TitleHeading} variant="group" aria-level={level} className="break-words">{title}</Text>
+          <Text as={TitleHeading} variant={titleVariant ?? 'group'} aria-level={level} className="break-words">{title}</Text>
         </header>
         <div>{children}</div>
       </section>

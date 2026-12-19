@@ -35,6 +35,7 @@ vi.mock('@capacitor/core', () => ({
 }));
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {} }));
 
+import { SettingsNested } from './settings/SettingsLayout';
 import { NotificationsPanel } from './settings/NotificationSettings';
 import { getGatewayNotify } from '../lib/storage';
 import type { GatewayClient } from '../lib/gateway';
@@ -55,10 +56,12 @@ function stubDesktopHost() {
 const panel = () => {
   stubDesktopHost();
   render(
-    <NotificationsPanel
-      client={{} as GatewayClient}
-      gateway={{ url: MACHINE, label: 'buildbox' }}
-    />,
+    <SettingsNested.Provider value>
+      <NotificationsPanel
+        client={{} as GatewayClient}
+        gateway={{ url: MACHINE, label: 'buildbox' }}
+      />
+    </SettingsNested.Provider>,
   );
 };
 
@@ -77,6 +80,7 @@ it('connects this machine from the desktop window', async () => {
   panel();
   const verb = await screen.findByRole('switch', { name: 'Notifications from buildbox: off' });
 
+  expect(screen.getByText('Notifications')).toHaveClass('text-body', 'font-medium', 'normal-case');
   fireEvent.click(verb);
 
   await waitFor(async () => expect(await getGatewayNotify(MACHINE)).toBe(true));

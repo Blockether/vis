@@ -25,7 +25,7 @@ import {
   ProjectsIcon,
   RefreshIcon,
   SettingsIcon,
-  StarIcon,
+  PinIcon,
   ThinkingIcon,
   AddressIcon,
 } from '../components/icons';
@@ -61,7 +61,7 @@ function pageIcon(id: Page) {
   const icons: Partial<Record<Page, typeof SettingsIcon>> = {
     general: SettingsIcon,
     engines: ThinkingIcon,
-    models: StarIcon,
+    models: PinIcon,
     skills: ProjectsIcon,
     mcp: AddressIcon,
     extensions: AppsIcon,

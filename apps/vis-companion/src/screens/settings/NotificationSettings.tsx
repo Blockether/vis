@@ -168,6 +168,7 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
   return (
     <SettingsPanel
       title="Notifications"
+      titleVariant="label"
       action={
         <NotifyConnectionSwitch
           blockedHint={blocked ? "Allow notifications in your browser settings to connect this device." : undefined}
@@ -272,6 +273,7 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
   return (
     <SettingsPanel
       title="Notifications"
+      titleVariant="label"
       action={
         <NotifyConnectionSwitch
           blockedHint={blocked ? "Allow notifications for Vis in System Settings on your Mac." : undefined}
@@ -488,6 +490,7 @@ export function NativeNotificationsPanel({
   return (
     <SettingsPanel
       title="Notifications"
+      titleVariant="label"
       action={
         <NotifyConnectionSwitch
           blockedHint={blocked ? "Allow notifications for Vis in system settings to connect this device." : undefined}

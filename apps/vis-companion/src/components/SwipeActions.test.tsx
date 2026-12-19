@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SwipeActions } from './SwipeActions';
-import { PencilIcon, StarIcon, TrashIcon } from './icons';
+import { PencilIcon, PinIcon, TrashIcon } from './icons';
 import { Button } from '@/components/ui/button';
 
 // Touch keeps its swipe gesture; desktop actions live behind one vertical-dot trigger.
@@ -298,7 +298,7 @@ describe('the slide', () => {
       <>
         {row('first')}
         <Button size="icon" variant="outline" aria-label="Search sessions" onClick={onSearch}>
-          <StarIcon />
+          <PinIcon />
         </Button>
       </>,
     );
@@ -349,7 +349,7 @@ describe('the slide', () => {
     render(
       <SwipeActions
         label="first"
-        actions={[{ key: 'favorite', label: 'Star', icon: <StarIcon />, tone: 'accent', onSelect }]}
+        actions={[{ key: 'favorite', label: 'Pin', icon: <PinIcon />, tone: 'accent', onSelect }]}
       >
         <span>row</span>
       </SwipeActions>,
@@ -357,7 +357,7 @@ describe('the slide', () => {
     drag(track(), WIDTH);
     later();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Star' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pin' }));
     expect(onSelect).toHaveBeenCalledOnce();
     expect(offset()).toBe('');
     expect((track().firstElementChild as HTMLElement).style.transition).toBe('');
