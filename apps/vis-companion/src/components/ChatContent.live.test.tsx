@@ -318,7 +318,7 @@ it('replaces the live view with one retained run receipt beside the same Activit
   expect(group).toBeInTheDocument();
   expect(receipt.closest('[data-execution-activity]')).toBeNull();
   expect(receipt.closest('.bg-input')).toBeNull();
-  fireEvent.click(mounted.getByRole('tab', { name: 'Code' }));
+  fireEvent.click(mounted.getByRole('tab', { name: 'Output' }));
   fireEvent.click(mounted.getByRole('tab', { name: 'Activity' }));
   expect(receipt).toBeVisible();
 });

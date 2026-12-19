@@ -1683,45 +1683,40 @@ function outputPreview(text: string) {
   return head.endsWith('\r') || /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
 }
 
-function FormCode({ value, language, interrupted, mode, title = 'Code', action, icon = 'code' }: {
-  icon?: 'code' | ReturnType<typeof operationIcon>;
-  title?: string;
+function FormCode({ value, language, interrupted, title, action, icon }: {
+  icon: 'code' | ReturnType<typeof operationIcon>;
+  title: string;
   action?: ReactNode;
   value: string;
   language: string;
   interrupted: boolean;
-  mode: 'single' | 'code' | 'results';
 }) {
   const [expanded, setExpanded] = useState(false);
-  const paired = mode === 'results';
-  const collapsible = mode !== 'code';
-  useHoldChunk(collapsible && expanded);
+  useHoldChunk(expanded);
   const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
     <section className="relative isolate min-w-0 [&_pre]:leading-3.5" data-execution-code>
-      {collapsible ? (
-        <header className={paired ? 'flex min-w-0 items-center gap-2 px-2' : undefined}>
-          {value ? (
-            <CollapsibleTrigger
-              open={expanded}
-              variant="execution"
-              inlineChevron
-              className="min-h-6 min-w-0 flex-1 gap-1 leading-3.5 after:inset-y-0"
-              data-search-toggle
-              aria-label={expanded ? 'Collapse code' : 'Expand code'}
-              aria-description={title}
-              onClick={() => setExpanded((open) => !open)}
-            >
-              <AppIcon name={icon} className="size-3 shrink-0" />
-              <span className="truncate">{title}</span>
-              {stop}
-            </CollapsibleTrigger>
-          ) : <span className="min-w-0 flex-1 truncate text-ui">{title}</span>}
-          {action}
-        </header>
-      ) : stop}
-      <CollapsibleContent open={!collapsible || expanded}>{() => (
-        <div data-code-body className={paired ? 'mb-1 border-b border-edge' : 'mb-1 border-l border-edge-strong'}>
+      <header className="flex min-w-0 items-center gap-2 px-2">
+        {value ? (
+          <CollapsibleTrigger
+            open={expanded}
+            variant="execution"
+            inlineChevron
+            className="min-h-6 min-w-0 flex-1 gap-1 leading-3.5 after:inset-y-0"
+            data-search-toggle
+            aria-label={expanded ? 'Collapse code' : 'Expand code'}
+            aria-description={title}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            <AppIcon name={icon} className="size-3 shrink-0" />
+            <span className="truncate">{title}</span>
+            {stop}
+          </CollapsibleTrigger>
+        ) : <span className="min-w-0 flex-1 truncate text-ui">{title}</span>}
+        {action}
+      </header>
+      <CollapsibleContent open={expanded}>{() => (
+        <div data-code-body className="mb-1 border-b border-edge">
           <SyntaxCodeBlock value={value} language={language} compact bare frameless />
         </div>
       )}</CollapsibleContent>
@@ -1771,7 +1766,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   return (
     <section className="min-w-0 border-l border-edge-strong" data-execution-result>
       <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
-        mode="results" title={title} action={toggle}
+        title={title} action={toggle}
         icon={form.activity?.rows.length ? operationIcon(form.activity.rows.at(-1)) : 'code'} />
       {stdout && (
         <pre
@@ -2028,9 +2023,6 @@ const FormTrace = memo(function FormTrace({
   sid?: string;
 }) {
   const form = executionGroup(forms, live);
-  const code = panel === 'code' || panel === 'single'
-    ? forms.map(formCode).filter(Boolean).join('\n\n')
-    : '';
   const { detected: detectedActivity, running, status } = formStep(form, live);
   const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
@@ -2040,11 +2032,6 @@ const FormTrace = memo(function FormTrace({
         <div className="mb-1 border-l border-edge-strong px-3 py-1.5 text-body text-vis-message mouse:text-title">
           <Markdown compact>{forms[0].comment}</Markdown>
         </div>
-      )}
-      {code && (
-        <FormCode value={code} language={formCodeLanguage(form)}
-          interrupted={forms.some((member) => interruptedPython(member) && Boolean(formCode(member)))}
-          mode={panel === 'single' ? 'single' : 'code'} />
       )}
       {panel === 'results' && (
         <div className="grid min-w-0 gap-1.5">
@@ -3194,7 +3181,7 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   );
 }
 
-type DigestPanel = 'activity' | 'thinking' | 'code' | 'results' | 'failures' | 'single';
+type DigestPanel = 'activity' | 'thinking' | 'results' | 'failures' | 'single';
 
 function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
   let activity = hasRun;
@@ -3213,14 +3200,11 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
   const choices = [
     { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
-    {
-      id: 'code', label: results ? 'Output' : 'Code', available: code || results,
-      icon: results ? <OutputIcon className="size-3.5" /> : <AppIcon name="code" className="size-3.5" />,
-    },
+    { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon className="size-3.5" /> },
     { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon className="size-3.5" /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
-  const tabbed = tabs.length > 1 || results || failures.length > 0;
+  const tabbed = tabs.length > 1 || code || results || failures.length > 0;
   return { tabs, tabbed, results, failures };
 }
 
@@ -3236,8 +3220,10 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
     () => digestContent(chunks, hasRun, hasThinking),
     [chunks, hasRun, hasThinking],
   );
-  // Keep the tab selected when stdout arrives. Source alone never opens by default.
-  const current = tabs.find((choice) => choice.id === selected) ?? tabs.find((choice) => results || choice.id !== 'code');
+  // Keep diagnostics first for a failed step that printed nothing.
+  const current = tabs.find((choice) => choice.id === selected)
+    ?? tabs.find((choice) => results || choice.id !== 'results')
+    ?? tabs[0];
   const panel = tabbed && current ? current.id : 'single';
   return (
     <Tabs
@@ -3256,7 +3242,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
           </section>
         )}
         {thinking && panel === 'single' && <ThinkingBand railed>{thinking}</ThinkingBand>}
-        {children(panel === 'code' && results ? 'results' : panel)}
+        {children(panel)}
       </div>
     </Tabs>
   );
