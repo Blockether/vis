@@ -38,6 +38,8 @@ function shellTitle(command: string): string {
   if (/^git\s+status\b/.test(start)) return 'Checking Git status';
   if (/^git\s+log\b/.test(start)) return 'Reading commit history';
   if (/^git\s+diff\b/.test(start)) return 'Reviewing changes';
+  if (/^wc\s+-l\b/.test(start)) return 'Counting lines';
+  if (/^rg\s+--files\b/.test(start)) return 'Listing files';
   if (/^(?:rg|grep|find)\b/.test(start)) return 'Searching files';
   if (/^(?:cargo test|npm test|pytest|vitest)\b/.test(start)) return 'Running tests';
   if (/^(?:cargo check|npm run typecheck)\b/.test(start)) return 'Checking types';

@@ -51,7 +51,11 @@ describe('execution grouping', () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       'Activity', 'Thinking', 'Output', 'Failures',
     ]);
-    for (const tab of tabs) expect(tab.querySelector('svg')).toBeTruthy();
+    for (const tab of tabs) {
+      expect(tab.querySelector('svg')).toBeTruthy();
+      expect(tab).toHaveClass('flex-row');
+      expect(tab).not.toHaveClass('flex-col');
+    }
     for (const tab of tabs.slice(0, -1)) expect(tab).toHaveClass('after:border-r');
     expect(tabs.at(-1)).not.toHaveClass('after:border-r');
     expect(tabs[2].querySelector('svg.lucide-file-text')).toBeTruthy();
@@ -119,6 +123,26 @@ describe('execution grouping', () => {
     expect(row).not.toHaveTextContent('private');
     expect(row.querySelector('svg.lucide-image')).toBeTruthy();
     expect(view.queryByText(/private.html/)).toBeNull();
+  });
+
+  it('names each result before its output and keeps the size toggle in the header', () => {
+    const shell = activity('succeeded', 'git status --short');
+    shell.rows[0].presenter = 'shell';
+    shell.rows[0].operation = 'bash';
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([
+      { source: 'check()', activity: shell, stdout: '1\n2\n3\n4\n5\n6' },
+      { source: '# Step: Count files\ncount()', stdout: 'seven' },
+    ])} />);
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    const heading = view.getByText('Checking Git status');
+    expect(view.getAllByRole('button', { name: 'Expand code' })[1]).toHaveTextContent('Count files');
+    const more = view.getByRole('button', { name: 'Show more' });
+    expect(heading.closest('header')).toContainElement(more);
+    expect(more.compareDocumentPosition(view.container.querySelector('[data-code-result]')!))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(more);
+    expect(heading.closest('header')).toContainElement(view.getByRole('button', { name: 'Show less' }));
+    expect(view.container.querySelector('[data-code-body]')).toBeNull();
   });
 
   it('opens code and long output independently for each execution', () => {

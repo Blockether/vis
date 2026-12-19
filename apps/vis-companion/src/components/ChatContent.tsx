@@ -1683,31 +1683,9 @@ function outputPreview(text: string) {
   return head.endsWith('\r') || /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
 }
 
-const StepOutput = memo(function StepOutput({ text }: { text: string }) {
-  const [full, setFull] = useState(false);
-  useHoldChunk(full);
-  const preview = outputPreview(text);
-  return (
-    <div className="mx-3 min-w-0 py-1 font-mono text-meta">
-      <pre data-code-result className="whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">
-        {full ? text : preview}
-      </pre>
-      {preview.length < text.length && (
-        <Button variant="plain" nativeClick
-          className="min-h-11 text-accent-ink hover:underline mouse:min-h-7"
-          aria-expanded={full}
-          data-disclosure-toggle
-          data-search-toggle
-          onClick={() => setFull((open) => !open)}
-        >
-          {full ? 'Show less' : 'Show more'}
-        </Button>
-      )}
-    </div>
-  );
-});
-
-function FormCode({ value, language, interrupted, mode }: {
+function FormCode({ value, language, interrupted, mode, title = 'Code', action }: {
+  title?: string;
+  action?: ReactNode;
   value: string;
   language: string;
   interrupted: boolean;
@@ -1721,19 +1699,25 @@ function FormCode({ value, language, interrupted, mode }: {
   return (
     <section className="relative isolate min-w-0" data-execution-code>
       {collapsible ? (
-        <CollapsibleTrigger
-          open={expanded}
-          variant="execution"
-          inlineChevron
-          className={`min-h-11 w-full min-w-0 after:inset-y-0 mouse:min-h-8 ${paired ? 'px-3' : ''}`}
-          data-search-toggle
-          aria-label={expanded ? 'Collapse code' : 'Expand code'}
-          onClick={() => setExpanded((open) => !open)}
-        >
-          <AppIcon name="code" className="size-3.5" />
-          <span>Code</span>
-          {stop}
-        </CollapsibleTrigger>
+        <header className={paired ? 'flex min-w-0 items-center gap-2 px-2' : undefined}>
+          {value ? (
+            <CollapsibleTrigger
+              open={expanded}
+              variant="execution"
+              inlineChevron
+              className="min-h-7 min-w-0 flex-1 gap-1 after:inset-y-0 mouse:min-h-6"
+              data-search-toggle
+              aria-label={expanded ? 'Collapse code' : 'Expand code'}
+              aria-description={title}
+              onClick={() => setExpanded((open) => !open)}
+            >
+              <AppIcon name="code" className="size-3 shrink-0" />
+              <span className="truncate">{title}</span>
+              {stop}
+            </CollapsibleTrigger>
+          ) : <span className="min-w-0 flex-1 truncate text-ui">{title}</span>}
+          {action}
+        </header>
       ) : stop}
       <CollapsibleContent open={!collapsible || expanded}>{() => (
         <div data-code-body className={paired ? 'mb-1 border-b border-edge' : 'mb-1 border-l border-edge-strong'}>
@@ -1746,15 +1730,32 @@ function FormCode({ value, language, interrupted, mode }: {
 
 const ExecutionResult = memo(function ExecutionResult({ form }: { form: TranscriptForm }) {
   const code = formCode(form);
-  const stdout = form.stdout?.trimEnd();
+  const stdout = form.stdout?.trimEnd() ?? '';
+  const preview = outputPreview(stdout);
+  const [full, setFull] = useState(false);
+  useHoldChunk(full);
+  const title = useMemo(() => digestCaption('', form.activity?.rows ?? [], [form], []).title, [form]);
   if (!code && !stdout) return null;
+  const toggle = preview.length < stdout.length && (
+    <Button variant="plain" nativeClick
+      className="min-h-7 shrink-0 whitespace-nowrap text-meta text-accent-ink hover:underline mouse:min-h-6"
+      aria-expanded={full}
+      data-disclosure-toggle
+      data-search-toggle
+      onClick={() => setFull((open) => !open)}
+    >
+      {full ? 'Show less' : 'Show more'}
+    </Button>
+  );
   return (
     <section className="min-w-0 border-l border-edge-strong" data-execution-result>
-      {code && (
-        <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
-          mode="results" />
+      <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
+        mode="results" title={title} action={toggle} />
+      {stdout && (
+        <pre data-code-result className="mx-2 whitespace-pre-wrap pb-1 font-mono text-meta text-code-result [overflow-wrap:anywhere]">
+          {full ? stdout : preview}
+        </pre>
       )}
-      {stdout && <StepOutput text={stdout} />}
     </section>
   );
 });
@@ -2021,7 +2022,7 @@ const FormTrace = memo(function FormTrace({
           mode={panel === 'single' ? 'single' : 'code'} />
       )}
       {panel === 'results' && (
-        <div className="grid min-w-0 gap-3">
+        <div className="grid min-w-0 gap-1.5">
           {forms.map((member, index) => <ExecutionResult key={formKeys[index]} form={member} />)}
         </div>
       )}
@@ -3220,7 +3221,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
       choices={tabbed ? tabs : []}
       selected={panel}
       onSelect={setSelected}
-      className={tabbed ? 'mt-1 grid gap-1.5 space-y-0' : 'space-y-0'}
+      className={tabbed ? 'mt-1 grid gap-1 space-y-0' : 'space-y-0'}
     >
       <div className="grid min-w-0 gap-1">
         {panel === 'failures' && <FailureMessages failures={failures} />}
