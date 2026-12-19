@@ -14,7 +14,9 @@ use std::{
     path::Path,
 };
 use vis_codec::etag::sha256;
-use vis_store_sqlite::ownership::inventory;
+use vis_store_sqlite::ownership::{Snapshot, inventory};
+
+mod probe;
 
 // Fail closed on separate mounts, including bind mounts that preserve device
 // and inode. The launcher must freeze its mount namespace during activation.
@@ -88,7 +90,11 @@ impl Migration<'_> {
         }
         Ok(id)
     }
-    fn snapshot(&self, pair: Installation) -> Result<Vec<u8>, StoreError> {
+    fn snapshot(
+        &self,
+        pair: Installation,
+        session: Option<&str>,
+    ) -> Result<(Vec<u8>, Snapshot), StoreError> {
         let owner = pair.owner.ok_or(Conflict)?;
         #[cfg(target_os = "linux")]
         {
@@ -107,7 +113,8 @@ impl Migration<'_> {
         {
             return Err(Conflict);
         }
-        let data = inventory(&source, *owner.as_bytes()).map_err(|_| Corrupt)?;
+        let snapshot = inventory(&source, *owner.as_bytes(), session).map_err(|_| Corrupt)?;
+        let data = &snapshot.inventory;
         let mut roots = BTreeMap::new();
         for path in data
             .projects
@@ -119,7 +126,7 @@ impl Migration<'_> {
                 roots.insert(path, self.root(Path::new(path))?);
             }
         }
-        serde_json::to_vec(&(
+        let bytes = serde_json::to_vec(&(
             "vis:local-ownership",
             pair.gateway.as_bytes(),
             owner.as_bytes(),
@@ -128,13 +135,19 @@ impl Migration<'_> {
             meta.dev(),
             meta.ino(),
             roots,
-            &data,
+            data,
         ))
-        .map_err(|_| Corrupt)
+        .map_err(|_| Corrupt)?;
+        Ok((bytes, snapshot))
     }
-    fn load(&self, pair: Installation, expected: Option<[u8; 32]>) -> Result<[u8; 32], StoreError> {
+    fn load(
+        &self,
+        pair: Installation,
+        expected: Option<[u8; 32]>,
+        session: Option<&str>,
+    ) -> Result<([u8; 32], Snapshot), StoreError> {
         let files = LocalFiles::open(self.home, Custodian::Gateway)?;
-        let bytes = self.snapshot(pair)?;
+        let (bytes, data) = self.snapshot(pair, session)?;
         let digest = sha256(&bytes);
         if expected.is_some_and(|pin| pin != digest) {
             return Err(Conflict);
@@ -161,15 +174,15 @@ impl Migration<'_> {
         if expected.is_none() {
             files.dir.sync_all().map_err(|_| Unreadable)?;
         }
-        Ok(digest)
+        Ok((digest, data))
     }
     /// Call from ActivationHost::stage after consent and key verification.
     pub fn stage(&self, pair: Installation) -> Result<[u8; 32], StoreError> {
-        self.load(pair, None)
+        self.load(pair, None, None).map(|(digest, _)| digest)
     }
     /// Call from ActivationHost::verify. Missing snapshots are never recreated.
     pub fn verify(&self, activation: &Activation) -> Result<(), StoreError> {
-        self.load(activation.installation, Some(activation.migration))
+        self.load(activation.installation, Some(activation.migration), None)
             .map(|_| ())
     }
 }

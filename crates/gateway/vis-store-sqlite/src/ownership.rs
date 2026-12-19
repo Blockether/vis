@@ -42,9 +42,22 @@ pub struct State {
     pub parent: Option<String>,
 }
 
+/// A rehearsal can request one local title from the same read transaction.
+/// Never serialize the title into the ownership manifest.
+pub struct Snapshot {
+    pub inventory: Inventory,
+    pub title: Option<String>,
+}
+
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Snapshot(..)")
+    }
+}
+
 /// The host pins and quiesces the existing database through publication.
 /// The result describes a proposed mapping, not an access grant.
-pub fn inventory(file: &Path, verified_owner: [u8; 32]) -> Result<Inventory> {
+pub fn inventory(file: &Path, verified_owner: [u8; 32], session: Option<&str>) -> Result<Snapshot> {
     let mut db = Connection::open_with_flags(
         file,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -85,7 +98,7 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32]) -> Result<Inventory> {
             Owner::Explicit(id)
         }
     };
-    Ok(Inventory {
+    let inventory = Inventory {
         projects: rows(
             &db,
             "SELECT id,owner_id,root FROM project ORDER BY id",
@@ -133,7 +146,22 @@ pub fn inventory(file: &Path, verified_owner: [u8; 32]) -> Result<Inventory> {
                 })
             },
         )?,
-    })
+    };
+    let title = if let Some(id) = session {
+        if !inventory
+            .sessions
+            .iter()
+            .any(|row| row.id == id && row.owner == Owner::Installation(verified_owner))
+        {
+            return Err(Error::Invalid("Not a migrated local session"));
+        }
+        crate::sessions::get_session(&db, id)?
+            .ok_or(Error::Invalid("Missing migrated session"))?
+            .title
+    } else {
+        None
+    };
+    Ok(Snapshot { inventory, title })
 }
 
 #[cfg(test)]
@@ -144,7 +172,7 @@ mod tests {
     fn explicit_owners_stay_distinct_and_cross_links_fail_closed() {
         let dir = Directory::new();
         let file = dir.0.join("store.db");
-        assert!(inventory(&file, [1; 32]).is_err());
+        assert!(inventory(&file, [1; 32], None).is_err());
         assert!(!file.exists());
         let store = SqliteStore::open(&dir.0).unwrap();
         let write = |sql: &str| {
@@ -159,7 +187,7 @@ mod tests {
           INSERT INTO project(id,owner_id,name,created_at) VALUES('a','local','A',1),('b','external','B',2);
           INSERT INTO session_group(id,project_id,name,color,created_at) VALUES('group','a','G','blue',1);
           INSERT INTO session_soul(id,owner_id,project_id,created_at) VALUES('first',NULL,'a',1),('second','external','b',2);");
-        let read = || inventory(&file, [1; 32]);
+        let read = || inventory(&file, [1; 32], None).map(|s| s.inventory);
         let snapshot = read().unwrap();
         assert_eq!(snapshot.projects[0].owner, Owner::Installation([1; 32]));
         assert_eq!(snapshot.sessions[0].owner, snapshot.projects[0].owner);
@@ -183,6 +211,11 @@ mod tests {
         assert!(read().is_err());
         write("UPDATE session_state SET parent_state_id=NULL WHERE id='other'");
         assert!(read().is_ok());
+        write("UPDATE session_state SET title='Kept' WHERE id='base'");
+        let local = |id| inventory(&file, [1; 32], Some(id));
+        assert_eq!(local("first").unwrap().title.as_deref(), Some("Kept"));
+        assert!(local("second").is_err());
+        assert!(local("absent").is_err());
         write("UPDATE session_soul SET group_id='group' WHERE id='second'");
         assert!(read().is_err());
         write("UPDATE session_soul SET group_id=NULL,owner_id='local' WHERE id='second'");

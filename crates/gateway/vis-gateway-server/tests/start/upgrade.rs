@@ -14,6 +14,9 @@ use vis_gateway_server::{
     },
 };
 
+#[path = "upgrade/clients.rs"]
+mod clients;
+
 struct Trial<'a> {
     migration: Migration<'a>,
     interrupt: bool,
@@ -38,7 +41,21 @@ impl ActivationHost for Trial<'_> {
 
 fn trial(host: &mut Trial<'_>, activate: bool) -> Result<Activation, StoreError> {
     let home = host.migration.home;
-    let owner = host.migration.owner_slot;
+    with_startup(home, host.migration.owner_slot, activate, |startup| {
+        if activate {
+            startup.activate(home, KeyStore::External, host)
+        } else {
+            startup.activated(home, host)
+        }
+    })
+}
+
+fn with_startup<T>(
+    home: &Path,
+    owner: &Path,
+    activate: bool,
+    run: impl FnOnce(&Startup<'_>) -> T,
+) -> T {
     let policy = Policy {
         ml_dsa65: Protection::Software,
         ed25519: Protection::Software,
@@ -58,11 +75,7 @@ fn trial(host: &mut Trial<'_>, activate: bool) -> Result<Activation, StoreError>
         }),
         allow_first_use: activate,
     };
-    if activate {
-        startup.activate(home, KeyStore::External, host)
-    } else {
-        startup.activated(home, host)
-    }
+    run(&startup)
 }
 
 fn stop(test: &mut TestHome) {
@@ -277,7 +290,7 @@ fn rehearse(prior: Option<&Path>) {
             fs::rename(&token_path, &saved).unwrap();
             fs::remove_file(&path).unwrap();
             assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
-            assert_eq!(staged(), [path.clone()]);
+            assert_eq!(staged(), std::slice::from_ref(&path));
             assert_eq!(vis_codec::etag::sha256(&fs::read(path).unwrap()), digest);
             fs::rename(saved, &token_path).unwrap();
         }
@@ -298,6 +311,20 @@ fn rehearse(prior: Option<&Path>) {
             assert_eq!(snapshot(), before);
         }
     }
+    // Check the whole frozen history, not just the visible title and IDs.
+    let history = || {
+        let db = home.join("vis.mdb");
+        let digest = |path| vis_codec::etag::sha256(&fs::read(path).unwrap());
+        let wal = db.join("store.db-wal");
+        // A read-only SQLite open may create a zero-byte WAL.
+        let log = if wal.try_exists().unwrap() {
+            digest(wal)
+        } else {
+            vis_codec::etag::sha256(&[])
+        };
+        (digest(db.join("store.db")), log)
+    };
+    let frozen = history();
     host.interrupt = false;
     let saved_project = test.root.join("original");
     fs::rename(&project, &saved_project).unwrap();
@@ -334,7 +361,8 @@ fn rehearse(prior: Option<&Path>) {
     let token = legacy.trim().as_bytes();
     assert_eq!(vis_codec::etag::sha256(token), token_digest);
     assert!(!data.windows(token.len()).any(|window| window == token));
-    fs::remove_file(token_path).unwrap();
+    clients::check(&root, &host, committed, sid, token);
+    assert!(!token_path.exists());
     assert_eq!(trial(&mut host, false), Ok(committed));
     let mut wrong = committed;
     wrong.installation.owner = Some(committed.installation.gateway);
@@ -345,4 +373,5 @@ fn rehearse(prior: Option<&Path>) {
     assert!(trial(&mut host, false).is_err());
     assert!(trial(&mut host, true).is_err());
     assert!(!path.exists());
+    assert_eq!(history(), frozen);
 }
