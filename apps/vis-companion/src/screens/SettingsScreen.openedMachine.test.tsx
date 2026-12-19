@@ -76,6 +76,13 @@ const band = () =>
   screen.getByText((_, node) => node?.tagName === 'P' && /^Settings \//.test(node.textContent ?? ''));
 
 describe('machine settings disclosures', () => {
+  it('keeps the add target inside the narrow navigation and spaces both panes below the header', () => {
+    open([{ url: URL_A, token: 't', label: 'tower' }]);
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(nav).getByRole('button', { name: 'Add a machine' })).toHaveClass('max-sm:after:-ml-0.5');
+    expect(nav.parentElement).toHaveClass('pt-2');
+  });
+
   it('toggles machine sections without leaving the current page', async () => {
     const automations = vi.spyOn(GatewayClient.prototype, 'automations');
     open([{ url: URL_A, token: 't', label: 'tower' }]);
@@ -101,6 +108,7 @@ describe('machine settings disclosures', () => {
     expect(models.querySelector('svg')).toHaveClass('lucide-pin');
     fireEvent.click(models);
     expect(band()).toHaveClass('leading-4');
+    expect(within(band()).getByText('tower')).toHaveClass('truncate');
     const back = screen.getByRole('button', { name: 'All settings' });
     expect(back.querySelector('svg')).toHaveClass('size-3.5');
     expect(tower.querySelector('svg:last-child')).toHaveClass('size-3.5');

@@ -567,6 +567,8 @@ export function SettingsDialog({
     <Button
       size="icon"
       variant="ghost"
+      // Keep the 44px touch target inside the 20px edge inset.
+      className="max-sm:after:-ml-0.5"
       aria-label={isAdding ? 'Cancel adding a machine' : 'Add a machine'}
       aria-expanded={isAdding}
       onClick={() => {
@@ -635,10 +637,14 @@ export function SettingsDialog({
                 <ChevronIcon back className="mx-px size-3.5" />
               </Button>
             )}
-            <Text as="p" variant="label" className="truncate leading-4">
-              <span className="text-dialog-hint">
-                {`Settings / ${!needle && selected && !page.startsWith('app:') ? `${machineLabel(selected)} / ` : ''}`}
-              </span>
+            <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre leading-4">
+              <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
+              {!needle && selected && !page.startsWith('app:') && (
+                <>
+                  <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
+                  <span className="shrink-0 text-dialog-hint">{' / '}</span>
+                </>
+              )}
               {needle ? 'Search' : sectionTitle(page)}
             </Text>
           </span>
@@ -649,7 +655,7 @@ export function SettingsDialog({
             {notice}
           </Alert>
         )}
-        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col pt-2 sm:flex-row">
           <nav
             aria-label="Settings sections"
             className={cn(
