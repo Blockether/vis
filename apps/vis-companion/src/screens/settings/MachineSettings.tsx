@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { SettingFeedback, useSaveStatus } from '@/components/ui/use-save-status';
 import { useEditorBoundary } from '@/components/ui/use-editor-boundary';
 import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
@@ -100,14 +102,25 @@ export function EnumSetting({
   );
 }
 
+type FieldFeedback = ReturnType<typeof useSaveStatus>;
+
+// Keep the acknowledged status on the row even when a new value remounts its input.
+function fieldStatus(feedback: FieldFeedback | undefined, dirty: boolean, invalid = false) {
+  if (invalid) return 'error';
+  if (feedback && feedback.status !== 'idle') return feedback.status;
+  return dirty ? 'dirty' : 'idle';
+}
+
 /** Leaving the field or pressing Enter saves the draft. */
 export function StringSetting({
   toggle,
+  feedback,
   busy,
   disabled = false,
   onSave,
 }: {
   toggle: Toggle;
+  feedback?: FieldFeedback;
   busy: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
   disabled?: boolean;
@@ -119,6 +132,10 @@ export function StringSetting({
   // A row that accepts a blank value saves it: that removes the saved value.
   const canSave = Boolean(toggle.is_optional) || Boolean(draft.trim());
   const multiline = toggle.multiline || toggle.editor === 'multiline';
+  const edit = (value: string) => {
+    feedback?.setStatus('idle');
+    setDraft(value);
+  };
   const save = () => {
     if (!busy && !disabled && changed && canSave) {
       void onSave(draft).then((ok) => {
@@ -129,7 +146,7 @@ export function StringSetting({
   const editor = useEditorBoundary({
     enabled: changed && !disabled,
     onLeave: save,
-    onCancel: () => setDraft(saved),
+    onCancel: () => edit(saved),
   });
   return (
     <form
@@ -141,10 +158,10 @@ export function StringSetting({
         save();
       }}
     >
-      <FormLabel label={toggle.label} hint={toggle.description} tag={<SettingTag />}>
+      <FormLabel status={fieldStatus(feedback, changed, changed && !canSave)} label={toggle.label} hint={toggle.description} tag={<SettingTag />}>
         {multiline ? (
           <Input multiline aria-label={toggle.label} value={draft} disabled={busy || disabled}
-            onChange={(event) => setDraft(event.target.value)} />
+            onChange={(event) => edit(event.target.value)} />
         ) : (
           <Input
             aria-label={toggle.label}
@@ -152,7 +169,7 @@ export function StringSetting({
             maxLength={toggle.max_length}
             disabled={busy || disabled}
             required={!toggle.is_optional}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => edit(event.target.value)}
           />
         )}
       </FormLabel>
@@ -166,12 +183,14 @@ export function StringSetting({
  */
 export function SecretSetting({
   toggle,
+  feedback,
   busy,
   disabled = false,
   onSave,
   onRemove,
 }: {
   toggle: Toggle;
+  feedback?: FieldFeedback;
   busy: boolean;
   /** Locked by a more specific or a wider scope: the status shows, but cannot change. */
   disabled?: boolean;
@@ -226,7 +245,10 @@ export function SecretSetting({
   const editor = useEditorBoundary({
     enabled: isEditing && !disabled,
     onLeave: () => save(false),
-    onCancel: () => close(true),
+    onCancel: () => {
+      feedback?.setStatus('idle');
+      close(true);
+    },
   });
   if (isRemoveAsked && onRemove)
     return (
@@ -255,6 +277,7 @@ export function SecretSetting({
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SettingInfo label={toggle.label} hint={toggle.description} />
+        <SaveIndicator label={toggle.label} status={fieldStatus(feedback, !!draft.trim(), isFailed)} />
       </div>
       {/* On a phone the actions take their own line, so the label keeps the width. */}
       <div className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap) sm:col-span-1">
@@ -308,7 +331,11 @@ export function SecretSetting({
               data-1p-ignore
               data-lpignore="true"
               autoFocus
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                feedback?.setStatus('idle');
+                setIsFailed(false);
+                setDraft(event.target.value);
+              }}
             />
           </div>
           {isFailed && (
@@ -343,11 +370,13 @@ function sameValue(a: unknown, b: unknown): boolean {
  */
 export function ValueSetting({
   toggle,
+  feedback,
   busy,
   disabled = false,
   onSave,
 }: {
   toggle: Toggle;
+  feedback?: FieldFeedback;
   busy: boolean;
   /** Locked by a more specific scope: the value shows, but cannot change. */
   disabled?: boolean;
@@ -361,6 +390,7 @@ export function ValueSetting({
   const fieldError = error ?? saveError;
   const changed = error !== undefined || !sameValue(draft, saved);
   const cancel = () => {
+    feedback?.setStatus('idle');
     setDraft(saved);
     setRaw(undefined);
     setError(undefined);
@@ -388,34 +418,39 @@ export function ValueSetting({
         save();
       }}
     >
-      {/* A list's own legend holds the label, the description and its add action. */}
-      {!ownsLegend(toggle) && (
-        <div className="flex min-w-0 items-center">
-          <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-          <SettingInfo label={toggle.label} hint={toggle.description} />
+      <SettingFeedback.Provider value={<SaveIndicator label={toggle.label} status={fieldStatus(feedback, changed, !!fieldError)} />}>
+        {/* A list's own legend holds the label, the description and its add action. */}
+        {!ownsLegend(toggle) && (
+          <div className="flex min-w-0 items-center">
+            <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
+            <SettingInfo label={toggle.label} hint={toggle.description} />
+          </div>
+        )}
+        {/* Safari counts a flex-item fieldset's legend twice in its height; a block parent avoids it. */}
+        <div className="min-w-0">
+          <SettingField
+            setting={toggle}
+            value={draft}
+            disabled={busy || disabled}
+            raw={raw}
+            onChange={(value, keepRaw) => {
+              feedback?.setStatus('idle');
+              setSaveError(undefined);
+              setDraft(value);
+              if (!keepRaw) {
+                setRaw(undefined);
+                setError(undefined);
+              }
+            }}
+            onRawChange={(text, problem) => {
+              feedback?.setStatus('idle');
+              setRaw(text);
+              setError(problem);
+              setSaveError(undefined);
+            }}
+          />
         </div>
-      )}
-      {/* Safari counts a flex-item fieldset's legend twice in its height; a block parent avoids it. */}
-      <div className="min-w-0">
-        <SettingField
-          setting={toggle}
-          value={draft}
-          disabled={busy || disabled}
-          raw={raw}
-          onChange={(value, keepRaw) => {
-            setDraft(value);
-            if (!keepRaw) {
-              setRaw(undefined);
-              setError(undefined);
-            }
-          }}
-          onRawChange={(text, problem) => {
-            setRaw(text);
-            setError(problem);
-            setSaveError(undefined);
-          }}
-        />
-      </div>
+      </SettingFeedback.Provider>
       {fieldError && (
         <p className="text-err" role="alert">
           <Text variant="description" ink="inherit">
@@ -496,14 +531,29 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   preview?: boolean | string;
   /** Only on the row that names an extension: the label is its heading, with its scope beside it. */
   head?: SettingHead;
-  onToggle: () => void;
+  onToggle: () => Promise<boolean>;
   onPick: (value: SettingValue) => Promise<boolean>;
-  onInherit?: () => void;
+  onInherit?: () => Promise<boolean>;
   /** Removes a secret's saved value at this row's own target; scoped rows use `onInherit`. */
-  onRemove?: () => Promise<boolean> | void;
+  onRemove?: () => Promise<boolean>;
   /** Opens the settings that decide a read-only inherited row. */
   onOpenSettings?: (where: SettingDecidedIn) => void;
 }) {
+  const feedback = useSaveStatus();
+  const { status, setStatus } = feedback;
+  const track = async (write: () => Promise<boolean>) => {
+    setStatus('saving');
+    try {
+      const ok = await write();
+      setStatus(ok ? 'saved' : 'error');
+      return ok;
+    } catch (error) {
+      setStatus('error');
+      throw error;
+    }
+  };
+  const pick = (value: SettingValue) => track(() => onPick(value));
+  const remove = onRemove ?? onInherit;
   const lock = lockNote(toggle);
   // One word beside the label says the state; the reason is its tooltip.
   const state = lock
@@ -520,15 +570,15 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
       <div>
         {isSecret ? (
           <SecretSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null}
-            onSave={onPick} onRemove={isOwnSecret ? (onRemove ?? onInherit) : undefined} />
+            feedback={feedback} onSave={pick} onRemove={isOwnSecret && remove ? () => track(remove) : undefined} />
         ) : toggle.editor === 'presets' ? (
-          <PresetsField toggle={toggle} busy={busy} disabled={lock !== null} error={error} onSave={onPick} />
+          <PresetsField toggle={toggle} busy={busy} disabled={lock !== null} error={error} status={status} onSave={pick} />
         ) : toggle.editor === 'models' ? (
-          <ModelsField asPanel={!onInherit} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
+          <ModelsField asPanel={!onInherit} toggle={toggle} busy={busy} disabled={lock !== null} status={status} onSave={pick} />
         ) : toggle.type === 'string' ? (
-          <StringSetting key={`${toggle.id}:${toggle.value}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
+          <StringSetting key={`${toggle.id}:${toggle.value}`} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
-          <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
+          <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
         ) : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter)">
             <div className="min-w-0">
@@ -541,11 +591,12 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
                   <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
                 )}
                 <SettingTag />
+                <SaveIndicator status={status} label={toggle.label} />
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
               </div>
             </div>
-            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={onToggle} />}
-            {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void onPick(value)} />}
+            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />}
+            {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />}
           </div>
         )}
         {toggle.decided_in && onOpenSettings && (
@@ -559,7 +610,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
           <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) pb-(--layout-sm)">
             <Text variant="description">Set here</Text>
             {/* A secret row removes its own value with a confirmed Remove instead. */}
-            {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={onInherit}>Use inherited value</Button>}
+            {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={() => void track(onInherit)}>Use inherited value</Button>}
           </div>
         )}
       </div>
@@ -834,7 +885,7 @@ export function MachineSettings({
       patch(updated);
       // Feature flags can reveal or hide dependent settings.
       if (toggle.is_experimental) refreshAfterWrite.current = true;
-      return true;
+      return !updated.change_error;
     } catch (e) {
       const message = settingWriteMessage((e as Error).message, toggle, value);
       if (toggle.editor === 'presets') setRowErr({ id: toggle.id, message });
@@ -857,7 +908,7 @@ export function MachineSettings({
       (row) => (
         <SettingRow key={row.id} toggle={row} head={row === toggle ? head : undefined} busy={pending.has(row.id)} preview={pending.get(row.id)}
           error={rowErr?.id === row.id ? rowErr.message : null}
-          onToggle={() => void save(row, 'toggle')} onPick={(value) => save(row, 'value', value)} onRemove={() => save(row, 'inherit')} />
+          onToggle={() => save(row, 'toggle')} onPick={(value) => save(row, 'value', value)} onRemove={() => save(row, 'inherit')} />
       ),
     );
   const rowList = (toggles: Toggle[]) =>
@@ -1102,7 +1153,8 @@ export function McpServersPanel({
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [actionError, setError] = useState<string | null>(null);
   const error = actionError ?? inventoryError;
-  const [pendingServer, setPendingServer] = useState<McpServer | null>(null);
+  const { status, setStatus } = useSaveStatus();
+  const [statusName, setStatusName] = useState<string | null>(null);
   const [auth, setAuth] = useState<{
     flow: McpAuthFlow;
     scope: GatewayClient | string;
@@ -1259,6 +1311,8 @@ export function McpServersPanel({
   }, [auth, scope]);
 
   function openForm(server: McpServer | null) {
+    setStatusName(null);
+    setStatus('idle');
     setError(null);
     setEditing(server);
     setTransport(server?.transport ?? 'stdio');
@@ -1330,34 +1384,49 @@ export function McpServersPanel({
     return { server, keep };
   };
 
+  const changed = {
+    name: name.trim() !== (editing?.name ?? ''),
+    command: command !== (editing?.command ?? ''),
+    args: args !== (editing?.args ?? []).join('\n'),
+    cwd: cwd !== (editing?.cwd ?? ''),
+    env: env !== maskedRows(editing?.env_names, '='),
+    url: url !== (editing?.url ?? ''),
+    bearer: !!bearer,
+    headers: headers !== maskedRows(editing?.header_names, ': '),
+  };
+  const dirty = changed.name || (transport === 'stdio'
+    ? changed.command || changed.args || changed.cwd || changed.env
+    : changed.url || changed.bearer || changed.headers);
+  const saving = status === 'saving';
+  const editorStatus = dirty ? status : 'idle';
+
+  function markDirty() {
+    setError(null);
+    setStatus('dirty');
+  }
+
+  function failed(message: string) {
+    setError(message);
+    setStatus('error');
+  }
+
   async function validateAndSave() {
     if (busy !== null) return;
+    if (!dirty) return closeForm();
     const serverName = editing ? editing.name : name.trim();
-    const unchanged = serverName === (editing?.name ?? '') && (
-      transport === 'stdio'
-        ? command === (editing?.command ?? '') && args === (editing?.args ?? []).join('\n') &&
-          cwd === (editing?.cwd ?? '') && env === maskedRows(editing?.env_names, '=')
-        : url === (editing?.url ?? '') && !bearer && headers === maskedRows(editing?.header_names, ': ')
-    );
-    if (unchanged) return closeForm();
-    if (!serverName) return setError('Server name is required.');
-    if (!editing && servers?.some((row) => row.name === serverName)) return setError('This server already exists.');
-    if (transport === 'stdio' && !command.trim()) return setError('An executable is required.');
-    if (transport !== 'stdio' && !url.trim()) return setError('An MCP endpoint is required.');
+    if (!serverName) return failed('Server name is required.');
+    if (!editing && servers?.some((row) => row.name === serverName)) return failed('This server already exists.');
+    if (transport === 'stdio' && !command.trim()) return failed('An executable is required.');
+    if (transport !== 'stdio' && !url.trim()) return failed('An MCP endpoint is required.');
     const write = spec();
-    if (typeof write === 'string') return setError(write);
+    if (typeof write === 'string') return failed(write);
     const { server: candidate, keep } = write;
     // Only an edit that keeps stored values sends the keep lists.
     const kept: [string, McpServerInput, typeof target, McpKeep?] =
       keep.keep_env?.length || keep.keep_headers?.length
         ? [serverName, candidate, target, keep]
         : [serverName, candidate, target];
-    // Paint the pending row without copying credentials into the server list.
-    setPendingServer({
-      name: serverName, transport, enabled: true, is_managed: true, is_connected: false,
-      is_killed: false, tools: 0, ...editing, command: candidate.command, url: candidate.url,
-    });
-    setShowForm(false);
+    setStatus('saving');
     setError(null);
     setBusy('save');
     try {
@@ -1366,32 +1435,33 @@ export function McpServersPanel({
       setServers((rows) => withServer(rows, saved));
       if (probe.needs_auth) setChallenged((current) => new Set(current).add(serverName));
       closeForm();
+      setStatusName(serverName);
+      setStatus('saved');
       await load();
       setRevealed(serverName);
     } catch (e) {
-      setShowForm(true);
-      setError((e as Error).message);
-    } finally {
-      setPendingServer(null);
-      setBusy(null);
+      failed((e as Error).message);
     }
+    setBusy(null);
   }
 
   async function toggle(server: McpServer) {
     const enabled = !server.enabled;
     setBusy(server.name);
     setError(null);
+    setStatusName(server.name);
+    setStatus('saving');
     setEnableIntent({ name: server.name, enabled });
     try {
       const saved = await client.setMcpServerEnabled(server.name, enabled, target);
       setServers((current) => current?.map((row) => row.name === saved.name ? saved : row) ?? null);
+      setStatus('saved');
       void load();
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setEnableIntent(null);
-      setBusy(null);
+      failed((e as Error).message);
     }
+    setEnableIntent(null);
+    setBusy(null);
   }
 
   // Kill / start are RUNTIME ops: they stop or revive the child process without
@@ -1488,21 +1558,21 @@ export function McpServersPanel({
   // Opening the row must not expose a stored URL credential in the input.
   const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
   const boundary = useEditorBoundary({
-    enabled: showForm,
+    enabled: showForm && !saving,
     onCancel: closeForm,
     onLeave: () => void validateAndSave(),
   });
-  const rows = pendingServer ? withServer(servers, pendingServer) : servers;
   useLayoutEffect(() => {
     if (showForm) listRef.current?.querySelector<HTMLElement>('[data-mcp-editor]')?.focus({ preventScroll: true });
   }, [showForm]);
   const form = showForm && (
-    <div {...boundary} data-mcp-editor tabIndex={-1}
+    <div {...boundary} data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={markDirty}
       className="min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none"
       role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
       <div className="flex h-9 items-center gap-(--layout-gap)">
         <TransportIcon transport={transport} />
-        <Text variant="label" className="min-w-0 flex-1 truncate">{editing?.name ?? 'New server'}</Text>
+        <Text variant="label" className="min-w-0 truncate">{editing?.name ?? 'New server'}</Text>
+        <SaveIndicator status={editorStatus} label={editing?.name ?? 'New server'} text />
       </div>
       {!editing && (
         <div className="grid grid-cols-2 gap-(--layout-xs)" role="group" aria-label="MCP transport">
@@ -1510,7 +1580,8 @@ export function McpServersPanel({
             <ToggleControl
               key={kind}
               pressed={transport === kind}
-              onClick={() => setTransport(kind)}
+              disabled={saving}
+              onClick={() => { markDirty(); setTransport(kind); }}
               className="w-full"
             >
               {kind === 'stdio' ? 'Local command' : 'Streamable HTTP'}
@@ -1519,8 +1590,8 @@ export function McpServersPanel({
         </div>
       )}
       {!editing && (
-        <FormLabel label="Server name">
-          <Input
+        <FormLabel label="Server name" status={changed.name ? editorStatus : 'idle'}>
+          <Input disabled={saving}
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="filesystem"
@@ -1531,8 +1602,8 @@ export function McpServersPanel({
       )}
       {transport === 'stdio' ? (
         <>
-          <FormLabel label="Executable">
-            <Input multiline
+          <FormLabel label="Executable" status={changed.command ? editorStatus : 'idle'}>
+            <Input multiline disabled={saving}
               autoGrow
               spellCheck={false}
               value={command}
@@ -1543,10 +1614,10 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Arguments"
+            label="Arguments" status={changed.args ? editorStatus : 'idle'}
             hint="Enter one argument per line. Arguments go directly to the program without a shell."
           >
-            <Input multiline
+            <Input multiline disabled={saving}
               value={args}
               onChange={(event) => setArgs(event.target.value)}
               placeholder="One per line"
@@ -1554,8 +1625,8 @@ export function McpServersPanel({
               spellCheck={false}
             />
           </FormLabel>
-          <FormLabel label="Working directory" hint="Optional. Run the program from this directory.">
-            <Input
+          <FormLabel label="Working directory" status={changed.cwd ? editorStatus : 'idle'} hint="Optional. Run the program from this directory.">
+            <Input disabled={saving}
               value={cwd}
               onChange={(event) => setCwd(event.target.value)}
               placeholder="~/project"
@@ -1564,14 +1635,14 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Environment variables"
+            label="Environment variables" status={changed.env ? editorStatus : 'idle'}
             hint={
               editing?.env_names?.length
                 ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One NAME=value per line. Values are write-only after saving.'
             }
           >
-            <Input multiline
+            <Input multiline disabled={saving}
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
@@ -1582,8 +1653,8 @@ export function McpServersPanel({
         </>
       ) : (
         <>
-          <FormLabel label="Streamable HTTP endpoint">
-            <Input
+          <FormLabel label="Streamable HTTP endpoint" status={changed.url ? editorStatus : 'idle'}>
+            <Input disabled={saving}
               value={keepEndpoint ? '' : url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder={keepEndpoint ? 'Saved endpoint · type to replace' : 'https://mcp.example.com/mcp'}
@@ -1593,14 +1664,14 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Bearer token"
+            label="Bearer token" status={changed.bearer ? editorStatus : 'idle'}
             hint={
               editing && hasStaticAuth(editing)
                 ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
                 : 'Sent as Authorization: Bearer <token>. Leave blank for OAuth sign-in or a public server.'
             }
           >
-            <Input
+            <Input disabled={saving}
               inputClassName="spacing-default"
               type="password"
               value={bearer}
@@ -1613,14 +1684,14 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Other headers"
+            label="Other headers" status={changed.headers ? editorStatus : 'idle'}
             hint={
               editing?.header_names?.length
                 ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One Name: value per line. Values are write-only after saving.'
             }
           >
-            <Input multiline
+            <Input multiline disabled={saving}
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
@@ -1645,7 +1716,7 @@ export function McpServersPanel({
           </div>
         )}
         {form}
-        {!showForm && rows?.map((server) => {
+        {!showForm && servers?.map((server) => {
           const summary = serverSummary(server);
           const isSigningIn = authFlow?.server === server.name;
           const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
@@ -1753,6 +1824,7 @@ export function McpServersPanel({
               <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-(--layout-gap)">
                 <TransportIcon transport={server.transport} />
                 <Text variant="label" ink="inherit" className="[overflow-wrap:anywhere]">{server.name}</Text>
+                {statusName === server.name && <SaveIndicator status={status} label={server.name} text icon />}
                 {server.is_managed ? (
                   <ChevronIcon className="size-3.5 shrink-0 text-dialog-hint" />
                 ) : (
@@ -1807,7 +1879,7 @@ export function McpServersPanel({
                   <Switch
                     label={`${server.name} MCP server`}
                     checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
-                    isBusy={busy === server.name || server === pendingServer}
+                    isBusy={busy === server.name}
                     disabled={!server.is_managed || !idle}
                     title={
                       server.is_managed
@@ -1826,12 +1898,12 @@ export function McpServersPanel({
             </div>
           );
         })}
-        {!showForm && rows === null && (
+        {!showForm && servers === null && (
           <p className="py-(--layout-lg) text-center">
             <Text variant="description">Checking MCP servers…</Text>
           </p>
         )}
-        {rows?.length === 0 && !showForm && (
+        {servers?.length === 0 && !showForm && (
           <p className="py-(--layout-lg) text-center">
             <Text variant="description">No MCP servers on this gateway.</Text>
           </p>

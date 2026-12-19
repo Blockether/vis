@@ -1,3 +1,4 @@
+import { SettingFeedback } from '@/components/ui/use-save-status';
 import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
@@ -68,7 +69,8 @@ export const SettingState = createContext<{ word: 'locked' | 'inherited'; reason
 /** `(locked)` or `(inherited)` beside a row label. One word replaces a sentence under the row (user). */
 export function SettingTag() {
   const state = useContext(SettingState);
-  return state && <Text variant="meta" title={state.reason}>{` (${state.word})`}</Text>;
+  const feedback = useContext(SettingFeedback);
+  return <>{state && <Text variant="meta" title={state.reason}>{` (${state.word})`}</Text>}{feedback}</>;
 }
 
 const HTTP_METHODS = ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'];

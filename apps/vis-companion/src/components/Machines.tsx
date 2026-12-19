@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { useSaveStatus } from '@/components/ui/use-save-status';
 import { FormLabel } from '@/components/ui/form-label';
 import {
   Fragment,
@@ -492,6 +494,8 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [at, setAt] = useState<MenuPosition | null>(null);
+  const rename = useSaveStatus();
+  const bind = useSaveStatus();
   const name = machineLabel(conn);
   const editing = draft !== null;
   const bindable = canBind(conn);
@@ -512,7 +516,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
 
   const address = (
     <>
-      <Text variant="label">Address</Text>
+      <Text variant="label">Address<SaveIndicator status={bind.status} label="Address" /></Text>
       <Text variant="meta" className="ml-auto truncate">{hostOf(conn.url)}</Text>
       {conn.pinned && <Text variant="meta">(pinned)</Text>}
       {bindable && <DropdownChevronIcon className="size-3.5 text-dialog-hint" />}
@@ -523,14 +527,14 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
     <>
       {onRename && (draft === null ? (
         <Button variant="plain" className={row} aria-label={`Rename ${name}`}
-          onClick={() => setDraft(typedLabel(conn) ?? '')}>
-          <Text variant="label">Name</Text>
+          disabled={rename.status === 'saving'} onClick={() => setDraft(typedLabel(conn) ?? '')}>
+          <Text variant="label">Name<SaveIndicator status={rename.status} label="Name" /></Text>
           <Text variant="meta" className="ml-auto truncate">{typedLabel(conn) || conn.name?.trim() || 'Automatic'}</Text>
           <PencilIcon className="size-3.5 text-dialog-hint" />
         </Button>
       ) : (
         <div className="px-(--layout-gutter) py-(--layout-xs)">
-          <FormLabel label="Name">
+          <FormLabel label="Name" status={(draft.trim() || undefined) !== typedLabel(conn) ? 'dirty' : 'idle'}>
             <Input autoFocus value={draft} aria-label={`Rename ${name}`}
               placeholder={conn.name?.trim() || hostOf(conn.url)}
               autoCapitalize="none" autoCorrect="off"
@@ -538,7 +542,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
               onBlur={() => {
                 const next = draft.trim() || undefined;
                 setDraft(null);
-                if (next !== typedLabel(conn)) void onRename(conn, next);
+                if (next !== typedLabel(conn)) void rename.track(() => onRename(conn, next));
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur();
@@ -548,7 +552,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
         </div>
       ))}
       {onSelectAddress && (bindable ? (
-        <Button variant="plain" className={row} aria-label="Bind to another address" aria-expanded={!!at}
+        <Button variant="plain" className={row} aria-label="Bind to another address" disabled={bind.status === 'saving'} aria-expanded={!!at}
           onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}>
           {address}
         </Button>
@@ -557,7 +561,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
         <AddressMenu conn={conn} at={at} onDismiss={() => setAt(null)}
           onSelect={(url, pinned) => {
             setAt(null);
-            void onSelectAddress(conn, url, pinned);
+            void bind.track(() => onSelectAddress(conn, url, pinned));
           }} />
       )}
     </>

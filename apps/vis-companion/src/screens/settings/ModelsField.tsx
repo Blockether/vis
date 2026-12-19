@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { type SaveStatus } from '@/components/ui/use-save-status';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { useContext, useId, useState } from 'react';
 import { AgentIcon, ChevronIcon, SubagentsIcon } from '@/components/icons';
@@ -30,12 +32,14 @@ const PRESETS: ModelPresets = presetsJson;
  * locked row shows the same control and saves nothing.
  */
 export function ModelsField({
+  status,
   toggle,
   asPanel,
   busy,
   disabled = false,
   onSave,
 }: {
+  status?: SaveStatus;
   toggle: Toggle;
   asPanel: boolean;
   busy: boolean;
@@ -63,6 +67,7 @@ export function ModelsField({
             {' Choose Recommended to balance quality and cost, or Custom to set the order. Vis uses the first model with quota left.'}
           </>
         ) : toggle.description} />
+        <SaveIndicator label={toggle.label} status={status} />
       </div>
       {machine && (
         <PriorityEditor label={toggle.label} client={machine.client} value={value} isLocked={isLocked} onSave={onSave} />

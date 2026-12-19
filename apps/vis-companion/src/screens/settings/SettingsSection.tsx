@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { type SaveStatus } from '@/components/ui/use-save-status';
 import { useId, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
 import { ChevronIcon } from '../../components/icons';
 import { Button } from '@/components/ui/button';
@@ -94,10 +96,12 @@ export function SettingsChoiceDisclosure({
 
 export function SettingsChoiceGroup({
   label,
+  status,
   isNested = false,
   children,
 }: {
   label: string;
+  status?: SaveStatus;
   isNested?: boolean;
   children: ReactNode;
 }) {
@@ -112,6 +116,7 @@ export function SettingsChoiceGroup({
         <Text as="h4" variant="section" id={headingId}>
           {label}
         </Text>
+        <SaveIndicator label={label} status={status} />
       </header>
       <IsNestedChoice.Provider value={isNested}>{children}</IsNestedChoice.Provider>
     </section>
@@ -191,6 +196,7 @@ export function SettingsHeader({
 }
 
 export function SettingsDisclosure({
+  status,
   icon,
   label,
   value,
@@ -198,6 +204,7 @@ export function SettingsDisclosure({
   className,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
+  status?: SaveStatus;
   icon: ReactNode;
   label: string;
   value: string;
@@ -215,7 +222,7 @@ export function SettingsDisclosure({
       <span className="mr-(--layout-hairline) shrink-0 text-dialog-hint">{icon}</span>
       <span className="flex min-w-0 flex-1 items-center justify-between gap-(--layout-gap)">
         <Text variant="label" ink="inherit" className="block">
-          {label}
+          {label}<SaveIndicator status={status} label={label} />
         </Text>
         <Text variant="meta" className="block truncate">
           {value}

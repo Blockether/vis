@@ -25,6 +25,9 @@ it('keeps theme, font and accent in General and restores them on launch', async 
   await select('Theme', 'Tokyo Night');
   await select('Font', 'System');
   await user.click(screen.getByRole('button', { name: 'Blue' }));
+  for (const label of ['Theme', 'Font', 'Accent']) {
+    expect(await screen.findByRole('status', { name: `${label}: Saved` })).toBeVisible();
+  }
   const root = document.documentElement;
   await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-night'));
   expect(root.dataset.font).toBe('system');

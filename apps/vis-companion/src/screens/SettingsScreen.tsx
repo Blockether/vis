@@ -1,3 +1,4 @@
+import { useSaveStatus } from '@/components/ui/use-save-status';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { GatewayConn, SpeechPrefs, ThemePref, Toggle, ToggleGroup } from '../lib/types';
@@ -132,7 +133,9 @@ export function SettingsDialog({
   // A white label with a theme has one palette, so there is nothing to choose.
   const hasBrandTheme = useBrand().theme !== undefined;
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
-  const [pending, setPending] = useState<string | null>(null);
+  const themeSave = useSaveStatus();
+  const fontSave = useSaveStatus();
+  const accentSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(startOnMachines && gateways.length === 0);
   const addRef = useRef<HTMLDivElement | null>(null);
@@ -187,15 +190,11 @@ export function SettingsDialog({
   }, [isAdding, onClose]);
 
   async function chooseTheme(next: ThemePref) {
-    setPending(`theme:${next}`);
-    try {
+    await themeSave.track(async () => {
       await setThemePref(next);
       setPref(next);
       paintThemePref(next);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-    setPending(null);
+    }, (error) => setErr(error.message));
   }
 
   async function changeSpeech(write: () => Promise<void>): Promise<SpeechPrefs> {
@@ -313,7 +312,8 @@ export function SettingsDialog({
   const thinkingClient = useMemo(() => thinkingConn && new GatewayClient(thinkingConn), [thinkingConn]);
   const cachedModes = useMemo(() => thinkingClient?.cachedSetting('simplified_thinking_modes'), [thinkingClient]);
   const [confirmed, setConfirmed] = useState<{ client: GatewayClient; row: Toggle | null }>();
-  const [thinkingBusy, setThinkingBusy] = useState(false);
+  const thinkingSave = useSaveStatus();
+  const thinkingBusy = thinkingSave.status === 'saving';
   const current = confirmed?.client === thinkingClient ? confirmed : undefined;
   const thinkingModes = current ? current.row : cachedModes;
   useEffect(() => {
@@ -332,14 +332,11 @@ export function SettingsDialog({
   async function toggleThinkingModes(enabled: boolean) {
     if (!thinkingClient || !thinkingModes || thinkingBusy) return;
     thinkingRead.current?.abort();
-    setThinkingBusy(true);
-    try {
+    await thinkingSave.track(async () => {
       const row = await thinkingClient.setSetting(thinkingModes.id, 'value', enabled);
       setConfirmed({ client: thinkingClient, row });
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-    setThinkingBusy(false);
+      if (row.change_error || row.enabled !== enabled) throw new Error(row.change_error || 'Change was not applied.');
+    }, (error) => setErr(error.message));
   }
 
   // The application rows, as data: the search reads the same name and description that a row shows.
@@ -483,13 +480,18 @@ export function SettingsDialog({
         <AppearanceRows
           show={shown}
           theme={pref}
-          busy={pending !== null}
+          status={{ theme: themeSave.status, font: fontSave.status, accent: accentSave.status }}
           value={appearance}
           onTheme={chooseTheme}
           onChange={(next) => {
             setAppearance(next);
             paintAppearance(next);
-            void saveAppearance(next).catch((error: Error) => setErr(error.message));
+            const save = next.font !== appearance.font ? fontSave : accentSave;
+            void save.track(() => saveAppearance(next), (error) => {
+              setAppearance(appearance);
+              paintAppearance(appearance);
+              setErr(error.message);
+            });
           }}
         />
       )}
@@ -511,7 +513,7 @@ export function SettingsDialog({
           </div>
         )}
         {appRows.map((row) => (
-          <GeneralRow key={row.label} label={row.label} hint={row.description}>
+          <GeneralRow key={row.label} status={thinkingSave.status} label={row.label} hint={row.description}>
             {row.control}
           </GeneralRow>
         ))}

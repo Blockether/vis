@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { type SaveStatus } from '@/components/ui/use-save-status';
 import { useEditorBoundary } from '@/components/ui/use-editor-boundary';
 import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
@@ -58,7 +60,7 @@ function nameProblem(name: string, value: PresetsValue, options: PresetsOptions,
   return null;
 }
 
-type Draft = { editing?: string; name: string; slots: Record<string, string> };
+type Draft = { refused?: boolean; editing?: string; name: string; slots: Record<string, string> };
 
 /**
  * A setting whose value is a set of named presets, each with one value for every slot.
@@ -71,6 +73,7 @@ export function PresetsField({
   busy,
   disabled = false,
   error,
+  status,
   onSave,
 }: {
   toggle: Toggle;
@@ -79,6 +82,7 @@ export function PresetsField({
   disabled?: boolean;
   /** The gateway's refusal of the last write. */
   error?: string | null;
+  status?: SaveStatus;
   onSave: (value: SettingValue) => Promise<boolean>;
 }) {
   const options: PresetsOptions = toggle.editor_options ?? { slots: [], builtin: [] };
@@ -97,11 +101,7 @@ export function PresetsField({
 
   async function save(next: PresetsValue) {
     setOptimistic(next);
-    try {
-      return await onSave(next as unknown as SettingValue);
-    } finally {
-      setOptimistic(null);
-    }
+    return onSave(next as unknown as SettingValue).finally(() => setOptimistic(null));
   }
 
   /** What one slot value plays, in words. */
@@ -144,19 +144,22 @@ export function PresetsField({
 
   const problem = draft ? nameProblem(draft.name, value, options, draft.editing) : null;
 
+  const original = draft ? presetSlots(value, options) : {};
+  const dirty = draft && (draft.name.trim() !== (draft.editing ?? freeName(value, options)) ||
+    options.slots.some(({ id }) => draft.slots[id] !== original[id]));
+  const feedback = draft ? (draft.refused ? 'error' : dirty ? 'dirty' : 'idle') : status;
+
   async function submit() {
     if (!draft || locked || problem) return;
     const name = draft.name.trim();
-    const original = presetSlots(value, options);
     setDraft(null);
-    if (name === (draft.editing ?? freeName(value, options)) &&
-        options.slots.every(({ id }) => draft.slots[id] === original[id])) return;
+    if (!dirty) return;
     const preset: CustomPreset = { name, slots: draft.slots };
     const customs = draft.editing === undefined
       ? [...value.custom, preset]
       : value.custom.map((one) => (one.name === draft.editing ? preset : one));
     const active = draft.editing === undefined || value.active === draft.editing ? name : value.active;
-    if (!await save({ active, custom: customs })) setDraft(draft);
+    if (!await save({ active, custom: customs })) setDraft({ ...draft, refused: true });
   }
 
   async function remove(name: string) {
@@ -181,6 +184,7 @@ export function PresetsField({
     <div className="flex min-w-0 flex-col gap-(--layout-md) px-(--layout-gutter) py-(--layout-sm)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
+        <SaveIndicator label={toggle.label} status={feedback} />
         <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
@@ -284,7 +288,7 @@ export function PresetsField({
               value={draft.name}
               maxLength={60}
               disabled={locked}
-              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              onChange={(event) => setDraft({ ...draft, refused: false, name: event.target.value })}
             />
           </FormLabel>
           {problem && (
@@ -304,7 +308,7 @@ export function PresetsField({
                     value={text}
                     disabled={locked}
                     action={previewButton(key, slot.id, slot.label, text) || undefined}
-                    onChange={(event) => setDraft({ ...draft, slots: { ...draft.slots, [slot.id]: event.target.value } })}
+                    onChange={(event) => setDraft({ ...draft, refused: false, slots: { ...draft.slots, [slot.id]: event.target.value } })}
                   />
                 </FormLabel>
                 {preview?.key === key && preview.note && (

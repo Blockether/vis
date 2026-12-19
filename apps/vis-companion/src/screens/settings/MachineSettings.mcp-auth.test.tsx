@@ -201,7 +201,8 @@ it('scrolls the saved server into view without opening a details panel', async (
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: added.url } });
   fireEvent.pointerDown(document.body);
-  expect(screen.getByText('api')).toBeVisible();
+  expect(screen.getByLabelText('Server name')).toBeDisabled();
+  expect(await screen.findByText('api')).toBeVisible();
   expect(screen.queryByText('3 tools')).toBeNull();
   expect(screen.queryByRole('region', { name: 'api details' })).toBeNull();
   await waitFor(() =>
@@ -219,16 +220,26 @@ it('saves once when focus leaves the editor and restores the draft on failure', 
   const headers = screen.getByLabelText(/^Other headers/);
   const url = 'https://updated.example.com/mcp';
   fireEvent.change(endpoint, { target: { value: url } });
+  expect(screen.getByRole('status', { name: 'work: Unsaved' })).toBeVisible();
+  expect(screen.getByRole('status', { name: 'Streamable HTTP endpoint: Unsaved' })).toBeVisible();
+  expect(screen.queryByRole('status', { name: 'Other headers: Unsaved' })).toBeNull();
   fireEvent.blur(endpoint, { relatedTarget: headers });
   expect(client.testMcpServer).not.toHaveBeenCalled();
   fireEvent.blur(headers, { relatedTarget: document.body });
-  expect(screen.getByText('updated.example.com')).toBeVisible();
+  expect(endpoint).toBeDisabled();
+  expect(screen.getByRole('status', { name: 'work: Saving…' })).toBeVisible();
+  expect(screen.getByRole('status', { name: 'Streamable HTTP endpoint: Saving…' })).toBeVisible();
   expect(await screen.findByText('Host unavailable')).toBeVisible();
-  expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(url);
+  expect(endpoint).toHaveValue(url);
+  expect(endpoint).toBeEnabled();
+  expect(screen.getByRole('status', { name: 'work: Not saved' })).toBeVisible();
+  expect(screen.getByRole('status', { name: 'Streamable HTTP endpoint: Not saved' })).toBeVisible();
   expect(client.testMcpServer).toHaveBeenCalledTimes(1);
   expect(client.saveMcpServer).not.toHaveBeenCalled();
   fireEvent.pointerDown(document.body);
   await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole('status', { name: 'work: Saved' })).toBeVisible();
+  expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
 });
 
 it('closes an unchanged server without probing it', async () => {

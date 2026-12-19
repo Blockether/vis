@@ -84,11 +84,15 @@ it('saves on blur to this gateway and adopts its normalized response', async () 
   expect(field).toHaveAttribute('maxlength', '80');
   fireEvent.change(field, { target: { value: '  Grace  ' } });
   expect(save).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Display name: Unsaved')).toBeVisible();
   fireEvent.blur(field);
   expect(save).toHaveBeenCalledExactlyOnceWith('display_name', 'value', '  Grace  ');
   expect(field).toBeDisabled();
+  expect(screen.getByLabelText('Display name: Saving…')).toBeVisible();
+  expect(screen.queryByLabelText('Display name: Saved')).toBeNull();
   expect(field.closest('form')).toHaveAttribute('aria-busy', 'true');
   finish({ ...setting, value: 'Grace' });
+  expect(await screen.findByLabelText('Display name: Saved')).toBeVisible();
   await waitFor(() =>
     expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue('Grace'),
   );
@@ -113,6 +117,7 @@ it('cancels a draft, rejects a blank name locally and retries a failed write', a
   await screen.findByText('Gateway could not save the name; retry.');
   expect(field).toHaveValue('Grace');
   expect(field).not.toBeDisabled();
+  expect(screen.getByLabelText('Display name: Not saved')).toBeVisible();
   fireEvent.pointerDown(document.body);
   expect(save).toHaveBeenCalledTimes(1);
   fireEvent.submit(field.closest('form')!);

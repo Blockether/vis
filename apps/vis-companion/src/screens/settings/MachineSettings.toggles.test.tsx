@@ -199,10 +199,13 @@ it('keeps each machine row independent, and ignores a catalog older than a saved
   await userEvent.click(screen.getByRole('option', { name: 'fast' }));
   await waitFor(() => expect(select).toBeEnabled());
   expect(control).toBeDisabled();
+  expect(screen.getByLabelText('Alerts: Saving…')).toBeVisible();
+  expect(screen.getByLabelText('Sample mode: Saved')).toBeVisible();
   await act(async () => finishRead(catalog));
   expect(select).toHaveTextContent('fast');
   refuse(new Error('Switch refused'));
   await screen.findByText('Switch refused');
+  expect(screen.getByLabelText('Alerts: Not saved')).toBeVisible();
   expect(control).toBeEnabled();
   expect(control).toBeChecked();
 });
@@ -257,8 +260,10 @@ describe('enum setting dropdown', () => {
     await userEvent.click(screen.getByRole('option', { name: 'fast' }));
     expect(select).toBeDisabled();
     expect(select).toHaveTextContent('fast');
+    expect(screen.getByLabelText('Sample mode: Saving…')).toBeVisible();
     expect(save).toHaveBeenCalledTimes(1);
     finish({ ...backend, value: 'safe' });
+    expect(await screen.findByLabelText('Sample mode: Saved')).toBeVisible();
     await waitFor(() => expect(select).toHaveTextContent('safe'));
     expect(select).toBeEnabled();
   });
@@ -375,6 +380,7 @@ describe('typed settings', () => {
 
     await userEvent.type(field, '45');
     expect(form.queryByRole('alert')).toBeNull();
+    expect(form.getByLabelText('Maximum turns: Unsaved')).toBeVisible();
     expect(save).not.toHaveBeenCalled();
     fireEvent.blur(field);
     expect(save).toHaveBeenCalledWith('max_turns', 'value', 45);

@@ -197,11 +197,14 @@ it('shows the edited preset before the gateway confirms it', async () => {
   const name = screen.getByRole('textbox', { name: 'Name' });
   await actor.clear(name);
   await actor.type(name, 'Night');
+  expect(screen.getByRole('status', { name: 'Sound preset: Unsaved' })).toBeVisible();
   await actor.click(document.body);
+  expect(screen.getByRole('status', { name: 'Sound preset: Saving…' })).toBeVisible();
   expect(picker).toHaveTextContent('Night');
   expect(picker).toBeDisabled();
   confirm({ ...row, value: { active: 'Night', custom: [{ ...fixture.row.value.custom[0], name: 'Night' }] } });
   await waitFor(() => expect(picker).toBeEnabled());
+  expect(screen.getByRole('status', { name: 'Sound preset: Saved' })).toBeVisible();
   expect(picker).toHaveTextContent('Night');
 });
 
@@ -216,6 +219,7 @@ it('shows the gateway refusal at the presets editor and keeps the form open', as
   await actor.type(finish, '~/no-such-file.wav');
   await actor.click(document.body);
   expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+  expect(screen.getByRole('status', { name: 'Sound preset: Not saved' })).toBeVisible();
   expect(screen.getByRole('form', { name: 'New preset' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: /Finish/ })).toHaveValue('~/no-such-file.wav');
 });

@@ -1,3 +1,4 @@
+import { useSaveStatus } from '@/components/ui/use-save-status';
 import { FormLabel } from '@/components/ui/form-label';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -157,9 +158,10 @@ export function VoicesPanel({
     return () => window.clearTimeout(timer);
   }, [catalogue, load]);
 
+  const voiceSave = useSaveStatus();
   async function chooseVoice(id: string | null) {
     cancelAudition();
-    await onChange(() => setSpeechGatewayVoice(id));
+    await voiceSave.track(() => onChange(() => setSpeechGatewayVoice(id)), (error) => setErr(error.message));
   }
 
   /** Samples and custom text share one cancellable preview; neither saves a preference. */
@@ -342,7 +344,7 @@ export function VoicesPanel({
     (!selectedVoice?.model || selectedVoice.model.status === 'ready');
 
   return (
-    <SettingsChoiceGroup label="Voices" isNested>
+    <SettingsChoiceGroup label="Voices" status={voiceSave.status} isNested>
       <div>
         {(err || note) && (
           <div className="space-y-(--layout-sm) py-(--layout-md) pl-(--layout-nested) pr-(--layout-gutter)">
@@ -1002,24 +1004,21 @@ export function SpeechEnginesPanel({
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [client, movingAsr, movingTts, readOne]);
 
-  async function choose(direction: 'asr' | 'tts', engine: string | null) {
-    try {
-      await onChange(() =>
-        direction === 'asr' ? setSpeechAsrEngine(engine) : setSpeechTtsEngine(engine),
-      );
-      setErr(null);
-    } catch (cause) {
-      setErr((cause as Error).message);
-    }
+  const asrSave = useSaveStatus();
+  const ttsSave = useSaveStatus();
+  const deviceSave = useSaveStatus();
+  const rateSave = useSaveStatus();
+
+  function chooseDeviceSetting(write: () => Promise<void>, save = deviceSave) {
+    setErr(null);
+    return save.track(() => onChange(write), (error) => setErr(error.message));
   }
 
-  async function chooseDeviceSetting(write: () => Promise<void>) {
-    try {
-      await onChange(write);
-      setErr(null);
-    } catch (cause) {
-      setErr((cause as Error).message);
-    }
+  function choose(direction: 'asr' | 'tts', engine: string | null) {
+    return chooseDeviceSetting(
+      () => direction === 'asr' ? setSpeechAsrEngine(engine) : setSpeechTtsEngine(engine),
+      direction === 'asr' ? asrSave : ttsSave,
+    );
   }
 
   async function playDeviceVoice(voiceId: string | null) {
@@ -1104,7 +1103,7 @@ export function SpeechEnginesPanel({
       <div>
         <SettingsDisclosure
           icon={<MicIcon className="size-4" />}
-          label="Speech to text"
+          label="Speech to text" status={asrSave.status}
           value={asrLabel}
           isOpen={open === 'asr'}
           aria-controls="speech-asr-engines"
@@ -1152,7 +1151,7 @@ export function SpeechEnginesPanel({
       <div>
         <SettingsDisclosure
           icon={<SpeakerIcon className="size-4" />}
-          label="Text to speech"
+          label="Text to speech" status={ttsSave.status}
           value={ttsLabel}
           isOpen={open === 'tts'}
           aria-controls="speech-tts-engines"
@@ -1187,7 +1186,7 @@ export function SpeechEnginesPanel({
                     </div>
                   )}
                   {voices !== null && voices.length > 0 && (
-                    <SettingsChoiceGroup label="Voices" isNested>
+                    <SettingsChoiceGroup label="Voices" status={deviceSave.status} isNested>
                       <div className="grid grid-cols-1 gap-(--layout-pixel) bg-edge">
                         <ItemChoiceCell
                           title="System default"
@@ -1255,7 +1254,7 @@ export function SpeechEnginesPanel({
                       )}
                     </SettingsChoiceGroup>
                   )}
-                  <SettingsChoiceGroup label="Speech rate" isNested>
+                  <SettingsChoiceGroup label="Speech rate" status={rateSave.status} isNested>
                     <div className="grid grid-cols-3 gap-(--layout-pixel) bg-edge">
                       {SPEECH_RATES.map((rate) => (
                         <ItemChoiceCell
@@ -1263,7 +1262,7 @@ export function SpeechEnginesPanel({
                           title={`${rate}×`}
                           sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
                           selected={prefs.rate === rate}
-                          onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate))}
+                          onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate), rateSave)}
                         />
                       ))}
                     </div>

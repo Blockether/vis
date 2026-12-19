@@ -81,8 +81,30 @@ it('connects this machine from the desktop window', async () => {
   const verb = await screen.findByRole('switch', { name: 'Notifications from buildbox: off' });
 
   expect(screen.getByText('Notifications')).toHaveClass('type-label', 'emphasis-label', 'casing-original');
+  await waitFor(() => expect(verb).toBeEnabled());
+  expect(screen.queryByRole('status', { name: /Notifications:/ })).toBeNull();
   fireEvent.click(verb);
+  expect(screen.getByRole('status', { name: 'Notifications: Saving…' })).toBeVisible();
+  expect(verb).toBeChecked();
+  expect(verb).toBeDisabled();
 
-  await waitFor(async () => expect(await getGatewayNotify(MACHINE)).toBe(true));
+  expect(await screen.findByRole('status', { name: 'Notifications: Saved' })).toBeVisible();
+  expect(await getGatewayNotify(MACHINE)).toBe(true);
+  fireEvent.click(verb);
+  expect(verb).not.toBeChecked();
+  expect(await screen.findByRole('status', { name: 'Notifications: Saved' })).toBeVisible();
+  expect(await getGatewayNotify(MACHINE)).toBe(false);
 });
 
+
+it('rolls back the switch when desktop permission is refused', async () => {
+  panel();
+  const control = await screen.findByRole('switch', { name: 'Notifications from buildbox: off' });
+  await waitFor(() => expect(control).toBeEnabled());
+  (window as DesktopWindow).__TAURI__!.core.invoke.mockResolvedValueOnce('denied');
+  fireEvent.click(control);
+  expect(control).toBeChecked();
+  expect(await screen.findByRole('status', { name: 'Notifications: Not saved' })).toBeVisible();
+  expect(control).not.toBeChecked();
+  expect(await getGatewayNotify(MACHINE)).toBe(false);
+});

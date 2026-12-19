@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { useSaveStatus, type SaveStatus } from '@/components/ui/use-save-status';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Text } from '@/components/ui/text';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
@@ -80,7 +82,8 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
   // Nothing may be reported until the browser has answered: "Not connected"
   // rendered before the first read is a verdict about a question not yet asked.
   const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState<'enable' | 'disable' | null>(null);
+  const { status, setStatus } = useSaveStatus();
+  const [requested, setRequested] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const supported = isWebPushSupported();
 
@@ -102,11 +105,12 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
   }, [gateway.url]);
 
   const enable = useCallback(async () => {
-    setBusy('enable');
+    setRequested(true);
+    setStatus('saving');
     setErr(null);
     if (!supported) {
       setErr('This browser does not support background Web Push.');
-      setBusy(null);
+      setStatus('error');
       return;
     }
     try {
@@ -114,6 +118,7 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
       setPerm(permission);
       if (permission !== 'granted') {
         setErr('Notifications are blocked in this browser. Allow them in browser settings first.');
+        setStatus('error');
       } else {
         const target = new GatewayClient(gateway).pushTarget();
         const status = await target.status();
@@ -125,15 +130,17 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
         await applyLocalGatewayNotify(gateway.url, true);
         setSubscription(next);
         setNotify(true);
+        setStatus('saved');
       }
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
+      setStatus('error');
     }
-    setBusy(null);
-  }, [gateway, supported]);
+  }, [setStatus, gateway, supported]);
 
   const disable = useCallback(async () => {
-    setBusy('disable');
+    setRequested(false);
+    setStatus('saving');
     setErr(null);
     try {
       let current = subscription;
@@ -141,11 +148,12 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
       if (current) await unregisterWebPushForGateway(gateway, current);
       await applyLocalGatewayNotify(gateway.url, false);
       setNotify(false);
+      setStatus('saved');
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
+      setStatus('error');
     }
-    setBusy(null);
-  }, [gateway, subscription]);
+  }, [setStatus, gateway, subscription]);
 
   const notifying = supported && notify && perm === 'granted' && subscription !== null;
   const machine = gateway.label ?? gatewayHost(gateway.url);
@@ -173,10 +181,10 @@ function WebNotificationsPanel({ gateway, children }: { gateway: GatewayConn; ch
         <NotifyConnectionSwitch
           blockedHint={blocked ? "Allow notifications in your browser settings to connect this device." : undefined}
           machine={machine}
-          isOn={shown ?? false}
-          isBusy={busy !== null}
+          isOn={status === 'saving' ? requested : shown ?? false}
+          status={status}
           isChecking={shown === null}
-          disabled={!supported || blocked || shown === null || busy !== null}
+          disabled={!supported || blocked || shown === null}
           // The mark on the control is what the press must do, so a band painted
           // from the remembered verdict acts on THAT, not on a load still in flight.
           onClick={() => void (shown ? disable() : enable())}
@@ -208,7 +216,8 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
   // Nothing may be reported until the host has answered: "Not connected" rendered before the
   // first read is a verdict about a question not yet asked.
   const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState<'enable' | 'disable' | null>(null);
+  const { status, setStatus } = useSaveStatus();
+  const [requested, setRequested] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -228,34 +237,41 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
   }, [gateway.url]);
 
   const enable = useCallback(async () => {
-    setBusy('enable');
+    setRequested(true);
+    setStatus('saving');
     setErr(null);
     try {
       const permission = await requestDesktopNotificationPermission();
       setPerm(permission);
-      if (permission === 'unsupported') {
-        setErr('This window cannot raise system alerts.');
+      if (permission !== 'granted') {
+        setErr(permission === 'unsupported'
+          ? 'This window cannot raise system alerts.'
+          : 'Allow notifications for Vis in System Settings on your Mac.');
+        setStatus('error');
       } else {
         await applyLocalGatewayNotify(gateway.url, true);
         setNotify(true);
+        setStatus('saved');
       }
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
+      setStatus('error');
     }
-    setBusy(null);
-  }, [gateway.url]);
+  }, [setStatus, gateway.url]);
 
   const disable = useCallback(async () => {
-    setBusy('disable');
+    setRequested(false);
+    setStatus('saving');
     setErr(null);
     try {
       await applyLocalGatewayNotify(gateway.url, false);
       setNotify(false);
+      setStatus('saved');
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : String(cause));
+      setStatus('error');
     }
-    setBusy(null);
-  }, [gateway.url]);
+  }, [setStatus, gateway.url]);
 
   const blocked = perm === 'denied';
   const notifying = notify && !blocked && perm !== 'unsupported';
@@ -278,10 +294,10 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
         <NotifyConnectionSwitch
           blockedHint={blocked ? "Allow notifications for Vis in System Settings on your Mac." : undefined}
           machine={machine}
-          isOn={shown ?? false}
-          isBusy={busy !== null}
+          isOn={status === 'saving' ? requested : shown ?? false}
+          status={status}
           isChecking={shown === null}
-          disabled={blocked || shown === null || busy !== null}
+          disabled={blocked || shown === null}
           onClick={() => void (shown ? disable() : enable())}
         />
       }
@@ -313,7 +329,8 @@ export function NativeNotificationsPanel({
   const [devices, setDevices] = useState<PushDevice[] | null>(seed?.devices ?? null);
   const [perm, setPerm] = useState<PushPermission>('unsupported');
   const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'enable' | 'disable' | null>(null);
+  const { status, setStatus } = useSaveStatus();
+  const [requested, setRequested] = useState(false);
   // An OLDER gateway simply has no /v1/devices route. That is not an error the
   // user can act on — it is a missing capability upstream — so the whole panel
   // (and every button in it) disappears instead of offering calls that 404.
@@ -390,26 +407,25 @@ export function NativeNotificationsPanel({
   const supported = isPushSupported();
 
   const enable = useCallback(async () => {
-    setBusy('enable');
+    setRequested(true);
+    setStatus('saving');
     setErr(null);
-    await (async () => {
-      try {
-        const fresh = await acquirePushToken();
-        await applyGatewayNotify(gateway.url, true, () =>
-          registerForPush(deviceRegistration(fresh), client.pushTarget()),
-        );
-        setNotify(true);
-        await load();
-      } catch (e) {
-        // This device's answer may already be stored even though the machine refused
-        // the call, so show what this device WILL do once it can reach it again.
-        setNotify(await getGatewayNotify(gateway.url));
-        setErr(e instanceof GatewayError ? e.message : (e as Error).message);
-      }
-    })().finally(() => {
-      setBusy(null);
-    });
-  }, [client, gateway.url, load]);
+    try {
+      const fresh = await acquirePushToken();
+      await applyGatewayNotify(gateway.url, true, () =>
+        registerForPush(deviceRegistration(fresh), client.pushTarget()),
+      );
+      setNotify(true);
+      await load();
+      setStatus('saved');
+    } catch (e) {
+      // This device's answer may already be stored even though the machine refused
+      // the call, so show what this device WILL do once it can reach it again.
+      setNotify(await getGatewayNotify(gateway.url));
+      setErr(e instanceof GatewayError ? e.message : (e as Error).message);
+      setStatus('error');
+    }
+  }, [client, gateway.url, load, setStatus]);
 
   const disable = useCallback(async () => {
     // Never gated on holding the OS token: this machine may know this device by
@@ -418,23 +434,22 @@ export function NativeNotificationsPanel({
     // id the machine could have filed it under, and the answer is stored first
     // so an unreachable machine is still silenced by the next sweep.
     const current = cachedPushToken() ?? '';
-    setBusy('disable');
+    setRequested(false);
+    setStatus('saving');
     setErr(null);
-    await (async () => {
-      try {
-        await applyGatewayNotify(gateway.url, false, () =>
-          unregisterFromPush(current, client.pushTarget()),
-        );
-        setNotify(false);
-        await load();
-      } catch (e) {
-        setNotify(await getGatewayNotify(gateway.url));
-        setErr(e instanceof GatewayError ? e.message : (e as Error).message);
-      }
-    })().finally(() => {
-      setBusy(null);
-    });
-  }, [client, gateway.url, load]);
+    try {
+      await applyGatewayNotify(gateway.url, false, () =>
+        unregisterFromPush(current, client.pushTarget()),
+      );
+      setNotify(false);
+      await load();
+      setStatus('saved');
+    } catch (e) {
+      setNotify(await getGatewayNotify(gateway.url));
+      setErr(e instanceof GatewayError ? e.message : (e as Error).message);
+      setStatus('error');
+    }
+  }, [client, gateway.url, load, setStatus]);
 
   // Push has two independent halves; this device only cares about its own. An
   // iOS-only gateway can sign for an iPhone and not for a Pixel, so the verdict
@@ -495,10 +510,10 @@ export function NativeNotificationsPanel({
         <NotifyConnectionSwitch
           blockedHint={blocked ? "Allow notifications for Vis in system settings to connect this device." : undefined}
           machine={machine}
-          isOn={shown ?? false}
-          isBusy={busy !== null}
+          isOn={status === 'saving' ? requested : shown ?? false}
+          status={status}
           isChecking={checking}
-          disabled={!supported || !available || blocked || checking || busy !== null}
+          disabled={!supported || !available || blocked || checking}
           // The mark on the control is what the press must do, so a band painted
           // from the remembered verdict acts on THAT, not on a load still in flight.
           onClick={() => void (shown ? disable() : enable())}
@@ -593,7 +608,7 @@ function NotifyConnectionSwitch({
   blockedHint,
   machine,
   isOn,
-  isBusy = false,
+  status,
   isChecking = false,
   disabled = false,
   onClick,
@@ -602,13 +617,13 @@ function NotifyConnectionSwitch({
   /** The paired machine this control speaks for; it names itself in the sentence. */
   machine: string;
   isOn: boolean;
-  isBusy?: boolean;
+  status: SaveStatus;
   /** Before the first answer lands, what this device is registered for is unknown. */
   isChecking?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }) {
-  const isWaiting = isBusy || isChecking;
+  const isWaiting = status === 'saving' || isChecking;
   // The pointer gets the whole sentence, because a switch says WHICH WAY it will go
   // and not what that means; a screen reader gets the setting's name and its state
   // from the control itself.
@@ -625,12 +640,13 @@ function NotifyConnectionSwitch({
           <SettingInfo label="Notifications" hint={blockedHint} />
         </span>
       )}
+      <SaveIndicator label="Notifications" status={status} />
       <Switch
         label={`Notifications from ${machine}`}
         checked={isOn}
         isBusy={isWaiting}
         title={action}
-        disabled={disabled}
+        disabled={disabled || isWaiting}
         onCheckedChange={onClick}
       />
     </span>

@@ -1,3 +1,5 @@
+import { SaveIndicator } from '@/components/ui/save-status';
+import { type SaveStatus } from '@/components/ui/use-save-status';
 import type { ReactNode } from 'react';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Button } from '@/components/ui/button';
@@ -13,44 +15,46 @@ const palettes = [
 ];
 
 const picker = 'w-44 max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
-export function GeneralRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label">{label}</Text>
         <SettingInfo label={label} hint={hint} />
+        <SaveIndicator status={status} label={label} />
       </div>
       {children}
     </div>
   );
 }
 
-export function AppearanceRows({ show, theme, value, busy, onTheme, onChange }: {
+export function AppearanceRows({ show, theme, value, status, onTheme, onChange }: {
   show: ReturnType<typeof appearanceMatches>;
   theme: string;
   value: Appearance;
-  busy: boolean;
+  status: Record<'theme' | 'font' | 'accent', SaveStatus>;
   onTheme: (theme: string) => void;
   onChange: (value: Appearance) => void;
 }) {
+  const busy = status.font === 'saving' || status.accent === 'saving';
   return (
     <div className="min-w-0">
       {show.theme && (
-        <GeneralRow label="Theme">
-          <Select aria-label="Theme" className={picker} options={palettes} value={theme} disabled={busy} onValueChange={onTheme} />
+        <GeneralRow label="Theme" status={status.theme}>
+          <Select aria-label="Theme" className={picker} options={palettes} value={theme} disabled={status.theme === 'saving'} onValueChange={onTheme} />
         </GeneralRow>
       )}
       {show.font && (
-        <GeneralRow label="Font">
-          <Select aria-label="Font" className={picker} options={FONTS} value={value.font}
+        <GeneralRow label="Font" status={status.font}>
+          <Select aria-label="Font" className={picker} disabled={busy} options={FONTS} value={value.font}
             onValueChange={(font) => onChange({ ...value, font })} />
         </GeneralRow>
       )}
       {show.accent && (
-        <GeneralRow label="Accent">
+        <GeneralRow label="Accent" status={status.accent}>
           <div role="group" aria-label="Accent color" className="-mr-(--layout-xs) flex min-w-0 flex-wrap justify-end">
             {ACCENTS.map(({ label, value: color }) => (
-              <Button key={color} variant="plain" aria-label={label} title={label}
+              <Button key={color} disabled={busy} variant="plain" aria-label={label} title={label}
                 aria-pressed={value.accent === color}
                 className="group grid h-9 w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
                 onClick={() => onChange({ ...value, accent: color })}>

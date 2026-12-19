@@ -48,7 +48,9 @@ it('puts one independent switch after the server name without a disclosure', asy
   expect(row.contains(control)).toBe(false);
   expect(control).toHaveAttribute('aria-checked', 'true');
   fireEvent.click(control);
+  expect(screen.getByRole('status', { name: 'linear: Saving…' })).toBeVisible();
   await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
+  expect(await screen.findByRole('status', { name: 'linear: Saved' })).toBeVisible();
   expect(client.setMcpServerEnabled).toHaveBeenCalledExactlyOnceWith('linear', false, undefined);
   expect(row).not.toHaveAttribute('aria-expanded');
   fireEvent.click(row);
@@ -162,4 +164,13 @@ it('shows enable intent while busy without changing runtime status, then rolls b
   await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
   expect(client.setMcpServerEnabled).toHaveBeenCalledTimes(2);
   expect(screen.queryByText('Could not save MCP server')).toBeNull();
+});
+
+it('marks a failed switch on the server row and rolls back its state', async () => {
+  const { client, control } = await openServer();
+  client.setMcpServerEnabled.mockRejectedValueOnce(new Error('Unavailable'));
+  fireEvent.click(control);
+  expect(control).not.toBeChecked();
+  expect(await screen.findByRole('status', { name: 'linear: Not saved' })).toBeVisible();
+  expect(control).toBeChecked();
 });

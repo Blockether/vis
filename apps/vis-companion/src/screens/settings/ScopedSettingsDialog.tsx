@@ -85,7 +85,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
         // Keep the acknowledged row if a follow-up read of dependent settings fails.
         void reread({ background: true });
         if (saved.change_error) setError(saved.change_error);
-        return true;
+        return !saved.change_error;
       } catch (err) {
         setError(settingWriteMessage((err as Error).message, toggle, value));
         return false;
@@ -141,7 +141,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
   const row = (toggle: Toggle, head?: SettingHead) => settingTree(toggle, (setting) => (
     <SettingRow key={setting.id} toggle={setting} head={setting === toggle ? head : undefined} busy={pending !== null}
       preview={pending?.id === setting.id ? pending.preview : undefined}
-      onToggle={() => void save(setting, 'toggle')} onPick={(value) => save(setting, 'value', value)} onInherit={() => void save(setting, 'inherit')}
+      onToggle={() => save(setting, 'toggle')} onPick={(value) => save(setting, 'value', value)} onInherit={() => save(setting, 'inherit')}
       onRemove={() => save(setting, 'inherit')}
       onOpenSettings={setting.decided_in && canOpen(setting.decided_in) ? openSettings : undefined} />
   ));
