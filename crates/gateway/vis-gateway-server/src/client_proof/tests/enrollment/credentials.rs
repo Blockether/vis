@@ -1,6 +1,23 @@
 use super::*;
 use crate::client_proof::credentials::{Approved, Credential, Exchange, client};
-use vis_store_sqlite::credentials::Credentials;
+use vis_store_sqlite::credentials::{Anchor, Credentials, empty_seal};
+
+// Serial workers simulate a separate host slot. Never use a sibling file
+// as the trusted anchor in a deployment.
+struct Slot(std::path::PathBuf);
+
+impl Anchor for Slot {
+    fn current(&self, expected: Head) -> bool {
+        std::fs::read(&self.0).is_ok_and(|bytes| bytes == expected)
+    }
+    fn advance(&mut self, expected: Head, next: Head) -> bool {
+        self.current(expected) && std::fs::write(&self.0, next).is_ok()
+    }
+}
+
+fn ledger(dir: &std::path::Path) -> vis_store_sqlite::Result<Credentials> {
+    Credentials::open(dir, Slot(dir.join("host-slot")))
+}
 
 impl Approved for Host {
     fn approved(&self, id: IdentityId) -> Result<Target, Invalid> {
@@ -49,7 +66,8 @@ fn finish(
 #[test]
 fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     let (_, dir) = crate::host::runtime::scratch::create("vis-auth-").unwrap();
-    let open = || Credentials::open(&dir).unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let open = || ledger(&dir).unwrap();
     let mut db = open();
     let gateway = history(Kind::Gateway, 1, 2);
     let human = history(Kind::Human, 3, 4);
@@ -119,6 +137,8 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     let rotated = login(&mut db, &a, &registry, 9);
     rotated.validate(&db, t, &a, &registry).unwrap();
     let pending = Exchange::issue(&db, t, &a, &registry, None).unwrap();
+    let file = dir.join("client-credentials.sqlite");
+    let backup = std::fs::read(&file).unwrap();
     db.revoke(client(t).unwrap()).unwrap();
     assert!(finish(pending, &mut db, &a, &registry, 9).is_err());
     drop(db);
@@ -128,6 +148,18 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     assert!(Exchange::issue(&db, t, &a, &registry, None).is_err());
     unrelated.validate(&db, u, &b, &registry).unwrap();
     drop(db);
+    let slot = dir.join("host-slot");
+    let current = std::fs::read(&slot).unwrap();
+    let mut db = open();
+    std::fs::remove_file(&slot).unwrap();
+    assert!(unrelated.validate(&db, u, &b, &registry).is_err());
+    assert!(db.revoke(client(u).unwrap()).is_err());
+    drop(db);
+    assert!(ledger(&dir).is_err());
+    std::fs::write(slot, current).unwrap();
+    unrelated.validate(&open(), u, &b, &registry).unwrap();
+    std::fs::write(file, backup).unwrap();
+    assert!(ledger(&dir).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -193,7 +225,7 @@ fn rotation_record(bytes: &[u8]) -> Record {
 }
 
 fn worker(phase: &str, dir: &std::path::Path) {
-    let mut db = Credentials::open(dir).unwrap();
+    let mut db = ledger(dir).unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
     let human = history(Kind::Human, 3, 4);
     let mut first = history(Kind::Client, 5, 6);
@@ -303,7 +335,8 @@ fn credential_ledger_across_processes() {
         human: &human,
         client: &other,
     };
-    let mut db = Credentials::open(&dir).unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let mut db = ledger(&dir).unwrap();
     let t = enroll(&mut db, &mut registry, &a, 5);
     let u = enroll(&mut db, &mut registry, &b, 7);
     let saved = snapshot(&registry.rows[0]);
@@ -337,7 +370,7 @@ fn credential_ledger_across_processes() {
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{phase}: {output:?}"
         );
-        let db = Credentials::open(&dir).unwrap();
+        let db = ledger(&dir).unwrap();
         assert_eq!(db.generation(client(t).unwrap(), None).ok(), expected);
         unrelated.validate(&db, u, &b, &registry).unwrap();
     }
