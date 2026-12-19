@@ -292,7 +292,7 @@ function failure(verb: FileVerb, kind: FileKind, name: string, cause: unknown): 
  * floats over the body, which must be the `relative` box that `notice` is
  * rendered in.
  */
-export function useFileActions(source: ArtifactShareSource | null): {
+export function useFileActions(source: ArtifactShareSource | null, layout: 'band' | 'icon' = 'band'): {
   cells: ReactNode;
   notice: ReactNode;
 } {
@@ -338,11 +338,12 @@ export function useFileActions(source: ArtifactShareSource | null): {
     return (
       <Button
         key={verb}
-        variant="band"
+        variant={layout === 'icon' ? 'ghost' : 'band'}
+        size={layout === 'icon' ? 'icon' : 'default'}
         disabled={isBusy}
         aria-busy={isPressed && isBusy}
         title={text}
-        className={isFailed ? 'bg-warn-surface' : undefined}
+        className={isFailed ? (layout === 'icon' ? 'text-err-ink' : 'bg-warn-surface') : undefined}
         onClick={() => run(verb)}
       >
         <span className="flex items-center gap-2">

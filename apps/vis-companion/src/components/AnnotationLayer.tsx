@@ -578,7 +578,7 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
 ];
 
-const CHOSEN = 'size-[var(--cell)] rounded-full after:size-full aria-pressed:bg-accent/15 aria-pressed:text-accent-ink';
+const CHOSEN = 'aria-pressed:text-accent-ink';
 
 const figures = [
   { tool: 'shape', label: 'Rectangle', path: 'M3 5H21V19H3Z' },
@@ -609,14 +609,13 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
         onClick={onShapes}
       >
         <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
-        <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
+        <span aria-hidden="true" className="pointer-events-none absolute top-full left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
       </Button>
       {shapesOpen && (
-        <div role="group" aria-label="Shapes" className="absolute bottom-full left-1/2 z-30 mb-3 grid w-36 -translate-x-1/2 border border-dialog-edge bg-panel p-1 shadow-float">
+        <div role="group" aria-label="Shapes" className="absolute bottom-full left-1/2 z-30 mb-6 grid w-36 -translate-x-1/2 border border-dialog-edge bg-panel p-1 shadow-float">
           {figures.map((item) => (
             <Button variant="plain" nativeClick type="button" key={item.tool} aria-label={item.label} className="flex h-11 items-center gap-2 px-2 text-sm hover:text-accent-ink"
               onClick={() => onTool(item.tool)}>
-              <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
               {item.label}
             </Button>
           ))}
@@ -630,7 +629,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
 export function ToolPicker(props: ToolPickerProps) {
   const { tool, onTool } = props;
   return (
-    <div role="group" aria-label="Drawing tools" className="flex items-center">
+    <div role="group" aria-label="Drawing tools" className="flex items-center gap-[var(--tool-gap)]">
       {TOOLS.map((item) => item.tool === 'shape' ? (
         <ShapePicker key={item.tool} {...props} />
       ) : (
@@ -665,7 +664,7 @@ export function HistoryButtons({
   onRedo: () => void;
 }) {
   return (
-    <div className="flex items-center rounded-full border border-dialog-edge bg-panel/95 shadow-float [&>button]:size-10 [&>button]:after:size-full" role="group" aria-label="History">
+    <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="History">
       <Button
         type="button"
         size="icon"
@@ -702,12 +701,12 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
     <div
       role="group"
       aria-label="Pen colours"
-      className="flex min-w-0 items-center gap-2 overflow-x-auto px-1.5 py-1.5"
+      className="flex items-center gap-4"
     >
       <label
         title="Custom colour"
         className={cn(
-          'relative size-6 shrink-0 rounded-full cursor-pointer border border-edge-strong bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)] mouse:size-5',
+          'relative size-6 shrink-0 cursor-pointer border border-edge-strong bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)] mouse:size-5',
           custom && ring,
         )}
       >
@@ -726,7 +725,7 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
           variant="plain"
           nativeClick
           className={cn(
-            'size-6 shrink-0 rounded-full border border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:size-5',
+            'size-6 shrink-0 border border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:size-5',
             color === pen.value && ring,
           )}
           style={{ backgroundColor: pen.value }}
@@ -760,7 +759,7 @@ export function EditorSlider({
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}
-        className="h-10 min-w-0 flex-1 appearance-auto accent-accent"
+        className="h-10 min-w-0 flex-1 appearance-none bg-transparent bg-[linear-gradient(var(--color-dialog-hint),var(--color-dialog-hint))] bg-size-[100%_2px] bg-center bg-no-repeat [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:bg-accent [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-accent"
         min={min}
         max={max}
         step={step}

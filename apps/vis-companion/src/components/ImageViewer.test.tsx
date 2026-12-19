@@ -155,6 +155,28 @@ describe('ImageViewer', () => {
     expect(control('Triangle').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('uses square corners and bare icons, including active tools and crop actions', () => {
+    const check = () => {
+      const dialog = document.querySelector('[role="dialog"]')!;
+      for (const element of dialog.querySelectorAll('[class]')) {
+        expect(element.getAttribute('class')).not.toMatch(/(?:^|[ :])rounded(?!-none)(?:-| |$)/);
+      }
+      for (const icon of dialog.querySelectorAll('button svg')) {
+        const button = icon.closest('button')!;
+        expect(button.className.replace(/\S*before:\S*/g, '')).not.toMatch(/(?:^|[ :])(?:bg-(?!transparent)|p[xytrbl]?-(?!0))/);
+        expect(button.className).not.toMatch(/(?:^| )size-(?!auto)/);
+      }
+      for (const strip of dialog.querySelectorAll('[data-slot="viewer-island"], [data-slot="viewer-bar"], [data-slot="viewer-file-actions"], [aria-label="History"]')) {
+        expect(strip.className).not.toMatch(/(?:^| )(?:bg-|p[xytrbl]?-|shadow-|backdrop-)/);
+      }
+    };
+    check();
+    act(() => control('Pen').click());
+    check();
+    act(() => control('Crop').click());
+    check();
+  });
+
   it('keeps drawing tools in one floating strip and reveals one panel at a time', () => {
     const strip = document.querySelector('[data-slot="viewer-island"]');
     for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Pen colour', 'Adjustments']) {

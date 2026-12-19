@@ -17,6 +17,13 @@
 - One interface. Drop the old one at cutover. No version names or compatibility shims.
 - Manual: `resources/vis-docs/`; read `.agents/skills/vis-docs/SKILL.md` first.
 
+## Companion UI
+- Keep corners square on phone and desktop. No rounded controls, pills, panels, menus or swatches.
+- Icon buttons show only the glyph. No background, border, box, shadow or padding on the icon
+  or its toolbar. Use ink colour for hover, pressed and selected states.
+- Space icons with the row's gap. Keep the hit area invisible with the shared icon button.
+- Keep these rules when adapting a mockup. Test the rendered controls, including open and active states.
+
 ## Work
 - Bug a person could see -> first a test that fails without the fix. Snapshot test fails -> fix the code.
 - New dependency -> a row in `docs/deps/<crate>.md`: why, and its size cost.
