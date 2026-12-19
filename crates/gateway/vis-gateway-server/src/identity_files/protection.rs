@@ -228,6 +228,19 @@ impl<'a> Secrets<'a> {
     pub(super) fn owner(&self) -> Custodian {
         self.slot.owner
     }
+    #[cfg(feature = "identity-bootstrap")]
+    pub(super) fn check_external_pair(&self, human: &Self) -> Result<(), StoreError> {
+        // External operations use the key fingerprint without a slot or
+        // persistent reference. Different slot pins alone prove nothing here.
+        if self.provider.store().0 == crate::KeyStore::External
+            && (self.slot.id == human.slot.id
+                || self.lookup()?.ok_or(Locked)?.generation
+                    == human.lookup()?.ok_or(Locked)?.generation)
+        {
+            return Err(StoreError::Conflict);
+        }
+        Ok(())
+    }
     /// The host approves one provider per slot. Auto never tries a substitute.
     #[cfg(feature = "identity-bootstrap")]
     pub(super) fn pin(&self, requested: crate::KeyStore) -> Result<[u8; 32], StoreError> {

@@ -52,6 +52,7 @@ const OS: Policy = Policy {
 };
 #[derive(Default)]
 struct Fake {
+    reads: Cell<usize>,
     locked: Cell<bool>,
     revision: Cell<u8>,
     item: RefCell<Option<Zeroizing<Vec<u8>>>>,
@@ -62,6 +63,7 @@ impl Vault for Fake {
         "test-vault"
     }
     fn find(&self, _: Slot) -> Result<Option<Item>, StoreError> {
+        self.reads.set(self.reads.get() + 1);
         if self.locked.get() {
             return Err(Locked);
         }
@@ -191,6 +193,85 @@ impl Provider for MutablePlatform<'_> {
     fn provision(&self, slot: Slot) -> Result<(), StoreError> {
         self.vault.provision(slot)
     }
+}
+
+#[cfg(feature = "identity-bootstrap")]
+#[test]
+fn activation_denial_precedes_platform_access() {
+    use crate::{
+        KeyStore,
+        identity_files::{
+            LocalFiles,
+            bootstrap::{
+                Activation, ActivationHost, Installation, Slot as HostSlot, Startup, StoragePlan,
+            },
+        },
+    };
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    struct Consent(bool);
+    impl ActivationHost for Consent {
+        fn authorize(&mut self, plan: &StoragePlan<'_>) -> Result<(), StoreError> {
+            assert!(plan.notice().contains("keychain"));
+            if self.0 {
+                Ok(())
+            } else {
+                Err(StoreError::Conflict)
+            }
+        }
+        fn stage(&mut self, _: Installation) -> Result<[u8; 32], StoreError> {
+            Err(StoreError::Unreadable)
+        }
+        fn verify(&self, _: &Activation) -> Result<(), StoreError> {
+            panic!("no migration")
+        }
+    }
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("vis-consent-{}", std::process::id()));
+    let human = home.join("human");
+    for path in [&home, &human] {
+        fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+    }
+    let vault = Fake::default();
+    vault.locked.set(true);
+    let g = Secrets::bind(
+        Slot {
+            owner: Custodian::Gateway,
+            ..SLOT
+        },
+        OS,
+        &vault,
+    )
+    .unwrap();
+    let second = Fake::default();
+    let h = Secrets::bind(SLOT, OS, &second).unwrap();
+    let host = Startup {
+        home: &home,
+        allow_first_use: true,
+        gateway: HostSlot {
+            files: &LocalFiles::open(&home, Custodian::Gateway).unwrap(),
+            secrets: &g,
+        },
+        local: Some(HostSlot {
+            files: &LocalFiles::open(&human, Custodian::Human).unwrap(),
+            secrets: &h,
+        }),
+    };
+    let activate = |allow| host.activate(&home, KeyStore::Platform, &mut Consent(allow));
+    assert_eq!(activate(false), Err(StoreError::Conflict));
+    assert_eq!(vault.reads.get(), 0);
+    assert_eq!(activate(true), Err(Locked));
+    assert_eq!(vault.reads.get(), 1);
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
+    vault.locked.set(false);
+    assert_eq!(activate(true), Err(StoreError::Unreadable));
+    assert!(home.join("activation.pending").exists());
+    assert!(!home.join("installation.pins").exists());
+    let before = (vault.reads.get(), second.reads.get());
+    crate::unconfigured(crate::IdentityMode::Auto, KeyStore::Auto).unwrap();
+    assert_eq!(before, (vault.reads.get(), second.reads.get()));
+    fs::remove_dir_all(home).unwrap();
 }
 
 #[cfg(feature = "identity-bootstrap")]

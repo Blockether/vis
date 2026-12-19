@@ -6,6 +6,8 @@ use vis_gateway_server::identity_files::{
     protection::{Policy, Protection, Secrets},
 };
 
+#[path = "activation.rs"]
+mod activation;
 #[path = "owner.rs"]
 mod owner;
 #[path = "restart.rs"]

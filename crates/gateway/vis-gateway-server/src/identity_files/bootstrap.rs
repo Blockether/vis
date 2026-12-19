@@ -11,7 +11,9 @@ use zeroize::Zeroizing;
 
 pub mod headless;
 mod registry;
-pub use registry::{ClientLog, CredentialAnchor, Invitation, Startup};
+pub use registry::{
+    Activation, ActivationHost, ClientLog, CredentialAnchor, Invitation, Startup, StoragePlan,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Installation {

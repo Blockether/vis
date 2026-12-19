@@ -13,6 +13,8 @@ use std::{
 };
 use vis_gateway_core::ports::identity::IdentityFiles;
 
+mod activation;
+pub use activation::{Activation, ActivationHost, StoragePlan};
 mod anchor;
 mod client_log;
 mod owner;
@@ -121,6 +123,7 @@ impl Startup<'_> {
                 }
                 let locks = self.lock_slots()?;
                 if read_record(&locks.0, PINS)?.is_some()
+                    || read_record(&locks.0, activation::PENDING)?.is_some()
                     || !self.gateway.vacant()?
                     || !owner::vacant(&locks.0)?
                 {
@@ -206,6 +209,9 @@ impl Startup<'_> {
         store: KeyStore,
         first: bool,
     ) -> Result<Installation, StoreError> {
+        if read_record(gateway, activation::PENDING)?.is_some() {
+            return Err(Conflict);
+        }
         let prior = read_record(gateway, PINS)?;
         // Old remote pins can still serve, never invite or claim. They have no
         // trusted ownership state. New remote pins require that state forever.
