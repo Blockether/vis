@@ -435,6 +435,12 @@ class FileHintTest(unittest.TestCase):
             "sed -i 's/a/b/' src/lib.rs",
             "sed -E -i 's/a/b/' src/lib.rs",
             "cd ~/vis && rg -n 'fn main' crates",
+            "cd ~/vis && grep -rn 'fn main' crates | head -40",
+            "ls -R crates/lang | head -60",
+            "find src -name '*.rs'",
+            "f=src/lib.rs\ngrep -nE 'fn |struct' \"$f\"",
+            "awk 'NR>=40 && NR<=90' src/lib.rs",
+            "wc -l src/*.rs",
             "git status; cat <<'EOF' > notes.md",
         ):
             with self.subTest(command=command):
@@ -445,6 +451,10 @@ class FileHintTest(unittest.TestCase):
             "git fetch -q && git status --short",
             "cargo test -p vis-engine",
             "git log --oneline | rg fix",
+            "cargo test 2>&1 | grep FAILED | head",
+            "git ls-files | wc -l",
+            "grep-helper src",
+            "echo 'test; grep not a command'",
             "sed 's/a/b/'",
             "git grep -n cat",
             "concatenate",
@@ -453,11 +463,20 @@ class FileHintTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(processes.file_hint(command))
 
-    def test_shell_prints_the_hint_once(self):
+    def test_shell_prints_the_hint_once_per_block(self):
+        shell = processes.Shell()
+
+        async def block():
+            await asyncio.gather(shell("cat a.txt", wait=0), shell("ls", wait=0))
+
         started = {"id": "p1", "snapshot": {"status": "finished", "exit": 0}}
         with (
             patch.object(processes, "_host_async", new_callable=AsyncMock, return_value=started),
             patch("builtins.print") as printed,
         ):
-            asyncio.run(processes.Shell()("cat a.txt", wait=0))
-        printed.assert_called_once_with(processes.FILE_HINT)
+            for _ in range(2):
+                asyncio.run(block())
+                printed.assert_called_once_with(processes.FILE_HINT)
+                printed.reset_mock()
+        self.assertIn("await grep(", processes.FILE_HINT)
+        self.assertIn("await ls(", processes.FILE_HINT)

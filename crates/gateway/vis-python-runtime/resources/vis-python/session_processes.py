@@ -10,6 +10,7 @@ import session_display
 import subprocess
 import sys
 import time
+import weakref
 
 SHELL, WAIT, OPERATION = (
     "session.shell",
@@ -930,24 +931,33 @@ class Waited(tuple):
 
 
 FILE_HINT = (
-    "Hint: use show(path, start, end), grep(pattern) and edit(path, old, new) "
-    "for files, not cat, sed or rg in the shell."
+    "Use the Python tools for the next file operation: "
+    'print(await grep(pattern, paths=["src"], context=0)), '
+    'print(await ls("src", options={"depth": 2})), '
+    "print(await show(path, start, end)) or await edit(path, old, new). "
+    "Filter the returned text with splitlines()."
 )
-_FILE_COMMAND = re.compile(r"^\s*(?:cat|rg|sed\s+(?:-\w*\s+)*-\w*[ni])\b")
+_FILE_COMMAND = re.compile(
+    r"^\s*(?:cat|rg|grep|ls|find|awk|wc|sed\s+(?:-\w*\s+)*-\w*[ni])(?=\s|$)"
+)
+_QUOTED = re.compile(r'''(?:"(?:[^"\\]|\\.)*"|'[^']*')''')
 
 
 def file_hint(command):
-    """Return FILE_HINT when a shell command reads or edits files with cat, sed or rg."""
+    """Suggest file tools for commands that start a pipeline, not its filters."""
     if not isinstance(command, str):
         return None
-    for part in re.split(r"&&|\|\||;|\n", command):
-        # Only the first command of a pipeline touches files; later ones filter output.
+    for part in re.split(r"&&|\|\||;|\n", _QUOTED.sub("arg", command)):
         if _FILE_COMMAND.match(part.split("|", 1)[0]):
             return FILE_HINT
     return None
 
 
 class Shell:
+    def __init__(self):
+        # Each block gets a fresh loop. Do not keep finished loops alive.
+        self._hinted = weakref.WeakSet()
+
     async def __call__(
         self,
         command,
@@ -995,8 +1005,9 @@ class Shell:
         if stdin_open:
             options["is_stdin_open"] = True
         started = await _host_async(SHELL, options=options)
-        hint = file_hint(command)
-        if hint:
+        loop = asyncio.get_running_loop()
+        if loop not in self._hinted and (hint := file_hint(command)):
+            self._hinted.add(loop)
             print(hint)
         if detach:
             return None

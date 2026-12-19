@@ -389,7 +389,7 @@ print(*result)
 
         code = "\n".join(
             [
-                recipe(session["prompts"]["core"], "files, hits ="),
+                recipe(session["prompts"]["core"], "tree, hits ="),
                 recipe(guides["history"], "s = await read_session"),
                 "x = s.turns[0].answer",
                 "text = " + recipe(guides["history"], "await x.read()"),
@@ -397,12 +397,14 @@ print(*result)
                 recipe(guides["council_lead"], "watch ="),
                 recipe(guides["council_lead"], "batch ="),
                 recipe(guides["council_lead"], "await task.operation"),
-                "print(files, hits, s.turns[0].position, text, batch['done'])",
+                recipe(session["prompts"]["core"], "print(await grep("),
+                recipe(session["prompts"]["core"], "print(hits.splitlines()"),
+                "print(tree, hits, s.turns[0].position, text, batch['done'])",
             ]
         )
         host = self.host()
         calls = [
-            ("session.ls", [], "files"),
+            ("session.ls", ["paths", "options"], "files"),
             ("session.grep", ["query"], "hits"),
             ("session.read_session", [], HISTORY),
             ("session.read_text", ["ref", "from"], {"text": "hello", "next": None}),
@@ -427,15 +429,38 @@ print(*result)
         self.evaluate(host, 5, code, revision=2)
         for name, _, reply in calls:
             request = host.read()
+            assert request is not None
             self.assertEqual(request.get("tool"), name, request)
+            if name == "session.ls":
+                self.assertEqual(
+                    request["args"], {"paths": "src", "options": {"depth": 2}}
+                )
+            if name == "session.grep":
+                self.assertEqual(
+                    request["args"],
+                    {
+                        "query": "TODO",
+                        "paths": ["src"],
+                        "include": ["*.py"],
+                        "context": 0,
+                        "limit": 30,
+                    },
+                )
             if name == "session.task_wait":
                 self.assertEqual(
                     request["args"],
                     {"handles": [{"id": "child"}, {"id": "watch"}], "mode": "first"},
                 )
             host.send({"id": request["id"], "value": reply})
+        counts = host.read()
+        assert counts is not None
+        self.assertEqual(counts["tool"], "session.grep")
+        self.assertEqual(
+            counts["args"], {"query": ["TODO", "FIXME"], "is_files_only": True}
+        )
+        host.send({"id": counts["id"], "value": "counts"})
         result, output = self.terminal(host, 5)
-        self.assertEqual(output, "files hits 1 hello [0]\n", result)
+        self.assertEqual(output, "counts\n['hits']\nfiles hits 1 hello [0]\n", result)
 
     def test_mcp_tools_bind_natively_past_the_metadata_limit(self):
         host = self.host()
@@ -501,14 +526,14 @@ print(*result)
         self.assertIn('ctx["filesystem"]', prompts["core"])
         self.assertIn('Path("~/file").expanduser()', prompts["core"])
         for example in (
-            "`show`, `grep` and `edit` for files",
+            "`ls`, `grep`, `show` and `edit` directly for files",
             "await {{shell}}(",
             "await r.wait()",
             "{{shell}}.wait([a,b], timeout=30)",
             "{{shell}}.list()",
         ):
             self.assertIn(example, prompts["capabilities"])
-        self.assertIn("prefer", prompts["capabilities"].lower())
+        self.assertIn("r.stdout.splitlines()", prompts["capabilities"])
 
     def named_roots(self, names=("project", "library", "other")):
         """Named directories outside the scratch, each with one readable file."""
