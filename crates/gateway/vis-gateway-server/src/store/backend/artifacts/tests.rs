@@ -2,6 +2,8 @@ use super::*;
 use Action::{Fetch, List, Publish};
 
 mod decisions;
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+mod host;
 mod message;
 
 fn actor(subject: &str) -> Actor<'_> {

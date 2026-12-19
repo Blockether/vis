@@ -1,0 +1,126 @@
+//! Private, synchronous host adapter. A client proof authenticates a key, not
+//! a session owner. Only the host can supply the reviewed ownership records.
+use super::{message::Binding, *};
+use vis_codec::id::SpaceId;
+use vis_crypto::{
+    IdentityId,
+    genesis::{Genesis, HostedSession, HumanId, Kind, Participant},
+};
+use vis_store_sqlite::spaces::{Spaces, membership::Address};
+
+/// The host pins both generations when it verifies the assignment. Reassignment
+/// requires removing and re-admitting the session, not editing its owner in place.
+pub(in crate::store) struct Ownership<'a> {
+    pub space: &'a SpaceId,
+    pub owner: HumanId,
+    pub session: HostedSession<'a>,
+    pub membership: NonZeroU64,
+    pub incarnation: NonZeroU64,
+    pub expires_at: u64,
+}
+
+pub(in crate::store) fn identity(id: IdentityId) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(64);
+    for byte in id.as_bytes() {
+        write!(text, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    text
+}
+
+/// No raw archive, grant, or general fetch may escape the roster check.
+pub(in crate::store) struct Attachments<'a>(&'a Archive);
+
+impl Attachments<'_> {
+    fn admit<'a>(&self, (id, access): (&'a str, Access<'_>)) -> Result<message::Session<'a>> {
+        Ok(message::Session {
+            id,
+            request: self.0.admit(access)?,
+        })
+    }
+
+    pub(in crate::store) fn attach(
+        self,
+        council: &vis_store_sqlite::SqliteStore,
+        author: (&str, Access<'_>),
+        recipient: (&str, Access<'_>),
+        entry: vis_store::NewCouncilEntry,
+        descriptor: &Descriptor,
+    ) -> Result<i64> {
+        self.0.attach(
+            council,
+            self.admit(author)?,
+            self.admit(recipient)?,
+            entry,
+            descriptor,
+        )
+    }
+
+    pub(in crate::store) fn read_attachment(
+        self,
+        council: &vis_store_sqlite::SqliteStore,
+        reader: (&str, Access<'_>),
+        entry: i64,
+        deliver: impl FnOnce(Vec<u8>),
+    ) -> Result<()> {
+        self.0
+            .read_attachment(council, self.admit(reader)?, entry, deliver)
+    }
+}
+
+struct Reset<'a>(&'a mut Archive);
+
+impl Drop for Reset<'_> {
+    fn drop(&mut self) {
+        self.0.replace(Vec::new());
+    }
+}
+
+impl Archive {
+    /// Under the host authority lock, use a complete gateway snapshot for one
+    /// operation. Do not retain authority after returning or unwinding.
+    pub(in crate::store) fn with_sessions<T>(
+        &mut self,
+        host: &Genesis,
+        spaces: &mut Spaces,
+        owners: &[Ownership<'_>],
+        grants: Vec<Grant>,
+        operation: impl FnOnce(Attachments<'_>) -> Result<T>,
+    ) -> Result<T> {
+        self.replace(Vec::new());
+        let gateway = identity(host.id());
+        if host.kind() != Kind::Gateway || gateway != self.gateway {
+            return Err(denied());
+        }
+        let mut selected = Vec::new();
+        let mut bindings = Vec::new();
+        for row in owners {
+            let id = row.session.local_id(host).map_err(|_| denied())?;
+            let session = Address::verified(Participant::Session(row.session), host)?;
+            for (address, generation) in [
+                (Address::person(row.owner), row.membership),
+                (session, row.incarnation),
+            ] {
+                let member = spaces.membership(row.space, &address)?.ok_or_else(denied)?;
+                if member.generation().cast_unsigned() != generation.get() {
+                    return Err(denied());
+                }
+                selected.push(member);
+            }
+            bindings.push(Binding {
+                gateway: gateway.clone(),
+                scope: row.space.as_str().into(),
+                id: id.into(),
+                subject: identity(row.owner.id()),
+                membership: row.membership,
+                incarnation: row.incarnation,
+                expires_at: row.expires_at,
+            });
+        }
+        spaces.with_memberships(&gateway, &selected, || {
+            self.replace_bound(grants, bindings)?;
+            let active = Reset(self);
+            operation(Attachments(active.0))
+        })?
+    }
+}

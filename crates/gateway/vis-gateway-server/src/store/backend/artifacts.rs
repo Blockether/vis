@@ -302,6 +302,8 @@ impl Drop for Archive {
     }
 }
 
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+pub(in crate::store) mod host;
 pub(in crate::store) mod message;
 
 #[cfg(test)]

@@ -67,7 +67,7 @@ fn fingerprint(sender: &str, message_hash: &str, descriptor: &Descriptor) -> Res
 impl Archive {
     /// Supply all current sessions for this gateway, not just grant holders.
     /// On any failure invalidate queued requests and leave no authority installed.
-    pub(in crate::store) fn replace_bound(
+    pub(super) fn replace_bound(
         &mut self,
         grants: Vec<Grant>,
         bindings: Vec<Binding>,

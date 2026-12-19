@@ -200,6 +200,32 @@ impl Spaces {
         lookup(&self.db, &self.gateway, space, actor)
     }
 
+    /// Keep the selected non-guest memberships current through one synchronous
+    /// host operation. Never reenter this store or wait for network I/O inside it.
+    pub fn with_memberships<T>(
+        &mut self,
+        gateway: &str,
+        selected: &[Membership],
+        operation: impl FnOnce() -> T,
+    ) -> Result<T> {
+        if gateway != self.gateway {
+            return Err(denied());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for member in selected {
+            if member.role == Role::Guest
+                || lookup(&tx, gateway, &member.space, &member.actor)?.as_ref() != Some(member)
+            {
+                return Err(denied());
+            }
+        }
+        let result = operation();
+        tx.commit()?;
+        Ok(result)
+    }
+
     /// Bind the authenticated command to the reviewed roster. Never retry a
     /// stale command against a fresh snapshot without a new decision.
     pub fn change(&mut self, actor: &Membership, change: Change<'_>) -> Result<()> {
