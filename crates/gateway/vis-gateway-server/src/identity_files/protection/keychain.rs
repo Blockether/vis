@@ -100,6 +100,27 @@ fn decode(item: &CFType) -> Result<Item, StoreError> {
 }
 #[cfg(test)]
 #[test]
+fn startup_queries_forbid_authentication_ui() {
+    use super::Custodian;
+    let platform = Platform::private_group("A123456789.org.example.vis").unwrap();
+    // SAFETY: immutable framework constants. Inspect attributes, never call Keychain.
+    let (ui, fail) = unsafe {
+        (
+            string(kSecUseAuthenticationUI),
+            string(kSecUseAuthenticationUIFail),
+        )
+    };
+    for owner in [Custodian::Gateway, Custodian::Human] {
+        let slot = Slot { owner, id: [7; 32] };
+        for material in [None, Some([42u8; 32].as_slice())] {
+            let attrs = query(&platform, slot, material);
+            assert_eq!(attrs.get(&ui).downcast::<CFString>().unwrap(), fail);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn data_and_persistent_reference_are_required_together() {
     // SAFETY: immutable Security.framework constants. No Keychain calls.
     let (data, reference) = unsafe { (string(kSecValueData), string(kSecValuePersistentRef)) };
