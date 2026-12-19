@@ -129,6 +129,10 @@ impl History {
             .ok_or(Invalid)
     }
 
+    pub fn kind(&self) -> super::Kind {
+        self.kind
+    }
+
     pub fn id(&self) -> IdentityId {
         self.id
     }

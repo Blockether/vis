@@ -13,8 +13,14 @@ use std::{
 };
 use vis_gateway_core::ports::identity::IdentityFiles;
 
+mod owner;
+pub use owner::Invitation;
+
 const INTENT: &CStr = c"installation.intent";
 const PINS: &CStr = c"installation.pins";
+const REMOTE_UNMANAGED: u8 = 0;
+const LOCAL: u8 = 1;
+const REMOTE: u8 = 2;
 
 /// Bind to the trusted launcher home, never to an HTTP request or a bearer.
 /// The host must exclude existing external enrollment before allowing first use.
@@ -104,7 +110,10 @@ impl Startup<'_> {
                     return Err(Conflict);
                 }
                 let locks = self.lock_slots()?;
-                if read_record(&locks.0, PINS)?.is_some() || !self.gateway.vacant()? {
+                if read_record(&locks.0, PINS)?.is_some()
+                    || !self.gateway.vacant()?
+                    || !owner::vacant(&locks.0)?
+                {
                     return Err(Conflict);
                 }
                 if let Some(owner) = &self.local
@@ -149,13 +158,35 @@ impl Startup<'_> {
             return Err(Conflict);
         }
         let (gateway, _owner) = self.lock_slots()?;
-        let prior = read_record(&gateway, PINS)?;
-        if prior.is_none() && !self.allow_first_use {
+        self.open_locked(&gateway, store, self.allow_first_use)
+    }
+
+    fn open_locked(
+        &self,
+        gateway: &File,
+        store: KeyStore,
+        first: bool,
+    ) -> Result<Installation, StoreError> {
+        let prior = read_record(gateway, PINS)?;
+        // Old remote pins can still serve, never invite or claim. They have no
+        // trusted ownership state. New remote pins require that state forever.
+        let mode = match (
+            self.local.is_some(),
+            prior.as_deref().and_then(|b| b.first()),
+        ) {
+            (true, _) => LOCAL,
+            (false, Some(&REMOTE_UNMANAGED)) => REMOTE_UNMANAGED,
+            (false, _) => REMOTE,
+        };
+        if (prior.is_none() || mode != REMOTE) && !owner::vacant(gateway)? {
+            return Err(Conflict);
+        }
+        if prior.is_none() && !first {
             return Err(Corrupt);
         }
         let local = self.local.as_ref();
         let protection = ProtectionPins::select(&self.gateway, local, store)?;
-        let mut bytes = vec![u8::from(local.is_some())];
+        let mut bytes = vec![mode];
         bytes.extend_from_slice(&protection.gateway);
         if let Some(owner) = protection.owner {
             bytes.extend_from_slice(&owner);
@@ -175,8 +206,14 @@ impl Startup<'_> {
             if saved != bytes {
                 return Err(Conflict);
             }
+            if mode == REMOTE {
+                owner::read(gateway, installation.gateway)?;
+            }
             gateway.sync_all().map_err(|_| Unreadable)?;
         } else {
+            if local.is_none() {
+                owner::initialize(self.gateway.files, installation.gateway)?;
+            }
             self.gateway.files.install(PINS, &[&bytes])?;
         }
         Ok(installation)

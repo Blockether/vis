@@ -41,6 +41,7 @@
     "vis-grant-status+jws",
     "vis-new-identity-key+jws",
     "vis-new-recovery-key+jws",
-    "vis-profile+jws"
+    "vis-profile+jws",
+    "vis-installation-owner+jws"
   ]
 }

@@ -22,6 +22,7 @@ pub enum Purpose {
     NewIdentityKey,
     NewRecoveryKey,
     Profile,
+    InstallationOwner,
 }
 
 impl Purpose {
@@ -37,6 +38,7 @@ impl Purpose {
             Self::NewIdentityKey => "vis-new-identity-key+jws",
             Self::NewRecoveryKey => "vis-new-recovery-key+jws",
             Self::Profile => "vis-profile+jws",
+            Self::InstallationOwner => "vis-installation-owner+jws",
         }
     }
 }
