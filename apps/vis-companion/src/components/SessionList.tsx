@@ -749,7 +749,7 @@ export const SessionRow = memo(function SessionRow({
                   onCheckedChange={() => onPick(session.id)}
                 />
               </span>
-            ) : <HeaderActions>{disclosure}</HeaderActions>
+            ) : <HeaderActions align="center">{disclosure}</HeaderActions>
           }
         >
           {/* Hover changes the title ink; status marks retain their own meaning. */}

@@ -15,3 +15,10 @@ export const PANEL_SIZES = {
 
 /** The width in px the panel paints where the screen has room for it. */
 export const MENU_WIDTH = PANEL_SIZES.menu.width;
+
+/** Session and project context menus share the same spacing. */
+export const COMPACT_MENU = {
+  width: 216,
+  item: 'mouse:min-h-6 [&_svg]:size-3',
+  separator: 'mx-2 border-edge',
+} as const;

@@ -26,6 +26,7 @@ import {
   EditableNameField,
   HeaderActions,
   HEADER_COUNTS,
+  CONTEXT_TRIGGER,
   ICON_END,
   HOVER_MARK,
   LIST_MARK,
@@ -35,14 +36,13 @@ import {
   sessionStatusTone,
 } from '../../components/SessionNavigator';
 import { Checkbox } from '@/components/ui/checkbox';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuNote } from '@/components/ui/dropdown-menu';
-import { MENU_WIDTH, PANEL_SIZES } from '@/components/ui/menu-sizes';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuNote, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { COMPACT_MENU, MENU_WIDTH, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { ScopedSettingsScreen } from '../settings/ScopedSettingsScreen';
 import type { SettingsTarget } from '../../lib/types';
 import {
   ArchiveIcon,
   ChevronIcon,
-  CopyIcon,
   DotsIcon,
   FolderPlusIcon,
   LoadingIcon,
@@ -60,7 +60,7 @@ import {
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button, LoadMore } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '../../lib/anchored-menu';
+import { EDGE_MARGIN, menuPosition, pointerAnchor, type AnchorBox, type MenuPosition } from '../../lib/anchored-menu';
 import {
   draftMessageKey,
   EMPTY_DRAFT_MESSAGE,
@@ -127,6 +127,7 @@ type MenuStep =
   | { kind: 'delete'; id: string }
   | { kind: 'colour'; id: string }
   | { kind: 'project' }
+  | { kind: 'manage' }
   | { kind: 'drop-project' }
   | { kind: 'archive-all'; ids?: string[]; preview: string[]; working: number }
   | { kind: 'archived-all'; archived: number; working: number }
@@ -174,6 +175,7 @@ function groupSet(
 /** Whether the open menu step belongs to the project's own menu, besides its root. */
 function fromProjectMenu(step: MenuStep | undefined): boolean {
   return (
+    step?.kind === 'manage' ||
     step?.kind === 'drop-project' ||
     step?.kind === 'archive-all' ||
     step?.kind === 'archived-all' ||
@@ -187,24 +189,20 @@ function newGroupReturn(
   project: string,
 ): { label: string; back: MenuStep; next: MenuStep | 'close' } {
   return step.from
-    ? { label: `Back to ${project}`, back: { kind: 'project' }, next: 'close' }
+    ? { label: `Back to ${project}`, back: { kind: 'manage' }, next: 'close' }
     : { label: `Back to groups in ${project}`, back: { kind: 'root' }, next: { kind: 'root' } };
 }
 
-/** The group verbs of a project menu when the project paints no Groups set. */
-function FirstGroupVerbs({ isShown, onNew, onReveal }: {
-  isShown: boolean;
-  onNew: () => void;
-  onReveal: () => void;
-}) {
-  if (!isShown) return null;
-  return (
-    <>
-      <DropdownMenuItem title="New group" icon={<NewGroupIcon className="size-3.5" />} onSelect={onNew} />
-      <DropdownMenuItem title="Show archived groups" icon={<ArchiveIcon className="size-3.5" />} onSelect={onReveal} />
-    </>
-  );
+// Keep the same anchor when a compact menu opens a wider form or confirmation.
+function placeMenu(step: MenuStep, anchor: AnchorBox, point?: { x: number; y: number }) {
+  const compact = step.kind === 'project' || step.kind === 'manage';
+  const width = compact ? Math.min(COMPACT_MENU.width, window.innerWidth - 2 * EDGE_MARGIN) : MENU_WIDTH;
+  const at = menuPosition(point ? pointerAnchor(point, width) : anchor, width);
+  if (!at) return null;
+  return { step, anchor, point, at: compact ? { ...at, width } : at };
 }
+
+const projectItem = { size: 'sm', className: COMPACT_MENU.item } as const;
 
 /**
  * The row to paint for one session: what the list holds, unless this band has just
@@ -405,7 +403,11 @@ function SetHeader({
    */
   navigation?: ReactNode;
   /** The menu owned by this set, after its page controls. */
-  action?: ReactNode;
+  action?: {
+    label: string;
+    expanded: boolean;
+    open: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
+  };
   selection?: SectionSelection;
   /** Whether this set shows its archived entries instead of active ones. */
   isArchived?: boolean;
@@ -430,6 +432,11 @@ function SetHeader({
   return (
     <div
       ref={headerRef}
+      onContextMenu={(event) => {
+        if (!action || !hasHardwarePointer()) return;
+        event.preventDefault();
+        action.open(event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
       className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0 bg-panel pl-10 mouse:static mouse:min-h-7"
     >
       {/* Sessions is drawn as a group band without a colour: the loose rows are the set
@@ -439,13 +446,22 @@ function SetHeader({
         {selection && <SelectedCount count={selection.count} />}
       </span>
       {isArchived && <span className="font-mono text-meta text-dialog-hint">Archived</span>}
-      {/* The set menu follows its own page controls on the trailing edge. The pointer pager
-          uses a 24px step beside the menu's 28px button; a 4px gap lines its chevron
-          up with the session row disclosure without moving either icon off its target. */}
       {(action || navigation) && (
         <span className={`ml-auto flex shrink-0 items-center gap-2 self-stretch mouse:gap-1 ${ICON_END}`}>
           {navigation}
-          {action}
+          {action && (
+            <Button
+              size="icon"
+              className={CONTEXT_TRIGGER}
+              aria-label={action.label}
+              variant="ghost"
+              aria-haspopup="dialog"
+              aria-expanded={action.expanded}
+              onClick={(event) => action.open(event.currentTarget)}
+            >
+              <DotsIcon className="size-3.5" />
+            </Button>
+          )}
           {selection && <SelectAll name={label} selection={selection} />}
         </span>
       )}
@@ -728,6 +744,7 @@ function GroupBand({
       <HeaderActions align="center">
         <Button
           size="icon"
+          className={CONTEXT_TRIGGER}
           aria-label={`Actions for ${name}`}
           variant="ghost"
           aria-haspopup="dialog"
@@ -1900,12 +1917,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   // Group names edit in their bands; the sheet holds only actions that need a choice.
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
-  const [menu, setMenu] = useState<{
-    at: MenuPosition;
-    anchor: AnchorBox;
-    point?: { x: number; y: number };
-    step: MenuStep;
-  } | null>(null);
+  const [menu, setMenu] = useState<ReturnType<typeof placeMenu>>(null);
   const bulkMenu = menu?.step.kind === 'bulk' || menu?.step.kind === 'bulk-move' ? menu.step : null;
   const isBulkMenu = bulkMenu !== null;
   // A section whose rows left (a fold, a page, a search) ends its select mode and its menu.
@@ -1930,15 +1942,12 @@ export const ProjectGroup = memo(function ProjectGroup({
   const [isBusy, setIsBusy] = useState(false);
   const [isRenamingProject, setIsRenamingProject] = useState(false);
   const openMenu = useCallback((anchor: HTMLElement, step: MenuStep, point?: { x: number; y: number }) => {
-    const box = anchor.getBoundingClientRect();
-    const at = menuPosition(point ? pointerAnchor(point, MENU_WIDTH) : box, MENU_WIDTH);
-    if (!at) return;
     setFailure(null);
-    setMenu({ at, anchor: box, point, step });
+    setMenu(placeMenu(step, anchor.getBoundingClientRect(), point));
   }, []);
   const goTo = (step: MenuStep) => {
     setFailure(null);
-    setMenu((held) => (held ? { ...held, step } : held));
+    setMenu((held) => held && placeMenu(step, held.anchor, held.point));
   };
   // ESCAPE BELONGS TO THE OPEN MENU. The key closes the menu before a listener under it
   // reads it. A bulk menu and its select mode close together.
@@ -2536,6 +2545,7 @@ export const ProjectGroup = memo(function ProjectGroup({
             </Button>
             <Button
               size="icon"
+              className={CONTEXT_TRIGGER}
               aria-label={`Actions for ${project}`}
               variant="ghost"
               aria-haspopup="dialog"
@@ -2563,18 +2573,11 @@ export const ProjectGroup = memo(function ProjectGroup({
                   label="Groups"
                   isArchived={isGroupRevealing}
                   navigation={groupPager}
-                  action={
-                    <Button
-                      size="icon"
-                      aria-label={`Actions for groups in ${root}`}
-                      variant="ghost"
-                      aria-haspopup="dialog"
-                      aria-expanded={menu?.step.kind === 'root'}
-                      onClick={(event) => openMenu(event.currentTarget, { kind: 'root' })}
-                    >
-                      <DotsIcon className="size-3.5" />
-                    </Button>
-                  }
+                  action={{
+                    label: `Actions for groups in ${root}`,
+                    expanded: menu?.step.kind === 'root',
+                    open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
+                  }}
                 />}
                 {emptyGroups && (
                   <p className="bg-set-groups px-4 py-3 font-mono text-meta text-dialog-hint">
@@ -2650,18 +2653,11 @@ export const ProjectGroup = memo(function ProjectGroup({
                   label="Sessions"
                   selection={selecting === null ? sectionSelection : undefined}
                   isArchived={isSessionRevealing}
-                  action={selecting === null ? (
-                    <Button
-                      size="icon"
-                      aria-label={`Actions for sessions in ${root}`}
-                      variant="ghost"
-                      aria-haspopup="dialog"
-                      aria-expanded={bulkMenu?.section === null}
-                      onClick={(event) => openMenu(event.currentTarget, { kind: 'bulk', section: null })}
-                    >
-                      <DotsIcon className="size-3.5" />
-                    </Button>
-                  ) : undefined}
+                  action={selecting === null ? {
+                    label: `Actions for sessions in ${root}`,
+                    expanded: bulkMenu?.section === null,
+                    open: (anchor, point) => openMenu(anchor, { kind: 'bulk', section: null }, point),
+                  } : undefined}
                 />
               )}
               {nestAgentSessions(listed).map(nestedRow)}
@@ -2736,6 +2732,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               : `Groups in ${project}`
           }
           at={menu.at}
+          className={menu.at.width ? 'p-1' : undefined}
         >
           {(() => {
             const step = menu.step;
@@ -2871,14 +2868,15 @@ export const ProjectGroup = memo(function ProjectGroup({
                   {failure && <DropdownMenuNote>{failure}</DropdownMenuNote>}
                 </>
               );
-            // THE PROJECT'S OWN VERBS. Renaming edits the name in its header, like a group's;
-            // the folder is chosen in the machine's folder browser; deleting asks first.
-            if (step.kind === 'project')
+            if (step.kind === 'manage')
               return (
                 <>
+                  <DropdownMenuItem {...projectItem} title="Back" variant="back" icon={<ChevronIcon className="rotate-180" />}
+                    onSelect={() => goTo({ kind: 'project' })} />
+                  <DropdownMenuSeparator className={COMPACT_MENU.separator} />
                   {projectActions && group.projectId && (
                     <>
-                      <DropdownMenuItem
+                      <DropdownMenuItem {...projectItem}
                         title="Rename project"
                         icon={<PencilIcon className="size-3.5" />}
                         onSelect={() => {
@@ -2886,7 +2884,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                           setIsRenamingProject(true);
                         }}
                       />
-                      <DropdownMenuItem
+                      <DropdownMenuItem {...projectItem}
                         title="Change folder"
                         icon={<ProjectsIcon className="size-3.5" />}
                         onSelect={() => {
@@ -2902,33 +2900,48 @@ export const ProjectGroup = memo(function ProjectGroup({
                       />
                     </>
                   )}
-                  <FirstGroupVerbs
-                    isShown={groupView.isInProjectMenu}
-                    onNew={() => {
-                      setTyped('');
-                      goTo({ kind: 'new', from: 'project' });
-                    }}
-                    onReveal={() => {
-                      revealGroups(true);
+                  {groupView.isInProjectMenu && (
+                    <DropdownMenuItem {...projectItem}
+                      title="New group"
+                      icon={<NewGroupIcon />}
+                      onSelect={() => {
+                        setTyped('');
+                        goTo({ kind: 'new', from: 'project' });
+                      }}
+                    />
+                  )}
+                  <DropdownMenuItem {...projectItem}
+                    title="Settings"
+                    icon={<SettingsIcon />}
+                    onSelect={() => {
                       setMenu(null);
+                      setSettingsTarget({ scope: 'project', target_id: root, label: project });
                     }}
                   />
-                  <DropdownMenuItem
+                </>
+              );
+            if (step.kind === 'project')
+              return (
+                <>
+                  <DropdownMenuItem {...projectItem} title="Manage project" icon={<ProjectsIcon />} isNavigation
+                    onSelect={() => goTo({ kind: 'manage' })} />
+                  <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+                  <DropdownMenuItem {...projectItem}
                     title="Select sessions"
                     icon={<SelectIcon className="size-3.5" />}
                     disabled={listed.length === 0}
                     onSelect={() => startSelectMode(null)}
                   />
-                  <DropdownMenuItem
+                  <DropdownMenuItem {...projectItem}
                     title="Import snapshot"
-                    note="(.vissnap, or ATIF .json)"
                     icon={<UploadIcon className="size-3.5" />}
                     onSelect={() => {
                       setMenu(null);
                       importSnapshot(conn, root);
                     }}
                   />
-                  <DropdownMenuItem
+                  <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+                  <DropdownMenuItem {...projectItem}
                     title={isSessionRevealed ? 'Hide archived sessions' : 'Show archived sessions'}
                     icon={<ArchiveIcon className="size-3.5" />}
                     onSelect={() => {
@@ -2936,8 +2949,21 @@ export const ProjectGroup = memo(function ProjectGroup({
                       setMenu(null);
                     }}
                   />
+                  {groupView.isInProjectMenu && (
+                    <DropdownMenuItem {...projectItem}
+                      title="Show archived groups"
+                      icon={<ArchiveIcon />}
+                      onSelect={() => {
+                        revealGroups(true);
+                        setMenu(null);
+                      }}
+                    />
+                  )}
+                  {(projectActions || (rowActions.commands.archive && !isSessionRevealing)) && (
+                    <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+                  )}
                   {rowActions.commands.archive && !isSessionRevealing && (
-                    <DropdownMenuItem
+                    <DropdownMenuItem {...projectItem}
                       title={searching ? 'Archive all matches' : 'Archive all'}
                       icon={<ArchiveIcon className="size-3.5" />}
                       disabled={isBusy}
@@ -2946,19 +2972,8 @@ export const ProjectGroup = memo(function ProjectGroup({
                       }
                     />
                   )}
-                  <DropdownMenuItem
-                    title="Copy path"
-                    icon={<CopyIcon className="size-3.5" />}
-                    onSelect={() =>
-                      void navigator.clipboard.writeText(root).then(
-                        () => setMenu(null),
-                        () => setFailure('Could not copy the project path.'),
-                      )
-                    }
-                  />
-                  <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'project', target_id: root, label: project }); }} />
                   {projectActions && (
-                    <DropdownMenuItem
+                    <DropdownMenuItem {...projectItem}
                       title={batch ? `Delete ${batch.length} projects` : 'Delete project'}
                       variant="destructive"
                       icon={<TrashIcon className="size-3.5" />}
@@ -3101,7 +3116,6 @@ export const ProjectGroup = memo(function ProjectGroup({
                 {!bandArchived && (
                   <DropdownMenuItem
                     title="Import snapshot"
-                    note="(.vissnap, or ATIF .json)"
                     icon={<UploadIcon className="size-3.5" />}
                     onSelect={() => {
                       setMenu(null);

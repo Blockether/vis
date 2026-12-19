@@ -11,11 +11,11 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { ICON_END, LIST_EDGE_END } from './SessionNavigator';
+import { CONTEXT_TRIGGER, ICON_END, LIST_EDGE_END } from './SessionNavigator';
 import { DotsIcon } from './icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
-import { MENU_WIDTH } from '@/components/ui/menu-sizes';
+import { COMPACT_MENU, MENU_WIDTH } from '@/components/ui/menu-sizes';
 import {
   menuPosition,
   pointerAnchor,
@@ -154,7 +154,7 @@ function RowActionMenu({
   compact: boolean;
   handle: RefObject<RowMenuHandle | null>;
 }) {
-  const width = compact ? 216 : MENU_WIDTH;
+  const width = compact ? COMPACT_MENU.width : MENU_WIDTH;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<MenuPosition | null>(null);
@@ -221,6 +221,7 @@ function RowActionMenu({
       <Button
         size="icon"
         ref={triggerRef}
+        className={compact ? CONTEXT_TRIGGER : undefined}
         aria-label={label ? `Actions for ${label}` : 'Row actions'}
         variant="ghost"
         aria-haspopup="dialog"
@@ -256,11 +257,11 @@ function RowActionMenu({
             {menuActions.map((action, index) => (
               <Fragment key={action.key}>
                 {index > 0 && (menuActions[index - 1].menuGroup ?? 0) !== (action.menuGroup ?? 0) && (
-                  <DropdownMenuSeparator className={compact ? 'mx-2 border-edge' : undefined} />
+                  <DropdownMenuSeparator className={compact ? COMPACT_MENU.separator : undefined} />
                 )}
                 <DropdownMenuItem
                   size={compact ? 'sm' : 'default'}
-                  className={compact ? 'mouse:min-h-6 [&_svg]:size-3' : undefined}
+                  className={compact ? COMPACT_MENU.item : undefined}
                   title={action.name ?? action.label}
                   icon={action.icon}
                   variant={action.tone === 'danger' ? 'destructive' : 'default'}
@@ -545,13 +546,9 @@ export function SwipeActions({
         event.preventDefault();
         event.stopPropagation();
       }}
-      // THE ROW'S OWN MENU, WHERE THE SYSTEM ONE WOULD HAVE BEEN. Under a pointer every
-      // verb this row has already lives behind its `⋯`; a right-click is the second way
-      // to ask for that same menu, and it opens at the cursor instead of back under the
-      // trigger. A finger never reaches here: the drawer below is the row's answer to a
-      // swipe, and a long press stays the platform's.
+      // Touch uses the swipe drawer. Leave long presses to the platform.
       onContextMenu={(event) => {
-        if (!hasHardwarePointer()) return;
+        if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
         event.preventDefault();
         menuRef.current?.openAt({ x: event.clientX, y: event.clientY });
       }}
@@ -576,7 +573,7 @@ export function SwipeActions({
         {trailing && <div className="flex shrink-0">{trailing}</div>}
       </div>
       <div
-        className={`hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : trailing ? ICON_END : LIST_EDGE_END}`}
+        className={compactMenu ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : trailing ? ICON_END : LIST_EDGE_END}`}
       >
         <RowActionMenu compact={compactMenu} actions={actions} label={label} handle={menuRef} />
       </div>

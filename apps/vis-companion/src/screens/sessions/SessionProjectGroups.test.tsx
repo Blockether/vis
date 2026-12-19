@@ -501,6 +501,7 @@ describe('ProjectGroup groups', () => {
     );
     // Settings belong to the project, so they stand in the project's own menu only.
     await user.click(await screen.findByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Manage project'));
     const project = within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: 'Settings' });
     expect(project.querySelector('svg.lucide-settings')).toBeInTheDocument();
     await user.click(project);
@@ -537,6 +538,7 @@ describe('ProjectGroup groups', () => {
     const mark = chevron.outerHTML;
 
     await user.click(dots);
+    await user.click(within(sheet(name)).getByText('Manage project'));
     await user.click(within(sheet(name)).getByText('Rename project'));
     const field = screen.getByRole('textbox', { name: `Rename ${name}` });
     const editingChevron = header.querySelector('svg.lucide-chevron-right');
@@ -552,6 +554,27 @@ describe('ProjectGroup groups', () => {
 
   // Regression, verifier report: Escape closed the row menu and the header menu, but not
   // the menu of a project, of its groups or of its sessions.
+  it('keeps desktop actions keyboard accessible and opens them by right-click', async () => {
+    finePointer();
+    const { user } = mount();
+    await band('Wallet work');
+    const row = document.querySelector<HTMLElement>('[data-session-id]')!;
+    const trigger = within(row.closest('[data-session-row]')!).getByRole('button', { name: /^Actions for / });
+    for (const button of [
+      trigger,
+      screen.getByRole('button', { name: 'Actions for Wallet work' }),
+      screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }),
+    ]) {
+      expect(button).toHaveClass('mouse:not-focus-visible:sr-only');
+    }
+    fireEvent.contextMenu(row, { clientX: 80, clientY: 100 });
+    expect(screen.getByRole('dialog')).toBeVisible();
+    await user.keyboard('{Escape}');
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('dialog')).toBeVisible();
+  });
+
   it.each([
     { dots: `Actions for ${STORY_NEWER_PROJECT.name}`, label: STORY_NEWER_PROJECT.name },
     { dots: 'Actions for Wallet work', label: `Groups in ${ROOT}` },
@@ -586,6 +609,7 @@ describe('ProjectGroup groups', () => {
     }
     const menu = sheet(name);
     const top = menu.style.getPropertyValue('--menu-top');
+    await user.click(within(menu).getByText('Manage project'));
     await user.click(within(menu).getByText('Change folder'));
 
     expect(actions.move).toHaveBeenCalledWith(
@@ -607,17 +631,16 @@ describe('ProjectGroup groups', () => {
 
     expect(fireEvent.contextMenu(dots.closest('header')!, { clientX: 40, clientY: 40 })).toBe(false);
     expect(within(sheet(name)).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Rename project',
-      'Change folder',
-      'New group',
-      'Show archived groups',
+      'Manage project',
       'Select sessions',
-      'Import snapshot(.vissnap, or ATIF .json)',
+      'Import snapshot',
       'Show archived sessions',
-      'Copy path',
-      'Settings',
+      'Show archived groups',
       'Delete project',
     ]);
+    expect(sheet(name).style.getPropertyValue('--menu-width')).toBe('216px');
+    expect(within(sheet(name)).getAllByRole('separator')).toHaveLength(3);
+    await user.click(within(sheet(name)).getByText('Manage project'));
     // A group is not a folder: the two verbs must not share the project's folder mark.
     const icon = (title: string) => within(sheet(name)).getByText(title).closest('button')!.querySelector('svg');
     expect(icon('Change folder')).toHaveClass('lucide-folder');
@@ -625,13 +648,8 @@ describe('ProjectGroup groups', () => {
     await user.click(within(sheet(name)).getByText('Change folder'));
     expect(actions.move).toHaveBeenCalledWith(conn, expect.objectContaining({ root: ROOT }), expect.anything());
 
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     await user.click(dots);
-    await user.click(within(sheet(name)).getByText('Copy path'));
-    expect(writeText).toHaveBeenCalledWith(ROOT);
-
-    await user.click(dots);
+    await user.click(within(sheet(name)).getByText('Manage project'));
     await user.click(within(sheet(name)).getByText('Rename project'));
     const field = screen.getByRole('textbox', { name: `Rename ${name}` });
     await user.clear(field);
@@ -670,6 +688,7 @@ describe('ProjectGroup groups', () => {
     expect(screen.queryByText('Groups')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+    await user.click(within(sheet(name)).getByText('Manage project'));
     await user.click(within(sheet(name)).getByText('New group'));
     await user.type(screen.getByLabelText('Group name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));
@@ -692,6 +711,7 @@ describe('ProjectGroup groups', () => {
     const { client, user } = mount();
     await band('Wallet work');
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Manage project'));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New group'));
     await user.type(screen.getByLabelText('Group name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));

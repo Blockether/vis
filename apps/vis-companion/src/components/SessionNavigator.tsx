@@ -108,6 +108,9 @@ const LIST_TRAIL = 'flex shrink-0 items-stretch gap-2 self-stretch pr-[7px] mous
  */
 export const ICON_END = 'pr-[7px] mouse:pr-[9px]';
 
+// A right-click opens the same menu. Keep the trigger for touch and keyboard focus.
+export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
+
 /** Header menus sit centered in the band, with the glyph on the shared 16px edge. */
 export const HEADER_TRAIL = `flex shrink-0 items-center gap-2 self-stretch mouse:gap-2.5 ${ICON_END}`;
 
@@ -548,10 +551,6 @@ export function HeaderActions({
 /**
  * "There is more inside this row", and there is only one of it.
  *
- * The permanent trailing control uses the same compact disc as the project's +, and
- * stands where the project's plus does: one slot inside the trailing edge, which the
- * desktop action menu holds on every header and every row. Project and session
- * controls keep the same two columns regardless of how many actions they offer.
  * Quiet ink and an explicit expanded state keep it readable without hover.
  */
 export const RowDisclosure = forwardRef<
