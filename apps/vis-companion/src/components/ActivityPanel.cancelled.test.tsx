@@ -22,13 +22,14 @@ function rows() {
 }
 
 describe('cancelled rows of the engine fixture', () => {
-  // User report: a cancelled test run had no mark, a second "Cancelled" line, and a chevron
-  // that opened onto the word "interrupted".
-  it('marks a cancelled step on its head line, with no second line and nothing to open', () => {
+  // A cancelled test run says it stopped in the heading, not in a second line
+  // or behind a chevron that only opens onto the word "interrupted".
+  it('announces cancellation in the heading, with no second line and nothing to open', () => {
     for (const { row, element } of rows()) {
       const name = row.presentation!.headline;
-      expect(element.querySelector('.sr-only')?.textContent, name).toBe(', Cancelled');
-      expect(element.querySelector('svg.text-warn'), name).not.toBeNull();
+      const heading = within(element).getByRole('heading', { name: /, Cancelled/ });
+      expect(heading).toHaveTextContent(name);
+      expect(element.querySelector('[data-activity-outcome]'), name).toBeNull();
       expect(within(element).queryByText('Cancelled'), name).toBeNull();
       expect(within(element).queryByText(/interrupted/), name).toBeNull();
       expect(within(element).queryByRole('button'), name).toBeNull();

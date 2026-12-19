@@ -2833,7 +2833,7 @@ it('keeps a missing turn as a 404 without a history fallback', async () => {
 it('keeps shell tasks stopped when their subagent ended', async () => {
   const { taskFromWire } = await import('./gateway');
   const { default: task } = await import('../../../../contract/fixtures/task-owner-ended.json');
-  expect(taskFromWire(task)).toMatchObject({ id: 't1', state: 'cancelled', cancel_reason: 'owner_ended' });
+  expect(taskFromWire(task)).toMatchObject({ id: 'p1', kind: 'shell', state: 'cancelled', cancel_reason: 'owner_ended' });
 });
 
 it('reads one setting through the batch route and keeps its row status', async () => {

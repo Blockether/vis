@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The list's fleet-wide pass over the rows, counted where it actually runs: once
 // per machine in scope, every time the sessions list recomputes what it shows.
@@ -21,9 +21,14 @@ import { flushDraftMessages } from './lib/draft-messages';
 import { listSession } from './screens/sessions-screen-harness';
 
 let restore = () => {};
+let initialUrl: string;
+beforeEach(() => {
+  initialUrl = window.location.href;
+});
 afterEach(() => {
   restore();
   restore = () => {};
+  window.history.replaceState(null, '', initialUrl);
 });
 
 // A fleet the list has to do real work over: one machine, four projects, and a
@@ -117,10 +122,15 @@ describe('typing in the composer', () => {
   it('does not reload the session on foreground window focus', async () => {
     const { view, composer } = await openFirstSession();
     await type(composer, 'keep these words');
-    const refreshes = () =>
-      view.requests.filter((request) => new URL(request).searchParams.get('include') === 'slashes').length;
-    const before = refreshes();
-    expect(before).toBe(0);
+    const reads = (section: string) => view.requests.filter((request) => {
+      const url = new URL(request);
+      if (section === 'transcript' && url.pathname === '/v1/sessions/s0/transcript') return true;
+      return url.pathname === '/v1/sessions/s0' &&
+        url.searchParams.get('include')?.split(',').includes(section);
+    }).length;
+    await waitFor(() => expect(reads('transcript')).toBeGreaterThan(0));
+    const before = { transcript: reads('transcript'), slashes: reads('slashes') };
+    expect(before.slashes).toBe(0);
 
     // These signals are spaced beyond wake coalescing, as in the phone diagnostics.
     // The app never left the foreground, so focus must not reload the transcript.
@@ -130,7 +140,7 @@ describe('typing in the composer', () => {
     }
 
     expect(composer.value).toBe('keep these words');
-    expect(refreshes() - before).toBe(0);
+    expect({ transcript: reads('transcript'), slashes: reads('slashes') }).toEqual(before);
     view.unmount();
   });
 

@@ -25,7 +25,8 @@ describe('the sessions list after visiting a session on a phone', () => {
       await screen.findByText('Second session');
       const region = view.baseElement.querySelector('section[aria-label="Sessions"]') as HTMLElement;
       const list = region.querySelector('.overflow-y-auto') as HTMLElement;
-      const pane = region.parentElement as HTMLElement;
+      const pane = region.closest('main > div')!;
+      expect(pane).not.toHaveAttribute('aria-hidden');
       Object.defineProperties(list, {
         scrollHeight: { configurable: true, value: 5000 },
         clientHeight: { configurable: true, value: 800 },
@@ -36,7 +37,7 @@ describe('the sessions list after visiting a session on a phone', () => {
       fireEvent.click(screen.getByText('Second session'));
       await screen.findByLabelText('Message Vis');
       await sessionArrived();
-      expect(pane).toHaveAttribute('aria-hidden', 'true');
+      await waitFor(() => expect(pane).toHaveAttribute('aria-hidden', 'true'));
       // Model a webview dropping the scroll offset while the session covers the list.
       list.scrollTop = 0;
       fireEvent.scroll(list);

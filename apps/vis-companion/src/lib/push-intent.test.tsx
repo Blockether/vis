@@ -181,25 +181,31 @@ describe('App wiring', () => {
   });
 
   it('parks the tap and drains it onto the tapped session', async () => {
+    const initialUrl = window.location.href;
     const view = renderApp({ machines: [{ label: 'laptop' }] });
-    await screen.findByRole('button', { name: 'New project on laptop' });
-    // The chrome is on screen: this is the list.
-    expect(screen.getByRole('button', { name: 'Open preferences' })).toBeVisible();
+    try {
+      await screen.findByRole('button', { name: 'New project on laptop' });
+      // The chrome is on screen: this is the list.
+      expect(screen.getByRole('button', { name: 'Open preferences' })).toBeVisible();
 
-    taps[0]?.({
-      sessionId: 'sess-42',
-      gatewayId: view.conns[0].id,
-      turnId: 'turn-7',
-      status: 'completed',
-      type: 'turn.end',
-    });
+      taps[0]?.({
+        sessionId: 'sess-42',
+        gatewayId: view.conns[0].id,
+        turnId: 'turn-7',
+        status: 'completed',
+        type: 'turn.end',
+      });
 
-    // The one screen that takes the chrome away IS the session.
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Open preferences' })).toBeNull(),
-    );
-    view.unmount();
-    view.restore();
+      // The one screen that takes the chrome away IS the session.
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Open preferences' })).toBeNull(),
+      );
+    } finally {
+      view.unmount();
+      view.restore();
+      // Do not start the next app on the session opened by this notification.
+      window.history.replaceState(null, '', initialUrl);
+    }
   });
 });
 

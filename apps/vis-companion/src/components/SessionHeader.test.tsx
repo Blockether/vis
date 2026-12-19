@@ -73,7 +73,7 @@ describe('SessionHeader', () => {
 
     fireEvent.click(rows[1]);
     await waitFor(() =>
-      expect(written).toEqual(['123e4567-e89b-12d3-a456-426614174000']),
+      expect(written).toEqual(['vis_session_id#123e4567-e89b-12d3-a456-426614174000']),
     );
     // The clipboard answers nothing on its own, so the row keeps the panel standing and
     // says so itself.
