@@ -27,7 +27,7 @@ jobs:
       - name: Install test services on the disposable VM
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring \
+          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring libsecret-tools \
             libkf5wallet-bin libtss2-tcti-swtpm0 swtpm tpm2-tools
           dpkg-query -W gnome-keyring libkf5wallet-bin swtpm tpm2-tools
       - name: Check desktop interfaces without opening a collection
@@ -57,12 +57,56 @@ jobs:
           if owns org.freedesktop.secrets; then
             busctl --user --auto-start=no --no-pager introspect org.freedesktop.secrets \
               /org/freedesktop/secrets org.freedesktop.Secret.Service --no-legend > "$HOME/api"
-            grep -E 'OpenSession|SearchItems' "$HOME/api"
+            grep -F '.OpenSession ' "$HOME/api"
+            grep -F '.SearchItems ' "$HOME/api"
+            busctl --user --auto-start=no call org.freedesktop.secrets \
+              /org/freedesktop/secrets org.freedesktop.Secret.Service SearchItems 'a{ss}' 1 vis-test absent |
+              grep -Fx 'aoao 0 0'
           else
             echo 'No Secret Service name in this session'
             [[ $XDG_CURRENT_DESKTOP == KDE ]]
           fi
           SESSION
+          done
+      - name: Test a disposable GNOME login collection across daemon restarts
+        run: |
+          HOME=$(mktemp -d)
+          export XDG_DATA_HOME="$HOME/data" XDG_CONFIG_HOME="$HOME/config"
+          export XDG_RUNTIME_DIR="$HOME/run" XDG_CURRENT_DESKTOP=GNOME
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          unset GNOME_KEYRING_CONTROL DISPLAY WAYLAND_DISPLAY
+          for phase in create reopen; do
+            timeout 45 dbus-run-session -- bash -euo pipefail -s "$phase" <<'LOGIN'
+          bus() { busctl --user --auto-start=no --timeout=5 "$@"; }
+          service=org.freedesktop.secrets
+          root=/org/freedesktop/secrets
+          api=org.freedesktop.Secret
+          if bus call "$service" "$root" "$api.Service" ReadAlias s login 2>/dev/null; then
+            exit 1
+          fi
+          # Public test fixtures, never a Vis key. Only the fixture sets up login.
+          printf %s fixture-login | gnome-keyring-daemon --foreground --unlock --components=secrets &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          for _ in {1..100}; do
+            if bus get-property "$service" "$root/collection/login" "$api.Collection" Locked 2>/dev/null |
+              grep -Fx 'b false'; then break; fi
+            sleep 0.1
+          done
+          collection=$root/collection/login
+          locked() { bus get-property "$service" "$collection" "$api.Collection" Locked; }
+          [[ $(locked) == 'b false' ]]
+          if [[ $1 == create ]]; then
+            printf %s public-marker | secret-tool store --label=fixture vis-test restart
+          fi
+          [[ $(secret-tool lookup vis-test restart) == public-marker ]]
+          bus call "$service" "$root" "$api.Service" Lock ao 1 "$collection"
+          [[ $(locked) == 'b true' ]]
+          # Never ask a high-level client to retrieve a locked item.
+          bus call "$service" "$root" "$api.Service" SearchItems 'a{ss}' 1 vis-test restart |
+            grep -F 'aoao 0 1 '
+          echo "$1: login marker present and locked"
+          LOGIN
           done
       - name: Query only the disposable software TPM
         if: ${{ !cancelled() }}
@@ -75,3 +119,28 @@ jobs:
           for _ in {1..50}; do test -S "$state/tpm" && break; sleep 0.1; done
           tpm2_startup -T "swtpm:path=$state/tpm" -c
           tpm2_getcap -T "swtpm:path=$state/tpm" properties-fixed | grep -A2 TPM2_PT_MANUFACTURER
+
+  headless:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test gateway bootstrap without a desktop or session bus
+        shell: bash
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY
+          export XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/missing"
+          cargo test --locked -j2 -p vis-gateway-server --features identity-bootstrap \
+            --lib identity_files:: -- --test-threads=1 | tee "$RUNNER_TEMP/identity-tests"
+          grep -F 'unattended_reopen_keeps_each_identity_and_rejects_replaced_keys ... ok' \
+            "$RUNNER_TEMP/identity-tests"
