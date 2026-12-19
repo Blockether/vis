@@ -1614,7 +1614,7 @@ export function McpServersPanel({
   }, [showForm, editing]);
   const form = showForm && (
     <div data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={() => setError(null)}
-      className="min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none"
+      className={`min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none ${editing ? 'pt-(--layout-sm)' : ''}`}
       role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
       {!editing && <div className="flex h-9 items-center gap-(--layout-gap)">
         <TransportIcon transport={transport} />
