@@ -696,7 +696,7 @@ export function SettingsDialog({
           <main
             aria-label={needle ? 'Search results' : title}
             className={cn(
-              'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pt-(--layout-sm) sm:border-l sm:border-edge-strong',
+              'settings-content min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain pt-(--layout-sm) sm:border-l sm:border-edge-strong',
               !showPage && !needle && 'hidden sm:block',
             )}
           >

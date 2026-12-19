@@ -63,14 +63,14 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
             {ACCENTS.map(({ label, value: color }) => (
               <Button key={color} disabled={busy} variant="plain" aria-label={label} title={label}
                 aria-pressed={value.accent === color}
-                className="group grid h-9 w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
+                className="group grid min-h-(--layout-row) w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
                 onClick={() => onChange('accent', color)}>
                 {color === 'default' ? (
                   <span className="grid size-4 place-items-center text-dialog-hint group-hover:text-accent-ink group-aria-pressed:text-foreground">
                     <MinusIcon className="size-4 -rotate-45" />
                   </span>
                 ) : (
-                  <span data-accent={color} className="size-4 bg-(--swatch) group-aria-pressed:h-7" />
+                  <span data-accent={color} className="size-4 bg-(--swatch) group-aria-pressed:h-7 pointer-fine:group-aria-pressed:h-5" />
                 )}
               </Button>
             ))}

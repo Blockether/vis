@@ -88,7 +88,7 @@ describe('machine settings disclosures', () => {
     expect(within(machines).getAllByRole('button').at(-1)).toBe(add);
     expect(nav).toHaveClass('pt-(--layout-sm)');
     const content = nav.parentElement!.querySelector('main');
-    expect(content).toHaveClass('pt-(--layout-sm)', 'sm:border-l', 'sm:border-edge-strong');
+    expect(content).toHaveClass('settings-content', 'pt-(--layout-sm)', 'sm:border-l', 'sm:border-edge-strong');
     expect(content).not.toHaveClass('border-l');
   });
 

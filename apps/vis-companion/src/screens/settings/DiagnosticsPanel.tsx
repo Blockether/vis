@@ -14,7 +14,7 @@ import { SettingsPanel } from './SettingsLayout';
  * Each answer stays at the trailing edge of its cell. */
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-(--layout-gap) bg-panel px-(--layout-gutter) py-(--layout-compact)">
+    <div className="flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) bg-panel px-(--layout-gutter)">
       <dt className="min-w-0 flex-1 break-words">
         <Text variant="meta">{label}</Text>
       </dt>

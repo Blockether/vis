@@ -220,9 +220,16 @@
 pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
 code.bg-result-path:not(pre code) { font: inherit; }
 
-.settings-view main [data-slot="text"]:is(.type-label, .type-section, .type-settings-copy) {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui--line-height);
+.settings-content [data-slot="text"]:is(.type-label, .type-section, .type-page, .type-heading, .type-band) {
+  @apply type-settings-detail;
+}
+
+.settings-content :is(h3, h4, h5, h6)[data-slot="text"]:is(.type-group, .type-band, .type-section) {
+  @apply type-navigation-section;
+}
+
+.settings-content [data-slot="text"].type-description {
+  @apply text-meta;
 }
 
 /* Native controls, diffs and editor surfaces. */

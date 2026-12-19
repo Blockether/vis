@@ -99,6 +99,11 @@
     --layout-gap: var(--layout-sm);
     --layout-icon: var(--layout-lg);
     --layout-row: --spacing(9);
+    --layout-project-row: var(--layout-row);
+
+    @variant pointer-fine {
+      --layout-project-row: var(--layout-rail);
+    }
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     /* Keep room for names in deep trees, even in a narrow sidebar. */
     --layout-depth-limit: 40%;
@@ -137,11 +142,12 @@
 }
 
 @utility project-row-height {
-  min-height: var(--layout-row);
+  min-height: var(--layout-project-row);
+}
 
-  @variant pointer-fine {
-    min-height: var(--layout-rail);
-  }
+@utility settings-content {
+  --layout-row: var(--layout-project-row);
+  --layout-section: var(--layout-sm);
 }
 
 @utility session-row-height {
