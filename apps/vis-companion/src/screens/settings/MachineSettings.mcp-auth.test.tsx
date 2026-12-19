@@ -50,7 +50,7 @@ it.each([
   ['a public server', { needs_auth: false }],
   ['a connected public server', { needs_auth: false, is_connected: true, status: 'connected' }],
 ])('does not ask %s to sign in', async (_kind, patch) => {
-  const client = gateway({ ...SERVER, ...patch } as McpServer);
+  const client = gateway({ ...SERVER, is_override: true, ...patch } as McpServer);
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   const menu = await screen.findByRole('button', { name: 'Actions for work', hidden: true });
@@ -152,6 +152,18 @@ it('keeps the endpoint path and port intact when opening the host for editing', 
   expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(url);
 });
 
+it('opens the editor from the name and keeps the switch independent', async () => {
+  const client = { ...gateway(SERVER), setMcpServerEnabled: vi.fn(async () => ({ ...SERVER, enabled: false })) };
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  const name = await screen.findByText('work');
+  expect(name.closest('button')?.querySelector('.lucide-chevron-right')).toBeVisible();
+  fireEvent.click(screen.getByRole('switch'));
+  await waitFor(() => expect(client.setMcpServerEnabled).toHaveBeenCalledWith('work', false, PROJECT));
+  expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
+  fireEvent.click(screen.getByText('work'));
+  expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(SERVER.url);
+});
+
 // Regression: a working server with its key in the URL said "Not signed in",
 // and the screen showed the key.
 it('shows no sign-in for a key-in-URL server and hides the key', async () => {
@@ -162,10 +174,12 @@ it('shows no sign-in for a key-in-URL server and hides the key', async () => {
   fireEvent.click(screen.getByText('work'));
   expect(screen.queryByRole('region', { name: 'work details' })).toBeNull();
   expect(screen.queryByText('4 tools')).toBeNull();
-  expect(screen.getByRole('group', { name: 'work' })).toHaveClass('py-2');
+  expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue('');
   expect(screen.queryByText('Sign-in')).toBeNull();
   expect(document.body).not.toHaveTextContent('kb-url-key');
   expect(document.body.innerHTML).not.toContain('kb-url-key');
+  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
+  await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledWith('work', expect.objectContaining({ url }), PROJECT));
 });
 
 // Regression: on a phone, closing the add form after a save left the page below

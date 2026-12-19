@@ -39,7 +39,7 @@ import {
   MemoryIcon,
   TimerIcon,
   CircleSlashIcon,
-  PencilIcon,
+  ChevronIcon,
   PlayIcon,
   PlusIcon,
   StopIcon,
@@ -1477,17 +1477,18 @@ export function McpServersPanel({
     setBusy(null);
   }
 
-  const actionHandlers = useRef({ authorize, cancelAuth, setRunning, openForm });
+  const actionHandlers = useRef({ authorize, cancelAuth, setRunning });
   useLayoutEffect(() => {
-    actionHandlers.current = { authorize, cancelAuth, setRunning, openForm };
+    actionHandlers.current = { authorize, cancelAuth, setRunning };
   });
   const [rowActions] = useState(() => ({
     authorize: (server: McpServer) => actionHandlers.current.authorize(server),
     cancelAuth: () => actionHandlers.current.cancelAuth(),
     setRunning: (server: McpServer, running: boolean) => actionHandlers.current.setRunning(server, running),
-    openForm: (server: McpServer) => actionHandlers.current.openForm(server),
   }));
 
+  // Opening the row must not expose a stored URL credential in the input.
+  const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
   const saveLabel = isScoped ? 'Save here' : editing ? 'Validate & update' : 'Validate & save';
   const form = showForm && (
     <div className="@container min-w-0 space-y-2 px-3 pb-3 sm:px-4" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
@@ -1592,9 +1593,9 @@ export function McpServersPanel({
           <FormLabel label="Streamable HTTP endpoint">
             <Input
               inputClassName={mcpInput}
-              value={url}
+              value={keepEndpoint ? '' : url}
               onChange={(event) => setUrl(event.target.value)}
-              placeholder="https://mcp.example.com/mcp"
+              placeholder={keepEndpoint ? 'Saved endpoint · type to replace' : 'https://mcp.example.com/mcp'}
               inputMode="url"
               autoCapitalize="none"
               autoCorrect="off"
@@ -1654,19 +1655,6 @@ export function McpServersPanel({
     <SettingsPanel
       title="MCP servers"
       headingLevel={isScoped ? 3 : 4}
-      action={
-        showForm ? null : (
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="Add an MCP server"
-            title="Add an MCP server"
-            onClick={() => openForm(null)}
-          >
-            <PlusIcon className="size-4" />
-          </Button>
-        )
-      }
     >
       <div ref={listRef}>
         {error && (
@@ -1767,17 +1755,8 @@ export function McpServersPanel({
               if (idle) void rowActions.setRunning(server, server.is_killed);
             },
           });
-          if (server.is_managed) {
+          if (server.is_managed && (!isScoped || server.is_override)) {
             actions.push({
-              key: 'edit',
-              label: 'Edit',
-              name: `Edit ${server.name}`,
-              icon: <PencilIcon className="size-4" />,
-              onSelect: () => {
-                if (idle) rowActions.openForm(server);
-              },
-            });
-            if (!isScoped || server.is_override) actions.push({
               key: 'remove',
               label: isScoped ? 'Use inherited' : 'Remove',
               name: isScoped ? `Use inherited definition for ${server.name}` : `Remove ${server.name} from this machine`,
@@ -1787,6 +1766,21 @@ export function McpServersPanel({
             });
           }
 
+          const identity = (
+            <>
+              <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-2">
+                <TransportIcon transport={server.transport} />
+                <Text variant="label" ink="inherit" className="[overflow-wrap:anywhere]">{server.name}</Text>
+                {server.is_managed ? (
+                  <ChevronIcon className="size-3.5 shrink-0 text-dialog-hint" />
+                ) : (
+                  <Text variant="meta" title="Listed from a hand-written config file; edit it there.">Config file</Text>
+                )}
+              </span>
+              <Text variant="meta" className="min-w-0 truncate">{summary}</Text>
+            </>
+          );
+          const row = 'flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 text-left';
           return (
             <div key={server.name} className="min-w-0" data-mcp-server={server.name}>
               <SwipeActions
@@ -1814,32 +1808,14 @@ export function McpServersPanel({
                     role="group"
                     aria-label={server.name}
                     aria-description={state.label}
-                    className="flex min-w-0 flex-1 items-center gap-2 py-2"
+                    className="flex min-w-0 flex-1 items-center gap-2"
                   >
-                    <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                      <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-2">
-                        <TransportIcon transport={server.transport} />
-                        <Text variant="label" className="[overflow-wrap:anywhere]">
-                          {server.name}
-                        </Text>
-                        {!server.is_managed && (
-                          <Text
-                            variant="meta"
-                            className="shrink-0"
-                            title="Listed from a hand-written config file; edit it there."
-                          >
-                            Config file
-                          </Text>
-                        )}
-                      </span>
-                      {server.is_managed ? (
-                        <Button variant="plain" className="flex min-w-0 items-center gap-2 text-dialog-hint hover:text-white"
-                          aria-label={`Configure ${server.name}`} disabled={!idle} onClick={() => openForm(server)}>
-                          <Text variant="meta" ink="inherit" className="truncate">{summary}</Text>
-                          <PencilIcon className="size-3.5 shrink-0 mouse:hidden" />
-                        </Button>
-                      ) : <Text variant="meta" className="min-w-0 truncate">{summary}</Text>}
-                    </span>
+                    {server.is_managed ? (
+                      <Button variant="plain" className={`${row} hover:text-accent-ink`}
+                        aria-label={`Edit ${server.name}`} disabled={!idle} onClick={() => openForm(server)}>
+                        {identity}
+                      </Button>
+                    ) : <span className={row}>{identity}</span>}
                     {server.enabled && !needsSignIn && state.word && (
                       <span className={`shrink-0 ${state.tone}`} title={state.label}>
                         <Text variant="meta" ink="inherit">{state.word}</Text>
@@ -1877,6 +1853,14 @@ export function McpServersPanel({
           <p className="py-4 text-center">
             <Text variant="description">No MCP servers on this gateway.</Text>
           </p>
+        )}
+        {!showForm && (
+          <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null}
+            className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left text-ui text-dialog-hint hover:text-accent-ink sm:px-4"
+            onClick={() => openForm(null)}>
+            <PlusIcon className="size-4 shrink-0" />
+            Add server
+          </Button>
         )}
       </div>
     </SettingsPanel>

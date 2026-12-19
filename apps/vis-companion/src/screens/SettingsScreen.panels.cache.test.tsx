@@ -64,14 +64,16 @@ const open = () =>
   renderOpenBands(<SettingsDialog gateways={[MACHINE]} onAddMachine={async () => {}} onClose={() => {}} />);
 
 describe('opening settings for a machine that already answered', () => {
-  it('puts the MCP action beside Close only while the server list is open', async () => {
+  it('offers Add server after the last server and keeps the header clear', async () => {
     globalThis.fetch = machine() as unknown as typeof fetch;
     open();
     fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
     fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
     const add = await screen.findByRole('button', { name: 'Add an MCP server' });
-    const close = screen.getByRole('button', { name: 'Close Settings' });
-    expect(add.closest('header')).toBe(close.closest('header'));
+    const files = await screen.findByText('files');
+    expect(add.closest('header')).toBeNull();
+    expect(add).toHaveTextContent('Add server');
+    expect(files.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'MCP servers' })).toBeNull();
     fireEvent.click(add);
     expect(screen.getByLabelText('Server name')).toBeVisible();
