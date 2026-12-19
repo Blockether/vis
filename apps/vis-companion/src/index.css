@@ -1,10 +1,5 @@
-/* Both axes of the one family: upright AND italic. Fontsource's bare package
-   entry is the NORMAL axis only, and `font-synthesis: none` below forbids the
-   browser from slanting an upright face. The explicit italic axis serves the
-   italic hints and quotes. */
-@import '@fontsource-variable/jetbrains-mono';
-@import '@fontsource-variable/jetbrains-mono/wght-italic.css';
 @import 'tailwindcss';
+@import './typography.css';
 /* The app does not use the `container` class. Tailwind finds the word in comments and
    makes the class, with media queries at 80rem and 96rem. In Blink, each change of a
    media query result in this style sheet loads the fonts again and lays out all text:
@@ -194,37 +189,6 @@
 /* Every palette the app ships lives in the generated stylesheet imported above:
    `[data-theme='<id>']` blocks, with the default theme
    doubling as `:root`. Painting one is setting that attribute — nothing is fetched. */
-
-/* Canonical type scale — the ONLY font sizes AND line-heights in the app.
-   Tailwind's default text-xs / text-sm / text-base scale is cleared so an
-   uncanonical size cannot be typed by accident; arbitrary text-[Npx] is
-   banned. Every step carries its own line-height in WHOLE, EVEN PIXELS, so a
-   line box never lands on a half pixel and baselines stay on one 2px
-   rhythm across every screen. Never write a `leading-*` utility: the type
-   step owns the line-height, and an override is exactly how vertical
-   rhythm drifts. The leading LOOSENS as the text shrinks — the small steps
-   carry every wrapped description in the app, and 10px prose on a 14px line
-   box reads as one block; only `text-display` is set tight. */
-@theme {
-  --text-*: initial;
-
-  --text-chip: 8px;
-  --text-chip--line-height: 14px;
-  --text-meta: 10px;
-  --text-meta--line-height: 16px;
-  --text-ui: 11px;
-  --text-ui--line-height: 16px;
-  --text-body: 12px;
-  --text-body--line-height: 18px;
-  --text-title: 13px;
-  --text-title--line-height: 20px;
-  --text-subhead: 15px;
-  --text-subhead--line-height: 22px;
-  --text-head: 17px;
-  --text-head--line-height: 24px;
-  --text-display: 24px;
-  --text-display--line-height: 30px;
-}
 
 /* Square corners (user decision, trial): every radius step is 0. The steps stay, so
    the classes keep naming control, card and float, and rounding comes back here alone. */
@@ -434,11 +398,6 @@
   /* Floating layers stand on their border alone. The solid offset shadow read as
      clutter (user decision), so every menu, dialog and tooltip drops it. */
   --shadow-float: none;
-}
-
-@theme {
-  --font-sans: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
-  --font-mono: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
 }
 
 /* The shadcn/ui names of the palette, for `src/components/ui`. Each name maps to a
@@ -918,15 +877,7 @@ iframe[data-scaled-preview] {
   }
 
   body {
-    @apply m-0 overflow-hidden bg-ink font-sans text-body text-white antialiased;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-    /* No faked weight and no faked slant: every bold and every italic on screen
-       is a REAL face. The explicit italic axis imported above keeps `italic`
-       text slanted. */
-    font-synthesis: none;
-    text-rendering: optimizeLegibility;
-    -moz-osx-font-smoothing: grayscale;
-    -webkit-font-smoothing: antialiased;
+    @apply m-0 overflow-hidden bg-ink text-white;
     overscroll-behavior: none;
   }
 
@@ -1007,11 +958,6 @@ iframe[data-scaled-preview] {
   content-visibility: auto;
   contain-intrinsic-size: auto var(--diff-file-height, 600px);
 }
-/* Code reads at 13/20, one step above the body text. */
-.app-diff .diff-table {
-  --text-body: 13px;
-  --text-body--line-height: 20px;
-}
 .diff-file-scroll {
   contain: paint;
   max-width: 100%;
@@ -1021,9 +967,6 @@ iframe[data-scaled-preview] {
 .diff-table {
   border-collapse: collapse;
   width: 100%;
-  font-family: var(--font-mono);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
 }
 .diff-table td {
   padding-top: 0;
@@ -1039,7 +982,6 @@ iframe[data-scaled-preview] {
   /* Two characters: with the code inset, the seam holds the Add comment control. */
   padding-right: 15.66px;
   text-align: right;
-  font-variant-numeric: tabular-nums;
   user-select: none;
   background: var(--diff-paper);
   color: var(--dialog-hint);
@@ -1058,7 +1000,6 @@ iframe[data-scaled-preview] {
   justify-content: flex-end;
   width: 100%;
   padding: 0 15.66px 0 15.65px;
-  line-height: var(--text-body--line-height);
   text-align: right;
 }
 .diff-gutter[data-kind='add'],
@@ -1155,9 +1096,6 @@ iframe[data-scaled-preview] {
   width: 100cqw;
   box-sizing: border-box;
   background: var(--diff-paper);
-  font-family: var(--font-sans);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
 }
 .diff-toolbar {
   display: flex;
@@ -1166,8 +1104,6 @@ iframe[data-scaled-preview] {
   gap: 4px;
   padding: 0 8px;
   min-height: 32px;
-  font-size: 12px;
-  line-height: 16px;
 }
 .diff-toolbar-summary {
   display: flex;
@@ -1303,7 +1239,6 @@ header .icon-control:focus-visible * {
   gap: 4px;
   padding: 0 7px;
   color: var(--fg);
-  font-weight: 500;
   white-space: nowrap;
 }
 .diff-toolbar button.diff-command:hover:not(:disabled),
@@ -1401,12 +1336,6 @@ header .icon-control:focus-visible * {
     inset 0 0 0 4px #000;
 }
 
-.diff-threads p,
-.diff-threads textarea {
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-}
-
 /* A code row is one body line high; touch controls keep the app's 44px floor. A selected
    line takes the amber pair of the theme. */
 .diff-table td {
@@ -1481,8 +1410,6 @@ header .icon-control:focus-visible * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  line-height: 16px;
 }
 .diff-old-path {
   opacity: 0.7;
@@ -1506,10 +1433,6 @@ header .icon-control:focus-visible * {
   width: 44px;
   height: 44px;
   color: var(--dialog-hint);
-}
-.diff-stat {
-  font-size: 11px;
-  line-height: 11px;
 }
 /* A context band is a strip, 8px in from the sides of its file. */
 .diff-context {
@@ -1536,8 +1459,6 @@ header .icon-control:focus-visible * {
   align-items: center;
   height: 24px;
   padding: 0 6.93px;
-  font-size: 11px;
-  line-height: 20px;
   color: var(--color-diff-gutter);
   background: var(--color-diff-hunk);
   overflow: hidden;
@@ -1549,12 +1470,9 @@ header .icon-control:focus-visible * {
   align-items: center;
   height: 32px;
   padding: 0 8px;
-  font-size: 12px;
-  font-weight: 500;
 }
 .diff-tree-header span {
   color: var(--dialog-hint);
-  font-weight: 400;
 }
 .diff-tree-folder,
 .diff-tree-file {
@@ -1565,16 +1483,10 @@ header .icon-control:focus-visible * {
   height: 44px;
   padding: 0 8px;
   gap: 8px;
-  font-size: 12px;
-  line-height: 24px;
   text-align: left;
 }
 .diff-tree-folder {
   color: var(--dialog-hint);
-}
-.diff-tree-status {
-  font-size: 12px;
-  font-weight: 600;
 }
 .diff-tree-modified {
   color: var(--color-accent-ink);
@@ -1599,14 +1511,8 @@ header .icon-control:focus-visible * {
   display: grid;
   min-height: 160px;
   place-items: center;
-  font-size: 12px;
-  line-height: 16px;
   /* The quiet ink at full strength: at 70% it measured 4.05:1 in the dark theme. */
   color: var(--dialog-hint);
-}
-.diff-draft textarea {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui--line-height);
 }
 .comment-panel:has(> .diff-draft:only-child) {
   padding: 0;
@@ -1638,10 +1544,6 @@ header .icon-control:focus-visible * {
 }
 .diff-gutter {
   color: var(--color-diff-gutter);
-}
-.diff-threads p {
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
 }
 /* The toolbar stands in a pane of any width. When the scope and the controls do not
    fit one row, the controls take the next row, and the scope keeps its words (user
@@ -1690,8 +1592,6 @@ header .icon-control:focus-visible * {
 /* In the app header the menus stand at the right end and give up width first. */
 [data-diff-band] {
   flex: 0 1 auto;
-  font-size: 12px;
-  line-height: 16px;
 }
 .pane-header:has([data-diff-band]) > h2.pane-header-title {
   flex-shrink: 0;
@@ -1772,8 +1672,6 @@ header .icon-control:focus-visible * {
   padding: 4px 8px;
   background: var(--surface);
   border: 1px solid var(--line2);
-  font-size: 12px;
-  line-height: 16px;
 }
 .diff-search button {
   min-height: 44px;
@@ -1820,7 +1718,6 @@ header .icon-control:focus-visible * {
 
 .diff-toolbar .diff-stat {
   flex-direction: row-reverse;
-  line-height: 16px;
 }
 /* In a narrow pane the counts of the diff stand above the counts of each file: one order for both. */
 @variant narrow-pane {

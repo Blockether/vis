@@ -86,7 +86,7 @@ export function AppBandMenu({
             <span
               aria-hidden
               data-log-errors
-              className="absolute -right-3 -top-2.5 grid h-4 min-w-4 place-items-center border border-err-edge bg-err-surface px-0.5 font-mono text-meta font-bold leading-none tabular-nums text-err-ink"
+              className="absolute -right-3 -top-2.5 grid h-4 min-w-4 place-items-center border border-err-edge bg-err-surface px-0.5 face-app type-caption emphasis-strong rhythm-icon figures-table text-err-ink"
             >
               {errors > 99 ? '99+' : errors}
             </span>
@@ -121,7 +121,7 @@ export function AppBandMenu({
  * touch row is 44px high, so the detail control of each row is a full touch target.
  */
 const ROW =
-  'flex min-h-11 w-full min-w-0 items-start gap-2 py-3 text-left font-mono text-ui normal-case tracking-normal mouse:min-h-6 mouse:py-1';
+  'flex min-h-11 w-full min-w-0 items-start gap-2 py-3 text-left face-app type-detail casing-original spacing-default mouse:min-h-6 mouse:py-1';
 
 /** One entry: chevron slot, time, level, source and message; a detail opens under it in mono. */
 function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
@@ -129,10 +129,10 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
   const detailId = useId();
   const columns = (
     <>
-      <time className="shrink-0 tabular-nums text-dialog-hint" dateTime={new Date(entry.at).toISOString()}>
+      <time className="shrink-0 figures-table text-dialog-hint" dateTime={new Date(entry.at).toISOString()}>
         {logClock(entry.at)}
       </time>
-      <span className={`w-11 shrink-0 font-bold ${LEVEL_INK[entry.level]}`}>{entry.level}</span>
+      <span className={`w-11 shrink-0 emphasis-strong ${LEVEL_INK[entry.level]}`}>{entry.level}</span>
       <span className="w-9 shrink-0 text-dialog-hint">{entry.source}</span>
       <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${entry.level === 'error' ? 'text-err-ink' : 'text-white'}`}>
         {entry.message}
@@ -166,7 +166,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             <pre
               tabIndex={0}
               aria-label={`Detail of ${entry.message}`}
-              className="max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-2 font-mono text-ui text-code-result"
+              className="max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-2 face-app type-detail text-code-result"
             >
               {entry.detail}
             </pre>
@@ -209,7 +209,7 @@ export function AppLogPanel({
           {APP_LOG_FILTERS.filter((one) => one === 'all' || counts[one] > 0).map((one) => (
             <Toggle key={one} pressed={one === active} onClick={() => setFilter(one)}>
               {FILTER_WORDS[one]}
-              <span className="font-normal tabular-nums">{counts[one]}</span>
+              <span className="emphasis-regular figures-table">{counts[one]}</span>
             </Toggle>
           ))}
         </div>

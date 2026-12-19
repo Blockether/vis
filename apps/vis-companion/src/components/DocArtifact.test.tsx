@@ -385,7 +385,7 @@ describe('DocPreview', () => {
     const back = screen.getByRole('button', { name: 'Close Visualization' });
     expect(back.querySelector('svg')).toHaveClass('size-3.5');
     expect(title.closest('header')).not.toHaveClass('bg-dialog-title');
-    expect(title).toHaveClass('text-ui', 'text-foreground');
+    expect(title).toHaveClass('type-control-detail', 'text-foreground');
     expect(document.body.textContent).not.toContain(name);
     expect(document.body.textContent).not.toContain('HTML');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Close Visualization' }));

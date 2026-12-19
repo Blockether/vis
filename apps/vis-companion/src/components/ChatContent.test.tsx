@@ -130,8 +130,8 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     // User report 2026-12-18: `You` and `Vis` were a size off the footer. Both headers take its size and line height.
     const footer = answer.querySelector('footer');
     for (const header of [requestHeader, answer.firstElementChild as HTMLElement]) {
-      expect(header).toHaveClass('font-mono', 'text-meta', 'leading-4', 'mouse:text-ui');
-      if (footer) expect(footer).toHaveClass('font-mono', 'text-meta', 'leading-4', 'mouse:text-ui');
+      expect(header).toHaveClass('face-app', 'type-turn-meta');
+      if (footer) expect(footer).toHaveClass('face-app', 'type-turn-meta');
     }
     expect(requestActions).toHaveClass('gap-4');
 
@@ -147,8 +147,8 @@ it('puts copy in the request header and copy and fork icons under the answer', a
     expect(requestHeader).toHaveClass('min-h-6', 'mb-0.5');
     expect(answerHeader).toHaveClass('min-h-6', 'mb-0.5');
     expect(requestHeader).not.toHaveClass('mouse:min-h-7');
-    expect(request.querySelector('[data-search-text]')).toHaveClass('text-body', 'mouse:text-title');
-    expect(answer.querySelector('.bg-answer')).toHaveClass('text-body', 'mouse:text-title');
+    expect(request.querySelector('[data-search-text]')).toHaveClass('type-request');
+    expect(answer.querySelector('.bg-answer')).toHaveClass('type-answer');
     fireEvent.click(within(actions).getByRole('button', { name: 'Copy message' }));
     await waitFor(() => expect(writeText.mock.calls).toEqual([['Question'], ['**Answer**\n\nDone.']]));
   } finally {
@@ -234,10 +234,10 @@ describe('thinking band look', () => {
     const view = render(<ThinkingBand>{'First thought.\n\nSecond thought.'}</ThinkingBand>);
     const band = view.container.querySelector('section') as HTMLElement;
     const label = view.getByText('THINKING');
-    expect(label).not.toHaveClass('italic');
-    expect(label).toHaveClass('font-semibold', 'text-dialog-hint');
+    expect(label).not.toHaveClass('slant-aside');
+    expect(label).toHaveClass('emphasis-heading', 'text-dialog-hint');
     const body = band.querySelector('[data-search-peek], section > div:last-child') as HTMLElement;
-    expect(body).toHaveClass('italic');
+    expect(body).toHaveClass('slant-aside');
     expect(body).toHaveClass('[&>div>p]:my-1');
     // Thinking is an aside: quiet ink, quieter than the answer.
     expect(band).toHaveClass('text-dialog-hint');
@@ -2109,7 +2109,7 @@ describe('steps between progress notes', () => {
     const rows = [...painted.container.querySelectorAll<HTMLElement>('button[data-step-digest]')];
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
-      expect(row).toHaveClass('min-h-6', 'leading-3.5', 'after:-inset-y-2.5', 'mouse:after:inset-y-0');
+      expect(row).toHaveClass('min-h-6', 'rhythm-trace', 'after:-inset-y-2.5', 'mouse:after:inset-y-0');
       // User screenshot: a titled digest broke its counts onto a second line on a phone.
       expect(row).not.toHaveClass('max-sm:flex-wrap');
       expect(row).not.toHaveClass('min-h-11');

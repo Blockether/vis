@@ -50,7 +50,7 @@ function Monitor({ capture, video }: { capture: Capture; video: boolean }) {
             <rect key={index} x={index * 4} y={19 - level * 19} width={3} height={2 + level * 38} />
           ))}
         </svg>
-        <span role="timer" className="font-mono tabular-nums">
+        <span role="timer" className="face-app figures-table">
           {String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}
         </span>
       </div>

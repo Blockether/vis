@@ -41,9 +41,9 @@ export function IncompatibleScreen({ compat, conn }: Props) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-6 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none sm:gap-6 sm:px-6 sm:py-8">
       <header>
-        <h1 className="text-display font-black text-white">{compat.title}</h1>
-        <p className="mt-2 text-body text-footer-strong">{compat.summary}</p>
-        <p className="mt-3 truncate font-mono text-chip text-footer-muted">
+        <h1 className="type-display emphasis-display text-white">{compat.title}</h1>
+        <p className="mt-2 type-copy text-footer-strong">{compat.summary}</p>
+        <p className="mt-3 truncate face-app type-badge text-footer-muted">
           {machineLabel(conn)}
         </p>
       </header>
@@ -79,7 +79,7 @@ export function IncompatibleScreen({ compat, conn }: Props) {
           <Text variant="band-label">How to fix it</Text>
           <ul className="mt-2 divide-y divide-edge border-y border-edge">
             {compat.remedy.map((step) => (
-              <li key={step} className="break-words px-1 py-2.5 text-body text-white">
+              <li key={step} className="break-words px-1 py-2.5 type-copy text-white">
                 {step}
               </li>
             ))}
@@ -129,28 +129,28 @@ function ProtocolHalf({
       }`}
     >
       <div className="flex min-h-4 items-baseline justify-between gap-2">
-        <span className="truncate font-mono text-chip font-extrabold uppercase tracking-[0.06em] text-footer-muted">
+        <span className="truncate face-app type-badge emphasis-brand casing-heading spacing-band text-footer-muted">
           {role}
         </span>
         {isStale && (
-          <span className="shrink-0 font-mono text-chip font-extrabold uppercase tracking-[0.06em] text-warn">
+          <span className="shrink-0 face-app type-badge emphasis-brand casing-heading spacing-band text-warn">
             Old
           </span>
         )}
       </div>
 
       <p
-        className={`mt-1 font-mono text-head font-black tabular-nums ${
+        className={`mt-1 face-app type-page emphasis-display figures-table ${
           isStale ? 'text-warn' : 'text-white'
         }`}
       >
         {protocol != null ? protocol : '—'}
       </p>
 
-      <p className="mt-1 truncate text-body text-white">{name}</p>
-      <p className="truncate font-mono text-chip text-footer-muted">{version}</p>
+      <p className="mt-1 truncate type-copy text-white">{name}</p>
+      <p className="truncate face-app type-badge text-footer-muted">{version}</p>
       {requires != null && (
-        <p className="mt-2 font-mono text-chip text-footer-muted">
+        <p className="mt-2 face-app type-badge text-footer-muted">
           needs {requiresOf} ≥ {requires}
         </p>
       )}

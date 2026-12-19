@@ -106,7 +106,7 @@ export function artifactHue(key: string): string {
  */
 function Meta({ artifact }: { artifact: SessionArtifact }) {
   return (
-    <span className="block truncate font-mono text-chip text-dialog-hint">
+    <span className="block truncate face-app type-document-badge text-dialog-hint">
       {[
         artifact.version > 1 ? `v${artifact.version}` : '',
         artifact.media,
@@ -336,10 +336,10 @@ function useArtifactPreview(source: Blob | null, enabled: boolean): string {
 
 /** How each kind of line is inked: the reader's own emphasis, at a ninth of the size. */
 const PEEK_TONE: Record<PreviewLine['kind'], string> = {
-  heading: 'font-bold text-white',
+  heading: 'emphasis-strong text-white',
   bullet: '',
   quote: 'border-l border-edge-strong pl-1',
-  code: 'font-mono',
+  code: 'face-app',
   text: '',
 };
 
@@ -372,7 +372,7 @@ function Peek({
   return (
     <span
       aria-hidden="true"
-      className={`block text-chip text-dialog-hint ${plain ? 'font-mono' : ''}`}
+      className={`block type-document-badge text-dialog-hint ${plain ? 'face-app' : ''}`}
     >
       {lines.map((line, at) => {
         // The `⋯` is 32px in the same corner the first line starts filling, and a
@@ -478,13 +478,13 @@ function Thumb({
         return (
           <span
             aria-hidden="true"
-            className={`block overflow-hidden bg-panel-2 px-1.5 py-1.5 font-mono text-chip text-dialog-hint [mask-image:linear-gradient(to_bottom,black_85%,transparent)] ${box}`}
+            className={`block overflow-hidden bg-panel-2 px-1.5 py-1.5 face-app type-document-badge text-dialog-hint [mask-image:linear-gradient(to_bottom,black_85%,transparent)] ${box}`}
           >
             {rows.map((row, rowAt) => (
               <span
                 key={rowAt}
                 className={`flex min-w-0 border-b ${
-                  rowAt === 0 ? 'border-edge-strong font-bold text-white' : 'border-edge'
+                  rowAt === 0 ? 'border-edge-strong emphasis-strong text-white' : 'border-edge'
                 }`}
               >
                 {Array.from({ length: columns }, (_, columnAt) => (
@@ -534,7 +534,7 @@ function Thumb({
         <span className="h-0.5 w-4/5 bg-dialog-hint/50" />
         <span className="h-0.5 w-full bg-dialog-hint/50" />
         <span className="h-0.5 w-1/2 bg-dialog-hint/50" />
-        <span className="absolute right-1 bottom-1 bg-ink/80 px-1 font-mono text-chip text-white">
+        <span className="absolute right-1 bottom-1 bg-ink/80 px-1 face-app type-document-badge text-white">
           {docKindLabel(artifact.mediaType, artifact.name)}
         </span>
       </span>
@@ -593,7 +593,7 @@ function Thumb({
       <span className="h-0.5 w-4/5 bg-dialog-hint/25" />
       <span className="h-0.5 w-full bg-dialog-hint/25" />
       <span className="h-0.5 w-1/2 bg-dialog-hint/25" />
-      <span className="absolute right-1 bottom-1 bg-dialog-title px-1 font-mono text-chip text-dialog-title-foreground">
+      <span className="absolute right-1 bottom-1 bg-dialog-title px-1 face-app type-document-badge text-dialog-title-foreground">
         {artifact.media || 'FILE'}
       </span>
     </span>
@@ -619,7 +619,7 @@ function Tile({
     <>
       <Thumb client={client} sid={sid} artifact={artifact} hasHistory={versions.length > 1} />
       <span className="min-w-0 px-2 py-1.5">
-        <span className="block truncate font-mono text-meta font-bold text-white mouse:group-hover/artifact:text-accent-ink">
+        <span className="block truncate face-app type-document-caption emphasis-strong text-white mouse:group-hover/artifact:text-accent-ink">
           {artifact.name}
         </span>
         <Meta artifact={artifact} />
@@ -1157,12 +1157,12 @@ function ArtifactVersions({
               aria-label={`Open ${describeArtifact(version)}`}
               className="gap-3"
             >
-              <span className="font-mono text-meta font-bold text-white">v{version.version}</span>
+              <span className="face-app type-document-caption emphasis-strong text-white">v{version.version}</span>
               <span className="min-w-0 flex-1">
                 <Meta artifact={version} />
               </span>
               {position === 0 && (
-                <span className="font-mono text-chip text-accent-ink">latest</span>
+                <span className="face-app type-document-badge text-accent-ink">latest</span>
               )}
             </Item>
           </li>

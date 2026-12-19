@@ -172,7 +172,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
 
   if (error) {
     return (
-      <p role="alert" className="font-mono text-meta text-dialog-hint">
+      <p role="alert" className="face-app type-caption text-dialog-hint">
         {`${name} could not be read: ${error} Save the archive to open it in another app.`}
       </p>
     );
@@ -204,10 +204,10 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   className="min-w-0 flex-1"
                   onClick={() => setSelected(isOpen ? null : entry.name)}
                 >
-                  <span className="flex w-full min-w-0 items-center gap-2 font-mono text-meta">
+                  <span className="flex w-full min-w-0 items-center gap-2 face-app type-caption">
                     <ChevronIcon className={`size-3 shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
                     <span className="min-w-0 flex-1 text-left whitespace-normal [overflow-wrap:anywhere]">{entry.name}</span>
-                    <span className="shrink-0 tabular-nums text-dialog-hint">
+                    <span className="shrink-0 figures-table text-dialog-hint">
                       {entry.encrypted ? 'encrypted' : attachmentBytes(entry.size)}
                     </span>
                   </span>

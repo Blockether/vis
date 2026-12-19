@@ -61,7 +61,7 @@ export function plateFit(size: PictureSize | null | undefined): PlateFit | undef
  * part of the picture.
  */
 export const mediaCaptionClass =
-  'flex min-w-0 items-center gap-2 border border-t-0 border-code-edge bg-thinking-surface px-2 py-1 font-mono text-chip text-footer-muted';
+  'flex min-w-0 items-center gap-2 border border-t-0 border-code-edge bg-thinking-surface px-2 py-1 face-app type-badge text-footer-muted';
 
 /**
  * ONE picture is a PLATE; several are a GALLERY.

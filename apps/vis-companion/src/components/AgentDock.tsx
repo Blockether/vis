@@ -52,7 +52,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   return (
     <section
       aria-label="Subagents of this turn"
-      className="mb-1.5 border border-edge-strong bg-panel font-mono text-meta text-white sm:text-ui"
+      className="mb-1.5 border border-edge-strong bg-panel face-app type-team text-white"
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}

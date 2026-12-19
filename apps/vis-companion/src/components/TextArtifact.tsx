@@ -61,7 +61,7 @@ export const TextBody = memo(function TextBody({
   if (cues.length > 0) return <SubtitleBody cues={cues} name={name} />;
   if (!raw && isMarkdownMedia(mime, name)) {
     return (
-      <article className="min-w-0 bg-panel px-3 py-3 font-sans text-body text-foreground sm:px-4">
+      <article className="min-w-0 bg-panel px-3 py-3 face-interface type-document-copy text-foreground sm:px-4">
         <Markdown>{text}</Markdown>
       </article>
     );
@@ -71,7 +71,7 @@ export const TextBody = memo(function TextBody({
       role="region"
       tabIndex={0}
       aria-label={name ?? 'Artifact text'}
-      className="min-w-0 overflow-x-auto bg-code px-3 py-3 font-mono text-meta whitespace-pre-wrap text-foreground sm:px-4"
+      className="min-w-0 overflow-x-auto bg-code px-3 py-3 face-app type-document-caption whitespace-pre-wrap text-foreground sm:px-4"
     >
       {text}
     </pre>
@@ -92,7 +92,7 @@ export const SubtitleBody = memo(function SubtitleBody({
   return (
     <ol
       aria-label={name ?? 'Subtitles'}
-      className="min-w-0 list-none bg-panel px-3 py-2 font-sans text-body text-foreground sm:px-4"
+      className="min-w-0 list-none bg-panel px-3 py-2 face-interface type-document-copy text-foreground sm:px-4"
     >
       {cues.map((cue, index) => {
         const isTurn = Boolean(cue.speaker) && cue.speaker !== cues[index - 1]?.speaker;
@@ -101,12 +101,12 @@ export const SubtitleBody = memo(function SubtitleBody({
             key={`${cue.start}-${index}`}
             className={`flex min-w-0 gap-3 ${isTurn && index > 0 ? 'mt-3' : 'mt-1'} first:mt-0`}
           >
-            <span className="w-10 shrink-0 pt-0.5 font-mono text-chip tabular-nums text-dialog-hint">
+            <span className="w-10 shrink-0 pt-0.5 face-app type-document-badge figures-table text-dialog-hint">
               {clockTime(cue.start)}
             </span>
             <div className="min-w-0 flex-1">
               {isTurn ? (
-                <span className="block font-mono text-chip font-bold uppercase tracking-wider text-accent-ink">
+                <span className="block face-app type-document-badge emphasis-strong casing-heading spacing-caps text-accent-ink">
                   {cue.speaker}
                 </span>
               ) : null}

@@ -51,8 +51,8 @@ export function ViewSection({ label, description, icon, children }: {
     <section aria-labelledby={label ? heading : undefined} className="min-w-0 space-y-3 rounded-none border border-edge-strong bg-panel px-4 py-3">
       {(label || icon || description) && (
         <header className="space-y-0.5">
-          {label ? <h3 id={heading} className="flex items-center gap-2 text-body font-semibold text-white">{icon}{label}</h3> : icon}
-          {description && <p className="text-ui text-dialog-hint">{description}</p>}
+          {label ? <h3 id={heading} className="flex items-center gap-2 type-copy emphasis-heading text-white">{icon}{label}</h3> : icon}
+          {description && <p className="type-detail text-dialog-hint">{description}</p>}
         </header>
       )}
       {children}
@@ -70,7 +70,7 @@ export function ViewCollapsible({ label, description, icon, isOpen, onToggle, ch
       <CollapsibleTrigger aria-controls={id} open={isOpen} inlineChevron variant="branch" size="lg" className="justify-between px-4 py-3 [&>svg:last-child]:mt-0.5 [&>svg:last-child]:self-start" onClick={onToggle}>
         <span className="min-w-0">
           <span className="flex items-center gap-2">{icon}{label}</span>
-          {description && <span className="block text-ui font-normal text-dialog-hint">{description}</span>}
+          {description && <span className="block type-detail emphasis-regular text-dialog-hint">{description}</span>}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent id={id} open={isOpen} className="border-t border-edge-strong px-4 py-3">{children}</CollapsibleContent>
@@ -89,7 +89,7 @@ export function ViewHeading({
   const Heading = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
   return (
     <Heading
-      className={`font-mono font-bold text-white ${level === 1 ? 'text-head' : level === 2 ? 'text-subhead' : 'text-title'}`}
+      className={`face-app emphasis-strong text-white ${level === 1 ? 'type-page' : level === 2 ? 'type-band' : 'type-title'}`}
     >
       {children}
     </Heading>
@@ -104,5 +104,5 @@ export function ViewParagraph({
   as?: 'p' | 'div';
   children: ReactNode;
 }) {
-  return <Tag className={`font-mono text-body text-white ${PROSE}`}>{children}</Tag>;
+  return <Tag className={`face-app type-copy text-white ${PROSE}`}>{children}</Tag>;
 }

@@ -12,7 +12,7 @@ const dimmed = 'disabled:border-edge disabled:bg-panel-2 disabled:text-muted';
 const textReach =
   'relative after:absolute after:inset-x-0 after:-top-[7px] after:-bottom-[7px] after:content-[""] mouse:after:content-none';
 const textBox =
-  'rounded-md border py-0.5 font-bold transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-100 motion-reduce:transition-none';
+  'rounded-md border py-0.5 emphasis-strong transition-[background-color,border-color,color,opacity,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-100 motion-reduce:transition-none';
 const colorTransition = 'transition-colors duration-150 motion-reduce:transition-none';
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60';
 // House rule: an icon control has no box. It is its glyph; ink, not fill, shows hover, and
@@ -20,13 +20,13 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 const iconBox =
   'grid size-auto shrink-0 place-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8';
 const metaBox =
-  'relative inline-flex min-h-8 min-w-11 items-center gap-1 py-1 text-left font-mono text-meta font-semibold uppercase tracking-normal after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
-const linkBox = 'min-w-0 text-left font-mono focus-visible:outline-none';
+  'relative inline-flex min-h-8 min-w-11 items-center gap-1 py-1 text-left face-app type-control-caption emphasis-heading casing-heading spacing-default after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:text-accent-ink focus-visible:outline-none mouse:min-h-7 mouse:min-w-7 mouse:after:content-none';
+const linkBox = 'min-w-0 text-left face-app focus-visible:outline-none';
 const proseLink = 'px-1 text-dialog-foreground enabled:hover:text-accent-ink focus-visible:bg-hover';
 const inlineLink =
   'relative select-none whitespace-nowrap after:absolute after:inset-x-0 after:-inset-y-3.5 after:content-[""] enabled:hover:underline focus-visible:underline mouse:after:content-none';
 const bandBox =
-  'grid shrink-0 place-items-center self-stretch whitespace-nowrap font-mono text-meta font-bold focus-visible:outline-none disabled:opacity-60 sm:text-ui mouse:text-meta';
+  'grid shrink-0 place-items-center self-stretch whitespace-nowrap face-app type-action-key emphasis-strong focus-visible:outline-none disabled:opacity-60';
 const teamFocus = 'rounded-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent';
 
 // Button and IconButton: primary → default, secondary → outline, quiet → ghost,
@@ -52,7 +52,7 @@ export const buttonVariants = cva('', {
       link: proseLink,
       'link-token': [proseLink, 'truncate underline decoration-dotted underline-offset-2'],
       // Band and tally links take the ink of their row. Reach keeps the row at its own height.
-      'link-band': [inlineLink, 'font-bold uppercase tracking-[0.06em] text-current disabled:opacity-60'],
+      'link-band': [inlineLink, 'emphasis-strong casing-heading spacing-band text-current disabled:opacity-60'],
       'link-tally': inlineLink,
       composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted',
       'composer-starting': 'animate-pulse text-accent-ink disabled:text-muted motion-reduce:animate-none',
@@ -67,7 +67,7 @@ export const buttonVariants = cva('', {
       'external-link': [iconControlClass, iconBox, colorTransition, 'bg-transparent text-white hover:text-accent-ink'],
       // The execution action opens a screen. The content stays in place.
       execution: [
-        'relative flex min-h-9 w-full min-w-0 items-center gap-1.5 text-left font-mono text-ui text-code-result enabled:hover:text-accent-ink after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:min-h-7 mouse:after:inset-y-0',
+        'relative flex min-h-9 w-full min-w-0 items-center gap-1.5 text-left face-app type-control-detail text-code-result enabled:hover:text-accent-ink after:absolute after:inset-x-0 after:-inset-y-1 after:-z-10 after:content-[""] mouse:min-h-7 mouse:after:inset-y-0',
         colorTransition,
         focusRing,
       ],
@@ -84,7 +84,7 @@ export const buttonVariants = cva('', {
       // A compact agent row uses the same focus ring as a wide row.
       'agent-row': ['group py-1 text-left', teamFocus],
       // A 24px by 32px pager cell has a 36px by 44px target.
-      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent font-bold text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:bg-current/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-55 motion-reduce:transition-none',
+      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent emphasis-strong text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:bg-current/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-55 motion-reduce:transition-none',
       // Month navigation keeps the same box for the arrows and Today.
       'calendar-nav': 'grid h-9 min-w-9 shrink-0 place-items-center px-1.5 text-dialog-hint outline-none transition-colors duration-150 hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:h-7 mouse:min-w-7',
     },
@@ -106,12 +106,12 @@ export const buttonVariants = cva('', {
     pressEffect: { scale: '', none: '' },
   },
   compoundVariants: [
-    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-8 px-2.5 text-ui sm:px-3 mouse:min-h-7'] },
-    { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-8 min-h-8 px-2.5 self-center text-ui sm:px-3 mouse:h-7 mouse:min-h-7 mouse:text-meta'] },
-    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-8 px-3 font-mono text-ui mouse:min-h-7'] },
+    { variant: [...textFaces], size: 'default', class: [textBox, textReach, 'min-h-8 px-2.5 type-control-detail sm:px-3 mouse:min-h-7'] },
+    { variant: [...textFaces], size: 'sm', class: [textBox, textReach, 'h-8 min-h-8 px-2.5 self-center type-compact-control sm:px-3 mouse:h-7 mouse:min-h-7'] },
+    { variant: [...textFaces], size: 'panel', class: [textBox, textReach, 'min-h-8 px-3 face-app type-control-detail mouse:min-h-7'] },
     {
       variant: [...textFaces], size: 'inline',
-      class: [textBox, 'relative inline-flex h-6 min-h-6 self-center items-center justify-center px-2 text-meta after:absolute after:inset-x-0 after:-top-2.5 after:-bottom-2.5 after:content-[""] mouse:h-5 mouse:min-h-5 mouse:after:content-none'],
+      class: [textBox, 'relative inline-flex h-6 min-h-6 self-center items-center justify-center px-2 type-control-caption after:absolute after:inset-x-0 after:-top-2.5 after:-bottom-2.5 after:content-[""] mouse:h-5 mouse:min-h-5 mouse:after:content-none'],
     },
     {
       variant: [...textFaces], size: [...textSizes], pressEffect: 'scale',
@@ -138,14 +138,14 @@ export const buttonVariants = cva('', {
     },
     {
       variant: [...textFaces], size: [...iconSizes],
-      class: [iconControlClass, iconBox, colorTransition, 'items-center text-ui font-bold disabled:text-muted'],
+      class: [iconControlClass, iconBox, colorTransition, 'items-center type-control-detail emphasis-strong disabled:text-muted'],
     },
     // Align a header glyph with row chevrons. Keep its extra reach inside the edge.
     {
       variant: [...textFaces], size: [...iconSizes], align: 'trailing',
       class: 'translate-x-2.5 mouse:translate-x-2 after:-left-3 after:-right-0.5',
     },
-    { variant: [...textFaces], size: ['icon', 'icon-band'], class: 'mouse:text-meta' },
+    { variant: [...textFaces], size: ['icon', 'icon-band'], class: 'type-icon-button' },
     { variant: 'default', size: [...iconSizes], class: 'bg-transparent text-accent-ink enabled:hover:text-white' },
     { variant: 'outline', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-accent-ink' },
     { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
@@ -153,13 +153,13 @@ export const buttonVariants = cva('', {
     { variant: 'remove', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-err-ink' },
     { variant: 'overlay', size: [...iconSizes], class: 'bg-dialog-title text-dialog-title-foreground' },
     { variant: ['meta', 'meta-picker'], class: [metaBox, colorTransition] },
-    { variant: ['meta', 'meta-picker'], size: 'default', class: 'px-1 mouse:tracking-[0.08em]' },
-    { variant: ['meta', 'meta-picker'], size: 'sm', class: 'px-1 mouse:tracking-normal mouse:[&>svg]:size-2.5' },
+    { variant: ['meta', 'meta-picker'], size: 'default', class: 'px-1 spacing-action-key' },
+    { variant: ['meta', 'meta-picker'], size: 'sm', class: 'px-1 spacing-action-small mouse:[&>svg]:size-2.5' },
     // The inline action sits next to the preceding words.
-    { variant: ['meta', 'meta-picker'], size: 'inline', class: 'pr-1 pl-0 mouse:tracking-[0.08em]' },
+    { variant: ['meta', 'meta-picker'], size: 'inline', class: 'pr-1 pl-0 spacing-action-key' },
     { variant: ['link', 'link-token', 'link-band', 'link-tally'], class: [linkBox, colorTransition] },
-    { variant: ['link', 'link-token', 'link-band'], size: 'default', class: 'text-ui' },
-    { variant: ['link', 'link-token'], size: 'caption', class: 'text-ui mouse:text-chip' },
+    { variant: ['link', 'link-token', 'link-band'], size: 'default', class: 'type-control-detail' },
+    { variant: ['link', 'link-token'], size: 'caption', class: 'type-caption-link' },
     {
       variant: [...composerVariants],
       // A 44px-tall target fits the strip. Its width reaches halfway into each gap.
@@ -179,7 +179,7 @@ export const buttonVariants = cva('', {
     // Keep the close mark on the same rail as the section and row chevrons.
     { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch pr-3 sm:pr-4 mouse:w-9' },
     { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch pl-3 mouse:w-9' },
-    { variant: ['load-more', 'load-more-error'], class: 'mt-1.5 flex w-full min-w-0 items-center gap-2 font-mono text-meta' },
+    { variant: ['load-more', 'load-more-error'], class: 'mt-1.5 flex w-full min-w-0 items-center gap-2 face-app type-control-caption' },
     {
       variant: ['load-more', 'load-more-error'], size: 'default',
       class: [colorTransition, focusRing, 'min-h-11 enabled:hover:text-white mouse:min-h-7'],

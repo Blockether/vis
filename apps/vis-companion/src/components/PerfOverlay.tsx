@@ -72,9 +72,9 @@ function Figure({ label, value, delta, warn = false }: { label: string; value: s
   return (
     <div className="min-w-0 border border-edge px-2 py-1">
       <div className="truncate text-muted">{label}</div>
-      <div className={`truncate font-bold ${warn ? 'text-err' : ''}`}>
+      <div className={`truncate emphasis-strong ${warn ? 'text-err' : ''}`}>
         {value}
-        {delta ? <span className="ml-1 font-normal text-muted">{delta}</span> : null}
+        {delta ? <span className="ml-1 emphasis-regular text-muted">{delta}</span> : null}
       </div>
     </div>
   );
@@ -113,7 +113,7 @@ function HeatRowView({
     <tr aria-current={current ? 'true' : undefined} className={current ? 'bg-accent/15' : undefined}>
       <th
         scope="row"
-        className={`max-w-40 truncate border border-edge px-1.5 py-0.5 text-left ${current ? 'font-bold' : 'font-normal'}`}
+        className={`max-w-40 truncate border border-edge px-1.5 py-0.5 text-left ${current ? 'emphasis-strong' : 'emphasis-regular'}`}
         title={row.session ?? row.title}
       >
         {row.title}
@@ -121,7 +121,7 @@ function HeatRowView({
       {columns.map((column) => (
         <HeatCell key={column} value={row.values[column] ?? 0} peak={peak} metric={metric} />
       ))}
-      <td className="border border-edge px-1.5 py-0.5 text-right font-bold">
+      <td className="border border-edge px-1.5 py-0.5 text-right emphasis-strong">
         {metric === 'bytes' ? formatBytes(row.total) : row.total.toLocaleString()}
       </td>
     </tr>
@@ -232,7 +232,7 @@ export function PerfOverlay({
   return (
     <section
       aria-label={open ? 'Memory overlay' : undefined}
-      className={`pointer-events-auto font-mono text-meta ${
+      className={`pointer-events-auto face-app type-caption ${
         open
           ? 'flex h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] w-[calc(100dvw-env(safe-area-inset-left)-env(safe-area-inset-right)-1rem)] flex-col gap-2 overflow-hidden border border-dialog-edge bg-panel p-2 shadow-float'
           : anchor
@@ -242,7 +242,7 @@ export function PerfOverlay({
       style={anchor ? { left: anchor.left, top: anchor.top } : undefined}
     >
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 mouse:gap-y-2">
-        {open ? <h2 className="min-w-0 flex-1 font-bold">Memory</h2> : null}
+        {open ? <h2 className="min-w-0 flex-1 emphasis-strong">Memory</h2> : null}
         {/* Keep the same button mounted so one tap cannot collapse and reopen it. */}
         <Button
           type="button"
@@ -392,7 +392,7 @@ export function PerfOverlay({
 
           {baseline ? (
             <div>
-              <h3 className="font-bold">Listeners added since the baseline</h3>
+              <h3 className="emphasis-strong">Listeners added since the baseline</h3>
               {deltas.length ? (
                 <ul>
                   {deltas.map(({ group, delta }) => (
@@ -410,7 +410,7 @@ export function PerfOverlay({
           )}
 
           <div>
-            <h3 className="font-bold">Top listener sources</h3>
+            <h3 className="emphasis-strong">Top listener sources</h3>
             <ul>
               {report.listeners.groups.slice(0, 6).map((group) => (
                 <li key={groupKey(group)} className="truncate" title={group.site}>
@@ -421,7 +421,7 @@ export function PerfOverlay({
           </div>
           {report.intervals.sites.length ? (
             <div>
-              <h3 className="font-bold">Intervals</h3>
+              <h3 className="emphasis-strong">Intervals</h3>
               <ul>
                 {report.intervals.sites.slice(0, 6).map((entry) => (
                   <li key={entry.site} className="truncate" title={entry.site}>

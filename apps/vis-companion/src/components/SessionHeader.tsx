@@ -235,7 +235,7 @@ export function SessionHeader({
             shown. A press on the title opens it too; a path step keeps its own press. */}
         <div ref={titleRow} className="flex min-w-0 items-center gap-1" data-session-title>
         <h1
-          className="flex min-w-0 cursor-pointer items-center text-body font-semibold text-white"
+          className="flex min-w-0 cursor-pointer items-center type-navigation-copy emphasis-heading text-white"
           onClick={(event) => {
             // A path step and the goal mark keep their own press.
             if ((event.target as HTMLElement).closest('button, a, [role="img"]')) return;
@@ -286,12 +286,12 @@ export function SessionHeader({
         </Button>
         </div>
         {model.route && (
-          <div className="truncate font-mono text-ui text-dialog-hint mouse:text-meta" title="The account this session runs on">
+          <div className="truncate face-app type-compact-control text-dialog-hint" title="The account this session runs on">
             {model.route}
           </div>
         )}
         {!model.connected && (
-          <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui text-dialog-hint mouse:text-meta">
+          <div className="flex min-w-0 items-center gap-1.5 face-app type-compact-control text-dialog-hint">
             <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
             <span className="shrink-0">Reconnecting</span>
           </div>

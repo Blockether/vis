@@ -303,12 +303,12 @@ export function HumanInputSheet({
           <div className="space-y-2">
             {error && <Alert variant="destructive">{error}</Alert>}
             <div className="flex items-center justify-between gap-3">
-              <span className="min-w-0 truncate text-chip">
+              <span className="min-w-0 truncate type-composer-badge">
                 {waiting > 0
                   ? `${waiting} more request${waiting > 1 ? 's' : ''} waiting`
                   : 'This run is waiting for you'}
               </span>
-              <span className="hidden shrink-0 text-chip sm:inline" aria-hidden="true">
+              <span className="hidden shrink-0 type-composer-badge sm:inline" aria-hidden="true">
                 ⌘↵ submit{request.is_cancellable && ' · Esc cancel'}
               </span>
             </div>
@@ -337,7 +337,7 @@ export function HumanInputSheet({
           {(request.description || request.source || origin) && (
             <div className="space-y-1">
               {request.description && (
-                <div className="font-mono text-meta italic text-dialog-hint">
+                <div className="face-app type-composer-caption slant-aside text-dialog-hint">
                   <Markdown compact nested hardBreaks>
                     {request.description}
                   </Markdown>
@@ -346,7 +346,7 @@ export function HumanInputSheet({
               {/* WHO stopped the run is half the question: an answer means
                   something different to a deploy hook than to a linter. */}
               {request.source && (
-                <p className="font-mono text-chip text-dialog-hint">
+                <p className="face-app type-composer-badge text-dialog-hint">
                   Asked by <span className="text-white">{request.source}</span>
                 </p>
               )}
@@ -356,7 +356,7 @@ export function HumanInputSheet({
                 <p
                   data-testid="human-input-origin"
                   title={`Subagent ${origin.agent}, parent ${origin.parent}`}
-                  className="flex min-w-0 items-baseline gap-[1ch] whitespace-nowrap font-mono text-chip text-dialog-hint"
+                  className="flex min-w-0 items-baseline gap-[1ch] whitespace-nowrap face-app type-composer-badge text-dialog-hint"
                 >
                   <span className="shrink-0">Subagent</span>
                   <span className="min-w-0 truncate text-white">{origin.agent}</span>
@@ -443,7 +443,7 @@ function FieldShell({
   isInline?: boolean;
   children: React.ReactNode;
 }) {
-  const labelClass = isInline ? 'sr-only' : 'block font-mono text-ui font-bold text-white [overflow-wrap:anywhere]';
+  const labelClass = isInline ? 'sr-only' : 'block face-app type-composer-detail emphasis-strong text-white [overflow-wrap:anywhere]';
   return (
     <div className={`min-w-0 ${isInline ? '' : 'space-y-1'}`}>
       {!labelInControl &&
@@ -461,14 +461,14 @@ function FieldShell({
       {field.description && (
         <p
           id={controlId ? `${controlId}-description` : undefined}
-          className={isInline ? 'sr-only' : 'font-mono text-meta text-dialog-hint'}
+          className={isInline ? 'sr-only' : 'face-app type-composer-caption text-dialog-hint'}
         >
           {field.description}
         </p>
       )}
       {children}
       {error && (
-        <p id={controlId ? `${controlId}-error` : undefined} className="font-mono text-ui text-err">
+        <p id={controlId ? `${controlId}-error` : undefined} className="face-app type-composer-detail text-err">
           {error}
         </p>
       )}
@@ -783,13 +783,13 @@ export function HumanInputFieldRow({
               onChange(field.id, clampHumanInputRange(field, event.target.valueAsNumber))
             }
           />
-          <output className="min-w-[2ch] text-right font-mono text-ui font-bold tabular-nums text-white">
+          <output className="min-w-[2ch] text-right face-app type-composer-detail emphasis-strong figures-table text-white">
             {current}
           </output>
           {/* The ends of the track carry its bounds; the slider itself already names them. */}
           <p
             aria-hidden="true"
-            className="flex justify-between font-mono text-meta tabular-nums text-dialog-hint"
+            className="flex justify-between face-app type-composer-caption figures-table text-dialog-hint"
           >
             <span>{min}</span>
             <span>{max}</span>
@@ -1097,7 +1097,7 @@ function OtpBoxes({
             key={index}
             aria-hidden="true"
             data-otp-box={index}
-            className={`flex aspect-square min-w-8 max-w-11 flex-1 items-center justify-center border bg-input font-mono text-body tabular-nums ${
+            className={`flex aspect-square min-w-8 max-w-11 flex-1 items-center justify-center border bg-input face-app type-composer-copy figures-table ${
               disabled ? 'text-muted' : 'text-white'
             } ${isFocused && index === active ? 'border-accent ring-1 ring-accent/30' : 'border-edge'}`}
           >
@@ -1123,7 +1123,7 @@ function OtpBoxes({
           aria-invalid={isInvalid}
           aria-required={field.is_required}
           ref={input}
-          className={`absolute inset-0 size-full cursor-text border-0 bg-transparent p-0 font-mono text-body text-transparent caret-transparent outline-none selection:bg-transparent disabled:cursor-not-allowed ${
+          className={`absolute inset-0 size-full cursor-text border-0 bg-transparent p-0 face-app type-composer-copy text-transparent caret-transparent outline-none selection:bg-transparent disabled:cursor-not-allowed ${
             isFocused ? 'pointer-events-none' : ''
           }`}
           onPointerDown={(event) => {
@@ -1162,7 +1162,7 @@ function OtpBoxes({
           </div>
         )}
       </div>
-      <p className="font-mono text-meta text-dialog-hint">
+      <p className="face-app type-composer-caption text-dialog-hint">
         {min === max ? `${max} digits` : `${min}–${max} digits`}
       </p>
     </div>

@@ -324,7 +324,7 @@ export function SecretSetting({
             </Button>
           </div>
           {isFailed && (
-            <p role="alert" className="w-full font-mono text-ui text-err">
+            <p role="alert" className="w-full face-app type-settings-detail text-err">
               Not saved. Enter the value again.
             </p>
           )}
@@ -558,7 +558,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
                 <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
                 {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
-                  <span className="ml-2 bg-thinking-surface px-1 font-mono text-ui text-warn">Experimental</span>
+                  <span className="ml-2 bg-thinking-surface px-1 face-app type-settings-detail text-warn">Experimental</span>
                 )}
                 <SettingTag />
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
@@ -1601,7 +1601,7 @@ export function McpServersPanel({
             }
           >
             <Input
-              inputClassName="tracking-normal"
+              inputClassName="spacing-default"
               type="password"
               value={bearer}
               onChange={(event) => setBearer(event.target.value)}
@@ -1846,7 +1846,7 @@ export function McpServersPanel({
         )}
         {!showForm && (
           <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null}
-            className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left text-ui text-dialog-hint hover:text-accent-ink sm:px-4"
+            className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left type-settings-detail text-dialog-hint hover:text-accent-ink sm:px-4"
             onClick={() => openForm(null)}>
             <PlusIcon className="size-4 shrink-0" />
             Add server

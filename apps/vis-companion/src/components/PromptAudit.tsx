@@ -239,7 +239,7 @@ async function readAudit(
 function PromptNotice({ error, notice }: { error: string | null; notice: string | null }) {
   if (!error && !notice) return null;
   return (
-    <p role="status" className={cn('shrink-0 px-3 py-1 font-mono text-meta', error ? 'text-err' : 'text-ok')}>
+    <p role="status" className={cn('shrink-0 px-3 py-1 face-app type-caption', error ? 'text-err' : 'text-ok')}>
       {error ?? notice}
     </p>
   );
@@ -307,10 +307,10 @@ function PromptSummary({
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
         {variant.by_owner.map((owner) => (
-          <span key={owner.owner} className="inline-flex items-center gap-1.5 font-mono text-meta text-dialog-hint">
+          <span key={owner.owner} className="inline-flex items-center gap-1.5 face-app type-caption text-dialog-hint">
             <span className={cn('size-2 shrink-0', OWNER_TONE[ownerKind(owner.owner)])} aria-hidden />
             {ownerName(owner.owner)}
-            <b className="font-bold text-white">{formatTokens(owner.tokens)}</b>
+            <b className="emphasis-strong text-white">{formatTokens(owner.tokens)}</b>
           </span>
         ))}
       </div>
@@ -384,11 +384,11 @@ function PromptParts({
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto" role="region" aria-label="Prompt parts">
         {groups.map((group) => (
           <section key={`${group.message}|${group.owner}|${group.parts[0].key}`}>
-            <h3 className="flex items-center justify-between gap-3 border-y border-edge bg-panel-2 px-3 py-1 font-mono text-meta tracking-[0.06em] text-dialog-hint uppercase">
+            <h3 className="flex items-center justify-between gap-3 border-y border-edge bg-panel-2 px-3 py-1 face-app type-caption spacing-band text-dialog-hint casing-heading">
               <span className="min-w-0 truncate">
                 {group.message} · {ownerName(group.owner)}
               </span>
-              <span className="tabular-nums">{formatTokens(group.tokens)}</span>
+              <span className="figures-table">{formatTokens(group.tokens)}</span>
             </h3>
             {group.parts.map((part) => (
               <div
@@ -403,8 +403,8 @@ function PromptParts({
                   onClick={() => onOpenKey(openKey === part.key ? null : part.key)}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-ui text-white">{partLabel(part)}</span>
-                    <span className="flex items-center gap-2 font-mono text-meta text-dialog-hint">
+                    <span className="block truncate face-app type-detail text-white">{partLabel(part)}</span>
+                    <span className="flex items-center gap-2 face-app type-caption text-dialog-hint">
                       <span className={cn('size-2 shrink-0', OWNER_TONE[ownerKind(part.owner)])} aria-hidden />
                       <span className="truncate">{part.owner}</span>
                       {part.status !== 'same' && <span className={STATUS_INK[part.status]}>{part.status}</span>}
@@ -413,7 +413,7 @@ function PromptParts({
                       )}
                     </span>
                   </span>
-                  <span className="shrink-0 font-mono text-ui text-dialog-hint tabular-nums">
+                  <span className="shrink-0 face-app type-detail text-dialog-hint figures-table">
                     {formatTokens(part.tokens)}
                   </span>
                 </Button>
@@ -459,9 +459,9 @@ function PromptPartDetail({
 }) {
   return (
     <div className="border-t border-edge bg-box px-3 py-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-meta text-dialog-hint">
-        <span className="tabular-nums">{formatTokens(part.tokens)} tokens</span>
-        <span className="tabular-nums">{formatTokens(part.chars)} characters</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 face-app type-caption text-dialog-hint">
+        <span className="figures-table">{formatTokens(part.tokens)} tokens</span>
+        <span className="figures-table">{formatTokens(part.chars)} characters</span>
         {part.path && (
           <span className="min-w-0 truncate" title={part.path}>
             {part.path}
@@ -469,7 +469,7 @@ function PromptPartDetail({
         )}
         <span className="min-w-0 truncate">{part.key}</span>
       </div>
-      <pre className="mt-2 max-h-64 overflow-auto border border-edge bg-code p-2 font-mono text-meta whitespace-pre-wrap break-words text-code-foreground">
+      <pre className="mt-2 max-h-64 overflow-auto border border-edge bg-code p-2 face-app type-caption whitespace-pre-wrap break-words text-code-foreground">
         {part.content}
       </pre>
       <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -532,7 +532,7 @@ function PromptLedger({
 }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" role="region" aria-label="Decisions">
-      <p className="px-3 py-2 font-mono text-meta text-dialog-hint">
+      <p className="px-3 py-2 face-app type-caption text-dialog-hint">
         {waiting === 0
           ? 'No change waits for the agent.'
           : `${waiting} open · ${decisions.length - waiting} closed`}
@@ -550,17 +550,17 @@ function PromptLedger({
             onCheckedChange={(checked) => onChoose(decision.id, checked)}
           />
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-meta text-dialog-hint">
-              <span className="font-bold text-warn">{VERDICT_WORD[decision.verdict]}</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 face-app type-caption text-dialog-hint">
+              <span className="emphasis-strong text-warn">{VERDICT_WORD[decision.verdict]}</span>
               <span className="min-w-0 truncate text-white">{decision.key}</span>
               <span>{decision.variant}</span>
               <span>{decision.by}</span>
-              <span className="tabular-nums">{day(decision.at)}</span>
+              <span className="figures-table">{day(decision.at)}</span>
               {decision.stale && <span className="text-err-ink">text changed since</span>}
               {decision.resolved && <span className="text-ok">closed: {decision.resolved}</span>}
             </div>
             {decision.note && (
-              <p className="mt-0.5 font-mono text-ui whitespace-pre-wrap text-white">{decision.note}</p>
+              <p className="mt-0.5 face-app type-detail whitespace-pre-wrap text-white">{decision.note}</p>
             )}
             {/* A touch face gives a small button a taller hit area, so the note field and
                 the Close mark stand in a column there; a mouse has no such area and they

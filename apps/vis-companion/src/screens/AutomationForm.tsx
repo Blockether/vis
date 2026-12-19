@@ -109,7 +109,7 @@ function TriggerFields({
             <div
               role="radiogroup"
               aria-label={`${label} kind`}
-              className="flex min-w-0 flex-1 font-mono text-ui"
+              className="flex min-w-0 flex-1 face-app type-detail"
             >
               {TRIGGER_KIND_OPTIONS.map((option, index) => {
                 const isOn = trigger.kind === option.value;
@@ -126,7 +126,7 @@ function TriggerFields({
                       AUTOMATION_TRIGGER_KIND_CLASS,
                       index > 0 && 'border-l border-field-edge',
                       isOn
-                        ? 'bg-accent font-bold text-accent-foreground'
+                        ? 'bg-accent emphasis-strong text-accent-foreground'
                         : 'text-dialog-hint enabled:hover:text-white',
                     )}
                   >
@@ -152,7 +152,7 @@ function TriggerFields({
         </div>
       )}
       {trigger.kind === 'every' && (
-        <div className="flex items-center gap-2 font-mono text-ui">
+        <div className="flex items-center gap-2 face-app type-detail">
           <span>Every</span>
           <span className="w-24 shrink-0">
             <Input
@@ -236,7 +236,7 @@ function TriggerFields({
             />
           </FormLabel>
           <div role="group" aria-label={`${label} payload filters`} className="space-y-2">
-            <p className="font-mono text-meta text-dialog-hint">
+            <p className="face-app type-caption text-dialog-hint">
               Payload filters: a run starts only when each filter matches. The field is a dot path in
               the JSON payload. Type "12" with quotes to compare the number as text.
             </p>
@@ -253,7 +253,7 @@ function TriggerFields({
                   key={index}
                   role="group"
                   aria-label={name}
-                  className="flex flex-wrap items-center gap-2 font-mono text-ui"
+                  className="flex flex-wrap items-center gap-2 face-app type-detail"
                 >
                   <span className="min-w-0 flex-1 basis-32">
                     <Input
@@ -308,7 +308,7 @@ function TriggerFields({
               </Button>
             )}
           </div>
-          <p className="font-mono text-meta text-dialog-hint">
+          <p className="face-app type-caption text-dialog-hint">
             After you save, create the webhook secret and give the webhook address to the sender.
           </p>
         </>
@@ -332,8 +332,8 @@ function ReviewRow({
   return (
     <div className="flex items-start justify-between gap-3 border-b border-edge py-2 last:border-b-0">
       <div className="min-w-0 space-y-1">
-        <dt className="font-mono text-meta text-dialog-hint">{label}</dt>
-        <dd className="whitespace-pre-wrap break-words font-mono text-body text-white">
+        <dt className="face-app type-caption text-dialog-hint">{label}</dt>
+        <dd className="whitespace-pre-wrap break-words face-app type-copy text-white">
           {children}
         </dd>
       </div>
@@ -437,12 +437,12 @@ export function AutomationForm({
       }}
     >
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-strong px-3 py-2">
-        <h2 className="min-w-0 break-words font-mono text-body font-semibold text-white">{title}</h2>
+        <h2 className="min-w-0 break-words face-app type-copy emphasis-heading text-white">{title}</h2>
         <CloseButton aria-label="Cancel" disabled={busy} onClick={cancel} />
       </div>
       <ol
         aria-label="Steps"
-        className="flex shrink-0 justify-between gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-edge-strong px-3 font-mono text-meta [scrollbar-width:none]"
+        className="flex shrink-0 justify-between gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-edge-strong px-3 face-app type-caption [scrollbar-width:none]"
       >
         {STEPS.map((item, index) => (
           <li key={item.id}>
@@ -454,7 +454,7 @@ export function AutomationForm({
               onClick={() => go(index)}
               className={cn(
                 AUTOMATION_STEP_CLASS,
-                index === at ? 'font-bold text-accent-ink' : 'text-dialog-hint enabled:hover:text-white',
+                index === at ? 'emphasis-strong text-accent-ink' : 'text-dialog-hint enabled:hover:text-white',
               )}
             >
               {`${index + 1}. ${item.label}`}
@@ -463,7 +463,7 @@ export function AutomationForm({
         ))}
       </ol>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-        <h3 className="font-mono text-ui font-bold text-white">{question}</h3>
+        <h3 className="face-app type-detail emphasis-strong text-white">{question}</h3>
         {problem && <Alert variant="destructive">{problem}</Alert>}
         {step.id === 'start' && first && (
           <Choices label="What starts it">
@@ -507,7 +507,7 @@ export function AutomationForm({
               // top-left corner keeps both edges of the cards in line.
               return isMany ? (
                 <div key={index} className="space-y-1">
-                  <p aria-hidden className="font-mono text-meta font-bold text-dialog-hint">
+                  <p aria-hidden className="face-app type-caption emphasis-strong text-dialog-hint">
                     {index + 1} / {draft.triggers.length}
                   </p>
                   {card}

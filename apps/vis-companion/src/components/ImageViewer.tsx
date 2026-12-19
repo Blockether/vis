@@ -475,7 +475,7 @@ export function ImageViewer({
         {error && (
           <div
             role="alert"
-            className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
+            className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center face-app type-media-badge text-answer-foreground shadow-float"
           >
             {error}
           </div>
@@ -570,7 +570,7 @@ export function ImageViewer({
               <h2 className="sr-only">{shown.name}</h2>
               <div className="ml-auto" />
               {gallery && (
-                <div className="flex items-center gap-5 text-xs tabular-nums mouse:gap-4" role="group" aria-label="Pictures">
+                <div className="flex items-center gap-5 type-picture-count figures-table mouse:gap-4" role="group" aria-label="Pictures">
                   <Button size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
                     <ChevronIcon back />
                   </Button>
@@ -622,7 +622,7 @@ export function ImageViewer({
                 )}
               </div>
               {trimmed && !panel && (
-                <Button variant="plain" className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2 whitespace-nowrap text-sm"
+                <Button variant="plain" className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2 whitespace-nowrap type-picture-action"
                   onClick={() => {
                     annotationRef.current?.undoCrop();
                     dropTrim();

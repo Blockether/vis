@@ -38,7 +38,7 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   expect(current.querySelector('svg')).toBeNull();
   expect(screen.getByRole('menu', { name: 'Choose variant' })).toHaveClass('bg-input', 'border-0', 'rounded-none');
   expect(current).toHaveClass('aria-checked:bg-accent', 'aria-checked:text-accent-foreground', 'min-h-8', 'mouse:min-h-6');
-  expect(screen.getByRole('button', { name: 'Choose variant' })).toHaveClass('p-0', 'leading-none');
+  expect(screen.getByRole('button', { name: 'Choose variant' })).toHaveClass('p-0', 'rhythm-icon');
   await user.click(screen.getByText('Compact'));
   expect(post).toHaveBeenLastCalledWith({ visualEdit: { variant: 0 } }, '*');
   await user.click(screen.getByRole('button', { name: 'Design settings' }));

@@ -140,11 +140,11 @@ function BandRow({ keyName, title, description }: { keyName: string; title: stri
   return (
     <li className="flex min-w-0 items-baseline gap-2.5">
       <Kbd keyName={keyName} size="text" />
-      <span className="shrink-0 text-ui italic text-dialog-foreground mouse:text-title">{title}</span>
+      <span className="shrink-0 type-command slant-aside text-dialog-foreground">{title}</span>
       <span aria-hidden="true" className="shrink-0 text-dialog-hint">
         —
       </span>
-      <span className="min-w-0 truncate text-meta text-dialog-hint mouse:text-ui">{description}</span>
+      <span className="min-w-0 truncate type-secondary text-dialog-hint">{description}</span>
     </li>
   );
 }
@@ -185,17 +185,17 @@ export function ChordBand({ registry, group }: { registry: CommandRegistry; grou
       style={place}
       className={`pointer-events-none fixed z-50 flex justify-center ${place ? '' : 'inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] px-3'}`}
     >
-      <div className={`@container w-full border border-dialog-edge bg-panel px-4 py-3 font-mono shadow-float ${place ? '' : 'max-w-4xl'}`}>
-        <div className="-mx-4 mb-3 flex min-w-0 items-center gap-2.5 border-b border-edge-strong px-4 pb-3 text-ui mouse:text-title">
+      <div className={`@container w-full border border-dialog-edge bg-panel px-4 py-3 face-app shadow-float ${place ? '' : 'max-w-4xl'}`}>
+        <div className="-mx-4 mb-3 flex min-w-0 items-center gap-2.5 border-b border-edge-strong px-4 pb-3 type-command">
           <span className="flex shrink-0 gap-1">
             {pressed.map((key) => (
               <Kbd key={key} keyName={key} size="text" />
             ))}
           </span>
-          <span className="min-w-0 truncate font-bold text-dialog-foreground">
+          <span className="min-w-0 truncate emphasis-strong text-dialog-foreground">
             {heading ? heading.title : 'Press a key'}
           </span>
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-meta text-dialog-hint mouse:text-ui">
+          <span className="ml-auto flex shrink-0 items-center gap-1.5 type-secondary text-dialog-hint">
             <Kbd keyName="Escape" size="text" />
             cancels
           </span>
@@ -304,7 +304,7 @@ export function CommandPalette({
           id={listId}
           role="listbox"
           aria-label={mode === 'help' ? 'Keys' : 'Commands'}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-page pb-2 font-mono text-ui mouse:text-title"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-page pb-2 face-app type-command"
         >
           {rows.length === 0 && <li className="px-4 py-3 text-dialog-hint">No command matches.</li>}
           {rows.map((verb, index) => {
@@ -316,7 +316,7 @@ export function CommandPalette({
                 {heading && (
                   <div
                     role="presentation"
-                    className={`px-4 pb-2 pt-4 text-body font-bold text-dialog-foreground mouse:text-subhead ${index === 0 ? '' : 'mt-2 border-t border-edge-strong'}`}
+                    className={`px-4 pb-2 pt-4 type-command-group emphasis-strong text-dialog-foreground ${index === 0 ? '' : 'mt-2 border-t border-edge-strong'}`}
                   >
                     {heading}
                   </div>
@@ -330,14 +330,14 @@ export function CommandPalette({
                   onMouseMove={() => setActive(index)}
                   onClick={() => run(verb)}
                 >
-                  <span className="shrink-0 italic">{verb.title}</span>
+                  <span className="shrink-0 slant-aside">{verb.title}</span>
                   <span aria-hidden="true" className={`shrink-0 ${index === at ? '' : 'text-dialog-hint'}`}>
                     —
                   </span>
-                  <span className={`min-w-0 flex-1 truncate text-meta mouse:text-ui ${index === at ? '' : 'text-dialog-hint'}`}>
+                  <span className={`min-w-0 flex-1 truncate type-secondary ${index === at ? '' : 'text-dialog-hint'}`}>
                     {verb.description}
                   </span>
-                  <span className="flex shrink-0 gap-1 self-center text-meta mouse:text-ui">
+                  <span className="flex shrink-0 gap-1 self-center type-secondary">
                     {chordKeys(verb).map((key, place) => (
                       <Kbd key={place} keyName={key} size="text" />
                     ))}

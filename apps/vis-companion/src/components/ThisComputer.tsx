@@ -128,7 +128,7 @@ export function ThisComputer({
         {tail.length > 0 && (
           <pre
             aria-label="Log"
-            className="max-h-40 overflow-y-auto whitespace-pre-wrap border border-edge-strong bg-input px-3 py-2 font-mono text-meta text-dialog-hint [overflow-wrap:anywhere]"
+            className="max-h-40 overflow-y-auto whitespace-pre-wrap border border-edge-strong bg-input px-3 py-2 face-app type-caption text-dialog-hint [overflow-wrap:anywhere]"
           >
             {tail.join('\n')}
           </pre>

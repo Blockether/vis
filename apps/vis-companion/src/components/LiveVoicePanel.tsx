@@ -362,22 +362,22 @@ export function LiveVoicePanelContent({
     return (
       <>
         {createPortal(actions, toolbar)}
-        {view?.message && <p role="status" className="text-ui">{view.message}</p>}
+        {view?.message && <p role="status" className="type-detail">{view.message}</p>}
       </>
     );
   }
   return (
     <section
       aria-label="Hands-free voice"
-      className="px-3 py-1 font-mono"
+      className="px-3 py-1 face-app"
     >
       {face && (
         <div className="flex min-h-11 items-center gap-2 mouse:min-h-7">
           <face.Icon className={`size-4 shrink-0 ${face.ink}`} />
           <div role="status" className="min-w-0 flex-1">
-            <p className={`text-ui font-bold ${face.ink}`}>{face.title}</p>
+            <p className={`type-detail emphasis-strong ${face.ink}`}>{face.title}</p>
             {details.length > 0 && (
-              <p className="flex flex-wrap gap-x-3 text-ui text-muted">
+              <p className="flex flex-wrap gap-x-3 type-detail text-muted">
                 {details.map((detail) => (
                   <span key={detail}>{detail}</span>
                 ))}
@@ -395,32 +395,32 @@ export function LiveVoicePanelContent({
       {view?.transcript && (
         <p
           aria-label={view.final ? 'Final transcript' : 'Provisional transcript'}
-          className={`mt-1 truncate text-body ${view.final ? '' : 'text-muted'}`}
+          className={`mt-1 truncate type-copy ${view.final ? '' : 'text-muted'}`}
         >
           {view.transcript}
         </p>
       )}
       {reason && (
-        <p role="status" className="mt-1 text-ui">
+        <p role="status" className="mt-1 type-detail">
           {reason}
         </p>
       )}
       {view?.message && (
-        <p role="status" className="mt-1 text-ui">
+        <p role="status" className="mt-1 type-detail">
           {view.message}
         </p>
       )}
       {view && !status && !view.reconciled && (
-        <p role="status" className="mt-1 text-ui text-muted">
+        <p role="status" className="mt-1 type-detail text-muted">
           Check the session before repeating a request. Its admission may be uncertain.
         </p>
       )}
       {!status && (
         <div className={face ? 'mt-2' : ''}>
-          {!stopped && <p className="mb-1 text-ui">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
+          {!stopped && <p className="mb-1 type-detail">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
           {mobile && (
             <>
-              <p className="text-ui text-muted">
+              <p className="type-detail text-muted">
                 Mobile audio is unverified. Use low volume. Test speaker echo before relying on
                 hands-free voice.
               </p>

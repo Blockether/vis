@@ -57,7 +57,7 @@ function FilePathBar({
   if (!onClose && !folder && line === undefined) return null;
   return (
     <div className={cn(
-      "flex min-h-8 shrink-0 items-center gap-2 border-b border-edge font-mono text-chip mouse:min-h-7",
+      "flex min-h-8 shrink-0 items-center gap-2 border-b border-edge face-app type-badge mouse:min-h-7",
       onClose && children ? "pl-0" : "pl-3",
       onClose ? "pr-0" : "pr-2",
     )}>
@@ -67,9 +67,9 @@ function FilePathBar({
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
             <bdi>{folder}</bdi>
           </span>
-          {onClose && <span className="truncate font-semibold text-white">{name}</span>}
+          {onClose && <span className="truncate emphasis-heading text-white">{name}</span>}
           {line !== undefined && (
-            <span className="ml-2 shrink-0 tabular-nums text-accent-ink">
+            <span className="ml-2 shrink-0 figures-table text-accent-ink">
               L{line}
             </span>
           )}
@@ -161,7 +161,7 @@ export function SessionFileView({
       >
         {onClose && toggle}
       </FilePathBar>
-      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-1 font-mono text-chip")}>
+      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-1 face-app type-badge")}>
         <FileBody
           client={client}
           path={file.path}
@@ -327,7 +327,7 @@ export function FilePanel({
                   className={cn(
                     "group flex max-w-44 shrink-0 items-center border-r border-edge",
                     isSelected
-                      ? "bg-code font-semibold text-white shadow-[inset_0_3px_var(--color-accent)]"
+                      ? "bg-code emphasis-heading text-white shadow-[inset_0_3px_var(--color-accent)]"
                       : "text-dialog-hint hover:text-white",
                   )}
                 >
@@ -338,14 +338,14 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-1 pl-2 font-mono text-meta focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    className="flex h-full min-w-0 items-center gap-1 pl-2 face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     onClick={() => onSelect(file.path)}
                   >
                     <FileTypeIcon path={file.path} className="size-3" />
                     <span className="min-w-0 truncate">{name}</span>
                     {counts.get(file.path) ? (
                       <span
-                        className="shrink-0 tabular-nums text-accent-ink"
+                        className="shrink-0 figures-table text-accent-ink"
                         aria-label={`${counts.get(file.path)} comments`}
                       >
                         {counts.get(file.path)}
@@ -421,7 +421,7 @@ export function FilePanel({
       {/* The comments wait at the foot, so the tabs keep the bar. */}
       {onPrompt && comments.length > 0 && (
         <div className="flex min-h-9 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-8">
-          <p className="min-w-0 flex-1 truncate font-mono text-meta text-dialog-hint">
+          <p className="min-w-0 flex-1 truncate face-app type-caption text-dialog-hint">
             {comments.length === 1
               ? "1 comment"
               : `${comments.length} comments`}

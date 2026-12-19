@@ -150,11 +150,11 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       className={cn('pane-header flex shrink-0 items-center gap-1 px-2 text-fg', wrapActions ? 'app-header-wrap min-h-13' : 'h-13', className)}
     >
       {leading}
-      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-md bg-hover px-2 text-[12px] leading-4 font-medium">
+      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-md bg-hover px-2 type-pane-title rhythm-row emphasis-label">
         <span className={wrapActions ? '[overflow-wrap:anywhere]' : 'truncate'}>{title}</span>
       </DialogTitle>
       {subtitle && (
-        <div className="pane-header-title min-w-0 truncate px-1 text-[12px] leading-4 text-dialog-hint">{subtitle}</div>
+        <div className="pane-header-title min-w-0 truncate px-1 type-pane-title rhythm-row text-dialog-hint">{subtitle}</div>
       )}
       <span className="flex-1" />
       {actions}
@@ -240,7 +240,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
           id={titleId}
           className={isTitleHidden || band
             ? 'sr-only'
-            : cn('font-mono text-ui font-medium tracking-normal text-foreground', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
+            : cn('face-app type-control-detail emphasis-label spacing-default text-foreground', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
           title={typeof title === 'string' ? title : undefined}
         >
           {title}
@@ -276,7 +276,7 @@ export const DialogDescription = forwardRef<HTMLParagraphElement, ComponentProps
         {...props}
         ref={ref}
         data-slot="dialog-description"
-        className={cn('font-mono normal-case tracking-normal', isCompact ? 'text-meta' : 'text-ui', 'font-normal text-inherit', className)}
+        className={cn('face-app casing-original spacing-default', isCompact ? 'type-control-caption' : 'type-control-detail', 'emphasis-regular text-inherit', className)}
       />
     );
   },
@@ -366,7 +366,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
         {children}
       </div>
       {footer && (
-        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-4 py-2 font-mono text-meta text-dialog-hint">
+        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-4 py-2 face-app type-control-caption text-dialog-hint">
           {footer}
         </footer>
       )}

@@ -1795,7 +1795,7 @@ function AppNameRow({ onSettings, onMachines }: {
         aria-haspopup="dialog"
         aria-expanded={menu !== null}
         onClick={openMenu}
-        className="flex min-w-0 items-center gap-1.5 text-head font-semibold text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="flex min-w-0 items-center gap-1.5 type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-3.5 shrink-0 text-dialog-hint" />
@@ -1876,7 +1876,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
     <>
       {brand.logo && <BrandLogo className="h-8 w-auto max-w-32 object-contain" />}
       {brand.name && (
-        <span className="truncate font-mono text-head font-extrabold tracking-[0.14em] text-white">
+        <span className="truncate face-app type-page emphasis-brand spacing-brand text-white">
           {brand.name}
         </span>
       )}
@@ -1982,7 +1982,7 @@ export function Shell({ children }: ShellProps) {
     <div
       ref={shellRef}
       data-viewport-shell
-      className="isolate absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden bg-ink text-body"
+      className="isolate absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden bg-ink type-copy"
     >
       {children}
     </div>

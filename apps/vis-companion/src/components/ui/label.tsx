@@ -9,7 +9,7 @@ export const Label = forwardRef<HTMLLabelElement, ComponentPropsWithoutRef<'labe
       <Component
         ref={ref}
         data-slot="label"
-        className={cn('font-mono text-meta font-medium text-dialog-hint', className)}
+        className={cn('face-app type-control-caption emphasis-label text-dialog-hint', className)}
         {...props}
       />
     );

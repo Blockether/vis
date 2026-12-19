@@ -17,7 +17,7 @@ export type ComposerPayloadCommands = {
 const shelfRow =
   'flex gap-1.5 overflow-x-auto overscroll-x-contain px-1.5 py-1 [scrollbar-width:thin]';
 const shelfItem =
-  'flex min-h-8.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden bg-code px-0.5 py-px font-mono text-ui text-dialog-foreground';
+  'flex min-h-8.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden bg-code px-0.5 py-px face-app type-composer-detail text-dialog-foreground';
 
 /** Staged content that has no marker in the composer's text: files, clips, recordings and comments. */
 export function ComposerPayloadShelf({
@@ -84,7 +84,7 @@ export function ComposerPayloadShelf({
                   alt={attachment.filename}
                   loading="eager"
                   className="size-8 shrink-0 object-cover"
-                  frameClassName="min-w-0 flex-1 font-mono text-ui text-dialog-foreground"
+                  frameClassName="min-w-0 flex-1 face-app type-composer-detail text-dialog-foreground"
                   onApply={(edited) => commands.editAttachment(attachment.id, edited)}
                 >
                   <span className="flex min-w-0 flex-col">

@@ -64,7 +64,7 @@ export function UsageBar({ client, sessionId, onManage }: {
     onManage(id);
   };
   return (
-    <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-edge bg-panel-2 px-3 text-meta text-fg tabular-nums">
+    <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-edge bg-panel-2 px-3 type-caption text-fg figures-table">
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
         className="app-focus-ring flex h-full min-w-0 items-center gap-3 overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
         onClick={() => setOpen(true)}>
@@ -81,7 +81,7 @@ export function UsageBar({ client, sessionId, onManage }: {
       <KeepAwake client={client} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
-          at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] text-ui text-fg outline-none">
+          at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] type-detail text-fg outline-none">
           <div className="min-h-0 divide-y divide-edge overflow-y-auto overscroll-contain">
             {failed.map((provider) => (
               <p key={provider.id} className="px-4 py-2 text-warn">{provider.label}: usage unavailable</p>
@@ -98,10 +98,10 @@ export function UsageBar({ client, sessionId, onManage }: {
                   aria-label={lowest ? `${provider.label}, ${lowest.left}% left` : value ? `${provider.label} (${value})` : provider.label}
                   onClick={() => manage(provider.id)}>
                   <ProviderMark provider={provider} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{provider.label}
-                    {value && <span className="font-normal text-muted"> ({value})</span>}
-                    {provider.status?.account_type && <span className="font-normal text-muted"> · {provider.status.account_type}</span>}
-                    {!!stale && <span className="block text-meta text-warn" title={provider.limits?.dynamic?.note}>
+                  <span className="min-w-0 flex-1 truncate emphasis-label">{provider.label}
+                    {value && <span className="emphasis-regular text-muted"> ({value})</span>}
+                    {provider.status?.account_type && <span className="emphasis-regular text-muted"> · {provider.status.account_type}</span>}
+                    {!!stale && <span className="block type-caption text-warn" title={provider.limits?.dynamic?.note}>
                       Last known{now - stale >= 60_000 && ` · ${resetIn(now - stale)} ago`}
                     </span>}
                   </span>
@@ -109,8 +109,8 @@ export function UsageBar({ client, sessionId, onManage }: {
                     <span className="h-1 w-9 bg-edge" aria-hidden="true">
                       <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
                     </span>
-                    <span className="w-[4ch] tabular-nums" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
-                    <span className="ml-2 flex w-[calc(7ch+1rem)] items-center gap-1 whitespace-nowrap text-meta text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
+                    <span className="w-[4ch] figures-table" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
+                    <span className="ml-2 flex w-[calc(7ch+1rem)] items-center gap-1 whitespace-nowrap type-caption text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
                       {reset && reset > now ? <>
                         <AppIcon name="clock" className="size-3 shrink-0" />
                         {resetIn(reset - now)}

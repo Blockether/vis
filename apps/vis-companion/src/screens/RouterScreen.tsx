@@ -281,7 +281,7 @@ export function ProviderRouterDialog({
           label="Model"
           at={at}
           // A fixed height: a switch of provider moves no row.
-          className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] text-ui text-fg"
+          className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
         >
           <div className="flex min-h-0 flex-1">
             <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-1">
@@ -331,7 +331,7 @@ export function ProviderRouterDialog({
                   )
                 ) : current ? (
                   <>
-                    {detail?.isAlarm && <p className="px-4 pt-2 pb-1 text-meta text-warn">{detail.text}</p>}
+                    {detail?.isAlarm && <p className="px-4 pt-2 pb-1 type-caption text-warn">{detail.text}</p>}
                     <ul aria-label={`${current.label} models`} className="px-1.5 py-1">
                       {current.models.flatMap((model) => [
                         <li key={model}>
@@ -572,7 +572,7 @@ function PanelRow({
         {isActive && <CheckIcon className="size-3.5" />}
       </span>
       <span className="flex-1" />
-      {aside && <span className="shrink-0 text-meta text-muted">{aside}</span>}
+      {aside && <span className="shrink-0 type-caption text-muted">{aside}</span>}
       <InputMarks inputs={inputs} className="text-muted" />
     </ButtonBase>
   );

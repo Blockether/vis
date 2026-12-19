@@ -74,7 +74,7 @@ it('puts a quiet trail before a regular-weight headline on a section and a prese
   expect(trails.map((node) => node.textContent?.trim())).toEqual(['runtime ›', 'runtime › run_turn ›']);
   for (const node of trails) {
     expect(node).toHaveClass('text-dialog-hint', 'truncate');
-    expect(node.parentElement).toHaveClass('font-normal');
+    expect(node.parentElement).toHaveClass('emphasis-regular');
     expect(node.nextElementSibling).toHaveClass('shrink-0');
   }
   expect(trails[1].nextElementSibling).toHaveTextContent('restores its committed files');

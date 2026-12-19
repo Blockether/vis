@@ -303,7 +303,7 @@ export function ReferenceCard({
   const openName = onOpen ?? (openPath && path ? () => openPath(path) : undefined);
   return (
     <div
-      className="mt-2 min-w-0 border border-code-edge bg-input px-3 py-2 font-mono text-chip text-footer-muted"
+      className="mt-2 min-w-0 border border-code-edge bg-input px-3 py-2 face-app type-badge text-footer-muted"
       data-attachment-reference
     >
       <div className="flex min-w-0 items-center gap-1.5">
@@ -322,7 +322,7 @@ export function ReferenceCard({
           variant="link"
           aria-label={`Preview ${path}`}
           title={path}
-          className="block min-w-0 max-w-full truncate !px-0 text-left !text-chip !text-footer-muted"
+          className="block min-w-0 max-w-full truncate !px-0 text-left !type-badge !text-footer-muted"
           onClick={() => openPath(path)}
         >
           {path}

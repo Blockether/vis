@@ -37,7 +37,7 @@ const CANVAS_ADD_COMMENT_CLASS =
 
 // Keep the comment count visible.
 const CANVAS_COMMENTS_CLASS =
-  'h-5 min-w-5 gap-1 px-1 font-mono text-meta font-bold tabular-nums transition-colors duration-150 data-[canvas-talk=resolved]:aria-[expanded=false]:border-dashed';
+  'h-5 min-w-5 gap-1 px-1 face-app type-media-caption emphasis-strong figures-table transition-colors duration-150 data-[canvas-talk=resolved]:aria-[expanded=false]:border-dashed';
 
 // The selection surface follows the shape of the item.
 const CANVAS_SELECT_CLASS =
@@ -73,9 +73,9 @@ const MOVES =
 
 /** The words of a card or a note by its size. */
 const TITLE_SIZE: Record<CanvasSize, string> = {
-  small: 'text-ui',
-  medium: 'text-body',
-  large: 'text-title',
+  small: 'type-media-detail',
+  medium: 'type-media-copy',
+  large: 'type-media-title',
 };
 const PAD: Record<CanvasSize, string> = {
   small: 'px-2.5 py-2',
@@ -84,9 +84,9 @@ const PAD: Record<CanvasSize, string> = {
 };
 /** A `text` item is a heading: its size is the size of its words. */
 const HEADING_SIZE: Record<CanvasSize, string> = {
-  small: 'text-body font-semibold',
-  medium: 'text-title font-semibold',
-  large: 'text-display font-bold',
+  small: 'type-media-copy emphasis-heading',
+  medium: 'type-media-title emphasis-heading',
+  large: 'type-display emphasis-strong',
 };
 
 /** The stroke of a shape outline for each line of a border. */
@@ -129,11 +129,11 @@ function ItemPicture({ picture, isLoose = false }: { picture: LiveCanvasPicture;
   if (!src) {
     return (
       <span
-        className={`flex items-center gap-1.5 ${edge} border-[var(--cv-edge)] px-3 py-2 text-left text-meta ${HINT}`}
+        className={`flex items-center gap-1.5 ${edge} border-[var(--cv-edge)] px-3 py-2 text-left type-media-caption ${HINT}`}
       >
         <ImageIcon className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{picture.alt}</span>
-        <span className="ml-auto shrink-0 font-mono tabular-nums">{pictureFacts(picture)}</span>
+        <span className="ml-auto shrink-0 face-app figures-table">{pictureFacts(picture)}</span>
       </span>
     );
   }
@@ -203,8 +203,8 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       <span
         className={
           isVideo
-            ? 'absolute inset-x-0 bottom-0 truncate px-2 py-1 text-meta text-[#f5f6f8]/80'
-            : 'min-w-0 flex-1 truncate text-meta'
+            ? 'absolute inset-x-0 bottom-0 truncate px-2 py-1 type-media-caption text-[#f5f6f8]/80'
+            : 'min-w-0 flex-1 truncate type-media-caption'
         }
       >
         {media.alt}
@@ -317,7 +317,7 @@ function Badges({ badges }: { badges: string[] }) {
       {badges.map((badge) => (
         <span
           key={badge}
-          className={`min-w-0 max-w-full border border-[var(--cv-edge)] px-1.5 font-mono text-meta [overflow-wrap:anywhere] ${HINT}`}
+          className={`min-w-0 max-w-full border border-[var(--cv-edge)] px-1.5 face-app type-media-caption [overflow-wrap:anywhere] ${HINT}`}
         >
           {badge}
         </span>
@@ -351,7 +351,7 @@ function FarTitle({
       {card.icon && <AppIcon name={card.icon} className={`shrink-0 ${isTight ? 'size-5' : 'size-6'} ${INK}`} />}
       {card.tone && mark(card.tone, isTight ? 'size-5' : 'size-6')}
       <span
-        className={`min-w-0 truncate font-semibold ${isTight ? 'text-[18px] leading-[22px]' : 'text-display'} ${titleClass}`}
+        className={`min-w-0 truncate emphasis-heading ${isTight ? 'type-canvas-title rhythm-canvas' : 'type-display'} ${titleClass}`}
       >
         {card.title}
       </span>
@@ -360,7 +360,7 @@ function FarTitle({
 }
 
 function ItemMeta({ meta, className }: { meta: string; className: string }) {
-  return <span className={`min-w-0 truncate font-mono text-meta tabular-nums ${HINT} ${className}`}>{meta}</span>;
+  return <span className={`min-w-0 truncate face-app type-media-caption figures-table ${HINT} ${className}`}>{meta}</span>;
 }
 
 /** The title line of a card, a note or a frame: icon, tone, title, meta. */
@@ -377,7 +377,7 @@ function Heading({
     <span className="flex min-w-0 items-center gap-1.5">
       {card.icon && <AppIcon name={card.icon} className={`size-3.5 shrink-0 ${INK}`} />}
       {card.tone && mark(card.tone)}
-      <span className={`min-w-0 truncate font-semibold ${titleClass}`}>{card.title}</span>
+      <span className={`min-w-0 truncate emphasis-heading ${titleClass}`}>{card.title}</span>
       {card.meta && <ItemMeta meta={card.meta} className="ml-auto max-w-[45%] pl-2" />}
     </span>
   );
@@ -494,7 +494,7 @@ function ShapeFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark 
       <span className={`flex min-w-0 max-w-full items-center gap-1.5 ${NEAR}`}>
         {card.icon && <AppIcon name={card.icon} className={`size-3.5 shrink-0 ${INK}`} />}
         {card.tone && mark(card.tone)}
-        <span className={`min-w-0 font-semibold [overflow-wrap:anywhere] ${TITLE_SIZE[card.size]} ${TITLE}`}>
+        <span className={`min-w-0 emphasis-heading [overflow-wrap:anywhere] ${TITLE_SIZE[card.size]} ${TITLE}`}>
           {card.title}
         </span>
       </span>
@@ -709,7 +709,7 @@ function Item({
       {card.caption && (
         <div
           data-canvas-caption=""
-          className={`pt-1.5 text-center text-meta text-dialog-hint [overflow-wrap:anywhere] ${NEAR}`}
+          className={`pt-1.5 text-center type-media-caption text-dialog-hint [overflow-wrap:anywhere] ${NEAR}`}
         >
           {card.caption}
         </div>

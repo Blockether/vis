@@ -1,8 +1,8 @@
 import { cva } from 'class-variance-authority';
 
 // Select lists, command menus and submenus share one surface and row size.
-export const dropdownTrigger = 'rounded-none border-0 bg-transparent font-mono text-ui font-normal text-white enabled:hover:bg-transparent enabled:hover:text-accent-ink focus-visible:underline';
-export const dropdownSurface = 'rounded-none border-0 bg-input font-mono text-ui text-white shadow-float';
+export const dropdownTrigger = 'rounded-none border-0 bg-transparent face-app type-control-detail emphasis-regular text-white enabled:hover:bg-transparent enabled:hover:text-accent-ink focus-visible:underline';
+export const dropdownSurface = 'rounded-none border-0 bg-input face-app type-control-detail text-white shadow-float';
 export const dropdownRow = 'flex min-h-8 select-none items-center gap-1.5 px-2 py-1 text-left outline-none focus-visible:underline mouse:min-h-6 mouse:py-0.5';
 
 export const dropdownMenuContentVariants = cva('', {
@@ -15,7 +15,7 @@ export const dropdownMenuContentVariants = cva('', {
   defaultVariants: { size: 'default' },
 });
 
-export const dropdownMenuLabelText = 'px-2 py-1 font-mono text-chip font-bold uppercase tracking-[0.08em]';
+export const dropdownMenuLabelText = 'px-2 py-1 face-app type-control-badge emphasis-strong casing-heading spacing-group';
 
 // loud -> default, quiet -> muted, accent -> accent.
 export const dropdownMenuLabelVariants = cva('', {
@@ -32,7 +32,7 @@ export const dropdownMenuLabelVariants = cva('', {
   },
   compoundVariants: [
     { hasClose: false, variant: ['default', 'muted'], class: dropdownMenuLabelText },
-    { hasClose: false, variant: 'accent', class: 'px-2 py-1 font-mono text-ui font-bold' },
+    { hasClose: false, variant: 'accent', class: 'px-2 py-1 face-app type-control-detail emphasis-strong' },
   ],
   defaultVariants: { variant: 'default', hasClose: false },
 });
@@ -64,7 +64,7 @@ export const dropdownMenuItemIconVariants = cva('shrink-0', {
   defaultVariants: { variant: 'default' },
 });
 
-export const dropdownMenuItemTitleVariants = cva('block min-w-0 truncate font-mono text-ui font-normal', {
+export const dropdownMenuItemTitleVariants = cva('block min-w-0 truncate face-app type-control-detail emphasis-regular', {
   variants: {
     variant: {
       default: 'text-inherit',

@@ -91,7 +91,7 @@ export function SettingsColumn({
         className="min-w-0 flex-auto truncate"
       >
         {title}
-        {context && <span className="font-normal text-dialog-hint"> › {context}</span>}
+        {context && <span className="emphasis-regular text-dialog-hint"> › {context}</span>}
       </Text>
       {meta && (
         <span className="ms-auto min-w-0 max-w-full break-words text-right">
@@ -251,7 +251,7 @@ export function SettingsPanel({
         {title}
       </Text>}
       {note && (
-        <Text variant="meta" className="min-w-0 flex-auto italic [overflow-wrap:anywhere]">({note})</Text>
+        <Text variant="meta" className="min-w-0 flex-auto slant-aside [overflow-wrap:anywhere]">({note})</Text>
       )}
       {meta && (
         <span className="ms-auto min-w-0 max-w-full break-words text-right">

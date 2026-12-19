@@ -285,17 +285,17 @@ export function QrScannerView({
             aria-live="polite"
           >
             <div className="flex flex-col items-center gap-2 text-center">
-              <span className="font-mono text-display text-accent">
+              <span className="face-app type-display text-accent">
                 <Spinner />
               </span>
-              <p className="font-mono text-ui text-white">{waitingLabel}…</p>
-              <p className="max-w-xs font-mono text-meta text-white/70">{waitingHint}</p>
+              <p className="face-app type-detail text-white">{waitingLabel}…</p>
+              <p className="max-w-xs face-app type-caption text-white/70">{waitingHint}</p>
             </div>
           </div>
         )}
 
         {phase === 'live' && (
-          <p className="absolute inset-x-0 bottom-4 px-6 text-center font-mono text-meta text-white/85">
+          <p className="absolute inset-x-0 bottom-4 px-6 text-center face-app type-caption text-white/85">
             <span className="text-accent">
               <Spinner />
             </span>{' '}
@@ -309,7 +309,7 @@ export function QrScannerView({
       <div className="space-y-2 border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
         {error && (
           <p
-            className="border border-err/50 bg-err/10 px-3 py-2 font-mono text-meta text-err"
+            className="border border-err/50 bg-err/10 px-3 py-2 face-app type-caption text-err"
             role="status"
           >
             {error}

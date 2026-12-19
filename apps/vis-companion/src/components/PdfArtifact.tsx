@@ -261,7 +261,7 @@ export const PdfReader = memo(function PdfReader({
               />
             </div>
           ) : (
-            <p className="text-meta text-footer-muted">{status || 'Rendering PDF…'}</p>
+            <p className="type-document-caption text-footer-muted">{status || 'Rendering PDF…'}</p>
           )}
         </div>
         {/* The band's report is silent to a screen reader, so the outcome has a
@@ -271,7 +271,7 @@ export const PdfReader = memo(function PdfReader({
         </span>
         <nav
           aria-label={`Pages of ${name}`}
-          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 border border-dialog-edge bg-panel p-0.5 font-mono text-chip text-white shadow-float"
+          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 border border-dialog-edge bg-panel p-0.5 face-app type-document-badge text-white shadow-float"
         >
           <span className="hidden mouse:contents">
             <Button variant="pdf-pager" aria-label="Previous page" title="Previous page" disabled={page <= 1} onClick={() => turn(-1)}>
@@ -279,7 +279,7 @@ export const PdfReader = memo(function PdfReader({
             </Button>
           </span>
           <span
-            className="box-content px-2 py-1.5 text-center tabular-nums mouse:px-1 mouse:py-0"
+            className="box-content px-2 py-1.5 text-center figures-table mouse:px-1 mouse:py-0"
             style={{ minWidth: positionWidth }}
           >
             {position}

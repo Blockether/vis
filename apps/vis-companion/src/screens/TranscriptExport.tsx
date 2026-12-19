@@ -70,7 +70,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
           >
             <ChevronIcon back className="size-4" aria-hidden />
           </Button>
-          <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 self-center py-1.5 pr-4 text-title font-semibold text-white mouse:text-body">
+          <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 self-center py-1.5 pr-4 type-pane-heading emphasis-heading text-white">
             {[LEADER_STEP, ...steps].map((step, depth) => (
               <li key={depth} className="flex min-w-0 items-center gap-x-2">
                 {depth > 0 && <span aria-hidden="true">→</span>}
@@ -104,7 +104,7 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
       ) : (
         <div className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink`} role="region" aria-label="Transcript">
           <div className={transcriptColumnClass({ empty: true })}>
-            <p className="text-body text-dialog-hint">
+            <p className="type-document-copy text-dialog-hint">
               This export does not hold the conversation of this subagent. To get it, export the leader session
               again with the current Vis.
             </p>
@@ -182,12 +182,12 @@ function SessionTranscript({ data, client, top, onOpen }: {
                     variant="step"
                     open={showsFailures}
                     onClick={() => setShowsFailures((open) => !open)}
-                    tally={<span className="font-normal text-dialog-hint">{failures.length}</span>}
+                    tally={<span className="emphasis-regular text-dialog-hint">{failures.length}</span>}
                   >
                     Failed tools
                   </CollapsibleTrigger>
                   <CollapsibleContent open={showsFailures}>
-                    <ol className="divide-y divide-edge border-t border-edge-strong font-mono text-ui">
+                    <ol className="divide-y divide-edge border-t border-edge-strong face-app type-document-detail">
                       {failures.map((failure, index) => (
                         <li key={`${failure.scope}-${index}`} className="py-3">
                           <Button
@@ -198,7 +198,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                             title={failure.message}
                             onClick={() => jumpToTurn(failure.turnId)}
                           >
-                            <span className="shrink-0 tabular-nums text-dialog-hint">{failure.scope}</span>
+                            <span className="shrink-0 figures-table text-dialog-hint">{failure.scope}</span>
                             <span className="shrink-0 text-dialog-hint" aria-hidden="true">
                               ·
                             </span>
@@ -212,7 +212,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
                 </section>
               )}
             </div>
-            {turns.length === 0 && <p className="text-body text-dialog-hint">This session has no turns.</p>}
+            {turns.length === 0 && <p className="type-document-copy text-dialog-hint">This session has no turns.</p>}
             {turns.map((turn) => (
               <ExportTurnRow
                 key={turn.turn_id}
@@ -545,7 +545,7 @@ function ExportTurnRow({
       className="overflow-clip pt-[1lh]"
       style={{ height, contentVisibility: 'auto', containIntrinsicSize: `auto ${height}px` }}
     >
-      <div className="whitespace-pre-wrap break-words text-body text-dialog-hint">
+      <div className="whitespace-pre-wrap break-words type-document-copy text-dialog-hint">
         {isCouncil && <div>Council</div>}
         {note !== undefined ? <div className="truncate">{note}</div> : request}
         {'\n'}

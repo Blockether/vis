@@ -294,7 +294,7 @@ import { cn } from '@/lib/utils';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
-  'inline-flex min-h-6 items-center gap-1 rounded-none border border-edge bg-input px-2 font-mono text-meta font-bold text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:after:content-none';
+  'inline-flex min-h-6 items-center gap-1 rounded-none border border-edge bg-input px-2 face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:after:content-none';
 
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 /** The share of the transcript's height that Page Up or Page Down moves, as Chromium pages it. */
@@ -967,7 +967,7 @@ function LoadingSession({ ready, total }: { ready: number; total: number }) {
   return (
     <div
       // A fast open drops the veil before the label shows, so the label never flashes.
-      className="flex min-h-[55vh] items-center justify-center font-mono text-body text-white transition-opacity delay-500 duration-200 starting:opacity-0 motion-reduce:duration-0"
+      className="flex min-h-[55vh] items-center justify-center face-app type-session-copy text-white transition-opacity delay-500 duration-200 starting:opacity-0 motion-reduce:duration-0"
       role="status"
       aria-label="Loading recent turns"
     >
@@ -7278,7 +7278,7 @@ export function SessionScreen({
                     // A subagent takes no input, so it has no new-session cue: the foot of its
                     // transcript says why it did not start.
                     waitNote ? (
-                      <p className="mt-auto text-body text-dialog-hint first-letter:uppercase" role="status" data-agent-wait="">
+                      <p className="mt-auto type-session-copy text-dialog-hint first-letter:casing-heading" role="status" data-agent-wait="">
                         {waitNote}
                       </p>
                     ) : null
@@ -7286,7 +7286,7 @@ export function SessionScreen({
                     <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
                       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
                       <div className="mt-4 max-w-md">
-                        <h2 className="text-head font-semibold text-balance text-dialog-foreground">
+                        <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">
                           {projectName(session?.root) ? (
                             <>
                               What's next in{' '}
@@ -7302,7 +7302,7 @@ export function SessionScreen({
                             "What's next?"
                           )}
                         </h2>
-                        <p className="mt-1 text-body text-balance text-dialog-hint">
+                        <p className="mt-1 type-session-copy text-balance text-dialog-hint">
                           Describe a change, ask about the code, or paste a screenshot.
                         </p>
                       </div>
@@ -7487,7 +7487,7 @@ export function SessionScreen({
                 {(composerNotice ||
                   (securePage && voiceModel?.status === 'downloading') ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
-                  <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line rounded-md border border-dialog-edge bg-panel px-2 py-0.5 font-mono text-chip text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+                  <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line rounded-md border border-dialog-edge bg-panel px-2 py-0.5 face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ? (
                       <>
                         <span className="min-w-0 break-words">{composerNotice}</span>
@@ -7565,7 +7565,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 text-body mouse:text-title text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
+                    className="col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 type-composer text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}
@@ -7745,14 +7745,14 @@ export function SessionScreen({
                   {showPrediction && (
                     <span
                       data-suggestion
-                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-2 pr-1 text-body mouse:text-title text-dialog-hint mouse:py-1.5"
+                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-2 pr-1 type-composer text-dialog-hint mouse:py-1.5"
                     >
                       {prediction}{' '}
                       {/* One box: inline-block keeps it from breaking over two lines. Touch has no
                         Tab, so the pill itself accepts; a tap on the ghost only focuses the box. */}
                       <ButtonBase
                         type="button"
-                        className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-1.5 py-0.5 align-[1px] text-chip leading-3 text-dialog-hint hover:text-dialog-foreground"
+                        className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-1.5 py-0.5 align-[1px] type-session-badge rhythm-badge text-dialog-hint hover:text-dialog-foreground"
                         aria-label={`Suggestion: ${prediction}`}
                         onMouseDown={keepKeyboard}
                         onClick={acceptPrediction}

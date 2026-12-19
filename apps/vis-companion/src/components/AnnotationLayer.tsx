@@ -593,7 +593,7 @@ export function AnnotationLayer({
           onKeyDown={typed}
           onBlur={commitDraft}
           onPointerDown={(event) => event.stopPropagation()}
-          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-white/60 bg-transparent p-0 leading-[1.2] outline-none [field-sizing:content]"
+          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-white/60 bg-transparent p-0 rhythm-annotation outline-none [field-sizing:content]"
           style={{
             left: draft.left,
             top: draft.top,
@@ -865,7 +865,7 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className="w-9 text-right font-mono text-ui tabular-nums">{children ?? valueText}</span>
+      <span className="w-9 text-right face-app type-media-detail figures-table">{children ?? valueText}</span>
     </DropdownMenuItem>
   );
 }

@@ -743,7 +743,7 @@ export function LiveCanvas({
                 variant="ghost"
                 size="sm"
                 pressEffect="none"
-                className="inline-flex min-w-11 items-center justify-center gap-1.5 tabular-nums"
+                className="inline-flex min-w-11 items-center justify-center gap-1.5 figures-table"
                 aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
                 title="Comments"
                 ref={boardComments}
@@ -789,7 +789,7 @@ export function LiveCanvas({
                 variant="ghost"
                 size="sm"
                 pressEffect="none"
-                className="min-w-11 tabular-nums"
+                className="min-w-11 figures-table"
                 style={{ color: 'var(--fg)' }}
                 aria-label="Full size"
                 title="Full size"

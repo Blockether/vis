@@ -12,11 +12,11 @@ import { InlineButton } from "./ui/button";
 import { FileTypeIcon, GitHubMark, WebLinkIcon } from "./icons";
 
 /** The colour of every link in running text. */
-const LINK_LOOK = "font-medium text-link hover:text-link-hover";
+const LINK_LOOK = "emphasis-label text-link hover:text-link-hover";
 
 /** The look of a link in running text. A URL breaks at any character. */
 export const TEXT_LINK =
-  "font-medium text-link hover:text-link-hover break-all";
+  "emphasis-label text-link hover:text-link-hover break-all";
 
 /** A mark before the words of a link sits on their line and is as tall as their type. */
 const LINK_MARK = "mr-[0.3em] inline-block size-[1em] align-[-0.125em]";

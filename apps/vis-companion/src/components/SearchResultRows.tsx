@@ -4,7 +4,7 @@ import { searchSegments, searchTerms } from '../lib/search-highlight';
 import { Button } from '@/components/ui/button';
 import { SearchResultIcon } from './icons';
 
-const MARK = 'bg-transparent font-semibold text-accent-ink';
+const MARK = 'bg-transparent emphasis-heading text-accent-ink';
 
 /** One found session, as the search paints it. */
 export type SearchResult = {
@@ -82,7 +82,7 @@ export function SearchResultRow({
       data-result-key={resultKey}
       data-session-id={sessionId}
       aria-current={isActive || undefined}
-      className={`flex min-h-10 w-full items-center gap-1.5 rounded-none pl-0.5 pr-2.5 py-1 text-left font-mono text-body hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
+      className={`flex min-h-10 w-full items-center gap-1.5 rounded-none pl-0.5 pr-2.5 py-1 text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
       onClick={onPress}
     >
       {author && (
@@ -93,13 +93,13 @@ export function SearchResultRow({
       )}
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-3">
-          <span data-slot="result-title" className={`min-w-0 flex-1 text-dialog-foreground ${author ? 'line-clamp-2 wrap-anywhere' : 'truncate font-medium'}`}>
+          <span data-slot="result-title" className={`min-w-0 flex-1 text-dialog-foreground ${author ? 'line-clamp-2 wrap-anywhere' : 'truncate emphasis-label'}`}>
             {title}
           </span>
-          {meta && <span className="max-w-[40%] shrink-0 truncate text-ui text-dialog-hint">{meta}</span>}
+          {meta && <span className="max-w-[40%] shrink-0 truncate type-detail text-dialog-hint">{meta}</span>}
         </span>
         {author && <span className="sr-only">{author}</span>}
-        {snippet && <span className="mt-0.5 line-clamp-2 wrap-anywhere text-ui text-dialog-hint">{snippet}</span>}
+        {snippet && <span className="mt-0.5 line-clamp-2 wrap-anywhere type-detail text-dialog-hint">{snippet}</span>}
       </span>
     </Button>
   );
@@ -108,10 +108,10 @@ export function SearchResultRow({
 /** A group's name over its rows, with quiet notes: a count, what it still waits for. */
 export function SearchHeading({ label, notes = [] }: { label: string; notes?: readonly string[] }) {
   return (
-    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-2 pr-4 pointer-fine:min-h-7 font-mono text-meta font-medium text-dialog-hint">
+    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-2 pr-4 pointer-fine:min-h-7 face-app type-caption emphasis-label text-dialog-hint">
       <span className="mr-auto">{label}</span>
       {notes.map((note) => (
-        <span key={note} className="tabular-nums">
+        <span key={note} className="figures-table">
           {note}
         </span>
       ))}

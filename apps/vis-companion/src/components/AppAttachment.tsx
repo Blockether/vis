@@ -52,7 +52,7 @@ import { Text } from '@/components/ui/text';
 
 // A shortcut has a 44px touch target and a 20px pointer face.
 const SHORTCUT_CLASS =
-  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-1.5 font-mono text-meta font-bold normal-case tracking-normal text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-1 mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-1';
+  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-1.5 face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-1 mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-1';
 
 /** The open apps of the session, with their surfaces, for the rows of the transcript. */
 export const SessionAppViewsContext = createContext<readonly LiveViewModel[]>([]);
@@ -741,7 +741,7 @@ export function AppSurface({
           {body}
         </div>
         {footer && (
-          <footer className="border-t border-edge-strong bg-panel-2 px-4 py-2 font-mono text-meta text-dialog-hint">
+          <footer className="border-t border-edge-strong bg-panel-2 px-4 py-2 face-app type-caption text-dialog-hint">
             {footer}
           </footer>
         )}
@@ -827,13 +827,13 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
     <Button variant="execution" onClick={open} disabled={!isOpenable} aria-label={`Open app ${name}`}>
       <AppIcon name={known?.icon} className="size-4 shrink-0" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
-      {word && <span className="shrink-0 text-meta text-footer-muted">{word}</span>}
+      {word && <span className="shrink-0 type-caption text-footer-muted">{word}</span>}
     </Button>
   ) : (
     <Item onClick={open} disabled={!isOpenable} title={name} aria-label={`Open app ${name}`} className={APP_ROW_FOCUS}>
       <AppIcon name={known?.icon} className="size-4 shrink-0 text-accent-ink" />
-      <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted">{name}</span>
-      {word && <span className="shrink-0 font-mono text-meta text-footer-muted">{word}</span>}
+      <span className="min-w-0 flex-1 truncate face-app type-detail text-muted">{name}</span>
+      {word && <span className="shrink-0 face-app type-caption text-footer-muted">{word}</span>}
     </Item>
   );
   return (
@@ -891,8 +891,8 @@ export function AppListRow({
       className={APP_ROW_FOCUS}
     >
       <AppIcon name={view.icon} className="size-4 shrink-0 text-accent-ink" />
-      <span className="min-w-0 flex-1 truncate font-mono text-ui text-white">{view.title}</span>
-      {word && <span className="shrink-0 font-mono text-meta text-footer-muted">{word}</span>}
+      <span className="min-w-0 flex-1 truncate face-app type-detail text-white">{view.title}</span>
+      {word && <span className="shrink-0 face-app type-caption text-footer-muted">{word}</span>}
     </Item>
   );
 }

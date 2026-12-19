@@ -34,11 +34,11 @@ export function TeamBlockScene({ state, ready }: { state: string; ready: () => v
   }, [ready, state]);
   return (
     <div className="mx-auto max-w-3xl p-4 text-white">
-      <p className="font-mono text-ui">Publish Round 02 as the default and keep Round 01 linked from the header.</p>
+      <p className="face-app type-detail">Publish Round 02 as the default and keep Round 01 linked from the header.</p>
       <TurnAgents agents={done} leader={leader} clock={{ turn_id: 'turn-1', worked_ms: 97_000 }} onOpen={() => {}} />
-      <p className="font-mono text-ui">Round 02 is live. Mathematics meets Open Intelligence.</p>
+      <p className="face-app type-detail">Round 02 is live. Mathematics meets Open Intelligence.</p>
       <TurnAgents agents={live} clock={{ turn_id: 'turn-2', worked_ms: 60_000, busy_started_at: T0 + 60_000 }} onOpen={() => {}} />
-      <p className="font-mono text-ui">The split runs.</p>
+      <p className="face-app type-detail">The split runs.</p>
     </div>
   );
 }

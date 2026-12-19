@@ -398,7 +398,7 @@ export function SettingsDialog({
           if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
-        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-3 sm:px-4 text-left text-ui text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:font-bold aria-[current=page]:text-foreground"
+        className="flex min-h-9 w-full min-w-0 items-center gap-2 px-3 sm:px-4 text-left type-settings-detail text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-strong aria-[current=page]:text-foreground"
       >
         <Icon className="size-4 shrink-0" />
         <span className="truncate">{label}</span>
@@ -421,7 +421,7 @@ export function SettingsDialog({
           {(!unavailable || hasIdentity) && (
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}
-              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
+              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left type-settings-detail text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
               <AddressIcon className="size-4 shrink-0" />
               <span className="min-w-0 truncate">{label}</span>
               <ChevronIcon open={open} className="size-3.5 shrink-0" />
@@ -437,7 +437,7 @@ export function SettingsDialog({
                 if (state !== 'online') void retry(conn);
                 else setExpandedId(id);
               }}
-              className={cn('flex min-h-9 min-w-0 items-center gap-2 text-ui text-dialog-hint hover:text-foreground',
+              className={cn('flex min-h-9 min-w-0 items-center gap-2 type-settings-detail text-dialog-hint hover:text-foreground',
                 hasIdentity ? 'max-w-[40%] gap-1' : 'flex-1')}>
               {!hasIdentity && <span className="truncate">{label}</span>}
               {problem && <Text variant="meta" className="truncate">{problem}</Text>}
@@ -553,7 +553,7 @@ export function SettingsDialog({
       />
       <Button
         variant="plain"
-        className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left text-ui text-dialog-hint hover:text-accent-ink sm:px-4"
+        className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left type-settings-detail text-dialog-hint hover:text-accent-ink sm:px-4"
         aria-expanded={isAdding}
         onClick={() => {
           setIsAdding((open) => !open);
@@ -642,7 +642,7 @@ export function SettingsDialog({
                 <ChevronIcon back className="mx-px size-3.5" />
               </Button>
             )}
-            <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre leading-4">
+            <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
               <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
               {!needle && selected && !page.startsWith('app:') && (
                 <>

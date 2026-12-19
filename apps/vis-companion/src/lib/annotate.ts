@@ -54,11 +54,10 @@ export function textSizeFor(stroke: Pick<Stroke, 'width'>): number {
   return Math.max(12, stroke.width * 6);
 }
 
-const TEXT_FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
 /** The canvas font for a text mark of `size` pixels. */
 export function textFont(size: number): string {
-  return `600 ${size}px ${TEXT_FONT}`;
+  const style = getComputedStyle(document.documentElement);
+  return `${style.getPropertyValue('--annotation-weight').trim()} ${size}px ${style.getPropertyValue('--annotation-family').trim()}`;
 }
 
 /**

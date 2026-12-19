@@ -47,7 +47,7 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
         <>
           <div className="mb-1 flex items-center gap-1">
             <div className="min-w-0 flex-1 truncate border-b border-edge-strong">
-              {title ? <span className="font-bold">{title}</span> : null}
+              {title ? <span className="emphasis-strong">{title}</span> : null}
               {title && source ? <span className="text-muted"> · </span> : null}
               {source ? <span className="text-muted">{source}</span> : null}
             </div>
@@ -62,7 +62,7 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
         </div>
       )}
       {isPaged ? (
-        <div className="flex items-center justify-end text-muted tabular-nums">
+        <div className="flex items-center justify-end text-muted figures-table">
           <ButtonBase type="button" aria-label="Previous notice" title="Previous notice" className={turn} onClick={page.onPrevious}>
             ‹
           </ButtonBase>

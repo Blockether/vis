@@ -37,7 +37,7 @@ export const DiffArtifact = memo(function DiffArtifact({
       actions: null,
       note: 'Diff',
       body: (
-        <p role={error ? 'alert' : 'status'} className="p-4 font-mono text-body text-dialog-hint">
+        <p role={error ? 'alert' : 'status'} className="p-4 face-app type-document-copy text-dialog-hint">
           {error || 'Loading diff…'}
         </p>
       ),

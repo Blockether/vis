@@ -36,7 +36,7 @@ function pictureBox(picture: LivePicture): CSSProperties | undefined {
 
 const PICTURE = 'block h-full w-full object-contain';
 const PLATE = 'max-w-full overflow-hidden border border-field-edge bg-panel-2';
-const CAPTION = 'font-mono text-meta font-bold uppercase tracking-wide text-dialog-hint';
+const CAPTION = 'face-app type-media-caption emphasis-strong casing-heading spacing-label text-dialog-hint';
 
 /**
  * One picture that opens full screen on press. Data that the browser cannot
@@ -72,7 +72,7 @@ function PictureFacts({ picture, alt, isBroken = false }: { picture: LivePicture
       className={`${PLATE} grid min-h-16 place-items-center p-3`}
       style={box}
     >
-      <span aria-hidden className="flex flex-col items-center gap-1 text-center font-mono text-meta text-dialog-hint">
+      <span aria-hidden className="flex flex-col items-center gap-1 text-center face-app type-media-caption text-dialog-hint">
         <ImageIcon className="size-4" />
         <span>{pictureFacts(picture)}</span>
         <span className="text-white">{alt}</span>

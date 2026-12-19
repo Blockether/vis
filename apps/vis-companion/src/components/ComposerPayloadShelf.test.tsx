@@ -54,8 +54,8 @@ it('aligns mixed previews and comments on the same type scale and keeps their ac
   const buttons = view.getAllByRole('button', { name: /^Remove / });
   expect(buttons).toHaveLength(5);
   for (const button of buttons) {
-    expect(button.parentElement).toHaveClass('min-h-8.5', 'items-center', 'font-mono', 'text-ui');
-    expect(button.parentElement?.querySelector('.text-chip')).toBeNull();
+    expect(button.parentElement).toHaveClass('min-h-8.5', 'items-center', 'face-app', 'type-composer-detail');
+    expect(button.parentElement?.querySelector('.type-composer-badge')).toBeNull();
   }
   expect(view.getByRole('button', { name: `Open ${image.filename} full screen` })).toBeVisible();
   expect(view.container.querySelector('video')).toBeVisible();

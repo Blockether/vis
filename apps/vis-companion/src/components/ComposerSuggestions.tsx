@@ -69,12 +69,12 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
               onClick={() => props.onSelect(file)}
             >
               <code
-                className="truncate font-mono text-meta text-dialog-foreground"
+                className="truncate face-app type-composer-caption text-dialog-foreground"
               >
                 {file.name}
               </code>
               <span
-                className="shrink-0 font-mono text-meta text-dialog-hint"
+                className="shrink-0 face-app type-composer-caption text-dialog-hint"
               >
                 {[file.size, file.age, file.status !== 'clean' ? file.status : '']
                   .filter(Boolean)
@@ -91,7 +91,7 @@ export function ComposerSuggestions(props: ComposerSuggestionsProps) {
             >
               <CommandChip command={command} suggestion />
               <span
-                className="line-clamp-2 text-meta text-dialog-hint"
+                className="line-clamp-2 type-composer-caption text-dialog-hint"
               >
                 {command.doc}
               </span>

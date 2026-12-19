@@ -26,7 +26,7 @@ import { hasHardwarePointer } from '../lib/pointer';
 import { cn } from '@/lib/utils';
 
 const SWIPE_ACTION_CLASS =
-  'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-edge-strong px-1.5 font-mono text-[7px] font-bold uppercase tracking-[0.04em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none';
+  'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 border-l border-edge-strong px-1.5 face-app type-swipe-action emphasis-strong casing-heading spacing-action transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none';
 
 // Pair each fill with legible ink. Neutral actions use the row's hover fill.
 const SWIPE_ACTION_TONE_CLASS = {
@@ -608,7 +608,7 @@ export function SwipeActions({
           >
             <span aria-hidden="true">{action.icon}</span>
             {/* The label's box is its ink: a taller line box left more room under it than over the icon. */}
-            <span className="max-w-full truncate leading-none">{action.label}</span>
+            <span className="max-w-full truncate rhythm-icon">{action.label}</span>
           </Button>
         ))}
       </div>

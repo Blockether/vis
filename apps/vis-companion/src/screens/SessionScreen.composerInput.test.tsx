@@ -42,8 +42,8 @@ describe('native composer input', () => {
     const ghost = hint.closest('[data-suggestion]')!;
     expect(ghost.parentElement).toBe(composer.parentElement);
     for (const element of [composer, ghost]) {
-      expect(element).toHaveClass('text-body', 'mouse:text-title');
-      expect(element).not.toHaveClass('leading-4');
+      expect(element).toHaveClass('type-composer');
+      expect(element).not.toHaveClass('rhythm-row');
     }
     expect(ghost).toHaveClass('pointer-events-none', 'text-dialog-hint', 'col-start-1', 'row-start-1');
     expect(composer).toHaveClass('col-start-1', 'row-start-1');

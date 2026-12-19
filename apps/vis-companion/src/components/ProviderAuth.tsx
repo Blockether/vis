@@ -207,7 +207,7 @@ export function ProviderLimitMeters({
               <Text variant="meta" className="min-w-0 flex-1 truncate text-white">
                 {label}
               </Text>
-              <Text variant="meta" className="shrink-0 tabular-nums">
+              <Text variant="meta" className="shrink-0 figures-table">
                 {row.presentation?.value ?? legacyQuotaValue(row)}
                 {reset && ` · resets in ${reset}`}
               </Text>
@@ -267,7 +267,7 @@ export function ProviderSummary({
         )}
       </span>
       {mark && (
-        <Text variant="meta" className="shrink-0 tabular-nums">
+        <Text variant="meta" className="shrink-0 figures-table">
           {mark}
         </Text>
       )}
@@ -1134,7 +1134,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       </Text>
 
       {flow.user_code && (
-        <p className="select-all break-all border border-field-edge bg-input px-3 py-2 text-center font-mono text-display font-bold tracking-[0.2em] text-accent-ink">
+        <p className="select-all break-all border border-field-edge bg-input px-3 py-2 text-center face-app type-display emphasis-strong spacing-display text-accent-ink">
           {flow.user_code}
         </p>
       )}

@@ -39,7 +39,7 @@ function Meter({ label, summary, capacity, parts, show }: {
 }) {
   const drawn = parts.slice(0, -1);
   return <div className="space-y-1.5 border-b border-edge px-3 py-3 last:border-b-0">
-    <div className="flex justify-between gap-2 font-medium"><span>{label}</span><span>{summary}</span></div>
+    <div className="flex justify-between gap-2 emphasis-label"><span>{label}</span><span>{summary}</span></div>
     {capacity != null && capacity > 0 && drawn.some((part) => part.value != null) && (
       <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-edge">
         {drawn.map(({ name, color, value }) => (
@@ -47,7 +47,7 @@ function Meter({ label, summary, capacity, parts, show }: {
         ))}
       </div>
     )}
-    <div className="grid grid-cols-3 gap-1 text-meta text-muted">
+    <div className="grid grid-cols-3 gap-1 type-caption text-muted">
       {parts.map(({ name, color, value }, i) => (
         <span key={name} className={`flex min-w-0 items-center gap-1 ${
           i === parts.length - 1 ? 'col-start-3 justify-end' : i === 1 ? 'justify-center' : ''}`}>
@@ -92,7 +92,7 @@ function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
         { name: 'Other', color: 'bg-muted', value: otherCpu },
         { name: 'Idle', color: 'bg-edge', value: left(100, hostCpu) },
       ]} />
-    {swap === 0 ? <div className="flex justify-between px-3 py-3 font-medium"><span>Swap</span><span className="text-muted">Off</span></div>
+    {swap === 0 ? <div className="flex justify-between px-3 py-3 emphasis-label"><span>Swap</span><span className="text-muted">Off</span></div>
       : <Meter label="Swap" capacity={swap ?? null} show={memory}
         summary={`${memory(swapUsed ?? null)} / ${memory(swap ?? null)}`}
         parts={[
@@ -110,7 +110,7 @@ function ProcessRow({ name, title, pid, tty, depth = 1, cpu_percent, rss_bytes }
       <span title={title ?? name} className={`flex min-w-0 items-center gap-1.5 text-left ${({ 1: 'pl-4', 2: 'pl-8', 3: 'pl-12' } as const)[depth]}`}>
         {tty && <AppIcon name="terminal" className="size-3 shrink-0" />}
         <span className="truncate text-fg">{name}</span>
-        {pid !== null && <span className="ml-auto shrink-0 pl-2 text-meta">{pid}</span>}
+        {pid !== null && <span className="ml-auto shrink-0 pl-2 type-caption">{pid}</span>}
       </span>
       <span>{cpu(cpu_percent)}</span><span>{memory(rss_bytes)}</span>
     </div>
@@ -172,18 +172,18 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
       <HostMeters snapshot={snapshot} />
       {partial && <p role="status" className="border-t border-edge px-3 py-2 text-warn">Partial reading. Some processes or metrics may be missing.</p>}
     </div>
-    <div className={`${columns} min-h-7 border-b border-edge font-medium text-fg`}>
+    <div className={`${columns} min-h-7 border-b border-edge emphasis-label text-fg`}>
       <span className="text-left">Name</span>
       {(['cpu_percent', 'rss_bytes'] as const).map((key) => (
         <ButtonBase key={key} type="button" aria-pressed={sort === key} onClick={() => setSort(key)}
-          className="app-focus-ring text-right font-medium text-fg hover:text-accent-ink">
+          className="app-focus-ring text-right emphasis-label text-fg hover:text-accent-ink">
           {key === 'rss_bytes' ? 'Mem' : 'CPU'}
         </ButtonBase>
       ))}
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
       <ButtonBase type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}
-        className={`${columns} app-focus-ring min-h-7 w-full font-medium hover:bg-hover`}>
+        className={`${columns} app-focus-ring min-h-7 w-full emphasis-label hover:bg-hover`}>
         <span className="flex items-center gap-1"><ChevronIcon open={isOpen} className="size-3 text-muted" />Vis</span>
         <span>{cpu(total(all, 'cpu_percent'))}</span><span>{memory(total(all, 'rss_bytes'))}</span>
       </ButtonBase>
@@ -293,9 +293,9 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Memory and CPU utilization" size="browse"
-        at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] select-none text-ui text-fg tabular-nums outline-none">
+        at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] select-none type-detail text-fg figures-table outline-none">
         <div className="flex min-h-10 items-center gap-2 border-b border-edge px-3">
-          <span className="font-medium">Memory and CPU utilization</span>
+          <span className="emphasis-label">Memory and CPU utilization</span>
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
             className="app-focus-ring ml-auto px-1 text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>

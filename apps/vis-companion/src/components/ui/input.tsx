@@ -43,7 +43,7 @@ export function Input(field: FieldProps) {
         className={cn(
           inputVariants({ size: typeof size === 'string' ? size : undefined, hasIcon: !!icon, hasAction: !!action }),
           // Keep the password dots distinct. Keep the usual spacing for other text.
-          props.type === 'password' && 'tracking-[0.15em]',
+          props.type === 'password' && 'spacing-wordmark',
           inputClassName,
         )}
         {...props}

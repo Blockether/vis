@@ -324,7 +324,7 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
   picture.setAttribute('aria-hidden', 'true');
   if (ids.length > 1) {
     const badge = document.createElement('span');
-    badge.className = 'absolute right-2 top-1 border border-field-edge bg-panel px-2 font-mono text-meta font-bold text-accent-ink';
+    badge.className = 'absolute right-2 top-1 border border-field-edge bg-panel px-2 face-app type-navigation-caption emphasis-strong text-accent-ink';
     badge.textContent = `${ids.length} sessions`;
     picture.append(badge);
   }
@@ -444,7 +444,7 @@ function SessionRowContent({
             )}
           </span>
           {renameBusy && (
-            <span role="status" className="font-mono text-chip font-bold tracking-[0.08em] text-dialog-hint">
+            <span role="status" className="face-app type-navigation-badge emphasis-strong spacing-group text-dialog-hint">
               Saving
             </span>
           )}
@@ -452,7 +452,7 @@ function SessionRowContent({
       )}
       <span
         data-session-age
-        className={cn('col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums', inProject && 'mouse:hidden mouse:group-hover/session:block mouse:group-focus-within/session:block')}
+        className={cn('col-start-3 row-start-1 justify-self-end whitespace-nowrap face-app type-navigation-caption text-dialog-hint figures-table', inProject && 'mouse:hidden mouse:group-hover/session:block mouse:group-focus-within/session:block')}
         title={formatExact(timestamp)}
       >
         {rowAge(timestamp)}
@@ -909,7 +909,7 @@ export const SessionRow = memo(function SessionRow({
                     aria-label={`Rename ${title}`}
                     autoCapitalize="sentences"
                     autoCorrect="off"
-                    face="text-body font-medium text-white placeholder:text-white/45"
+                    face="type-navigation-copy emphasis-label text-white placeholder:text-white/45"
                     fit="track"
                     placeholder="Untitled session"
                     value={renameDraft}
@@ -953,7 +953,7 @@ export const SessionRow = memo(function SessionRow({
                 ) : (
                   <span
                     title={title}
-                    className={`min-w-0 truncate text-body ${inProject && (isOpen || isPreviewed) ? 'font-semibold' : 'font-medium'} mouse:group-hover:text-accent-ink ${
+                    className={`min-w-0 truncate type-navigation-copy ${inProject && (isOpen || isPreviewed) ? 'emphasis-heading' : 'emphasis-label'} mouse:group-hover:text-accent-ink ${
                       session.title?.trim() ? 'text-white' : 'text-white/45'
                     }`}
                   >
@@ -1038,27 +1038,27 @@ export function SessionStatsPanel({
 
   return (
     <div
-      className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-edge-strong bg-panel-2 py-4 font-mono ${LIST_EDGE} ${LIST_EDGE_END}`}
+      className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-edge-strong bg-panel-2 py-4 face-app ${LIST_EDGE} ${LIST_EDGE_END}`}
     >
       {phase === 'loading' && (
-        <p role="status" className="text-ui text-dialog-hint">
+        <p role="status" className="type-navigation-detail text-dialog-hint">
           Reading session metrics…
         </p>
       )}
       {phase === 'error' && (
-        <p role="alert" className="text-ui text-warn">
+        <p role="alert" className="type-navigation-detail text-warn">
           Session metrics unavailable. Close and reopen details to retry.
         </p>
       )}
       {phase === 'ready' && !usage && (
-        <p className="text-ui text-dialog-hint">
+        <p className="type-navigation-detail text-dialog-hint">
           No measured calls yet. Metrics appear after the first model response.
         </p>
       )}
       {phase === 'ready' && usage && (
         <>
           <SessionHealth snapshot={usage.health} />
-          <h3 className="border-t border-edge-strong pt-4 text-title font-bold text-white">
+          <h3 className="border-t border-edge-strong pt-4 type-navigation-title emphasis-strong text-white">
             Session totals
           </h3>
           <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
@@ -1076,8 +1076,8 @@ export function SessionStatsPanel({
           </dl>
           {usage.subagents && (
             <section aria-label="Subagents" className="mt-4 border-t border-edge-strong pt-4">
-              <h3 className="text-title font-bold text-white">Subagents</h3>
-              <p className="mt-1 text-ui text-dialog-hint">
+              <h3 className="type-navigation-title emphasis-strong text-white">Subagents</h3>
+              <p className="mt-1 type-navigation-detail text-dialog-hint">
                 Every subagent below this session, at any depth.
               </p>
               <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
@@ -1094,8 +1094,8 @@ export function SessionStatsPanel({
           )}
           {usage.extensions && (
             <section aria-label="Extensions" className="mt-4 border-t border-edge-strong pt-4">
-              <h3 className="text-title font-bold text-white">Extensions</h3>
-              <p className="mt-1 text-ui text-dialog-hint">
+              <h3 className="type-navigation-title emphasis-strong text-white">Extensions</h3>
+              <p className="mt-1 type-navigation-detail text-dialog-hint">
                 Every extension child session below this session, at any depth.
               </p>
               <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
@@ -1160,8 +1160,8 @@ export function SessionStatsPanel({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="text-ui text-dialog-hint">{label}</dt>
-      <dd className="mt-1 text-body font-bold tabular-nums text-white">{value}</dd>
+      <dt className="type-navigation-detail text-dialog-hint">{label}</dt>
+      <dd className="mt-1 type-navigation-copy emphasis-strong figures-table text-white">{value}</dd>
     </div>
   );
 }
@@ -1177,9 +1177,9 @@ function CacheStat({
 }) {
   return (
     <div className="min-w-0">
-      <dt className="text-ui text-dialog-hint">{label}</dt>
-      <dd className="mt-1 text-body font-bold tabular-nums text-white">{value}</dd>
-      <dd className="mt-1 text-pretty text-ui text-dialog-hint">{explanation}</dd>
+      <dt className="type-navigation-detail text-dialog-hint">{label}</dt>
+      <dd className="mt-1 type-navigation-copy emphasis-strong figures-table text-white">{value}</dd>
+      <dd className="mt-1 text-pretty type-navigation-detail text-dialog-hint">{explanation}</dd>
     </div>
   );
 }
@@ -1190,8 +1190,8 @@ function CacheStat({
 function Meta({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
     <div className="flex min-w-0 items-baseline gap-1.5" title={title}>
-      <dt className="shrink-0 text-ui text-dialog-hint">{label}</dt>
-      <dd className="min-w-0 break-all text-ui font-bold text-white">{value}</dd>
+      <dt className="shrink-0 type-navigation-detail text-dialog-hint">{label}</dt>
+      <dd className="min-w-0 break-all type-navigation-detail emphasis-strong text-white">{value}</dd>
     </div>
   );
 }
@@ -1255,7 +1255,7 @@ function SkeletonBar({
 }) {
   return (
     <span className={`grid ${width}`}>
-      <span className={`col-start-1 row-start-1 invisible font-mono ${type}`}>&nbsp;</span>
+      <span className={`col-start-1 row-start-1 invisible face-app ${type}`}>&nbsp;</span>
       <span className={`col-start-1 row-start-1 self-center ${baz} ${tone}`} />
     </span>
   );
@@ -1276,13 +1276,13 @@ export function NavigatorSkeleton() {
                   the bars go through the same `name`/`qualifier` slots the real
                   header uses rather than a hand-stacked pair. */}
               <HeaderTitle
-                name={<SkeletonBar type="text-title" width="w-28" baz="h-2.5" tone="bg-muted/40" />}
+                name={<SkeletonBar type="type-navigation-title" width="w-28" baz="h-2.5" tone="bg-muted/40" />}
                 qualifier={
-                  <SkeletonBar type="text-chip" width="w-40" baz="h-1.5" tone="bg-muted/20" />
+                  <SkeletonBar type="type-navigation-badge" width="w-40" baz="h-1.5" tone="bg-muted/20" />
                 }
               />
               <HeaderActions>
-                <SkeletonBar type="text-chip" width="w-14" baz="h-1.5" tone="bg-muted/25" />
+                <SkeletonBar type="type-navigation-badge" width="w-14" baz="h-1.5" tone="bg-muted/25" />
               </HeaderActions>
             </SectionHeader>
             {/* Mirrors `SessionRow` — the SAME grid, the same leading edge, the same
@@ -1298,21 +1298,21 @@ export function NavigatorSkeleton() {
                 >
                   <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 mouse:@3xl:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4.5rem_7.25rem_6rem] mouse:@3xl:gap-y-0">
                     <span className="col-start-1 row-start-1 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto">
-                      <SkeletonBar type="text-meta" width={width} baz="h-2.5" tone="bg-muted/30" />
+                      <SkeletonBar type="type-navigation-caption" width={width} baz="h-2.5" tone="bg-muted/30" />
                     </span>
                     <span className="col-start-1 row-start-2 flex items-center gap-x-2 mouse:@3xl:contents">
-                      <SkeletonBar type="text-chip" width="w-14" baz="h-1.5" tone="bg-muted/20" />
-                      <SkeletonBar type="text-chip" width="w-10" baz="h-1.5" tone="bg-muted/20" />
+                      <SkeletonBar type="type-navigation-badge" width="w-14" baz="h-1.5" tone="bg-muted/20" />
+                      <SkeletonBar type="type-navigation-badge" width="w-10" baz="h-1.5" tone="bg-muted/20" />
                     </span>
                     {/* The flag column a real row keeps for `NEW`.
                         Nothing is loading in it, but the track has to exist or the
                         columns shift the moment the rows arrive. */}
                     <span className="col-start-2 row-start-1 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto" />
                     <span className="col-start-3 row-start-1 justify-self-end mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto mouse:@3xl:justify-self-start">
-                      <SkeletonBar type="text-chip" width="w-12" baz="h-1.5" tone="bg-muted/25" />
+                      <SkeletonBar type="type-navigation-badge" width="w-12" baz="h-1.5" tone="bg-muted/25" />
                     </span>
                     <span className="col-start-3 row-start-2 block justify-self-end mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto mouse:@3xl:justify-self-start">
-                      <SkeletonBar type="text-chip" width="w-12" baz="h-1.5" tone="bg-muted/20" />
+                      <SkeletonBar type="type-navigation-badge" width="w-12" baz="h-1.5" tone="bg-muted/20" />
                     </span>
                   </span>
                   <HeaderActions>

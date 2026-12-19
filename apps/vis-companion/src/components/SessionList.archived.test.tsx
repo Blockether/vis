@@ -233,7 +233,7 @@ describe('the right edge of a session row', () => {
         deletion={null}
       />,
     );
-    const age = container.querySelector<HTMLElement>('.tabular-nums[title]')!;
+    const age = container.querySelector<HTMLElement>('.figures-table[title]')!;
     expect(age.className).not.toMatch(/\bw-\[/);
     expect(age.parentElement).toHaveClass('gap-x-[27px]');
     expect(container.querySelector('[data-session-id]')).toHaveClass('pr-3.5', 'mouse:pr-4');

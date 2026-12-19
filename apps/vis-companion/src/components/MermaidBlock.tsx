@@ -15,8 +15,6 @@ import { CopyButton } from '@/components/ui/copy-button';
 
 type Drawing = { svg: string } | { failed: true };
 
-const FONT = "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace";
-
 /** Drawings kept per source; a long transcript re-mounts its blocks often. */
 const DRAWING_CACHE_SIZE = 200;
 
@@ -40,10 +38,12 @@ function drawDiagram(source: string): Drawing {
   let drawing: Drawing;
   try {
     sequence += 1;
+    const style = getComputedStyle(document.documentElement);
+    const family = style.getPropertyValue('--diagram-family').trim() || undefined;
     const { svg } = renderDiagram(source, {
-      fontFamily: FONT,
-      fontFamilyMono: FONT,
-      fontSize: 14,
+      fontFamily: family,
+      fontFamilyMono: family,
+      fontSize: parseFloat(style.getPropertyValue('--diagram-size')) || undefined,
       idPrefix: `vis-diagram-${sequence}-`,
       // A diagram arrives with model output in it: no links and no remote images.
       links: false,

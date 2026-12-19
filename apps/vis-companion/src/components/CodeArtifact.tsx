@@ -75,12 +75,12 @@ export const CodeArtifact = memo(function CodeArtifact({
     note: '',
     body: (
       <>
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-code py-1 font-mono text-chip">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-code py-1 face-app type-document-badge">
           <FileLines file={file} path={name} notes={notes} />
         </div>
         {shared && mine.length > 0 && (
           <div className="flex min-h-9 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-8">
-            <p className="min-w-0 flex-1 truncate font-mono text-meta text-dialog-hint">
+            <p className="min-w-0 flex-1 truncate face-app type-document-caption text-dialog-hint">
               {mine.length === 1 ? `1 comment · ${commentLines(mine[0])}` : `${mine.length} comments`}
             </p>
             <Button

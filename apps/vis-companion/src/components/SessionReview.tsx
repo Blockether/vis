@@ -161,7 +161,7 @@ export function SessionReview({ client, sid, target }: {
   }, [target, pending]);
 
   if (!snapshot) {
-    return <section aria-label="Review changes" className="sidebar-scroll min-h-0 min-w-0 flex-1 bg-panel p-4 text-center text-ui text-fg">
+    return <section aria-label="Review changes" className="sidebar-scroll min-h-0 min-w-0 flex-1 bg-panel p-4 text-center type-document-detail text-fg">
       {error ? <div role="alert" className="flex flex-col items-center gap-3">
         <p className="max-w-full whitespace-pre-wrap break-words text-err-ink">
           {error === 'no such route' ? 'This gateway does not support Review. Update the gateway and retry.' : error}
@@ -271,7 +271,7 @@ export function SessionReview({ client, sid, target }: {
   const actionLabel = confirmation ? ACTIONS[confirmation]?.[0] : undefined;
   const base = scope === 'head' ? 'HEAD' : scope === 'base' ? 'base' : `#${selection.checkpoint ?? 0}`;
   return <section aria-label="Review changes" onKeyDown={keyDown} className="app-header-container flex min-h-0 min-w-0 flex-1 flex-col bg-panel text-fg">
-    <div className="pane-header flex min-h-11 shrink-0 items-center gap-1 border-b border-edge px-2 font-mono text-ui mouse:min-h-9">
+    <div className="pane-header flex min-h-11 shrink-0 items-center gap-1 border-b border-edge px-2 face-app type-document-detail mouse:min-h-9">
       <div className="contents" ref={setBand} />
       {drafts.length > 0 && <Button className="ml-auto shrink-0" size="sm" disabled={busy || !!confirmation} onClick={() => start('send')}>Send review</Button>}
     </div>
@@ -285,7 +285,7 @@ export function SessionReview({ client, sid, target }: {
           ...(confirmation === 'undo_file' ? { path: file?.path } : {}),
         });
       }}>
-        <p className="text-sm font-bold">{actionLabel}{confirmation === 'undo_file' ? `: ${file?.path}` : ''}?</p>
+        <p className="type-review-note emphasis-strong">{actionLabel}{confirmation === 'undo_file' ? `: ${file?.path}` : ''}?</p>
         {(needsMessage || needsBranch) && <Input aria-label={needsMessage ? 'Commit message' : 'Remote branch'} value={value}
           disabled={busy} onChange={(event) => setValue(event.target.value)} required />}
         <div className="flex flex-wrap gap-2">
@@ -293,15 +293,15 @@ export function SessionReview({ client, sid, target }: {
           <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setConfirmation(undefined)}>Cancel</Button>
         </div>
       </form>}
-      {pending && <p role="status" className="text-sm">{pending === 'read' ? 'Loading changes…' : `${ACTIONS[pending]?.[0]} in progress…`}</p>}
-      {error && <div role="alert" className="space-y-2 p-3 text-ui text-err-ink">
+      {pending && <p role="status" className="type-review-note">{pending === 'read' ? 'Loading changes…' : `${ACTIONS[pending]?.[0]} in progress…`}</p>}
+      {error && <div role="alert" className="space-y-2 p-3 type-document-detail text-err-ink">
         <p className="whitespace-pre-wrap break-words">{error}</p>
         {!busy && <Button type="button" size="sm" variant="outline" onClick={() => choose(selection)}>Reload snapshot</Button>}
       </div>}
       {!busy && !error && snapshot && filePath && !file && (
-        <p role="status" className="text-sm">No changes for {filePath} in this range. Showing all files.</p>
+        <p role="status" className="type-review-note">No changes for {filePath} in this range. Showing all files.</p>
       )}
-      {!busy && !error && snapshot?.message && <p role="status" className="whitespace-pre-wrap text-sm">{snapshot.message}</p>}
+      {!busy && !error && snapshot?.message && <p role="status" className="whitespace-pre-wrap type-review-note">{snapshot.message}</p>}
       <BandSlotContext value={band}>
         <ReviewMemoryContext value={identity}>
           <ReviewPrefsContext value={identity}>
@@ -314,13 +314,13 @@ export function SessionReview({ client, sid, target }: {
           </ReviewPrefsContext>
         </ReviewMemoryContext>
       </BandSlotContext>
-      {visible.map((row) => row.preview_note && <p key={row.path} className="px-3 text-ui text-dialog-hint">{row.path}: {row.preview_note}</p>)}
-      {summary && <section aria-label="Review notes" className="space-y-2 p-3 text-sm">
-        <h3 className="font-bold">Review notes</h3>
+      {visible.map((row) => row.preview_note && <p key={row.path} className="px-3 type-document-detail text-dialog-hint">{row.path}: {row.preview_note}</p>)}
+      {summary && <section aria-label="Review notes" className="space-y-2 p-3 type-review-note">
+        <h3 className="emphasis-strong">Review notes</h3>
         <p className="whitespace-pre-wrap break-words">{summary}</p>
       </section>}
-      {log.length > 0 && <details className="p-3 text-sm"><summary className="cursor-pointer">Review log</summary>
-        <pre className="whitespace-pre-wrap break-words bg-panel-2 p-2 text-ui">{log.join('\n')}</pre>
+      {log.length > 0 && <details className="p-3 type-review-note"><summary className="cursor-pointer">Review log</summary>
+        <pre className="whitespace-pre-wrap break-words bg-panel-2 p-2 type-document-detail">{log.join('\n')}</pre>
       </details>}
     </div>
   </section>;

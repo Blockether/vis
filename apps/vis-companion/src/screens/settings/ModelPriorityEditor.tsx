@@ -40,7 +40,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
         <div>
           {profiles.map(([id, label, hint]) => (
             <div key={id} className="flex min-h-9 items-center px-3 has-[[aria-pressed=true]]:bg-accent has-[[aria-pressed=true]]:text-accent-foreground sm:px-4">
-              <Button variant="plain" aria-pressed={value.preset === id} className="min-h-9 flex-1 text-left text-ui aria-pressed:font-bold"
+              <Button variant="plain" aria-pressed={value.preset === id} className="min-h-9 flex-1 text-left type-settings-detail aria-pressed:emphasis-strong"
                 onClick={() => onChange({ ...value, preset: id })}>
                 {label}
               </Button>

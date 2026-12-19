@@ -19,7 +19,7 @@ function MediaVersion({
     : 'data' in source ? `data:${source.media_type};base64,${source.data}` : undefined;
   return (
     <div role="group" aria-label={name} className="min-w-0 space-y-2 border border-code-edge bg-code p-2">
-      {version && <p className="font-mono text-meta text-dialog-hint">{version}</p>}
+      {version && <p className="face-app type-media-caption text-dialog-hint">{version}</p>}
       {src ? (
         kind === 'audio' ? (
           <RecordingPlayer src={src} />
@@ -27,7 +27,7 @@ function MediaVersion({
           <ClipVideo src={src} aria-label={name} controls className="max-h-[28rem] w-full" />
         )
       ) : (
-        <p className="break-words font-mono text-meta text-dialog-hint">
+        <p className="break-words face-app type-media-caption text-dialog-hint">
           {alt} · {kind} · {source.media_type}{'bytes' in source && ` · ${attachmentBytes(source.bytes)}`}
         </p>
       )}

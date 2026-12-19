@@ -57,7 +57,7 @@ import { cn } from '@/lib/utils';
 
 // The current transcript line uses the accent fill.
 const TRANSCRIPT_LINE_CLASS =
-  'block w-full min-w-0 whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left text-meta italic text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
+  'block w-full min-w-0 whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left type-media-caption slant-aside text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with
@@ -101,7 +101,7 @@ export function MediaPlate({
       {name || action ? (
         <figcaption className={mediaCaptionClass}>
           <span className="min-w-0 flex-1 truncate">{name}</span>
-          {meta ? <span className="shrink-0 uppercase tracking-wider">{meta}</span> : null}
+          {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
           {action}
         </figcaption>
       ) : null}
@@ -361,7 +361,7 @@ export function useFileActions(source: ArtifactShareSource | null, layout: 'band
       {error ? (
         <div
           role="alert"
-          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center font-mono text-chip text-answer-foreground shadow-float"
+          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center face-app type-media-badge text-answer-foreground shadow-float"
         >
           {error}
         </div>
@@ -702,10 +702,10 @@ export function RecordingPlayer({
           onSeek={(fraction) => seek(fraction * total)}
           className="flex-1"
         />
-        <span className="shrink-0 font-mono text-chip tabular-nums text-footer-muted">{clock}</span>
+        <span className="shrink-0 face-app type-media-badge figures-table text-footer-muted">{clock}</span>
       </div>
       {hasError ? (
-        <p role="status" className="font-mono text-chip text-err-ink">Could not play the recording.</p>
+        <p role="status" className="face-app type-media-badge text-err-ink">Could not play the recording.</p>
       ) : null}
     </>
   );
@@ -806,16 +806,16 @@ export function MediaRecording({
           </RecordingTimelineContext.Provider>
         </div>
         {name || meta || statusLabel || action ? (
-          <figcaption className="flex min-w-0 items-center gap-2 border-t border-edge bg-thinking-surface px-2 py-1 font-mono text-chip text-footer-muted">
+          <figcaption className="flex min-w-0 items-center gap-2 border-t border-edge bg-thinking-surface px-2 py-1 face-app type-media-badge text-footer-muted">
             <span className="min-w-0 flex-1 truncate">{name}</span>
             {/* Its OWN word beside the format, never joined to it: what the
                 reader is waiting for is not a property of the container. */}
             {statusLabel ? (
-              <span className="shrink-0 uppercase tracking-wider text-dialog-hint">
+              <span className="shrink-0 casing-heading spacing-caps text-dialog-hint">
                 {statusLabel}
               </span>
             ) : null}
-            {meta ? <span className="shrink-0 uppercase tracking-wider">{meta}</span> : null}
+            {meta ? <span className="shrink-0 casing-heading spacing-caps">{meta}</span> : null}
             {action}
           </figcaption>
         ) : null}
@@ -849,7 +849,7 @@ export function MediaRecording({
               </div>
             ) : (
               <p
-                className={`min-w-0 whitespace-pre-wrap break-words border-l border-edge-strong bg-code px-3 py-2 text-meta italic text-dialog-hint ${PROSE}`}
+                className={`min-w-0 whitespace-pre-wrap break-words border-l border-edge-strong bg-code px-3 py-2 type-media-caption slant-aside text-dialog-hint ${PROSE}`}
               >
                 {`“${transcript}”`}
               </p>
@@ -880,7 +880,7 @@ export function MediaGrid({ summary, children }: { summary?: string; children: R
         <ImageGallery>{children}</ImageGallery>
       </div>
       {summary ? (
-        <p className="mt-1 min-w-0 truncate font-mono text-chip text-footer-muted">{summary}</p>
+        <p className="mt-1 min-w-0 truncate face-app type-media-badge text-footer-muted">{summary}</p>
       ) : null}
     </div>
   );

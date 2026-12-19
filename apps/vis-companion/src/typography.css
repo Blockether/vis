@@ -1,0 +1,311 @@
+/* Both axes of the one family: upright AND italic. Fontsource's bare package
+   entry is the NORMAL axis only, and `font-synthesis: none` forbids the
+   browser from slanting an upright face. The explicit italic axis serves the
+   italic hints and quotes. */
+@import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource-variable/jetbrains-mono/wght-italic.css';
+@theme {
+  --font-sans: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
+  --font-mono: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
+}
+
+/* Size and baseline pairs. Use the named roles below in components. */
+@theme {
+  --text-*: initial;
+
+  --text-chip: 8px;
+  --text-chip--line-height: 14px;
+  --text-meta: 10px;
+  --text-meta--line-height: 16px;
+  --text-ui: 11px;
+  --text-ui--line-height: 16px;
+  --text-body: 12px;
+  --text-body--line-height: 18px;
+  --text-title: 13px;
+  --text-title--line-height: 20px;
+  --text-subhead: 15px;
+  --text-subhead--line-height: 22px;
+  --text-head: 17px;
+  --text-head--line-height: 24px;
+  --text-display: 24px;
+  --text-display--line-height: 30px;
+}
+
+/* Each column pairs font size with line height from the scale above.
+   Phone < 640px · tablet 640–1023px · desktop >= 1024px.
+   Use viewport width even when a tablet has a mouse attached. */
+@layer components {
+  /*                    Phone     Tablet       Desktop */
+  .type-request       { @apply text-ui   sm:text-body lg:text-body; }
+  .type-answer        { @apply text-ui   sm:text-body lg:text-body; }
+  .type-progress      { @apply text-ui   sm:text-body lg:text-body; }
+  .type-turn-meta     { @apply text-meta sm:text-meta lg:text-ui; }
+  .type-digest-time   { @apply text-meta sm:text-meta lg:text-ui; }
+  .type-thinking      { @apply text-ui   sm:text-ui   lg:text-ui; }
+  .type-composer      { @apply text-body sm:text-body lg:text-title; }
+  .type-transcript    { @apply text-body sm:text-body lg:text-title; }
+
+  .type-eyebrow       { @apply text-chip; }
+  .type-heading       { @apply text-title; }
+  .type-section       { @apply text-body; }
+  .type-group         { @apply text-ui; }
+  .type-label         { @apply text-body; }
+  .type-label-compact  { @apply text-ui; }
+  .type-description   { @apply text-ui; }
+  .type-description-compact { @apply text-meta; }
+  .type-tally         { @apply text-meta; }
+}
+
+/* The digest uses a shared collapsible trigger with its own default size. */
+@layer utilities {
+  [data-digest-row] [data-step-digest] { @apply text-ui sm:text-ui lg:text-ui; }
+}
+
+/* Code reads at 13/20, one step above the body text. */
+.app-diff .diff-table {
+  --text-body: var(--text-title);
+  --text-body--line-height: var(--text-title--line-height);
+}
+
+/* Screen roles. A single step applies to every width. sm and lg override
+   tablet and desktop. Container queries follow the available panel width. */
+@utility type-action-key { @apply text-meta sm:text-ui lg:text-meta; }
+@utility type-badge { @apply text-chip; }
+@utility type-band { @apply text-subhead; }
+@utility type-calendar { @apply text-body lg:text-ui; }
+@utility type-canvas-title { @apply text-[18px]; }
+@utility type-caption { @apply text-meta; }
+@utility type-caption-link { @apply text-ui lg:text-chip; }
+@utility type-command { @apply text-ui lg:text-title; }
+@utility type-command-group { @apply text-body lg:text-subhead; }
+@utility type-compact-control { @apply text-ui lg:text-meta; }
+@utility type-composer-badge { @apply text-chip; }
+@utility type-composer-caption { @apply text-meta; }
+@utility type-composer-copy { @apply text-body; }
+@utility type-composer-detail { @apply text-ui; }
+@utility type-control-badge { @apply text-chip; }
+@utility type-control-caption { @apply text-meta; }
+@utility type-control-copy { @apply text-body; }
+@utility type-control-detail { @apply text-ui; }
+@utility type-control-title { @apply text-title; }
+@utility type-copy { @apply text-body; }
+@utility type-counter { @apply text-[10px]; }
+@utility type-detail { @apply text-ui; }
+@utility type-digest-tab { @apply text-meta @lg:text-ui; }
+@utility type-display { @apply text-display; }
+@utility type-document-badge { @apply text-chip; }
+@utility type-document-caption { @apply text-meta; }
+@utility type-document-copy { @apply text-body; }
+@utility type-document-detail { @apply text-ui; }
+@utility type-form-input { @apply text-[16px] mouse:text-ui; }
+@utility type-icon-button { @apply text-ui lg:text-meta; }
+@utility type-media-badge { @apply text-chip; }
+@utility type-media-caption { @apply text-meta; }
+@utility type-media-copy { @apply text-body; }
+@utility type-media-detail { @apply text-ui; }
+@utility type-media-title { @apply text-title; }
+@utility type-navigation-badge { @apply text-chip; }
+@utility type-navigation-caption { @apply text-meta; }
+@utility type-navigation-copy { @apply text-body; }
+@utility type-navigation-detail { @apply text-ui; }
+@utility type-navigation-title { @apply text-title; }
+@utility type-page { @apply text-head; }
+@utility type-pane-heading { @apply text-title lg:text-body; }
+@utility type-pane-title { @apply text-[12px]; }
+@utility type-picture-action { @apply text-body; }
+@utility type-picture-count { @apply text-body; }
+@utility type-reply-sender { @apply max-sm:text-[0.95em]; }
+@utility type-review-note { @apply text-body; }
+@utility type-search { @apply text-[16px] pointer-fine:text-body; }
+@utility type-secondary { @apply text-meta lg:text-ui; }
+@utility type-session-badge { @apply text-chip; }
+@utility type-session-caption { @apply text-meta; }
+@utility type-session-copy { @apply text-body; }
+@utility type-session-detail { @apply text-ui; }
+@utility type-settings-detail { @apply text-ui; }
+@utility type-swipe-action { @apply text-[7px]; }
+@utility type-team { @apply text-meta sm:text-ui; }
+@utility type-title { @apply text-title; }
+@utility type-trace-badge { @apply text-chip; }
+@utility type-trace-caption { @apply text-meta; }
+@utility type-trace-copy { @apply text-body; }
+@utility type-trace-detail { @apply text-ui; }
+@utility type-trace-title { @apply text-title; }
+
+@utility figures-table { @apply tabular-nums; }
+@utility casing-original { @apply normal-case; }
+@utility casing-heading { @apply uppercase; }
+@utility slant-aside { @apply italic; }
+@utility slant-upright { @apply not-italic; }
+
+@utility face-app { @apply font-mono; }
+@utility face-interface { @apply font-sans; }
+
+@utility emphasis-brand { @apply font-extrabold; }
+@utility emphasis-display { @apply font-black; }
+@utility emphasis-heading { @apply font-semibold; }
+@utility emphasis-label { @apply font-medium; }
+@utility emphasis-regular { @apply font-normal; }
+@utility emphasis-strong { @apply font-bold; }
+
+@utility spacing-action { @apply tracking-[0.04em]; }
+@utility spacing-action-key { @apply tracking-normal lg:tracking-[0.08em]; }
+@utility spacing-action-small { @apply tracking-normal; }
+@utility spacing-band { @apply tracking-[0.06em]; }
+@utility spacing-brand { @apply tracking-[0.14em]; }
+@utility spacing-caps { @apply tracking-wider; }
+@utility spacing-default { @apply tracking-normal; }
+@utility spacing-display { @apply tracking-[0.2em]; }
+@utility spacing-group { @apply tracking-[0.08em]; }
+@utility spacing-heading { @apply tracking-[-0.01em]; }
+@utility spacing-headline { @apply tracking-[-0.015em]; }
+@utility spacing-label { @apply tracking-wide; }
+@utility spacing-wordmark { @apply tracking-[0.15em]; }
+
+@utility rhythm-annotation { @apply leading-[1.2]; }
+@utility rhythm-badge { @apply leading-3; }
+@utility rhythm-canvas { @apply leading-[22px]; }
+@utility rhythm-chip { @apply leading-[12px]; }
+@utility rhythm-copy { @apply leading-[18px]; }
+@utility rhythm-editor { @apply leading-[20px]; }
+@utility rhythm-icon { @apply leading-none; }
+@utility rhythm-note { @apply leading-5; }
+@utility rhythm-reading { @apply leading-relaxed; }
+@utility rhythm-row { @apply leading-4; }
+@utility rhythm-tab { @apply leading-3.5; }
+@utility rhythm-trace { @apply leading-3.5; }
+
+
+/* Markdown file preview has its own reading face and heading scale. */
+@utility type-file-reader {
+  font-family: system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.625;
+  & h1 { font-size: 1.5rem; }
+  & h2 { font-size: 1.25rem; }
+  & h3 { font-size: 1.125rem; }
+  & pre, & code { font-family: var(--font-mono); }
+  & code.bg-result-path { font-size: 0.875em; }
+}
+
+:root {
+  --visualization-font: 14px/1.5 ui-monospace, monospace;
+  --diagram-size: 14px;
+  --diagram-family: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, monospace;
+  --annotation-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --annotation-weight: 600;
+  --preview-upright: normal;
+  --preview-spacing: 0;
+  --preview-caption: 10px;
+  --preview-group-spacing: 0.08em;
+  --preview-label: 500;
+  --preview-strong: 700;
+  --preview-heading: 600;
+  --preview-detail: 11px;
+  --preview-badge-line: 1;
+}
+
+:root[data-font='system'] { --font-mono: system-ui, sans-serif; }
+:root[data-font='mono'] { --font-mono: ui-monospace, Menlo, Consolas, monospace; }
+:root[data-font='serif'] { --font-mono: Georgia, ui-serif, serif; }
+:root[data-font] { --font-sans: var(--font-mono); }
+
+.settings-view main [data-slot="text"]:is(.type-label, .type-section, .type-settings-copy) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui--line-height);
+}
+
+/* Native controls, diffs and editor surfaces. */
+@layer base {
+  body {
+    @apply font-sans text-body antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+.diff-table {
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+.diff-gutter {
+  font-variant-numeric: tabular-nums;
+}
+.diff-line-button {
+  line-height: var(--text-body--line-height);
+}
+.diff-threads {
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+.diff-toolbar {
+  font-size: 12px;
+  line-height: 16px;
+}
+.diff-toolbar button.diff-command {
+  font-weight: 500;
+}
+.diff-threads p,
+.diff-threads textarea {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+.diff-file-path {
+  font-size: 12px;
+  line-height: 16px;
+}
+.diff-stat {
+  font-size: 11px;
+  line-height: 11px;
+}
+.diff-hunk {
+  font-size: 11px;
+  line-height: 20px;
+}
+.diff-tree-header {
+  font-size: 12px;
+  font-weight: 500;
+}
+.diff-tree-header span {
+  font-weight: 400;
+}
+.diff-tree-folder,
+.diff-tree-file {
+  font-size: 12px;
+  line-height: 24px;
+}
+.diff-tree-status {
+  font-size: 12px;
+  font-weight: 600;
+}
+.diff-no-changes {
+  font-size: 12px;
+  line-height: 16px;
+}
+.diff-draft textarea {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui--line-height);
+}
+.diff-threads p {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+[data-diff-band] {
+  font-size: 12px;
+  line-height: 16px;
+}
+.diff-search {
+  font-size: 12px;
+  line-height: 16px;
+}
+.diff-toolbar .diff-stat {
+  line-height: 16px;
+}
+
+#vis-boot-recovery { font: 15px/1.4 -apple-system, system-ui, sans-serif; }
+#vis-boot-recovery > :first-child { font-weight: 600; }
+#vis-boot-recovery > :last-child { font: 12px/1.4 ui-monospace, monospace; }

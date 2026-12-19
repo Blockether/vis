@@ -31,7 +31,7 @@ export function QueueEditScene({ ready, state }: { ready: () => void; state: str
     return () => clearTimeout(timer);
   }, [ready, state]);
   return (
-    <main className="mx-auto flex h-dvh max-w-5xl flex-col justify-end px-3 pb-3 font-mono text-ui text-dialog-foreground sm:px-6">
+    <main className="mx-auto flex h-dvh max-w-5xl flex-col justify-end px-3 pb-3 face-app type-detail text-dialog-foreground sm:px-6">
       <div className="mb-12 text-dialog-hint">∴　Vis is working (iter 13)...　 1m 51s</div>
       <QueuedTurnsTray client={client} sid="s" queued={[item]} running paused={null}
         onEdit={async () => {}} onMove={noop} onError={noop} />
@@ -40,7 +40,7 @@ export function QueueEditScene({ ready, state }: { ready: () => void; state: str
         <Button variant="ghost" size="icon"><MicIcon className="size-4" /></Button>
         A potem sprawdź wersję mobilną.<SendIcon className="ml-auto mr-2 size-4" />
       </div>
-      <div className="py-2 text-meta text-dialog-hint">OPENAI-CODEX/GPT-6.3-ASTRA　　 BALANCED</div>
+      <div className="py-2 type-caption text-dialog-hint">OPENAI-CODEX/GPT-6.3-ASTRA　　 BALANCED</div>
       <QueueEditDialog edit={{ sid: 's', item, token: 'look' }} client={client} limits={null} onSaved={noop} onClose={noop} />
     </main>
   );

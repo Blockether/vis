@@ -561,7 +561,7 @@ it("draws an owned image marker in the composer as a chip", async () => {
   expect(marks?.textContent).toContain("Image #1");
   // The chip looks as it does in a sent message: bordered, in the small chip type.
   // Its label opens the picture; the × beside it removes it.
-  expect(marks?.querySelector(".border.text-meta button")?.textContent).toBe("Image #1");
+  expect(marks?.querySelector(".border.type-control-caption button")?.textContent).toBe("Image #1");
   fireEvent.input(editor(), { target: { value: "" } });
   await waitFor(() => expect(editor().querySelector("[data-mark]")).toBeNull());
 });

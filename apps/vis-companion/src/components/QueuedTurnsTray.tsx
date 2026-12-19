@@ -89,7 +89,7 @@ export function QueuedTurnsTray({
       {/* The queue joins the composer card's top edge, styled like the @file list: bold title, rounded rows, no rules. */}
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
-          <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 font-mono text-meta font-bold uppercase text-dialog-foreground">
+          <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
             QUEUED
             {paused && (
               <Button
@@ -169,8 +169,8 @@ export function QueuedTurnsTray({
                       </div>
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
-                    <div className="flex min-w-0 flex-1 items-baseline gap-2 font-mono">
-                      <span className="min-w-0 flex-1 truncate text-meta font-semibold text-accent-ink">
+                    <div className="flex min-w-0 flex-1 items-baseline gap-2 face-app">
+                      <span className="min-w-0 flex-1 truncate type-caption emphasis-heading text-accent-ink">
                         {hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length) ? (
                           <QueuedPreview item={item} client={client} sid={sid} />
                         ) : (
@@ -178,7 +178,7 @@ export function QueuedTurnsTray({
                         )}
                       </span>
                       {isMarked && (
-                        <span className="shrink-0 text-meta text-accent-ink">next iter</span>
+                        <span className="shrink-0 type-caption text-accent-ink">next iter</span>
                       )}
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-4">

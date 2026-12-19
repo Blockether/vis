@@ -33,8 +33,3 @@
   width: 1rem;
   height: 1rem;
 }
-
-.settings-view main [data-slot="text"].text-body {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui--line-height);
-}

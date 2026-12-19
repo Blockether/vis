@@ -91,22 +91,22 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
     </ButtonBase>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label={label} size="menu"
-        at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] select-none text-ui text-fg outline-none">
+        at={{ left: 0, bottom: 32 }} className="left-auto right-2 w-[min(20rem,calc(100vw-16px))] select-none type-detail text-fg outline-none">
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-edge px-3 text-muted">
-          <span className="font-medium text-fg">{label}</span>
+          <span className="emphasis-label text-fg">{label}</span>
           {about && <ButtonBase type="button" aria-label="What is this?" aria-expanded={isAboutShown} aria-controls="keep-awake-about"
             className="app-focus-ring flex size-6 shrink-0 items-center justify-center hover:text-fg aria-expanded:text-fg"
             onClick={() => setAboutShown((shown) => !shown)}><HelpIcon className="size-4" /></ButtonBase>}
         </div>
-        {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-3 py-2 text-justify text-meta text-muted">{about}</p>}
+        {about && isAboutShown && <p id="keep-awake-about" className="border-b border-edge px-3 py-2 text-justify type-caption text-muted">{about}</p>}
         <div className="overflow-y-auto">
           {!selected && <p role="status" className="px-3 py-2 text-muted">{error || 'Loading…'}</p>}
           {selected && choices.map(([id, name, hint]) => (
             <ButtonBase key={id} type="button" aria-label={`${name} ${hint}`} aria-pressed={mode === id} disabled={saving}
               className="group app-focus-ring flex w-full flex-col px-3 py-1.5 text-left hover:bg-hover aria-pressed:bg-accent aria-pressed:text-accent-foreground"
               onClick={() => void choose(id)}>
-                <span className="font-medium">{name}</span>
-                <span className="text-meta text-muted group-aria-pressed:text-current/70">{hint}</span>
+                <span className="emphasis-label">{name}</span>
+                <span className="type-caption text-muted group-aria-pressed:text-current/70">{hint}</span>
             </ButtonBase>
           ))}
           {selected && error && <p role="alert" className="px-3 py-1 text-err">{error}</p>}

@@ -80,7 +80,7 @@ it('connects this machine from the desktop window', async () => {
   panel();
   const verb = await screen.findByRole('switch', { name: 'Notifications from buildbox: off' });
 
-  expect(screen.getByText('Notifications')).toHaveClass('text-body', 'font-medium', 'normal-case');
+  expect(screen.getByText('Notifications')).toHaveClass('type-label', 'emphasis-label', 'casing-original');
   fireEvent.click(verb);
 
   await waitFor(async () => expect(await getGatewayNotify(MACHINE)).toBe(true));

@@ -91,7 +91,7 @@ export function ProviderLimitReset({
     <div
       ref={group}
       tabIndex={-1}
-      className="border-t border-edge-strong pt-3 font-mono text-ui text-dialog-foreground"
+      className="border-t border-edge-strong pt-3 face-app type-detail text-dialog-foreground"
       aria-label="Codex limit resets"
       role="group"
     >
@@ -121,7 +121,7 @@ export function ProviderLimitReset({
       {confirmAccount && (
         <Dialog variant="fit" onOpenChange={dismiss}>
           <DialogContent title="Reset limits" onClose={busy ? undefined : dismiss}>
-            <div className="space-y-3 p-3 font-mono text-ui text-dialog-foreground">
+            <div className="space-y-3 p-3 face-app type-detail text-dialog-foreground">
               <p className="break-all">Account: {confirmAccount}</p>
               {notice ? (
                 <p

@@ -69,12 +69,12 @@ export function LiveViewList({
                 aria-label={view.title}
                 tally={
                   summary ? (
-                    <span className="min-w-0 truncate font-mono text-meta text-dialog-hint">{summary}</span>
+                    <span className="min-w-0 truncate face-app type-caption text-dialog-hint">{summary}</span>
                   ) : undefined
                 }
                 onClick={() => toggle(view.id)}
               >
-                <span className="min-w-0 truncate text-body font-semibold text-white">{view.title}</span>
+                <span className="min-w-0 truncate type-copy emphasis-heading text-white">{view.title}</span>
               </CollapsibleTrigger>
             </span>
             <div className="-mx-3 min-w-0">
@@ -152,7 +152,7 @@ export function LivePanel({
             })}
           </div>
         ) : (
-          <h2 className="min-w-0 flex-1 truncate font-mono text-body font-semibold text-white">
+          <h2 className="min-w-0 flex-1 truncate face-app type-copy emphasis-heading text-white">
             {current}
           </h2>
         )}

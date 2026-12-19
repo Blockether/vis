@@ -41,18 +41,18 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           aria-label={digest ? choice.label : undefined}
           title={choice.hint}
           className={cn(
-            'app-focus-ring shrink-0 font-mono text-ui',
+            'app-focus-ring shrink-0 face-app type-control-detail',
             !digest && 'px-3',
             choice.icon && 'inline-flex items-center gap-1.5',
             choice.icon ? 'hover:[&_svg]:text-accent-ink' : 'hover:text-accent-ink',
             bar?.tabClassName,
             bar
               ? index === selectedAt
-                ? 'bg-accent font-bold text-accent-foreground'
+                ? 'bg-accent emphasis-strong text-accent-foreground'
                 : 'text-dialog-hint'
               : cn('border-b border-transparent text-dialog-hint', !digest && 'py-2', index === selectedAt && 'border-accent text-fg'),
-            digest && 'min-h-6 flex-none flex-row gap-1 whitespace-nowrap @lg:min-h-7 p-0 text-meta leading-3.5 [&_svg]:size-3 @lg:text-ui @lg:[&_svg]:size-3.5',
-            digest && index === selectedAt && 'border-current font-semibold',
+            digest && 'min-h-6 flex-none flex-row gap-1 whitespace-nowrap @lg:min-h-7 p-0 type-digest-tab rhythm-tab [&_svg]:size-3 @lg:[&_svg]:size-3.5',
+            digest && index === selectedAt && 'border-current emphasis-heading',
             digest && choice.id === 'failures' && 'text-err-ink',
             digest && index < choices.length - 1 &&
               'relative after:absolute after:top-1/2 after:-right-2 after:h-3 after:-translate-y-1/2 after:border-r after:border-edge-strong @lg:after:-right-2.5',

@@ -229,11 +229,11 @@ export function TeamLine({ agents, clock, action, labelId }: { agents: readonly 
   return (
     <span className="flex min-w-0 flex-1 items-center gap-x-3 sm:min-h-5" data-team-line>
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 max-sm:flex-nowrap">
-        <span id={labelId && `${labelId}-team`} className="font-bold uppercase text-white">team</span>
+        <span id={labelId && `${labelId}-team`} className="emphasis-strong casing-heading text-white">team</span>
         <StatusDots agents={agents} />
       </span>
       {time !== undefined && (
-        <span id={labelId && `${labelId}-time`} className="shrink-0 whitespace-nowrap text-dialog-hint tabular-nums" data-team-time>
+        <span id={labelId && `${labelId}-time`} className="shrink-0 whitespace-nowrap text-dialog-hint figures-table" data-team-time>
           {formatAgentTime(time)}
         </span>
       )}
@@ -482,7 +482,7 @@ const BAR_INK: Record<string, string> = {
 
 // The status word of a row on a wide screen, in capitals and in its ink, such as DONE or FAILED.
 function StatusWord({ status }: { status: { text: string; ink: string } }) {
-  return <span className={`whitespace-nowrap uppercase ${status.ink}`}>{status.text}</span>;
+  return <span className={`whitespace-nowrap casing-heading ${status.ink}`}>{status.text}</span>;
 }
 
 // The lines of a team row on a phone: the TITLE on the left, then ROLE, STATUS and TIME on the
@@ -589,8 +589,8 @@ function AgentTable(props: TableProps) {
 function PhoneEnd({ status, time }: { status: { text: string; ink: string }; time?: string }) {
   return (
     <span className="order-3 flex items-baseline justify-end gap-2 whitespace-nowrap" data-phone-end>
-      {time && <span className="order-last text-dialog-hint tabular-nums">{time}</span>}
-      <span className={`uppercase ${status.ink}`}>{status.text}</span>
+      {time && <span className="order-last text-dialog-hint figures-table">{time}</span>}
+      <span className={`casing-heading ${status.ink}`}>{status.text}</span>
     </span>
   );
 }
@@ -601,7 +601,7 @@ function PhoneLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   const status = leaderStatus(leader);
   return (
     <li className={PHONE_ROW} data-leader-row data-hover-note-frame>
-      <span className={`order-2 font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
+      <span className={`order-2 emphasis-strong casing-heading ${LEADER_INK}`}>{LEADER_ROLE}</span>
       {leader.note && (
         <Tooltip className="order-1 min-w-0" content={<RowNote>{leader.note}</RowNote>}>
           <span className="line-clamp-2 text-dialog-hint [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></span>
@@ -632,9 +632,9 @@ function PhoneAgentTable({ rows, now, onSelect, leader }: TableProps) {
               size="sm"
               className={PHONE_ROW}
             >
-              <span className={`order-2 uppercase ${role.ink}`}>{role.text}</span>
+              <span className={`order-2 casing-heading ${role.ink}`}>{role.text}</span>
               <Tooltip className="order-1 min-w-0" content={taskNote(agent.task)}>
-                <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
+                <span className="emphasis-strong [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
               </Tooltip>
               {update && (
                 <Tooltip className="order-5 col-span-3 min-w-0" content={<RowNote>{update}</RowNote>}>
@@ -671,14 +671,14 @@ function WideAgentTable(props: TableProps) {
                 variant="agent-row"
                 className={WIDE_ROW}
               >
-                <span className={`uppercase ${role.ink}`}>{role.text}</span>
+                <span className={`casing-heading ${role.ink}`}>{role.text}</span>
                 <Tooltip className="min-w-0" content={taskNote(agent.task)}>
-                  <span className="font-bold [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
+                  <span className="emphasis-strong [overflow-wrap:anywhere] group-enabled:group-hover:underline">{agentLabel(agent, rows)}</span>
                 </Tooltip>
                 <Tooltip className="min-w-0" content={update && <RowNote>{update}</RowNote>}>
                   <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
                 </Tooltip>
-                <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">{time === undefined ? '' : formatAgentTime(time)}</span>
+                <span className="whitespace-nowrap text-right text-dialog-hint figures-table">{time === undefined ? '' : formatAgentTime(time)}</span>
                 <StatusWord status={status} />
               </Button>
             </li>
@@ -695,11 +695,11 @@ function WideLeaderRow({ leader, now }: { leader: LeaderLane; now: number }) {
   const times = leaderTimes(leader, now);
   return (
     <li className={`py-1 ${WIDE_ROW}`} data-leader-row data-hover-note-frame>
-      <span className={`font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
+      <span className={`emphasis-strong casing-heading ${LEADER_INK}`}>{LEADER_ROLE}</span>
       <Tooltip className="col-span-2 min-w-0" content={leader.note && <RowNote>{leader.note}</RowNote>}>
         <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
       </Tooltip>
-      <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">{leaderTime(times)}</span>
+      <span className="whitespace-nowrap text-right text-dialog-hint figures-table">{leaderTime(times)}</span>
       <StatusWord status={leaderStatus(leader)} />
     </li>
   );
@@ -734,13 +734,13 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
         <ul aria-label="Timeline">
           {leader && (
             <li className={`py-1 ${CHART_ROW}`} data-leader-lane>
-              <span className={`font-bold ${LEADER_INK}`}>{LEADER_KEY}<span className="sr-only"> {LEADER_ROLE}</span></span>
+              <span className={`emphasis-strong ${LEADER_INK}`}>{LEADER_KEY}<span className="sr-only"> {LEADER_ROLE}</span></span>
               <span aria-hidden className="relative h-2 self-center">
                 {parts.map((part) => (
                   <LanePart key={part.start} bar={{ start: share(part.start), end: share(part.end), isWaiting: part.isWaiting }} ink="bg-white" />
                 ))}
               </span>
-              <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">
+              <span className="whitespace-nowrap text-right text-dialog-hint figures-table">
                 {formatAgentTime(times.total)}
                 {times.waited > 0 && <span className="max-sm:hidden"> {leaderWaited(times)}</span>}
               </span>
@@ -771,7 +771,7 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
                       <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
                     ))}
                   </span>
-                  <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">{time === undefined ? '' : formatAgentTime(time)}</span>
+                  <span className="whitespace-nowrap text-right text-dialog-hint figures-table">{time === undefined ? '' : formatAgentTime(time)}</span>
                   <StatusWord status={status} />
                 </Button>
               </li>
@@ -782,8 +782,8 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
       <ul aria-label="Legend" className="pt-2">
         {leader && (
           <li className={LEGEND_ROW} data-hover-note-frame>
-            <span className={`font-bold ${LEADER_INK}`}>{LEADER_KEY}</span>
-            <span className={`font-bold uppercase ${LEADER_INK}`}>{LEADER_ROLE}</span>
+            <span className={`emphasis-strong ${LEADER_INK}`}>{LEADER_KEY}</span>
+            <span className={`emphasis-strong casing-heading ${LEADER_INK}`}>{LEADER_ROLE}</span>
             {times.waited > 0 && <span className="whitespace-nowrap text-dialog-hint sm:hidden">{leaderWaited(times)}</span>}
             <Tooltip className="col-span-full min-w-0 sm:col-span-2" content={leader.note && <RowNote>{leader.note}</RowNote>}>
               <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{leader.note}</RowNote></span>
@@ -796,9 +796,9 @@ function TeamChart({ rows, now, onSelect, leader }: TableProps) {
           return (
             <li key={agent.session_id} className={LEGEND_ROW} data-hover-note-frame>
               <span className={role.ink}>{keys[index]}</span>
-              <span className={`uppercase ${role.ink}`}>{role.text}</span>
+              <span className={`casing-heading ${role.ink}`}>{role.text}</span>
               <Tooltip className="min-w-0" content={taskNote(agent.task)}>
-                <span className="font-bold [overflow-wrap:anywhere]">{agentLabel(agent, rows)}</span>
+                <span className="emphasis-strong [overflow-wrap:anywhere]">{agentLabel(agent, rows)}</span>
               </Tooltip>
               <Tooltip className={LEGEND_NOTE} content={update && <RowNote>{update}</RowNote>}>
                 <span className="line-clamp-1 [overflow-wrap:anywhere] text-dialog-hint"><RowNote>{update}</RowNote></span>
@@ -862,7 +862,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
       aria-label="Subagents"
       // The same 16px gap as between a note and its digest row, above and below the team. No frame: the
       // line reads like a digest row, and the open table hangs under its word.
-      className="my-4 font-mono text-meta text-white sm:text-ui"
+      className="my-4 face-app type-team text-white"
       data-transcript-part
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}

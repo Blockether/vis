@@ -109,10 +109,10 @@ function Messages({ messages }: MessagesProps) {
     <ol className="space-y-2">
       {messages.map((message) => (
         <li key={message.id} className="min-w-0" data-message-id={message.id}>
-          <span className="block font-mono text-ui font-bold text-dialog-foreground">
+          <span className="block face-app type-detail emphasis-strong text-dialog-foreground">
             {authorWord(message)}
           </span>
-          <p className="whitespace-pre-wrap font-mono text-body text-white [overflow-wrap:anywhere]">
+          <p className="whitespace-pre-wrap face-app type-copy text-white [overflow-wrap:anywhere]">
             {message.body}
           </p>
         </li>
@@ -155,11 +155,11 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
       <Messages messages={thread.messages} />
       {isAdded && !isEditing && (
         <div className="min-w-0">
-          <span className="block font-mono text-ui text-dialog-hint">
+          <span className="block face-app type-detail text-dialog-hint">
             {isFinding ? 'In the next message' : 'Comment · in the next message'}
           </span>
           {draft !== '' && (
-            <p className="whitespace-pre-wrap font-mono text-body text-dialog-foreground [overflow-wrap:anywhere]">
+            <p className="whitespace-pre-wrap face-app type-copy text-dialog-foreground [overflow-wrap:anywhere]">
               {draft}
             </p>
           )}
@@ -619,7 +619,7 @@ interface DiffStatProps {
 function DiffStat({ additions, deletions, isFile = false }: DiffStatProps) {
   const both = !isFile || additions === deletions || (additions > 0 && deletions > 0);
   return (
-    <span className="diff-stat flex shrink-0 items-center gap-1 font-mono tabular-nums">
+    <span className="diff-stat flex shrink-0 items-center gap-1 face-app figures-table">
       {(both || deletions > 0) && <span className="text-err-ink">-{deletions}</span>}
       {(both || additions > 0) && <span className="text-ok-ink">+{additions}</span>}
     </span>

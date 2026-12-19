@@ -183,8 +183,8 @@ const FOLLOW_SLACK_PX = 4;
 function NodeLabel({ children }: { children: string }) {
   const [name, ...rest] = children.split(' · ');
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-mono text-ui">
-      <span className="font-bold text-white [overflow-wrap:anywhere]">{name}</span>
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 face-app type-media-detail">
+      <span className="emphasis-strong text-white [overflow-wrap:anywhere]">{name}</span>
       {rest.length > 0 && (
         <span className="text-dialog-hint [overflow-wrap:anywhere]">{rest.join(', ')}</span>
       )}
@@ -193,7 +193,7 @@ function NodeLabel({ children }: { children: string }) {
 }
 
 function Empty({ children }: { children: string }) {
-  return <p className="font-mono text-ui italic text-dialog-hint">{children}</p>;
+  return <p className="face-app type-media-detail slant-aside text-dialog-hint">{children}</p>;
 }
 
 /** The mark of a canvas card or arrow, with the word of its state for a screen reader. */
@@ -213,7 +213,7 @@ function canvasMark(tone: LiveTone, className?: string) {
  */
 function ToneWord({ tone, word = TONE_WORD[tone] }: { tone: LiveTone; word?: string }) {
   return (
-    <span className="inline-flex items-start gap-1.5 font-mono text-meta text-dialog-hint">
+    <span className="inline-flex items-start gap-1.5 face-app type-media-caption text-dialog-hint">
       <LineMark tone={tone} />
       <span className={`self-baseline ${tone === 'error' ? 'text-err' : ''}`}>{word}</span>
     </span>
@@ -236,9 +236,9 @@ function rowInk(tone: LiveTone): string {
  */
 function StatusRow({ node, action }: { node: LiveStatusNode; action?: ReactNode }) {
   return (
-    <div className="min-w-0 space-y-1 font-mono">
+    <div className="min-w-0 space-y-1 face-app">
       <p
-        className={`flex min-w-0 items-start gap-2 text-left text-subhead font-bold ${
+        className={`flex min-w-0 items-start gap-2 text-left type-band emphasis-strong ${
           node.tone === 'error' ? 'text-err' : 'text-white'
         }`}
       >
@@ -249,7 +249,7 @@ function StatusRow({ node, action }: { node: LiveStatusNode; action?: ReactNode 
         </span>
       </p>
       {node.detail && (
-        <p className="min-w-0 text-body text-dialog-hint [overflow-wrap:anywhere]">
+        <p className="min-w-0 type-media-copy text-dialog-hint [overflow-wrap:anywhere]">
           <InlineMarkdown>{node.detail}</InlineMarkdown>
         </p>
       )}
@@ -315,19 +315,19 @@ function ProgressRow({ node }: { node: LiveProgressNode }) {
     node.done !== undefined && node.total !== undefined ? `${node.done} of ${node.total}` : null;
   if (fraction === null) {
     return (
-      <p className="font-mono text-body text-dialog-hint">
-        <span className="italic">Working</span>
-        {counted && <span className="tabular-nums">, {counted}</span>}
+      <p className="face-app type-media-copy text-dialog-hint">
+        <span className="slant-aside">Working</span>
+        {counted && <span className="figures-table">, {counted}</span>}
       </p>
     );
   }
   return (
-    <div className="min-w-0 space-y-2 font-mono">
+    <div className="min-w-0 space-y-2 face-app">
       <p className="flex flex-wrap items-baseline gap-x-3">
-        <span className="text-head font-bold tabular-nums text-white">
+        <span className="type-page emphasis-strong figures-table text-white">
           {livePercent(fraction)}%
         </span>
-        {counted && <span className="text-body tabular-nums text-dialog-hint">{counted}</span>}
+        {counted && <span className="type-media-copy figures-table text-dialog-hint">{counted}</span>}
       </p>
       <ProgressMeter value={fraction} label={node.label ?? 'Progress'} />
     </div>
@@ -360,14 +360,14 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
   const longest = Math.max(LANE_TIME, ...times.map((time) => time.length));
   return (
     <div
-      className="min-w-0 font-mono text-body"
+      className="min-w-0 face-app type-media-copy"
       style={{ '--lane-label': `${widest + 1}ch`, '--lane-time': `${longest}ch` } as CSSProperties}
     >
       {geometry.marks.length > 1 && (
         // The ruler keeps the type of the lanes: its columns are in `ch`, so a smaller
         // type on the row moved each mark off the bars. Only its words step down.
         <div aria-hidden="true" className={`pb-1 ${LANE_ROW}`}>
-          <span className="relative col-start-2 h-[calc(1lh+0.25rem)] border-b border-edge-strong text-meta text-dialog-hint">
+          <span className="relative col-start-2 h-[calc(1lh+0.25rem)] border-b border-edge-strong type-media-caption text-dialog-hint">
             {geometry.marks.map((mark, index) => (
               <span key={mark.at} className="absolute inset-y-0" style={{ left: `${mark.left * 100}%` }}>
                 <span className={`absolute top-0 ${index === 0 ? '' : '-translate-x-1/2'}`}>{mark.label}</span>
@@ -385,12 +385,12 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
             <li key={lane.id} className={`py-1 ${LANE_ROW}`}>
               <span className="min-w-0">
                 <span
-                  className={`block [overflow-wrap:anywhere] ${lane.tone === 'error' ? 'text-err' : 'text-white'} ${isLoud ? 'font-bold' : ''}`}
+                  className={`block [overflow-wrap:anywhere] ${lane.tone === 'error' ? 'text-err' : 'text-white'} ${isLoud ? 'emphasis-strong' : ''}`}
                 >
                   <InlineMarkdown>{lane.label}</InlineMarkdown>
                 </span>
                 {lane.detail && (
-                  <span className="block text-meta text-dialog-hint [overflow-wrap:anywhere]">
+                  <span className="block type-media-caption text-dialog-hint [overflow-wrap:anywhere]">
                     <InlineMarkdown>{lane.detail}</InlineMarkdown>
                   </span>
                 )}
@@ -404,7 +404,7 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
                   />
                 </span>
               </span>
-              <span className="whitespace-nowrap text-right text-dialog-hint tabular-nums">
+              <span className="whitespace-nowrap text-right text-dialog-hint figures-table">
                 {times[index]}
               </span>
               <span className="flex items-start">
@@ -427,14 +427,14 @@ function ListRows({ node }: { node: LiveListNode }) {
   if (node.items.length === 0) return <Empty>{EMPTY_LINE.list}</Empty>;
   const Tag = node.is_ordered ? 'ol' : 'ul';
   return (
-    <Tag className="min-w-0 space-y-1 font-mono text-body">
+    <Tag className="min-w-0 space-y-1 face-app type-media-copy">
       {node.items.map((item, index) => (
         <li
           key={item.id}
           data-list-item={item.id}
           className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5"
         >
-          <span aria-hidden="true" className="text-right tabular-nums text-dialog-hint">
+          <span aria-hidden="true" className="text-right figures-table text-dialog-hint">
             {node.is_ordered ? `${index + 1}.` : '•'}
           </span>
           <span className="min-w-0">
@@ -442,7 +442,7 @@ function ListRows({ node }: { node: LiveListNode }) {
               <InlineMarkdown>{item.text}</InlineMarkdown>
             </span>
             {item.detail && (
-              <span className="mt-0.5 block text-meta text-dialog-hint [overflow-wrap:anywhere]">
+              <span className="mt-0.5 block type-media-caption text-dialog-hint [overflow-wrap:anywhere]">
                 <InlineMarkdown>{item.detail}</InlineMarkdown>
               </span>
             )}
@@ -514,7 +514,7 @@ function BarChart({
   );
   return (
     <div
-      className="min-w-0 font-mono text-body"
+      className="min-w-0 face-app type-media-copy"
       style={{ '--chart-label': `${widest + 1}ch`, '--chart-value': `${longest}ch` } as CSSProperties}
     >
       <ol className="min-w-0 space-y-1">
@@ -542,7 +542,7 @@ function BarChart({
                         }}
                       />
                     </span>
-                    <span className="whitespace-nowrap text-right tabular-nums text-dialog-hint">
+                    <span className="whitespace-nowrap text-right figures-table text-dialog-hint">
                       {node.series.length > 1 && <span className="sr-only">{one.label} </span>}
                       {chartNumber(value)}
                     </span>
@@ -584,8 +584,8 @@ function LineChart({
     .map((one) => `${one.label} ${one.values.map(chartNumber).join(', ')}`)
     .join('; ');
   return (
-    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 font-mono text-meta text-dialog-hint">
-      <span aria-hidden="true" className="flex flex-col justify-between text-right tabular-nums">
+    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 face-app type-media-caption text-dialog-hint">
+      <span aria-hidden="true" className="flex flex-col justify-between text-right figures-table">
         <span>{chartNumber(scale.high)}</span>
         <span>{chartNumber(scale.low)}</span>
       </span>
@@ -639,7 +639,7 @@ function ChartView({ node }: { node: LiveChartNode }) {
   return (
     <div className="min-w-0 space-y-2" data-chart-kind={node.kind}>
       {(isLine || node.series.length > 1) && (
-        <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 font-mono text-meta text-dialog-hint">
+        <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 face-app type-media-caption text-dialog-hint">
           {node.series.map((one, index) => (
             <li key={one.id} className="inline-flex min-w-0 items-center gap-1.5">
               {isLine ? (
@@ -659,7 +659,7 @@ function ChartView({ node }: { node: LiveChartNode }) {
               )}
               <span className="min-w-0 text-white [overflow-wrap:anywhere]">{one.label}</span>
               {isLine && one.values.length > 0 && (
-                <span className="tabular-nums">{chartNumber(one.values[one.values.length - 1])}</span>
+                <span className="figures-table">{chartNumber(one.values[one.values.length - 1])}</span>
               )}
             </li>
           ))}
@@ -909,13 +909,13 @@ function LogRows({
         </span>
       </form>
       {copyError && (
-        <p role="alert" className="break-words font-mono text-ui text-err">
+        <p role="alert" className="break-words face-app type-media-detail text-err">
           {`Could not copy the log. ${copyError}`}
         </p>
       )}
       {search && (
         <div className="space-y-2">
-          <p role="status" className="break-words font-mono text-ui text-dialog-hint">
+          <p role="status" className="break-words face-app type-media-detail text-dialog-hint">
             {`“${search}”: `}
             {isSearching
               ? 'Searching…'
@@ -925,10 +925,10 @@ function LogRows({
             {!load && '. Loaded lines only'}
           </p>
           {result && result.window !== node.lines && (
-            <p className="font-mono text-ui text-dialog-hint">Log changed. Refresh results.</p>
+            <p className="face-app type-media-detail text-dialog-hint">Log changed. Refresh results.</p>
           )}
           {searchError && (
-            <p role="alert" className="font-mono text-ui text-err">
+            <p role="alert" className="face-app type-media-detail text-err">
               Could not read log. Try again.
             </p>
           )}
@@ -954,13 +954,13 @@ function LogRows({
         </div>
       )}
       {!search && isReading && (
-        <p role="status" className="font-mono text-ui text-dialog-hint">
+        <p role="status" className="face-app type-media-detail text-dialog-hint">
           Reading earlier lines…
         </p>
       )}
       {!search && readError && (
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-5">
-          <p role="alert" className="font-mono text-ui text-err">
+          <p role="alert" className="face-app type-media-detail text-err">
             Could not read the earlier lines.
           </p>
           <Button variant="outline" onClick={() => setReadAttempt((count) => count + 1)}>
@@ -987,7 +987,7 @@ function LogRows({
           }
         }}
         // The frame shows that the pane scrolls: its paper alone is 1.0-1.15:1 on the page.
-        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-3 py-2 font-mono text-ui text-dialog-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-3 py-2 face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
       >
         {search ? (
           result && (
@@ -1024,7 +1024,7 @@ function LogErrors({ node, label }: { node: LiveLogNode; label: string }) {
   return (
     <pre
       aria-label={`Latest errors in ${label}`}
-      className="whitespace-pre-wrap break-all border border-edge-strong bg-code px-3 py-2 font-mono text-ui"
+      className="whitespace-pre-wrap break-all border border-edge-strong bg-code px-3 py-2 face-app type-media-detail"
     >
       <LogLines
         lines={errors.map((error) => error.line)}
@@ -1248,7 +1248,7 @@ const LiveTableRow = memo(function LiveTableRow({
             aria-pressed={isSelected}
             aria-label={`Select ${row.cells[0] || row.id}`}
           >
-            <span className={`flex min-w-[18ch] flex-1 items-start gap-2 font-mono text-body ${mark}`}>
+            <span className={`flex min-w-[18ch] flex-1 items-start gap-2 face-app type-media-copy ${mark}`}>
               {/* The row's tint and `aria-pressed` carry the selection; a ●/○ glyph beside
                   the tone mark read as a second status (user report). An idle row shows no
                   mark, but its slot stays, so the name keeps the column of the other rows
@@ -1274,13 +1274,13 @@ const LiveTableRow = memo(function LiveTableRow({
       {detailAt.map((index) => (
         <td
           key={columns[index]?.id ?? index}
-          className="border-l border-edge px-(--live-view-inset) py-2 align-baseline text-meta text-dialog-hint [overflow-wrap:anywhere]"
+          className="border-l border-edge px-(--live-view-inset) py-2 align-baseline type-media-caption text-dialog-hint [overflow-wrap:anywhere]"
         >
           <InlineMarkdown>{row.cells[index] ?? ''}</InlineMarkdown>
         </td>
       ))}
       {valueAt >= 0 && (
-        <td className="border-l border-edge px-(--live-view-inset) py-2 text-right align-baseline tabular-nums text-ui text-white">
+        <td className="border-l border-edge px-(--live-view-inset) py-2 text-right align-baseline figures-table type-media-detail text-white">
           <InlineMarkdown>{row.cells[valueAt] ?? ''}</InlineMarkdown>
         </td>
       )}
@@ -1395,7 +1395,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
                 {/* The count keeps a step of its own between it and the name, so a
                     head too long for the band trims the NAME and still reads as two
                     things instead of one run-on line. */}
-                <span className="ml-auto shrink-0 pl-2 font-normal text-meta text-dialog-hint">
+                <span className="ml-auto shrink-0 pl-2 emphasis-regular type-media-caption text-dialog-hint">
                   {held}
                 </span>
               </CollapsibleTrigger>
@@ -1497,7 +1497,7 @@ function TableHeading({ column, index, minWidth, order, sort }: {
   ) : label;
   return (
     <th scope="col" aria-sort={direction ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}
-      className={`px-(--live-view-inset) py-1.5 font-normal text-meta text-dialog-hint ${
+      className={`px-(--live-view-inset) py-1.5 emphasis-regular type-media-caption text-dialog-hint ${
         index > 0 ? 'border-l border-edge' : ''
       } ${column.align === 'right' ? 'text-right' : 'text-left'}`}>
       {index > 0 ? <span className="block" style={{ minWidth: `${minWidth}ch` }}>{heading}</span> : heading}
@@ -1577,7 +1577,7 @@ function TableRows({
     // scroll viewport owns the frame, so a wide table scrolls inside it.
     <div className="overflow-x-auto overscroll-x-contain border border-edge-strong">
       <table
-        className="w-full table-fixed border-collapse font-mono text-body"
+        className="w-full table-fixed border-collapse face-app type-media-copy"
         style={{ minWidth: tableMinWidth(steps) }}
       >
         {/* A FIXED layout: the columns take the `col` widths and the name takes the rest.
@@ -1598,7 +1598,7 @@ function TableRows({
             {hasState && (
               <th
                 scope="col"
-                className="border-l border-edge px-(--live-view-inset) py-1.5 text-left font-normal text-meta text-dialog-hint"
+                className="border-l border-edge px-(--live-view-inset) py-1.5 text-left emphasis-regular type-media-caption text-dialog-hint"
               >
                 State
               </th>
@@ -1643,7 +1643,7 @@ function TableRows({
 function LinkRows({ node }: { node: LiveLinkNode }) {
   if (node.links.length === 0) return <Empty>{EMPTY_LINE.link}</Empty>;
   return (
-    <ul className="min-w-0 divide-y divide-edge font-mono text-ui">
+    <ul className="min-w-0 divide-y divide-edge face-app type-media-detail">
       {node.links.map((link) => (
         <li key={link.id} className="flex min-w-0 items-start gap-2 py-1.5 first:pt-0 last:pb-0">
           {link.tone && link.tone !== 'idle' && <LineMark tone={link.tone} />}
@@ -1664,7 +1664,7 @@ function LinkRows({ node }: { node: LiveLinkNode }) {
                 </span>
                 {/* A place that only repeats the label says nothing new. */}
                 {link.target !== link.label && (
-                  <span className="block text-meta text-dialog-hint [overflow-wrap:anywhere]">
+                  <span className="block type-media-caption text-dialog-hint [overflow-wrap:anywhere]">
                     {link.target}
                   </span>
                 )}
@@ -1801,16 +1801,16 @@ function CardTile({
     <>
       <span className="flex min-w-0 items-center gap-2">
         {node.tone && <ToneMark tone={tone} />}
-        <span className="min-w-0 truncate text-body font-semibold text-white">{node.title}</span>
+        <span className="min-w-0 truncate type-media-copy emphasis-heading text-white">{node.title}</span>
         <NodeKey shortcut={shortcut} />
       </span>
       {node.text && (
-        <span className="block text-ui text-dialog-foreground [overflow-wrap:anywhere]">
+        <span className="block type-media-detail text-dialog-foreground [overflow-wrap:anywhere]">
           <InlineMarkdown>{node.text}</InlineMarkdown>
         </span>
       )}
       {node.meta && (
-        <span className="block font-mono text-meta text-dialog-hint [overflow-wrap:anywhere]">
+        <span className="block face-app type-media-caption text-dialog-hint [overflow-wrap:anywhere]">
           {node.meta}
         </span>
       )}
@@ -2044,7 +2044,7 @@ function NodeBody({
           <div
             role="separator"
             aria-orientation="vertical"
-            className="flex h-[1lh] items-center font-mono text-body"
+            className="flex h-[1lh] items-center face-app type-media-copy"
           >
             <span className="h-full w-px bg-edge-strong" />
           </div>
@@ -2067,21 +2067,21 @@ function NodeBody({
         ) : (
           <div className="min-w-0 border border-edge-strong bg-code px-3 py-2">
             {node.language && (
-              <span className="block pb-1 font-mono text-meta text-dialog-hint">
+              <span className="block pb-1 face-app type-media-caption text-dialog-hint">
                 {node.language}
               </span>
             )}
             <pre
               tabIndex={0}
               aria-label={node.label || 'Code'}
-              className="max-h-64 overflow-auto whitespace-pre font-mono text-body text-code-foreground"
+              className="max-h-64 overflow-auto whitespace-pre face-app type-media-copy text-code-foreground"
             >
               <code>{node.text}</code>
             </pre>
           </div>
         ))}
       {node.type === 'spinner' && (
-        <p className="flex items-center gap-2 font-mono text-body text-white">
+        <p className="flex items-center gap-2 face-app type-media-copy text-white">
           {node.is_active && !presentation.isSettled && (
             <Spinner pattern={node.variant} variant="accent" />
           )}
@@ -2174,7 +2174,7 @@ function NodeBody({
           aria-label={label}
           aria-controls={isOpen ? contentId : undefined}
           onClick={() => presentation.toggle(node.id, !isOpen)}
-          tally={<span className="font-normal text-ui text-dialog-hint">{node.total_lines} lines</span>}
+          tally={<span className="emphasis-regular type-media-detail text-dialog-hint">{node.total_lines} lines</span>}
         >
           <NodeLabel>{label}</NodeLabel>
         </CollapsibleTrigger>
@@ -2485,11 +2485,11 @@ export function LiveViewPanel({
           ) : (
             isCard && (
               <span className="min-w-0 flex-1">
-                <span className="block font-mono text-title font-bold text-white [overflow-wrap:anywhere]">
+                <span className="block face-app type-media-title emphasis-strong text-white [overflow-wrap:anywhere]">
                   {view.title}
                 </span>
                 {view.description && (
-                  <span className="block font-mono text-ui text-dialog-hint [overflow-wrap:anywhere]">
+                  <span className="block face-app type-media-detail text-dialog-hint [overflow-wrap:anywhere]">
                     <InlineMarkdown>{view.description}</InlineMarkdown>
                   </span>
                 )}
@@ -2521,7 +2521,7 @@ export function LiveViewPanel({
               {onInterrupt && !isArmed && (
                 <span
                   aria-hidden="true"
-                  className="shrink-0 select-none font-mono text-ui text-dialog-hint"
+                  className="shrink-0 select-none face-app type-media-detail text-dialog-hint"
                 >
                   |
                 </span>
@@ -2577,7 +2577,7 @@ export function LiveViewPanel({
         )}
         {error && (
           <p
-            className={`py-2 font-mono text-ui text-err ${
+            className={`py-2 face-app type-media-detail text-err ${
               embedded ? '' : 'px-(--live-view-inset)'
             }`}
           >

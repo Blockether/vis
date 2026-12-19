@@ -3,15 +3,15 @@ import { ChevronIcon } from '../components/icons';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 const Prose = ({ children, bold }: { children: ReactNode; bold?: boolean }) => (
-  <p className={`font-mono text-[12px] leading-[18px] text-white ${bold ? 'font-bold' : ''}`}>{children}</p>
+  <p className={`face-app type-pane-title rhythm-copy text-white ${bold ? 'emphasis-strong' : ''}`}>{children}</p>
 );
 // A digest-style row: chevron, words, the time at the right. 28px tall like the real digest row.
 function Row({ open, children, time, indent = '' }: { open?: boolean; children: ReactNode; time?: string; indent?: string }) {
   return (
-    <div className={`flex min-h-7 min-w-0 items-center gap-1.5 font-mono ${indent}`}>
+    <div className={`flex min-h-7 min-w-0 items-center gap-1.5 face-app ${indent}`}>
       <ChevronIcon open={open} className="size-3 shrink-0 text-dialog-hint" />
-      <span className="min-w-0 truncate text-meta">{children}</span>
-      {time && <span className="ml-auto shrink-0 pl-2 text-ui text-code-duration tabular-nums">{time}</span>}
+      <span className="min-w-0 truncate type-caption">{children}</span>
+      {time && <span className="ml-auto shrink-0 pl-2 type-detail text-code-duration figures-table">{time}</span>}
     </div>
   );
 }
@@ -21,24 +21,24 @@ const Hint = ({ children }: { children: ReactNode }) => <span className="text-di
 // The open team: one quiet line per agent, under the words of its row.
 function Agents({ pad = 'pl-[18px]' }: { pad?: string }) {
   return (
-    <ul className={`grid gap-0.5 pb-1 font-mono text-meta ${pad}`}>
+    <ul className={`grid gap-0.5 pb-1 face-app type-caption ${pad}`}>
       <li className="grid grid-cols-[9ch_minmax(0,1fr)_auto_7ch] items-baseline gap-x-3">
-        <span className="uppercase text-role-leader">leader</span>
+        <span className="casing-heading text-role-leader">leader</span>
         <span className="truncate text-dialog-hint">Round 02 is live. Mathematics meets Open Intelligence.</span>
-        <span className="uppercase text-ok-ink">done</span>
-        <span className="text-right text-dialog-hint tabular-nums">5m 50s</span>
+        <span className="casing-heading text-ok-ink">done</span>
+        <span className="text-right text-dialog-hint figures-table">5m 50s</span>
       </li>
       <li className="grid grid-cols-[9ch_minmax(0,1fr)_auto_7ch] items-baseline gap-x-3">
-        <span className="uppercase text-role-implement">implement</span>
+        <span className="casing-heading text-role-implement">implement</span>
         <span className="truncate"><b className="text-white">Isolate round two votes</b> <span className="text-dialog-hint">Done: /api/math is live in code</span></span>
-        <span className="uppercase text-ok-ink">done</span>
-        <span className="text-right text-dialog-hint tabular-nums">1m 37s</span>
+        <span className="casing-heading text-ok-ink">done</span>
+        <span className="text-right text-dialog-hint figures-table">1m 37s</span>
       </li>
     </ul>
   );
 }
 const Steps = () => (
-  <div className="border-l border-edge pl-3 ml-1.5 py-1 font-mono text-meta text-dialog-hint">… 11 steps: shell, read, edit …</div>
+  <div className="border-l border-edge pl-3 ml-1.5 py-1 face-app type-caption text-dialog-hint">… 11 steps: shell, read, edit …</div>
 );
 
 const Turn = ({ children }: { children: ReactNode }) => (
@@ -53,11 +53,11 @@ const Turn = ({ children }: { children: ReactNode }) => (
 function Idea({ id, name, why, closed, open }: { id: string; name: string; why: string; closed: ReactNode; open: ReactNode }) {
   return (
     <section className="grid gap-3 border-t border-edge-strong pt-4" data-idea={id}>
-      <h2 className="font-mono text-ui font-bold text-accent-ink">{id}. {name}</h2>
-      <p className="font-mono text-meta text-dialog-hint">{why}</p>
+      <h2 className="face-app type-detail emphasis-strong text-accent-ink">{id}. {name}</h2>
+      <p className="face-app type-caption text-dialog-hint">{why}</p>
       <div className="grid gap-6 sm:grid-cols-2">
-        <div><p className="mb-2 font-mono text-chip uppercase text-dialog-hint">closed</p><Turn>{closed}</Turn></div>
-        <div><p className="mb-2 font-mono text-chip uppercase text-dialog-hint">open</p><Turn>{open}</Turn></div>
+        <div><p className="mb-2 face-app type-badge casing-heading text-dialog-hint">closed</p><Turn>{closed}</Turn></div>
+        <div><p className="mb-2 face-app type-badge casing-heading text-dialog-hint">open</p><Turn>{open}</Turn></div>
       </div>
     </section>
   );
@@ -78,8 +78,8 @@ export function TeamIdeasScene({ ready }: { state: string; ready: () => void }) 
         closed={<Row time="8.1s"><Ext /> <Hint>·</Hint> <span className="text-role-implement">1 agent</span></Row>}
         open={<><Row open time="8.1s"><Ext /> <Hint>·</Hint> <span className="text-role-implement">1 agent</span></Row><Steps /><Agents /></>} />
       <Idea id="C" name="Agents as rows, no header" why="Skip the TEAM word. Each agent is its own row, like a step: role, title, status, time. Three at most, then +N more."
-        closed={<><Row time="8.1s"><Ext /></Row><Row time="1m 37s"><span className="uppercase text-role-implement">implement</span> <b className="text-white">Isolate round two votes</b> <Done /></Row></>}
-        open={<><Row time="8.1s"><Ext /></Row><Row open time="1m 37s"><span className="uppercase text-role-implement">implement</span> <b className="text-white">Isolate round two votes</b> <Done /></Row><p className="pb-1 pl-[18px] font-mono text-meta text-dialog-hint">Done: /api/math is live in code, backed by its own math_votes table.</p></>} />
+        closed={<><Row time="8.1s"><Ext /></Row><Row time="1m 37s"><span className="casing-heading text-role-implement">implement</span> <b className="text-white">Isolate round two votes</b> <Done /></Row></>}
+        open={<><Row time="8.1s"><Ext /></Row><Row open time="1m 37s"><span className="casing-heading text-role-implement">implement</span> <b className="text-white">Isolate round two votes</b> <Done /></Row><p className="pb-1 pl-[18px] face-app type-caption text-dialog-hint">Done: /api/math is live in code, backed by its own math_votes table.</p></>} />
       <Idea id="D" name="Child of the digest" why="The team hangs under the digest that spawned it, one step in. It says: these agents came from those steps."
         closed={<><Row time="8.1s"><Ext /></Row><Row indent="pl-[18px]" time="1m 37s"><span className="text-role-implement">1 agent</span> <Hint>·</Hint> <Done /></Row></>}
         open={<><Row time="8.1s"><Ext /></Row><Row indent="pl-[18px]" open time="1m 37s"><span className="text-role-implement">1 agent</span> <Hint>·</Hint> <Done /></Row><Agents pad="pl-9" /></>} />

@@ -63,10 +63,10 @@ function CommentNote({
         className="comment-panel space-y-2"
       >
         <div className="min-w-0">
-          <span className="block font-mono text-ui text-dialog-hint">
+          <span className="block face-app type-document-detail text-dialog-hint">
             {commentLines(comment)} · in the prompt
           </span>
-          <p className="whitespace-pre-wrap font-mono text-body text-dialog-foreground [overflow-wrap:anywhere]">
+          <p className="whitespace-pre-wrap face-app type-document-copy text-dialog-foreground [overflow-wrap:anywhere]">
             {comment.body}
           </p>
         </div>
@@ -170,7 +170,7 @@ export function FileLines({
         : { from: number, start: number, end: number },
     );
   const numberClass =
-    "mr-3 shrink-0 select-none border-r border-edge pr-2 pl-3 text-right tabular-nums";
+    "mr-3 shrink-0 select-none border-r border-edge pr-2 pl-3 text-right figures-table";
   return (
     <code className="block min-w-0 text-code-foreground [tab-size:2]">
       {rows.map((segments, at) => {
@@ -369,7 +369,7 @@ export function FileBody({
     );
   if (file.kind === "media")
     return (
-      <div className="p-3 font-sans">
+      <div className="p-3 face-interface">
         <MediaPreview
           key={file.content_url}
           file={file}
@@ -403,10 +403,10 @@ export function FileBody({
         <HtmlPreview name={name} source={file.lines.join("\n")} />
       )}
       {preview === "Markdown" && (
-        <article className="w-full max-w-none px-4 py-6 [font-family:system-ui,sans-serif] text-base leading-relaxed text-foreground
-          [&_h1]:mb-5 [&_h1]:border-0 [&_h1]:text-2xl [&_h2]:mt-8 [&_h2]:pb-2 [&_h2]:text-xl [&_h3]:mt-6 [&_h3]:text-lg
-          [&_p]:my-4 [&_p]:text-left [&_p]:hyphens-none [&_li]:my-1 [&_pre]:font-mono [&_code]:font-mono
-          [&_code.bg-result-path]:rounded-sm [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-1 [&_code.bg-result-path]:text-[0.875em] [&_code.bg-result-path]:text-fg">
+        <article className="w-full max-w-none px-4 py-6 type-file-reader text-foreground
+          [&_h1]:mb-5 [&_h1]:border-0 [&_h2]:mt-8 [&_h2]:pb-2 [&_h3]:mt-6
+          [&_p]:my-4 [&_p]:text-left [&_p]:hyphens-none [&_li]:my-1
+          [&_code.bg-result-path]:rounded-sm [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-1 [&_code.bg-result-path]:text-fg">
           <Markdown>{file.lines.join("\n")}</Markdown>
         </article>
       )}
@@ -460,7 +460,7 @@ export function MediaPreview({
           className="max-h-[70vh] w-full bg-code"
           onError={onError}
         />
-        <figcaption className="mt-1 font-mono text-chip uppercase tracking-wider text-footer-muted">
+        <figcaption className="mt-1 face-app type-document-badge casing-heading spacing-caps text-footer-muted">
           {meta}
         </figcaption>
       </figure>

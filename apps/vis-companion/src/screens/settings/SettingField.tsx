@@ -232,10 +232,10 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         className="px-3"
         onClick={() => setOpen((open) => !open)}
       >
-        <span className="min-w-0 truncate font-bold">{name}</span>{' '}
-        <span className="shrink-0 italic">({detail})</span>
+        <span className="min-w-0 truncate emphasis-strong">{name}</span>{' '}
+        <span className="shrink-0 slant-aside">({detail})</span>
         {count > 1 && ' '}
-        {count > 1 && <span className="ms-auto shrink-0 tabular-nums">{index + 1} / {count}</span>}
+        {count > 1 && <span className="ms-auto shrink-0 figures-table">{index + 1} / {count}</span>}
       </CollapsibleTrigger>
       <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 p-3">
         {children}

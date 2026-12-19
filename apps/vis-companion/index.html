@@ -127,13 +127,13 @@
             surface.style.cssText =
               'position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;' +
               'align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;' +
-              'background:Canvas;color:CanvasText;font:15px/1.4 -apple-system,system-ui,sans-serif';
+              'background:Canvas;color:CanvasText';
             var title = document.createElement('p');
-            title.style.cssText = 'margin:0;font-weight:600';
+            title.style.cssText = 'margin:0';
             title.textContent = 'Starting Vis again…';
             var detail = document.createElement('p');
             detail.style.cssText =
-              'margin:0;max-width:24rem;opacity:.6;font:12px/1.4 ui-monospace,monospace;overflow-wrap:anywhere';
+              'margin:0;max-width:24rem;opacity:.6;overflow-wrap:anywhere';
             surface.append(title, detail);
             document.body.appendChild(surface);
           }

@@ -116,7 +116,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
     >
       {cost !== undefined && (
         // Put the divider on the sentence to preserve the answers' 48px touch height.
-        <p className="border-b border-err-edge px-3 py-2 font-mono text-chip text-dialog-hint">
+        <p className="border-b border-err-edge px-3 py-2 face-app type-control-badge text-dialog-hint">
           {cost}
         </p>
       )}
@@ -126,7 +126,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           autoFocus
-          className="flex flex-1 items-center justify-center bg-panel-2 font-mono text-ui font-bold text-dialog-hint transition-colors duration-150 enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center bg-panel-2 face-app type-control-detail emphasis-strong text-dialog-hint transition-colors duration-150 enabled:hover:text-fg enabled:active:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 motion-reduce:transition-none"
           onClick={onKeep}
         >
           {keepLabel}
@@ -134,7 +134,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
         <ButtonBase
           type="button"
           disabled={isBusy}
-          className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface font-mono text-ui font-bold text-err-ink transition-colors duration-150 active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-60 motion-reduce:transition-none"
+          className="flex flex-1 items-center justify-center border-l border-err-edge bg-err-surface face-app type-control-detail emphasis-strong text-err-ink transition-colors duration-150 active:bg-err active:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-err/70 disabled:opacity-60 motion-reduce:transition-none"
           onClick={onConfirm}
         >
           {confirmLabel}
@@ -304,7 +304,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
         </span>
       )}
       {showSelectionMark && (
-        <span className={cn('shrink-0 font-mono text-ui', !sub && 'ml-auto')} aria-hidden="true">
+        <span className={cn('shrink-0 face-app type-control-detail', !sub && 'ml-auto')} aria-hidden="true">
           {selected ? '●' : '○'}
         </span>
       )}

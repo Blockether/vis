@@ -40,6 +40,7 @@ describe('gateway runs', () => {
     expect(view.getByRole('button', { name: /Checking Git status.*1 command/ })).toBeVisible();
     view.rerender(trace(first + '\n\n**Bumping'));
     const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 command/ });
+    expect(digest.closest('[data-digest-row]')).toHaveClass('py-2', 'mouse:py-1.5');
     expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
     expect(digest.parentElement).toHaveTextContent('49ms');
     expect(digest.nextElementSibling).toHaveClass('border-l');

@@ -7,7 +7,7 @@ import { BAR_INK, MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { LineMark } from './ViewTone';
 
 function EmptyDetail({ children }: { children: string }) {
-  return <p className="font-mono text-ui italic text-dialog-hint">{children}</p>;
+  return <p className="face-app type-detail slant-aside text-dialog-hint">{children}</p>;
 }
 
 /**
@@ -20,7 +20,7 @@ function EmptyDetail({ children }: { children: string }) {
 export function StepsRows({ steps }: { steps: LiveStep[] }) {
   if (steps.length === 0) return <EmptyDetail>no steps yet</EmptyDetail>;
   return (
-    <ol data-view-steps className="min-w-0 font-mono text-body">
+    <ol data-view-steps className="min-w-0 face-app type-copy">
       {steps.map((step, index) => {
         const isLast = index === steps.length - 1;
         const isCurrent = step.tone === 'running' || step.tone === 'error';
@@ -40,18 +40,18 @@ export function StepsRows({ steps }: { steps: LiveStep[] }) {
             </span>
             <span className={`min-w-0 ${isLast ? '' : 'pb-3'}`}>
               <span
-                className={`block [overflow-wrap:anywhere] ${ink} ${isCurrent ? 'font-bold' : ''}`}
+                className={`block [overflow-wrap:anywhere] ${ink} ${isCurrent ? 'emphasis-strong' : ''}`}
               >
                 <InlineMarkdown>{step.label}</InlineMarkdown>
                 <span className="sr-only">, {TONE_WORD[step.tone]}</span>
               </span>
               {step.detail && (
-                <span className="mt-0.5 block text-meta text-dialog-hint [overflow-wrap:anywhere]">
+                <span className="mt-0.5 block type-caption text-dialog-hint [overflow-wrap:anywhere]">
                   <InlineMarkdown>{step.detail}</InlineMarkdown>
                 </span>
               )}
             </span>
-            <span className="max-w-[16ch] tabular-nums text-dialog-hint [overflow-wrap:anywhere]">{step.value}</span>
+            <span className="max-w-[16ch] figures-table text-dialog-hint [overflow-wrap:anywhere]">{step.value}</span>
           </li>
         );
       })}
@@ -63,7 +63,7 @@ export function StepsRows({ steps }: { steps: LiveStep[] }) {
 export function BadgeRow({ badges }: { badges: Array<Omit<LiveBadge, 'tone'> & { tone?: LiveTone }> }) {
   if (badges.length === 0) return <EmptyDetail>no badges yet</EmptyDetail>;
   return (
-    <ul data-view-badges className="flex min-w-0 flex-wrap gap-1.5 font-mono text-meta">
+    <ul data-view-badges className="flex min-w-0 flex-wrap gap-1.5 face-app type-caption">
       {badges.map(({ tone = 'idle', ...badge }) => (
         <li
           key={badge.id}
@@ -97,7 +97,7 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
     ...(remainder > 0 ? [`minmax(0px, ${remainder}fr)`] : []),
   ];
   return (
-    <div data-view-tally className="min-w-0 space-y-1.5 font-mono">
+    <div data-view-tally className="min-w-0 space-y-1.5 face-app">
       <div
         data-tally-track
         aria-hidden="true"
@@ -110,7 +110,7 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
         {remainder > 0 && <span data-tally-remainder />}
       </div>
       {(!isBare || total !== undefined) && (
-        <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-meta text-dialog-hint tabular-nums">
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 type-caption text-dialog-hint figures-table">
           {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
           {!isBare &&
             counts.map(({ label, count, tone }, index) => (
@@ -132,13 +132,13 @@ const COMPARE_TINT: Partial<Record<LiveTone, string>> = {
 
 export function CompareGrid({ rows }: { rows: CompareRow[] }) {
   return (
-    <dl data-view-compare className="grid min-w-0 grid-cols-[fit-content(min(30%,6rem))_minmax(0,1fr)] overflow-hidden border border-edge bg-code font-mono sm:grid-cols-[fit-content(30%)_minmax(0,1fr)]">
+    <dl data-view-compare className="grid min-w-0 grid-cols-[fit-content(min(30%,6rem))_minmax(0,1fr)] overflow-hidden border border-edge bg-code face-app sm:grid-cols-[fit-content(30%)_minmax(0,1fr)]">
       {rows.map(({ label, text, tone = 'idle', language }, index) => (
         <div key={index} className="contents">
-          <dt className="min-w-0 border-r border-edge px-2.5 py-1 text-meta text-dialog-hint [overflow-wrap:anywhere]">
+          <dt className="min-w-0 border-r border-edge px-2.5 py-1 type-caption text-dialog-hint [overflow-wrap:anywhere]">
             {label}
           </dt>
-          <dd className={`min-w-0 px-2.5 py-1 text-meta whitespace-pre-wrap text-code-foreground [overflow-wrap:anywhere] ${COMPARE_TINT[tone] ?? ''}`} data-compare-tone={tone}>
+          <dd className={`min-w-0 px-2.5 py-1 type-caption whitespace-pre-wrap text-code-foreground [overflow-wrap:anywhere] ${COMPARE_TINT[tone] ?? ''}`} data-compare-tone={tone}>
             {language ? highlightSegments(text, language).map((token, part) =>
               token.className === CODE_DEFAULT_CLASS ? <Fragment key={part}>{token.text}</Fragment> :
                 <span key={part} className={token.className}>{token.text}</span>) : text}

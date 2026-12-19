@@ -21,7 +21,7 @@ function ColourEditor({ color, onApply, onClose }: {
   const valid = /^#?[0-9a-f]{6}$/i.test(hex);
   const preview = valid ? '#' + hex.replace(/^#/, '').toLowerCase() : color;
   return (
-    <div role="group" aria-label="Custom colour settings" className="min-w-0 basis-full bg-input font-mono text-ui text-white"
+    <div role="group" aria-label="Custom colour settings" className="min-w-0 basis-full bg-input face-app type-control-detail text-white"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -38,14 +38,14 @@ function ColourEditor({ color, onApply, onClose }: {
               className="min-h-8 flex-1 mouse:min-h-6"
               style={{ '--range-gradient': gradient } as CSSProperties}
               onChange={(event) => setHex(channelValue(preview, index, event.currentTarget.valueAsNumber))} />
-            <span className="w-7 text-right tabular-nums">{value}</span>
+            <span className="w-7 text-right figures-table">{value}</span>
           </div>
         );
       })}
       <div className="flex min-h-11 items-center gap-4">
         <span className="size-5 shrink-0 border border-edge-strong" style={{ backgroundColor: preview }} />
         <Input aria-label="Hex colour" value={hex} aria-invalid={!valid} spellCheck={false}
-          inputClassName="font-mono uppercase" onChange={(event) => setHex(event.currentTarget.value)}
+          inputClassName="face-app casing-heading" onChange={(event) => setHex(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && valid) {
               event.preventDefault();
@@ -75,7 +75,7 @@ export function ColorPicker({ color, onColor, label, presets }: {
   return (
     <>
       <div className={cn('flex min-w-0 items-center gap-3', presets && 'flex-1')}>
-        {!presets && <span className="font-mono text-meta uppercase">{color}</span>}
+        {!presets && <span className="face-app type-control-caption casing-heading">{color}</span>}
         <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="grid shrink-0 place-items-center text-dialog-hint hover:text-accent-ink aria-expanded:text-accent-ink">

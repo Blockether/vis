@@ -142,7 +142,7 @@ function PendingNotice({ entries, label }: { entries: BrowseEntry[]; label: stri
   if (held.length === 0) return null;
   return (
     <Alert variant="warning" className={`border-x-0 border-t-0 ${SHEET_EDGE}`}>
-      <span className="block font-bold">macOS asks for access on {label}</span>
+      <span className="block emphasis-strong">macOS asks for access on {label}</span>
       {held.map((entry) => entry.name).join(', ')} wait for Allow on that Mac. Or grant vis-agent Full Disk
       Access in System Settings.
     </Alert>
@@ -476,7 +476,7 @@ export function ProjectFolderSheet({
                       variant="plain"
                       nativeClick
                       // The current location stays in the path with stronger ink.
-                      className={cn(FOLDER_CRUMB_CLASS, isHere ? 'font-bold text-white' : 'text-accent-ink mouse:hover:text-white')}
+                      className={cn(FOLDER_CRUMB_CLASS, isHere ? 'emphasis-strong text-white' : 'text-accent-ink mouse:hover:text-white')}
                       type="button"
                       disabled={isHere}
                       aria-current={isHere ? 'location' : undefined}
@@ -594,7 +594,7 @@ export function ProjectFolderSheet({
           ) : (
             <>
               <span className="shrink-0">{words.use}</span>{' '}
-              <span className="min-w-0 font-normal [overflow-wrap:anywhere]">{homeify(target, home)}</span>
+              <span className="min-w-0 emphasis-regular [overflow-wrap:anywhere]">{homeify(target, home)}</span>
             </>
           )}
         </Button>

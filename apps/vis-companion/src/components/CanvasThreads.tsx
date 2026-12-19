@@ -69,7 +69,7 @@ function Row({
       {!isLast && <span aria-hidden="true" className="absolute bottom-0 left-[9px] top-5 w-px bg-edge-strong" />}
       <span
         aria-hidden="true"
-        className={`relative flex size-5 shrink-0 items-center justify-center font-mono text-meta font-bold ${face}`}
+        className={`relative flex size-5 shrink-0 items-center justify-center face-app type-media-caption emphasis-strong ${face}`}
       >
         {letters}
       </span>
@@ -84,15 +84,15 @@ function Message({ message, isLast }: { message: LiveMessage; isLast: boolean })
   return (
     <Row face={KIND_FACE[message.author.kind]} letters={initials(name)} isLast={isLast}>
       <div className="flex min-w-0 items-baseline gap-1.5" data-message-id={message.id}>
-        <span className="min-w-0 truncate font-mono text-ui font-bold text-dialog-foreground">{name}</span>
-        <span className="shrink-0 font-mono text-meta text-dialog-hint">
+        <span className="min-w-0 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{name}</span>
+        <span className="shrink-0 face-app type-media-caption text-dialog-hint">
           {message.author.name ? `${kind.toLowerCase()} · ` : ''}
           <time dateTime={new Date(message.created_at).toISOString()}>
             {STAMP.format(message.created_at)}
           </time>
         </span>
       </div>
-      <p className="whitespace-pre-wrap font-mono text-ui text-white [overflow-wrap:anywhere]">
+      <p className="whitespace-pre-wrap face-app type-media-detail text-white [overflow-wrap:anywhere]">
         {message.body}
       </p>
     </Row>
@@ -146,7 +146,7 @@ function Thread({
       className="min-w-0 border border-edge bg-panel-2"
     >
       {thread.is_resolved && (
-        <p className="flex items-center gap-1.5 border-b border-edge px-2.5 py-1 font-mono text-meta font-bold text-ok">
+        <p className="flex items-center gap-1.5 border-b border-edge px-2.5 py-1 face-app type-media-caption emphasis-strong text-ok">
           <CheckIcon className="size-3" />
           Resolved
         </p>
@@ -158,13 +158,13 @@ function Thread({
         {hasDraft && !isEditing && (
           <Row face="border border-dashed border-accent text-accent" letters="Y" isLast>
             <div className="flex min-w-0 items-baseline gap-1.5">
-              <span className="font-mono text-ui font-bold text-dialog-foreground">You</span>
-              <span className="min-w-0 truncate font-mono text-meta text-dialog-hint">
+              <span className="face-app type-media-detail emphasis-strong text-dialog-foreground">You</span>
+              <span className="min-w-0 truncate face-app type-media-caption text-dialog-hint">
                 {draft === '' ? 'In the next message' : 'draft · in the next message'}
               </span>
             </div>
             {draft !== '' && (
-              <p className="whitespace-pre-wrap font-mono text-ui text-dialog-foreground [overflow-wrap:anywhere]">
+              <p className="whitespace-pre-wrap face-app type-media-detail text-dialog-foreground [overflow-wrap:anywhere]">
                 {draft}
               </p>
             )}
@@ -176,7 +176,7 @@ function Thread({
           {isEditing ? (
             <>
               {draftChanged && (
-                <div role="status" className="mb-2 break-words font-mono text-ui text-dialog-foreground">
+                <div role="status" className="mb-2 break-words face-app type-media-detail text-dialog-foreground">
                   <p>{draft === undefined ? 'The saved draft was removed.' : 'The saved draft changed:'}</p>
                   {draft !== undefined && <p className="whitespace-pre-wrap">{draft || 'No note'}</p>}
                 </div>
@@ -254,7 +254,7 @@ function ItemThreads({
         <Thread key={thread.id} thread={thread} nodeId={node.id} actions={actions} />
       ))}
       {threads.length === 0 && !isComposing && (
-        <p className="font-mono text-ui text-dialog-hint">No comments on this item.</p>
+        <p className="face-app type-media-detail text-dialog-hint">No comments on this item.</p>
       )}
       {canEdit &&
         (isComposing ? (
@@ -376,7 +376,7 @@ export function CanvasThreads({
     >
       <header className="flex min-w-0 shrink-0 items-center gap-2 border-b border-edge-strong py-1 pl-3 pr-1">
         <AppIcon name="chat" className="size-3.5 shrink-0 text-dialog-hint" />
-        <h3 className="min-w-0 flex-1 truncate font-mono text-ui font-bold text-dialog-foreground">{title}</h3>
+        <h3 className="min-w-0 flex-1 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{title}</h3>
         {item && node.threads.length > (byItem.get(item.id)?.length ?? 0) && (
           <Button variant="ghost" size="sm" onClick={() => onOpen(null)}>
             All
@@ -395,7 +395,7 @@ export function CanvasThreads({
             onCompose={onCompose}
           />
         ) : talked.length === 0 ? (
-          <p className="font-mono text-ui text-dialog-hint">No comments on this board.</p>
+          <p className="face-app type-media-detail text-dialog-hint">No comments on this board.</p>
         ) : (
           talked.map((card) => (
             <div key={card.id} className="min-w-0 space-y-1.5">

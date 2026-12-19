@@ -297,12 +297,12 @@ export const LiveRunRow = memo(function LiveRunRow({
         </Button>
       ) : (
         <Item onClick={open} title={name} aria-label={`Open run ${name}`}>
-          <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-accent-ink">
+          <span className="shrink-0 border border-edge-strong px-1.5 type-document-badge text-accent-ink">
             RUN
           </span>
-          <span className="min-w-0 flex-1 truncate font-mono text-chip text-muted">{name}</span>
+          <span className="min-w-0 flex-1 truncate face-app type-document-badge text-muted">{name}</span>
           {sizeLabel ? (
-            <span className="shrink-0 font-mono text-chip text-footer-muted">{sizeLabel}</span>
+            <span className="shrink-0 face-app type-document-badge text-footer-muted">{sizeLabel}</span>
           ) : null}
         </Item>
       )}

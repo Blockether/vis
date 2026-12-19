@@ -182,7 +182,7 @@ import { cn } from '@/lib/utils';
 // Move a short identifier to the next line before breaking inside it.
 // It never gets a hyphen that the author did not write.
 const INLINE_CODE_CLASS =
-  'mx-px box-decoration-clone hyphens-manual rounded-none bg-result-path px-0.5 py-px font-mono font-medium text-result-path-foreground wrap-break-word';
+  'mx-px box-decoration-clone hyphens-manual rounded-none bg-result-path px-0.5 py-px face-app emphasis-label text-result-path-foreground wrap-break-word';
 // Transcript nodes the stream appends rise + fade in instead of popping into
 // place. A keyframe animation (see `--animate-transcript-*` in index.css) plays
 // exactly once — on the element's first paint after insertion — so a re-render
@@ -325,7 +325,7 @@ const DiffBlock = memo(function DiffBlock({
         </div>
       )}
       <div
-        className={`${compact ? 'text-meta' : 'text-ui'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-2'} font-mono`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-2'} face-app`}
       >
         <div className="w-max min-w-full">
           {rows.map((row, index) => {
@@ -474,7 +474,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
           code blocks was slow and painted white boxes. Each sideways scroller is its own compositor
           layer, and WebKit draws it only once it enters the screen. */}
       <pre
-        className={`${compact ? 'text-meta' : 'text-ui'} ${padded ? (compact ? 'py-2' : 'py-2.5') : ''} m-0 max-w-full text-left font-mono text-code-foreground`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} ${padded ? (compact ? 'py-2' : 'py-2.5') : ''} m-0 max-w-full text-left face-app text-code-foreground`}
         role={frameless ? 'group' : 'region'}
         aria-label={language ? `${language} code` : 'Code'}
         tabIndex={0}
@@ -493,7 +493,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
                   <span
                     data-code-number
                     aria-hidden="true"
-                    className={`mr-2 shrink-0 select-none border-r pr-2 text-right tabular-nums ${isMarked ? 'border-err-edge text-err' : 'border-edge text-code-duration'}`}
+                    className={`mr-2 shrink-0 select-none border-r pr-2 text-right figures-table ${isMarked ? 'border-err-edge text-err' : 'border-edge text-code-duration'}`}
                     style={{ width: `calc(${lineWidth}ch + 0.5rem + 1px)` }}
                   >
                     {number}
@@ -680,7 +680,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
   // Only transcript messages use the full-size reading column.
   const artifactLinks = useContext(ArtifactLinkContext);
   const openPath = useOpenPath();
-  const runningText = nested ? 'text-meta text-left' : PROSE;
+  const runningText = nested ? 'type-trace-caption text-left' : PROSE;
   // A heading inside a tool result card is a STRUCTURAL divider — one file in a
   // multi-file `cat`, one occurrence in an index, one step in a batch — not a
   // document hierarchy. The card body is `text-meta` (10px), so `### path · L12-30`
@@ -779,7 +779,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-1 mt-3 text-ui', 'mb-1.5 mt-4 text-subhead', 'mb-2 mt-6 text-head')} border-b border-edge-strong pb-1 font-semibold tracking-[-0.015em] text-heading-1`}
+        className={`${heading('mb-1 mt-3 type-group', 'mb-1.5 mt-4 type-band', 'mb-2 mt-6 type-page')} border-b border-edge-strong pb-1 emphasis-heading spacing-headline text-heading-1`}
       >
         {heading1}
       </h1>
@@ -787,7 +787,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h2: ({ children: heading2 }) => (
       <h2
         aria-level={headingLevel}
-        className={`${heading('mb-1 mt-3 text-ui', 'mb-1 mt-3.5 text-title', 'mb-1.5 mt-5 text-subhead')} border-b border-edge-strong pb-0.5 font-semibold tracking-[-0.01em] text-heading-2`}
+        className={`${heading('mb-1 mt-3 type-group', 'mb-1 mt-3.5 type-heading', 'mb-1.5 mt-5 type-band')} border-b border-edge-strong pb-0.5 emphasis-heading spacing-heading text-heading-2`}
       >
         {heading2}
       </h2>
@@ -795,7 +795,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h3: ({ children: heading3 }) => (
       <h3
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2.5 text-meta', 'mb-1 mt-3 text-body', 'mb-1 mt-4 text-title')} font-semibold text-heading-3`}
+        className={`${heading('mb-0.5 mt-2.5 type-description-compact', 'mb-1 mt-3 type-section', 'mb-1 mt-4 type-heading')} emphasis-heading text-heading-3`}
       >
         {heading3}
       </h3>
@@ -803,7 +803,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h4: ({ children: heading4 }) => (
       <h4
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2 text-meta', 'mb-0.5 mt-2.5 text-body', 'mb-1 mt-3.5 text-body')} font-semibold text-heading-3`}
+        className={`${heading('mb-0.5 mt-2 type-description-compact', 'mb-0.5 mt-2.5 type-section', 'mb-1 mt-3.5 type-section')} emphasis-heading text-heading-3`}
       >
         {heading4}
       </h4>
@@ -811,7 +811,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h5: ({ children: heading5 }) => (
       <h5
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2 text-chip uppercase tracking-[0.06em]', 'mb-0.5 mt-2.5 text-ui', 'mb-1 mt-3 text-ui')} font-semibold text-heading-3`}
+        className={`${heading('mb-0.5 mt-2 type-eyebrow casing-heading spacing-band', 'mb-0.5 mt-2.5 type-group', 'mb-1 mt-3 type-group')} emphasis-heading text-heading-3`}
       >
         {heading5}
       </h5>
@@ -819,7 +819,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h6: ({ children: heading6 }) => (
       <h6
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2 text-chip', 'mb-0.5 mt-2.5 text-meta', 'mb-1 mt-3 text-meta')} font-semibold uppercase tracking-[0.08em] text-heading-3`}
+        className={`${heading('mb-0.5 mt-2 type-eyebrow', 'mb-0.5 mt-2.5 type-description-compact', 'mb-1 mt-3 type-description-compact')} emphasis-heading casing-heading spacing-group text-heading-3`}
       >
         {heading6}
       </h6>
@@ -926,7 +926,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           const lastLine = block.slice(block.lastIndexOf('\n') + 1);
           const close = /^[> \t]*(`+|~+)[ \t]*$/.exec(lastLine)?.[1];
           if (marker && !close?.startsWith(marker)) {
-            return <div className="text-meta text-dialog-hint">Waiting for diagram…</div>;
+            return <div className="type-trace-caption text-dialog-hint">Waiting for diagram…</div>;
           }
         }
         return (
@@ -963,9 +963,9 @@ const MarkdownPiece = memo(function MarkdownPiece({
           <div
             role="group"
             aria-label={picture.name}
-            className={`${compact ? 'my-2' : 'my-3'} border border-edge-strong bg-code px-3 py-2 font-mono text-meta text-code-foreground`}
+            className={`${compact ? 'my-2' : 'my-3'} border border-edge-strong bg-code px-3 py-2 face-app type-trace-caption text-code-foreground`}
           >
-            <div className="font-semibold">
+            <div className="emphasis-heading">
               {attachmentId
                 ? artifactButton(attachmentId, picture.name, undefined, true)
                 : picture.name}
@@ -984,7 +984,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         />
       );
     },
-    strong: ({ children: strong }) => <strong className="font-semibold">{strong}</strong>,
+    strong: ({ children: strong }) => <strong className="emphasis-heading">{strong}</strong>,
     table: ({ children: table }) => (
       <div
         role="region"
@@ -993,8 +993,8 @@ const MarkdownPiece = memo(function MarkdownPiece({
         className={`${compact ? 'my-2' : 'my-3'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
       >
         {/* The table sits on the SAME step as the surrounding prose — hardcoding
-            `text-ui` made a tool result's table one step BIGGER than the compact
-            code blocks (`text-meta`) in the very same card.
+            `type-trace-detail` made a tool result's table one step BIGGER than the compact
+            code blocks (`type-trace-caption`) in the very same card.
             A CELL IS NOT RUNNING PROSE. Links can carry `break-all`,
             which gives the auto layout a one-character column it is free to starve.
             the auto layout is free to starve. Measured at 390px: the file column got
@@ -1006,7 +1006,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         {/* The scroll viewport owns the frame; separate cell borders stay inside
             it in WebKit, including the bottom edge and partly visible columns. */}
         <table
-          className={`w-full border-separate border-spacing-0 ${compact ? 'text-meta' : 'text-body mouse:text-title'} [&_a]:[word-break:normal] [&_code]:[word-break:normal]`}
+          className={`w-full border-separate border-spacing-0 ${compact ? 'type-trace-caption' : 'type-answer'} [&_a]:[word-break:normal] [&_code]:[word-break:normal]`}
         >
           {table}
         </table>
@@ -1024,7 +1024,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     ),
     th: ({ children: cell }) => (
       <th
-        className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-edge bg-code text-left align-top font-semibold last:border-r-0`}
+        className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-edge bg-code text-left align-top emphasis-heading last:border-r-0`}
       >
         {cell}
       </th>
@@ -1288,7 +1288,7 @@ function PhoneFooterStats({ meta }: { meta: string }) {
       </Button>}
       {at && rest.length > 0 && (
         <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
-          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-3 py-2 font-mono text-meta leading-5 text-footer-muted">
+          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-3 py-2 face-app type-trace-caption rhythm-note text-footer-muted">
             <div className="overflow-hidden text-ellipsis whitespace-nowrap">{rest.join(META_SEPARATOR)}</div>
           </PopoverContent>
         </Popover>
@@ -1476,7 +1476,7 @@ export const InlineMarkdown = memo(function InlineMarkdown({
   if (!links && !INLINE_MARK.test(children)) return <>{children}</>;
   return (links ? INLINE_LINK_MARKDOWN : INLINE_MARKDOWN)(children, {
     p: ({ children: content }) => <>{content}</>,
-    strong: ({ children: content }) => <strong className="font-bold">{content}</strong>,
+    strong: ({ children: content }) => <strong className="emphasis-strong">{content}</strong>,
     em: ({ children: content }) => <em>{content}</em>,
     del: ({ children: content }) => <del>{content}</del>,
     // The code span inherits the line's font size.
@@ -1485,7 +1485,7 @@ export const InlineMarkdown = memo(function InlineMarkdown({
       href && /^https?:\/\//i.test(href) ? (
         <a
           href={href}
-          className="font-medium text-inherit underline underline-offset-3 hover:text-code-result"
+          className="emphasis-label text-inherit underline underline-offset-3 hover:text-code-result"
           target="_blank"
           rel="noopener noreferrer"
           onClick={(event) => event.stopPropagation()}
@@ -1500,7 +1500,7 @@ export const InlineMarkdown = memo(function InlineMarkdown({
 
 function ToolSummary({ children, className }: { children: string; className: string }) {
   return (
-    <span className={`min-w-0 flex-1 truncate text-chip font-medium ${className}`} title={children}>
+    <span className={`min-w-0 flex-1 truncate type-trace-badge emphasis-label ${className}`} title={children}>
       <InlineMarkdown>{children}</InlineMarkdown>
     </span>
   );
@@ -1558,7 +1558,7 @@ const ToolCard = memo(function ToolCard({
       <div
         data-search-parts={searchPart}
         data-code-result
-        className="min-w-0 bg-result px-3 pb-1 text-meta text-code-error-result"
+        className="min-w-0 bg-result px-3 pb-1 type-trace-caption text-code-error-result"
       >
         <div className="flex min-h-7 items-center gap-2 mouse:min-h-6">
           <CollapsibleTrigger
@@ -1573,13 +1573,13 @@ const ToolCard = memo(function ToolCard({
             <Text variant="band-label" ink="error">Failed</Text>
           </CollapsibleTrigger>
           {duration && (
-            <span className="ml-auto font-mono text-ui text-code-duration">{duration}</span>
+            <span className="ml-auto face-app type-trace-detail text-code-duration">{duration}</span>
           )}
           {resultOpen && isCopyable && (
             <CopyButton value={body} label="Copy result" size="sm" variant="edge" />
           )}
         </div>
-        <CollapsibleContent open={resultOpen}>{() => <pre className="m-0 whitespace-pre-wrap break-words font-mono">{body}</pre>}</CollapsibleContent>
+        <CollapsibleContent open={resultOpen}>{() => <pre className="m-0 whitespace-pre-wrap break-words face-app">{body}</pre>}</CollapsibleContent>
       </div>
     );
   const headline = (
@@ -1590,7 +1590,7 @@ const ToolCard = memo(function ToolCard({
         !running && <Text variant="band-label" className="min-w-0 flex-1">RESULT</Text>
       )}
       {duration && (
-        <span className="ml-auto shrink-0 font-mono text-ui tabular-nums text-code-duration mouse:text-meta">
+        <span className="ml-auto shrink-0 face-app type-compact-control figures-table text-code-duration">
           {duration}
         </span>
       )}
@@ -1627,7 +1627,7 @@ const ToolCard = memo(function ToolCard({
       {/* Tool payloads retain the compact code/diff scale, below message prose. */}
       {wasOpened && (
         <div
-          className="min-w-0 overflow-hidden border-t border-edge bg-result px-2.5 py-1.5 text-meta text-code-result"
+          className="min-w-0 overflow-hidden border-t border-edge bg-result px-2.5 py-1.5 type-trace-caption text-code-result"
         >
           <Markdown compact nested>
             {body}
@@ -1644,9 +1644,9 @@ function isFailure(form: TranscriptForm) {
 
 function FailureMessages({ failures }: { failures: TranscriptForm[] }) {
   return (
-    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-3 text-meta text-code-error-result">
+    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-3 type-trace-caption text-code-error-result">
       {failures.map((form, index) => (
-        <pre key={index} className="m-0 py-1.5 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <pre key={index} className="m-0 py-1.5 face-app whitespace-pre-wrap [overflow-wrap:anywhere]">
           {resultBody(form) || 'Execution failed'}
         </pre>
       ))}
@@ -1695,14 +1695,14 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
   useHoldChunk(expanded);
   const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
-    <section className="relative isolate min-w-0 [&_pre]:leading-3.5" data-execution-code>
+    <section className="relative isolate min-w-0 [&_pre]:rhythm-trace" data-execution-code>
       <header className="flex min-w-0 items-center gap-2 px-2">
         {value ? (
           <CollapsibleTrigger
             open={expanded}
             variant="execution"
             inlineChevron
-            className="min-h-6 min-w-0 flex-1 gap-1 leading-3.5 after:inset-y-0"
+            className="min-h-6 min-w-0 flex-1 gap-1 rhythm-trace after:inset-y-0"
             data-search-toggle
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             aria-description={title}
@@ -1712,7 +1712,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
             <span className="truncate">{title}</span>
             {stop}
           </CollapsibleTrigger>
-        ) : <span className="min-w-0 flex-1 truncate text-ui">{title}</span>}
+        ) : <span className="min-w-0 flex-1 truncate type-trace-detail">{title}</span>}
         {action}
       </header>
       <CollapsibleContent open={expanded}>{() => (
@@ -1754,7 +1754,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   if (!code && !stdout) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
-      className="min-h-6 shrink-0 whitespace-nowrap text-meta leading-3.5 text-accent-ink hover:underline"
+      className="min-h-6 shrink-0 whitespace-nowrap type-trace-caption rhythm-tab text-accent-ink hover:underline"
       aria-expanded={full}
       data-disclosure-toggle
       data-search-toggle
@@ -1771,7 +1771,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
       {stdout && (
         <pre
           data-code-result
-          className={`mx-2 mb-1 overflow-clip whitespace-pre-wrap font-mono text-meta leading-3.5 text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
+          className={`mx-2 mb-1 overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
         >
           <span ref={bodyRef} className="block">{full ? stdout : preview}</span>
         </pre>
@@ -2029,7 +2029,7 @@ const FormTrace = memo(function FormTrace({
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
       {forms[0].comment?.trim() && (
-        <div className="mb-1 border-l border-edge-strong px-3 py-1.5 text-body text-vis-message mouse:text-title">
+        <div className="mb-1 border-l border-edge-strong px-3 py-1.5 type-progress text-vis-message">
           <Markdown compact>{forms[0].comment}</Markdown>
         </div>
       )}
@@ -2271,12 +2271,12 @@ export const ThinkingBand = memo(function ThinkingBand({
     // A step's reasoning and code share one edge with no margin between them.
     // Standalone bands retain their spacing among other message blocks.
     // The trace is a quiet aside: it keeps the ui type step on every surface
-    // instead of matching the answer body's mouse:text-title, where quiet ink
+    // instead of matching the answer body on larger screens, where quiet ink
     // would read as loud type.
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 border-l border-edge-strong px-3 py-0.5 text-ui text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 border-l border-edge-strong px-3 py-0.5 type-thinking text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
@@ -2303,7 +2303,7 @@ export const ThinkingBand = memo(function ThinkingBand({
       <div
         ref={bodyRef}
         data-search-peek={collapsible && !expanded ? '' : undefined}
-        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 italic [&>div>p]:my-1`}
+        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 slant-aside [&>div>p]:my-1`}
       >
         <Markdown compact hardBreaks justifyHardBreaks>
           {normalized}
@@ -2437,7 +2437,7 @@ const AttachmentTile = memo(function AttachmentTile({
   // and never revisited, so this branch cannot resize anything.
   if (!isPlayable || !iterationId) {
     return (
-      <div className="mt-2 flex min-w-0 items-center gap-1.5 font-mono text-chip text-footer-muted">
+      <div className="mt-2 flex min-w-0 items-center gap-1.5 face-app type-trace-badge text-footer-muted">
         <ArrowOutIcon className="size-3" />
         <span className="min-w-0 truncate">{name}</span>
       </div>
@@ -2467,7 +2467,7 @@ const AttachmentTile = memo(function AttachmentTile({
         }
       >
         {failed ? (
-          <span className="flex min-w-0 items-center gap-1.5 font-mono text-chip text-footer-muted">
+          <span className="flex min-w-0 items-center gap-1.5 face-app type-trace-badge text-footer-muted">
             <AlertIcon className="size-3" />
             <span className="min-w-0 truncate">{name}</span>
           </span>
@@ -2493,7 +2493,7 @@ const AttachmentTile = memo(function AttachmentTile({
   const isTile = layout === 'grid';
   const body = failed ? (
     <div
-      className={`flex h-full w-full items-center gap-1.5 bg-thinking-surface font-mono text-chip text-footer-muted ${
+      className={`flex h-full w-full items-center gap-1.5 bg-thinking-surface face-app type-trace-badge text-footer-muted ${
         isTile ? 'justify-center' : 'px-2'
       }`}
     >
@@ -2891,7 +2891,7 @@ export const AttachmentRail = memo(function AttachmentRail({
                 return (
                   <li
                     key={file.key}
-                    className="flex min-w-0 items-center gap-2 font-mono text-chip text-footer-muted"
+                    className="flex min-w-0 items-center gap-2 face-app type-trace-badge text-footer-muted"
                   >
                     {opensArchive ? (
                       <Button
@@ -3237,7 +3237,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
       <div className="grid min-w-0 gap-1">
         {panel === 'failures' && <FailureMessages failures={failures} />}
         {panel === 'thinking' && (
-          <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-1 pl-3 text-ui text-dialog-hint italic">
+          <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-1 pl-3 type-thinking text-dialog-hint slant-aside">
             <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
           </section>
         )}
@@ -3310,12 +3310,12 @@ function StepDigest({
   const duration = measured > 0 ? formatDuration(measured) : null;
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
-    <div className="isolate flex min-w-0 items-center gap-x-2" data-digest-row>
+    <div className="isolate flex min-w-0 items-center gap-x-2 py-2 mouse:py-1.5" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`relative flex-1 min-h-6 leading-3.5 after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative flex-1 min-h-6 rhythm-trace after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-2 text-right [&>span>span]:whitespace-nowrap">
@@ -3339,7 +3339,7 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <span className="ml-auto inline-flex shrink-0 items-center gap-1 border-l border-code-duration/40 pl-2 font-mono text-meta tabular-nums text-code-duration mouse:text-ui">
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 border-l border-code-duration/40 pl-2 face-app type-digest-time figures-table text-code-duration">
           <AppIcon name="clock" className="size-3" />
           {duration}
         </span>
@@ -3541,7 +3541,7 @@ function DeliveredMessage({
         return (
           <Fragment key={previewIndex}>
             {' '}
-            <ImageChip label={`Image #${pictures.length + previewIndex + 1}`} src={null} alt={name} cue={<p className="text-meta text-dialog-hint">The picture is still on its way.</p>} />
+            <ImageChip label={`Image #${pictures.length + previewIndex + 1}`} src={null} alt={name} cue={<p className="type-trace-caption text-dialog-hint">The picture is still on its way.</p>} />
           </Fragment>
         );
       })}
@@ -3551,7 +3551,7 @@ function DeliveredMessage({
 
 const requestBand = '-mx-2 min-w-0 rounded-none bg-code px-2 py-2 text-you-message-foreground';
 const requestArticle = `${requestBand} mt-6 mouse:mt-[2lh]`;
-const requestText = `block whitespace-pre-wrap break-words text-body mouse:text-title ${PROSE}`;
+const requestText = `block whitespace-pre-wrap break-words type-request ${PROSE}`;
 
 /**
  * Queued messages the human sent with `→` while this turn ran. They landed at the
@@ -3571,12 +3571,12 @@ function DeliveredUserInputBand({
 }) {
   return (
     <div className={`${requestBand} mb-1`} data-search-side="request" data-transcript-user-input>
-      <div className="mb-0.5 flex min-h-6 items-center gap-2 font-mono text-meta font-bold mouse:text-ui">
+      <div className="mb-0.5 flex min-h-6 items-center gap-2 face-app type-turn-meta emphasis-strong">
         <span className="text-code-syntax-number">You</span>
         <span className="text-accent-ink">Queued</span>
-        <span className="font-normal text-dialog-hint"> · sent now · iter {step}</span>
+        <span className="emphasis-regular text-dialog-hint"> · sent now · iter {step}</span>
       </div>
-      <div className="text-body mouse:text-title" data-search-text>
+      <div className="type-request" data-search-text>
         {messages.map((message, index) => (
           <DeliveredMessage
             key={message.queued_turn_id ?? index}
@@ -3721,7 +3721,7 @@ const TraceSegment = memo(function TraceSegment({
       // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
       // A run without a note starts at its digest row, whose inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-0.5 mouse:pb-1.5' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-0.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-2.5 mouse:pb-3' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-0.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
@@ -3734,16 +3734,16 @@ const TraceSegment = memo(function TraceSegment({
         />
       )}
       {segment.head.iteration.partial && (
-        <p className="text-ui text-vis-muted">Step data is incomplete.</p>
+        <p className="type-trace-detail text-vis-muted">Step data is incomplete.</p>
       )}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} data-search-parts={block.id} className="py-1 text-body text-vis-message first:pt-0 last:pb-0 mouse:text-title">
+        <div key={block.id} data-search-parts={block.id} className="py-1 type-progress text-vis-message first:pt-0 last:pb-0">
           <ContentBlockView block={block} />
         </div>
       ))}
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
-        <div className="py-1 text-body text-vis-message first:pt-0 last:pb-0 mouse:text-title [&+*]:mt-0">
+        <div className="py-1 type-progress text-vis-message first:pt-0 last:pb-0 [&+*]:mt-0">
           <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
@@ -4176,7 +4176,7 @@ export function SpeechBlock({ text }: { text: string }) {
             label="Speech position"
             onSeek={seek}
           />
-          <span className="shrink-0 font-mono text-chip tabular-nums text-dialog-hint">
+          <span className="shrink-0 face-app type-trace-badge figures-table text-dialog-hint">
             {speechTime(position * duration)}
             <span className="hidden sm:inline"> / {speechTime(duration)}</span>
           </span>
@@ -4185,11 +4185,11 @@ export function SpeechBlock({ text }: { text: string }) {
           <div className="border-t border-edge">
             <p
               lang={language}
-              className={`${PROSE} px-2.5 py-2.5 text-body text-dialog-foreground mouse:text-title`}
+              className={`${PROSE} px-2.5 py-2.5 type-transcript text-dialog-foreground`}
             >
               {text}
             </p>
-            {error && <p className="px-2.5 pb-2 font-mono text-meta text-err">{error}</p>}
+            {error && <p className="px-2.5 pb-2 face-app type-trace-caption text-err">{error}</p>}
           </div>
         </CollapsibleContent>
       </section>
@@ -4256,18 +4256,18 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
           <AlertIcon />
         </span>
         <div className="min-w-0">
-          <h3 id={headingId} className="text-body font-semibold text-err">
+          <h3 id={headingId} className="type-trace-copy emphasis-heading text-err">
             {title}
           </h3>
           {explanation && (
-            <p className={`${PROSE} mt-1 text-body text-answer-foreground`}>{explanation}</p>
+            <p className={`${PROSE} mt-1 type-trace-copy text-answer-foreground`}>{explanation}</p>
           )}
         </div>
       </div>
 
       {nextStep && (
         <div className="border-t border-edge px-3 py-2.5">
-          <p className={`${PROSE} text-body font-medium text-answer-foreground`}>{nextStep}</p>
+          <p className={`${PROSE} type-trace-copy emphasis-label text-answer-foreground`}>{nextStep}</p>
         </div>
       )}
 
@@ -4280,11 +4280,11 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
       )}
 
       {hasFacts && (
-        <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t border-edge px-3 py-2 font-mono text-meta">
+        <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t border-edge px-3 py-2 face-app type-trace-caption">
           {status && (
             <div>
               <dt className="inline text-dialog-hint">HTTP</dt>{' '}
-              <dd className="inline font-semibold text-err">{status}</dd>
+              <dd className="inline emphasis-heading text-err">{status}</dd>
             </div>
           )}
           {provider && (
@@ -4319,7 +4319,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
             Diagnostics
           </CollapsibleTrigger>
           <CollapsibleContent open={diagnosticsOpen}>
-            <div className="space-y-2 px-2 pb-3 font-mono text-meta text-dialog-hint">
+            <div className="space-y-2 px-2 pb-3 face-app type-trace-caption text-dialog-hint">
               {code && (
                 <p>
                   Error code <span className="text-err">{code}</span>
@@ -4327,7 +4327,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
               )}
               {attempts.length > 0 && (
                 <div>
-                  <p className="font-semibold uppercase tracking-wide">Providers tried</p>
+                  <p className="emphasis-heading casing-heading spacing-label">Providers tried</p>
                   <ul className="mt-1 grid gap-0.5">
                     {attempts.map((attempt, index) => (
                       <li
@@ -4342,7 +4342,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
               )}
               {body && (
                 <div>
-                  <p className="font-semibold uppercase tracking-wide">Provider response</p>
+                  <p className="emphasis-heading casing-heading spacing-label">Provider response</p>
                   <pre className="mt-1 whitespace-pre-wrap break-words text-answer-foreground">
                     {body}
                   </pre>
@@ -4403,7 +4403,7 @@ export const ContentBlockView = memo(function ContentBlockView({
       return <ErrorBlockCard block={block} />;
     case 'attachment':
       return (
-        <div className="my-2 flex w-fit items-center gap-1.5 border border-field-edge bg-panel px-2.5 py-1.5 font-mono text-meta text-dialog-foreground">
+        <div className="my-2 flex w-fit items-center gap-1.5 border border-field-edge bg-panel px-2.5 py-1.5 face-app type-trace-caption text-dialog-foreground">
           <ArrowOutIcon />
           <span className="min-w-0 truncate">{block.name ?? 'Attachment'}</span>
           <small className="text-dialog-hint">{block.media_type}</small>
@@ -4411,7 +4411,7 @@ export const ContentBlockView = memo(function ContentBlockView({
       );
     case 'notice':
       return (
-        <div className="my-2 border border-edge-strong bg-panel px-2.5 py-2 font-mono text-meta text-dialog-hint">
+        <div className="my-2 border border-edge-strong bg-panel px-2.5 py-2 face-app type-trace-caption text-dialog-hint">
           {block.message}
         </div>
       );
@@ -4493,7 +4493,7 @@ function TurnPhaseLine({
   return (
     <>
       <div
-        className="mt-5 select-none truncate whitespace-nowrap font-mono text-ui text-vis-message"
+        className="mt-5 select-none truncate whitespace-nowrap face-app type-trace-detail text-vis-message"
         aria-hidden="true"
       >
         {ticking ? <Spinner /> : null}
@@ -4506,7 +4506,7 @@ function TurnPhaseLine({
       </div>
       {ticking && (wait || busy) ? (
         <div
-          className="mt-1 select-none truncate whitespace-nowrap pl-[3ch] font-mono text-ui text-footer-muted"
+          className="mt-1 select-none truncate whitespace-nowrap pl-[3ch] face-app type-trace-detail text-footer-muted"
           aria-hidden="true"
         >
           {waitDetail(now, wait, busy)}
@@ -5399,7 +5399,7 @@ function TurnStamp({ position, createdAt, compact }: { position?: number; create
   const hasPosition = position != null && Number.isInteger(position) && position > 0;
   if (!hasPosition && !hasDate) return null;
   return (
-    <span className="shrink-0 font-normal text-dialog-hint tabular-nums">
+    <span className="shrink-0 emphasis-regular text-dialog-hint figures-table">
       {hasDate && (compact ? <TapTime date={date} /> : (
         <time dateTime={date.toISOString()} title={turnStampFormat.format(date)}>
           {desktopClock.format(date)}
@@ -5535,7 +5535,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
         <div ref={markRef} aria-hidden="true" data-anchor="skip" data-earlier-steps="" data-search-wait={searching || undefined} className="h-px" />
       )}
       {canRead && !isArmed && <EarlierStepsButton failed={!!historyError} onClick={() => void readHistory()} />}
-      {historyError && <p role="alert" className="text-ui text-err-ink">{historyError}</p>}
+      {historyError && <p role="alert" className="type-trace-detail text-err-ink">{historyError}</p>}
       <IterationTrace {...props} iterations={iterations} whole={props.whole || cachedAtMount} />
     </>
   );
@@ -5666,7 +5666,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-search-side="reply"
     >
       <div
-        className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-2 font-mono text-meta leading-4 font-bold mouse:text-ui ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-2 face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         {turn.request_kind !== 'council' && <span className="min-w-0 truncate">{agentName}</span>}
         {turn.request_kind === 'council' && (
@@ -5695,7 +5695,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             Controls and tool payloads stay compact. */}
         {(shownBlocks.length > 0 || fallback || emptyStatus) && (
           <div
-            className={`space-y-2.5 bg-answer text-body mouse:text-title ${cancelled ? 'italic text-cancelled-foreground' : 'text-answer-foreground'}`}
+            className={`space-y-2.5 bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
             data-transcript-part
           >
             {shownBlocks.map((block) => (
@@ -5733,14 +5733,14 @@ export const AssistantMessage = memo(function AssistantMessage({
           <div className="mt-2 flex min-w-0 items-center gap-3">
             {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
-              <footer className="ml-auto min-w-0 text-right font-mono text-meta leading-4 text-footer-muted mouse:text-ui">
+              <footer className="ml-auto min-w-0 text-right face-app type-turn-meta text-footer-muted">
                 <div className="overflow-hidden text-ellipsis whitespace-nowrap max-sm:hidden" title={meta}>
                   {footerSummary(meta)}
                 </div>
                 <PhoneFooterStats meta={meta} />
                 {fallbackNote && (
                   <div
-                    className="overflow-hidden text-ellipsis whitespace-nowrap italic text-footer-muted"
+                    className="overflow-hidden text-ellipsis whitespace-nowrap slant-aside text-footer-muted"
                     title={fallbackNote}
                   >
                     {fallbackNote}
@@ -6055,17 +6055,17 @@ function UserFileAttachment({
         }}
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-mono text-title text-dialog-foreground" title={name}>
+          <span className="block truncate face-app type-trace-title text-dialog-foreground" title={name}>
             {name}
           </span>
-          <span className="block font-mono text-ui text-dialog-hint">
+          <span className="block face-app type-trace-detail text-dialog-hint">
             {[artifactMedia(attachment), size].filter(Boolean).join(' · ')}
           </span>
         </span>
-        <span className="font-mono text-ui text-accent-ink">{busy ? 'Preparing…' : verb}</span>
+        <span className="face-app type-trace-detail text-accent-ink">{busy ? 'Preparing…' : verb}</span>
       </Item>
       {(notice || (!url && !onLoad)) && (
-        <p role="status" className="px-3 pb-2 font-mono text-ui text-dialog-hint">
+        <p role="status" className="px-3 pb-2 face-app type-trace-detail text-dialog-hint">
           {!url && !onLoad ? 'File bytes unavailable.' : notice}
         </p>
       )}
@@ -6087,15 +6087,15 @@ function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   const { answer } = outlineEntry(turn);
   return (
-    <div className="min-h-0 overflow-auto overscroll-contain px-3 py-2.5 font-normal">
-      <p className="pr-7 text-meta uppercase tracking-[0.08em] text-dialog-hint">
+    <div className="min-h-0 overflow-auto overscroll-contain px-3 py-2.5 emphasis-regular">
+      <p className="pr-7 type-trace-caption casing-heading spacing-group text-dialog-hint">
         {position != null && position > 0 && `T${position} · `}Council
       </p>
-      <div data-council-body className={`mt-1 text-body italic text-dialog-foreground ${PROSE}`}>
+      <div data-council-body className={`mt-1 type-request slant-aside text-dialog-foreground ${PROSE}`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
       {answer && (
-        <JustifiedProse className="mt-2 line-clamp-6 text-justify text-ui text-dialog-hint">
+        <JustifiedProse className="mt-2 line-clamp-6 text-justify type-trace-detail text-dialog-hint">
           {answer}
         </JustifiedProse>
       )}
@@ -6112,7 +6112,7 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
   return (
     <>
       {' '}
-      {!linked && <span className="whitespace-nowrap font-normal text-you-role">{compact ? <ReplyIcon className="size-3.5" /> : 'in reply to '}</span>}
+      {!linked && <span className="whitespace-nowrap emphasis-regular text-you-role">{compact ? <ReplyIcon className="size-3.5" /> : 'in reply to '}</span>}
       <InlineChip kind="council" label={linked ? 'in reply to' : sender.short} muted={!!linked} replyIcon={compact && !!linked}>
         <CouncilPreview turn={turn} />
       </InlineChip>
@@ -6122,7 +6122,7 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
           <Button variant="plain" nativeClick
             type="button"
             title={sender.full}
-            className="ml-0.5 inline-flex min-w-0 items-center font-normal italic max-sm:max-w-[16ch] max-sm:text-[0.95em] text-accent-ink hover:underline focus-visible:outline-accent"
+            className="ml-0.5 inline-flex min-w-0 items-center emphasis-regular slant-aside max-sm:max-w-[16ch] type-reply-sender text-accent-ink hover:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
@@ -6177,7 +6177,7 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
   }, [client, hub, sid]);
   if (!status) return null;
   return (
-    <span className={`inline-flex h-[1em] shrink-0 items-center border-l border-field-edge pl-2 font-normal ${councilStates[status]}`}>
+    <span className={`inline-flex h-[1em] shrink-0 items-center border-l border-field-edge pl-2 emphasis-regular ${councilStates[status]}`}>
       {status}
     </span>
   );
@@ -6466,7 +6466,7 @@ function InlineChip({
           setPinned(true);
         }}
         className={kind === 'council'
-          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'font-normal text-you-role' : 'font-semibold text-accent-ink'}`
+          ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'emphasis-regular text-you-role' : 'emphasis-heading text-accent-ink'}`
           : inlineChip({ className: `mr-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent ${SELECTED_CHIP}` })}
       >
         {icon}
@@ -6541,7 +6541,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
       {/* Only the first line leaves room for close; every other line keeps the full width. */}
       <div
         data-paste-body
-        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 text-body [&>:first-child]:pr-7 mouse:text-title text-you-message-foreground ${PROSE}`}
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 type-request [&>:first-child]:pr-7 text-you-message-foreground ${PROSE}`}
       >
         <UserRequestText text={content.replace(/\r?\n$/, '')} openPath={openPath} />
       </div>
@@ -6578,7 +6578,7 @@ function ImageChip({
           {src ? (
             <img src={src} alt={alt} className="max-h-[60vh] max-w-full object-contain" />
           ) : (
-            cue ?? <p className="text-meta text-dialog-hint">The picture is not stored with this message.</p>
+            cue ?? <p className="type-trace-caption text-dialog-hint">The picture is not stored with this message.</p>
           )}
         </div>
       </InlineChip>
@@ -6759,7 +6759,7 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-start gap-2 font-mono text-meta leading-4 font-bold text-code-syntax-number mouse:text-ui">
+    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-start gap-2 face-app type-turn-meta emphasis-strong text-code-syntax-number">
       <span>You</span>
       <MessageActions text={userCopyText(parts)} />
       <div className="ml-auto">

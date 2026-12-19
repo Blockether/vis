@@ -67,7 +67,7 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
     actions: null,
     note: '',
     body: (
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-3 py-3 text-body text-foreground sm:px-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-3 py-3 type-document-copy text-foreground sm:px-4">
         {plain ? <PlainText text={text} /> : <Markdown onOpenAttachment={onOpenAttachment}>{text}</Markdown>}
       </div>
     ),
@@ -92,7 +92,7 @@ export const PlainText = memo(function PlainText({
   const lines = text.split('\n');
   const anchors = diff ? diffHeaderAnchors(lines) : [];
   return (
-    <div className="font-mono text-body text-foreground">
+    <div className="face-app type-document-copy text-foreground">
       {diff && !text ? <p>No changes in this snapshot.</p> : null}
       {lines.map((line, at) => (
         <p

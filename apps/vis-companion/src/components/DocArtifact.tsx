@@ -413,7 +413,7 @@ export const DocFrame = memo(function DocFrame({
   return (
     <>
       {fault ? (
-        <p role="alert" className="break-words px-2 py-1 font-mono text-chip text-footer-muted">
+        <p role="alert" className="break-words px-2 py-1 face-app type-document-badge text-footer-muted">
           This page reported an error: {fault}
         </p>
       ) : null}
@@ -490,7 +490,7 @@ export const DocStack = memo(function DocStack({
   return (
     <div className="mt-2 min-w-0 border border-edge-strong bg-input">
       {summary ? (
-        <p className="border-b border-edge-strong bg-panel px-3 py-1 font-mono text-chip text-footer-muted">
+        <p className="border-b border-edge-strong bg-panel px-3 py-1 face-app type-document-badge text-footer-muted">
           {summary}
         </p>
       ) : null}
@@ -628,14 +628,14 @@ export const DocOverlay = memo(function DocOverlay({
                 aria-label={`Read v${cut.version ?? 1} of ${name}`}
                 className="gap-3"
               >
-                <span className="font-mono text-meta font-bold text-white">
+                <span className="face-app type-document-caption emphasis-strong text-white">
                   v{cut.version ?? 1}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-chip text-footer-muted">
+                <span className="min-w-0 flex-1 truncate face-app type-document-badge text-footer-muted">
                   {attachmentBytes(cut.size)}
                 </span>
                 {at === shownAt || at === 0 ? (
-                  <span className="font-mono text-chip text-accent-ink">
+                  <span className="face-app type-document-badge text-accent-ink">
                     {at === shownAt ? 'reading' : 'latest'}
                   </span>
                 ) : null}
@@ -754,17 +754,17 @@ export const DocPreview = memo(function DocPreview({
         <VisualizationPreview source={name} url={url} failed={failed} open={open} />
       ) : (
         <Item onClick={open} title={name} aria-label={`Open ${name}`}>
-          <span className="shrink-0 border border-edge-strong px-1.5 text-chip text-warn">
+          <span className="shrink-0 border border-edge-strong px-1.5 type-document-badge text-warn">
             {docKindLabel(mime, name)}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate font-mono text-chip text-muted">{name}</span>
+            <span className="truncate face-app type-document-badge text-muted">{name}</span>
             {revisionLine ? (
-              <span className="truncate font-mono text-chip text-footer-muted">{revisionLine}</span>
+              <span className="truncate face-app type-document-badge text-footer-muted">{revisionLine}</span>
             ) : null}
           </span>
           {sizeLabel ? (
-            <span className="shrink-0 font-mono text-chip text-footer-muted">{sizeLabel}</span>
+            <span className="shrink-0 face-app type-document-badge text-footer-muted">{sizeLabel}</span>
           ) : null}
           <ChevronIcon className="size-3 shrink-0 text-footer-muted opacity-70" />
         </Item>

@@ -1,8 +1,3 @@
-:root[data-font='system'] { --font-mono: system-ui, sans-serif; }
-:root[data-font='mono'] { --font-mono: ui-monospace, Menlo, Consolas, monospace; }
-:root[data-font='serif'] { --font-mono: Georgia, ui-serif, serif; }
-:root[data-font] { --font-sans: var(--font-mono); }
-
 [data-accent='amber'] { --swatch: #ffc420; --swatch-ink: #795000; }
 [data-accent='coral'] { --swatch: #ff887c; --swatch-ink: #a42c22; }
 [data-accent='violet'] { --swatch: #b69aff; --swatch-ink: #6734ab; }

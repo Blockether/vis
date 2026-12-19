@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { designPrompt, previewEdits, PreviewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { useBackLayer } from '../lib/edge-back';
 import { fetchArtifact } from '../lib/artifact-fetch';
-import { VISUALIZATION_SHELL } from '../lib/visualization';
+import { visualizationPage } from '../lib/visualization';
 
 import { VisualizationComment } from './VisualizationComment';
 import { isVisualPick, type VisualPick } from '../lib/visualization-selection';
@@ -59,7 +59,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     void fetchArtifact(url)
       .then((response) => response.text())
       .then((html) => {
-        if (alive) setPage(VISUALIZATION_SHELL + html);
+        if (alive) setPage(visualizationPage(html));
       })
       .catch(() => {
         if (alive) setPage('');

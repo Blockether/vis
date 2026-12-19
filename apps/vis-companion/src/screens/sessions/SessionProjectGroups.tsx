@@ -441,11 +441,11 @@ function SetHeader({
     >
       {/* Sessions is drawn as a group band without a colour: the loose rows are the set
           that belongs to no group. A 1px strong rule cuts it from the last group. */}
-      <span className="flex items-center font-mono text-meta font-medium text-dialog-hint">
+      <span className="flex items-center face-app type-caption emphasis-label text-dialog-hint">
         {label}
         {selection && <SelectedCount count={selection.count} />}
       </span>
-      {isArchived && <span className="font-mono text-meta text-dialog-hint">Archived</span>}
+      {isArchived && <span className="face-app type-caption text-dialog-hint">Archived</span>}
       {(action || navigation) && (
         <span className={`ml-auto flex shrink-0 items-center gap-2 self-stretch mouse:gap-1 ${ICON_END}`}>
           {navigation}
@@ -511,7 +511,7 @@ type SectionSelection = {
 };
 
 function SelectedCount({ count }: { count: number }) {
-  return <span className="ml-2 shrink-0 whitespace-nowrap font-mono text-chip font-normal text-dialog-hint">{count} selected</span>;
+  return <span className="ml-2 shrink-0 whitespace-nowrap face-app type-badge emphasis-regular text-dialog-hint">{count} selected</span>;
 }
 
 function SelectAll({ name, selection }: { name: string; selection: SectionSelection }) {
@@ -530,7 +530,7 @@ function SelectAll({ name, selection }: { name: string; selection: SectionSelect
 function NameField({
   name,
   noun = 'group',
-  face = 'font-mono text-body font-medium text-white',
+  face = 'face-app type-copy emphasis-label text-white',
   onRename,
   onCancel,
 }: {
@@ -627,7 +627,7 @@ function NameField({
           }
         }}
       />
-      {error && <span role="status" className="font-mono text-meta text-err">{error}</span>}
+      {error && <span role="status" className="face-app type-caption text-err">{error}</span>}
     </span>
   );
 }
@@ -719,7 +719,7 @@ function GroupBand({
         {!isRenaming && (
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <span className="flex min-w-0 flex-1 items-center">
-              <span className="min-w-0 truncate font-mono text-body font-medium text-white" title={name}>{name}</span>
+              <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
               {selection && <SelectedCount count={selection.count} />}
             </span>
             {statuses.length > 0 && (
@@ -730,7 +730,7 @@ function GroupBand({
                 {statuses.map((item, index) => (
                   <span key={item.label} aria-hidden="true" className="inline-flex items-center gap-1 whitespace-nowrap mouse:gap-2">
                     {index > 0 && <span aria-hidden="true">·</span>}
-                    <span className={`font-semibold ${sessionStatusTone(item.label)}`}>
+                    <span className={`emphasis-heading ${sessionStatusTone(item.label)}`}>
                       {item.count} {item.label}
                     </span>
                   </span>
@@ -815,11 +815,11 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
           aria-label={`${isOpen ? 'Collapse' : 'Expand'} pinned sessions`}
           onClick={toggle}
         />
-        <span className="pointer-events-none font-mono text-meta font-medium text-dialog-hint">Pinned</span>
+        <span className="pointer-events-none face-app type-caption emphasis-label text-dialog-hint">Pinned</span>
         <span className={`pointer-events-none ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
           <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
         </span>
-        <span className="pointer-events-none ml-auto min-w-3.5 text-center font-mono text-chip text-dialog-hint">{rows.length}</span>
+        <span className="pointer-events-none ml-auto min-w-3.5 text-center face-app type-badge text-dialog-hint">{rows.length}</span>
       </div>
       {isOpen && rows.map(({ conn, session }) => {
         const key = sessionRowKey(conn, session.id);
@@ -2512,7 +2512,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               <NameField
                 name={project}
                 noun="project"
-                face="text-body font-semibold text-white"
+                face="type-copy emphasis-heading text-white"
                 onRename={(name) => projectActions.rename(conn, group, name)}
                 onCancel={() => setIsRenamingProject(false)}
               />
@@ -2557,7 +2557,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           </span>
         </SectionHeader>
         {dropFailure && (
-          <p role="alert" className="border-b border-edge px-4 py-3 font-mono text-meta text-danger">
+          <p role="alert" className="border-b border-edge px-4 py-3 face-app type-caption text-danger">
             {dropFailure}
           </p>
         )}
@@ -2581,7 +2581,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                   }}
                 />}
                 {emptyGroups && (
-                  <p className="bg-set-groups px-4 py-3 font-mono text-meta text-dialog-hint">
+                  <p className="bg-set-groups px-4 py-3 face-app type-caption text-dialog-hint">
                     No archived groups in this project.
                   </p>
                 )}
@@ -2666,7 +2666,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                 <GrowOnReach key={depth} onReach={() => setSteps((held) => held + 1)} />
               )}
               {emptySessions && (
-                <p className="px-4 py-3 font-mono text-meta text-dialog-hint">
+                <p className="px-4 py-3 face-app type-caption text-dialog-hint">
                   No archived sessions in this project.
                 </p>
               )}
@@ -2717,7 +2717,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                   onSelect={() => void moveSession(moveSource, null)}
                 />
               )}
-              {moveFailure && <p role="status" className="px-3 py-2 font-mono text-meta text-err">{moveFailure}</p>}
+              {moveFailure && <p role="status" className="px-3 py-2 face-app type-caption text-err">{moveFailure}</p>}
             </div>
           </DropdownMenuContent>
         </DropdownMenu>

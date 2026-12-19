@@ -288,16 +288,16 @@ function ParkedTranscript() {
   return (
     <section className="flex h-full min-h-0 flex-col bg-ink">
       <header className="flex min-h-13 shrink-0 items-center gap-2 border-b border-edge-strong bg-panel-2 px-3">
-        <span className="truncate font-mono text-ui text-white">vis · release</span>
-        <span className="ml-auto shrink-0 font-mono text-chip text-dialog-hint">5ca90155</span>
+        <span className="truncate face-app type-detail text-white">vis · release</span>
+        <span className="ml-auto shrink-0 face-app type-badge text-dialog-hint">5ca90155</span>
       </header>
       <div className="min-h-0 flex-1 space-y-3 overflow-hidden p-3">
-        <p className="font-mono text-meta text-dialog-hint">$ vis-agent run release --dry-run</p>
-        <p className="text-body text-white">
+        <p className="face-app type-caption text-dialog-hint">$ vis-agent run release --dry-run</p>
+        <p className="type-copy text-white">
           I staged the version bump and mirrored it into the companion. Before I push the tag I need
           one thing from you.
         </p>
-        <p className="flex items-center gap-1.5 font-mono text-meta text-dialog-hint">
+        <p className="flex items-center gap-1.5 face-app type-caption text-dialog-hint">
           <PauseIcon className={`size-3 ${MARK_NUDGE}`} />
           waiting for human input · 0:14
         </p>

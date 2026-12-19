@@ -383,13 +383,13 @@ function DropdownMenuItemText({ title, meta, note, hint, badge, icon, isNavigati
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className={cn(dropdownMenuItemTitleVariants({ variant, hasNote: Boolean(note) }))}>{title}</span>
-          {note && <span className="min-w-0 flex-1 truncate font-mono text-meta italic text-dialog-hint">{note}</span>}
-          {meta && <span className="shrink-0 font-mono text-meta text-dialog-hint">{meta}</span>}
+          {note && <span className="min-w-0 flex-1 truncate face-app type-control-caption slant-aside text-dialog-hint">{note}</span>}
+          {meta && <span className="shrink-0 face-app type-control-caption text-dialog-hint">{meta}</span>}
         </span>
-        {hint && <span className="mt-0.5 block font-mono text-meta text-dialog-hint">{hint}</span>}
+        {hint && <span className="mt-0.5 block face-app type-control-caption text-dialog-hint">{hint}</span>}
       </span>
       {badge && (
-        <span className={cn('shrink-0 px-1 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint', titleLine)}>
+        <span className={cn('shrink-0 px-1 face-app type-control-badge casing-heading spacing-group text-dialog-hint', titleLine)}>
           {badge}
         </span>
       )}
@@ -460,7 +460,7 @@ DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';
 export const DropdownMenuNote = forwardRef<HTMLParagraphElement, HTMLAttributes<HTMLParagraphElement> & { asChild?: boolean }>(
   function DropdownMenuNote({ asChild, className, ...props }, ref) {
     const Note = asChild ? Slot : 'p';
-    return <Note {...props} ref={ref} data-slot="dropdown-menu-note" className={cn('flex items-center gap-2 px-3 py-3 font-mono text-meta text-dialog-hint', className)} />;
+    return <Note {...props} ref={ref} data-slot="dropdown-menu-note" className={cn('flex items-center gap-2 px-3 py-3 face-app type-control-caption text-dialog-hint', className)} />;
   },
 );
 DropdownMenuNote.displayName = 'DropdownMenuNote';

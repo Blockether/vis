@@ -825,10 +825,10 @@ function ScannerOpening({ onCancel }: { onCancel: () => void }) {
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
       <div className="grid flex-1 place-items-center px-6" role="status" aria-live="polite">
         <div className="flex flex-col items-center gap-2 text-center">
-          <span className="font-mono text-display text-accent">
+          <span className="face-app type-display text-accent">
             <Spinner />
           </span>
-          <p className="font-mono text-ui text-white">Opening the scanner…</p>
+          <p className="face-app type-detail text-white">Opening the scanner…</p>
         </div>
       </div>
       <div className="border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
@@ -1086,7 +1086,7 @@ function PairCommand({ value }: { value: string }) {
       {/* A narrow column wraps the command, and a browser will break a word at the
           hyphen inside `--require-token`; a flag torn in two is a different flag. Each
           word is one unbreakable box, so the line only ever wraps between words. */}
-      <code className="min-w-0 flex-1 font-mono text-ui text-white">
+      <code className="min-w-0 flex-1 face-app type-detail text-white">
         {value.split(' ').map((word, index) => (
           <Fragment key={index}>
             {index > 0 ? ' ' : null}

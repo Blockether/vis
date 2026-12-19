@@ -24,7 +24,7 @@ function GitBadge({ status }: { status?: string }) {
   const [mark, label, color] = badge;
   return (
     <span role="img" aria-label={label} title={label}
-      className={`ml-auto flex w-4 shrink-0 justify-center font-mono text-meta font-semibold ${color}`}>
+      className={`ml-auto flex w-4 shrink-0 justify-center face-app type-caption emphasis-heading ${color}`}>
       {mark || <CircleSlashIcon className="size-3.5" />}
     </span>
   );
@@ -184,7 +184,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         }}>
         <FileTypeIcon path={file.name} className="size-4 shrink-0 text-dialog-hint" />
         <span className="truncate">{name}</span>
-        {query && <span className="min-w-0 flex-1 truncate text-meta text-dialog-hint">{file.name.slice(0, file.name.lastIndexOf('/') + 1)}</span>}
+        {query && <span className="min-w-0 flex-1 truncate type-caption text-dialog-hint">{file.name.slice(0, file.name.lastIndexOf('/') + 1)}</span>}
         <GitBadge status={file.status} />
       </Button>
     );
@@ -251,7 +251,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         </Button>}
       </div>
       {show && <nav ref={tree}
-        aria-label="Project files" className={`sidebar-scroll min-h-0 px-2 pb-2 text-ui ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
+        aria-label="Project files" className={`sidebar-scroll min-h-0 px-2 pb-2 type-detail ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {contents()}
       </nav>}
     </>

@@ -378,12 +378,12 @@ function AutomationDetail({
             <ChevronIcon back className="size-3.5" />
           </Button>
           <div className="min-w-0 flex-1 space-y-1 pt-1.5 mouse:pt-1">
-            <p role="status" className="font-mono text-ui text-dialog-hint">
+            <p role="status" className="face-app type-detail text-dialog-hint">
               {pendingEnabled === null
                 ? (automation.enabled ? 'On' : 'Paused')
                 : (pendingEnabled ? 'Resuming…' : 'Pausing…')} · {automation.id}
             </p>
-            <h2 className="break-words font-mono text-body font-semibold text-white">
+            <h2 className="break-words face-app type-copy emphasis-heading text-white">
               {automation.name}
             </h2>
           </div>
@@ -441,7 +441,7 @@ function AutomationDetail({
               Copy this secret now. Vis does not show it again.
             </Alert>
             <div className="flex items-start gap-2">
-              <code className="min-w-0 flex-1 select-all break-all font-mono text-body text-white">
+              <code className="min-w-0 flex-1 select-all break-all face-app type-copy text-white">
                 {secret.secret}
               </code>
               <CopyButton value={secret.secret} label={`Copy ${secret.kind} secret`} />
@@ -451,7 +451,7 @@ function AutomationDetail({
             </Button>
           </div>
         )}
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 font-mono text-ui">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 face-app type-detail">
           {owner && (
             <Fact label="Owner">
               From extension {owner.extension} · key {owner.key}
@@ -480,7 +480,7 @@ function AutomationDetail({
           )}
         </dl>
         {webhookUrl && (
-          <p className="font-mono text-meta text-dialog-hint">
+          <p className="face-app type-caption text-dialog-hint">
             The sender must reach this address. Sign each request with the webhook secret.
           </p>
         )}
@@ -502,13 +502,13 @@ function AutomationDetail({
           <Text as="p" variant="description">Edit the extension to change this automation.</Text>
         )}
         <section className="space-y-2">
-          <h3 className="font-mono text-ui font-bold text-white">{owner ? 'Task' : 'Prompt'}</h3>
-          <pre className="whitespace-pre-wrap break-words font-mono text-body text-white">
+          <h3 className="face-app type-detail emphasis-strong text-white">{owner ? 'Task' : 'Prompt'}</h3>
+          <pre className="whitespace-pre-wrap break-words face-app type-copy text-white">
             {automation.prompt}
           </pre>
         </section>
         <section className="space-y-2">
-          <h3 className="font-mono text-ui font-bold text-white">Recent runs</h3>
+          <h3 className="face-app type-detail emphasis-strong text-white">Recent runs</h3>
           {runsError && <Alert variant="destructive">{runsError}</Alert>}
           {!runs && !runsError && (
             <Text as="p" variant="description" role="status" className="py-4 text-center">Loading runs…</Text>
@@ -519,7 +519,7 @@ function AutomationDetail({
               {runs.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-start gap-2 border-b border-edge py-2 font-mono text-ui"
+                  className="flex items-start gap-2 border-b border-edge py-2 face-app type-detail"
                 >
                   <RunStatusIcon status={item.status} />
                   <span className="min-w-0 flex-1">

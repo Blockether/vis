@@ -8,7 +8,7 @@ export const inputVariants = cva('', {
   variants: {
     size: {
       default: field,
-      lg: [field, 'h-11 text-base mouse:h-8 mouse:text-ui'],
+      lg: [field, 'h-11 type-form-input mouse:h-8'],
       none: '',
     },
     hasIcon: { true: '', false: '' },

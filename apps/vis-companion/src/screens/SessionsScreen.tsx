@@ -2427,7 +2427,7 @@ export function SessionsScreen({
           <div className="shrink-0 border-t border-edge-strong">{newSessionRow}</div>
         )}
         {fleetState === 'reading' && (
-          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-3 py-2 font-mono text-meta text-dialog-hint sm:flex sm:bg-page sm:px-4">
+          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-3 py-2 face-app type-navigation-caption text-dialog-hint sm:flex sm:bg-page sm:px-4">
             <span>Reading sessions...</span>
           </footer>
         )}
@@ -2440,7 +2440,7 @@ export function SessionsScreen({
                 own menu belongs to no project header. Every header-started create
                 wears its word INSIDE the button that was pressed. */}
             {creating && creating.at === null && (
-              <span aria-live="polite" className="font-mono text-chip text-dialog-hint">
+              <span aria-live="polite" className="face-app type-navigation-badge text-dialog-hint">
                 {creating.label}
               </span>
             )}

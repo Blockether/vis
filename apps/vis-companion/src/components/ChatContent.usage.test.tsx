@@ -42,7 +42,7 @@ describe('goal usage footer', () => {
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
     // User request 2026-12-18: the details read at footer size, with room around their text.
-    expect(dialog).toHaveClass('text-meta', 'leading-5', 'px-3', 'py-2');
+    expect(dialog).toHaveClass('type-trace-caption', 'rhythm-note', 'px-3', 'py-2');
     // User request 2026-12-18: the details add only what the line leaves out.
     expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
   });
@@ -104,7 +104,7 @@ describe('goal usage footer', () => {
     expect(groups).toHaveLength(1);
     const footer = groups[0].nextElementSibling;
     expect(footer?.tagName).toBe('FOOTER');
-    expect(footer).toHaveClass('leading-4', 'min-w-0', 'ml-auto');
+    expect(footer).toHaveClass('type-turn-meta', 'min-w-0', 'ml-auto');
     expect(groups[0].parentElement).toHaveClass('flex', 'items-center');
     expect(groups[0].parentElement).not.toHaveClass('flex-col');
     // User request 2026-12-18: no box around the icons; the row gap spaces them.
@@ -151,7 +151,7 @@ describe('goal usage footer', () => {
         turn={{ ...goalTurn, meta_summary: meta, llm_actual: { provider: 'openai', model: 'gpt-actual' } }}
       />,
     );
-    expect(view.container.querySelector('footer')).toHaveClass('text-meta', 'mouse:text-ui');
+    expect(view.container.querySelector('footer')).toHaveClass('type-turn-meta');
     expect(view.container.querySelector('footer')).toHaveTextContent(
       'openai/gpt-actual · 100→20 ↺ 70 · 42.6 tok/s · ~$0.0123 · 1.2s',
     );

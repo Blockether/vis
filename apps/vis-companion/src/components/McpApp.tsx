@@ -128,7 +128,7 @@ export function McpAppFrame({
       />
       {consent && (
         <div role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-2 border-t border-edge-strong px-2 py-1.5">
-          <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted" title={consent.text}>
+          <span className="min-w-0 flex-1 truncate face-app type-detail text-muted" title={consent.text}>
             Send “{consent.text}”?
           </span>
           <Button variant="link" onClick={() => consent.decide(true)}>Send</Button>
@@ -189,9 +189,9 @@ export const McpAppAttachment = memo(function McpAppAttachment({
   if (!iterationId) return null;
   const name = envelope ? appTitle(envelope) : attachment.filename || 'MCP app';
   if (failed) {
-    return <p className="font-mono text-ui text-footer-muted">✗ {name}: the app cannot open.</p>;
+    return <p className="face-app type-detail text-footer-muted">✗ {name}: the app cannot open.</p>;
   }
-  if (!envelope) return <p className="font-mono text-ui text-footer-muted">Opening {name}…</p>;
+  if (!envelope) return <p className="face-app type-detail text-footer-muted">Opening {name}…</p>;
   const subtitle = `${envelope.server} · ${envelope.tool.name}`;
   return (
     <div className="min-w-0">
@@ -199,7 +199,7 @@ export const McpAppAttachment = memo(function McpAppAttachment({
         <>
           <Item onClick={() => setMode('fullscreen')} title={name} aria-label={`MCP app ${name}`}>
             <FullScreenIcon className="size-4 shrink-0 text-accent-ink" />
-            <span className="min-w-0 flex-1 truncate font-mono text-ui text-muted">{name}</span>
+            <span className="min-w-0 flex-1 truncate face-app type-detail text-muted">{name}</span>
           </Item>
           <OverlayScreen title={name} subtitle={subtitle} onClose={close}>
             <McpAppFrame client={client} sid={sid} attachment={attachment} envelope={envelope} mode="fullscreen" onMode={setMode} />
@@ -208,7 +208,7 @@ export const McpAppAttachment = memo(function McpAppAttachment({
       ) : (
         <div className="grid min-w-0 gap-1">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-mono text-meta text-footer-muted">
+            <span className="min-w-0 flex-1 truncate face-app type-caption text-footer-muted">
               {name} · {subtitle}
             </span>
             <Button variant="link" aria-label={`Open ${name} full screen`} onClick={() => setMode('fullscreen')}>

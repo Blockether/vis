@@ -14,9 +14,9 @@ export const iconControlClass =
  * Execution names share one semibold weight, whether static or pressable.
  * Font size and primary ink match transcript text; counts stay secondary.
  */
-export const BAND_NAME = 'font-semibold tracking-[0.06em]';
+export const BAND_NAME = 'emphasis-heading spacing-band';
 // Step labels (THINKING, CODE, RESULT, ACTIVITY) stay quiet: the content is the news.
-export const THINKING_LABEL = `font-mono text-ui ${BAND_NAME} text-dialog-hint`;
+export const THINKING_LABEL = `face-app type-control-detail ${BAND_NAME} text-dialog-hint`;
 
 /**
  * A band edge spans the band height and includes the phone's safe area.
@@ -26,4 +26,4 @@ export const THINKING_LABEL = `font-mono text-ui ${BAND_NAME} text-dialog-hint`;
 export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent pl-[env(safe-area-inset-left)] text-white transition-[color,transform,translate,scale,rotate] duration-150 enabled:hover:text-accent-ink active:scale-[0.96] motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
 
 // The frame and focus ring are the same for single-line and multiline fields.
-export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-2 font-mono text-ui text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';
+export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-2 face-app type-control-detail text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';

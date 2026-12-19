@@ -110,7 +110,7 @@ describe('machine settings disclosures', () => {
     const models = await within(machines).findByRole('button', { name: 'Models' });
     expect(models.querySelector('svg')).toHaveClass('lucide-pin');
     fireEvent.click(models);
-    expect(band()).toHaveClass('leading-4');
+    expect(band()).toHaveClass('rhythm-row');
     expect(within(band()).getByText('tower')).toHaveClass('truncate');
     const back = screen.getByRole('button', { name: 'All settings' });
     expect(back.querySelector('svg')).toHaveClass('size-3.5');

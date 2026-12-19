@@ -41,9 +41,9 @@ const PROJECT_DISCLOSURE_CLASS =
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-2 first:pl-0 font-mono text-meta transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-2 first:pl-0 face-app type-navigation-caption transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
-const HEADER_TYPE = 'text-title';
+const HEADER_TYPE = 'type-navigation-title';
 
 /**
  * Project headings stay taller than their groups and session rows.
@@ -68,7 +68,7 @@ export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<H
     >
       <div
         ref={ref}
-        className={`flex h-full items-center justify-center gap-2 border-b border-edge-strong font-mono text-meta transition-[translate] duration-150 motion-reduce:transition-none ${
+        className={`flex h-full items-center justify-center gap-2 border-b border-edge-strong face-app type-navigation-caption transition-[translate] duration-150 motion-reduce:transition-none ${
           isShown ? 'translate-y-0' : '-translate-y-full'
         } ${isArmed ? 'bg-accent-surface text-accent-ink' : 'bg-level-project text-dialog-hint'}`}
       >
@@ -121,7 +121,7 @@ export const HOVER_MARK =
 
 /** Keep compact project and group counts on one line beside the name. */
 export const HEADER_COUNTS =
-  'flex shrink-0 items-center justify-end gap-1 whitespace-nowrap font-mono text-chip text-dialog-hint mouse:gap-2';
+  'flex shrink-0 items-center justify-end gap-1 whitespace-nowrap face-app type-navigation-badge text-dialog-hint mouse:gap-2';
 
 /**
  * One heading, standing in the band that carries the boundary (`HEADER_BAND`).
@@ -343,19 +343,19 @@ export function HeaderTitle({
       <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
         {onRename ? (
           <EditableName
-            face={`max-w-[100%] min-w-0 truncate bg-transparent p-0 font-bold text-white ${HEADER_TYPE}`}
+            face={`max-w-[100%] min-w-0 truncate bg-transparent p-0 emphasis-strong text-white ${HEADER_TYPE}`}
             label={renameLabel ?? 'Rename'}
             value={typeof name === 'string' ? name : ''}
             onCommit={onRename}
           />
         ) : (
-          <span className={`max-w-[100%] min-w-0 truncate font-bold text-white ${HEADER_TYPE}`}>
+          <span className={`max-w-[100%] min-w-0 truncate emphasis-strong text-white ${HEADER_TYPE}`}>
             {name}
           </span>
         )}
         {qualifier && (
           <span
-            className="max-w-[100%] min-w-0 truncate font-mono text-ui text-dialog-hint mouse:text-meta"
+            className="max-w-[100%] min-w-0 truncate face-app type-compact-control text-dialog-hint"
             title={qualifierTitle}
           >
             {qualifier}
@@ -399,7 +399,7 @@ export function ProjectCrumb({
       <span aria-hidden className={`pointer-events-none mr-1.5 ${LIST_MARK} [&_svg]:size-3.5`}>
         <FolderIcon open={disclosure?.isOpen ?? false} />
       </span>
-      <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate text-body font-semibold text-white" title={name}>
+      <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-copy emphasis-heading text-white" title={name}>
         {name}
       </span>
       {counts && (
@@ -462,7 +462,7 @@ export function Pager({
       </span>
       {step(page - 1, true)}
       <label
-        className={`group grid min-h-11 min-w-11 items-center font-mono text-ui tabular-nums mouse:min-h-6 mouse:min-w-6 mouse:text-meta ${disabled ? 'cursor-not-allowed text-muted' : 'cursor-text text-white'}`}
+        className={`group grid min-h-11 min-w-11 items-center face-app type-compact-control figures-table mouse:min-h-6 mouse:min-w-6 ${disabled ? 'cursor-not-allowed text-muted' : 'cursor-text text-white'}`}
       >
         <span aria-hidden="true" className="invisible col-start-1 row-start-1">
           {pageCount}/{pageCount}
@@ -588,7 +588,7 @@ export function HeaderMeta({
 }) {
   return (
     <span
-      className={`flex items-center gap-2 font-mono font-bold ${variant === 'set' ? 'text-meta text-white' : 'text-chip text-dialog-hint'}`}
+      className={`flex items-center gap-2 face-app emphasis-strong ${variant === 'set' ? 'type-navigation-caption text-white' : 'type-navigation-badge text-dialog-hint'}`}
     >
       {/* Hidden from a reader who HEARS the line: the dot is punctuation between two runs of
           text, and "Groups dot 2 groups" is not what the eye is being told. */}
@@ -628,7 +628,7 @@ export function HeaderTally({
 }) {
   const noun = count === 1 ? unit : `${unit}s`;
   return (
-    <span className={`whitespace-nowrap font-mono tracking-[0.08em] capitalize ${className}`}>
+    <span className={`whitespace-nowrap face-app spacing-group capitalize ${className}`}>
       {count} {noun}
     </span>
   );
@@ -678,7 +678,7 @@ export function ProjectStatusCounts({
 
   return statuses.map((status, index) => {
     const label = (
-      <span className={`font-bold ${sessionStatusTone(status.label)}`}>
+      <span className={`emphasis-strong ${sessionStatusTone(status.label)}`}>
         {status.count} {status.label}
       </span>
     );
@@ -766,8 +766,8 @@ export function MachineTab({
         isDown
           ? 'before:bg-err text-err-ink focus-visible:outline-err-ink'
           : isOn
-            ? 'before:bg-ok font-bold text-white focus-visible:outline-white'
-            : 'before:bg-machine-tab-mark font-medium text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
+            ? 'before:bg-ok emphasis-strong text-white focus-visible:outline-white'
+            : 'before:bg-machine-tab-mark emphasis-label text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
       )}
       type="button"
       aria-pressed={isDown ? undefined : isOn}
@@ -785,8 +785,8 @@ export function MachineTab({
         <span
           aria-hidden="true"
           className={cn(
-            'inline-flex h-4 min-w-4 items-center justify-center px-1 text-meta',
-            isOn ? 'bg-accent font-bold text-accent-foreground' : 'bg-machine-tab-news font-semibold text-white',
+            'inline-flex h-4 min-w-4 items-center justify-center px-1 type-navigation-caption',
+            isOn ? 'bg-accent emphasis-strong text-accent-foreground' : 'bg-machine-tab-news emphasis-heading text-white',
           )}
         >
           {unread}
@@ -907,7 +907,7 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left text-body font-medium text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-11 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         {isBusy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
@@ -932,7 +932,7 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left text-body font-medium text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         <SearchIcon className="size-3.5" />
@@ -966,7 +966,7 @@ export function ProjectsHeader({
           label="Project list options"
           variant="band"
           align="start"
-          className="gap-1 font-mono text-ui font-medium text-dialog-hint"
+          className="gap-1 face-app type-navigation-detail emphasis-label text-dialog-hint"
           icon={<span className="flex items-center gap-1">Projects<DropdownChevronIcon className="size-3" /></span>}
           items={[
             { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-3.5" /> },

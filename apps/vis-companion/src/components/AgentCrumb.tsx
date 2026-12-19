@@ -43,7 +43,7 @@ export const agentStep = (agent: Subagent, agents: readonly Subagent[]): AgentSt
 export function PathStep({ step }: { step: AgentStep }) {
   return (
     <>
-      {step.role && <span className={`uppercase ${step.role.ink}`}>{step.role.text}</span>}
+      {step.role && <span className={`casing-heading ${step.role.ink}`}>{step.role.text}</span>}
       {step.role && step.label && (
         <>
           {' '}

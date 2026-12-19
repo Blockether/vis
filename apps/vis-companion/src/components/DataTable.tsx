@@ -410,11 +410,11 @@ export const DataTable = memo(function DataTable({
 
   return (
     <div
-      className={`${fill ? 'h-full w-full' : `${compact ? 'my-2' : 'my-3'} w-fit max-w-full`} flex max-h-full min-h-0 flex-col overflow-hidden font-mono text-meta text-code-foreground [-webkit-text-size-adjust:none] [text-size-adjust:none] ${SHEET} ${frameless ? '' : 'border border-edge-strong'}`}
+      className={`${fill ? 'h-full w-full' : `${compact ? 'my-2' : 'my-3'} w-fit max-w-full`} flex max-h-full min-h-0 flex-col overflow-hidden face-app type-caption text-code-foreground [-webkit-text-size-adjust:none] [text-size-adjust:none] ${SHEET} ${frameless ? '' : 'border border-edge-strong'}`}
     >
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-b border-edge-strong bg-panel px-2 py-1.5">
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          {isNameShown ? <span className="min-w-0 truncate font-semibold text-white">{label}</span> : null}
+          {isNameShown ? <span className="min-w-0 truncate emphasis-heading text-white">{label}</span> : null}
           <span className="shrink-0 text-dialog-hint">{shape}</span>
         </span>
         <span className="shrink-0 text-dialog-hint" aria-live="polite">
@@ -427,10 +427,10 @@ export const DataTable = memo(function DataTable({
 
       {cell !== null && (
         <div className="flex items-start gap-2 border-b border-edge bg-panel-2 px-2 py-1.5">
-          <span className="shrink-0 pt-0.5 text-chip text-dialog-hint">
+          <span className="shrink-0 pt-0.5 type-badge text-dialog-hint">
             {`${header[cell.col] ?? ''}, row ${cell.row + 1}`}
           </span>
-          <pre className="max-h-20 min-w-0 flex-1 overflow-auto text-meta break-all whitespace-pre-wrap text-code-foreground">
+          <pre className="max-h-20 min-w-0 flex-1 overflow-auto type-caption break-all whitespace-pre-wrap text-code-foreground">
             {focused === '' ? 'NULL' : focused}
           </pre>
           <Button
@@ -445,7 +445,7 @@ export const DataTable = memo(function DataTable({
 
       {paged && (
         <div className="flex flex-wrap items-center gap-2 border-b border-edge bg-panel px-2 py-1">
-          <label className="flex shrink-0 items-center gap-1 text-ui text-code-foreground">
+          <label className="flex shrink-0 items-center gap-1 type-detail text-code-foreground">
             Rows
             <Select
               value={String(pageSize)}
@@ -460,10 +460,10 @@ export const DataTable = memo(function DataTable({
               ]}
             />
           </label>
-          <span className="min-w-0 flex-1 truncate text-ui text-code-foreground">
+          <span className="min-w-0 flex-1 truncate type-detail text-code-foreground">
             {`${range.first}–${range.last} of ${ordered.length}`}
           </span>
-          <span className="hidden shrink-0 text-chip text-muted sm:inline">PgUp/PgDn</span>
+          <span className="hidden shrink-0 type-badge text-muted sm:inline">PgUp/PgDn</span>
           <Button
             variant="outline"
             size="sm"
@@ -473,7 +473,7 @@ export const DataTable = memo(function DataTable({
           >
             Prev
           </Button>
-          <span className="shrink-0 text-ui tabular-nums text-code-foreground">{`Page ${current + 1}/${pages}`}</span>
+          <span className="shrink-0 type-detail figures-table text-code-foreground">{`Page ${current + 1}/${pages}`}</span>
           <Button
             variant="outline"
             size="sm"
@@ -499,7 +499,7 @@ export const DataTable = memo(function DataTable({
             aria-rowcount={ordered.length + 1}
             aria-colcount={header.length + 1}
             aria-activedescendant={cell === null ? undefined : cellId(cell.row, cell.col)}
-            className={`w-max min-w-full border-collapse font-mono text-meta text-code-foreground focus-visible:outline-2 focus-visible:outline-accent ${
+            className={`w-max min-w-full border-collapse face-app type-caption text-code-foreground focus-visible:outline-2 focus-visible:outline-accent ${
               frameless ? '' : '[&>tbody>tr:last-child>td]:border-b-0'
             }`}
           >
@@ -510,7 +510,7 @@ export const DataTable = memo(function DataTable({
                     variant="plain"
                     nativeClick
                     // The select-all mark aligns with the row numbers.
-                    className="h-full w-full px-2 text-right text-chip font-bold text-code-foreground"
+                    className="h-full w-full px-2 text-right type-badge emphasis-strong text-code-foreground"
                     tabIndex={-1}
                     onClick={toggleAll}
                     aria-label={
@@ -539,7 +539,7 @@ export const DataTable = memo(function DataTable({
                       // A sort control keeps its glyph next to the column label.
                       onClick={() => toggleSort(index)}
                       aria-label={`Sort by ${cellLabel || `column ${index + 1}`}`}
-                      className={cn('flex h-full w-full max-w-[34ch] items-center gap-1 px-2 text-meta font-semibold text-code-foreground', aligns[index] ? 'justify-end' : 'justify-start')}
+                      className={cn('flex h-full w-full max-w-[34ch] items-center gap-1 px-2 type-caption emphasis-heading text-code-foreground', aligns[index] ? 'justify-end' : 'justify-start')}
                     >
                       <span className="truncate">{cellLabel || ' '}</span>
                       <SortIcon
@@ -568,7 +568,7 @@ export const DataTable = memo(function DataTable({
                         variant="plain"
                         nativeClick
                         // A row number and its selection mark share the same cell.
-                        className="flex h-full w-full items-center justify-end px-2 text-chip tabular-nums text-dialog-hint"
+                        className="flex h-full w-full items-center justify-end px-2 type-badge figures-table text-dialog-hint"
                         tabIndex={-1}
                         aria-pressed={picked}
                         aria-label={`Select row ${range.first + offset}`}
@@ -591,10 +591,10 @@ export const DataTable = memo(function DataTable({
                         >
                           <span
                             className={`block max-w-[34ch] truncate px-2 whitespace-nowrap ${
-                              aligns[index] ? 'text-right tabular-nums' : 'text-left'
+                              aligns[index] ? 'text-right figures-table' : 'text-left'
                             }`}
                           >
-                            {value === '' ? <span className="text-muted italic">NULL</span> : value}
+                            {value === '' ? <span className="text-muted slant-aside">NULL</span> : value}
                           </span>
                         </td>
                       );
@@ -606,7 +606,7 @@ export const DataTable = memo(function DataTable({
                 <tr>
                   <td
                     colSpan={Math.max(1, header.length) + 1}
-                    className="px-2 py-2 text-center text-meta text-muted"
+                    className="px-2 py-2 text-center type-caption text-muted"
                   >
                     No rows
                   </td>

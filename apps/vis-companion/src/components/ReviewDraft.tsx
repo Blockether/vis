@@ -34,7 +34,7 @@ export function ActionStatus({ status, isOnBand = false }: ActionStatusProps) {
   return (
     <span
       role="status"
-      className={`font-mono text-ui ${isOnBand ? 'font-bold text-inherit' : STATUS_INK[status]}`}
+      className={`face-app type-detail ${isOnBand ? 'emphasis-strong text-inherit' : STATUS_INK[status]}`}
     >
       {APP_ACTION_WORDS[status]}
     </span>
@@ -146,7 +146,7 @@ export function DraftEditor({
           onFocus={() => setFocused(true)}
           rows={1}
           placeholder={placeholder}
-          className="field-sizing-content min-h-0 min-w-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-1 py-2 font-mono text-ui transition-none focus:ring-0 disabled:text-muted"
+          className="field-sizing-content min-h-0 min-w-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-1 py-2 face-app type-detail transition-none focus:ring-0 disabled:text-muted"
           value={text}
           aria-invalid={isTooLong || Boolean(failureReason) || undefined}
           aria-label={label}
@@ -172,7 +172,7 @@ export function DraftEditor({
         <p role="status" className="text-err-ink">Use at most {maxLength} characters.</p>
       )}
       {failureReason ? (
-        <p role="alert" className="break-words font-mono text-ui text-err-ink">{failureReason}</p>
+        <p role="alert" className="break-words face-app type-detail text-err-ink">{failureReason}</p>
       ) : <ActionStatus status={status} />}
     </form>
   );

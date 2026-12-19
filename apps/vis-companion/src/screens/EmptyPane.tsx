@@ -17,7 +17,7 @@ export function EmptyPane({ navigation }: { navigation: ReactNode }) {
     >
       <header data-session-header data-tauri-drag-region className={`min-h-11 gap-0 mouse:min-h-9 window-top:min-h-12 ${sessionBarClass()}`}>
         {navigation}
-        <h1 className="self-center pl-4 text-title font-semibold text-white mouse:text-body">Chat</h1>
+        <h1 className="self-center pl-4 type-pane-heading emphasis-heading text-white">Chat</h1>
       </header>
       <div className="grid min-h-0 flex-1 place-items-center px-4 py-6 text-center">
         <Text as="p" variant="description">Open a session from the list.</Text>

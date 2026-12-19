@@ -33,20 +33,20 @@ const POLISH = `
 [role=group][aria-label=Machines] button { border-color: transparent; background: transparent; padding-inline: 0.25rem; }
 [role=group][aria-label=Machines] button::before { content: ''; width: 6px; height: 6px; border-radius: 9999px; background: var(--color-ok, #16a34a); }
 [role=group][aria-label=Machines] button span::before, [role=group][aria-label=Machines] button span::after { content: none; }
-[role=group][aria-label=Machines] button span { font-style: normal; }
+[role=group][aria-label=Machines] button span { font-style: var(--preview-upright); }
 /* Project: one height, the count a plain number phrase, not spaced caps. */
 section[data-project-root] > header { min-height: 2.75rem; }
-section[data-project-root] > header [class*="tracking-"] { letter-spacing: 0; text-transform: none; }
+section[data-project-root] > header [class*="spacing-"] { letter-spacing: var(--preview-spacing); text-transform: none; }
 /* No Groups band: the coloured rails already say it. */
 section[data-project-root] .bg-set-groups.min-h-11 { display: none; }
 /* Loose sessions: a quiet caption instead of a full band. */
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 1.75rem; background: transparent; border-bottom-color: transparent; }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dialog-hint); font-weight: 500; }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-size: var(--preview-caption); letter-spacing: var(--preview-group-spacing); text-transform: uppercase; color: var(--dialog-hint); font-weight: var(--preview-label); }
 /* Group band: taller than its rows, the name one step heavier. */
 section[data-project-root] .bg-set-groups.items-stretch { min-height: 2.25rem; }
-section[data-project-root] .bg-set-groups.items-stretch [title] { font-weight: 700; }
+section[data-project-root] .bg-set-groups.items-stretch [title] { font-weight: var(--preview-strong); }
 /* Rows: no hash; the menu shows on hover or focus only. */
-section[data-project-root] .truncate.tabular-nums { display: none; }
+section[data-project-root] .truncate.figures-table { display: none; }
 @media (hover: hover) {
   section[data-project-root] .bg-set-groups button[aria-label^="Actions for"] { opacity: 0; }
   section[data-project-root] .bg-set-groups:hover button[aria-label^="Actions for"],
@@ -59,28 +59,28 @@ const SEPARATE: Record<string, string> = {
   /* A strip of page paper cuts the groups from the loose sessions; the caption keeps its menu. */
   gap: `
 section[data-project-root] .bg-set-sessions.min-h-11 { margin-top: 0.75rem; min-height: 2rem; border-top: 1px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge); box-shadow: 0 -0.75rem 0 0 var(--color-page); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: 600; color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-heading); color: var(--fg); }
 `,
   /* No gap: a band as tall as a group band, with a heavy top rule, in the project header's ink. */
   next: `
-[role=group][aria-label=Machines] button .italic { display: none; }
+[role=group][aria-label=Machines] button .slant-aside { display: none; }
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: 700; color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
 `,
   /* Machine tab: square, solid paper, no frame. The chosen one is darker and bold; the others are
      a lighter paper, and their count is a pale yellow so only the chosen machine's news is loud. */
   chip: `
 [role=group][aria-label=Machines] { gap: 0.375rem; }
-[role=group][aria-label=Machines] button .italic { display: none; }
-[role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: 0.75rem; font-weight: 500; color: var(--dim); background: color-mix(in oklab, var(--fg) 5%, var(--surface)); }
+[role=group][aria-label=Machines] button .slant-aside { display: none; }
+[role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: 0.75rem; font-weight: var(--preview-label); color: var(--dim); background: color-mix(in oklab, var(--fg) 5%, var(--surface)); }
 [role=group][aria-label=Machines] button:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 9%, var(--surface)); }
 [role=group][aria-label=Machines] button::before { border-radius: 0; }
-[role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--fg); font-weight: 700; background: color-mix(in oklab, var(--fg) 14%, var(--surface)); }
+[role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--fg); font-weight: var(--preview-strong); background: color-mix(in oklab, var(--fg) 14%, var(--surface)); }
 [role=group][aria-label=Machines] button[aria-pressed=false]::before { background: color-mix(in oklab, var(--fg) 30%, var(--surface)); }
-[role=group][aria-label=Machines] button .bg-accent { border-radius: 0; height: 1rem; min-width: 1rem; padding-inline: 0.25rem; font-size: 11px; line-height: 1; }
-[role=group][aria-label=Machines] button[aria-pressed=false] .bg-accent { background: color-mix(in oklab, var(--primary) 28%, var(--surface)); color: var(--fg); font-weight: 600; }
+[role=group][aria-label=Machines] button .bg-accent { border-radius: 0; height: 1rem; min-width: 1rem; padding-inline: 0.25rem; font-size: var(--preview-detail); line-height: var(--preview-badge-line); }
+[role=group][aria-label=Machines] button[aria-pressed=false] .bg-accent { background: color-mix(in oklab, var(--primary) 28%, var(--surface)); color: var(--fg); font-weight: var(--preview-heading); }
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: 700; color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
 `,
   /* Rows A: no Groups band, no hash, no turn count. Two lines stay; the second is the time only. */
   rowsA: `
@@ -124,12 +124,12 @@ section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)
   /* Plain: the Sessions band is drawn as a group band (same paper, height and rule); loose rows have no rail. */
   plain: `
 section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-groups); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; }
-section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: 700; }
+section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: var(--preview-strong); }
 `,
   /* Ink: the same band, and the loose set carries a rail in text ink, so it reads as the set without a colour. */
   ink: `
 section[data-project-root] [class*="border-t-2"].bg-project-header { background: var(--color-set-groups); border-top-width: 1px; border-top-color: var(--color-edge-strong); min-height: 2.5rem; box-shadow: inset 0.25rem 0 0 0 var(--fg); }
-section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: 700; }
+section[data-project-root] [class*="border-t-2"].bg-project-header > span:first-child { font-weight: var(--preview-strong); }
 section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)) { box-shadow: inset 0.25rem 0 0 0 var(--fg); }
 `,
   /* Mark: the chosen machine wears the app's own "you are here" paper (--color-standing), not grey. */
@@ -138,7 +138,7 @@ section[data-project-root] .group.flex.items-stretch:not(:has(> span > span.w-1)
 `,
   band: `
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
-section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: 700; color: var(--fg); }
+section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
 `,
 };
 

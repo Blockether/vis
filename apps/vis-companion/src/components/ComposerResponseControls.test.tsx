@@ -60,9 +60,9 @@ describe('composer response controls', () => {
     const model = screen.getByRole('button', { name: 'Change provider and model' });
     // User report: like Codex, a spoken name and the level in a lighter ink.
     expect(model).toHaveTextContent('Claude Opus 5.5Balanced');
-    expect(within(model).getByText('Claude Opus 5.5')).toHaveClass('font-medium');
+    expect(within(model).getByText('Claude Opus 5.5')).toHaveClass('emphasis-label');
     expect(within(model).getByText('Balanced')).toHaveClass('text-dialog-hint');
-    expect(within(model).getByText('Balanced')).not.toHaveClass('italic');
+    expect(within(model).getByText('Balanced')).not.toHaveClass('slant-aside');
     expect(model).not.toHaveTextContent('anthropic-coding-plan');
     expect(model).toHaveAttribute('title', 'anthropic-coding-plan/claude-opus-5-5');
     expect(within(model).getByTestId('mark')).toBeInTheDocument();

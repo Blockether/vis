@@ -21,15 +21,15 @@ import { cn } from '@/lib/utils';
 
 // Each day fills its cell and keeps the focus ring inside it.
 const CALENDAR_DAY_CLASS =
-  'relative grid h-10 place-items-center text-body tabular-nums outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none mouse:h-8 mouse:text-ui';
+  'relative grid h-10 place-items-center type-calendar figures-table outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset motion-reduce:transition-none mouse:h-8';
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left font-mono text-ui text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none";
+  "relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
-  'h-8 w-9 rounded-none border border-field-edge bg-input text-center font-mono text-body tabular-nums text-white transition-[border-color,box-shadow] duration-150 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:h-7 mouse:text-ui';
+  'h-8 w-9 rounded-none border border-field-edge bg-input text-center face-app type-calendar figures-table text-white transition-[border-color,box-shadow] duration-150 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:h-7';
 
 const DAY_MS = 86_400_000;
 
@@ -197,13 +197,13 @@ export function Calendar({
   };
 
   return (
-    <div className="flex select-none flex-col font-mono text-white">
+    <div className="flex select-none flex-col face-app text-white">
       <div className="flex items-center gap-1 pb-1">
-        <span id={titleId} aria-live="polite" className="min-w-0 flex-1 truncate pl-1.5 text-title font-bold">
+        <span id={titleId} aria-live="polite" className="min-w-0 flex-1 truncate pl-1.5 type-control-title emphasis-strong">
           {monthTitle(month)}
         </span>
         {month !== monthOf(today) && (
-          <Button variant="calendar-nav" className="text-meta font-bold uppercase" onClick={() => move(today)}>
+          <Button variant="calendar-nav" className="type-control-caption emphasis-strong casing-heading" onClick={() => move(today)}>
             Today
           </Button>
         )}
@@ -225,7 +225,7 @@ export function Calendar({
               key={name.long}
               role="columnheader"
               aria-label={name.long}
-              className="grid h-7 place-items-center text-meta font-bold uppercase text-dialog-hint mouse:h-6"
+              className="grid h-7 place-items-center type-control-caption emphasis-strong casing-heading text-dialog-hint mouse:h-6"
             >
               {name.short}
             </span>
@@ -239,11 +239,11 @@ export function Calendar({
               const isToday = day === today;
               const isUnavailable = isBefore(day);
               const dayFace = isChosen
-                ? 'bg-accent font-bold text-accent-foreground'
+                ? 'bg-accent emphasis-strong text-accent-foreground'
                 : isUnavailable
                   ? 'text-muted opacity-50'
                   : isToday
-                    ? 'font-bold text-accent-ink'
+                    ? 'emphasis-strong text-accent-ink'
                     : 'text-white hover:text-accent-ink';
               return (
                 <span key={day} role="gridcell" aria-selected={isChosen} className="grid">
@@ -380,7 +380,7 @@ export function TimeField({
 }) {
   const minuteRef = useRef<HTMLInputElement>(null);
   return (
-    <span role="group" aria-label="Time" className="inline-flex items-center gap-1 font-mono text-body text-dialog-hint">
+    <span role="group" aria-label="Time" className="inline-flex items-center gap-1 face-app type-control-copy text-dialog-hint">
       <TimeSegment
         label="Hours"
         value={hour}
@@ -514,7 +514,7 @@ export function DateTimeField({
             <>
               {dayLabel(day)}
               <span className="px-1.5 text-dialog-hint">·</span>
-              <span className="tabular-nums">
+              <span className="figures-table">
                 {pad(hour)}:{pad(minute)}
               </span>
             </>
@@ -549,7 +549,7 @@ export function DateTimeField({
                 onValueChange={(next) => commit(next, hour, minute)}
               />
               <div className="mt-2 flex items-center gap-2 border-t border-edge pt-2">
-                <span className="pl-1.5 font-mono text-meta font-bold uppercase text-dialog-hint">Time</span>
+                <span className="pl-1.5 face-app type-control-caption emphasis-strong casing-heading text-dialog-hint">Time</span>
                 <TimeField
                   hour={hour}
                   minute={minute}
