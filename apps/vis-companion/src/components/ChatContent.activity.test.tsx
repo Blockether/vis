@@ -88,6 +88,29 @@ function trace(turn: RunningTurn) {
   );
 }
 
+it('drops empty tabs when a step loses its content', () => {
+  const step = (filled: boolean) => {
+    const activity = snapshot('failed');
+    if (!filled) activity.rows = [];
+    return <IterationTrace whole iterations={[{
+      id: 'step',
+      thinking: filled ? 'Checking the gateway.' : '  ',
+      forms: [{
+        source: filled ? 'check()' : ' ',
+        stdout: filled ? 'details' : '\n',
+        error: { message: 'Check failed' },
+        activity,
+      }],
+    }]} />;
+  };
+  const view = renderOpenSteps(step(true));
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+  expect(tabs()).toEqual(['Activity', 'Thinking', 'Output', 'Failures']);
+  view.rerender(step(false));
+  expect(tabs()).toEqual(['Failures']);
+  expect(screen.getByRole('tab', { name: 'Failures', selected: true })).toBeVisible();
+});
+
 it.each(['Output', 'Thinking'])('shows %s without Activity until the first operation', (tab) => {
   const turn = start();
   if (tab === 'Thinking') turn.iterations[0].thinking = 'Checking the gateway.';

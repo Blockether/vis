@@ -3192,7 +3192,9 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
     if (chunk.kind === 'cards') continue;
     for (const form of chunk.forms) {
       if (isFailure(form)) failures.push(form);
-      activity ||= hasOperations(form.activity);
+      const history = form.activity?.history;
+      activity ||= Boolean(form.activity?.rows.length ||
+        (history && history.total > 0 && (history.after > 0 || history.next_after !== null)));
       code ||= Boolean(formCode(form));
       results ||= Boolean(form.stdout?.trimEnd()) && !hiddenForm(form);
     }
@@ -3763,7 +3765,7 @@ const TraceSegment = memo(function TraceSegment({
         </StepDigest>
       )}
       {open && digest && (
-        <DigestPanels chunks={chunks} hasRun={hasRun} thinking={thinking}>
+        <DigestPanels chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
           {(panel) => chunks.map((chunk) => {
             return (
               <div key={chunk.key} hidden={panel === 'failures'} className="relative min-w-0">
