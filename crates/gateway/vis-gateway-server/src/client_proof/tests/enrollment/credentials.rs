@@ -224,9 +224,24 @@ fn rotation_record(bytes: &[u8]) -> Record {
     }
 }
 
+fn worker_ledger(dir: &std::path::Path, gateway: IdentityId) -> Credentials {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let slot =
+            crate::identity_files::bootstrap::CredentialAnchor::open(&dir.join("anchor"), gateway)
+                .unwrap();
+        Credentials::open(&dir.join("ledger"), slot).unwrap()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = gateway;
+        ledger(dir).unwrap()
+    }
+}
+
 fn worker(phase: &str, dir: &std::path::Path) {
-    let mut db = ledger(dir).unwrap();
     let gateway = history(Kind::Gateway, 1, 2);
+    let mut db = worker_ledger(dir, gateway.id());
     let human = history(Kind::Human, 3, 4);
     let mut first = history(Kind::Client, 5, 6);
     let mut registry = host(&gateway);
@@ -335,8 +350,24 @@ fn credential_ledger_across_processes() {
         human: &human,
         client: &other,
     };
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        for name in ["anchor", "ledger"] {
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(dir.join(name))
+                .unwrap();
+        }
+        crate::identity_files::bootstrap::CredentialAnchor::provision(
+            &dir.join("anchor"),
+            gateway.id(),
+        )
+        .unwrap();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
-    let mut db = ledger(&dir).unwrap();
+    let mut db = worker_ledger(&dir, gateway.id());
     let t = enroll(&mut db, &mut registry, &a, 5);
     let u = enroll(&mut db, &mut registry, &b, 7);
     let saved = snapshot(&registry.rows[0]);
@@ -352,6 +383,14 @@ fn credential_ledger_across_processes() {
         ("revoke", None),
         ("denied", None),
     ] {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if phase == "revoke" {
+            std::fs::copy(
+                dir.join("ledger/client-credentials.sqlite"),
+                dir.join("backup"),
+            )
+            .unwrap();
+        }
         std::fs::write(dir.join("worker-phase"), phase).unwrap();
         let output = Command::new(env::current_exe().unwrap())
             .args([
@@ -370,9 +409,23 @@ fn credential_ledger_across_processes() {
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{phase}: {output:?}"
         );
-        let db = ledger(&dir).unwrap();
+        let db = worker_ledger(&dir, gateway.id());
         assert_eq!(db.generation(client(t).unwrap(), None).ok(), expected);
         unrelated.validate(&db, u, &b, &registry).unwrap();
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        std::fs::copy(
+            dir.join("backup"),
+            dir.join("ledger/client-credentials.sqlite"),
+        )
+        .unwrap();
+        let slot = crate::identity_files::bootstrap::CredentialAnchor::open(
+            &dir.join("anchor"),
+            gateway.id(),
+        )
+        .unwrap();
+        assert!(Credentials::open(&dir.join("ledger"), slot).is_err());
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -13,7 +13,9 @@ use std::{
 };
 use vis_gateway_core::ports::identity::IdentityFiles;
 
+mod anchor;
 mod owner;
+pub use anchor::CredentialAnchor;
 pub use owner::Invitation;
 
 const INTENT: &CStr = c"installation.intent";

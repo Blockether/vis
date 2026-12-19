@@ -10,7 +10,7 @@ use vis_gateway_core::ports::identity::{IdentityFiles, IdentitySecrets, StoreErr
 use zeroize::Zeroizing;
 
 mod registry;
-pub use registry::{Invitation, Startup};
+pub use registry::{CredentialAnchor, Invitation, Startup};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Installation {
