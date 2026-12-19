@@ -5715,8 +5715,8 @@ export class GatewayClient {
   }
 
   /** Add an empty project root to the gateway's project inventory, idempotently. */
-  async ensureProject(root: string): Promise<void> {
-    await this.request('POST', '/v1/projects/actions/ensure', { root });
+  async ensureProject(root: string): Promise<Project> {
+    return this.request<Project>('POST', '/v1/projects/actions/ensure', { root });
   }
 
   /**
@@ -5792,6 +5792,20 @@ export class GatewayClient {
     if (!held || goal.revision > held.revision) writeSnapshot(key, goal);
     if (!previous) return null;
     return this.absorbSessionRow(sid, { ...previous, goal });
+  }
+
+  async switchSessionProject(sid: string, root: string | null, projectId: string | null): Promise<Session> {
+    const path = `/v1/sessions/${encodeURIComponent(sid)}`;
+    // Changing the root also moves a filed session. Loose sessions need a separate assignment.
+    if (root) {
+      const previous = this.cachedSession(sid);
+      const row = await this.request<Session>('PATCH', path, { root });
+      fileFolders(this).forget(sid);
+      this.forgetProjectHeads(sid, previous?.root ?? undefined);
+      const updated = this.absorbSessionRow(sid, row);
+      if (row.project_id === projectId) return updated;
+    }
+    return this.absorbSessionRow(sid, await this.request<Session>('PATCH', path, { project_id: projectId }));
   }
 
   /** Rename a session. The gateway echoes the updated meta row. */

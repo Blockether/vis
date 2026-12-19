@@ -294,7 +294,8 @@ import { App } from '@capacitor/app';
 import { OpenPathContext, ReviewPathContext } from '../lib/open-path';
 import { OpenSessionContext, SessionLinksContext } from '../lib/open-session';
 import { projectPath, sessionIsArchived } from '../lib/fleet';
-import { projectName, rootRelativePath } from '../lib/path';
+import { WelcomeProjectPicker } from '../components/WelcomeProjectPicker';
+import { rootRelativePath } from '../lib/path';
 import { SessionRootsContext } from '../lib/session-roots';
 import { randomUuid } from '../lib/uuid';
 import { cn } from '@/lib/utils';
@@ -7425,22 +7426,11 @@ export function SessionScreen({
                     <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-(--layout-md) text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
                       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
                       <div className="mt-(--layout-lg) max-w-md">
-                        <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">
-                          {projectName(session?.root) ? (
-                            <>
-                              What's next in{' '}
-                              <span
-                                data-project-name=""
-                                className="underline decoration-brand-yellow decoration-4 underline-offset-4 [text-decoration-skip-ink:none]"
-                              >
-                                {projectName(session?.root)}
-                              </span>
-                              ?
-                            </>
-                          ) : (
-                            "What's next?"
-                          )}
-                        </h2>
+                        {session ? (
+                          <WelcomeProjectPicker key={sid} client={client} session={session} onChange={setSession} />
+                        ) : (
+                          <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">What's next?</h2>
+                        )}
                         <p className="mt-(--layout-xs) type-session-copy text-balance text-dialog-hint">
                           Describe a change, ask about the code, or paste a screenshot.
                         </p>

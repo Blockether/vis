@@ -1069,3 +1069,25 @@ describe('composer response controls', () => {
     expect(knob('Speed')).toBeNull();
   });
 });
+
+it('searches projects and changes the empty session in place', async () => {
+  const session = sessionFixture({ root: '/work/vis', project_id: 'a' });
+  const switchSessionProject = vi.fn(async () => ({ ...session, root: '/work/docs', project_id: 'b' }));
+  renderSessionScreen({ session, client: {
+    transcript: async () => [],
+    listProjectCatalog: async () => ({ projects: [
+      { id: 'a', name: 'vis', root: '/work/vis' },
+      { id: 'b', name: 'docs', root: '/work/docs' },
+    ] }),
+    switchSessionProject,
+  } });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'vis' }));
+  const panel = within(screen.getByRole('dialog', { name: 'Switch project' }));
+  expect(panel.getByRole('button', { name: 'vis' })).toHaveAttribute('aria-current', 'true');
+  await user.type(panel.getByRole('searchbox'), 'DOC');
+  expect(panel.queryByText('vis')).toBeNull();
+  await user.click(panel.getByText('docs'));
+  expect(switchSessionProject).toHaveBeenCalledWith(session.id, '/work/docs', 'b');
+  expect(await screen.findByRole('button', { name: 'docs' })).toBeVisible();
+});

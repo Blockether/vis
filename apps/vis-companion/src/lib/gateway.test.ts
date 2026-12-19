@@ -2851,3 +2851,22 @@ it('reads one setting through the batch route and keeps its row status', async (
   );
   await expect(client.setting('missing')).rejects.toMatchObject({ status: 404, message: 'Unknown setting' });
 });
+
+it('files a loose session in its new folder and can detach it without changing folders', async () => {
+  const loose = { id: 's1', root: '/work/docs', project_id: null };
+  const filed = { ...loose, project_id: 'p1' };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json(loose))
+    .mockResolvedValueOnce(Response.json(filed))
+    .mockResolvedValueOnce(Response.json(loose));
+  vi.stubGlobal('fetch', fetchMock);
+  const { GatewayClient } = await import('./gateway');
+  const client = new GatewayClient(conn);
+  await client.switchSessionProject('s1', loose.root, filed.project_id);
+  expect(client.cachedSession('s1')).toMatchObject(filed);
+  await client.switchSessionProject('s1', null, null);
+  expect(client.cachedSession('s1')).toMatchObject(loose);
+  expect(fetchMock.mock.calls.map(([, request]) => JSON.parse(request.body))).toEqual([
+    { root: loose.root }, { project_id: filed.project_id }, { project_id: null },
+  ]);
+});
