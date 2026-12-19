@@ -728,6 +728,7 @@ describe('a mouse while the pen is out', () => {
     box.getBoundingClientRect = () => new DOMRect(410, 230, parseFloat(box.style.width) * 3, 24);
     act(() => trigger.click());
     const menu = toolbar.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+    expect(menu.firstElementChild).toContainElement(control('Move menu'));
     Object.defineProperty(menu, 'offsetHeight', { value: 128 });
     Object.defineProperty(menu, 'offsetWidth', { value: 296 });
     await act(async () => { stage.dataset.layout = 'center'; });
@@ -789,6 +790,7 @@ describe('a mouse while the pen is out', () => {
     act(() => trigger.click());
     const handle = control('Move menu');
     const menu = handle.closest<HTMLElement>('[role="menu"]')!;
+    expect(menu.firstElementChild).toContainElement(handle);
     Object.defineProperties(menu, { offsetWidth: { value: 300 }, offsetHeight: { value: 100 } });
     menu.getBoundingClientRect = () => new DOMRect(130, 120, 300, 100);
     const point = (type: string, clientX: number, clientY: number) => act(() => {

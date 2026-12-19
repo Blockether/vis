@@ -477,7 +477,7 @@ export function ImageViewer({
   const colours = (
     <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
       <PaletteIcon className="size-3 text-dialog-hint" />
-      <span className="w-20 shrink-0">Colour</span>
+      <span className={selectionOpen && selection?.fontSize === undefined ? 'shrink-0' : 'w-20 shrink-0'}>Colour</span>
       <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
         color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
     </DropdownMenuItem>
@@ -859,20 +859,17 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
       {open && (
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
           className={cn(settingsClass, 'absolute z-10')}>
-          {onEdit && (
-            <div className="flex items-center pr-(--layout-menu-inset)">
+          <div className="flex items-start pr-(--layout-menu-inset)">
+            {onEdit ? (
               <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title="Edit text" aria-label="Edit text"
                 icon={<TextToolIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
-              {handle}
-            </div>
-          )}
-          {colours}
-          {widthSlider}
-          <div className="flex items-center pr-(--layout-menu-inset)">
-            <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title="Delete" aria-label="Delete selection"
-              icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
-            {!onEdit && handle}
+            ) : colours}
+            <div className="flex min-h-(--layout-menu-row) items-center">{handle}</div>
           </div>
+          {onEdit && colours}
+          {widthSlider}
+          <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
+            icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
         </DropdownMenuContent>
       )}
     </div>
