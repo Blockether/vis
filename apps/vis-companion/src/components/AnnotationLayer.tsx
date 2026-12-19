@@ -27,8 +27,8 @@ import {
   EraserToolIcon,
   PenToolIcon,
   RedoIcon,
+  SearchIcon,
   SelectToolIcon,
-  ShapeToolIcon,
   TextToolIcon,
   UndoIcon,
 } from './icons';
@@ -55,6 +55,8 @@ import { cn } from '@/lib/utils';
 export interface AnnotationSurface {
   /** Match a picture's own pixel grid. Resizing a canvas erases it, so this clears. */
   fit(width: number, height: number): void;
+  crop(x: number, y: number, width: number, height: number): void;
+  undoCrop(): void;
   /** Step back one change. */
   undo(): void;
   redo(): void;
@@ -71,7 +73,7 @@ export interface AnnotationSurface {
    * paints from the moment it arrives, instead of needing a first touch that
    * lands exactly inside the edge.
    */
-  beginAt(clientX: number, clientY: number): void;
+  beginAt(clientX: number, clientY: number): boolean;
   extendTo(clientX: number, clientY: number): void;
   endStroke(): void;
   /** The painted sheet, to compose over the picture it annotates. */
@@ -118,7 +120,14 @@ export function AnnotationLayer({
   onRedoChange?: (available: boolean) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const original = useRef<{ width: number; height: number; strokes: Stroke[] } | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
+  const moving = useRef<{ index: number; origin: Point; stroke: Stroke; changed: boolean } | null>(null);
+  const [selected, setSelected] = useState<{ stroke: Stroke; width: number; height: number } | null>(null);
+  function select(stroke: Stroke | null) {
+    const canvas = canvasRef.current;
+    setSelected(stroke && canvas ? { stroke, width: canvas.width, height: canvas.height } : null);
+  }
   const past = useRef<Stroke[][]>([]);
   const future = useRef<Stroke[][]>([]);
   // The gesture in flight: a pen or shape mark, or an eraser pass.
@@ -136,7 +145,7 @@ export function AnnotationLayer({
   });
 
   function busy(): boolean {
-    return drawingRef.current !== null || erasingRef.current !== null;
+    return moving.current !== null || drawingRef.current !== null || erasingRef.current !== null;
   }
 
   function announce(): void {
@@ -225,9 +234,20 @@ export function AnnotationLayer({
   function startStroke(clientX: number, clientY: number): boolean {
     const canvas = canvasRef.current;
     const { active: on, tool: hand, color: ink, size: scale } = pen.current;
-    if (!on || hand === 'select' || busy() || !canvas) return false;
+    if (!on || busy() || !canvas) return false;
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
+    if (hand === 'select') {
+      const radius = 10 * canvas.width / canvas.getBoundingClientRect().width;
+      let index = strokesRef.current.length - 1;
+      while (index >= 0 && !touchesStroke(strokesRef.current[index], point, radius)) index--;
+      const stroke = strokesRef.current[index];
+      select(stroke ?? null);
+      if (!stroke) return false;
+      moving.current = { index, origin: point, stroke, changed: false };
+      return true;
+    }
+    select(null);
     // A selection that WebKit already made outlives the gesture that made it and
     // keeps growing with the next stroke, so the picture stays washed blue while
     // the pen writes over it. The pen owns the surface: taking the sheet drops
@@ -246,10 +266,11 @@ export function AnnotationLayer({
       return true;
     }
     const stroke: Stroke = {
-      kind: hand === 'shape' ? 'shape' : 'pen',
+      kind: hand === 'pen' ? 'pen' : 'shape',
+      figure: hand === 'ellipse' || hand === 'triangle' ? hand : undefined,
       color: ink,
       width: strokeWidthFor(canvas.width, canvas.height, scale),
-      points: hand === 'shape' ? [point, point] : [point],
+      points: hand === 'pen' ? [point] : [point, point],
     };
     strokesRef.current.push(stroke);
     drawingRef.current = stroke;
@@ -264,6 +285,21 @@ export function AnnotationLayer({
     if (!pen.current.active || !canvas || !busy()) return false;
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
+    const drag = moving.current;
+    if (drag) {
+      const dx = point.x - drag.origin.x;
+      const dy = point.y - drag.origin.y;
+      if (!drag.changed) {
+        if (!dx && !dy) return true;
+        remember();
+        drag.changed = true;
+      }
+      const moved = { ...drag.stroke, points: drag.stroke.points.map(({ x, y }) => ({ x: x + dx, y: y + dy })) };
+      strokesRef.current[drag.index] = moved;
+      select(moved);
+      paint();
+      return true;
+    }
     if (erasingRef.current) {
       erase(point, canvas);
       return true;
@@ -282,6 +318,12 @@ export function AnnotationLayer({
   }
 
   function stopStroke(): boolean {
+    if (moving.current) {
+      if (moving.current.changed) future.current = [];
+      moving.current = null;
+      announce();
+      return true;
+    }
     const pass = erasingRef.current;
     if (pass) {
       erasingRef.current = null;
@@ -308,6 +350,8 @@ export function AnnotationLayer({
     ref,
     (): AnnotationSurface => ({
       fit(width, height) {
+        select(null);
+        moving.current = null;
         const canvas = canvasRef.current;
         if (!canvas || !width || !height) return;
         if (canvas.width === width && canvas.height === height) return;
@@ -322,7 +366,37 @@ export function AnnotationLayer({
         setDraft(null);
         announce();
       },
+      crop(x, y, width, height) {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        if (!original.current) original.current = { width: canvas.width, height: canvas.height, strokes: strokesRef.current };
+        // Keep the marks editable in the new picture's pixel coordinates.
+        strokesRef.current = strokesRef.current.map((stroke) => ({
+          ...stroke,
+          points: stroke.points.map((point) => ({ x: point.x - x, y: point.y - y })),
+        }));
+        canvas.width = width;
+        canvas.height = height;
+        past.current = [];
+        future.current = [];
+        select(null);
+        repaint();
+      },
+      undoCrop() {
+        const canvas = canvasRef.current;
+        const saved = original.current;
+        if (!canvas || !saved) return;
+        original.current = null;
+        canvas.width = saved.width;
+        canvas.height = saved.height;
+        strokesRef.current = saved.strokes;
+        past.current = [];
+        future.current = [];
+        select(null);
+        repaint();
+      },
       undo() {
+        select(null);
         if (busy()) return;
         commitDraft();
         const previous = past.current.pop();
@@ -332,6 +406,7 @@ export function AnnotationLayer({
         repaint();
       },
       redo() {
+        select(null);
         if (busy()) return;
         const next = future.current.pop();
         if (!next) return;
@@ -340,6 +415,9 @@ export function AnnotationLayer({
         repaint();
       },
       clear() {
+        original.current = null;
+        select(null);
+        moving.current = null;
         past.current = [];
         future.current = [];
         strokesRef.current = [];
@@ -351,13 +429,17 @@ export function AnnotationLayer({
       },
       cancelStroke() {
         if (!busy()) return;
+        const drag = moving.current;
+        moving.current = null;
+        select(null);
+        if (drag && !drag.changed) return;
         drawingRef.current = null;
         erasingRef.current = null;
         strokesRef.current = past.current.pop() ?? [];
         repaint();
       },
       beginAt(clientX, clientY) {
-        startStroke(clientX, clientY);
+        return startStroke(clientX, clientY);
       },
       extendTo(clientX, clientY) {
         continueStroke(clientX, clientY);
@@ -435,6 +517,9 @@ export function AnnotationLayer({
         onPointerUp={finish}
         onPointerCancel={finish}
       />
+      {selected && active && tool === 'select' && (
+        <SelectionBox {...selected} />
+      )}
       {draft ? (
         <textarea
           aria-label="Text on image"
@@ -462,22 +547,106 @@ export function AnnotationLayer({
   );
 }
 
+function SelectionBox({ stroke, ...canvas }: { stroke: Stroke; width: number; height: number }) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const { x, y } of stroke.points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  if (stroke.kind === 'text') {
+    const lines = (stroke.text ?? '').split('\n');
+    right += Math.max(...lines.map((line) => line.length)) * textSizeFor(stroke) * 0.6;
+    bottom += lines.length * textSizeFor(stroke) * 1.2;
+  }
+  const pad = stroke.width / 2;
+  return (
+    <div role="img" aria-label="Selected annotation" className="pointer-events-none absolute outline-2 outline-offset-2 outline-accent" style={{
+      left: ((left - pad) / canvas.width) * 100 + '%',
+      top: ((top - pad) / canvas.height) * 100 + '%',
+      width: ((right - left + 2 * pad) / canvas.width) * 100 + '%',
+      height: ((bottom - top + 2 * pad) / canvas.height) * 100 + '%',
+    }} />
+  );
+}
+
 const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'select', label: 'Move', icon: <SelectToolIcon className="size-4" /> },
   { tool: 'pen', label: 'Pen', icon: <PenToolIcon className="size-4" /> },
   { tool: 'text', label: 'Text', icon: <TextToolIcon className="size-4" /> },
-  { tool: 'shape', label: 'Rectangle', icon: <ShapeToolIcon className="size-4" /> },
+  { tool: 'shape', label: 'Rectangle', icon: null },
   { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
 ];
 
 /** The chosen tool, like the chosen colour, is shown by ink, not by a box. */
 const CHOSEN = 'aria-pressed:text-accent-ink';
 
+const figures = [
+  { tool: 'shape', label: 'Rectangle', path: 'M3 5H21V19H3Z' },
+  { tool: 'ellipse', label: 'Ellipse', path: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0' },
+  { tool: 'triangle', label: 'Triangle', path: 'M12 3L22 20H2Z' },
+] as const;
+
+function ShapePicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const current = figures.find((item) => item.tool === tool) ?? figures[0];
+  const stop = () => window.clearTimeout(timer.current);
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (open && event.key === 'Escape') {
+        event.stopImmediatePropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.clearTimeout(timer.current);
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('keydown', escape, true);
+    };
+  }, [open]);
+  return (
+    <div ref={root} className="relative">
+      <Button
+        type="button" size="icon" variant="ghost" className={CHOSEN}
+        nativeClick aria-label={current.label} title="Choose shape" aria-expanded={open} aria-pressed={tool === current.tool}
+        onPointerDown={() => { stop(); timer.current = window.setTimeout(() => setOpen(true), 400); }}
+        onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
+        onContextMenu={(event) => { event.preventDefault(); setOpen(true); }}
+        onClick={() => setOpen(true)}
+      >
+        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
+        <span aria-hidden="true" className="pointer-events-none absolute top-full left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
+      </Button>
+      {open && (
+        <div role="group" aria-label="Shapes" className="absolute top-full left-1/2 z-30 mt-3 grid w-36 -translate-x-1/2 border border-dialog-edge bg-panel p-1 shadow-float">
+          {figures.map((item) => (
+            <Button variant="plain" nativeClick type="button" key={item.tool} aria-label={item.label} className="flex h-11 items-center gap-2 px-2 text-sm hover:text-accent-ink"
+              onClick={() => { onTool(item.tool); setOpen(false); }}>
+              <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The hand: one row of tools, the chosen one in the accent ink. */
 export function ToolPicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
   return (
     <div role="group" aria-label="Drawing tools" className="flex items-center gap-5 mouse:gap-4">
-      {TOOLS.map((item) => (
+      {TOOLS.map((item) => item.tool === 'shape' ? (
+        <ShapePicker key={item.tool} tool={tool} onTool={onTool} />
+      ) : (
         <Button
           key={item.tool}
           type="button"
@@ -585,13 +754,12 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
 }
 
 /**
- * A labelled vertical slider, drawn by hand: the native range drew as a lone
- * pale pill with no track on the light theme. `share` is where the thumb sits,
+ * Phones use a horizontal range. Wide panes have room for a vertical track. `share` is where the thumb sits,
  * 0 at the bottom and 1 at the top; the owner maps it to its own value, so one
  * slider serves a linear nib and a logarithmic zoom. The name sits above the
  * track and the value below it; `top` and `bottom` take the end controls.
  */
-export function VerticalSlider({
+export function EditorSlider({
   label,
   share,
   onShare,
@@ -618,14 +786,23 @@ export function VerticalSlider({
     if (rect?.height) set(1 - (clientY - rect.top) / rect.height);
   };
   return (
-    <div className={cn(
-      'flex w-12 flex-col items-center gap-2 font-mono text-meta text-dialog-hint',
-      top ? '@max-xl:w-auto @max-xl:flex-row-reverse @max-xl:gap-4' : '@max-xl:hidden',
-    )}>
+    <div className="flex h-10 items-center gap-2 font-mono text-meta text-dialog-hint @xl:h-auto @xl:w-12 @xl:flex-col">
+      {top ? <SearchIcon className="size-4 shrink-0 @xl:hidden" /> : <PenToolIcon className="size-4 shrink-0 @xl:hidden" />}
+      <input
+        type="range"
+        aria-label={label}
+        aria-valuetext={valueText}
+        className="h-10 min-w-0 flex-1 appearance-auto accent-accent @xl:hidden"
+        min={0}
+        max={1}
+        step={0.001}
+        value={at}
+        onChange={(event) => set(event.currentTarget.valueAsNumber)}
+      />
       <span aria-hidden="true" className="text-center uppercase tracking-[0.06em] @max-xl:hidden">
         {label}
       </span>
-      {top}
+      <span className="hidden @xl:contents">{top}</span>
       <div
         role="slider"
         tabIndex={0}
@@ -672,8 +849,8 @@ export function VerticalSlider({
           />
         </div>
       </div>
-      {bottom}
-      <span className="tabular-nums @max-xl:order-[-1]">{value ?? valueText}</span>
+      <span className="hidden @xl:contents">{bottom}</span>
+      <span className="tabular-nums">{value ?? valueText}</span>
     </div>
   );
 }
@@ -684,26 +861,11 @@ const MAX_SIZE = 4;
 /** The nib: up is wider. */
 export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
   return (
-    <>
-      <label className="flex h-10 items-center gap-2 font-mono text-meta tabular-nums text-dialog-hint @xl:hidden">
-        <input
-          type="range"
-          aria-label="Stroke width"
-          className="h-10 min-w-0 flex-1 appearance-auto accent-accent"
-          min={MIN_SIZE}
-          max={MAX_SIZE}
-          step={0.1}
-          value={size}
-          onChange={(event) => onSize(event.currentTarget.valueAsNumber)}
-        />
-        {size.toFixed(1)}×
-      </label>
-      <VerticalSlider
-        label="Stroke width"
-        share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
-        onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
-        valueText={`${size.toFixed(1)}×`}
-      />
-    </>
+    <EditorSlider
+      label="Stroke width"
+      share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
+      onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
+      valueText={`${size.toFixed(1)}×`}
+    />
   );
 }

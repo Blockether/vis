@@ -54,7 +54,7 @@ export const ZOOMED_CLASS =
 
 /** What a pen needs from the surface it draws on (`AnnotationSurface` is one). */
 export interface ZoomPen {
-  beginAt(clientX: number, clientY: number): void;
+  beginAt(clientX: number, clientY: number): boolean | void;
   extendTo(clientX: number, clientY: number): void;
   endStroke(): void;
   cancelStroke(): void;
@@ -69,6 +69,8 @@ export interface ZoomSwipe {
 }
 
 export interface ZoomPanOptions {
+  locked?: boolean;
+  selecting?: boolean;
   /** A new value is a new picture: it opens fitted again. */
   resetKey: unknown;
   /**
@@ -200,7 +202,7 @@ export function useZoomPan(options: ZoomPanOptions) {
   /** Fitted to 2x about `point`, and back. The pen holds the picture still. */
   const toggle = useCallback(
     (point: Point) => {
-      if (latest.current.pen) return;
+      if (latest.current.pen && !latest.current.selecting) return;
       apply(toggledZoom(transformRef.current, point, frameCenter()));
     },
     [apply, frameCenter],
@@ -241,10 +243,10 @@ export function useZoomPan(options: ZoomPanOptions) {
       point.y < box.top ||
       point.y > box.bottom;
     const isMovingByMouse = event.pointerType === 'mouse' && isOffPicture;
-    if (pen && !pinching && !isMovingByMouse) {
+    // A selection miss leaves the drag to pan the picture.
+    if (pen && !pinching && !isMovingByMouse && pen.current?.beginAt(point.x, point.y) !== false) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
-      pen.current?.beginAt(event.clientX, event.clientY);
       return;
     }
     // A second finger arrived: the mark the first one was leaving belongs to a
@@ -387,7 +389,7 @@ export function useZoomPan(options: ZoomPanOptions) {
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      if (isDrawingNow()) return;
+      if (latest.current.locked || isDrawingNow()) return;
       direct();
       apply(
         zoomedAbout(
@@ -405,7 +407,7 @@ export function useZoomPan(options: ZoomPanOptions) {
     let baseScale = 1;
     const onGestureStart = (event: SafariGestureEvent) => {
       event.preventDefault();
-      if (isDrawingNow()) return;
+      if (latest.current.locked || isDrawingNow()) return;
       base = { ...transformRef.current };
       baseScale = event.scale || 1;
       direct();

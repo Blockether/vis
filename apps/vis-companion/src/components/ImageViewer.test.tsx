@@ -124,19 +124,23 @@ describe('ImageViewer', () => {
     expect(control('Reset zoom').textContent).toBe('100%');
   });
 
-  // Zooming into a detail and wanting only that detail is one gesture short of
-  // a crop: Trim makes what the frame shows the picture, so the pen, copy,
-  // share and apply all act on that region instead of the page around it.
-  it('offers Trim beside Draw, and says so when there is nothing to trim', () => {
-    const trim = control('Trim to view');
+  it('lets a fitted picture be cropped or cancelled without zooming', () => {
+    act(() => control('Crop').click());
+    for (const label of ['Cancel crop', 'Apply crop']) {
+      expect(control(label).querySelector('svg')).toBeVisible();
+      expect(control(label).textContent).toBe('');
+    }
+    expect(document.querySelector('[aria-label="Crop frame"]')).toBeVisible();
+    act(() => control('Cancel crop').click());
+    expect(document.querySelector('[aria-label="Crop frame"]')).toBeNull();
     expect(document.querySelector('[aria-label="Undo trim"]')).toBeNull();
+  });
 
-    // jsdom gives every box a zero rect, which is exactly "the frame already
-    // shows the whole picture" — the tap must explain itself, never crop.
-    act(() => trim.click());
-    const alert = document.querySelector<HTMLElement>('[role="alert"]');
-    expect(alert?.textContent).toBe('Zoom in first — the whole picture is already in view.');
-    expect(document.querySelector('[aria-label="Undo trim"]')).toBeNull();
+  it('offers alternate shapes from the toolbar', () => {
+    act(() => control('Rectangle').click());
+    expect(control('Ellipse')).toBeVisible();
+    act(() => control('Triangle').click());
+    expect(control('Triangle').getAttribute('aria-pressed')).toBe('true');
   });
 
   // User request: the viewer IS the editor. No pencil to press first: the tools
@@ -148,7 +152,7 @@ describe('ImageViewer', () => {
     expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
     // Five inks and the custom swatch, no more.
     expect(document.querySelectorAll('[aria-label="Pen colours"] button')).toHaveLength(5);
-    expect(control('Trim to view')).toBeVisible();
+    expect(control('Crop')).toBeVisible();
     expect(control('Save changes')).toBeVisible();
     // The file verbs sit top right beside undo and redo, not in the bottom bar.
     const files = document.querySelector('[data-slot="viewer-file-actions"]');
@@ -517,6 +521,20 @@ describe('a mouse while the pen is out', () => {
 
     return stage;
   }
+
+  it('selects and moves a mark without panning and can undo the move', () => {
+    const stage = drawStroke();
+    const { viewport } = surface();
+    act(() => control('Move').click());
+    const before = stage.style.transform;
+    mouse(viewport, 'pointerdown', 200, 200);
+    mouse(viewport, 'pointermove', 220, 210);
+    mouse(viewport, 'pointerup', 220, 210);
+    expect(document.querySelector('[aria-label="Selected annotation"]')).toBeVisible();
+    expect(stage.style.transform).toBe(before);
+    act(() => control('Undo').click());
+    expect(control('Undo').disabled).toBe(false);
+  });
 
   it('attaches the edited gallery picture to the next message', async () => {
     const attach = vi.fn().mockResolvedValue(undefined);
@@ -938,10 +956,10 @@ it('keeps the phone and desktop stroke widths in sync when the pane changes size
   const range = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Stroke width"]')!;
   const slider = document.querySelector('[role="slider"][aria-label="Stroke width"]')!;
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '2.5');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '0.5');
     range.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(slider.getAttribute('aria-valuetext')).toBe('2.5×');
+  expect(slider.getAttribute('aria-valuetext')).toBe('2.2×');
   act(() => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
-  expect(range.value).toBe('0.4');
+  expect(range.value).toBe('0');
 });

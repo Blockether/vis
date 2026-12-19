@@ -15,14 +15,14 @@ import { PEN_COLORS, flattenAnnotations, type Tool } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
 import { isAppForeground, isKeyboardInputElement } from '../lib/viewport';
-import { MAX_SCALE, MIN_SCALE, partPixels, visiblePart } from '../lib/zoom-pan';
+import { MAX_SCALE, MIN_SCALE, partPixels, type Rect } from '../lib/zoom-pan';
 import { useZoomPan, ZOOM_FRAME_CLASS, ZOOMED_CLASS } from '../lib/zoom-surface';
 import {
   AnnotationLayer,
   ColorPicker,
   HistoryButtons,
   ToolPicker,
-  VerticalSlider,
+  EditorSlider,
   WidthSlider,
   type AnnotationSurface,
 } from './AnnotationLayer';
@@ -37,6 +37,7 @@ import {
 } from './icons';
 import { useFileActions } from './Media';
 import { Button } from '@/components/ui/button';
+import { CropFrame } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { useGalleryStep, type GalleryPicture } from '../lib/gallery';
@@ -193,6 +194,7 @@ export function ImageViewer({
   const [canRedo, setCanRedo] = useState(false);
   const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].value);
   // The picture opens to look at: the hand moves it until a tool is chosen.
+  const [crop, setCrop] = useState<Rect | null>(null);
   const [tool, setTool] = useState<Tool>('select');
   const [penSize, setPenSize] = useState(1);
   const [strokeCount, setStrokeCount] = useState(0);
@@ -209,9 +211,7 @@ export function ImageViewer({
   // it. Until this picture is registered the props are the whole gallery of one
   // the viewer can show.
   const [shownSrc, setShownSrc] = useState(src);
-  // A trim REPLACES the picture on screen with the part of it that was in
-  // view: everything after it — the pen, copy, share, apply — belongs to
-  // those pixels. The original is never touched, so one tap gets it back.
+  // Keep the original picture and its marks until the viewer closes.
   const [trimmed, setTrimmed] = useState<{ src: string; name: string } | null>(null);
   const trimUrlsRef = useRef<string[]>([]);
   const dropTrim = useCallback(() => {
@@ -227,9 +227,10 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const drawing = editable && tool !== 'select';
+  const compactFooter = !gallery && !trimmed;
+  const drawing = editable && !crop && (tool !== 'select' || strokeCount > 0);
   const shown = trimmed ?? untrimmed;
-  const hasEdits = strokeCount > 0 || trimmed !== null;
+  const hasEdits = strokeCount > 0 || trimmed !== null || crop !== null;
 
   /**
    * Walk to another picture of the same gallery.
@@ -258,6 +259,8 @@ export function ImageViewer({
   const [scale, setScale] = useState(1);
   const { viewportRef, transformedRef, handlers, labelRef, reset, zoomBy, transformRef } = useZoomPan({
     resetKey: shown.src,
+    locked: crop !== null,
+    selecting: tool === 'select',
     onChange: (transform) => setScale(transform.scale),
     pen: drawing ? annotationRef : null,
     swipe: gallery
@@ -278,6 +281,10 @@ export function ImageViewer({
     const keyDown = (event: KeyboardEvent) => {
       // Text typed on the picture keeps its own keys: Escape, arrows, undo.
       if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
+      if (crop) {
+        if (event.key === 'Escape') setCrop(null);
+        return;
+      }
       if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
         const key = event.key.toLowerCase();
         if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
@@ -289,6 +296,7 @@ export function ImageViewer({
         }
       }
       if (event.key === 'Escape') {
+        if (document.querySelector('[aria-label="Shapes"]')) return;
         event.preventDefault();
         onClose();
       }
@@ -302,48 +310,31 @@ export function ImageViewer({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', keyDown, true);
     };
-  }, [editable, onClose, stepTo, step]);
+  }, [crop, editable, onClose, stepTo, step]);
 
   function fitAnnotations() {
     const image = imageRef.current;
     if (image) annotationRef.current?.fit(image.naturalWidth, image.naturalHeight);
   }
 
-  /**
-   * Trim the picture to what the frame is SHOWING.
-   *
-   * Zoom and pan already choose a region; this makes that region the picture,
-   * so a detail can be drawn on, copied, shared or sent without the page
-   * around it. The crop is taken at the ORIGINAL resolution — the screen only
-   * says WHICH pixels, never how many — and any strokes already on the layer
-   * are flattened into it, so a trim never throws a mark away.
-   */
-  async function trimToView() {
+  async function applyCrop() {
     const image = imageRef.current;
-    const frame = viewportRef.current;
-    if (!image || !frame) return;
-    const part = visiblePart(image.getBoundingClientRect(), frame.getBoundingClientRect());
-    if (!part) {
-      setStatus('');
-      setError('Zoom in first — the whole picture is already in view.');
-      return;
-    }
+    const part = crop;
+    if (!image || !part) return;
     setBusy('trim');
     setError('');
     setStatus('Trimming…');
     try {
-      const annotation = annotationRef.current;
-      let canvas: HTMLCanvasElement | null = null;
-      if (annotation) canvas = annotation.canvas();
-      const blob = await flattenAnnotations(image, canvas, part);
+      const blob = await flattenAnnotations(image, null, part);
       const url = URL.createObjectURL(blob);
       trimUrlsRef.current.push(url);
       const size = partPixels(part, image.naturalWidth, image.naturalHeight);
-      // The strokes went INTO the trim; left on the layer they would be
-      // painted a second time, stretched across the pixels that survived.
-      const current = annotationRef.current;
-      if (current) current.clear();
+      const layer = annotationRef.current;
+      if (layer) layer.crop(
+        part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height,
+      );
       reset();
+      setCrop(null);
       setTrimmed({ src: url, name: shown.name });
       setStatus(`Trimmed to ${size.width} × ${size.height}.`);
     } catch (cause) {
@@ -471,13 +462,12 @@ export function ImageViewer({
             // THE WORK AREA HAS AN EDGE. The picture pans, zooms and takes ink
             // inside this box only; the bars and sliders sit outside it. The box
             // is a sunken well, a step darker than the chrome in either theme.
-            'absolute inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] grid cursor-grab place-items-center border border-edge-strong bg-[color-mix(in_oklab,var(--fg)_9%,var(--surface))] p-1 @xl:p-3 shadow-[inset_0_1px_6px_color-mix(in_oklab,var(--fg)_12%,transparent)] active:cursor-grabbing @xl:inset-x-20 @xl:top-14 @xl:bottom-16',
-            editable
-              ? 'bottom-[calc(6.5rem+env(safe-area-inset-bottom))] top-[calc(6rem+env(safe-area-inset-top))] [--chrome:13.125rem] [--side:0.625rem] @xl:[--chrome:9rem] @xl:[--side:11.5rem]'
-              : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:8.125rem] [--side:0.625rem] @xl:[--chrome:9rem] @xl:[--side:11.5rem]',
+            'absolute inset-x-0 top-[calc(var(--bar)+env(safe-area-inset-top))] bottom-[calc(var(--footer)+env(safe-area-inset-bottom))] [--side:0.625rem] [--chrome:calc(var(--bar)+var(--footer)+0.625rem)] @xl:[--chrome:9rem] @xl:[--side:11.5rem] grid cursor-grab place-items-center border border-edge-strong bg-[color-mix(in_oklab,var(--fg)_9%,var(--surface))] p-1 @xl:p-3 shadow-[inset_0_1px_6px_color-mix(in_oklab,var(--fg)_12%,transparent)] active:cursor-grabbing @xl:inset-x-20 @xl:top-14 @xl:bottom-16',
+            editable && !crop ? '[--bar:6rem]' : '[--bar:3.5rem]',
+            crop ? '[--footer:1rem]' : editable && !compactFooter ? '[--footer:7rem]' : '[--footer:5rem]',
             ZOOM_FRAME_CLASS,
           )}
-          {...handlers}
+          {...(crop ? {} : handlers)}
           ref={viewportRef}
         >
           <div ref={transformedRef} className={`relative inline-block ${ZOOMED_CLASS}`}>
@@ -503,9 +493,21 @@ export function ImageViewer({
                 className="absolute inset-0 size-full"
               />
             ) : null}
+            {crop && <CropFrame area={crop} onChange={setCrop} />}
           </div>
         </div>
 
+        {crop ? (
+          <div className="absolute inset-x-0 top-[env(safe-area-inset-top)] flex h-14 items-center justify-between px-4">
+            <Button size="icon" variant="ghost" aria-label="Cancel crop" title="Cancel crop" disabled={busy !== null} onClick={() => setCrop(null)}>
+              <CloseIcon className="size-4" />
+            </Button>
+            <Button size="icon" variant="default" aria-label="Apply crop" title="Apply crop" disabled={busy !== null} onClick={() => void applyCrop()}>
+              {busy === 'trim' ? <Spinner /> : <CheckIcon className="size-5" />}
+            </Button>
+          </div>
+        ) : (
+        <>
         <div
           data-slot="viewer-bar"
           className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 px-3 pt-[env(safe-area-inset-top)] @xl:h-14 @xl:px-4 @xl:pt-0 [&>*]:pointer-events-auto"
@@ -520,15 +522,24 @@ export function ImageViewer({
           >
             <CloseIcon className="size-4" />
           </Button>
-          <div className="flex min-w-0 max-w-[30%] items-baseline gap-2 font-mono text-meta text-dialog-hint @max-xl:sr-only">
+          <div className="flex min-w-0 max-w-[min(30%,calc(50%-10rem))] items-baseline gap-2 font-mono text-meta text-dialog-hint @max-xl:sr-only">
             <h2 className="truncate font-normal" title={shown.name}>
               {shown.name}
             </h2>
             {gallery ? <span className="shrink-0 tabular-nums">{`${step + 1} of ${gallery.length}`}</span> : null}
           </div>
           {editable ? (
-            <div className="absolute left-4 top-full flex h-10 items-center @xl:left-1/2 @xl:top-auto @xl:-translate-x-1/2">
+            <div className="absolute left-1/2 top-full flex h-10 items-center gap-5 mouse:gap-4 -translate-x-1/2 @xl:top-auto">
               <ToolPicker tool={tool} onTool={setTool} />
+              <Button type="button" size="icon" variant="ghost" aria-label="Crop" title="Crop" disabled={busy !== null}
+                onClick={() => {
+                  reset();
+                  setTool('select');
+                  setError('');
+                  setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
+                }}>
+                <TrimIcon className="size-4" />
+              </Button>
             </div>
           ) : null}
           <div className="ml-auto flex items-center gap-5 mouse:gap-4">
@@ -566,13 +577,13 @@ export function ImageViewer({
         </div>
 
         {editable ? (
-          <div className="absolute right-4 left-48 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 @xl:right-auto @xl:left-4 @xl:top-1/2 @xl:-translate-y-1/2">
+          <div className="absolute right-[52%] bottom-[env(safe-area-inset-bottom)] left-4 z-20 @xl:bottom-auto @xl:right-auto @xl:left-4 @xl:top-1/2 @xl:-translate-y-1/2">
             <WidthSlider size={penSize} onSize={setPenSize} />
           </div>
         ) : null}
 
-        <div className="absolute left-12 top-[calc(1.75rem+env(safe-area-inset-top))] z-20 -translate-y-1/2 @xl:left-auto @xl:right-4 @xl:top-1/2" role="group" aria-label="Zoom controls">
-          <VerticalSlider
+        <div className={cn('absolute right-4 bottom-[env(safe-area-inset-bottom)] z-20 @xl:left-auto @xl:top-1/2 @xl:bottom-auto @xl:-translate-y-1/2', editable ? 'left-[52%]' : 'left-4')} role="group" aria-label="Zoom controls">
+          <EditorSlider
             label="Zoom"
             share={zoomShare}
             onShare={zoomTo}
@@ -597,20 +608,18 @@ export function ImageViewer({
                 aria-label="Reset zoom"
                 title="Fit"
               >
-                <span ref={labelRef}>100%</span>
+                <span ref={labelRef}>{Math.round(scale * 100)}%</span>
               </Button>
             }
           />
         </div>
 
-        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 @xl:flex-row @xl:items-center @xl:gap-3 @xl:px-4 @xl:pb-3">
+        <div className={cn('absolute inset-x-0 bottom-[calc(2.5rem+env(safe-area-inset-bottom))] z-20 flex gap-1 px-3 @xl:bottom-0 @xl:flex-row @xl:items-center @xl:gap-3 @xl:px-4 @xl:pb-3', compactFooter ? 'items-center justify-between' : 'flex-col')}>
           {editable ? (
             <div className="flex min-w-0 justify-center @xl:order-2 @xl:flex-1">
               <ColorPicker color={penColor} onColor={setPenColor} />
             </div>
           ) : null}
-          {/* One row on a phone; on a wider screen the row dissolves so the inks sit
-              between its two ends: picture verbs left, the check right. File verbs sit top right by undo. */}
           <div className="flex items-center justify-between gap-5 mouse:gap-4 @xl:contents">
             <div className="flex items-center gap-5 mouse:gap-4 @xl:order-1 @xl:flex-1">
               {gallery ? (
@@ -623,16 +632,11 @@ export function ImageViewer({
                   </Button>
                 </div>
               ) : null}
-              {editable ? (
-                <Button type="button" size="icon" variant="ghost" aria-label="Trim to view" title="Trim to view" onClick={trimToView} disabled={busy !== null}>
-                  <TrimIcon />
-                </Button>
-              ) : null}
               {trimmed && (
                 <Button
                   variant="outline"
                   onClick={() => {
-                    annotationRef.current?.clear();
+                    annotationRef.current?.undoCrop();
                     dropTrim();
                     reset();
                     setStatus('');
@@ -662,6 +666,8 @@ export function ImageViewer({
             </div>
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

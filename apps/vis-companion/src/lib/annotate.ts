@@ -15,7 +15,7 @@ import { partPixels, type Point, type Rect } from './zoom-pan';
  * What the editor's hand is doing. Select moves the picture; the rest make,
  * write or remove marks.
  */
-export type Tool = 'select' | 'pen' | 'text' | 'shape' | 'eraser';
+export type Tool = 'select' | 'pen' | 'text' | 'shape' | 'ellipse' | 'triangle' | 'eraser';
 
 /**
  * One mark on the sheet. A pen mark is its points; a shape is its two corners;
@@ -27,6 +27,7 @@ export type Stroke = {
   points: Point[];
   kind?: 'pen' | 'shape' | 'text';
   text?: string;
+  figure?: 'ellipse' | 'triangle';
 };
 
 /** The ink row of the editor, left to right: five inks, the rest via the custom swatch. White is the default. */
@@ -110,6 +111,20 @@ export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke): 
   }
   if (stroke.kind === 'shape') {
     const corner = stroke.points[1] ?? first;
+    if (stroke.figure) {
+      const cx = (first.x + corner.x) / 2;
+      context.beginPath();
+      if (stroke.figure === 'ellipse') {
+        context.ellipse(cx, (first.y + corner.y) / 2, Math.abs(first.x - cx), Math.abs(first.y - corner.y) / 2, 0, 0, Math.PI * 2);
+      } else {
+        context.moveTo(cx, first.y);
+        context.lineTo(corner.x, corner.y);
+        context.lineTo(first.x, corner.y);
+        context.closePath();
+      }
+      context.stroke();
+      return;
+    }
     context.strokeRect(first.x, first.y, corner.x - first.x, corner.y - first.y);
     return;
   }
@@ -196,6 +211,20 @@ export function touchesStroke(stroke: Stroke, point: Point, radius: number): boo
     const b = { x: corner.x, y: first.y };
     const c = corner;
     const d = { x: first.x, y: corner.y };
+    const cx = (a.x + c.x) / 2;
+    if (stroke.figure === 'triangle') {
+      const tip = { x: cx, y: a.y };
+      return [[tip, c], [c, d], [d, tip]].some(([from, to]) => segmentDistance(point, from, to) <= reach);
+    }
+    if (stroke.figure === 'ellipse') {
+      const cy = (a.y + c.y) / 2;
+      const rx = Math.abs(cx - a.x);
+      const ry = Math.abs(cy - a.y);
+      const x = point.x - cx;
+      const y = point.y - cy;
+      const inside = (w: number, h: number) => w > 0 && h > 0 && (x / w) ** 2 + (y / h) ** 2 <= 1;
+      return inside(rx + reach, ry + reach) && !inside(rx - reach, ry - reach);
+    }
     return [
       [a, b],
       [b, c],

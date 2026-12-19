@@ -171,7 +171,7 @@ it('refuses to be selected, so letters are written and not highlighted', () => {
 
 // User request: the editor has an eraser, text and a rectangle beside the pen.
 describe('the other tools', () => {
-  function sheet(tool: 'eraser' | 'text' | 'shape' | 'pen', changed = vi.fn(), undo = vi.fn()) {
+  function sheet(tool: 'eraser' | 'text' | 'shape' | 'pen' | 'select' | 'ellipse' | 'triangle', changed = vi.fn(), undo = vi.fn()) {
     const ref = createRef<AnnotationSurface>();
     const render = (hand: typeof tool) =>
       mount(
@@ -232,6 +232,19 @@ describe('the other tools', () => {
     }
     expect(host.querySelector('textarea')).toBeNull();
     expect(changed).toHaveBeenLastCalledWith(1);
+  });
+
+  it.each(['ellipse', 'triangle'] as const)('keeps a %s editable across crop and restore', (tool) => {
+    const { ref, canvas, render } = sheet(tool);
+    draw(canvas, [[40, 50], [160, 150]]);
+    act(() => surface(ref).crop(20, 30, 160, 140));
+    render('select');
+    draw(canvas, [[80, 20], [90, 30]]);
+    expect(host.querySelector('[aria-label="Selected annotation"]')).toBeVisible();
+    act(() => surface(ref).undoCrop());
+    expect(canvas.width).toBe(200);
+    draw(canvas, [[100, 50]]);
+    expect(host.querySelector('[aria-label="Selected annotation"]')).toBeVisible();
   });
 
   it('draws a rectangle from a drag, and drops a tap that made no box', () => {
