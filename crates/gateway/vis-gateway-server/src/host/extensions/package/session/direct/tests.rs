@@ -9,12 +9,34 @@ use vis_gateway_core::extensions::{
     packages::{Key, Scope},
 };
 
+use vis_gateway_core::extensions::capabilities::arguments::Argument;
+
 fn permit(
     context: Context,
     exportable: bool,
     helpers: &[Helper],
     sha256: [u8; 32],
     tree: &str,
+) -> io::Result<Permit> {
+    permit_for(
+        context,
+        exportable,
+        helpers,
+        sha256,
+        tree,
+        "provider",
+        Argument::CallerScalar,
+    )
+}
+
+fn permit_for(
+    context: Context,
+    exportable: bool,
+    helpers: &[Helper],
+    sha256: [u8; 32],
+    tree: &str,
+    owner: &str,
+    argument: Argument,
 ) -> io::Result<Permit> {
     let package = Key {
         scope: Scope::Global,
@@ -25,7 +47,7 @@ fn permit(
     let manifest = Manifest {
         provider: Provider {
             gateway: "gateway",
-            owner: "provider",
+            owner,
             package: &package,
         },
         version: "1.0.0",
@@ -39,10 +61,7 @@ fn permit(
         export_id: "sample",
         manifest,
         operation: "echo",
-        arguments: &BTreeMap::from([(
-            "pid".into(),
-            vis_gateway_core::extensions::capabilities::arguments::Argument::CallerScalar,
-        )]),
+        arguments: &BTreeMap::from([("pid".into(), argument)]),
         input_schema: schema.as_object().unwrap(),
         output_schema: output.as_object().unwrap(),
         limits: Limits {

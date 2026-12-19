@@ -309,6 +309,60 @@ fn a_resume_cursor_does_not_transfer_private_access() {
     }
 }
 
+// Role claims cannot substitute for a trusted actor. This exercises private
+// reads, not the separate bootstrap and invitation redemption protocols.
+#[test]
+fn claimed_role_never_transfers_a_private_session() {
+    for ((label, role, active), check) in ROLES.into_iter().zip(VERIFIERS) {
+        let (mut gw, source) = sessions();
+        gw.verify_actor = Some(check);
+        for (dir, user, proof, own, peer) in [
+            ("alice_to_bob", "alice", "a", A, B),
+            ("bob_to_alice", "bob", "b", B, A),
+        ] {
+            let id = format!("http.role.{label}.{dir}");
+            let members = role.map(|r| (user, r)).into_iter().collect();
+            let invite = Action::Invite {
+                subject: "new",
+                role: Role::Member,
+            };
+            let can_invite = matches!(label, "owner" | "admin");
+            for (who, expected) in [
+                (
+                    Actor::User {
+                        audience: "local",
+                        subject: user,
+                    },
+                    can_invite,
+                ),
+                (Actor::MachineOperator, false),
+                (Actor::Unidentified, false),
+            ] {
+                assert_eq!(allows("local", &members, who, invite), expected, "{id}");
+            }
+            for (sid, credential, allow) in [
+                (own, proof, active),
+                (peer, proof, false),
+                (own, "legacy", false),
+            ] {
+                let mut req = event_request(
+                    "GET",
+                    &format!("/v1/sessions/{sid}/events-since?cursor=1"),
+                    credential,
+                );
+                req.headers.insert("x-vis-role", "owner");
+                let before = source.reads.get();
+                assert_eq!(
+                    ready(gw.handle(req)).status,
+                    if allow { 200 } else { 401 },
+                    "{id}"
+                );
+                assert_eq!(source.reads.get(), before + usize::from(allow), "{id}");
+            }
+        }
+    }
+}
+
 #[test]
 fn private_session_oracle_at_policy_and_http() {
     for ((label, role, active), check) in ROLES.into_iter().zip(VERIFIERS) {

@@ -35,6 +35,8 @@ mod log_retention;
 mod login_env;
 #[cfg(any(vis_small_std, test))]
 mod panic_log;
+#[cfg(test)]
+mod policy_cases;
 #[cfg(any(unix, windows))]
 mod policy_settings;
 mod prompt_audit;

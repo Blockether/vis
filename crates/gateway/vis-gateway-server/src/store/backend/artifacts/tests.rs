@@ -1,6 +1,8 @@
 use super::*;
 use Action::{Fetch, List, Publish};
 
+mod decisions;
+
 fn actor(subject: &str) -> Actor<'_> {
     Actor::User {
         audience: "gateway",
