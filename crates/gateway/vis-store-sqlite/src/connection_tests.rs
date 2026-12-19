@@ -2185,7 +2185,7 @@ fn existing_attachments_gain_private_state_that_follows_deletion() {
     store
         .write(|db| {
             db.execute_batch(
-                "DROP TABLE IF EXISTS session_attachment_meta;
+                "UPDATE vis_schema SET generation=47; DROP TABLE IF EXISTS session_attachment_meta;
                 CREATE TABLE IF NOT EXISTS session_attachment_visualization (
                 attachment_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
             )?;
@@ -2240,4 +2240,97 @@ fn existing_attachments_gain_private_state_that_follows_deletion() {
         })
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn audio_metadata_migrates_and_survives_transcription_and_forks() {
+    use serde_json::json;
+    use vis_store::{AttachmentStore, NewAttachment, NewSession, NewTurn};
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: "/audio".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let audio = NewAttachment {
+        media_type: "audio/wav".into(),
+        base64: Some("YWJj".into()),
+        ..Default::default()
+    };
+    let tid = store
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            attachments: vec![audio.clone(), audio],
+            ..Default::default()
+        })
+        .unwrap();
+    let run = store.turn_states(&tid).unwrap()[0].state_id.clone();
+    let aid = store.turn_attachments(&tid).unwrap()[0].info.id.clone();
+    store.write(|db| {
+        db.execute_batch("UPDATE vis_schema SET generation=47; CREATE TABLE IF NOT EXISTS session_attachment_audio(attachment_id TEXT PRIMARY KEY,duration REAL,peaks TEXT);
+            CREATE TABLE IF NOT EXISTS session_attachment_transcription_status(attachment_id TEXT PRIMARY KEY,status TEXT);")?;
+        db.execute("INSERT INTO session_attachment_audio VALUES (?1,2.25,'[0,100,16]')",[&aid])?;
+        db.execute("INSERT INTO session_attachment_transcription_status VALUES (?1,'silent')",[&aid])?;
+        Ok(())
+    }).unwrap();
+    drop(store);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    store
+        .read(|db| {
+            assert!(!db.table_exists(None, "session_attachment_audio")?);
+            assert!(!db.table_exists(None, "session_attachment_transcription_status")?);
+            Ok(())
+        })
+        .unwrap();
+    let audio = json!({"duration":2.25,"peaks":[0,100,16]});
+    assert_eq!(
+        store.attachment_meta(&sid, &aid, "audio").unwrap(),
+        Some(audio.clone())
+    );
+    let row = &store.turn_attachments(&tid).unwrap()[0].info;
+    assert_eq!(row.duration, Some(2.25));
+    assert_eq!(row.peaks, Some(json!([0, 100, 16])));
+    assert_eq!(row.transcription_status.as_deref(), Some("silent"));
+    store
+        .save_transcription(&run, &aid, Some("words"), None)
+        .unwrap();
+    assert_eq!(
+        store
+            .attachment_meta(&sid, &aid, "transcription_status")
+            .unwrap(),
+        None
+    );
+    store
+        .save_transcription(&run, &aid, Some(""), None)
+        .unwrap();
+    store.turn_finish(&tid, &Default::default()).unwrap();
+    let rows = store.turn_attachments(&tid).unwrap();
+    assert_eq!(rows[0].info.transcription_status.as_deref(), Some("silent"));
+    assert_eq!(
+        rows[1].info.transcription_status.as_deref(),
+        Some("unavailable")
+    );
+    store
+        .save_attachment_meta(&sid, &aid, "position", &json!(1))
+        .unwrap();
+    let fork = store
+        .session_fork_with_state(&sid, &tid, "/fork", &mut |_, _| Ok(()))
+        .unwrap()
+        .unwrap();
+    let copied = &store.session_attachments_meta(&fork).unwrap()[0]
+        .attachment
+        .info;
+    assert_eq!(copied.transcription_status.as_deref(), Some("silent"));
+    assert_eq!(
+        store.attachment_meta(&fork, &copied.id, "audio").unwrap(),
+        Some(audio)
+    );
+    assert_eq!(
+        store
+            .attachment_meta(&fork, &copied.id, "position")
+            .unwrap(),
+        None
+    );
 }

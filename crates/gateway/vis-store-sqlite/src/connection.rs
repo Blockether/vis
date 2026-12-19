@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 48 moves audio and transcription status into attachment metadata.
 /// Generation 47 renames `session_team.busy_since` to `busy_started_at`.
 /// Generation 46 binds Council pings to the recipient and records delivery.
 /// Generation 45 adds the pinned account; 44 the time of the model choice and
@@ -21,7 +22,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 47;
+pub const GENERATION: i64 = 48;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -526,22 +527,6 @@ fn install(conn: &mut Connection) -> Result<()> {
                 .unwrap_or(0)
         };
         upgrade(tx, stored)?;
-        if !tx.table_exists(None, "session_attachment_meta")? {
-            let schema = schema()?;
-            let (ddl, _) = schema
-                .split_once("-- Begin attachment metadata.")
-                .and_then(|(_, tail)| tail.split_once("-- End attachment metadata."))
-                .ok_or(Error::Invalid("Missing attachment metadata schema."))?;
-            tx.execute_batch(ddl)?;
-        }
-        if tx.table_exists(None, "session_attachment_visualization")? {
-            tx.execute_batch(
-                "INSERT INTO session_attachment_meta(attachment_id,key,value)
-                 SELECT attachment_id,'visualization',state FROM session_attachment_visualization
-                 WHERE true ON CONFLICT(attachment_id,key) DO NOTHING;
-                 DROP TABLE session_attachment_visualization;",
-            )?;
-        }
         crate::request_data::install(tx)
     })
 }
@@ -552,7 +537,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=46 => (),
+        32..=47 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -568,13 +553,52 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         db.execute_batch(indexes.0)?;
         inherit_fold_revisions(db)?;
     }
-    add_route_columns(db)?;
-    migrate_council_pings(db)?;
-    rename_team_busy_start(db)?;
+    if stored < 47 {
+        add_route_columns(db)?;
+        migrate_council_pings(db)?;
+        rename_team_busy_start(db)?;
+    }
+    migrate_attachment_metadata(db)?;
     db.execute(
         "UPDATE vis_schema SET generation=?1,updated_at=?2 WHERE id=1",
         (GENERATION, now_ms()),
     )?;
+    Ok(())
+}
+
+fn migrate_attachment_metadata(db: &Connection) -> Result<()> {
+    if !db.table_exists(None, "session_attachment_meta")? {
+        let schema = schema()?;
+        let (ddl, _) = schema
+            .split_once("-- Begin attachment metadata.")
+            .and_then(|(_, tail)| tail.split_once("-- End attachment metadata."))
+            .ok_or(Error::Invalid("Missing attachment metadata schema."))?;
+        db.execute_batch(ddl)?;
+    }
+    if db.table_exists(None, "session_attachment_visualization")? {
+        db.execute_batch(
+            "INSERT INTO session_attachment_meta(attachment_id,key,value)
+                 SELECT attachment_id,'visualization',state FROM session_attachment_visualization
+                 WHERE true ON CONFLICT(attachment_id,key) DO NOTHING;
+                 DROP TABLE session_attachment_visualization;",
+        )?;
+    }
+    if db.table_exists(None, "session_attachment_audio")? {
+        db.execute_batch(
+            "INSERT INTO session_attachment_meta(attachment_id,key,value)
+                 SELECT attachment_id,'audio',json_object('duration',duration,'peaks',json(peaks))
+                 FROM session_attachment_audio WHERE true ON CONFLICT(attachment_id,key) DO NOTHING;
+                 DROP TABLE session_attachment_audio;",
+        )?;
+    }
+    if db.table_exists(None, "session_attachment_transcription_status")? {
+        db.execute_batch(
+                "INSERT INTO session_attachment_meta(attachment_id,key,value)
+                 SELECT attachment_id,'transcription_status',json_quote(status)
+                 FROM session_attachment_transcription_status WHERE true ON CONFLICT(attachment_id,key) DO NOTHING;
+                 DROP TABLE session_attachment_transcription_status;",
+            )?;
+    }
     Ok(())
 }
 

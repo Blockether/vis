@@ -20,9 +20,10 @@ const DECODE: GeneralPurpose = GeneralPurpose::new(
 
 const INFO:&str="a.id,a.session_turn_soul_id,a.session_turn_iteration_id,a.tool_call_id,a.position,a.kind,a.media_type,a.filename,a.reference,a.version,
  a.audience,a.transcription,a.transcription_segments,a.storage_uri,a.size_bytes,a.queued_turn_id,a.view_id,a.live_invocation_id,a.live_activity_id,
- audio.duration,audio.peaks,status.status transcription_status";
-const AUDIO:&str="LEFT JOIN session_attachment_audio audio ON audio.attachment_id=a.id AND a.media_type GLOB 'audio/*'
- LEFT JOIN session_attachment_transcription_status status ON status.attachment_id=a.id AND a.media_type GLOB 'audio/*'";
+ json_extract(audio.value,'$.duration') duration,json_extract(audio.value,'$.peaks') peaks,
+ json_extract(status.value,'$') transcription_status";
+const AUDIO:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
+ LEFT JOIN session_attachment_meta status ON status.attachment_id=a.id AND status.key='transcription_status' AND a.media_type GLOB 'audio/*'";
 
 fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
     let iteration: Option<String> = row.get("session_turn_iteration_id")?;
@@ -177,7 +178,7 @@ fn insert(
             .is_none_or(|s| s.trim().is_empty())
         && let Some(status @ ("silent" | "unavailable")) = input.transcription_status.as_deref()
     {
-        db.execute("INSERT INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2)",params![id,status])?;
+        db.execute("INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription_status',json_quote(?2))",params![id,status])?;
     }
     Ok(Some(StoredAttachment {
         id,
@@ -618,9 +619,9 @@ impl AttachmentStore for SqliteStore {
                 return Ok(());
             }
             if words.is_some() {
-                db.execute("DELETE FROM session_attachment_transcription_status WHERE attachment_id=?1", [id])?;
+                db.execute("DELETE FROM session_attachment_meta WHERE attachment_id=?1 AND key='transcription_status'", [id])?;
             } else {
-                db.execute("INSERT OR REPLACE INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2)", params![id,status])?;
+                db.execute("INSERT OR REPLACE INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription_status',json_quote(?2))", params![id,status])?;
             }
             Ok(())
         })

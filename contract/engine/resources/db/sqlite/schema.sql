@@ -1170,31 +1170,8 @@ CREATE INDEX idx_attachment_compaction_pending
   WHERE compaction_pending = 1;
 
 -- =============================================================================
--- session_attachment_audio
---
--- What a player shows of a stored recording before it reads one byte of it:
--- its length and the loudness bars of its waveform.
+-- Typed attachment facts and private viewer state. Only facts follow a fork.
 -- =============================================================================
-CREATE TABLE session_attachment_audio (
-  attachment_id             TEXT PRIMARY KEY NOT NULL
-                            REFERENCES session_attachment(id) ON DELETE CASCADE,
-
-  -- The length of the recording in seconds.
-  duration                  REAL NOT NULL CHECK (duration >= 0),
-
-  -- A JSON array of loudness bars from 0 to 100, the loudest at 100.
-  peaks                     TEXT NOT NULL
-);
-
--- =============================================================================
--- Terminal transcription outcomes without words. Keep them out of the byte row.
--- =============================================================================
-CREATE TABLE session_attachment_transcription_status (
-  attachment_id             TEXT PRIMARY KEY NOT NULL
-                            REFERENCES session_attachment(id) ON DELETE CASCADE,
-  status                    TEXT NOT NULL CHECK (status IN ('silent', 'unavailable'))
-);
-
 -- Begin attachment metadata.
 CREATE TABLE session_attachment_meta (
   attachment_id TEXT NOT NULL REFERENCES session_attachment(id) ON DELETE CASCADE,

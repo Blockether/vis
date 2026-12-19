@@ -250,7 +250,7 @@ pub trait AttachmentStore {
         current: &str,
         requests: &[(&str, &str, u64)],
     ) -> Result<Vec<ReplayImage>>;
-    /// Private UI state. Never include it in transcript or model attachment reads.
+    /// Only explicitly selected facts may enter transcript or model attachment reads.
     fn attachment_meta(&self, sid: &str, id: &str, key: &str) -> Result<Option<Value>>;
     fn save_attachment_meta(&self, sid: &str, id: &str, key: &str, value: &Value) -> Result<()>;
     fn attachment_bytes(&self, id: &str) -> Result<Option<Vec<u8>>>;
