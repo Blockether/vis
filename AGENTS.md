@@ -36,6 +36,8 @@
 - Workspace checks and `.github/scripts/` -> CI. Each run on `main` ends and takes every commit pushed
   during the run before.
 - One shared `target/`. Logs and scratch files -> `/tmp`.
+- Keep ad hoc tests local in `tests/local/`. Never commit them. For tests that must live elsewhere,
+  add their exact paths to `.git/info/exclude`.
 - Check fails in code you did not touch -> name the file and the check in the answer;
   `council.owners([path])` names who changed it, `council.publish(..., ping={"paths": [path]})` tells them.
 - Answer -> name each check you ran and each one you could not run.
