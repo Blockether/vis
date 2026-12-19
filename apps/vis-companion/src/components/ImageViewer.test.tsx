@@ -586,10 +586,15 @@ describe('a mouse while the pen is out', () => {
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();
-    act(() => control('Pen colour').click());
+    const tools = control('Delete selection').parentElement;
+    expect(tools).toContainElement(control('Selection colour'));
+    expect(tools).toContainElement(control('Selection stroke width'));
+    act(() => control('Selection colour').click());
+    expect(document.querySelector('[aria-label="Pen colours"]')).toBeVisible();
     act(() => control('Red pen').click());
     const range = document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
-    act(() => control('Adjustments').click());
+    act(() => control('Selection stroke width').click());
+    expect(range).toBeVisible();
     act(() => {
       range.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       for (const width of ['1.5', '2']) {

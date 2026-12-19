@@ -512,7 +512,9 @@ export function ImageViewer({
           </div>
         </div>
 
-        {selection && <SelectionDelete onDelete={deleteSelection} />}
+        {selection && (
+          <SelectionTools color={selection.color} panel={panel} onPanel={togglePanel} onDelete={deleteSelection} />
+        )}
 
         {crop ? (
           <div className="absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex justify-between">
@@ -653,10 +655,15 @@ export function ImageViewer({
   return createPortal(viewer, host);
 }
 
-function SelectionDelete({ onDelete }: { onDelete: () => void }) {
-  const button = useRef<HTMLButtonElement>(null);
+function SelectionTools({ color, panel, onPanel, onDelete }: {
+  color: string;
+  panel: string | null;
+  onPanel: (panel: 'settings' | 'colour') => void;
+  onDelete: () => void;
+}) {
+  const toolbar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const action = button.current;
+    const action = toolbar.current;
     const viewer = action?.parentElement;
     const box = viewer?.querySelector('[data-slot="selection-box"]');
     const picture = box?.parentElement;
@@ -669,9 +676,21 @@ function SelectionDelete({ onDelete }: { onDelete: () => void }) {
       const right = bounds.right - frame.left;
       const top = bounds.top - frame.top;
       const bottom = bounds.bottom - frame.top;
-      const y = top >= 100 ? top - 36 : bottom <= frame.height - 100 ? bottom + 36 : top + 36;
-      action.style.left = Math.max(24, Math.min(frame.width - 24, right)) + 'px';
-      action.style.top = Math.max(68, Math.min(frame.height - 76, y)) + 'px';
+      // Anchor the first icon to the corner. Fold the row above or below
+      // the box when the right edge leaves no room for a column.
+      const icons = action.getBoundingClientRect();
+      const radius = Math.min(icons.width, icons.height) / 2;
+      const span = Math.abs(icons.width - icons.height);
+      const offset = 28;
+      const minY = 68;
+      const maxY = frame.height - 76;
+      const side = right + offset <= frame.width - 22;
+      const up = side && top + span > maxY;
+      const x = side ? right + offset : Math.min(frame.width - 22, right) - span;
+      const y = side ? (up ? top - span : top) : top - offset >= minY ? top - offset : bottom + offset;
+      action.style.flexDirection = side ? (up ? 'column-reverse' : 'column') : 'row-reverse';
+      action.style.left = Math.max(22, x) - radius + 'px';
+      action.style.top = Math.max(minY, Math.min(maxY - (side ? span : 0), y)) - radius + 'px';
     };
     position();
     const changes = new MutationObserver(position);
@@ -687,9 +706,19 @@ function SelectionDelete({ onDelete }: { onDelete: () => void }) {
   }, []);
 
   return (
-    <Button ref={button} nativeClick size="icon" variant="ghost" className="absolute -translate-x-1/2 -translate-y-1/2"
-      aria-label="Delete selection" title="Delete selection" aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
-      <TrashIcon className="size-4" />
-    </Button>
+    <div ref={toolbar} role="group" aria-label="Selection tools" className="absolute flex w-max gap-5 [&>button]:after:size-8">
+      <Button nativeClick size="icon" variant="ghost" aria-label="Delete selection" title="Delete selection"
+        aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
+        <TrashIcon className="size-4" />
+      </Button>
+      <Button nativeClick size="icon" variant="ghost" aria-label="Selection colour" title="Selection colour"
+        aria-expanded={panel === 'colour'} onClick={() => onPanel('colour')}>
+        <span className="size-4 scale-[0.875] border border-edge-strong" style={{ backgroundColor: color }} />
+      </Button>
+      <Button nativeClick size="icon" variant="ghost" aria-label="Selection stroke width" title="Selection stroke width"
+        aria-expanded={panel === 'settings'} onClick={() => onPanel('settings')}>
+        <EditorAdjustmentsIcon className="size-4" />
+      </Button>
+    </div>
   );
 }
