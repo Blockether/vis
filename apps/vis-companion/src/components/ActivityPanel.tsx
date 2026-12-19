@@ -1,4 +1,5 @@
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
+import { operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
@@ -643,7 +644,7 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
       data-activity-terminal
       role="group"
       aria-label="Terminal"
-      className="max-w-full overflow-x-auto overscroll-x-contain py-0.5 font-mono text-meta"
+      className="max-w-full overflow-x-auto overscroll-x-contain py-0.5 font-mono text-meta leading-3.5"
     >
       {tail === undefined && <TerminalCommand command={block.command} />}
       {tail === undefined && block.command.length > 0 && (lines.length > 0 || Boolean(block.omitted_lines)) && (
@@ -1189,7 +1190,7 @@ function ActivityStep({
               variant="execution"
               size="sm"
               inlineChevron
-              className={linkedSummary && !rich ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
+              className={`leading-3.5 after:inset-y-0 ${linkedSummary && !rich ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}`}
               tally={detail}
               onClick={() => {
                 setOpen(!open);
@@ -1494,12 +1495,12 @@ function ActivityGroup({
   // Even live steps stay folded: the group's tally already reports running work.
   return (
     <li
-      className={repeated ? 'min-w-0' : 'relative min-w-0 py-2.5 pl-6 mouse:py-1'}
+      className={repeated ? 'min-w-0' : 'relative min-w-0 py-0.5 pl-6'}
       data-activity-group={!singleton && !repeated ? group.id : undefined}
       data-activity-arguments={!singleton && repeated ? group.id : undefined}
     >
       {!repeated && (
-        <span aria-hidden="true" className="pointer-events-none absolute top-4 left-0 flex size-3.5 items-center bg-ink mouse:top-2.5">
+        <span aria-hidden="true" className="pointer-events-none absolute top-[7px] left-0 flex size-3.5 items-center bg-ink">
           <OperationIcon row={group.rows[0]} />
         </span>
       )}
@@ -1509,6 +1510,7 @@ function ActivityGroup({
           size="sm"
           inlineChevron
           open={open}
+          className="leading-3.5 after:inset-y-0"
           tally={<GroupTally group={group} lone={lone} />}
           onClick={() => setOpen((value) => !value)}
         >
@@ -1543,7 +1545,7 @@ function OperationIcon({ row }: { row: ActivityRow }) {
   const tone = row.signal === 'mutation' ? 'text-accent-ink'
     : row.signal === 'observation' ? 'text-code-syntax-keyword' : 'text-code-syntax-special';
   const size = `size-3.5 ${tone}`;
-  if (row.presenter === 'shell') return <AppIcon name="terminal" className={size} />;
+  if (row.presenter === 'shell') return <AppIcon name={operationIcon(row)} className={size} />;
   if (row.operation === 'grep' || row.operation === 'search') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;
   if (row.signal === 'mutation') return <PencilIcon className={size} />;
@@ -1553,7 +1555,7 @@ function OperationIcon({ row }: { row: ActivityRow }) {
 function ActivityThread({ activity }: { activity?: ActivityProjection }) {
   const groups = operationGroups(activity?.rows ?? []);
   return (
-    <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:inset-y-5 before:left-[7px] before:border-l before:border-edge-strong">
+    <ol aria-label="Operation groups" data-activity-chronology className="relative min-w-0 before:absolute before:inset-y-3.5 before:left-[7px] before:border-l before:border-edge-strong">
       {groups.map((group) => (
         <ActivityGroup key={group.id} group={group} />
       ))}

@@ -125,6 +125,24 @@ describe('execution grouping', () => {
     expect(view.queryByText(/private.html/)).toBeNull();
   });
 
+  it.each([
+    ['rg --files src', 'folder'],
+    ['rg needle src', 'search'],
+    ['cargo build', 'square-terminal'],
+  ])('uses the operation icon for %s in the digest, Activity and Output', (command, icon) => {
+    const shell = activity('succeeded', command);
+    shell.rows[0].presenter = 'shell';
+    shell.rows[0].operation = 'bash';
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([
+      { source: 'check()', activity: shell, stdout: 'done' },
+    ])} />);
+    const mark = 'svg.lucide-' + icon;
+    expect(view.container.querySelector('[data-step-digest]')?.querySelector(mark)).toBeTruthy();
+    expect(view.container.querySelector('[data-activity-chronology]')?.querySelector(mark)).toBeTruthy();
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    expect(view.container.querySelector('[data-execution-result] header')?.querySelector(mark)).toBeTruthy();
+  });
+
   it('names each result before its output and keeps the size toggle in the header', () => {
     const shell = activity('succeeded', 'git status --short');
     shell.rows[0].presenter = 'shell';

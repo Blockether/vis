@@ -27,8 +27,25 @@ function blockTitle(source: string): string {
 
 // Older shell receipts use the command line as their headline. Keep arguments
 // in the expanded terminal, even when the provider supplied no heading.
+function shellStart(command: string) {
+  return command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
+}
+
+export function operationIcon(row: ActivityRow | undefined) {
+  if (!row) return 'terminal';
+  if (row.presenter === 'shell') {
+    const terminal = row.presentation?.content.find((block) => block.type === 'terminal');
+    const command = shellStart(terminal?.command[0] || row.presentation?.headline || row.summary);
+    if (/^(?:rg\s+--files|ls|tree|find)\b/.test(command)) return 'files';
+    if (/^(?:rg|grep)\b/.test(command)) return 'search';
+  }
+  if (row.operation === 'grep' || row.operation === 'search') return 'search';
+  if (row.operation === 'cat' || row.operation === 'ls') return 'files';
+  return 'terminal';
+}
+
 function shellTitle(command: string): string {
-  const start = command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
+  const start = shellStart(command);
   const commit = /(?:^|&&|;|\n)\s*git\s+commit\b/.test(start);
   const push = /(?:^|&&|;|\n)\s*git\s+push\b/.test(start);
   if (commit && push) return 'Committing and pushing changes';
@@ -63,7 +80,7 @@ export function digestCaption(
   forms: TranscriptForm[],
   attachments: IterationAttachment[],
   counts?: { running: number; failed: number; cancelled: number },
-) {
+): { icon: 'image' | 'edit' | ReturnType<typeof operationIcon>; title: string } {
   const source = blockSource(forms.at(-1));
   const step = blockTitle(source);
   const title = step || summaryHeading(thinking);
@@ -92,7 +109,7 @@ export function digestCaption(
     else fallback = counts.failed ? 'Execution failed' : 'Execution cancelled';
   }
   return {
-    icon: edit ? 'edit' : 'terminal',
+    icon: edit ? 'edit' : operationIcon(row),
     title: title || activityTitle(row) || fallback,
   };
 }

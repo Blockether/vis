@@ -65,7 +65,7 @@ import {
   wholeSplit,
   type SplitPiece,
 } from '../lib/markdown-trees';
-import { digestCaption } from '../lib/digest-caption';
+import { digestCaption, operationIcon } from '../lib/digest-caption';
 import { AlertIcon, AppIcon, NewGroupIcon, OutputIcon, ThinkingLevelIcon, PencilIcon, ArrowOutIcon, CheckIcon, ChevronIcon, ImageIcon, MoreIcon, PasteIcon, PauseIcon, PlayIcon, ReplyIcon } from './icons';
 import { archiveOpenVerb, keepArchive } from '../lib/artifact-open';
 import { artifactShareVerb, shareArtifact } from '../lib/artifact-share';
@@ -1683,7 +1683,8 @@ function outputPreview(text: string) {
   return head.endsWith('\r') || /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
 }
 
-function FormCode({ value, language, interrupted, mode, title = 'Code', action }: {
+function FormCode({ value, language, interrupted, mode, title = 'Code', action, icon = 'code' }: {
+  icon?: 'code' | ReturnType<typeof operationIcon>;
   title?: string;
   action?: ReactNode;
   value: string;
@@ -1697,7 +1698,7 @@ function FormCode({ value, language, interrupted, mode, title = 'Code', action }
   useHoldChunk(collapsible && expanded);
   const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
-    <section className="relative isolate min-w-0" data-execution-code>
+    <section className="relative isolate min-w-0 [&_pre]:leading-3.5" data-execution-code>
       {collapsible ? (
         <header className={paired ? 'flex min-w-0 items-center gap-2 px-2' : undefined}>
           {value ? (
@@ -1705,13 +1706,13 @@ function FormCode({ value, language, interrupted, mode, title = 'Code', action }
               open={expanded}
               variant="execution"
               inlineChevron
-              className="min-h-7 min-w-0 flex-1 gap-1 after:inset-y-0 mouse:min-h-6"
+              className="min-h-6 min-w-0 flex-1 gap-1 leading-3.5 after:inset-y-0"
               data-search-toggle
               aria-label={expanded ? 'Collapse code' : 'Expand code'}
               aria-description={title}
               onClick={() => setExpanded((open) => !open)}
             >
-              <AppIcon name="code" className="size-3 shrink-0" />
+              <AppIcon name={icon} className="size-3 shrink-0" />
               <span className="truncate">{title}</span>
               {stop}
             </CollapsibleTrigger>
@@ -1758,7 +1759,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   if (!code && !stdout) return null;
   const toggle = expandable && (
     <Button variant="plain" nativeClick
-      className="min-h-7 shrink-0 whitespace-nowrap text-meta text-accent-ink hover:underline mouse:min-h-6"
+      className="min-h-6 shrink-0 whitespace-nowrap text-meta leading-3.5 text-accent-ink hover:underline"
       aria-expanded={full}
       data-disclosure-toggle
       data-search-toggle
@@ -1770,7 +1771,8 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
   return (
     <section className="min-w-0 border-l border-edge-strong" data-execution-result>
       <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
-        mode="results" title={title} action={toggle} />
+        mode="results" title={title} action={toggle}
+        icon={form.activity?.rows.length ? operationIcon(form.activity.rows.at(-1)) : 'code'} />
       {stdout && (
         <pre
           data-code-result
@@ -3322,13 +3324,12 @@ function StepDigest({
   const duration = measured > 0 ? formatDuration(measured) : null;
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
-    // The row looks as tall on touch as with a mouse; only its hit area grows to 44px.
     <div className="isolate flex min-w-0 items-center gap-x-2" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         size="lg"
         open={isOpen}
-        className={`relative flex-1 min-h-5 after:absolute after:inset-x-0 after:-inset-y-3 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative flex-1 min-h-6 leading-3.5 after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-2 text-right [&>span>span]:whitespace-nowrap">
@@ -3346,7 +3347,7 @@ function StepDigest({
         data-step-digest
         onClick={onToggle}
       >
-        {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name="terminal" />}
+        {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name={icon} />}
         <span className="min-w-0 truncate text-code-duration">{title}</span>
       </CollapsibleTrigger>
       {children}
