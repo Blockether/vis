@@ -739,6 +739,7 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
   colours: ReactNode;
   widthSlider: ReactNode;
 }) {
+  const isText = Boolean(onEdit);
   const toolbar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -762,13 +763,25 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
       action.style.top = y - action.offsetHeight / 2 + 'px';
       const list = menu.current;
       if (list) {
-        const left = Math.max(8, Math.min(x - 8, frame.width - list.offsetWidth - 8));
+        const farRight = frame.width - list.offsetWidth - 8;
+        let left = Math.max(8, Math.min(x - 8, farRight));
         const height = list.offsetHeight;
         // Text grows downwards. Keep the menu clear of both the mark and its trigger.
         const above = Math.min(top - 8, y - 24) - height;
         const below = Math.max(bottom + 8, y + 24);
         const maxTop = frame.height - 64 - height;
-        const menuTop = above >= 56 ? above : Math.max(56, Math.min(below, maxTop));
+        let menuTop = above;
+        if (above < 56) {
+          // A label grows right and down. Prefer its left side, then leave room at the right edge.
+          const before = bounds.left - frame.left - list.offsetWidth - 8;
+          if (isText && (before >= 8 || farRight >= x + 24)) {
+            left = before >= 8 ? before : farRight;
+            menuTop = top;
+          } else {
+            menuTop = isText ? maxTop : below;
+          }
+        }
+        menuTop = Math.max(56, Math.min(menuTop, maxTop));
         list.style.left = left - action.offsetLeft + 'px';
         list.style.top = menuTop - action.offsetTop + 'px';
       }
@@ -786,7 +799,7 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
       changes.disconnect();
       resize.disconnect();
     };
-  }, [open]);
+  }, [open, isText]);
 
   return (
     <div ref={toolbar} className="absolute">
