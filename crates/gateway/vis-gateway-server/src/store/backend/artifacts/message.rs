@@ -2,25 +2,56 @@
 //! from trusted Council membership rows under the store worker's authority
 //! lock. Never infer a subject from a ping or accept these values on the wire.
 use super::*;
-use vis_store::{CouncilStore, NewCouncilEntry};
+use vis_store::NewCouncilEntry;
 
 pub(in crate::store) struct Session<'a> {
     pub id: &'a str,
     pub request: Request,
 }
 
-/// The message fingerprint commits to the attachment in the same transaction
-/// as its recipients. Neither the descriptor nor an access token is in the text.
-pub(in crate::store) struct Attachment {
-    entry: i64,
-    author: String,
-    key: String,
-    fingerprint: String,
-    recipient: String,
-    session: String,
+// Hash the message once, even when the recipient can fetch many revisions.
+fn message_hash(
+    message: &NewCouncilEntry,
     membership: NonZeroU64,
-    scope: String,
-    descriptor: Descriptor,
+    recipient: &Session<'_>,
+) -> Result<String> {
+    hash(serde_json::json!([
+        "council-artifact",
+        message.group_id,
+        message.author_session_id,
+        membership,
+        recipient.id,
+        recipient.request.subject,
+        recipient.request.membership,
+        message.idempotency_key,
+        message.activation_id,
+        message.title,
+        message.content,
+        message.reply_required
+    ]))
+}
+
+fn hash(value: serde_json::Value) -> Result<String> {
+    Ok(vis_codec::etag::sha256_hex(
+        &serde_json::to_vec(&value).map_err(|_| denied())?,
+    ))
+}
+
+fn fingerprint(
+    membership: NonZeroU64,
+    message_hash: &str,
+    descriptor: &Descriptor,
+) -> Result<String> {
+    let digest = hash(serde_json::json!([
+        message_hash,
+        descriptor.publisher(),
+        descriptor.name(),
+        descriptor.revision(),
+        descriptor.media_type(),
+        descriptor.size(),
+        descriptor.digest()
+    ]))?;
+    Ok(format!("artifact:{membership}:{digest}"))
 }
 
 impl Archive {
@@ -31,7 +62,7 @@ impl Archive {
         recipient: Session<'_>,
         mut message: NewCouncilEntry,
         descriptor: &Descriptor,
-    ) -> Result<Attachment> {
+    ) -> Result<i64> {
         let publish = self.deadline(&author.request, Action::Publish, descriptor)?;
         let fetch = self.deadline(&recipient.request, Action::Fetch, descriptor)?;
         let scope = &author.request.scope;
@@ -55,28 +86,9 @@ impl Archive {
         {
             return Err(denied());
         }
-        let binding = serde_json::json!([
-            "council-artifact",
-            scope,
-            author.id,
-            author.request.membership,
-            recipient.id,
-            recipient.request.subject,
-            recipient.request.membership,
-            message.idempotency_key,
-            message.activation_id,
-            message.title,
-            message.content,
-            message.reply_required,
-            descriptor.publisher(),
-            descriptor.name(),
-            descriptor.revision(),
-            descriptor.media_type(),
-            descriptor.size(),
-            descriptor.digest()
-        ]);
-        message.fingerprint =
-            vis_codec::etag::sha256_hex(&serde_json::to_vec(&binding).map_err(|_| denied())?);
+        let membership = author.request.membership;
+        let binding = message_hash(&message, membership, &recipient)?;
+        message.fingerprint = fingerprint(membership, &binding, descriptor)?;
         let recipients = [recipient.id.to_owned()];
         if !live(publish.min(fetch)) {
             return Err(denied());
@@ -90,46 +102,45 @@ impl Archive {
         {
             return Err(denied());
         }
-        Ok(Attachment {
-            entry: stored.entry.entry_id,
-            author: author.id.into(),
-            key: message.idempotency_key,
-            fingerprint: message.fingerprint,
-            recipient: recipient.request.subject,
-            session: recipient.id.into(),
-            membership: recipient.request.membership,
-            scope: recipient.request.scope,
-            descriptor: descriptor.clone(),
-        })
+        Ok(stored.entry.entry_id)
     }
 
-    /// Check the persisted message and a new fetch request at delivery time.
+    /// The entry ID is a locator, not a capability. Rebuild the binding only
+    /// from current fetch grants and check authority again at delivery.
     pub(in crate::store) fn read_attachment(
         &self,
-        council: &dyn CouncilStore,
+        council: &vis_store_sqlite::SqliteStore,
         reader: Session<'_>,
-        attachment: &Attachment,
+        entry: i64,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
-        if reader.id != attachment.session
-            || reader.request.scope != attachment.scope
-            || reader.request.subject != attachment.recipient
-            || reader.request.membership != attachment.membership
-        {
-            return Err(denied());
-        }
-        self.deadline(&reader.request, Action::Fetch, &attachment.descriptor)?;
-        let stored = council
-            .council_replay(&attachment.author, &attachment.key)?
+        let descriptor = self.resolve_attachment(council, &reader, entry)?;
+        self.fetch(reader.request, &descriptor, deliver)
+    }
+
+    fn resolve_attachment(
+        &self,
+        council: &vis_store_sqlite::SqliteStore,
+        reader: &Session<'_>,
+        entry: i64,
+    ) -> Result<Descriptor> {
+        let mut grants = self.matching(&reader.request, Action::Fetch)?.peekable();
+        grants.peek().ok_or_else(denied)?;
+        let message = council
+            .council_direct_root(entry, &reader.request.scope, reader.id)?
             .ok_or_else(denied)?;
-        if stored.entry.entry_id != attachment.entry
-            || stored.fingerprint != attachment.fingerprint
-            || stored.entry.group_id.as_ref() != Some(&attachment.scope)
-            || stored.entry.author_session_id != attachment.author
-            || stored.entry.ping != [reader.id]
-        {
-            return Err(denied());
+        let membership = message
+            .fingerprint
+            .strip_prefix("artifact:")
+            .and_then(|suffix| suffix.split_once(':'))
+            .and_then(|(generation, _)| generation.parse().ok())
+            .ok_or_else(denied)?;
+        let binding = message_hash(&message, membership, reader)?;
+        for grant in grants {
+            if fingerprint(membership, &binding, &grant.descriptor)? == message.fingerprint {
+                return Ok(grant.descriptor.clone());
+            }
         }
-        self.fetch(reader.request, &attachment.descriptor, deliver)
+        Err(denied())
     }
 }

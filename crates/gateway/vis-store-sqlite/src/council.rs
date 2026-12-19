@@ -147,6 +147,38 @@ fn id_args<'a>(sid: &str, ids: &'a [i64]) -> impl rusqlite::Params + 'a {
 }
 
 impl SqliteStore {
+    /// Only a host root addressed to exactly this session in this group.
+    /// Keep the idempotency key and fingerprint off the wire.
+    pub fn council_direct_root(
+        &self,
+        id: i64,
+        group: &str,
+        recipient: &str,
+    ) -> vis_store::Result<Option<NewCouncilEntry>> {
+        self.read(|db| one(db, "SELECT e.* FROM council_entry e
+            JOIN council_ping p ON p.entry_id=e.id AND p.group_id=e.group_id
+            WHERE e.id=?1 AND e.group_id=?2 AND p.recipient_sid=?3
+            AND e.source='host' AND e.source_ref IS NULL
+            AND e.thread_id IS NULL AND e.reply_to IS NULL
+            AND NOT EXISTS (SELECT 1 FROM council_ping q WHERE q.entry_id=e.id AND q.recipient_sid<>?3)",
+            params![id,group,recipient], |r| {
+                let root = entry(r)?;
+                Ok(NewCouncilEntry {
+                    group_id: root.group_id,
+                    author_session_id: root.author_session_id,
+                    activation_id: r.get("activation_id")?,
+                    source: root.source,
+                    title: root.title,
+                    content: root.content,
+                    reply_required: root.reply_required,
+                    created_at: root.created_at,
+                    idempotency_key: r.get("idempotency_key")?,
+                    fingerprint: r.get("fingerprint")?,
+                    ..Default::default()
+                })
+            }))
+    }
+
     /// Check authority on every write attempt. The guard must not block or reenter the store.
     pub fn council_insert_guarded(
         &self,
