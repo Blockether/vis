@@ -563,9 +563,32 @@ const ACTIVITY_TERMINAL_TAIL = 3;
 
 type ActivityTerminalBlock = Extract<ActivityContent, { type: 'terminal' }>;
 
+// Take only command names from simple chains. Leave quoted arguments and pipes alone.
+function chainPreview(command: string) {
+  const names: string[] = [];
+  const tokens = /'[^']*'|"(?:\\.|[^"\\])*"|`[^`]*`|\\.|&&|\|\||[;\n]|<<|\$\(|['"`#]/g;
+  let start = 0;
+  for (const token of (command + ';').matchAll(tokens)) {
+    if (![';', '\n', '&&', '||'].includes(token[0])) {
+      if (['<<', '$(', "'", '"', '`', '#'].includes(token[0])) break;
+      continue;
+    }
+    const part = command.slice(start, token.index).trim();
+    start = token.index + token[0].length;
+    if (!part || /^(cd|sleep)\s/.test(part)) continue;
+    const name = /^(?:gh\s+[\w-]+\s+[\w-]+|(?:git|npm|cargo|docker|gh)\s+[\w-]+|[a-zA-Z][\w.-]*)(?=\s|$)/.exec(part)?.[0];
+    if (!name) break;
+    names.push(name);
+    if (names.length === 3) break;
+  }
+  return names.length > 1 ? names.join(' · ') : '';
+}
+
 // Shorten only the preview. The terminal keeps the exact stages from the receipt.
 function commandPreview(command: string) {
   if (command.length <= 56 && !command.includes('\n')) return command;
+  const chain = chainPreview(command);
+  if (chain) return chain.slice(0, 48) + ' …';
   const start = command.trimStart().replace(/^cd\s+[^;&|\n]+&&\s*/, '');
   const first = start.split(/\s+(?:&&|\|\||\||-[A-Za-z-])|[;\n]/, 1)[0].trim();
   const preview = first.slice(0, 48).replace(/\s+\S*$/, (word) => first.length > 48 ? '' : word);
@@ -598,12 +621,12 @@ function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
       </div>
     );
   });
-  if (command.join(' ').length <= 96 && !command.some((stage) => stage.includes('\n'))) return stages;
+  if (!command.length) return null;
   return (
     <details className="group/command">
       <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 text-dialog-hint mouse:min-h-6 [&::-webkit-details-marker]:hidden">
-        Full command
         <ChevronIcon open={false} className="size-3 group-open/command:rotate-90 group-hover/command:text-accent-ink" />
+        Command
       </summary>
       {stages}
     </details>

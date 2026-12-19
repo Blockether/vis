@@ -75,7 +75,11 @@ it('shows legacy Bash activity as one row with its exit code in the summary', ()
 
 it('keeps chained shell commands short, with one rail and a clock before the time', () => {
   const activity = activityProjection();
-  const command = 'cd ~/vis && gh run cancel 50395172722 -R Blockether/vis 2>&1 | tail -1; git tag -f v1.10.0 ' + 'a'.repeat(40);
+  const command = [
+    'cd ~/vis && gh run cancel 50395172722 -R Blockether/vis 2>&1 | tail -1;',
+    'git tag -f -m "release; git diff && echo" v1.10.0 ' + 'a'.repeat(40),
+    '&& git push -f origin refs/tags/v1.10.0; gh run list',
+  ].join(' ');
   activity.rows = [{
     ...activity.rows[0], id: 'release', operation: 'bash', presenter: 'shell', state: 'succeeded',
     summary: command, duration_ms: 50500,
@@ -87,8 +91,8 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   activity.counts = { running: 0, succeeded: 1, failed: 0, cancelled: 0 };
   paintActivity({ activity });
   const head = screen.getByRole('button', { name: /gh run cancel/ });
-  expect(head).toHaveTextContent('gh run cancel 50395172722 …');
-  expect(head).not.toHaveTextContent('git tag');
+  expect(head).toHaveTextContent('gh run cancel · git tag · git push …');
+  expect(head).not.toHaveTextContent('50395172722');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
   fireEvent.click(head);
@@ -97,7 +101,7 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   expect(terminal.closest('[data-activity-chronology]')).toHaveClass('before:border-l');
   expect(within(terminal).getByText('Cancelled')).toBeVisible();
   expect(within(terminal).getByText(command)).not.toBeVisible();
-  fireEvent.click(within(terminal).getByText('Full command'));
+  fireEvent.click(within(terminal).getByText('Command'));
   expect(within(terminal).getByText(command)).toBeVisible();
 });
 
@@ -142,7 +146,11 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   const block = screen.getByRole('group', { name: 'Terminal' });
   // A phone hides the aside in the head line, so the open step repeats it first.
   expect(document.querySelector('[data-activity-aside-body]')).toHaveTextContent('~/vis · exit 0');
+  expect(within(block).getByText('41 passed')).toBeVisible();
+  expect(within(block).getByText('npm test')).not.toBeVisible();
+  fireEvent.click(within(block).getByText('Command'));
   const stages = block.querySelectorAll('[data-terminal-stage]');
+  expect(stages[0]).toBeVisible();
   expect([...stages].map((stage) => stage.textContent)).toEqual(['$ npm test', '&& npm run lint']);
   expect(within(block).getByText('… 3 earlier lines')).toBeVisible();
   expect(within(block).getByText('warning: slow')).toHaveAttribute(
