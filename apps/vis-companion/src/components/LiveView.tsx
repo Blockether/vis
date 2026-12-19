@@ -1889,35 +1889,27 @@ function ActionButton({
       setPending(false);
     });
   };
-  if (node.is_selected !== undefined) {
+  const control = {
+    ...accessible,
+    'data-node-id': node.id,
+    'aria-busy': pending,
+    disabled: isSettled || node.is_disabled || pending || !onActivate,
+    onClick: activate,
+  };
+  if (isIconOnly && Icon) {
     return (
-      <Toggle
-        pressed={node.is_selected}
-        data-node-id={node.id}
-        {...accessible}
-        disabled={isSettled || node.is_disabled || pending || !onActivate}
-        aria-busy={pending}
-        onClick={activate}
-      >
-        {Icon && <Icon className="size-4" />}
-        {!isBare && node.label}
+      <Button {...control} variant={node.is_selected === undefined ? BUTTON_RANK[node.variant] : 'ghost'}
+        size="icon" aria-pressed={node.is_selected} className="aria-pressed:text-accent-ink">
+        <Icon className="size-4" />
         <NodeKey shortcut={shortcut} />
-      </Toggle>
+      </Button>
     );
   }
+  const content = <>{Icon && <Icon className="size-4" />}{node.label}<NodeKey shortcut={shortcut} /></>;
+  if (node.is_selected !== undefined) return <Toggle {...control} pressed={node.is_selected}>{content}</Toggle>;
   return (
-    <Button
-      variant={BUTTON_RANK[node.variant]}
-      className={isIconOnly ? 'flex items-center justify-center' : undefined}
-      data-node-id={node.id}
-      {...accessible}
-      disabled={isSettled || node.is_disabled || pending || !onActivate}
-      aria-busy={pending}
-      onClick={activate}
-    >
-      {Icon && <Icon className="size-4" />}
-      {!isBare && node.label}
-      <NodeKey shortcut={shortcut} />
+    <Button {...control} variant={BUTTON_RANK[node.variant]} className={isIconOnly ? 'flex items-center justify-center' : undefined}>
+      {content}
     </Button>
   );
 }

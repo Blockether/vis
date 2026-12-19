@@ -1518,7 +1518,7 @@ export function App({ launch = null }: AppProps = {}) {
     </>
   );
   const sidebarToggle = (
-    <SidebarToggle className="w-auto! pl-(--layout-fixed-7) mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
+    <SidebarToggle className="w-auto! ml-(--layout-fixed-7) mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? undefined : (
     <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet) ${canSplit ? '' : 'pl-(--layout-md)'}`}>

@@ -66,7 +66,7 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
                 className="group grid h-9 w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
                 onClick={() => onChange('accent', color)}>
                 {color === 'default' ? (
-                  <span className="grid size-4 place-items-center bg-dialog-hint/20 text-dialog-hint group-aria-pressed:bg-foreground group-aria-pressed:text-background">
+                  <span className="grid size-4 place-items-center text-dialog-hint group-hover:text-accent-ink group-aria-pressed:text-foreground">
                     <MinusIcon className="size-4 -rotate-45" />
                   </span>
                 ) : (

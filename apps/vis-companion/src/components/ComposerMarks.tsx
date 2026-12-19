@@ -55,7 +55,7 @@ export function MarkChip({
         title="Remove"
         onMouseDown={keepKeyboard}
         onClick={() => (mark.kind === 'image' ? commands.removeAttachment(mark.id) : commands.removePaste(mark.id))}
-        className="inline-flex h-4 items-center pl-(--layout-xs) pr-(--layout-fixed-5) text-dialog-hint hover:text-err-ink"
+        className="inline-flex h-4 min-w-5 items-center justify-center text-dialog-hint hover:text-err-ink"
       >
         <CloseIcon className="size-2.5" />
       </Button>

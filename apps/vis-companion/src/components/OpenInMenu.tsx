@@ -98,7 +98,7 @@ export function OpenInMenu({
     // One control: the chosen app opens the file, the arrow picks another.
     // It takes the ink of its bar, so it reads on the panel and on the yellow title band.
     <div className={compact ? "flex h-8 items-stretch text-dialog-hint mouse:h-7" :
-      "flex h-6 shrink-0 items-stretch self-center border border-current/25 text-current mouse:h-5"}>
+      "flex h-6 shrink-0 items-stretch self-center text-current mouse:h-5"}>
       <Button
         variant="plain"
         title={`Open in ${chosen.label}`}
@@ -116,7 +116,7 @@ export function OpenInMenu({
         label="Open in"
         align="end"
         className={compact ? "w-8 hover:text-white mouse:w-7" :
-          "w-6 border-l border-current/25 opacity-75 enabled:hover:bg-current/10 enabled:hover:opacity-100 mouse:w-5"}
+          "w-6 text-current enabled:hover:text-accent-ink mouse:w-5"}
         icon={<ChevronIcon open className="size-2.5" />}
         disabled={isOpening}
         items={openers.map((opener) => ({

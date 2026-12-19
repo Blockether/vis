@@ -279,9 +279,9 @@ function DropdownMenuWithItems({
         data-slot="dropdown-menu-trigger"
         data-node-id={nodeId}
         variant={variant}
-        size={variant === 'band' ? 'icon' : undefined}
+        size={icon || variant === 'band' ? 'icon' : undefined}
         pressEffect="none"
-        className={cn('inline-flex min-w-0 max-w-full items-center gap-(--layout-gap) align-middle', variant === 'outline' && dropdownTrigger, className)}
+        className={cn('inline-flex min-w-0 max-w-full items-center gap-(--layout-gap) align-middle', !icon && variant === 'outline' && dropdownTrigger, className)}
         aria-haspopup="menu"
         aria-controls={isOpen ? menuId : undefined}
         aria-expanded={isOpen}

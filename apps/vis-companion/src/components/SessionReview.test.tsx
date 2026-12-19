@@ -26,7 +26,11 @@ it('keeps comments across tab changes and sends them on the new side of the diff
   const review = <SessionReview client={client} sid="notes" />;
   const first = render(review);
   expect(await screen.findByRole('toolbar', { name: 'Diff display' })).toBeVisible();
-  expect(screen.getByRole('group', { name: 'Diff layout' })).toHaveClass('rounded-md', 'border', 'divide-x', 'divide-field-edge');
+  const layout = screen.getByRole('group', { name: 'Diff layout' });
+  expect(layout).toHaveClass('diff-layout');
+  for (const token of ['rounded-md', 'border', 'divide-x', 'divide-field-edge', 'bg-input']) {
+    expect(layout).not.toHaveClass(token);
+  }
   expect(screen.getByRole('button', { name: 'Split' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Wrap' })).toBeVisible();
   expect(screen.queryByText('Run checks')).toBeNull();

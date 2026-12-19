@@ -211,7 +211,7 @@ export const McpAppAttachment = memo(function McpAppAttachment({
             <span className="min-w-0 flex-1 truncate face-app type-caption text-footer-muted">
               {name} · {subtitle}
             </span>
-            <Button variant="link" aria-label={`Open ${name} full screen`} onClick={() => setMode('fullscreen')}>
+            <Button variant="ghost" size="icon" aria-label={`Open ${name} full screen`} onClick={() => setMode('fullscreen')}>
               <FullScreenIcon className="size-3.5" />
             </Button>
           </div>

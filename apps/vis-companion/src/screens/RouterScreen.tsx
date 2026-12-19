@@ -264,7 +264,7 @@ export function ProviderRouterDialog({
           setQuery('');
           setExpanded(id);
         }}
-        className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:bg-hover/60 aria-pressed:bg-hover"
+        className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:text-accent-ink aria-pressed:text-accent-ink"
       >
         {mark}
       </ButtonBase>

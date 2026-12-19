@@ -755,34 +755,6 @@ iframe[data-scaled-preview] {
     padding-inline: 0;
   }
 }
-/* Keyboard focus on an icon verb in a header inverts its cell: the cell takes the verb's
-   ink and the mark takes the header's paper. A colour alone fails where the accent is the
-   band (Blockether dark) or the fg (Paper, high contrast); the header's own two inks have
-   the contrast of its text in every theme. `--header-paper` follows the header's `bg-*`. */
-header {
-  --header-paper: var(--color-panel);
-}
-header.bg-panel-2 {
-  --header-paper: var(--color-panel-2);
-}
-header.bg-dialog-title {
-  --header-paper: var(--color-dialog-title);
-}
-header.bg-accent {
-  --header-paper: var(--color-accent);
-}
-header.bg-level-machine {
-  --header-paper: var(--color-level-machine);
-}
-header .icon-control:focus-visible {
-  background-color: currentColor;
-}
-header .icon-control:focus-visible::before {
-  content: none;
-}
-header .icon-control:focus-visible * {
-  color: var(--header-paper);
-}
 /* A pane header draws its verbs as 28px squares, and keeps
    44px touch targets on a touch screen. */
 .pane-header button:not([data-app-header] button, [data-diff-band] button) {
@@ -792,7 +764,6 @@ header .icon-control:focus-visible * {
   color: var(--dialog-hint);
 }
 .pane-header button:not([data-app-header] button, [data-diff-band] button):hover:not(:disabled) {
-  background: var(--hover);
   color: var(--fg);
 }
 .diff-base {
@@ -807,10 +778,6 @@ header .icon-control:focus-visible * {
   width: 44px;
   height: 32px;
   color: var(--dialog-hint);
-}
-/* The segmented control keeps the row height inside its 1px frame. */
-.diff-layout button {
-  height: 30px;
 }
 .diff-commands {
   display: flex;
@@ -853,13 +820,8 @@ header .icon-control:focus-visible * {
 .diff-toolbar button.diff-command:disabled {
   opacity: 0.5;
 }
-.diff-toolbar button:not([data-view-control] button, .diff-layout button)[aria-pressed='true'] {
-  background: var(--hover);
-  color: var(--fg);
-}
-.diff-layout button[aria-pressed='true'] {
-  background: var(--color-accent);
-  color: var(--color-accent-foreground);
+.diff-toolbar button:not(.diff-command, [data-view-control] button):is(:enabled:hover, [aria-pressed='true']) {
+  color: var(--color-accent-ink);
 }
 @media (width >= 40rem) and (pointer: fine) {
   .diff-toolbar {
@@ -964,8 +926,10 @@ header .icon-control:focus-visible * {
   height: 16px;
   display: grid;
   place-items: center;
-  background: var(--color-accent);
-  color: var(--color-accent-foreground);
+  color: var(--color-accent-ink);
+}
+.diff-add-comment:hover {
+  color: var(--fg);
 }
 /* The reach keeps the target a row high and wider than the block. */
 .diff-add-comment::after {
@@ -1195,7 +1159,7 @@ header .icon-control:focus-visible * {
 .pane-header:has([data-diff-band]) > h2.pane-header-title {
   flex-shrink: 0;
 }
-[data-diff-band] [data-view-control] > button[aria-haspopup='menu'] {
+[data-diff-band] [data-view-control] > button[aria-haspopup='menu']:not(.icon-control) {
   gap: var(--layout-fixed-4);
   padding-inline: var(--layout-fixed-6);
 }

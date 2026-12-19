@@ -9,9 +9,8 @@ import { IsNestedChoice } from '@/components/ui/item-context';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 
-// The settings chevron shares the selected fill of the adjacent engine cell.
 const SETTINGS_CHOICE_DISCLOSURE_CLASS =
-  `min-h-(--layout-row) grid w-full place-items-center transition-[background-color,color] duration-150 active:bg-accent-2 motion-reduce:transition-none`;
+  `min-h-(--layout-row) grid w-full place-items-center transition-colors duration-150 motion-reduce:transition-none`;
 
 // With no separate action, the full settings header is the fold target.
 const SETTINGS_HEADER_CLASS =
@@ -85,7 +84,7 @@ export function SettingsChoiceDisclosure({
         className={cn(
           iconControlClass,
           SETTINGS_CHOICE_DISCLOSURE_CLASS,
-          isSelected ? 'bg-accent text-accent-foreground' : 'text-dialog-hint enabled:hover:text-white',
+          isSelected ? 'text-accent-ink enabled:hover:text-white' : 'text-dialog-hint enabled:hover:text-accent-ink',
         )}
       >
         <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-3.5 shrink-0" />

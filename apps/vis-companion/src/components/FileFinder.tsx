@@ -7,7 +7,7 @@ import { ChevronIcon, CircleSlashIcon, CollapseAllIcon, ExpandAllIcon, FileTreeI
 import { Button } from './ui/button';
 import { SearchInput } from '@/components/ui/search-input';
 
-const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
+const toggleClass = 'aria-expanded:text-accent-ink aria-expanded:enabled:hover:text-white';
 const rowClass = 'flex min-h-8 w-full items-center gap-(--layout-compact) px-(--layout-sm) text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
 
 const badges = new Map([
@@ -235,7 +235,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
           onChange={(event) => search(event.target.value)} />
         <Button variant="ghost" size="icon" aria-label="Show hidden files" aria-pressed={hidden}
           aria-keyshortcuts="Meta+Shift+. Control+Shift+." title="Show hidden files (⌘⇧. / Ctrl+Shift+.)"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:enabled:hover:text-accent-foreground"
+          className="aria-pressed:text-accent-ink aria-pressed:enabled:hover:text-white"
           onClick={toggleHidden}>
           <VisibilityIcon shown={hidden} />
         </Button>

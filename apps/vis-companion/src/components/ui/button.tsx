@@ -88,8 +88,6 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & ButtonStyle & {
   asChild?: boolean;
   /** Wait for the browser's click event, for example when a gesture owns pointer release. */
   nativeClick?: boolean;
-  /** Show the progress of a press-and-hold in the composer. */
-  holding?: boolean;
 };
 
 // A ref lets the owner measure an anchor or return focus to the same control.
@@ -101,7 +99,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     pressEffect,
     asChild = false,
     nativeClick = false,
-    holding = false,
     className,
     type,
     disabled = false,
@@ -140,7 +137,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {...handlers}
       {...props}
     >
-      {asChild ? children : renderButtonContent(face, size, behavior === 'composer', holding, children)}
+      {asChild ? children : renderButtonContent(face, size, behavior === 'composer', children)}
     </ButtonBase>
   );
 });
@@ -150,26 +147,14 @@ function renderButtonContent(
   variant: ButtonStyle['variant'],
   size: ButtonStyle['size'],
   isComposer: boolean,
-  holding: boolean,
   children: ReactNode,
 ) {
-  if (isComposer) {
-    return (
-      <>
-        {holding && (
-          <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-            <span className="absolute inset-0 origin-bottom scale-y-100 bg-accent/30 transition-transform duration-[450ms] ease-linear starting:scale-y-0 motion-reduce:hidden" />
-          </span>
-        )}
-        <span className="relative grid place-items-center">{children}</span>
-      </>
-    );
-  }
+  if (isComposer) return <span className="relative grid place-items-center">{children}</span>;
   if (variant === 'band' || variant === 'band-primary') {
     return (
       <span className={cn(
         size === 'icon'
-          ? 'pointer-events-none grid size-8 place-items-center transition-transform duration-150 group-active:scale-[0.94] group-disabled:scale-100 motion-reduce:transition-none mouse:size-7'
+          ? 'pointer-events-none grid size-8 place-items-center mouse:size-7'
           : 'translate-y-px',
         variant === 'band-primary' && 'text-accent-foreground',
       )}>

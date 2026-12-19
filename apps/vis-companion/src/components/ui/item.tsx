@@ -319,7 +319,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
         aria-label={leadingAction.label}
         disabled={leadingAction.disabled}
         onClick={leadingAction.onClick}
-        className={cn(iconControlClass, 'grid min-h-11 place-items-center transition-[background-color,color,transform,translate,scale,rotate] duration-150 active:scale-[0.99] disabled:opacity-45 motion-reduce:transition-none mouse:min-h-8', fill)}
+        className={cn(iconControlClass, 'grid min-h-11 place-items-center transition-colors duration-150 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-8', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
       >
         {leadingAction.icon}
       </ButtonBase>

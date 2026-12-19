@@ -93,7 +93,7 @@ export function QueuedTurnsTray({
             QUEUED
             {paused && (
               <Button
-                variant="meta-picker"
+                variant="ghost" size="icon"
                 aria-label="Continue queue"
                 title="Continue queue"
                 disabled={resuming}

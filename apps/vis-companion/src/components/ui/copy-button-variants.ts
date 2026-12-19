@@ -4,7 +4,7 @@ import { iconControlClass } from './classes';
 // CopyChip: edge uses the edge variant. Default size stays default and compact uses sm.
 export const copyEdgeClass = [
   iconControlClass,
-  'grid h-auto w-8 shrink-0 self-stretch items-center justify-items-end bg-transparent text-dialog-hint transition-colors duration-150 enabled:hover:text-white pl-0 pr-(--layout-gutter) -mr-(--layout-gutter) after:absolute after:top-0 after:bottom-0 after:left-0 after:-right-3 after:content-[""] motion-reduce:transition-none sm:w-9 sm:pl-0 sm:after:-right-2 mouse:h-auto mouse:w-7 mouse:after:content-none',
+  'grid h-auto w-8 shrink-0 self-stretch items-center justify-items-end bg-transparent text-dialog-hint transition-colors duration-150 enabled:hover:text-white [&>svg]:mr-(--layout-gutter) -mr-(--layout-gutter) after:absolute after:top-0 after:bottom-0 after:left-0 after:-right-3 after:content-[""] motion-reduce:transition-none sm:w-9 sm:after:-right-2 mouse:h-auto mouse:w-7 mouse:after:content-none',
 ];
 
 export const copyValueVariants = cva(

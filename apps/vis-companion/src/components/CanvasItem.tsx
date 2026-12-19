@@ -29,7 +29,7 @@ import { AppIcon, CheckIcon, ImageIcon, PencilIcon, PlayIcon, PlusIcon, SpeakerI
 
 // Keep the comment mark above the item as it grows against the camera.
 const CANVAS_COMMENT_CLASS =
-  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center border border-field-edge bg-ink text-[color:var(--cv-ink)] hover:border-accent aria-expanded:border-accent aria-expanded:bg-accent aria-expanded:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
+  'absolute -right-2.5 bottom-[calc(100%+2px)] z-10 flex items-center text-[color:var(--cv-ink)] hover:text-accent-ink aria-expanded:text-accent-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none origin-[calc(100%-0.625rem)_100%] scale-[var(--cv-mark,1)] after:absolute after:left-1/2 after:top-1/2 after:min-h-full after:min-w-full after:w-[calc(44px*var(--cv-hit,1))] after:h-[calc(44px*var(--cv-hit,1))] after:-translate-x-1/2 after:-translate-y-1/2 mouse:after:w-[calc(24px*var(--cv-hit,1))] mouse:after:h-[calc(24px*var(--cv-hit,1))]';
 
 // Show the add mark on focus, hover, or while the person adds comments.
 const CANVAS_ADD_COMMENT_CLASS =
@@ -37,7 +37,7 @@ const CANVAS_ADD_COMMENT_CLASS =
 
 // Keep the comment count visible.
 const CANVAS_COMMENTS_CLASS =
-  'h-5 min-w-5 gap-(--layout-xs) px-(--layout-xs) face-app type-media-caption emphasis-strong figures-table transition-colors duration-150 data-[canvas-talk=resolved]:aria-[expanded=false]:border-dashed';
+  'h-5 min-w-5 gap-(--layout-xs) justify-center face-app type-media-caption emphasis-strong figures-table transition-colors duration-150';
 
 // The selection surface follows the shape of the item.
 const CANVAS_SELECT_CLASS =

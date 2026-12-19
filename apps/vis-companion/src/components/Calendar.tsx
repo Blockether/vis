@@ -203,7 +203,7 @@ export function Calendar({
           {monthTitle(month)}
         </span>
         {month !== monthOf(today) && (
-          <Button variant="calendar-nav" className="type-control-caption emphasis-strong casing-heading" onClick={() => move(today)}>
+          <Button variant="calendar-nav" className="px-(--layout-compact) type-control-caption emphasis-strong casing-heading" onClick={() => move(today)}>
             Today
           </Button>
         )}

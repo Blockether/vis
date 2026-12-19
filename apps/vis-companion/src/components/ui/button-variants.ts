@@ -55,9 +55,9 @@ export const buttonVariants = cva('', {
       'link-band': [inlineLink, 'emphasis-strong casing-heading spacing-band text-current disabled:opacity-60'],
       'link-tally': inlineLink,
       composer: 'text-dialog-hint enabled:hover:text-dialog-hint-key disabled:text-muted',
-      'composer-starting': 'animate-pulse text-accent-ink disabled:text-muted motion-reduce:animate-none',
+      'composer-starting': 'animate-pulse text-dialog-hint disabled:text-muted motion-reduce:animate-none',
       'composer-recording': 'animate-pulse text-err-ink disabled:text-muted motion-reduce:animate-none',
-      'composer-send': 'text-accent-ink enabled:hover:text-white disabled:scale-100 disabled:text-muted',
+      'composer-send': 'text-accent-ink enabled:hover:text-white disabled:text-muted',
       // No entry animation: Safari replays @starting-style on hover, so the row flickered.
       'composer-stop': 'text-err-ink',
       // Keep other card actions beside the surface action.
@@ -71,22 +71,22 @@ export const buttonVariants = cva('', {
         colorTransition,
         focusRing,
       ],
-      close: [iconControlClass, colorTransition, 'grid shrink-0 items-center bg-transparent text-current disabled:opacity-40'],
+      close: [iconControlClass, colorTransition, 'grid shrink-0 items-center bg-transparent text-current enabled:hover:text-accent-ink disabled:opacity-40'],
       sidebar: BAND_EDGE_CLASS,
       'load-more': 'text-dialog-hint',
       'load-more-error': 'text-err-ink',
-      // The diff stylesheet sets the size and fill of toolbar and search actions.
+      // The diff stylesheet sets the size and ink of toolbar and search actions.
       'diff-action': 'app-focus-ring',
       // Keep the mark quiet so the status reads first.
-      'team-timeline': 'pointer-events-auto relative -my-(--layout-hairline) inline-flex min-h-6 min-w-6 shrink-0 items-center justify-end pr-(--layout-hairline) text-dialog-hint hover:text-white aria-pressed:text-white after:absolute after:-inset-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:after:content-none',
+      'team-timeline': 'pointer-events-auto relative -my-(--layout-hairline) inline-flex min-h-6 min-w-6 shrink-0 items-center justify-end text-dialog-hint hover:text-white aria-pressed:text-white after:absolute after:-inset-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:after:content-none',
       // The fold target sits below the timeline control.
       'team-fold': ['absolute inset-0', teamFocus],
       // A compact agent row uses the same focus ring as a wide row.
       'agent-row': ['group py-(--layout-xs) text-left', teamFocus],
       // A 24px by 32px pager cell has a 36px by 44px target.
-      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent emphasis-strong text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:bg-current/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-55 motion-reduce:transition-none',
+      'pdf-pager': 'relative grid h-8 place-items-center bg-transparent emphasis-strong text-current transition-colors duration-150 after:absolute after:-inset-1.5 after:content-[""] enabled:hover:text-accent-ink focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-55 motion-reduce:transition-none',
       // Month navigation keeps the same box for the arrows and Today.
-      'calendar-nav': 'grid h-9 min-w-9 shrink-0 place-items-center px-(--layout-compact) text-dialog-hint outline-none transition-colors duration-150 hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:h-7 mouse:min-w-7',
+      'calendar-nav': 'grid h-9 min-w-9 shrink-0 place-items-center text-dialog-hint outline-none transition-colors duration-150 hover:text-accent-ink focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent motion-reduce:transition-none mouse:h-7 mouse:min-w-7',
     },
     size: {
       default: '',
@@ -151,7 +151,7 @@ export const buttonVariants = cva('', {
     { variant: 'ghost', size: [...iconSizes], class: 'bg-transparent text-dialog-hint enabled:hover:text-white' },
     { variant: 'destructive', size: [...iconSizes], class: 'bg-transparent text-err-ink' },
     { variant: 'remove', size: [...iconSizes], class: 'bg-transparent text-white enabled:hover:text-err-ink' },
-    { variant: 'overlay', size: [...iconSizes], class: 'bg-dialog-title text-dialog-title-foreground' },
+    { variant: 'overlay', size: [...iconSizes], class: 'text-white enabled:hover:text-accent-ink' },
     { variant: ['meta', 'meta-picker'], class: [metaBox, colorTransition] },
     { variant: ['meta', 'meta-picker'], size: 'default', class: 'px-(--layout-xs) spacing-action-key' },
     { variant: ['meta', 'meta-picker'], size: 'sm', class: 'px-(--layout-xs) spacing-action-small mouse:[&>svg]:size-2.5' },
@@ -165,10 +165,10 @@ export const buttonVariants = cva('', {
       // A 44px-tall target fits the strip. Its width reaches halfway into each gap.
       class: [
         iconControlClass,
-        'grid size-4 shrink-0 place-items-center rounded-none bg-transparent p-0 [&>svg]:size-4 transition-colors duration-150 active:scale-[0.94] motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
+        'grid size-4 shrink-0 place-items-center rounded-none bg-transparent p-0 [&>svg]:size-4 transition-colors duration-150 motion-reduce:transition-none after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
       ],
     },
-    { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current mouse:w-9'] },
+    { variant: 'band', size: 'icon', class: [iconControlClass, 'group w-12 bg-transparent px-0 text-current enabled:hover:text-accent-ink mouse:w-9'] },
     { variant: ['band', 'band-primary'], size: 'default', class: [colorTransition, 'px-(--layout-gutter) text-current'] },
     { variant: 'band', size: 'default', class: 'focus-visible:bg-current/10' },
     { variant: 'band-primary', size: 'default', class: 'bg-accent bg-clip-padding focus-visible:bg-accent-2' },
@@ -177,8 +177,8 @@ export const buttonVariants = cva('', {
       class: 'size-auto justify-items-center self-center p-0 after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-[""] mouse:after:size-8',
     },
     // Keep the close mark on the same rail as the section and row chevrons.
-    { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch pr-(--layout-gutter) mouse:w-9' },
-    { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch pl-(--layout-gutter) mouse:w-9' },
+    { variant: 'close', size: 'band', class: 'w-12 justify-items-end self-stretch [&>svg]:mr-(--layout-gutter) mouse:w-9' },
+    { variant: 'close', size: 'band-leading', class: 'w-12 justify-items-start self-stretch [&>svg]:ml-(--layout-gutter) mouse:w-9' },
     { variant: ['load-more', 'load-more-error'], class: 'mt-(--layout-compact) flex w-full min-w-0 items-center gap-(--layout-gap) face-app type-control-caption' },
     {
       variant: ['load-more', 'load-more-error'], size: 'default',

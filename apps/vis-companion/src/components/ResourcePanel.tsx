@@ -297,7 +297,7 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
         <div className="flex min-h-10 items-center gap-(--layout-gap) border-b border-edge px-(--layout-md)">
           <span className="emphasis-label">Memory and CPU utilization</span>
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
-            className="app-focus-ring ml-auto px-(--layout-xs) text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
+            className="app-focus-ring ml-auto grid size-8 place-items-center text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>
         {failed && <p role="alert" className="px-(--layout-md) py-(--layout-sm) text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
         {snapshot ? <ProcessList client={client} snapshot={shareOfCores(snapshot)} /> : !failed && <p className="p-(--layout-md) text-muted">Loading resources…</p>}

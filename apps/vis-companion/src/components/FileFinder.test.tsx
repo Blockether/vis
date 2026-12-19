@@ -149,7 +149,7 @@ it('keeps the tree open beside file tabs until manually collapsed', async () => 
   expect(onOpen).toHaveBeenCalledWith('README.md');
   expect(screen.getByText('src')).toBeVisible();
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  expect(toggle).toHaveClass('aria-expanded:bg-accent');
+  expect(toggle).toHaveClass('aria-expanded:text-accent-ink');
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByLabelText('Project files')).toBeNull();
@@ -184,7 +184,7 @@ it('expands, collapses and refreshes the indexed tree', async () => {
   await screen.findByText('README.md');
   fireEvent.click(screen.getByLabelText('Expand visible folders'));
   expect(await screen.findByText('app.ts')).toBeVisible();
-  expect(screen.getByLabelText('Collapse all folders')).toHaveClass('aria-expanded:bg-accent');
+  expect(screen.getByLabelText('Collapse all folders')).toHaveClass('aria-expanded:text-accent-ink');
   fireEvent.click(screen.getByLabelText('Collapse all folders'));
   expect(screen.queryByText('path.ts')).toBeNull();
   fireEvent.click(screen.getByLabelText('Refresh files'));
