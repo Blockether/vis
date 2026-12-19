@@ -722,6 +722,12 @@ describe('a mouse while the pen is out', () => {
     toolbar.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
     box.getBoundingClientRect = () => new DOMRect(210, 230, parseFloat(box.style.width) * 3, 24);
     act(() => trigger.click());
+    const menu = toolbar.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+    Object.defineProperty(menu, 'offsetHeight', { value: 128 });
+    await act(async () => { stage.dataset.layout = 'center'; });
+    const menuTop = parseFloat(menu.style.top);
+    expect(menuTop).toBeGreaterThanOrEqual(56);
+    expect(menuTop + menu.offsetHeight).toBeLessThan(box.getBoundingClientRect().top);
     const left = toolbar.style.left;
     const originalWidth = box.style.width;
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
@@ -734,6 +740,10 @@ describe('a mouse while the pen is out', () => {
     expect(range).toHaveAttribute('aria-valuetext', '36px');
     expect(box.style.width).not.toBe(originalWidth);
     expect(toolbar.style.left).toBe(left);
+    expect(parseFloat(menu.style.top)).toBe(menuTop);
+    box.getBoundingClientRect = () => new DOMRect(210, 80, 180, 52);
+    await act(async () => { stage.dataset.layout = 'top'; });
+    expect(parseFloat(menu.style.top)).toBeGreaterThan(box.getBoundingClientRect().bottom);
     act(() => trigger.click());
     expect(toolbar.style.left).not.toBe(left);
     act(() => trigger.click());

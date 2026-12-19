@@ -764,10 +764,11 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
       if (list) {
         const left = Math.max(8, Math.min(x - 8, frame.width - list.offsetWidth - 8));
         const height = list.offsetHeight;
-        const below = y + 24;
-        const above = y - 24 - height;
+        // Text grows downwards. Keep the menu clear of both the mark and its trigger.
+        const above = Math.min(top - 8, y - 24) - height;
+        const below = Math.max(bottom + 8, y + 24);
         const maxTop = frame.height - 64 - height;
-        const menuTop = below <= maxTop ? below : Math.max(56, above);
+        const menuTop = above >= 56 ? above : Math.max(56, Math.min(below, maxTop));
         list.style.left = left - action.offsetLeft + 'px';
         list.style.top = menuTop - action.offsetTop + 'px';
       }
