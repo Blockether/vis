@@ -82,7 +82,7 @@ export function SearchResultRow({
       data-result-key={resultKey}
       data-session-id={sessionId}
       aria-current={isActive || undefined}
-      className={`flex min-h-10 w-full items-center gap-(--layout-compact) rounded-none ${author ? 'pl-(--layout-gutter)' : 'pl-(--layout-branch)'} pr-(--layout-gutter) py-(--layout-xs) text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
+      className={`flex w-full items-center gap-(--layout-compact) rounded-none ${author ? 'pl-(--layout-gutter)' : 'pl-(--layout-branch)'} pr-(--layout-gutter) py-(--layout-xs) text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink ${author ? 'min-h-10 pointer-fine:min-h-7' : 'session-row-height'} ${isActive ? 'bg-machine-tab-hover' : ''}`}
       onClick={onPress}
     >
       {author && (

@@ -119,6 +119,14 @@
 @utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
 @utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
 
+@utility session-row-height {
+  min-height: var(--layout-row);
+
+  @variant pointer-fine {
+    min-height: --spacing(6.5);
+  }
+}
+
 @utility gap-layout-tools {
   gap: clamp(var(--layout-md), calc(14cqw - var(--layout-xxl)), var(--layout-rail));
 

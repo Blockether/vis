@@ -226,10 +226,10 @@ function SessionRowSurface({
 }) {
   // The project inset (8px) and row padding (20px) align titles with the folder name.
   const layout = cn(
-    'flex min-h-10 min-w-0 flex-1 items-center py-(--layout-xs) text-left mouse:py-0',
+    'flex session-row-height min-w-0 flex-1 items-center py-(--layout-xs) text-left mouse:py-0',
     inProject
-      ? 'pl-layout-rail-wide pr-(--layout-xs) mouse:min-h-[30px] mouse:pr-(--layout-sm) mouse:group-hover/session:pr-(--layout-xs) mouse:group-focus-within/session:pr-(--layout-xs)'
-      : 'pl-layout-rail-regular pr-(--layout-wide) mouse:min-h-7 mouse:pr-(--layout-lg)',
+      ? 'pl-layout-rail-wide pr-(--layout-xs) mouse:pr-(--layout-sm) mouse:group-hover/session:pr-(--layout-xs) mouse:group-focus-within/session:pr-(--layout-xs)'
+      : 'pl-layout-rail-regular pr-(--layout-wide) mouse:pr-(--layout-lg)',
   );
   const [isPressed, setIsPressed] = useState(false);
   useEffect(() => {

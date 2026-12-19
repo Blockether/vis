@@ -549,7 +549,7 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(screen.getByRole('button', { name: 'Close search' })).not.toHaveClass('pointer-fine:hidden');
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
     expect(within(recent).getByText('Recent sessions').parentElement).toHaveClass('type-navigation-section');
-    expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
+    expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('session-row-height');
   });
 
   it('uses the same compact session titles in projects and search', async () => {
@@ -557,6 +557,7 @@ describe('the search dialog opens on the recent sessions', () => {
     restore = view.restore;
     await settle();
     expect(screen.getByText('Newer work')).toHaveClass('type-navigation-detail');
+    expect(screen.getByText('Newer work').closest('[data-row-surface]')).toHaveClass('session-row-height');
     view.openSearch();
     await settle();
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
