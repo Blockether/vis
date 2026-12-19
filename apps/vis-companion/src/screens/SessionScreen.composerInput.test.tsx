@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { flushSync } from 'react-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -48,6 +49,34 @@ describe('native composer input', () => {
     fireEvent.keyDown(composer, { key: 'Escape' });
     expect(composer.value).toBe('');
     expect(await screen.findByRole('button', { name: 'Suggestion: Run tests' })).toBeVisible();
+  });
+
+  it('restores the suggestion after the last Backspace and accepts it with Tab', async () => {
+    const user = userEvent.setup();
+    const hub = subscriptionHub();
+    renderSessionScreen({ subscriptions: hub });
+    const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
+    const hint = { name: 'Suggestion: Run tests' };
+    act(() => {
+      hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 });
+      hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: 'Run tests', seq: 2 });
+    });
+    expect(await screen.findByRole('button', hint)).toBeVisible();
+
+    await user.click(composer);
+    await user.keyboard('ab{Backspace}');
+    expect(composer.value).toBe('a');
+    expect(screen.queryByRole('button', hint)).toBeNull();
+
+    await user.keyboard('{Backspace}');
+    expect(composer.value).toBe('');
+    expect(await screen.findByRole('button', hint)).toBeVisible();
+
+    await user.keyboard('{Tab}');
+    expect(composer.value).toBe('Run tests');
+    expect(composer).toHaveFocus();
+    expect(screen.queryByRole('button', hint)).toBeNull();
+    editNatively(composer, '');
   });
 
   it.each(['Tab', 'click'])('inserts a suggestion only on %s', async (method) => {
