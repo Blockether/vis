@@ -31,34 +31,34 @@ it.each([
   ['/Users/ana', '/'],
   ['/home/ana', '/'],
   ['C:\\Users\\Ana', '\\'],
-])('shows only the program name for a config file under %s', async (home, sep) => {
+])('uses only the program name in the tooltip for a config file under %s', async (home, sep) => {
   const cwd = [home, '.vis', 'mcp-servers', 'opennews'].join(sep);
   const command = [cwd, '.venv', 'bin', 'opennews-mcp'].join(sep);
   const row = await showServer({ ...server, command, cwd });
   const compactCommand = 'opennews-mcp';
-  expect(within(row).getByText(compactCommand)).toBeVisible();
+  expect(within(row).getByTitle(compactCommand)).toBeVisible();
   expect(row.innerHTML).not.toContain(command);
   fireEvent.click(row);
-  expect(screen.getAllByText(compactCommand)).toHaveLength(1);
+  expect(screen.getAllByTitle(compactCommand)).toHaveLength(1);
   expect(row).not.toHaveAttribute('aria-expanded');
 });
 
 it.each(['uvx', './bin/opennews-mcp', '/opt/mcp/bin/opennews-mcp', '~/bin/opennews-mcp'])(
-  'shows the file name of %s and hides arguments',
+  'keeps the file name of %s in the tooltip and hides arguments',
   async (command) => {
     const args = ['--directory', '/Users/ana/news', '--label', 'daily news'];
     const row = await showServer({ ...server, command, args, cwd: '/opt/mcp' });
-    expect(within(row).getByText(command === 'uvx' ? 'uvx' : 'opennews-mcp')).toBeVisible();
+    expect(within(row).getByTitle(command === 'uvx' ? 'uvx' : 'opennews-mcp')).toBeVisible();
     fireEvent.click(row);
     expect(screen.queryByText('/opt/mcp')).toBeNull();
     expect(screen.queryByText(args.join(' '))).toBeNull();
   },
 );
 
-it('shows only the host for HTTP endpoints from config files', async () => {
+it('uses only the host in the tooltip for HTTP endpoints from config files', async () => {
   const url = 'https://gateway.example.com/Users/ana/mcp';
   const row = await showServer({ ...server, transport: 'streamable_http', url, is_authorized: true });
-  expect(within(row).getByText('gateway.example.com')).toBeVisible();
+  expect(within(row).getByTitle('gateway.example.com')).toBeVisible();
   fireEvent.click(row);
   expect(row.innerHTML).not.toContain(url);
   expect(screen.queryByText('Signed in')).toBeNull();

@@ -1868,64 +1868,57 @@ export function McpServersPanel({
           }
 
           const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
-          const StatusIcon = state.icon;
+          const retry = state.canRetry && !isScoped && !needsSignIn;
+          const StatusIcon = retry ? RefreshIcon : state.icon;
           const identity = (
             <>
               <TransportIcon transport={server.transport} favicon={server.favicon} />
-              <span className="flex min-w-0 flex-col items-start">
-                <span className="flex min-w-0 max-w-full items-center gap-(--layout-xs)">
-                  <Text variant="label" ink="inherit" className="truncate">{server.name}</Text>
-                  <SaveIndicator status={expanded && editorStatus !== 'idle' ? editorStatus : statusName === server.name ? status : 'idle'} label={server.name} />
-                  {server.is_managed ? (
-                    <ChevronIcon open={expanded} className="size-3.5 shrink-0" />
-                  ) : (
-                    <Text variant="meta" title="Listed from a hand-written config file; edit it there.">Config file</Text>
-                  )}
-                </span>
-                {!needsSignIn && (
-                  <span className={`flex max-w-full items-center gap-(--layout-xs) ${state.tone}`} title={state.label}>
-                    <StatusIcon className="size-3 shrink-0" />
-                    <Text variant="meta" ink="inherit" className="truncate">{state.word}</Text>
-                  </span>
-                )}
+              <span className="flex min-w-0 items-center gap-(--layout-xs)">
+                <Text variant="label" ink="inherit" className="truncate">{server.name}</Text>
+                <SaveIndicator status={expanded && editorStatus !== 'idle' ? editorStatus : statusName === server.name ? status : 'idle'} label={server.name} />
+                {server.is_managed && <ChevronIcon open={expanded} className="size-3.5 shrink-0" />}
               </span>
-              {!server.is_managed && <Text variant="meta" className="min-w-0 truncate">{summary}</Text>}
             </>
           );
-          const row = 'flex min-h-5 min-w-0 items-center gap-(--layout-gap) text-left';
+          const row = 'flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left';
+          const statusClass = 'flex shrink-0 items-center gap-(--layout-xs) self-stretch whitespace-nowrap type-settings-detail';
           return (
             <div key={server.name} className="min-w-0" data-mcp-server={server.name}>
               <SwipeActions label={server.name} actions={actions} alignMenuWithHeader>
-                <div className="flex min-w-0 items-center gap-(--layout-lg) px-(--layout-gutter)">
+                <div className="@container flex min-w-0 items-center gap-(--layout-lg) px-(--layout-gutter)">
                   <div
                     role="group"
                     aria-label={server.name}
-                    aria-description={state.label}
-                    className="flex min-w-0 flex-1 items-center gap-(--layout-lg)"
+                    aria-description={needsSignIn ? 'Sign-in required' : state.label}
+                    className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap)"
                   >
-                    <div className="flex min-h-13 min-w-0 flex-1 flex-col justify-center py-(--layout-xs)">
-                      {server.is_managed ? (
-                        <Button variant="plain" className={`${row} flex-1 hover:text-accent-ink`} title={summary}
-                          aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
-                          onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
-                          {identity}
-                        </Button>
-                      ) : <span className={`${row} flex-1`} title={summary}>{identity}</span>}
-                      {needsSignIn && (
-                        <Button variant="plain" aria-label={`Sign in to ${server.name}`} disabled={!idle}
-                          className="ml-(--layout-indent) flex min-h-6 items-center gap-(--layout-xs) self-start text-warn transition-colors hover:text-accent-ink focus-visible:underline"
-                          onClick={() => void rowActions.authorize(server)}>
-                          <AccountKeyIcon className="size-3 shrink-0" />
-                          <Text variant="meta" ink="inherit">Sign in required</Text>
-                        </Button>
-                      )}
-                    </div>
-                    {state.canRetry && !needsSignIn && !isScoped && (
-                      <Button variant="outline" size="icon" aria-label={`Reconnect ${server.name}`}
-                        title={`Reconnect ${server.name}`} disabled={!idle}
-                        onClick={() => void rowActions.setRunning(server, true)}>
-                        <RefreshIcon className="size-4" />
+                    {server.is_managed ? (
+                      <Button variant="plain" className={`${row} hover:text-accent-ink`} title={summary}
+                        aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
+                        onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
+                        {identity}
                       </Button>
+                    ) : <span className={row} title={summary}>{identity}</span>}
+                    {needsSignIn ? (
+                      <Button variant="plain" aria-label={`Sign in to ${server.name}`} disabled={!idle}
+                        className={`${statusClass} text-warn transition-colors hover:text-accent-ink focus-visible:underline`}
+                        onClick={() => void rowActions.authorize(server)}>
+                        <AccountKeyIcon className="size-3 shrink-0" />
+                        <span className="@max-[350px]:hidden">Sign in required</span>
+                        <span className="@min-[350px]:hidden">Sign in</span>
+                      </Button>
+                    ) : retry ? (
+                      <Button variant="plain" aria-label={`Reconnect ${server.name}`} title={`Reconnect ${server.name}`}
+                        className={`${statusClass} ${state.tone} hover:text-accent-ink focus-visible:underline`}
+                        disabled={!idle} onClick={() => void rowActions.setRunning(server, true)}>
+                        <StatusIcon className="size-3" />
+                        <span>{state.word}</span>
+                      </Button>
+                    ) : server.enabled && (
+                      <span className={`${statusClass} ${state.tone}`} title={state.label}>
+                        <StatusIcon className="size-3" />
+                        <span>{state.word}</span>
+                      </span>
                     )}
                   </div>
                   <Switch
@@ -2023,7 +2016,7 @@ function mcpServerState(
       icon: MinusIcon, word: 'Stopped',
     };
   if (!server.enabled) return { tone: 'text-dialog-hint', label: 'Disabled', icon: MinusIcon, word: 'Disabled' };
-  if (server.is_connected) return { tone: 'text-ok', label: 'Connected', icon: McpIcon, word: `Connected · ${server.tools} ${server.tools === 1 ? 'tool' : 'tools'}` };
+  if (server.is_connected) return { tone: 'text-ok', label: 'Connected', icon: McpIcon, word: 'Connected' };
   if (needsOAuth(server))
     return {
       tone: 'text-warn',
@@ -2031,7 +2024,7 @@ function mcpServerState(
       icon: AccountKeyIcon, word: 'Sign in required',
     };
   if (server.status === 'disconnected')
-    return { tone: 'text-dialog-hint', label: 'Connects when a session uses it', icon: MinusIcon, word: 'On demand' };
+    return { tone: 'text-dialog-hint', label: 'Connects when a session uses it', icon: MinusIcon, word: 'Not connected' };
   if (server.status === 'unhealthy' || timedOut)
     return { tone: 'text-err', label: 'Unhealthy — could not connect', icon: AlertIcon, canRetry: true, word: 'Offline' };
   return {

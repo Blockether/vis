@@ -177,7 +177,8 @@ it('shows no sign-in for a key-in-URL server and hides the key', async () => {
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByText('work'));
   expect(screen.queryByRole('region', { name: 'work details' })).toBeNull();
-  expect(screen.getByText('Connected · 4 tools')).toBeVisible();
+  expect(screen.getByText('Connected')).toBeVisible();
+  expect(screen.queryByText(/\d+ tools?/)).toBeNull();
   expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue('');
   expect(screen.queryByText('Sign-in')).toBeNull();
   expect(document.body).not.toHaveTextContent('kb-url-key');
@@ -204,7 +205,8 @@ it('scrolls the saved server into view without opening a details panel', async (
   fireEvent.pointerDown(document.body);
   expect(screen.getByLabelText('Server name')).toBeDisabled();
   expect(await screen.findByText('api')).toBeVisible();
-  expect(screen.getByText('Connected · 3 tools')).toBeVisible();
+  expect(screen.getByText('Connected')).toBeVisible();
+  expect(screen.queryByText(/\d+ tools?/)).toBeNull();
   expect(screen.queryByRole('region', { name: 'api details' })).toBeNull();
   await waitFor(() =>
     expect(scroll.mock.contexts).toContainEqual(document.querySelector('[data-mcp-server="api"]')),
@@ -358,4 +360,23 @@ it('keeps the other servers in place and switches editors only after a successfu
   expect(screen.getByRole('button', { name: 'Edit work' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(SERVER.url);
   expect(client.saveMcpServer).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [{ needs_auth: true }, 'Sign in required'],
+  [{ needs_auth: false, status: 'unhealthy' }, 'Offline'],
+  [{ needs_auth: false, status: 'disconnected' }, 'Not connected'],
+  [{ is_connected: true, tools: 1 }, 'Connected'],
+  [{ is_connected: true, tools: 150 }, 'Connected'],
+])('keeps %j beside the name at the shared settings row height', async (patch, caption) => {
+  const client = gateway({ ...SERVER, ...patch } as McpServer);
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  const edit = await screen.findByRole('button', { name: 'Edit work' });
+  const group = screen.getByRole('group', { name: 'work' });
+  expect(edit.parentElement).toBe(group);
+  expect(group).toHaveClass('items-center', 'min-h-(--layout-row)');
+  expect(group).not.toHaveClass('flex-col');
+  expect(group).toContainElement(screen.getByText(caption));
+  expect(edit).not.toContainElement(screen.getByText(caption));
+  expect(group).not.toHaveTextContent(/\d+ tools?/);
 });
