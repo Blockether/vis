@@ -2732,7 +2732,6 @@ export const ProjectGroup = memo(function ProjectGroup({
               : `Groups in ${project}`
           }
           at={menu.at}
-          className={menu.at.width ? 'p-1' : undefined}
         >
           {(() => {
             const step = menu.step;

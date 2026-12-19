@@ -460,6 +460,7 @@ function AddressMenu({
             key={url}
             title={hostOf(url)}
             hint={REACH_HINT[reachOf(url)]}
+            isCurrent={url === conn.url}
             badge={url === conn.url ? 'in use' : state === 'offline' ? 'no answer' : undefined}
             icon={<ReachDot state={state} />}
             onSelect={() => onSelect(url, true)}

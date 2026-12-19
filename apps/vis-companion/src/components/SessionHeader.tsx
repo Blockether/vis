@@ -306,7 +306,6 @@ export function SessionHeader({
       </div>
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
-          <div className="p-1">
           {commands.pin && (
             <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
               icon={<PinIcon filled={commands.pin.isPinned} className="size-3.5" />}
@@ -429,7 +428,6 @@ export function SessionHeader({
                 commands.remove?.();
               }} />
           )}
-          </div>
         </DropdownMenuContent></DropdownMenu>
       )}
     </header>

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { ButtonBase } from './button';
 import { useBackLayer } from '../../lib/edge-back';
 import { DropdownChevronIcon } from '../icons';
+import { dropdownRow, dropdownSurface } from './dropdown-menu-variants';
 import { selectVariants } from './select-variants';
 import { showOption, useAnchoredLayer } from './use-anchored-layer';
 
@@ -322,7 +323,7 @@ export const Select = forwardRef<
               aria-label={props['aria-label']}
               aria-labelledby={props['aria-labelledby'] ?? (props['aria-label'] ? undefined : triggerId)}
               aria-multiselectable={multiple ? true : undefined}
-              className="absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain bg-input font-mono text-ui text-white shadow-float"
+              className={cn(dropdownSurface, 'absolute max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain')}
               onKeyDown={onListKeyDown}
             >
               {rows.map((row, index) => (
@@ -336,7 +337,7 @@ export const Select = forwardRef<
                   aria-disabled={row.disabled || undefined}
                   data-disabled={row.disabled ? '' : undefined}
                   onClick={(event) => commit(row, event.currentTarget)}
-                  className="flex min-h-8 select-none items-center gap-1.5 px-2 py-1 outline-none aria-selected:bg-accent aria-selected:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled],[aria-selected=true])]:hover:text-accent-ink focus-visible:underline mouse:min-h-6 mouse:py-0.5"
+                  className={cn(dropdownRow, 'aria-selected:bg-accent aria-selected:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled],[aria-selected=true])]:hover:text-accent-ink')}
                 >
                   <span className="min-w-0 flex-1 break-words">{row.label}</span>
                 </div>

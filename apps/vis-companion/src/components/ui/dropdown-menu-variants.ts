@@ -1,10 +1,15 @@
 import { cva } from 'class-variance-authority';
 
+// Select lists, command menus and submenus share one surface and row size.
+export const dropdownTrigger = 'rounded-none border-0 bg-transparent font-mono text-ui font-normal text-white enabled:hover:bg-transparent enabled:hover:text-accent-ink focus-visible:underline';
+export const dropdownSurface = 'rounded-none border-0 bg-input font-mono text-ui text-white shadow-float';
+export const dropdownRow = 'flex min-h-8 select-none items-center gap-1.5 px-2 py-1 text-left outline-none focus-visible:underline mouse:min-h-6 mouse:py-0.5';
+
 export const dropdownMenuContentVariants = cva('', {
   variants: {
     size: {
-      default: 'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [&>*:last-child]:border-b-0',
-      sm: 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain border border-dialog-edge bg-panel font-mono text-ui text-white shadow-float',
+      default: 'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain',
+      sm: [dropdownSurface, 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain'],
     },
   },
   defaultVariants: { size: 'default' },
@@ -16,9 +21,9 @@ export const dropdownMenuLabelText = 'px-2 py-1 font-mono text-chip font-bold up
 export const dropdownMenuLabelVariants = cva('', {
   variants: {
     variant: {
-      default: 'border-b border-edge-strong bg-dialog-title text-dialog-title-foreground',
-      muted: 'border-b border-edge-strong bg-panel-2 text-dialog-hint',
-      accent: 'border-b border-accent bg-accent text-accent-foreground',
+      default: 'text-dialog-hint',
+      muted: 'text-dialog-hint',
+      accent: 'text-accent-ink',
     },
     hasClose: {
       true: 'flex min-h-9 shrink-0 items-stretch mouse:min-h-7',
@@ -32,34 +37,26 @@ export const dropdownMenuLabelVariants = cva('', {
   defaultVariants: { variant: 'default', hasClose: false },
 });
 
-// default -> default, danger -> destructive. Back keeps the submenu return row.
-export const dropdownMenuItemVariants = cva('', {
+export const dropdownMenuItemVariants = cva([
+  dropdownRow,
+  'group/menu-item transition-colors duration-150 disabled:opacity-50 motion-reduce:transition-none',
+  'aria-checked:bg-accent aria-checked:text-accent-foreground aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground aria-[current=true]:[&_span]:text-inherit',
+], {
   variants: {
-    variant: { default: null, destructive: null, back: null },
-    size: {
-      default: 'group/menu-item flex min-h-8 items-center gap-1.5 pl-2 pt-1 text-left transition-colors duration-150 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none mouse:min-h-7',
-      sm: 'flex min-h-7 w-full items-center gap-2 px-2 text-left leading-tight outline-none focus-visible:bg-hover aria-checked:text-accent-ink',
+    variant: {
+      default: '[&:not(:disabled,[aria-checked=true],[aria-current=true])]:hover:text-accent-ink',
+      destructive: 'text-err-ink enabled:hover:bg-err-surface',
+      back: 'text-dialog-hint enabled:hover:text-accent-ink',
     },
-    hasAction: { true: null, false: null },
+    hasAction: { true: 'min-w-0 flex-1 pr-0.5', false: 'w-full' },
   },
-  compoundVariants: [
-    { size: 'default', variant: 'default', class: 'focus-visible:bg-hover' },
-    { size: 'default', variant: 'destructive', class: 'focus-visible:bg-err-surface' },
-    // The border takes 1px of the bottom padding so a centered badge stays on a whole pixel.
-    { size: 'default', hasAction: false, class: 'w-full border-b border-edge pb-[3px] pr-2' },
-    { size: 'default', hasAction: true, class: 'min-w-0 flex-1 pb-1 pr-0.5' },
-    { size: 'sm', variant: ['default', 'destructive'], class: 'enabled:hover:bg-hover disabled:opacity-50' },
-    { size: 'sm', variant: 'default', class: 'text-white' },
-    { size: 'sm', variant: 'destructive', class: 'text-err-ink' },
-    { size: 'sm', variant: 'back', class: 'text-dialog-hint hover:bg-hover' },
-  ],
-  defaultVariants: { variant: 'default', size: 'default', hasAction: false },
+  defaultVariants: { variant: 'default', hasAction: false },
 });
 
 export const dropdownMenuItemIconVariants = cva('shrink-0', {
   variants: {
     variant: {
-      default: 'text-dialog-hint mouse:group-hover/menu-item:text-accent-ink',
+      default: 'text-dialog-hint mouse:group-hover/menu-item:text-inherit',
       destructive: 'text-err-ink',
       back: null,
     },
@@ -67,10 +64,10 @@ export const dropdownMenuItemIconVariants = cva('shrink-0', {
   defaultVariants: { variant: 'default' },
 });
 
-export const dropdownMenuItemTitleVariants = cva('block min-w-0 truncate font-mono text-ui font-bold', {
+export const dropdownMenuItemTitleVariants = cva('block min-w-0 truncate font-mono text-ui font-normal', {
   variants: {
     variant: {
-      default: 'text-white mouse:group-hover/menu-item:text-accent-ink',
+      default: 'text-inherit',
       destructive: 'text-err-ink',
       back: null,
     },

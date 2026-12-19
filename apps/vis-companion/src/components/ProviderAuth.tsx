@@ -1512,6 +1512,7 @@ function ProviderThinkingMenu({
         <DropdownMenuItem
           key={choice}
           title={choice}
+          isCurrent={choice === current}
           badge={choice === current ? 'in use' : undefined}
           icon={<ThinkingLevelIcon className="size-4" />}
           onSelect={() => onSelect(setting, choice)}

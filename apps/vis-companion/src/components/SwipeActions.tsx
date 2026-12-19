@@ -234,7 +234,6 @@ function RowActionMenu({
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={compact ? { ...at, width } : at}>
           <div
             ref={panelRef}
-            className={compact ? 'p-1' : undefined}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();

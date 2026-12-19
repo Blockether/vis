@@ -19,6 +19,8 @@ import { useBackLayer } from '../../lib/edge-back';
 import { ChevronIcon } from '../icons';
 import { Button, ButtonBase, CloseButton } from './button';
 import {
+  dropdownSurface,
+  dropdownTrigger,
   dropdownMenuContentVariants,
   dropdownMenuItemIconVariants,
   dropdownMenuItemTitleVariants,
@@ -73,7 +75,7 @@ export const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuConten
         size="menu"
         label={label}
         at={at ?? null}
-        className={className}
+        className={cn(dropdownSurface, className)}
       >
         {/* The dialog keeps the browser's Tab order for its actions and can hold a form or a note. */}
         <div className={cn(dropdownMenuContentVariants({ size }))}>{children}</div>
@@ -279,7 +281,7 @@ function DropdownMenuWithItems({
         variant={variant}
         size={variant === 'band' ? 'icon' : undefined}
         pressEffect="none"
-        className={cn('inline-flex min-w-0 max-w-full items-center gap-2 align-middle', className)}
+        className={cn('inline-flex min-w-0 max-w-full items-center gap-2 align-middle', variant === 'outline' && dropdownTrigger, className)}
         aria-haspopup="menu"
         aria-controls={isOpen ? menuId : undefined}
         aria-expanded={isOpen}
@@ -387,7 +389,7 @@ function DropdownMenuItemText({ title, meta, note, hint, badge, icon, isNavigati
         {hint && <span className="mt-0.5 block font-mono text-meta text-dialog-hint">{hint}</span>}
       </span>
       {badge && (
-        <span className={cn('shrink-0 border border-field-edge px-1 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint', titleLine)}>
+        <span className={cn('shrink-0 px-1 font-mono text-chip uppercase tracking-[0.08em] text-dialog-hint', titleLine)}>
           {badge}
         </span>
       )}
@@ -423,8 +425,9 @@ export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
         {...(isButton && { type, disabled })}
         ref={ref as Ref<HTMLButtonElement> & Ref<HTMLDivElement>}
         data-slot="dropdown-menu-item"
+        aria-current={isCurrent || props['aria-current']}
         title={tooltip}
-        className={cn(dropdownMenuItemVariants({ variant, size, hasAction: Boolean(action) }), className)}
+        className={cn(dropdownMenuItemVariants({ variant, hasAction: Boolean(action) }), className)}
         onClick={onSelect ? (event) => {
           onClick?.(event);
           if (!event.defaultPrevented) onSelect(event.currentTarget);
@@ -437,7 +440,7 @@ export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
     return (
       // Align the second action with the close control and keep its hit area inside the panel.
       <div data-slot="dropdown-menu-item-actions" aria-current={isCurrent || undefined}
-        className={cn('flex items-center gap-2 border-b border-edge pr-[3px] sm:pr-[7px] mouse:pr-[9px]', isCurrent && 'bg-hover')}>
+        className="flex items-center gap-2 pr-[3px] sm:pr-[7px] mouse:pr-[9px]">
         {row}
         {action}
       </div>
