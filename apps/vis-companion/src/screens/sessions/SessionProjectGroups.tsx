@@ -2486,7 +2486,8 @@ export const ProjectGroup = memo(function ProjectGroup({
         only two a jump can be sure of: which machine, and which root. */}
       <section
         ref={sectionRef}
-        className="bg-panel mouse:mb-1.5"
+        // Project and session titles start at 28px. Keep 80px for status, age and actions.
+        className="@container bg-panel [--project-title-width:calc(100cqw-28px-80px)] mouse:mb-1.5"
         aria-label={`${project} sessions${isPicked ? ', selected' : ''}`}
         data-selected={isPicked || undefined}
         data-machine={machineKey(conn)}
@@ -2504,8 +2505,8 @@ export const ProjectGroup = memo(function ProjectGroup({
           }}
         >
           {isRenamingProject && projectActions ? (
-            <span className="flex min-w-0 flex-1 items-center pl-4 pr-2 mouse:pr-2.5">
-              <span aria-hidden className={`mr-2 ${LIST_MARK} [&_svg]:size-3.5`}>
+            <span className="flex min-w-0 flex-1 items-center pl-2 pr-1">
+              <span aria-hidden className={`mr-1.5 ${LIST_MARK} [&_svg]:size-3.5`}>
                 <FolderIcon open={isShowing} />
               </span>
               <NameField

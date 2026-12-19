@@ -388,7 +388,7 @@ export function ProjectCrumb({
   } | null;
 }) {
   return (
-    <span className="relative flex min-w-0 flex-1 items-center py-1 pl-4 pr-2 mouse:pr-2.5">
+    <span className="relative flex min-w-0 flex-1 items-center py-1 pl-2 pr-1">
       {disclosure && (
         <Button
           variant="plain"
@@ -400,10 +400,10 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span aria-hidden className={`pointer-events-none mr-2 ${LIST_MARK} [&_svg]:size-3.5`}>
+      <span aria-hidden className={`pointer-events-none mr-1.5 ${LIST_MARK} [&_svg]:size-3.5`}>
         <FolderIcon open={disclosure?.isOpen ?? false} />
       </span>
-      <span className="pointer-events-none relative min-w-0 flex-1 truncate text-body font-semibold text-white" title={name}>
+      <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate text-body font-semibold text-white" title={name}>
         {name}
       </span>
       {counts && (
@@ -963,7 +963,7 @@ export function ProjectsHeader({
     <div
       role="group"
       aria-label="Projects"
-      className="flex min-h-10 shrink-0 items-center gap-1 bg-panel pl-4 mouse:min-h-8"
+      className="flex min-h-10 shrink-0 items-center gap-1 bg-panel pl-2 mouse:min-h-8"
     >
       <span className="flex min-w-0 flex-1 items-center">
         <DropdownMenu

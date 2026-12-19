@@ -224,11 +224,11 @@ function SessionRowSurface({
   onSelectionClick?: (event: MouseEvent<HTMLButtonElement>) => boolean;
   children: ReactNode;
 }) {
-  // The project inset (8px) and row padding (30px) align titles with the folder name.
+  // The project inset (8px) and row padding (20px) align titles with the folder name.
   const layout = cn(
     'flex min-h-10 min-w-0 flex-1 items-center py-1 text-left mouse:py-0',
     inProject
-      ? 'pl-[calc(30px-var(--row-rail,0px))] pr-2 mouse:min-h-[30px]'
+      ? 'pl-[calc(20px-var(--row-rail,0px))] pr-1 mouse:min-h-[30px]'
       : 'pl-[calc(1rem-var(--row-rail,0px))] pr-3.5 mouse:min-h-7 mouse:pr-4',
   );
   const [isPressed, setIsPressed] = useState(false);
@@ -421,8 +421,11 @@ function SessionRowContent({
 }) {
   const statusMark = <SessionStatusMark status={status} inProject={inProject} renameBusy={renameBusy} />;
   return (
-    <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-2' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5'}>
-      <span className="col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-1.5">
+    <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-1' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5'}>
+      <span className={cn(
+        'col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-1.5',
+        inProject && 'mr-auto max-w-[var(--project-title-width)]',
+      )}>
         {!inProject && statusMark}
         {children}
       </span>
