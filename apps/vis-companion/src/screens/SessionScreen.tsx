@@ -265,12 +265,12 @@ import type {
   TranscriptAttachment,
 } from '../lib/types';
 import {
-  completeReading,
   startWavRecording,
   voiceProgressLabel,
   voiceProgressPercent,
   type WavRecording,
 } from '../lib/voice';
+import { DictationSocket } from '../lib/dictation-socket';
 import { showDictation } from '../lib/dictation-notice';
 import { onWake } from '../lib/wake';
 import {
@@ -505,11 +505,12 @@ function trackDictationAudio(work: Promise<void>): void {
   void dictationAudioWork.catch(() => undefined);
 }
 /** Keep what a dictation captured in the outbox; true when there was speech to keep. */
-async function shelveDictation(recording: WavRecording, mailbox: string): Promise<boolean> {
+async function shelveDictation(recording: WavRecording & { socket?: DictationSocket }, mailbox: string): Promise<boolean> {
   const wav = await recording.stop().catch(async () => {
     await recording.cancel();
     return null;
   });
+  recording.socket?.close();
   if (!wav?.size) return false;
   await savePendingVoice(mailbox, wav);
   return true;
@@ -1758,7 +1759,7 @@ export function SessionScreen({
   // While the browser owns that smooth movement, the ordinary follow correctors must
   // stand down: one eager `auto` write cancels CSSOM smooth scrolling outright.
   const submitScrollActiveRef = useRef(false);
-  const recordingRef = useRef<WavRecording | null>(null);
+  const recordingRef = useRef<(WavRecording & { socket?: DictationSocket }) | null>(null);
   // The outbox of the session that started the recording, not of the one on screen.
   const recordingMailboxRef = useRef('');
   // Leaving the screen used to cancel the recording: the words were lost and the mic went
@@ -3269,7 +3270,7 @@ export function SessionScreen({
   // notice (Android) then say "Transcribed" until the next transcription starts.
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
-  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number; streamed?: boolean } | null>(null);
+  const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
   const [dictationPreview, setVoicePreview] = useState('');
   const liveView = isVoiceHere && isLiveVoiceActive(deviceVoice) ? deviceVoice.view : null;
   const inVoice = liveVoiceActive || !!liveView;
@@ -3316,7 +3317,7 @@ export function SessionScreen({
   // Turn captured audio into composer text. Kept apart from the mic button
   // because the button is no longer the only thing that ends a recording.
   const transcribeVoice = useCallback(
-    async (wav: Blob, options: { isOutboxRetry?: boolean } = {}) => {
+    async (wav: Blob, options: { isOutboxRetry?: boolean; socket?: DictationSocket } = {}) => {
       const visit = voiceVisitRef.current;
       if (options.isOutboxRetry) {
         dictatedRef.current = false;
@@ -3330,7 +3331,7 @@ export function SessionScreen({
       if (!options.isOutboxRetry) await savePendingVoice(voiceMailboxId, wav);
       try {
         const engine = await chosenAsrEngine(capabilities);
-        const transcript = await client.transcribeVoice(sid, wav, {
+        const transcript = options.socket ? await options.socket.finish(wav) : await client.transcribeVoice(sid, wav, {
           onProgress: (progress) => {
             if (visit === voiceVisitRef.current) setVoiceProgress(progress);
           },
@@ -3347,10 +3348,7 @@ export function SessionScreen({
           await reading.pending.catch(() => undefined);
           if (visit !== voiceVisitRef.current) return;
         }
-        const result = await completeReading(wav, text, reading, async (audio) =>
-          (await client.transcribeVoice(sid, audio, { engine })).text);
-        if (visit !== voiceVisitRef.current) return;
-        appendDictation(result || reading?.words || '');
+        appendDictation(text || reading?.words || '');
         pendingVoiceRef.current = null;
         setVoiceFailures(0);
         if (options.isOutboxRetry) setComposerNotice(null);
@@ -3417,22 +3415,29 @@ export function SessionScreen({
       try {
         wav = await recording.stop();
       } catch (cause) {
+        recording.socket?.close();
         if (visit !== voiceVisitRef.current) return;
         setComposerNotice((cause as Error).message);
         setVoicePhase('idle');
         return;
       }
       if (visit !== voiceVisitRef.current) {
+        recording.socket?.close();
         if (wav.size) await savePendingVoice(voiceMailboxId, wav);
         return;
       }
       if (!wav.size) {
+        recording.socket?.close();
         void clearPendingVoice(voiceMailboxId);
         if (!dictatedRef.current) setComposerNotice('No speech recognised — nothing was captured.');
         setVoicePhase('idle');
         return;
       }
-      await transcribeVoice(wav);
+      try {
+        await transcribeVoice(wav, { socket: recording.socket });
+      } finally {
+        recording.socket?.close();
+      }
     },
     [transcribeVoice, voiceMailboxId],
   );
@@ -4968,22 +4973,16 @@ export function SessionScreen({
     setVoiceStarting(true);
     let recording: WavRecording | null = null;
     readingRef.current = {};
-    let streamId = '';
+    let socket: DictationSocket | undefined;
     const streamPreview = async (pcm: Int16Array, offset: number, signal: AbortSignal) => {
       const reading = readingRef.current;
       await acquisition;
       const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current || reading !== readingRef.current;
       if (!reading || stale()) return;
-      if (offset === 0) {
-        const engine = await chosenAsrEngine(capabilities) ?? voiceModel?.engine ?? capabilities?.features.voice.selected;
-        if (engine && engine !== 'gigaam-local') throw new Error('Use the selected speech provider');
-        if (stale()) return;
-        streamId = crypto.randomUUID();
-      }
-      const text = await client.dictationPreview(sid, streamId, offset, pcm, signal);
+      if (!socket) throw new Error('Use the selected speech provider');
+      const text = await socket.preview(pcm, offset);
       // An unchanged reading belongs to the earliest samples that produced it.
       if (!text || stale() || text === reading.words) return;
-      reading.streamed = true;
       reading.bytes = 44 + (offset + pcm.length) * 2;
       reading.words = text;
       setVoicePreview(text);
@@ -4995,13 +4994,13 @@ export function SessionScreen({
       const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current;
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       const engine = await chosenAsrEngine(capabilities);
-      const transcript = await client.transcribeVoice(sid, wav, { signal, engine });
+      if (socket && preview) return;
+      const transcript = socket ? await socket.finish(wav) : await client.transcribeVoice(sid, wav, { signal, engine });
       if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       const words = transcript.text.trim();
       if (preview) {
         if (words) {
           if (!reading || reading !== readingRef.current) return;
-          reading.streamed = false;
           reading.bytes = wav.size;
           reading.words = words;
           setVoicePreview(words);
@@ -5013,13 +5012,13 @@ export function SessionScreen({
         if (stale()) throw new DOMException('Dictation ended', 'AbortError');
       }
       // Rejecting keeps this audio in DictationBuffer for a longer decode or Stop.
-      if (!words && transcript.speechDetected) throw new Error('Speech detected without words.');
+      if (!words && transcript.speechDetected) {
+        if (!socket) throw new Error('Speech detected without words.');
+        setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
+      }
       // Only reuse words fully covered by this PCM segment.
       const fallback = reading?.bytes && reading.bytes <= wav.size ? reading.words : '';
-      const result = await completeReading(wav, words, reading ?? null, async (audio) =>
-        (await client.transcribeVoice(sid, audio, { signal, engine })).text);
-      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
-      appendDictation(result || fallback || '');
+      appendDictation(words || fallback || '');
       readingRef.current = {};
       setVoicePreview('');
     };
@@ -5081,7 +5080,12 @@ export function SessionScreen({
         }
       }
       if (operation.cancelled) return;
-      recordingRef.current = recording;
+      const engine = await chosenAsrEngine(capabilities) ?? model?.engine ?? capabilities?.features.voice.selected;
+      if (operation.cancelled) return;
+      if (engine === 'gigaam-local') {
+        socket = new DictationSocket(() => client.openDictation(sid));
+      }
+      recordingRef.current = { ...recording, socket };
       recordingMailboxRef.current = voiceMailboxId;
       recording = null;
       setVoicePhase('recording');
@@ -7013,6 +7017,7 @@ export function SessionScreen({
     liveVoicePanel.warm();
     speechOutput.stop();
     if (recordingRef.current) {
+      recordingRef.current.socket?.close();
       trackDictationAudio(recordingRef.current.cancel());
       recordingRef.current = null;
       setVoicePhase('idle');

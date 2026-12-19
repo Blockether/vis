@@ -1,4 +1,3 @@
-import dictationWorkletUrl from './dictation-worklet?worker&url';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { desktopInvoke } from './desktop';
 import type { VoiceProgress } from './types';
@@ -120,28 +119,6 @@ function encodePcmWav(chunks: Int16Array[], sampleRate: number): Blob {
     }
   }
   return new Blob([buffer], { type: 'audio/wav' });
-}
-
-// Only a preview inside this cut can give evidence that a final lost words.
-// Moving the start by half a second changes GigaAM's attention boundaries.
-export async function completeReading(
-  wav: Blob,
-  final: string,
-  reading: { streamed?: boolean; bytes?: number; words?: string } | null,
-  retry: (audio: Blob) => Promise<string>,
-): Promise<string> {
-  if (!final || !reading?.streamed || !reading.words || !reading.bytes || reading.bytes > wav.size) return final;
-  const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  const preview = words(reading.words);
-  const original = words(final);
-  if (preview.length < original.length + 2 || preview.length < original.length * 1.5) return final;
-  const pcm = new Int16Array(await wav.arrayBuffer(), 44);
-  const shifted = encodePcmWav([new Int16Array(TARGET_SAMPLE_RATE / 2), pcm], TARGET_SAMPLE_RATE);
-  const alternative = (await retry(shifted).catch(() => '')).trim();
-  const candidate = words(alternative);
-  // A second reading must corroborate at least two words from the stream.
-  const shared = new Set(preview.filter((word) => candidate.includes(word)));
-  return candidate.length >= original.length + 2 && shared.size >= 2 ? alternative : final;
 }
 
 // A phrase this long ends at its next pause. Its words then stay in the draft, and the
@@ -271,7 +248,7 @@ class DictationBuffer {
         left -= frame.length;
         if (left <= 0) break;
       }
-      if (hasAudio(phrase)) {
+      if (hasAudio(phrase) || this.stream) {
         this.pending = this.send(encodePcmWav(phrase, this.rate), this.controller.signal)
           .then(() => { this.consume(count); })
           .catch(() => {
@@ -503,9 +480,10 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const source = context.createMediaStreamSource(stream);
   const frameSize = 4096;
   let capture: AudioWorkletNode | undefined;
-  if (options.onSegment && context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+  if (import.meta.env.MODE !== 'export' && options.onSegment && context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
     try {
-      await context.audioWorklet.addModule(dictationWorkletUrl);
+      const { default: url } = await import('./dictation-worklet?worker&url');
+      await context.audioWorklet.addModule(url);
       capture = new AudioWorkletNode(context, 'vis-dictation', {
         numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit',
       });

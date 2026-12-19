@@ -99,45 +99,27 @@ fn capabilities<'a>(g: &'a Gateway, _: &'a Request, _: Params<'a>) -> ApiFuture<
 fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, Response> {
     Box::pin(async move {
         let session = speech::check_session(g, &path_id(p, "sid"), true).await?;
-        let invalid = || {
-            ApiError::new(
-                400,
-                "invalid-audio",
-                "Expected a stream UUID, sample offset and up to two seconds of mono PCM16",
-            )
-        };
-        let id = req
-            .query_str("stream_id")
-            .filter(|id| valid_uuid(id))
-            .ok_or_else(invalid)?;
-        let offset = req
-            .query_str("sample_offset")
-            .and_then(|s| s.parse::<usize>().ok())
-            .ok_or_else(invalid)?;
-        let bytes = req.body_bytes().await?;
-        if bytes.is_empty()
-            || bytes.len() > 64000
-            || !bytes.len().is_multiple_of(2)
-            || offset.saturating_add(bytes.len() / 2) > 480000
-        {
-            return Err(invalid());
-        }
-        let pcm = bytes
-            .chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        let port = g
+        let host = g
             .services()
-            .inference
+            .voice_media
             .as_deref()
             .ok_or_else(|| ApiError::new(503, "engine-unavailable", "Local ASR unavailable"))?;
-        let text = port
-            .dictation(format!("{session}/{id}"), offset, pcm)
+        let data = host
+            .start(LiveStart {
+                session,
+                body: json!({"dictation":true}),
+                origin: req.headers.get("origin").map(str::to_owned),
+                readiness: LiveReadiness::default(),
+            })
             .await?;
-        Ok(Response::json(
-            200,
-            &json!({"text":text,"sample_offset":offset + bytes.len()/2}),
-        ))
+        let mut response = Response::json(
+            201,
+            &json!({
+                "media_path":data["media_path"], "ticket":data["ticket"]
+            }),
+        );
+        response.headers.insert("cache-control", "no-store");
+        Ok(response)
     })
 }
 

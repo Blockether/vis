@@ -3281,29 +3281,25 @@ export class GatewayClient {
     }
   }
 
-  async dictationPreview(sid: string, stream: string, offset: number, pcm: Int16Array, signal: AbortSignal): Promise<string> {
-    const query = new URLSearchParams({ stream_id: stream, sample_offset: String(offset) });
-    const abort = new AbortController();
-    const unlink = () => abort.abort();
-    signal.addEventListener('abort', unlink, { once: true });
-    const timer = setTimeout(unlink, 4000);
-    try {
-      if (signal.aborted) throw new DOMException('Dictation ended', 'AbortError');
-      const response = await fetch(this.base + '/v1/sessions/' + encodeURIComponent(sid) + '/voice/dictation?' + query, {
-        method: 'POST',
-        headers: this.headers({ 'Content-Type': 'application/octet-stream' }),
-        body: new Int16Array(pcm),
-        signal: abort.signal,
-      });
-      if (!response.ok) throw new Error('Dictation preview unavailable');
-      const row = await response.json();
-      if (row.sample_offset !== offset + pcm.length || typeof row.text !== 'string')
-        throw new Error('Unexpected dictation offset');
-      return row.text;
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', unlink);
-    }
+  async openDictation(sid: string): Promise<WebSocket> {
+    const { media_path, ticket } = await this.request<{ media_path: string; ticket: string }>(
+      'POST', `/v1/sessions/${encodeURIComponent(sid)}/voice/dictation`,
+    );
+    const socket = new WebSocket(this.liveVoiceMediaUrl(media_path), ['vis-voice.v1', `vis-ticket.${ticket}`]);
+    return new Promise((resolve, reject) => {
+      const failed = () => {
+        clearTimeout(timer);
+        socket.close();
+        reject(new Error('Dictation socket ended before the transcript'));
+      };
+      const timer = setTimeout(failed, 10000);
+      socket.onerror = socket.onclose = failed;
+      socket.onopen = () => {
+        clearTimeout(timer);
+        socket.onerror = socket.onclose = null;
+        resolve(socket);
+      };
+    });
   }
 
   /**

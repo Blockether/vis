@@ -1,5 +1,6 @@
 //! Exclusive live voice leases. The inference worker never owns an HTTP socket.
 
+mod dictation;
 mod media;
 mod socket;
 pub(crate) use media::speech_text;
@@ -50,6 +51,7 @@ fn provider_engine(body: &Value, key: &str) -> Option<String> {
 }
 
 struct Lease {
+    dictation: bool,
     sid: String,
     id: String,
     // Use HMAC as the constant-time ticket verifier; never store the raw ticket.
@@ -136,6 +138,9 @@ impl Registry {
             if !lease.live() {
                 lease.close("lease_expired");
             }
+            if lease.dictation {
+                return lease.active.get() || lease.live();
+            }
             lease.active.get()
                 || lease
                     .closed
@@ -182,7 +187,11 @@ impl Registry {
         self.media.borrow_mut().spawn_local(async move {
             let guard = Attachment(lease.clone());
             if let Ok(Ok(socket)) = tokio::time::timeout(LEASE, request.transport).await {
-                media::run(TokioIo::new(socket), lease, port, gateway, store, record).await;
+                if lease.dictation {
+                    dictation::run(TokioIo::new(socket), lease, port).await;
+                } else {
+                    media::run(TokioIo::new(socket), lease, port, gateway, store, record).await;
+                }
             }
             drop(guard);
         });
@@ -207,10 +216,16 @@ impl VoiceMedia for Registry {
         Box::pin(async move {
             self.prune();
             let mut rows = self.sessions.borrow_mut();
-            if rows.values().any(|row| row.live() || row.active.get()) {
+            let dictation = request.body["dictation"] == true;
+            if rows
+                .values()
+                .any(|row| (!dictation || !row.dictation) && (row.live() || row.active.get()))
+            {
                 return Err(refusal(409, "voice_busy"));
             }
-            if rows.len() >= MAX_SESSIONS {
+            if rows.len() >= MAX_SESSIONS
+                || (dictation && rows.values().filter(|row| row.dictation).count() >= 4)
+            {
                 return Err(refusal(429, "voice_session_limit"));
             }
             let failed = || refusal(500, "voice_start_failed");
@@ -228,6 +243,7 @@ impl VoiceMedia for Registry {
             let ticket_tag = hmac::sign(&ticket_key, digest(&SHA256, ticket.as_bytes()).as_ref());
             let now = Instant::now();
             let lease = Lease {
+                dictation,
                 sid: request.session,
                 id: id.clone(),
                 ticket_key,
@@ -379,6 +395,24 @@ mod tests {
         assert_eq!(asr_language("en").as_deref(), Some("en"));
         assert_eq!(asr_language("ja"), None);
         assert_eq!(asr_language("auto"), None);
+    }
+
+    #[tokio::test]
+    async fn dictation_does_not_take_the_exclusive_conversation_slot() {
+        let registry = Registry::default();
+        for _ in 0..20 {
+            let row = registry
+                .start(LiveStart {
+                    session: "session".into(),
+                    body: json!({"dictation":true}),
+                    origin: None,
+                    readiness: LiveReadiness::default(),
+                })
+                .await
+                .unwrap();
+            let id = row["voice_session_id"].as_str().unwrap();
+            assert!(registry.close("session".into(), id.into()).await.unwrap());
+        }
     }
 
     #[tokio::test]

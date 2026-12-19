@@ -67,6 +67,43 @@ describe('a press on the microphone during dictation', () => {
     voice.cancel.mockReset().mockResolvedValue(undefined);
   });
 
+  it('uses one local socket for the preview, pause and Stop without a WAV upload', async () => {
+    const local = { ...capabilities, features: { ...capabilities.features,
+      voice: { enabled: true, model: { status: 'ready', engine: 'gigaam-local' } } } };
+    const audio: number[] = [];
+    const socket = {
+      readyState: 1, close: vi.fn(), onmessage: (_: MessageEvent) => {},
+      send(value: Int16Array | string) {
+        if (typeof value !== 'string') { audio.push(...value); return; }
+        const request = JSON.parse(value);
+        const text = request.final ? (audio.length === 4 ? 'First.' : 'Last.') : 'Draft';
+        queueMicrotask(() => socket.onmessage(new MessageEvent('message', {
+          data: JSON.stringify({ ...request, text, speech_detected: true }),
+        })));
+      },
+    };
+    const openDictation = vi.fn(async () => socket as unknown as WebSocket);
+    const transcribeVoice = vi.fn();
+    renderSessionScreen({ client: {
+      cachedCapabilities: () => local, capabilities: async () => local,
+      voiceModel: async () => local.features.voice.model, openDictation, transcribeVoice,
+    } });
+    const wav = (samples: number[]) => new Blob([new Uint8Array(44), new Int16Array(samples)]);
+    voice.stop.mockResolvedValue(wav([4, 5]));
+    fireEvent.click(await screen.findByRole('button', { name: /^Dictate message/ }));
+    const mic = await screen.findByRole('button', { name: 'Finish dictation' });
+    const options = vi.mocked(startWavRecording).mock.calls.at(-1)?.[0];
+    const signal = new AbortController().signal;
+    await act(async () => options!.onStream!(new Int16Array([1, 2, 3, 4]), 0, signal));
+    await act(async () => options!.onSegment!(wav([1, 2, 3]), signal));
+    fireEvent.click(mic);
+    await waitFor(() => expect(editor().value).toBe('First. Last.'));
+    expect(openDictation).toHaveBeenCalledOnce();
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(audio).toEqual([1, 2, 3, 4, 5]);
+    expect(transcribeVoice).not.toHaveBeenCalled();
+  });
+
   it('captures on press and does not stop again on the trailing click', async () => {
     renderSessionScreen({ client: {
       cachedCapabilities: () => capabilities,

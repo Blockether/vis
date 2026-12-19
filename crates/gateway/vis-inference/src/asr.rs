@@ -193,6 +193,31 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
+// A complete preview can expose a truncated final. Shift its frame boundaries
+// once, using the same PCM. Keep the original unless two preview words agree.
+pub(crate) fn recover_short_final(
+    preview: &str,
+    text: &str,
+    pcm: &[f32],
+    retry: impl FnOnce(&[f32]) -> Option<String>,
+) -> Option<String> {
+    let count = words(text).count();
+    let seen = words(preview).count();
+    if seen < count + 2 || seen * 2 < count * 3 {
+        return None;
+    }
+    let mut shifted = vec![0.; 500 * MS];
+    shifted.extend_from_slice(pcm);
+    let alternative = retry(&shifted)?;
+    let candidate: std::collections::HashSet<_> =
+        words(&alternative).map(str::to_lowercase).collect();
+    let shared: std::collections::HashSet<_> = words(preview)
+        .map(str::to_lowercase)
+        .filter(|w| candidate.contains(w))
+        .collect();
+    (words(&alternative).count() >= count + 2 && shared.len() >= 2).then_some(alternative)
+}
+
 fn recovered(original: &str, candidate: &str) -> bool {
     let before = words(original).count();
     // Spelling out a route number (403 -> four zero three) is not new speech.
@@ -286,7 +311,7 @@ fn check_fast_phrase(
     }
     let mut shifted = vec![0.; MARGIN];
     shifted.extend_from_slice(part);
-    let candidate = transcribe(&shifted[MARGIN - 100 * MS..]).ok()?;
+    let candidate = transcribe(&shifted[MARGIN - 120 * MS..]).ok()?;
     if !adds_repeat(text, &candidate) {
         return None;
     }
@@ -834,6 +859,30 @@ mod tests {
             .is_none()
         );
         assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn recheck_a_short_final_once_on_the_original_samples() {
+        let pcm = [0.2; 16000];
+        let preview = "Dobro zrobić, co nie, tak";
+        let result = super::recover_short_final(preview, "Dobra sobi.", &pcm, |shifted| {
+            assert_eq!(shifted.get(8000..), Some(pcm.as_slice()));
+            Some("Dobra zrobić, co nie, tak że da się z.".into())
+        })
+        .unwrap();
+        assert!(super::recover_short_final(preview, &result, &pcm, |_| panic!()).is_none());
+        assert!(
+            super::recover_short_final("Dobro zrobić, co nie,", "Dobra sobi.", &pcm, |_| Some(
+                "Dobra sobić, co nie, tak że da się z tym".into()
+            ))
+            .is_some()
+        );
+        assert!(
+            super::recover_short_final(preview, "Tak", &pcm, |_| Some(
+                "To całkiem inne słowa".into()
+            ))
+            .is_none()
+        );
     }
 
     #[test]

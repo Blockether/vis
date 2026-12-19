@@ -111,8 +111,13 @@ impl Decoder {
         }
     }
 
-    // A preview owns only decoder caches. The WAV and final result stay on
-    // the normal path, so disconnecting never holds the live voice channel.
+    pub(crate) fn take_preview(&self, id: &str, end: usize) -> Option<String> {
+        let mut state = self.state.lock().ok()?;
+        let preview = state.previews.remove(id)?;
+        (preview.next <= end).then(|| preview.stream.text().trim().to_owned())
+    }
+
+    // Only the socket owns the recording. The decoder holds a disposable cache.
     pub(crate) fn dictation(
         &self,
         assets: &Assets,
@@ -323,6 +328,10 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     let assets = Assets::new(&home);
     let decoder = Decoder::default();
     let feed = |id: &str, offset| decoder.dictation(&assets, id.to_owned(), offset, &[0; 5120]);
+    assert!(feed("cut", 0).is_ok());
+    assert!(decoder.take_preview("cut", 5000).is_none());
+    assert!(feed("cut", 0).is_ok());
+    assert!(decoder.take_preview("cut", 5120).is_some());
     assert!(feed("first", 5120).is_err());
     assert_eq!(feed("first", 0).unwrap(), "");
     assert!(feed("first", 0).is_err());

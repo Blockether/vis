@@ -129,6 +129,32 @@ impl std::fmt::Debug for Remote {
 }
 
 impl NativeInference {
+    /// Finish a prefix of the microphone stream at its native 16 kHz rate.
+    pub async fn finish_dictation(&self, id: String, pcm: Vec<i16>) -> Result<Value, ApiError> {
+        let worker = self.work.clone();
+        blocking(move || {
+            let preview = worker.asr.take_preview(&id, pcm.len());
+            if !pcm.iter().any(|v| v.unsigned_abs() > 3) {
+                return Ok(serde_json::json!({"text":"","speech_spans":[]}));
+            }
+            let samples: Vec<_> = pcm.into_iter().map(|n| f32::from(n) / 32768.).collect();
+            let mut row = worker.transcribe_pcm(&samples, true, &mut |_| {})?;
+            if let Some(preview) = preview {
+                let text = row["text"].as_str().unwrap_or_default();
+                if let Some(recovered) =
+                    asr::recover_short_final(&preview, text, &samples, |audio| {
+                        let alternative = worker.transcribe_pcm(audio, true, &mut |_| {}).ok()?;
+                        Some(alternative["text"].as_str()?.to_owned())
+                    })
+                {
+                    row["text"] = Value::String(recovered);
+                }
+            }
+            Ok(row)
+        })
+        .await
+    }
+
     /// Offer provider speech engines beside the local ones. Bind once.
     pub fn bind_remote(&self, remote: Rc<dyn RemoteSpeech>) {
         let _ = self.remote.0.set(remote);

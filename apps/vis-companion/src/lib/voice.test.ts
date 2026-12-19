@@ -504,33 +504,6 @@ it('keeps the complete WAV when the streaming connection fails', async () => {
   expect((await tail).size).toBe(44 + 32000 * 2.35);
 });
 
-it('rechecks a shortened final once without changing the PCM or duplicating the preview', async () => {
-  const { completeReading } = await import('./voice');
-  const feed = dictationAudio();
-  const recording = await startWavRecording({ onSegment: async () => {} });
-  feed(2.5);
-  const done = recording.stop();
-  feed(0.5);
-  const wav = await done;
-  const retry = vi.fn(async (_wav: Blob) => 'Dobra zrobić, co nie, tak że da się z.');
-  const reading = { streamed: true, bytes: wav.size - 3200, words: 'Dobro zrobić, co nie, tak' };
-  const text = await completeReading(wav, 'Dobra sobi.', reading, retry);
-  expect(text).toBe('Dobra zrobić, co nie, tak że da się z.');
-  const padded = await retry.mock.calls[0][0].arrayBuffer();
-  expect(padded.slice(44 + 16000)).toEqual((await wav.arrayBuffer()).slice(44));
-  expect(await completeReading(wav, text, reading, retry)).toBe(text);
-  expect(await completeReading(wav, 'Tak.', { ...reading, bytes: wav.size + 2 }, retry)).toBe('Tak.');
-  expect(retry).toHaveBeenCalledOnce();
-});
-
-it('retries a two-word final when a four-word preview covered the same audio', async () => {
-  const { completeReading } = await import('./voice');
-  const wav = new Blob([new Uint8Array(44 + 3 * 32000)]);
-  const retry = vi.fn(async () => 'Dobra sobić, co nie, tak że da się z tym');
-  const reading = { streamed: true, bytes: 44 + 2.9 * 32000, words: 'Dobro zrobić, co nie,' };
-  expect(await completeReading(wav, 'Dobra sobi.', reading, retry)).toContain('co nie, tak');
-});
-
 it('waits for stored microphone samples even when the context is running', async () => {
   const { processor } = fakeAudio();
   const ready = vi.fn();

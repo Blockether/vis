@@ -102,9 +102,18 @@ impl Worker {
         if pcm.len() < crate::asr::RATE as usize {
             return Err("Audio is too short to transcribe (minimum 1 second)".into());
         }
-        let regions = crate::regions::Regions::detect(&self.vad_model()?.0.model, &pcm)?;
+        self.transcribe_pcm(&pcm, preserve_audio, &mut progress)
+    }
+
+    pub(crate) fn transcribe_pcm(
+        &self,
+        pcm: &[f32],
+        preserve_audio: bool,
+        progress: &mut impl FnMut(u32),
+    ) -> Result<Value, String> {
+        let regions = crate::regions::Regions::detect(&self.vad_model()?.0.model, pcm)?;
         let windows = regions.windows(pcm.len(), preserve_audio);
-        let mut row = self.asr.batch(self, &pcm, &windows, &mut progress)?;
+        let mut row = self.asr.batch(self, pcm, &windows, progress)?;
         row.as_object_mut()
             .ok_or("Invalid transcript")?
             .insert("speech_spans".into(), regions.intervals());
