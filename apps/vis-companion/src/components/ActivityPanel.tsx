@@ -26,7 +26,7 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
+import { AppIcon, ArrowOutIcon, ChevronIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 
@@ -563,6 +563,53 @@ const ACTIVITY_TERMINAL_TAIL = 3;
 
 type ActivityTerminalBlock = Extract<ActivityContent, { type: 'terminal' }>;
 
+// Shorten only the preview. The terminal keeps the exact stages from the receipt.
+function commandPreview(command: string) {
+  if (command.length <= 56 && !command.includes('\n')) return command;
+  const start = command.trimStart().replace(/^cd\s+[^;&|\n]+&&\s*/, '');
+  const first = start.split(/\s+(?:&&|\|\||\||-[A-Za-z-])|[;\n]/, 1)[0].trim();
+  const preview = first.slice(0, 48).replace(/\s+\S*$/, (word) => first.length > 48 ? '' : word);
+  return preview ? `${preview} …` : 'Shell command';
+}
+
+function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
+  const stages = command.map((stage, index) => {
+    const match = index > 0 ? TERMINAL_STAGE.exec(stage) : null;
+    return (
+      <div
+        key={`stage-${index}`}
+        data-terminal-stage
+        className={`whitespace-pre-wrap [overflow-wrap:anywhere] text-code-foreground ${index > 0 ? 'pl-[2ch]' : ''}`}
+      >
+        {index === 0 ? (
+          <>
+            <span aria-hidden="true" className="text-dialog-hint">
+              ${' '}
+            </span>
+            <span>{stage}</span>
+          </>
+        ) : match ? (
+          <>
+            <span className="text-code-syntax-keyword">{match[1]}</span> {match[2]}
+          </>
+        ) : (
+          stage
+        )}
+      </div>
+    );
+  });
+  if (command.join(' ').length <= 96 && !command.some((stage) => stage.includes('\n'))) return stages;
+  return (
+    <details className="group/command">
+      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 text-dialog-hint mouse:min-h-6 [&::-webkit-details-marker]:hidden">
+        Full command
+        <ChevronIcon open={false} className="size-3 group-open/command:rotate-90 group-hover/command:text-accent-ink" />
+      </summary>
+      {stages}
+    </details>
+  );
+}
+
 /**
  * A command and what it printed. Each stage of the command is on its own line, with its
  * operator first. Standard error uses the error ink. With `tail`, show only the last
@@ -576,34 +623,9 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
       data-activity-terminal
       role="group"
       aria-label="Terminal"
-      className="max-w-full overflow-x-auto overscroll-x-contain border-l border-edge-strong pl-3 py-0.5 font-mono text-meta"
+      className="max-w-full overflow-x-auto overscroll-x-contain py-0.5 font-mono text-meta"
     >
-      {tail === undefined &&
-        block.command.map((stage, index) => {
-          const match = index > 0 ? TERMINAL_STAGE.exec(stage) : null;
-          return (
-            <div
-              key={`stage-${index}`}
-              data-terminal-stage
-              className={`${row} text-code-foreground ${index > 0 ? 'pl-[2ch]' : ''}`}
-            >
-              {index === 0 ? (
-                <>
-                  <span aria-hidden="true" className="text-dialog-hint">
-                    ${' '}
-                  </span>
-                  <span>{stage}</span>
-                </>
-              ) : match ? (
-                <>
-                  <span className="text-code-syntax-keyword">{match[1]}</span> {match[2]}
-                </>
-              ) : (
-                stage
-              )}
-            </div>
-          );
-        })}
+      {tail === undefined && <TerminalCommand command={block.command} />}
       {tail === undefined && Boolean(block.omitted_lines) && (
         <div className="text-dialog-hint">… {block.omitted_lines} earlier lines</div>
       )}
@@ -945,7 +967,7 @@ function ActivityStep({
   // head line alone: the mark and the tone say how it went, and a press shows the rest.
   const [open, setOpen] = useState(false);
   const presentation = row.presentation;
-  const lead = presentation?.headline ?? row.fallback?.headline ?? row.operation;
+  const headline = presentation?.headline ?? row.fallback?.headline ?? row.operation;
   const error = stepError(row);
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.
@@ -971,6 +993,9 @@ function ActivityStep({
   const terminal = content?.find(
     (block): block is ActivityTerminalBlock => block.type === 'terminal',
   );
+  const lead = row.presenter === 'shell' && terminal?.command.length
+    ? commandPreview(headline)
+    : headline;
   const linkedSummary =
     Boolean(caption) && !captionIsOutcome && presentation?.summary_format === 'markdown';
   // A failed command says why on its own line: the reason is the news, and the head is full.
@@ -1062,8 +1087,9 @@ function ActivityStep({
       {duration && (
         <time
           aria-label={`Duration ${duration}`}
-          className={`ml-auto shrink-0 font-normal text-code-duration ${aside ? 'sm:ml-0' : ''}`}
+          className={`ml-auto inline-flex shrink-0 items-center gap-1 font-normal tabular-nums text-code-duration ${aside ? 'sm:ml-0' : ''}`}
         >
+          <AppIcon name="clock" className="size-3" />
           {duration}
         </time>
       )}
@@ -1085,7 +1111,7 @@ function ActivityStep({
   ) : (
     <span
       className={`min-w-0 ${rich ? '[overflow-wrap:anywhere]' : 'truncate'} ${labelGivesWay ? 'shrink-[100]' : ''}`}
-      title={activityStepHeadline(row)}
+      title={lead === headline ? activityStepHeadline(row) : undefined}
     >
       {lead}
     </span>

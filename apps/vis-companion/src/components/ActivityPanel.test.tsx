@@ -73,6 +73,34 @@ it('shows legacy Bash activity as one row with its exit code in the summary', ()
   expect(screen.getAllByText(/Command finished/)).toHaveLength(1);
 });
 
+it('keeps chained shell commands short, with one rail and a clock before the time', () => {
+  const activity = activityProjection();
+  const command = 'cd ~/vis && gh run cancel 50395172722 -R Blockether/vis 2>&1 | tail -1; git tag -f v1.10.0 ' + 'a'.repeat(40);
+  activity.rows = [{
+    ...activity.rows[0], id: 'release', operation: 'bash', presenter: 'shell', state: 'succeeded',
+    summary: command, duration_ms: 50500,
+    presentation: {
+      headline: command, summary: '',
+      content: [{ type: 'terminal', command: [command], lines: [{ text: 'Cancelled', stream: 'stdout' }] }],
+    },
+  }];
+  activity.counts = { running: 0, succeeded: 1, failed: 0, cancelled: 0 };
+  paintActivity({ activity });
+  const head = screen.getByRole('button', { name: /gh run cancel/ });
+  expect(head).toHaveTextContent('gh run cancel 50395172722 …');
+  expect(head).not.toHaveTextContent('git tag');
+  const time = within(head).getByLabelText('Duration 50.5s');
+  expect(time.firstElementChild).toHaveClass('lucide-clock');
+  fireEvent.click(head);
+  const terminal = screen.getByRole('group', { name: 'Terminal' });
+  expect(terminal).not.toHaveClass('border-l');
+  expect(terminal.closest('[data-activity-chronology]')).toHaveClass('before:border-l');
+  expect(within(terminal).getByText('Cancelled')).toBeVisible();
+  expect(within(terminal).getByText(command)).not.toBeVisible();
+  fireEvent.click(within(terminal).getByText('Full command'));
+  expect(within(terminal).getByText(command)).toBeVisible();
+});
+
 // A terminal block shows the command by stage and its output, stderr apart. The head
 // carries the outcome after an arrow and the working directory as an aside.
 it('paints a Bash terminal block with its outcome, aside and live tail', () => {
