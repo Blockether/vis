@@ -88,6 +88,17 @@ function trace(turn: RunningTurn) {
   );
 }
 
+it.each(['Output', 'Thinking'])('shows %s without Activity until the first operation', (tab) => {
+  const turn = start();
+  if (tab === 'Thinking') turn.iterations[0].thinking = 'Checking the gateway.';
+  const view = renderOpenSteps(trace(turn));
+  expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull();
+  expect(screen.getByRole('tab', { name: tab, selected: true })).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Output' })).toBeVisible();
+  view.rerender(trace(activityEvent(turn, snapshot('running'))));
+  expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+});
+
 it.each(outcomes.flatMap((outcome) => [false, true].map((history) => ({ outcome, history }))))(
   'replaces running Activity with $outcome through live events (history: $history)',
   ({ outcome, history }) => {
