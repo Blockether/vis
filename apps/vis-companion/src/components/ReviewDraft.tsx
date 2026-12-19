@@ -137,7 +137,7 @@ export function DraftEditor({
     >
       <div className="flex min-w-0 items-center border-l border-edge-strong bg-input focus-within:border-accent">
         {action}
-        <Button type="button" variant="ghost" size="icon" className="size-8 after:size-8"
+        <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8"
           aria-label="Cancel" title="Cancel (Esc)" onClick={() => close(onCancel)}>
           <CloseIcon className="size-3.5" />
         </Button>

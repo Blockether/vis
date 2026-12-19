@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { MENU_WIDTH } from './ui/menu-sizes';
+import { layoutViewport } from '../lib/viewport-metrics';
 import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import type { VisualPick } from '../lib/visualization-selection';
 import { TrashIcon } from './icons';
@@ -21,11 +22,12 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
     const node = panel.current;
     if (!node) return;
     const place = () => {
+      const viewport = layoutViewport();
       const rect = frame.getBoundingClientRect();
-      const clampY = (y: number) => Math.max(0, Math.min(window.innerHeight, rect.top + y));
+      const clampY = (y: number) => Math.max(0, Math.min(viewport.height, rect.top + y));
       setAt(menuPosition({
         top: clampY(box.top), bottom: clampY(box.bottom), right: rect.left + box.left + MENU_WIDTH,
-      }, MENU_WIDTH, undefined, node.offsetHeight));
+      }, MENU_WIDTH, viewport, node.offsetHeight));
     };
     place();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
@@ -50,7 +52,7 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
           submitLabel={pick.comment ? 'Save' : 'Comment'}
           maxLength={2000}
           action={pick.comment && (
-            <Button type="button" variant="ghost" size="icon" className="size-8 border-r border-edge after:size-8 enabled:hover:text-err-ink" onClick={remove}
+            <Button nativeClick type="button" variant="ghost" size="icon" className="size-8 after:size-8 enabled:hover:text-err-ink" onClick={remove}
               aria-label="Remove selection" title="Remove selection">
               <TrashIcon className="size-3.5" />
             </Button>

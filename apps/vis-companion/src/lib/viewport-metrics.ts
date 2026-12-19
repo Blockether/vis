@@ -69,6 +69,18 @@ export function readScreenOrientation(): boolean | null {
   return null;
 }
 
+// Chrome device emulation includes the scaled sandbox's paint area in
+// innerWidth and innerHeight. The CSS root still measures the phone.
+export function layoutViewport() {
+  if (typeof window === 'undefined') return {width: 0, height: 0};
+  const {innerWidth: width, innerHeight: height} = window;
+  if (typeof document !== 'undefined' && document.querySelector('iframe[data-scaled-visualization]')) {
+    const root = document.documentElement;
+    if (root.clientWidth && root.clientHeight) return {width: root.clientWidth, height: root.clientHeight};
+  }
+  return {width, height};
+}
+
 /** The live window's metrics; zeroes where there is no DOM. */
 export function readViewportMetrics(): ViewportMetrics {
   if (typeof window === 'undefined') {
@@ -85,13 +97,14 @@ export function readViewportMetrics(): ViewportMetrics {
   const screen = window.screen;
   // Read off the injected global rather than importing `@capacitor/core`, so
   // this module stays loadable with no plugins and no DOM.
+  const viewport = layoutViewport();
   const capacitor = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
   return {
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
+    innerWidth: viewport.width,
+    innerHeight: viewport.height,
     screenWidth: screen?.width ?? 0,
     screenHeight: screen?.height ?? 0,
-    visualHeight: window.visualViewport?.height ?? window.innerHeight,
+    visualHeight: window.visualViewport?.height ?? viewport.height,
     isLandscape: readScreenOrientation(),
     isDeviceShell: capacitor?.isNativePlatform?.() === true,
   };

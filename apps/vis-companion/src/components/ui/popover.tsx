@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import type { MenuPosition } from '../../lib/anchored-menu';
 import { useBackLayer } from '../../lib/edge-back';
+import { layoutViewport } from '../../lib/viewport-metrics';
 import { useKeyboardInset } from '../../lib/viewport';
 import type { PANEL_SIZES } from './menu-sizes';
 import { PopoverContext } from './popover-context';
@@ -62,7 +63,7 @@ export const PopoverContent = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivE
         aria-modal={role === 'dialog' && !passive ? true : undefined}
         aria-label={label}
         className={cn(popoverVariants({ size: at?.width === undefined ? size : 'anchor' }), passive && 'pointer-events-auto', className)}
-        style={{ ...popoverPosition(at, keyboardInset, window.innerHeight), ...style }}
+        style={{ ...popoverPosition(at, keyboardInset, layoutViewport().height), ...style }}
         onClick={(event) => {
           event.stopPropagation();
           onClick?.(event);

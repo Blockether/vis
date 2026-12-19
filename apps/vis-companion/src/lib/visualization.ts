@@ -32,7 +32,7 @@ export const VISUALIZATION_SHELL = `<!doctype html>
 </style>
 <body><script>
   new ResizeObserver(() => {
-    parent.postMessage({visualHeight: document.body.offsetHeight}, '*');
+    parent.postMessage({visualHeight: document.body.getBoundingClientRect().height}, '*');
   }).observe(document.body);
 ${VISUALIZATION_SELECTION}
 ${VISUALIZATION_SETTINGS}</script>`;

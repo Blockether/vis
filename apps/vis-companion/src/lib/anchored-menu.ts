@@ -1,3 +1,5 @@
+import { layoutViewport } from './viewport-metrics';
+
 /**
  * Where an anchored popover sits — and whether it can stay open at all.
  *
@@ -50,13 +52,6 @@ const MAX_HEIGHT_FRACTION = 0.7;
 /** The viewport a menu is being placed inside. Injectable, so the maths is testable. */
 export type Viewport = { width: number; height: number };
 
-function currentViewport(): Viewport {
-  return {
-    width: typeof window === 'undefined' ? 0 : window.innerWidth,
-    height: typeof window === 'undefined' ? 0 : window.innerHeight,
-  };
-}
-
 /**
  * A menu pinned to `anchor`, right-aligned to it, never crowding an edge of the
  * screen — including the BOTTOM one, and never carried out past the RIGHT one.
@@ -102,7 +97,7 @@ function currentViewport(): Viewport {
 export function menuPosition(
   anchor: AnchorBox | null | undefined,
   width: number,
-  viewport: Viewport = currentViewport(),
+  viewport: Viewport = layoutViewport(),
   panelHeight?: number,
 ): MenuPosition | null {
   if (!anchor) return null;
@@ -148,7 +143,7 @@ export function menuPosition(
 export function pointerAnchor(
   point: { x: number; y: number },
   width: number,
-  viewport: Viewport = currentViewport(),
+  viewport: Viewport = layoutViewport(),
 ): AnchorBox {
   const rightward = point.x + width;
   const fits = viewport.width <= 0 || rightward <= viewport.width - EDGE_MARGIN;
@@ -165,7 +160,7 @@ export const FRAMED_ROOM = 360;
 const FRAMED_MIN_ROOM = 200;
 
 /** The room between the foot of `anchor` and the bottom margin of the screen. */
-export function roomBelow(anchor: AnchorBox, viewport: Viewport = currentViewport()): number {
+export function roomBelow(anchor: AnchorBox, viewport: Viewport = layoutViewport()): number {
   return viewport.height - EDGE_MARGIN - (anchor.bottom + ANCHOR_GAP);
 }
 
@@ -182,7 +177,7 @@ export function roomBelow(anchor: AnchorBox, viewport: Viewport = currentViewpor
 export function framedPosition(
   anchor: AnchorBox,
   frame: FrameBox,
-  viewport: Viewport = currentViewport(),
+  viewport: Viewport = layoutViewport(),
   panelHeight?: number,
 ): MenuPosition {
   const width = Math.round(
@@ -207,7 +202,7 @@ export function framedPosition(
 export function spanningPosition(
   anchor: Pick<AnchorBox, 'top' | 'bottom'>,
   frame: FrameBox,
-  viewport: Viewport = currentViewport(),
+  viewport: Viewport = layoutViewport(),
   panelHeight = 0,
 ): MenuPosition {
   const width = Math.round(viewport.width <= 0 ? frame.width : Math.min(frame.width, viewport.width - 2 * EDGE_MARGIN));

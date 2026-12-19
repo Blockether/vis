@@ -2,6 +2,8 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { menuPosition } from '../lib/anchored-menu';
+import { isKeyboardCovering, readViewportMetrics } from '../lib/viewport-metrics';
 import appHtml from '../../index.html?raw';
 import lookHtml from '../../look.html?raw';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
@@ -232,4 +234,24 @@ it.each([false, true])('fills a 2x sandbox without doubling the space reserved f
   vi.stubGlobal('devicePixelRatio', 1);
   act(() => window.dispatchEvent(new Event('resize')));
   expect(frame.style.width).toBe('');
+});
+
+it('keeps the editor inside the phone when the sandbox expands the document', () => {
+  vi.stubGlobal('innerWidth', 1500);
+  vi.stubGlobal('innerHeight', 2668);
+  vi.stubGlobal('visualViewport', {width: 375, height: 667});
+  const root = document.documentElement;
+  const width = vi.spyOn(root, 'clientWidth', 'get').mockReturnValue(375);
+  const height = vi.spyOn(root, 'clientHeight', 'get').mockReturnValue(667);
+  try {
+    render(<iframe data-scaled-visualization title="Preview" />);
+    expect(isKeyboardCovering(readViewportMetrics())).toBe(false);
+    expect(menuPosition({top: 206, bottom: 256, right: 513}, 320, undefined, 34))
+      .toEqual({left: 43, top: 262});
+    vi.stubGlobal('visualViewport', {width: 375, height: 367});
+    expect(isKeyboardCovering(readViewportMetrics())).toBe(true);
+  } finally {
+    width.mockRestore();
+    height.mockRestore();
+  }
 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PreviewEdits, previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
@@ -61,7 +61,12 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   send(data);
   expect(comment()).toHaveValue('Make smaller');
   await user.type(comment(), ' discarded');
-  await user.click(screen.getByRole('button', {name: 'Cancel'}));
+  // Closing on release would send the following click to the frame underneath.
+  const cancel = screen.getByRole('button', {name: 'Cancel'});
+  fireEvent.pointerDown(cancel, {button: 0, clientX: 0, clientY: 0});
+  fireEvent.pointerUp(cancel, {button: 0, clientX: 0, clientY: 0});
+  expect(comment()).toBeVisible();
+  await user.click(cancel);
   send(data);
   expect(comment()).toHaveValue('Make smaller');
   await user.type(comment(), ' please');
@@ -75,7 +80,12 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   await user.type(comment(), 'Smaller{Control>}{Enter}{/Control}');
   send(title);
   expect(comment()).toHaveValue('Smaller');
-  await user.click(screen.getByRole('button', {name: 'Remove selection'}));
+  const remove = screen.getByRole('button', {name: 'Remove selection'});
+  expect(remove).not.toHaveClass('border-r');
+  fireEvent.pointerDown(remove, {button: 0, clientX: 0, clientY: 0});
+  fireEvent.pointerUp(remove, {button: 0, clientX: 0, clientY: 0});
+  expect(comment()).toBeVisible();
+  await user.click(remove);
   expect(prepare).not.toHaveBeenCalled();
   await user.click(bar.getByRole('button', {name: 'Add to prompt'}));
   expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*"Play".*"button#play".*Make smaller please.*"Next".*"button#next".*Move right/s), expect.stringContaining('Play'));
