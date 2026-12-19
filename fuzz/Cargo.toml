@@ -1,0 +1,63 @@
+[package]
+name = "vis-codec-fuzz"
+description = "Coverage-guided fuzzing pilot for the vis-codec decoders. Not part of the product."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# An independent workspace: the pilot stays out of the product lockfile.
+[workspace]
+
+[dependencies]
+# The harness needs only vis-codec, so the seed replay in normal CI adds
+# nothing to the product lockfile. Cargo.lock pins every transitive crate,
+# including the `arbitrary` and `cc` that libfuzzer-sys brings.
+libfuzzer-sys = "=0.4.13"
+vis-codec = { path = "../crates/wire/vis-codec" }
+
+[[bin]]
+name = "wire_json"
+path = "fuzz_targets/wire_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sse_decoder"
+path = "fuzz_targets/sse_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zstd_frame"
+path = "fuzz_targets/zstd_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "attachment_unpack"
+path = "fuzz_targets/attachment_unpack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base64_text"
+path = "fuzz_targets/base64_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "space_id"
+path = "fuzz_targets/space_id.rs"
+test = false
+doc = false
+bench = false
