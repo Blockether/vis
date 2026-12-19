@@ -25,6 +25,12 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `html-url-attributes` | The attributes that hold URLs, for the same URL check as `react-markdown`. | None: same version as `react-markdown`'s. |
 | `unist-util-visit` | Walks the HTML tree once before it is kept. | None: same version as `react-markdown`'s. |
 
+## Bundled fonts
+
+| Package | Reason | Size cost |
+| --- | --- | --- |
+| `@fontsource-variable/inter@5.3.2` | Default text font, available offline | 453 KB of WOFF2 files |
+
 ## Optional fonts
 
 Companion loads Latin and Latin Extended in regular and italic from jsDelivr
@@ -32,7 +38,7 @@ when selected. The files add no bytes to the app bundle.
 
 | Fontsource package | Reason | Download |
 | --- | --- | --- |
-| `@fontsource-variable/inter@5.3.2` | Sans serif for text | 277 KB |
+| `@fontsource-variable/geist@5.3.1` | Sans serif for text | 95 KB |
 | `@fontsource-variable/source-sans-3@5.3.2` | Text pair for Source Code Pro | 177 KB |
 | `@fontsource-variable/source-code-pro@5.3.2` | Code pair for Source Sans 3 | 112 KB |
 | `@fontsource-variable/roboto-mono@5.3.1` | Monospaced alternative for code | 115 KB |

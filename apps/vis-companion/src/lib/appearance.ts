@@ -20,7 +20,7 @@ export function appearance(raw: string | null): Appearance {
     // An unreadable preference falls back to the shipped font and palette.
   }
   return {
-    font: TEXT_FONTS.find((item) => item.value === saved?.font)?.value ?? 'system',
+    font: TEXT_FONTS.find((item) => item.value === saved?.font)?.value ?? 'inter',
     codeFont: CODE_FONTS.find((item) => item.value === (saved?.codeFont ?? saved?.font))?.value ?? 'jetbrains',
     accent: ACCENTS.find((item) => item.value === saved?.accent)?.value ?? 'default',
   };

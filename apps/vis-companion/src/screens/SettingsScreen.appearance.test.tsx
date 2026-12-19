@@ -58,7 +58,7 @@ it('keeps the previous font when a download fails', async () => {
 });
 
 it('only carries a monospaced legacy choice over to code', () => {
-  expect(appearance(null)).toMatchObject({ font: 'system', codeFont: 'jetbrains' });
+  expect(appearance(null)).toMatchObject({ font: 'inter', codeFont: 'jetbrains' });
   expect(appearance('{"font":"mono"}')).toMatchObject({ font: 'mono', codeFont: 'mono' });
   expect(appearance('{"font":"serif"}')).toMatchObject({ font: 'serif', codeFont: 'jetbrains' });
 });

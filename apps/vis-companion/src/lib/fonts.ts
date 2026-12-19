@@ -1,5 +1,5 @@
 const textDownloads = [
-  { value: 'inter', label: 'Inter', version: '5.3.2', weight: '100 900' },
+  { value: 'geist', label: 'Geist', version: '5.3.1', weight: '100 900' },
   { value: 'source-sans-3', label: 'Source Sans 3', version: '5.3.2', weight: '200 900' },
 ];
 const codeDownloads = [
@@ -13,6 +13,7 @@ const mono = [
 ];
 
 export const TEXT_FONTS = [
+  { value: 'inter', label: 'Inter' },
   { value: 'system', label: 'System' },
   ...textDownloads,
   { value: 'serif', label: 'Serif' },

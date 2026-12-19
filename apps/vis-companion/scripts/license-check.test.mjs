@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { approvedFont, checkFonts, font } from './license-font.mjs';
+import { approvedFont, checkFonts, fonts } from './license-font.mjs';
 import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,13 +10,13 @@ import { PAKE_VERSION } from './desktop-package.mjs';
 
 const pkg = (license, fields = {}) => ({ version: '1.0.0', license, resolved: 'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz', integrity: 'sha512-YQ==', ...fields });
 
-test('the font exception binds the registry package and shipped bytes, not OFL generally', () => {
+test.each(Object.keys(fonts))('binds %s to the registry package and shipped bytes', (font) => {
   const app = join(import.meta.dirname, '..');
   const entry = JSON.parse(readFileSync(join(app, 'package-lock.json'))).packages[font];
   assert.equal(permitted('OFL-1.1'), false);
-  assert.ok(approvedFont(app, entry));
+  assert.ok(approvedFont(app, font, entry));
   for (const field of ['integrity', 'version', 'resolved', 'license']) {
-    assert.equal(approvedFont(app, { ...entry, [field]: 'changed' }), false);
+    assert.equal(approvedFont(app, font, { ...entry, [field]: 'changed' }), false);
   }
   const { root, write } = fixture();
   write('export.html', '<style>url(data:font/woff2;base64,YQ==)</style>');
@@ -28,6 +28,7 @@ test('the font exception binds the registry package and shipped bytes, not OFL g
   const issues = checkFonts(root, ['export.html', 'modified.woff2']);
   assert.equal(issues.filter((issue) => issue.includes('unapproved font bytes')).length, 2);
   assert.match(issues.join(' '), /missing JetBrains Mono notice/);
+  assert.match(issues.join(' '), /missing Inter notice/);
 });
 
 function fixture() {

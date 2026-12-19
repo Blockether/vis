@@ -1,4 +1,4 @@
-import { approvedInput, approvedFont, checkFonts, font } from './license-font.mjs';
+import { approvedInput, approvedFont, checkFonts, fonts } from './license-font.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
@@ -127,8 +127,8 @@ export function checkNpm(root) {
       issues.push(`${path}: missing registry URL or integrity`);
     }
 
-    if (path === font) {
-      if (!approvedFont(root, entry)) issues.push(`${path}: unapproved font package or files`);
+    if (own(fonts, path)) {
+      if (!approvedFont(root, path, entry)) issues.push(`${path}: unapproved font package or files`);
       continue;
     }
     if (entry.dev !== true || entry.devOptional || nativeNpm.test(path)) product(issues, path, entry.license);
@@ -180,7 +180,7 @@ function installed(issues, root, packages, path) {
   if (!lock || actual.version !== lock.version || actual.license !== lock.license || actual.name !== (lock.name ?? path.split('node_modules/').at(-1))) {
     issues.push(`${path}: installed package does not match the license metadata in the lock`);
   }
-  if (path !== font || !approvedFont(root, lock)) product(issues, path, actual.license);
+  if (!own(fonts, path) || !approvedFont(root, path, lock)) product(issues, path, actual.license);
 }
 
 // Vis assets are covered by the repository LICENSE. Justice's MIT notice is vendored.
@@ -221,7 +221,7 @@ export function checkWeb(root, out, packages, records) {
       if (isAbsolute(path) && inside(contract, path) && /^(engine|schema)\/[^/]+\.json$/.test(posix(relative(contract, path)))) continue;
       const rel = isAbsolute(path) && inside(root, path) ? posix(relative(root, path)) : id;
       const owner = rel.match(/^((?:node_modules\/(?:@[\w.-]+\/)?[\w.-]+\/)*node_modules\/(?:@[\w.-]+\/)?[\w.-]+)\//)?.[1];
-      if (owner === font && !approvedInput(rel)) issues.push(`${rel}: unapproved font input`);
+      if (own(fonts, owner) && !approvedInput(owner, rel)) issues.push(`${rel}: unapproved font input`);
       if (owner && isAbsolute(path) && inside(root, path) && packagePath.test(owner)) owners.add(owner);
       else if (!isAbsolute(path) || !inside(root, path) || !(/^(src\/|index\.html$|transcript-export\.html$)/.test(rel))) issues.push(`${id}: unknown web input provenance`);
     }
@@ -237,7 +237,7 @@ export function checkWeb(root, out, packages, records) {
     else issues.push(`${name}: build output overlaps a public asset`);
   }
   const outputs = exportOnly ? ['transcript-export.html'] : [...files(out)];
-  if (own(packages, font)) issues.push(...checkFonts(out, outputs));
+  if (Object.keys(fonts).some((font) => own(packages, font))) issues.push(...checkFonts(out, outputs));
   for (const name of outputs) {
     if (!expected.has(name)) issues.push(`${name}: unaccounted web output`);
     else if (expected.get(name) !== digest(join(out, name))) issues.push(`${name}: web output digest mismatch`);

@@ -107,7 +107,7 @@ export function paintAppearance({ font, codeFont, accent }: Appearance): void {
   for (const id of [font, codeFont]) void loadFont(id)?.catch(() => {});
   if (codeFont === 'jetbrains') delete dataset.codeFont;
   else dataset.codeFont = codeFont;
-  if (font === 'system') delete dataset.font;
+  if (font === 'inter') delete dataset.font;
   else dataset.font = font;
   if (accent === 'default' || currentBrand().theme) delete dataset.accent;
   else dataset.accent = accent;

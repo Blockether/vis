@@ -46,13 +46,13 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
         </GeneralRow>
       )}
       {show.font && (
-        <GeneralRow label="Text font" hint="Inter and Source Sans 3 download from jsDelivr when selected." status={status.font}>
+        <GeneralRow label="Text font" hint="Inter is included. Geist and Source Sans 3 download from jsDelivr when selected." status={status.font}>
           <Select aria-label="Text font" className={picker} disabled={busy} options={TEXT_FONTS} value={value.font}
             onValueChange={(font) => onChange('font', font)} />
         </GeneralRow>
       )}
       {show.codeFont && (
-        <GeneralRow label="Code font" hint="Source Code Pro and Roboto Mono download from jsDelivr when selected." status={status.codeFont}>
+        <GeneralRow label="Code font" hint="JetBrains Mono is included. Source Code Pro and Roboto Mono download from jsDelivr when selected." status={status.codeFont}>
           <Select aria-label="Code font" className={picker} disabled={busy} options={CODE_FONTS} value={value.codeFont}
             onValueChange={(codeFont) => onChange('codeFont', codeFont)} />
         </GeneralRow>
