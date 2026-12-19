@@ -4,7 +4,10 @@ import { useBackLayer } from '../lib/edge-back';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { VISUALIZATION_SHELL } from '../lib/visualization';
 
-import { isVisualSelection, type VisualPick } from '../lib/visualization-selection';
+import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { MENU_WIDTH } from './ui/menu-sizes';
+import { VisualizationComment } from './VisualizationComment';
+import { isVisualPick, type VisualPick } from '../lib/visualization-selection';
 import { Text } from '@/components/ui/text';
 import { isVisualControls, type VisualControls } from '../lib/visualization-settings';
 import { VisualizationControls } from './VisualizationControls';
@@ -45,6 +48,8 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   const [controls, setControls] = useState<VisualControls>();
   const [picking, setPicking] = useState(false);
   const [picks, setPicks] = useState<VisualPick[]>([]);
+  const [editor, setEditor] = useState<{id: number; at: MenuPosition}>();
+  const current = picks.find(pick => pick.id === editor?.id);
   const [height, setHeight] = useState(320);
   useBackLayer(picking ? () => setPicking(false) : null);
 
@@ -84,15 +89,32 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     const target = element?.contentWindow;
     if (!target || !ready || !picking) return;
     const receive = (event: MessageEvent) => {
-      if (event.source !== target || !isVisualSelection(event.data?.visualSelection)) return;
-      setPicks(event.data.visualSelection);
-      if (event.data.exitPicking === true) setPicking(false);
+      if (event.source !== target) return;
+      if (event.data?.exitPicking === true) setPicking(false);
+      if (event.data?.closeVisualComment === true) setEditor(undefined);
+      const pick = event.data?.visualPick;
+      if (!isVisualPick(pick)) return;
+      const {id, label, path, box} = pick;
+      const rect = element.getBoundingClientRect();
+      const clampY = (y: number) => Math.max(0, Math.min(window.innerHeight, rect.top + y));
+      const at = menuPosition({
+        top: clampY(box.top), bottom: clampY(box.bottom), right: rect.left + box.left + MENU_WIDTH,
+      }, MENU_WIDTH, undefined, 72);
+      setPicks(previous => previous.some(item => item.id === id) || previous.length >= 12
+        ? previous : [...previous, {id, label, path, comment: ''}]);
+      if (at) setEditor({id, at});
     };
     window.addEventListener('message', receive);
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Element && event.target.contains(element)) setEditor(undefined);
+    };
+    window.addEventListener('scroll', dismiss, true);
     const accent = getComputedStyle(element).getPropertyValue('--color-accent-ink');
     target.postMessage({ visualPicking: true, accent }, '*');
     return () => {
       window.removeEventListener('message', receive);
+      window.removeEventListener('scroll', dismiss, true);
+      setEditor(undefined);
       target.postMessage({ visualPicking: false }, '*');
       setPicks([]);
     };
@@ -113,6 +135,16 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
           className={fill ? 'my-auto block w-full shrink-0 border-0' : 'block max-h-[75dvh] w-full border-0'}
         />
       </div>
+      {editor && current && (
+        <VisualizationComment key={current.id} pick={current} at={editor.at}
+          close={() => setEditor(undefined)}
+          change={comment => setPicks(items => items.map(item => item.id === current.id ? {...item, comment} : item))}
+          remove={() => {
+            frame.current?.contentWindow?.postMessage({removeVisualPick: current.id}, '*');
+            setPicks(items => items.filter(item => item.id !== current.id));
+            setEditor(undefined);
+          }} />
+      )}
       <VisualizationControls view={controls ?? emptyView} expand={expand}
         picking={picking} picks={picks} togglePicking={() => setPicking(!picking)}
         edit={shared?.edit ?? (visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*'))}

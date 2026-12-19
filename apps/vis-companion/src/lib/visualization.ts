@@ -14,8 +14,12 @@ export const VISUALIZATION_SHELL = `<!doctype html>
   img, svg, canvas { max-width: 100%; }
   body > section[data-variant][hidden] { display: none !important; }
   body[data-vis-picking] * { cursor: crosshair !important; user-select: none !important; }
-  body[data-vis-picking] [data-vis-hover] { outline: 1px dashed var(--vis-pick-color) !important; outline-offset: -1px; }
-  body[data-vis-picking] [data-vis-picked] { outline: 2px solid var(--vis-pick-color) !important; outline-offset: -2px; }
+  html > :is([data-vis-picked], [data-vis-hover]) {
+    position: fixed; pointer-events: none; z-index: 2147483647;
+    outline: 1px solid var(--vis-pick-color); outline-offset: 1px;
+    background: color-mix(in srgb, var(--vis-pick-color) 6%, transparent);
+  }
+  html > [data-vis-hover] { opacity: .55; }
 </style>
 <body><script>
   new ResizeObserver(() => {

@@ -30,7 +30,10 @@ export function designPrompt(source: string, view: VisualControls, picks: Visual
   }
   if (picks.length) {
     lines.push('Selected elements (labels and DOM paths):');
-    for (const pick of picks) lines.push('- ' + quote(pick.label) + ' ' + quote(pick.path));
+    for (const pick of picks) {
+      lines.push('- ' + quote(pick.label) + ' ' + quote(pick.path));
+      if (pick.comment.trim()) lines.push('  Requested change: ' + quote(pick.comment.trim()));
+    }
   }
   return lines.join('\n');
 }

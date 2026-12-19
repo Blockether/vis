@@ -27,22 +27,36 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   await user.click(bar.getByRole('button', {name: 'Expand visualization'}));
   expect(open).toHaveBeenCalledOnce();
   const pick = bar.getByRole('button', {name: 'Select elements'});
-  const data = { visualSelection: [{label: 'Play', path: 'button#play'}] };
+  const box = {left: 10, top: 20, bottom: 40};
+  const data = { visualPick: {id: 1, label: 'Play', path: 'button#play', box, comment: 'untrusted'} };
   send(data);
   await user.click(pick);
   send(data, window);
-  send({visualSelection: [{label: 'Play', path: 42}]});
+  send({visualPick: {...data.visualPick, path: 42}});
   expect(screen.queryByText('Play')).toBeNull();
   send(data);
-  expect(screen.getByText('Play')).toBeVisible();
+  const comment = () => screen.getByRole('textbox', {name: 'Element comment'});
+  expect(comment()).toHaveFocus();
+  expect(comment()).toHaveValue('');
+  await user.type(comment(), 'Make smaller{Enter}');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  const next = {visualPick: {id: 2, label: 'Next', path: 'button#next', box}};
+  send(next);
+  await user.type(comment(), 'Move right');
+  send(data);
+  expect(comment()).toHaveValue('Make smaller');
+  await user.type(comment(), ' please{Enter}');
+  send({visualPick: {id: 3, label: 'Title', path: 'h1', box}});
+  await user.click(screen.getByRole('button', {name: 'Remove selection'}));
   expect(prepare).not.toHaveBeenCalled();
   await user.click(bar.getByRole('button', {name: 'Add to prompt'}));
-  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*"Play".*"button#play"/s), expect.stringContaining('Play'));
+  expect(prepare).toHaveBeenCalledWith(expect.stringMatching(/Full.*"Play".*"button#play".*Make smaller please.*"Next".*"button#next".*Move right/s), expect.stringContaining('Play'));
+  expect(prepare.mock.calls[0][0]).not.toContain('Title');
   send({visualControls: {...controls, active: 1}});
   expect(screen.queryByText('Play')).toBeNull();
 });
 
-it('intercepts a nested click only while picking and toggles distinct controls', () => {
+it('intercepts a nested click only while picking and reopens distinct controls', () => {
   const view = render(<iframe title="Test" />);
   const frame = view.container.querySelector('iframe')!.contentWindow!;
   const doc = frame.document;
@@ -64,14 +78,26 @@ it('intercepts a nested click only while picking and toggles distinct controls',
   play.click();
   next.click();
   expect(action).not.toHaveBeenCalled();
-  expect(parent.postMessage).toHaveBeenLastCalledWith({visualSelection: [
+  const picks = () => parent.postMessage.mock.calls.map(([data]) => data.visualPick);
+  expect(picks()).toMatchObject([
     {label: 'Play', path: 'button:nth-child(1)'},
     {label: 'Next', path: 'button:nth-child(2)'},
-  ]}, '*');
+  ]);
   next.click();
-  expect(doc.querySelectorAll('[data-vis-picked]')).toHaveLength(1);
+  expect(picks()[2].id).toBe(picks()[1].id);
+  expect(doc.querySelectorAll('[data-vis-picked]')).toHaveLength(2);
+  const title = doc.createElement('p');
+  title.textContent = 'Song';
+  doc.body.append(title);
+  const range = doc.createRange();
+  range.getBoundingClientRect = () => new DOMRect(10, 20, 44, 16);
+  vi.spyOn(doc, 'createRange').mockReturnValue(range);
+  title.click();
+  expect(doc.querySelectorAll<HTMLElement>('[data-vis-picked]')[2].style.width).toBe('44px');
+  frame.dispatchEvent(new Event('resize'));
+  expect(parent.postMessage).not.toHaveBeenCalledWith({closeVisualComment: true}, '*');
   frame.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
-  expect(parent.postMessage).toHaveBeenLastCalledWith({visualSelection: [], exitPicking: true}, '*');
+  expect(parent.postMessage).toHaveBeenLastCalledWith({exitPicking: true}, '*');
   mode(false);
   expect(doc.querySelector('[data-vis-picked]')).toBeNull();
   play.click();
