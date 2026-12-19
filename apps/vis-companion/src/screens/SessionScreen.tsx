@@ -1,3 +1,5 @@
+import { readPlace, savePlace, placeLine, type TranscriptPlace } from '../lib/transcript-place';
+import { writeParked } from '../lib/parked';
 import {
   startTransition,
   useCallback,
@@ -2022,6 +2024,8 @@ export function SessionScreen({
   } | null>(null);
   // A cold open stays covered until its first transcript page has been placed. A
   // cached re-entry still runs the same positioning pass, but paints immediately.
+  const placeKey = JSON.stringify(['transcript', client.base, sid]);
+  const [restoring, setReadingPlace] = useState<TranscriptPlace | null>(() => fresh ? null : readPlace(placeKey));
   const initialScrollPendingRef = useRef(!fresh);
   // WHICH VISIT this screen has already placed. The reset effect below runs for
   // the mounted session too, one phase AFTER the opening layout effect has
@@ -2121,6 +2125,10 @@ export function SessionScreen({
     // the line they were on and re-asserted follow under them. Only a genuine
     // session/visit change resets where the reader is.
     if (isNewVisit) {
+      setReadingPlace(fresh ? null : readPlace(placeKey));
+      setJumpTarget(null);
+      outlineLandingRef.current = null;
+      scrollAnchorRef.current = null;
       setVisibleTurnCount(INITIAL_VISIBLE_TURNS);
       setHydratedTurnCount(FIRST_PAINT_TURNS);
       if (ballastRef.current) ballastRef.current.style.height = '';
@@ -2595,8 +2603,7 @@ export function SessionScreen({
     };
   }, [scrollToEnd, submitScrollRequest, syncJump]);
 
-  // Opening a session must LAND on the latest turn. The opening layout effect
-  // places its first useful paint, then follow carries that pin as rows hydrate.
+  // Without a saved place, follow the newest turn through hydration.
   const pinToEnd = useCallback(() => {
     scrollToEnd('auto');
   }, [scrollToEnd]);
@@ -3060,7 +3067,7 @@ export function SessionScreen({
       // Measure once more after that paint rather than trusting the suspended box.
       if (wakeGeometryFrame !== null) window.cancelAnimationFrame(wakeGeometryFrame);
       wakeGeometryFrame = window.requestAnimationFrame(reconcileWakeGeometry);
-      if (awayMs >= RESUME_AT_END_AFTER_MS) {
+      if (followingRef.current && awayMs >= RESUME_AT_END_AFTER_MS) {
         resumePinRef.current = true;
         pinToEnd();
       }
@@ -4160,17 +4167,22 @@ export function SessionScreen({
     revealFrameRef.current = window.requestAnimationFrame(step);
   }, []);
 
-  // A session visit always starts at its newest turn. Pin as soon as the first
-  // paint is useful; the following branch below keeps carrying that pin while
-  // the rest of the opening window and any deferred layout arrive.
+  // Use the outline paging path to bring a saved turn into the mounted window.
   useLayoutEffect(() => {
     if (
       initialScrollPendingRef.current &&
-      turns.length &&
+      (turns.length || (restoring && restoring.id === runningTurn?.id)) &&
       hydratedTurnCount >= Math.min(FIRST_PAINT_TURNS, turns.length)
     ) {
-      pinToEnd();
       initialScrollPendingRef.current = false;
+      if (restoring) {
+        followingRef.current = false;
+        jumpPagingRef.current = { id: restoring.id, index: restoring.index, attempted: false };
+        setJumpTarget(restoring.id);
+        setLoading(false);
+        return;
+      }
+      pinToEnd();
       // A long turn in view reads its earlier steps next and grows. Hold the sheet
       // over that read, also for a cached session that opens without the sheet.
       const scroller = scrollRef.current;
@@ -4190,6 +4202,7 @@ export function SessionScreen({
       scrollToEnd('auto');
   }, [
     turns,
+    restoring,
     visibleTurnCount,
     hydratedTurnCount,
     runningTurn?.id,
@@ -5544,12 +5557,17 @@ export function SessionScreen({
       else if (arrivedAtEnd(viewport, aimedEndRef.current)) {
         if (!endCameUp) followingRef.current = true;
       } else if (readerOwns) followingRef.current = false;
+      if (!restoring && followingRef.current && isAtBottom(viewport)) writeParked(placeKey, null);
       syncJump();
       // Keep the rotation anchor fresh: iOS can deliver the orientation signal
       // AFTER the reflow, and by then the top-most turn is already unreadable.
       // Scrolls during a rotation are the reflow's own, never the reader's.
       if (!isViewportRotating()) {
         captureScrollAnchor();
+        if (!restoring && !followingRef.current && !outlineGlidingRef.current &&
+            !isCorrectionEcho(viewport, correctedTopRef.current)) {
+          savePlace(placeKey, viewport, transcriptRef.current, scrollAnchorRef.current?.el);
+        }
         anchorFrameRef.current = now;
       }
     });
@@ -6544,6 +6562,7 @@ export function SessionScreen({
     loadEarlierRef.current = loadEarlierTurns;
   });
   const earlierArmed =
+    !restoring &&
     !loading &&
     !earlierFailed &&
     renderStart === visibleStart &&
@@ -6645,7 +6664,19 @@ export function SessionScreen({
   // Stops listening for the end of the last jump's glide.
   const stopJumpGlideRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopJumpGlideRef.current?.(), []);
+  // A missing turn or a stalled read must never trap the reader behind the sheet.
+  useEffect(() => {
+    if (!restoring) return;
+    const timer = window.setTimeout(() => {
+      jumpPagingRef.current = null;
+      setJumpTarget(null);
+      setReadingPlace(null);
+      pinToEnd();
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [restoring, pinToEnd]);
   const jumpToTurn = (id: string, index: number, intent?: 'reveal' | 'focus') => {
+    setReadingPlace(null);
     releasePin();
     releaseReaderScroll();
     if (disclosureScrollFrameRef.current !== null) {
@@ -6741,8 +6772,20 @@ export function SessionScreen({
   }
 
   useLayoutEffect(() => {
-    if (!jumpTarget) return;
+    if (!jumpTarget) {
+      if (restoring && jumpPagingRef.current?.id !== restoring.id && !initialScrollPendingRef.current && !loading && !loadingEarlier && turns.length) {
+        setReadingPlace(null);
+        pinToEnd();
+      }
+      return;
+    }
     const index = paintableTurns.findIndex((turn) => turn.turn_id === jumpTarget);
+    // The transcript can arrive before the live row and its stored steps.
+    if (restoring?.id === jumpTarget) {
+      if (openingPrefix?.sid === sid && openingPrefix.tid === jumpTarget) return;
+      if (!runningTurnId && (session?.current_turn_id === jumpTarget ||
+          turns.some((turn) => turn.turn_id === jumpTarget && isRunningRow(turn)))) return;
+    }
     if (index < 0 && runningTurnId !== jumpTarget) {
       // Not held yet: wait while a page is on its way, and give up when none is.
       if (!loading && !loadingEarlier) queueMicrotask(() => {
@@ -6753,6 +6796,7 @@ export function SessionScreen({
           readJumpPage(pending.id, pending.index);
           return;
         }
+        jumpPagingRef.current = null;
         if (revealRef.current?.hit.turnId === jumpTarget) cancelSearchReveal();
         setJumpTarget((current) => current === jumpTarget ? null : current);
       });
@@ -6760,7 +6804,7 @@ export function SessionScreen({
     }
     // Mount every row from the target down at once. The ramp is for a session that
     // opens; a reader who asked for one turn waits for that turn, not for the ramp.
-    const need = index < 0 ? 0 : windowedTurns - index;
+    const need = Math.max(index < 0 ? 0 : windowedTurns - index, restoring ? Math.min(visibleTurnCount, windowedTurns) : 0);
     if (visibleTurnCount < need || hydratedTurnCount < need) {
       anchorPrepend();
       setVisibleTurnCount((count) => Math.max(count, need));
@@ -6772,6 +6816,27 @@ export function SessionScreen({
     const row = rowsOfColumn(transcriptRef.current).find((child) => child.dataset.turnId === jumpTarget);
     if (!viewport || !row) {
       if (revealRef.current?.hit.turnId === jumpTarget) queueMicrotask(cancelSearchReveal);
+      return;
+    }
+    if (restoring?.id === jumpTarget) {
+      const seat = () => {
+        if (!row.isConnected || followingRef.current) return;
+        const { el, offset } = placeLine(row, restoring);
+        const top = viewport.scrollTop + el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
+        seatScroller(viewport, Math.max(0, Math.min(top, bottomOf(viewport))));
+        correctedTopRef.current = seenTopRef.current = viewport.scrollTop;
+        seenBottomRef.current = bottomOf(viewport);
+        scrollAnchorRef.current = { el, offset, top: viewport.scrollTop, below: [] };
+        syncJump();
+      };
+      followingRef.current = false;
+      outlineLandingRef.current = { seat, expires: Date.now() + 2000 };
+      seat();
+      // A route change can reset the browser scroll after the mount commit.
+      window.requestAnimationFrame(() => {
+        if (outlineLandingRef.current?.seat === seat && !readerMayBeScrolling()) seat();
+      });
+      setReadingPlace(null);
       return;
     }
     const pending = revealRef.current;
@@ -6854,6 +6919,12 @@ export function SessionScreen({
     });
   }, [
     jumpTarget,
+    openingPrefix,
+    session?.current_turn_id,
+    sid,
+    turns,
+    restoring,
+    pinToEnd,
     paintableTurns,
     windowedTurns,
     runningTurnId,
@@ -7344,7 +7415,7 @@ export function SessionScreen({
             {pickedApp?.slot === 'chat' && (
               <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="chat" onClose={closeApp} />
             )}
-            {loading && (!runningTurn || (openingPrefix?.sid === sid && openingPrefix.tid === runningTurn.id)) && !settlingTurn && (
+            {(restoring || (loading && (!runningTurn || (openingPrefix?.sid === sid && openingPrefix.tid === runningTurn.id)) && !settlingTurn)) && (
               <div className="absolute inset-0 z-10 flex items-center justify-center bg-ink">
                 <LoadingSession
                   ready={Math.min(hydratedTurnCount, visibleTurnCount, turns.length)}

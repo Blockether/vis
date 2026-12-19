@@ -1,8 +1,7 @@
 /**
  * Geometry and follow-state decisions for a mounted transcript.
  *
- * Every session visit starts at its newest turn. These helpers govern manual
- * movement and live growth only while that screen remains mounted.
+ * Saved places across visits live in transcript-place.ts.
  */
 
 /** Minimal view of a scroll container; a real element satisfies it. */
