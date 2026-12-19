@@ -606,10 +606,10 @@ describe('the streamed note of a running step', () => {
       for (const listener of listeners) listener({ session_id: 's1', turn_id: 't-live', ...event });
     };
   }
-  /** Whether `note` paints above the last RAW EXECUTION row. */
+  /** Whether `note` paints above the last step row. */
   const noteAboveDigest = (note: string) => {
     const text = document.body.textContent ?? '';
-    return text.includes(note) && text.indexOf(note) < text.lastIndexOf('RAW EXECUTION');
+    return text.includes(note) && text.indexOf(note) < text.lastIndexOf('Thinking');
   };
 
   it('paints the note above the digest while it streams and after the step', async () => {

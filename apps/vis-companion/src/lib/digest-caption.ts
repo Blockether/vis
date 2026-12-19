@@ -80,7 +80,7 @@ export function digestCaption(
   }
   const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');
-  let fallback = '';
+  let fallback = rows.length ? 'Activity' : source ? 'Code execution' : thinking ? 'Thinking' : 'Output';
   if (edit) fallback = 'Editing files';
   else if (counts?.running || counts?.failed || counts?.cancelled) {
     // A count can arrive before the first receipt. Never use raw source as a title.

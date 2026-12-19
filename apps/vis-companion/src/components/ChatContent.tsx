@@ -3158,7 +3158,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
       choices={tabbed ? tabs : []}
       selected={panel}
       onSelect={setSelected}
-      className={tabbed ? 'mt-1 space-y-2' : 'space-y-0'}
+      className={tabbed ? 'mt-1 grid gap-1.5 space-y-0' : 'space-y-0'}
     >
       <div className="grid min-w-0 gap-1">
         {panel === 'failures' && <FailureMessages failures={failures} />}
@@ -3228,7 +3228,6 @@ function StepDigest({
     ),
   ];
   const { icon, title } = digestCaption(thinking, activity.rows, forms, attachments, counts);
-  if (!title && !parts.length) parts.push({ text: 'RAW EXECUTION', tone: '' });
   // Total measured time of the steps, not wall time across concurrent calls.
   const measured = forms.reduce(
     (total, form) => total + (formatDuration(form.duration_ms) == null ? 0 : form.duration_ms!),
@@ -3250,7 +3249,7 @@ function StepDigest({
             <ActivityTally parts={parts} />
           </span>
         )}
-        title={title || undefined}
+        title={title}
         aria-label={[
           `${isOpen ? 'Collapse' : 'Expand'} steps`,
           title,
@@ -3262,7 +3261,7 @@ function StepDigest({
         onClick={onToggle}
       >
         {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name="terminal" />}
-        {title && <span className="min-w-0 truncate text-code-duration">{title}</span>}
+        <span className="min-w-0 truncate text-code-duration">{title}</span>
       </CollapsibleTrigger>
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}

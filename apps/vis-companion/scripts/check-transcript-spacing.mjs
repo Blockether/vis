@@ -37,6 +37,22 @@ try {
               : icon.right <= label.left && Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2) < 1;
           }), device === 'phone');
         assert.ok(aligned, `${device}: step icons and labels are misaligned`);
+        if (device === 'desktop') {
+          const tab = tabs.getByRole('tab', { name: 'Code' }).first();
+          const style = () => tab.evaluate((button) => ({
+            background: getComputedStyle(button).backgroundColor,
+            label: getComputedStyle(button.querySelector('span')).color,
+            icon: getComputedStyle(button.querySelector('svg')).color,
+            padding: getComputedStyle(button).padding,
+          }));
+          const before = await style();
+          await tab.hover();
+          const after = await style();
+          assert.equal(after.background, before.background, 'hover filled a step tab');
+          assert.equal(after.label, before.label, 'hover changed the label');
+          assert.notEqual(after.icon, before.icon, 'hover did not highlight the icon');
+          assert.equal(after.padding, '0px');
+        }
         assert.equal(await page.locator('[data-code-body]').count(), 0);
       }
       if (state === 'expanded') {

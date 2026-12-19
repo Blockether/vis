@@ -84,6 +84,17 @@ describe('execution grouping', () => {
     expect(view.queryByText('partial output')).toBeNull();
   });
 
+  it('puts a caption before the chevron when a completed call has only source and output', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
+      source: 'print(message)', stdout: 'publish failed: Review snapshot took too long.', duration_ms: 67000,
+    }])} />);
+    const row = view.getByRole('button', { name: /Collapse steps/ });
+    expect(row).toHaveAttribute('title', 'Code execution');
+    expect(row.querySelector('svg')?.nextElementSibling).toHaveTextContent('Code execution');
+    expect(row).not.toHaveTextContent(/RAW EXECUTION|publish failed|message/);
+    expect(row.parentElement).toHaveTextContent('1m 7s');
+  });
+
   it('labels a running step until a public title arrives or the step fails', () => {
     const trace = (form: TranscriptForm) => <IterationTrace whole live iterations={iterations([form])} />;
     const view = renderOpenSteps(trace({ source: 'wait_for_runner()' }));
