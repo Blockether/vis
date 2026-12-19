@@ -414,7 +414,7 @@
 /* The list sizes its own marker column: "9." fits three characters, "10." four and
    "100." five, and every item in one list hangs off the same column. */
 ol.markdown-list > li {
-  padding-left: var(--marker-column, 3ch);
+  padding-left: var(--marker-column, var(--layout-counter));
 }
 
 ol.markdown-list > li::before {
@@ -556,7 +556,7 @@ iframe[data-scaled-preview] {
   contain: paint;
   max-width: 100%;
   overflow-x: auto;
-  padding-bottom: var(--layout-fixed-8);
+  padding-bottom: var(--layout-sm);
 }
 .diff-table {
   border-collapse: collapse;
@@ -581,8 +581,8 @@ iframe[data-scaled-preview] {
   color: var(--dialog-hint);
 }
 .diff-code {
-  padding-left: var(--layout-fixed-8);
-  padding-right: var(--layout-fixed-16);
+  padding-left: var(--layout-sm);
+  padding-right: var(--layout-lg);
   white-space: pre;
   color: var(--fg);
 }
@@ -695,8 +695,8 @@ iframe[data-scaled-preview] {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: var(--layout-fixed-4);
-  padding: 0 var(--layout-fixed-8);
+  gap: var(--layout-xs);
+  padding: 0 var(--layout-sm);
   min-height: 32px;
 }
 .diff-toolbar-summary {
@@ -705,7 +705,7 @@ iframe[data-scaled-preview] {
   flex: 1 1 auto;
   overflow: hidden;
   align-items: center;
-  gap: var(--layout-fixed-8);
+  gap: var(--layout-sm);
   color: var(--dialog-hint);
 }
 .app-header-container {
@@ -779,7 +779,7 @@ iframe[data-scaled-preview] {
   min-width: 0;
   flex: 0 1 auto;
   align-items: center;
-  gap: var(--layout-fixed-2);
+  gap: var(--layout-hairline);
 }
 /* The menus keep one row: each label gives up width, then truncates. */
 .diff-commands > [data-view-control] {
@@ -797,7 +797,7 @@ iframe[data-scaled-preview] {
   min-width: 2.5rem;
   flex-shrink: 1;
   align-items: center;
-  gap: var(--layout-fixed-4);
+  gap: var(--layout-xs);
   padding: 0 var(--layout-fixed-7);
   color: var(--fg);
   white-space: nowrap;
@@ -945,9 +945,9 @@ iframe[data-scaled-preview] {
 .diff-file-header {
   display: flex;
   align-items: center;
-  gap: var(--layout-fixed-6);
+  gap: var(--layout-compact);
   height: 44px;
-  padding: 0 var(--layout-fixed-12) 0 var(--layout-fixed-8);
+  padding: 0 var(--layout-md) 0 var(--layout-sm);
   position: sticky;
   top: var(--diff-toolbar-height, 0px);
   z-index: 5;
@@ -955,7 +955,7 @@ iframe[data-scaled-preview] {
 .diff-file-header .diff-fold {
   display: flex;
   align-items: center;
-  gap: var(--layout-fixed-8);
+  gap: var(--layout-sm);
   min-width: 0;
   text-align: left;
   height: 100%;
@@ -963,7 +963,7 @@ iframe[data-scaled-preview] {
 .diff-file-path {
   display: flex;
   align-items: center;
-  gap: var(--layout-fixed-4);
+  gap: var(--layout-xs);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -999,7 +999,7 @@ iframe[data-scaled-preview] {
   display: flex;
   width: 100cqw;
   height: 24px;
-  padding: 0 var(--layout-fixed-8);
+  padding: 0 var(--layout-sm);
   background: var(--diff-paper);
 }
 .diff-context-marker {
@@ -1024,10 +1024,10 @@ iframe[data-scaled-preview] {
 }
 .diff-tree-header {
   display: flex;
-  gap: var(--layout-fixed-6);
+  gap: var(--layout-compact);
   align-items: center;
   height: 32px;
-  padding: 0 var(--layout-fixed-8);
+  padding: 0 var(--layout-sm);
 }
 .diff-tree-header span {
   color: var(--dialog-hint);
@@ -1039,8 +1039,8 @@ iframe[data-scaled-preview] {
   align-items: center;
   width: 100%;
   height: 44px;
-  padding: 0 var(--layout-fixed-8);
-  gap: var(--layout-fixed-8);
+  padding: 0 var(--layout-sm);
+  gap: var(--layout-sm);
   text-align: left;
 }
 .diff-tree-folder {
@@ -1119,10 +1119,10 @@ iframe[data-scaled-preview] {
   position: sticky;
   top: 0;
   z-index: 6;
-  padding-bottom: var(--layout-fixed-8);
+  padding-bottom: var(--layout-sm);
   background: var(--diff-paper, var(--color-panel));
   flex-wrap: wrap;
-  row-gap: var(--layout-fixed-4);
+  row-gap: var(--layout-xs);
   overflow-x: auto;
 }
 
@@ -1130,7 +1130,7 @@ iframe[data-scaled-preview] {
   display: flex;
   min-width: 0;
   flex-shrink: 0;
-  gap: var(--layout-fixed-4);
+  gap: var(--layout-xs);
   align-items: center;
 }
 /* The app's menus are toolbar controls, not fields: no frame, the height of the row. */
@@ -1145,7 +1145,7 @@ iframe[data-scaled-preview] {
   }
 }
 .diff-commands > .diff-base {
-  margin-left: var(--layout-fixed-6);
+  margin-left: var(--layout-compact);
 }
 /* In the app header the menus stand at the right end and give up width first. */
 [data-diff-band] {
@@ -1155,8 +1155,8 @@ iframe[data-scaled-preview] {
   flex-shrink: 0;
 }
 [data-diff-band] [data-view-control] > button[aria-haspopup='menu']:not(.icon-control) {
-  gap: var(--layout-fixed-4);
-  padding-inline: var(--layout-fixed-6);
+  gap: var(--layout-xs);
+  padding-inline: var(--layout-compact);
 }
 .diff-toolbar-controls > [data-view-control] {
   flex-shrink: 0;
@@ -1172,7 +1172,7 @@ iframe[data-scaled-preview] {
 }
 .diff-toolbar-controls > .diff-stat {
   margin-left: auto;
-  padding-inline: var(--layout-fixed-4);
+  padding-inline: var(--layout-xs);
 }
 /* A narrow pane stacks the rows: an auto margin would stop the stretch to its width. */
 @variant narrow-pane {
@@ -1187,7 +1187,7 @@ iframe[data-scaled-preview] {
        the width of the pane. */
     flex-wrap: nowrap;
     align-items: stretch;
-    row-gap: var(--layout-fixed-4);
+    row-gap: var(--layout-xs);
   }
   /* All controls keep one row, the app's menu too: on a small screen each button gives
      up width, down from its 44px, until the row fits the pane (user report: the "More"
@@ -1206,7 +1206,7 @@ iframe[data-scaled-preview] {
   }
   .diff-toolbar-summary > .diff-stat {
     margin-left: auto;
-    margin-right: var(--layout-fixed-4);
+    margin-right: var(--layout-xs);
   }
   /* The scope menu names the range; the base does not fit beside it on a phone. */
   .diff-base {
@@ -1225,15 +1225,15 @@ iframe[data-scaled-preview] {
   z-index: 8;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--layout-fixed-4);
+  gap: var(--layout-xs);
   align-items: center;
-  padding: var(--layout-fixed-4) var(--layout-fixed-8);
+  padding: var(--layout-xs) var(--layout-gutter) var(--layout-xs) 0;
   background: var(--surface);
   border: 1px solid var(--line2);
 }
-.diff-search button {
+.diff-search > button {
   min-height: 44px;
-  padding: 0 var(--layout-fixed-8);
+  padding: 0 var(--layout-sm);
 }
 /* The current match keeps the row paper, so the code keeps its contrast. Amber rules mark it. */
 .diff-table tr[data-search-current] > td {
@@ -1242,7 +1242,7 @@ iframe[data-scaled-preview] {
     inset 0 -1px var(--color-accent);
 }
 @media (pointer: fine) {
-  .diff-search button {
+  .diff-search > button {
     min-height: 28px;
   }
 }
@@ -1250,7 +1250,7 @@ iframe[data-scaled-preview] {
 .diff-file-path {
   display: flex;
   align-items: center;
-  gap: var(--layout-fixed-8);
+  gap: var(--layout-sm);
 }
 .diff-file-path > span {
   overflow: hidden;
@@ -1268,7 +1268,7 @@ iframe[data-scaled-preview] {
   background: var(--color-accent);
   color: var(--color-accent-foreground);
 }
-.diff-search button[aria-pressed='true'] {
+.diff-search > button[aria-pressed='true'] {
   background: var(--hover);
   box-shadow: inset 0 -2px currentColor;
 }

@@ -116,7 +116,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
     >
       {cost !== undefined && (
         // Put the divider on the sentence to preserve the answers' 48px touch height.
-        <p className="border-b border-err-edge px-(--layout-md) py-(--layout-sm) face-app type-control-badge text-dialog-hint">
+        <p className="border-b border-err-edge px-(--layout-gutter) py-(--layout-sm) face-app type-control-badge text-dialog-hint">
           {cost}
         </p>
       )}

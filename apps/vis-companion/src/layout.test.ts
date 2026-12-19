@@ -1,4 +1,5 @@
 import { globSync, readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { expect, it } from 'vitest';
 
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
@@ -27,11 +28,19 @@ it('uses the layout catalog for spacing across Companion', () => {
   const local: string[] = [];
   const spacing = /(?<![\w-])-?(?:[mp][xyltrbse]?|gap(?:-[xy])?|space-[xy])-(?:[1-9]\d*(?:\.\d+)?|0\.\d+|px|\[[^\]]+\]|\(--(?!layout-|text-)[^)]+\))(?![\w-])/;
   const literal = /(?:^|[;{\s])(?:(?:margin|padding)(?:-[a-z-]+|[A-Z]\w*)?|(?:row-|column-)?gap|rowGap|columnGap)\s*:\s*['"]?(?:0\s+)*-?(?:[1-9]|0?\.\d)/;
+  const fixed = /(?:\b(?:[mp][xyltrbse]?|gap(?:-[xy])?|space-[xy])-\(|(?:margin|padding|gap)[\w-]*\s*:[^;{}]*?)--layout-fixed-(?:2|4|6|8|12|16)\b/;
+  const length = /\b(?:(?:margin|padding)[\w-]*|(?:row-|column-)?gap|rowGap|columnGap)['"]?\s*[:=][^;{}]*?(?<![\w.-])-?(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|ch|vw|vh)\b/;
+  for (const sample of ['style.marginLeft = "7px"', 'padding: var(--layout-sm) 2rem;', 'gap: calc(3px + 1em)']) {
+    expect(sample).toMatch(length);
+  }
+  expect('padding: var(--layout-md) 0px;').not.toMatch(length);
   for (const { file, source } of sources) {
     if (file === 'src/layout.css') continue;
     source.split('\n').forEach((line, index) => {
       if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
-      const match = line.match(spacing) ?? line.match(literal);
+      // Boot recovery must still render when the stylesheet fails to load.
+      const code = file === 'index.html' ? line.replace(/var\(--layout-[\w-]+, \d+px\)/g, '') : line;
+      const match = code.match(spacing) ?? code.match(literal) ?? code.match(fixed) ?? code.match(length);
       if (match) local.push(`${file}:${index + 1} ${match[0]}`);
     });
   }
@@ -84,4 +93,67 @@ it('uses shared spacing inside expanded settings', () => {
   }
   expect(missing).toEqual([]);
   expect(readFileSync('src/layout.css', 'utf8')).toContain('@utility settings-expanded');
+});
+
+// A row that already owns the gutter must not inherit another inset from its wrapper.
+function rowInsets(file: string, source: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const errors: string[] = [];
+  const leading = /\bp[xls]?-\(--layout-|\brail-list-row\b/;
+  const trailing = /\bp[re]-\(--layout-/;
+  const constants = new Map<string, string>();
+  type Tag = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
+  function classes(tag: Tag) {
+    const attr = tag.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === 'className');
+    const text = attr && ts.isJsxAttribute(attr) ? attr.initializer?.getText() ?? '' : '';
+    return text.replace(/\b[A-Z][A-Z_]+\b/g, (name) => constants.get(name) ?? name);
+  }
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isStringLiteral(node.initializer)) {
+      constants.set(node.name.getText(), node.initializer.text);
+    }
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const tag = node.tagName.getText();
+      const parent = ts.isJsxOpeningElement(node) ? node.parent.parent : node.parent;
+      const own = classes(node);
+      const row = /^(SearchInput|SettingsSearch|Item|DropdownMenuItem)$/.test(tag) || own.includes('rail-list-row');
+      const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+      if (row && ts.isJsxElement(parent)) {
+        const wrapper = classes(parent.openingElement);
+        // A trailing action can own the right edge beside a flexible row.
+        const hasAction = parent.children.some((child) =>
+          child.pos >= node.end && !ts.isJsxText(child) && !(ts.isJsxExpression(child) && !child.expression));
+        if (leading.test(wrapper) || (trailing.test(wrapper) && !hasAction)) {
+          errors.push(`${file}:${line} ${tag} already has a gutter. Remove the wrapper inset.`);
+        }
+      }
+      if (row && /\bp[xlrse]?-\(--layout-/.test(own)) {
+        errors.push(`${file}:${line} ${tag} overrides the shared gutter.`);
+      }
+      const list = tag === 'ul' && /\b(?:role|aria-label)=/.test(node.getText());
+      const option = /\brole=['"]option['"]/.test(node.attributes.getText());
+      if ((list || option) && /\bpx-\(--layout-(?!gutter\))/.test(own)) {
+        errors.push(`${file}:${line} Use the shared gutter for cards or put the inset on clickable rows.`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return errors;
+}
+
+it('detects doubled gutters even when both elements use layout tokens', () => {
+  expect(rowInsets('a.tsx', '<div className="sm:px-(--layout-sm)"><SearchInput /></div>')).toHaveLength(1);
+  expect(rowInsets('a.tsx', '<div className="py-(--layout-sm)"><SearchInput /></div>')).toEqual([]);
+  expect(rowInsets('a.tsx', '<div className="rail-list-row px-(--layout-lg)" />')).toHaveLength(1);
+  expect(rowInsets('a.tsx', '<div className="pr-(--layout-gutter)"><Item /><Button /></div>')).toEqual([]);
+  expect(rowInsets('a.tsx', '<div className="pr-(--layout-gutter)"><Item /></div>')).toHaveLength(1);
+  expect(rowInsets('a.tsx', '<li role="option" className="px-(--layout-lg)" />')).toHaveLength(1);
+});
+
+it('keeps list and search insets consistent across Companion', () => {
+  const errors = sources.flatMap(({ file, source }) =>
+    file.endsWith('.tsx') && /SearchInput|SettingsSearch|<Item\b|DropdownMenuItem|rail-list-row|<ul\b|role=['"]option/.test(source)
+      ? rowInsets(file, source) : []);
+  expect(errors).toEqual([]);
 });

@@ -89,7 +89,7 @@ export function QueuedTurnsTray({
       {/* The queue joins the composer card's top edge, styled like the @file list: bold title, no rules. */}
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip border border-b-0 border-edge bg-panel">
-          <div className="flex items-center gap-(--layout-compact) px-(--layout-md) pt-(--layout-sm) pb-(--layout-xs) face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
+          <div className="flex items-center gap-(--layout-compact) px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs) face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
             QUEUED
             {paused && (
               <Button
@@ -129,7 +129,7 @@ export function QueuedTurnsTray({
             tabIndex={0}
             className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*2.75rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
           >
-            <ul role="list" className="m-0 list-none px-(--layout-compact) pb-(--layout-compact)">
+            <ul role="list" className="m-0 list-none pb-(--layout-compact)">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
@@ -139,7 +139,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex min-h-9 items-center gap-(--layout-md) py-(--layout-compact) pr-(--layout-control) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-hairline)' : 'pl-(--layout-control)'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex min-h-9 items-center gap-(--layout-md) py-(--layout-compact) pr-(--layout-gutter) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-action-gutter)' : 'pl-(--layout-gutter)'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (

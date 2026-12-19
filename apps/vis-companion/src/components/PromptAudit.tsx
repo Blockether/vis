@@ -239,7 +239,7 @@ async function readAudit(
 function PromptNotice({ error, notice }: { error: string | null; notice: string | null }) {
   if (!error && !notice) return null;
   return (
-    <p role="status" className={cn('shrink-0 px-(--layout-md) py-(--layout-xs) face-app type-caption', error ? 'text-err' : 'text-ok')}>
+    <p role="status" className={cn('shrink-0 px-(--layout-gutter) py-(--layout-xs) face-app type-caption', error ? 'text-err' : 'text-ok')}>
       {error ?? notice}
     </p>
   );
@@ -265,7 +265,7 @@ function PromptSummary({
 }) {
   if (!variant) return null;
   return (
-    <div className="shrink-0 border-b border-edge-strong px-(--layout-md) py-(--layout-sm)">
+    <div className="shrink-0 border-b border-edge-strong px-(--layout-gutter) py-(--layout-sm)">
       <div className="flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xs)">
         <Text variant="heading" as="span">
           {formatTokens(variant.tokens)}
@@ -359,18 +359,20 @@ function PromptParts({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-(--layout-gap) px-(--layout-md) py-(--layout-sm)">
-        <Select
-          aria-label="Part status"
-          value={filter.status}
-          options={[
-            { value: 'all', label: `All (${variant?.parts.length ?? 0})` },
-            { value: 'new', label: `New (${tally.new})` },
-            { value: 'changed', label: `Changed (${tally.changed})` },
-            { value: 'same', label: `Same (${tally.same})` },
-          ]}
-          onValueChange={(value) => onFilter({ ...filter, status: value as PromptAuditFilter['status'] })}
-        />
+      <div className="flex shrink-0 items-center py-(--layout-sm)">
+        <div className="pl-(--layout-gutter)">
+          <Select
+            aria-label="Part status"
+            value={filter.status}
+            options={[
+              { value: 'all', label: `All (${variant?.parts.length ?? 0})` },
+              { value: 'new', label: `New (${tally.new})` },
+              { value: 'changed', label: `Changed (${tally.changed})` },
+              { value: 'same', label: `Same (${tally.same})` },
+            ]}
+            onValueChange={(value) => onFilter({ ...filter, status: value as PromptAuditFilter['status'] })}
+          />
+        </div>
         <SearchInput
           type="text"
           onClear={() => onFilter({ ...filter, text: '' })}
@@ -384,7 +386,7 @@ function PromptParts({
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto" role="region" aria-label="Prompt parts">
         {groups.map((group) => (
           <section key={`${group.message}|${group.owner}|${group.parts[0].key}`}>
-            <h3 className="flex items-center justify-between gap-(--layout-md) border-y border-edge bg-panel-2 px-(--layout-md) py-(--layout-xs) face-app type-caption spacing-band text-dialog-hint casing-heading">
+            <h3 className="flex items-center justify-between gap-(--layout-md) border-y border-edge bg-panel-2 px-(--layout-gutter) py-(--layout-xs) face-app type-caption spacing-band text-dialog-hint casing-heading">
               <span className="min-w-0 truncate">
                 {group.message} · {ownerName(group.owner)}
               </span>
@@ -399,7 +401,7 @@ function PromptParts({
                 <Button variant="plain" nativeClick
                   type="button"
                   aria-expanded={openKey === part.key}
-                  className="flex min-h-12 w-full items-center gap-(--layout-md) px-(--layout-md) py-(--layout-compact) text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent focus-visible:outline-none"
+                  className="flex min-h-12 w-full items-center gap-(--layout-md) px-(--layout-gutter) py-(--layout-compact) text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent focus-visible:outline-none"
                   onClick={() => onOpenKey(openKey === part.key ? null : part.key)}
                 >
                   <span className="min-w-0 flex-1">
@@ -432,7 +434,7 @@ function PromptParts({
           </section>
         ))}
         {!groups.length && (
-          <Text variant="description" as="p" className="px-(--layout-md) py-(--layout-md)">
+          <Text variant="description" as="p" className="px-(--layout-gutter) py-(--layout-md)">
             {variant ? 'No part matches this filter.' : 'The gateway sent no prompt for this session.'}
           </Text>
         )}
@@ -458,7 +460,7 @@ function PromptPartDetail({
   onDecide: (part: PromptAuditPart, verdict: PromptAuditVerdict) => void;
 }) {
   return (
-    <div className="border-t border-edge bg-box px-(--layout-md) py-(--layout-sm)">
+    <div className="border-t border-edge bg-box px-(--layout-gutter) py-(--layout-sm)">
       <div className="flex flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-xs) face-app type-caption text-dialog-hint">
         <span className="figures-table">{formatTokens(part.tokens)} tokens</span>
         <span className="figures-table">{formatTokens(part.chars)} characters</span>
@@ -532,13 +534,13 @@ function PromptLedger({
 }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" role="region" aria-label="Decisions">
-      <p className="px-(--layout-md) py-(--layout-sm) face-app type-caption text-dialog-hint">
+      <p className="px-(--layout-gutter) py-(--layout-sm) face-app type-caption text-dialog-hint">
         {waiting === 0
           ? 'No change waits for the agent.'
           : `${waiting} open · ${decisions.length - waiting} closed`}
       </p>
       {decisions.map((decision) => (
-        <div key={decision.id} className="flex items-start gap-(--layout-gap) border-b border-edge px-(--layout-md) py-(--layout-sm)">
+        <div key={decision.id} className="flex items-start gap-(--layout-gap) border-b border-edge px-(--layout-gutter) py-(--layout-sm)">
           <Checkbox
             // A row checkbox fills the flex row that it sits in; here it shares the row with
             // the decision, so it keeps its own width and the text keeps the rest.
@@ -589,7 +591,7 @@ function PromptLedger({
         </div>
       ))}
       {!decisions.length && (
-        <Text variant="description" as="p" className="px-(--layout-md) pb-(--layout-md)">
+        <Text variant="description" as="p" className="px-(--layout-gutter) pb-(--layout-md)">
           Nobody decided about a part yet.
         </Text>
       )}
@@ -622,7 +624,7 @@ function PromptFooter({
   onSend: () => void;
 }) {
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-md) py-(--layout-sm)">
+    <div className="flex shrink-0 flex-wrap items-center gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm)">
       <Text variant="meta" as="span">
         {waiting} open · {chosen ? `${chosen} chosen` : 'all open'}
       </Text>

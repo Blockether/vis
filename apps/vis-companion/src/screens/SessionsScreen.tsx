@@ -2291,7 +2291,7 @@ export function SessionsScreen({
       <div>
         <SearchHeading label={searching ? selection.heading : 'Recent sessions'} notes={searchNotes} />
         {foundRows.length === 0 ? (
-          <Text as="p" variant="description" aria-live="polite" className="px-(--layout-lg) py-(--layout-xxl) text-center">
+          <Text as="p" variant="description" aria-live="polite" className="px-(--layout-gutter) py-(--layout-xxl) text-center">
             {emptySearchStatus}
           </Text>
         ) : (
@@ -2313,7 +2313,7 @@ export function SessionsScreen({
         )}
         {/* A machine that never answered is not one that found nothing. */}
         {searchUnreached.size > 0 && (
-          <Text as="p" variant="description" className="px-(--layout-lg) py-(--layout-sm) text-err">
+          <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-sm) text-err">
             {searchUnreached.size} {searchUnreached.size === 1 ? 'machine' : 'machines'} did not answer
           </Text>
         )}
@@ -2331,7 +2331,7 @@ export function SessionsScreen({
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (
-        <div className="shrink-0 px-(--layout-md) pt-(--layout-md)">
+        <div className="shrink-0 px-(--layout-gutter) pt-(--layout-md)">
           <Alert
             variant="default"
             title="Sharing"
@@ -2418,7 +2418,7 @@ export function SessionsScreen({
             <NavigatorSkeleton />
           ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
             // An empty project still renders its own header and New session action.
-            <Text as="p" variant="description" className="px-(--layout-lg) py-(--layout-xxl) text-center">No projects yet</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-xxl) text-center">No projects yet</Text>
           ) : (
             <MachineSections
               sections={sections}

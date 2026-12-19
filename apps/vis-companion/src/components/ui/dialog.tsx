@@ -366,7 +366,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
         {children}
       </div>
       {footer && (
-        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-(--layout-lg) py-(--layout-sm) face-app type-control-caption text-dialog-hint">
+        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) face-app type-control-caption text-dialog-hint">
           {footer}
         </footer>
       )}

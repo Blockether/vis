@@ -177,12 +177,12 @@ export function AutomationsBoard({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error && (
-        <div className="px-(--layout-md) pt-(--layout-md)">
+        <div className="px-(--layout-gutter) pt-(--layout-md)">
           <Alert variant="destructive">{error}</Alert>
         </div>
       )}
       {notice && (
-        <div className="px-(--layout-md) pt-(--layout-md)">
+        <div className="px-(--layout-gutter) pt-(--layout-md)">
           <Alert variant="success">{notice}</Alert>
         </div>
       )}
@@ -225,7 +225,7 @@ export function AutomationsBoard({
           )}
           {list?.automations.map((automation) => (
             // The row opens the details. Edit opens the form at once.
-            <div key={automation.id} className="flex items-center pr-(--layout-sm)">
+            <div key={automation.id} className="flex items-center pr-(--layout-gutter)">
               <Item
                 className="min-w-0 flex-1"
                 disabled={busy}
@@ -372,7 +372,7 @@ function AutomationDetail({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-(--layout-lg) overflow-y-auto p-(--layout-md)">
+      <div className="min-h-0 flex-1 space-y-(--layout-lg) overflow-y-auto px-(--layout-gutter) py-(--layout-md)">
         <div className="flex items-start gap-(--layout-gap)">
           <Button size="icon" aria-label="Back to automations" variant="outline" disabled={busy} onClick={onBack}>
             <ChevronIcon back className="size-3.5" />

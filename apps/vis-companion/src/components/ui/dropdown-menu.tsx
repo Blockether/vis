@@ -460,7 +460,7 @@ DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';
 export const DropdownMenuNote = forwardRef<HTMLParagraphElement, HTMLAttributes<HTMLParagraphElement> & { asChild?: boolean }>(
   function DropdownMenuNote({ asChild, className, ...props }, ref) {
     const Note = asChild ? Slot : 'p';
-    return <Note {...props} ref={ref} data-slot="dropdown-menu-note" className={cn('flex items-center gap-(--layout-gap) px-(--layout-md) py-(--layout-md) face-app type-control-caption text-dialog-hint', className)} />;
+    return <Note {...props} ref={ref} data-slot="dropdown-menu-note" className={cn('flex items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-md) face-app type-control-caption text-dialog-hint', className)} />;
   },
 );
 DropdownMenuNote.displayName = 'DropdownMenuNote';

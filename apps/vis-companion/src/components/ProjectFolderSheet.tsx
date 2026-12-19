@@ -52,7 +52,7 @@ const PLACES_LIMIT = 4;
  * The sheet's own leading edge, shared by its bands, its rows and its footer, so a
  * path and the folder it lists start at the same x.
  */
-const SHEET_EDGE = 'px-(--layout-md)';
+const SHEET_EDGE = 'px-(--layout-gutter)';
 
 /** Text that starts like a path is a path; anything else filters the folder on screen. */
 export function isPathQuery(query: string): boolean {
@@ -449,7 +449,7 @@ export function ProjectFolderSheet({
       )}
 
       <div
-        className={`flex shrink-0 flex-col gap-(--layout-gap) border-b border-edge-strong bg-panel-2 py-(--layout-sm) ${SHEET_EDGE}`}
+        className="flex shrink-0 flex-col gap-(--layout-gap) border-b border-edge-strong bg-panel-2 py-(--layout-sm)"
         onMouseDown={holdField}
       >
         <SearchInput
@@ -513,7 +513,7 @@ export function ProjectFolderSheet({
             </Button>
           )}
         </SearchInput>
-        <div className="flex items-center gap-(--layout-gap)">
+        <div className="rail-list-row">
           <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
             Git only
           </Toggle>

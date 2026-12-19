@@ -15,7 +15,7 @@ export const dropdownMenuContentVariants = cva('', {
   defaultVariants: { size: 'default' },
 });
 
-export const dropdownMenuLabelText = 'px-(--layout-sm) py-(--layout-xs) face-app type-control-badge emphasis-strong casing-heading spacing-group';
+export const dropdownMenuLabelText = 'px-(--layout-menu-inset) py-(--layout-xs) face-app type-control-badge emphasis-strong casing-heading spacing-group';
 
 // loud -> default, quiet -> muted, accent -> accent.
 export const dropdownMenuLabelVariants = cva('', {
@@ -32,7 +32,7 @@ export const dropdownMenuLabelVariants = cva('', {
   },
   compoundVariants: [
     { hasClose: false, variant: ['default', 'muted'], class: dropdownMenuLabelText },
-    { hasClose: false, variant: 'accent', class: 'px-(--layout-sm) py-(--layout-xs) face-app type-control-detail emphasis-strong' },
+    { hasClose: false, variant: 'accent', class: 'px-(--layout-menu-inset) py-(--layout-xs) face-app type-control-detail emphasis-strong' },
   ],
   defaultVariants: { variant: 'default', hasClose: false },
 });

@@ -31,19 +31,13 @@
     --layout-word: 0.3em;
     --layout-inspector: 26rem;
     --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
-    --layout-visualization: var(--layout-fixed-8);
+    --layout-visualization: 8px;
     --layout-live-inset: max(var(--layout-md), env(safe-area-inset-left), env(safe-area-inset-right));
-    --layout-fixed-2: 2px;
     --layout-fixed-3: 3px;
-    --layout-fixed-4: 4px;
     --layout-fixed-5: 5px;
-    --layout-fixed-6: 6px;
     --layout-fixed-7: 7px;
-    --layout-fixed-8: 8px;
     --layout-fixed-9: 9px;
-    --layout-fixed-12: 12px;
     --layout-fixed-15: 15px;
-    --layout-fixed-16: 16px;
     --layout-fixed-17: 17px;
     --layout-fixed-18: 18px;
     --layout-fixed-27: 27px;
@@ -83,7 +77,7 @@
 
     --layout-menu-row: --spacing(8);
     --layout-menu-gap: --spacing(1.5);
-    --layout-menu-inset: --spacing(2);
+    --layout-menu-inset: var(--layout-gutter);
     --layout-menu-padding: --spacing(1);
     --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 

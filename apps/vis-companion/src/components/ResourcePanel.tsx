@@ -7,7 +7,7 @@ import { useDialogFocus } from './ui/dialog';
 import { Popover, PopoverContent } from './ui/popover';
 
 type Metric = 'cpu_percent' | 'rss_bytes';
-const columns = 'grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-center gap-(--layout-xs) px-(--layout-md) text-right';
+const columns = 'grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-center gap-(--layout-xs) px-(--layout-gutter) text-right';
 
 function total(rows: ResourceSnapshot['other'][], key: Metric) {
   let sum = 0;
@@ -38,7 +38,7 @@ function Meter({ label, summary, capacity, parts, show }: {
   label: string; summary: string; capacity: number | null; parts: Part[]; show: (value: number | null) => string;
 }) {
   const drawn = parts.slice(0, -1);
-  return <div className="space-y-(--layout-compact) border-b border-edge px-(--layout-md) py-(--layout-md) last:border-b-0">
+  return <div className="space-y-(--layout-compact) border-b border-edge px-(--layout-gutter) py-(--layout-md) last:border-b-0">
     <div className="flex justify-between gap-(--layout-gap) emphasis-label"><span>{label}</span><span>{summary}</span></div>
     {capacity != null && capacity > 0 && drawn.some((part) => part.value != null) && (
       <div aria-hidden className="flex h-1.5 overflow-hidden bg-edge">
@@ -92,7 +92,7 @@ function HostMeters({ snapshot }: { snapshot: ResourceSnapshot }) {
         { name: 'Other', color: 'bg-muted', value: otherCpu },
         { name: 'Idle', color: 'bg-edge', value: left(100, hostCpu) },
       ]} />
-    {swap === 0 ? <div className="flex justify-between px-(--layout-md) py-(--layout-md) emphasis-label"><span>Swap</span><span className="text-muted">Off</span></div>
+    {swap === 0 ? <div className="flex justify-between px-(--layout-gutter) py-(--layout-md) emphasis-label"><span>Swap</span><span className="text-muted">Off</span></div>
       : <Meter label="Swap" capacity={swap ?? null} show={memory}
         summary={`${memory(swapUsed ?? null)} / ${memory(swap ?? null)}`}
         parts={[
@@ -170,7 +170,7 @@ function ProcessList({ client, snapshot }: { client: GatewayClient; snapshot: Re
   return <>
     <div className="border-b border-edge">
       <HostMeters snapshot={snapshot} />
-      {partial && <p role="status" className="border-t border-edge px-(--layout-md) py-(--layout-sm) text-warn">Partial reading. Some processes or metrics may be missing.</p>}
+      {partial && <p role="status" className="border-t border-edge px-(--layout-gutter) py-(--layout-sm) text-warn">Partial reading. Some processes or metrics may be missing.</p>}
     </div>
     <div className={`${columns} min-h-7 border-b border-edge emphasis-label text-fg`}>
       <span className="text-left">Name</span>
@@ -294,12 +294,12 @@ export function ResourcePanel({ client }: { client: GatewayClient }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Memory and CPU utilization" size="browse"
         at={{ left: 0, bottom: 32 }} className="left-auto right-2 h-[min(40rem,70vh)] w-[min(26rem,calc(100vw-16px))] select-none type-detail text-fg figures-table outline-none">
-        <div className="flex min-h-10 items-center gap-(--layout-gap) border-b border-edge px-(--layout-md)">
+        <div className="flex min-h-10 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter)">
           <span className="emphasis-label">Memory and CPU utilization</span>
           <ButtonBase type="button" aria-label="Refresh resources" disabled={busy} onClick={() => setRefresh(refresh + 1)}
             className="app-focus-ring ml-auto grid size-8 place-items-center text-muted hover:text-fg"><RefreshIcon isBusy={busy} className="size-3.5" /></ButtonBase>
         </div>
-        {failed && <p role="alert" className="px-(--layout-md) py-(--layout-sm) text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
+        {failed && <p role="alert" className="px-(--layout-gutter) py-(--layout-sm) text-warn">{snapshot ? 'Refresh failed. Showing the last reading.' : 'Resources unavailable.'}</p>}
         {snapshot ? <ProcessList client={client} snapshot={shareOfCores(snapshot)} /> : !failed && <p className="p-(--layout-md) text-muted">Loading resources…</p>}
       </PopoverContent>
     </Popover>

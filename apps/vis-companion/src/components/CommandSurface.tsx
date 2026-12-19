@@ -185,8 +185,8 @@ export function ChordBand({ registry, group }: { registry: CommandRegistry; grou
       style={place}
       className={`pointer-events-none fixed z-50 flex justify-center ${place ? '' : 'inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] px-(--layout-md)'}`}
     >
-      <div className={`@container w-full border border-dialog-edge bg-panel px-(--layout-lg) py-(--layout-md) face-app shadow-float ${place ? '' : 'max-w-4xl'}`}>
-        <div className="-mx-(--layout-lg) mb-(--layout-md) flex min-w-0 items-center gap-(--layout-control) border-b border-edge-strong px-(--layout-lg) pb-(--layout-md) type-command">
+      <div className={`@container w-full border border-dialog-edge bg-panel py-(--layout-md) face-app shadow-float ${place ? '' : 'max-w-4xl'}`}>
+        <div className="mb-(--layout-md) flex min-w-0 items-center gap-(--layout-control) border-b border-edge-strong px-(--layout-gutter) pb-(--layout-md) type-command">
           <span className="flex shrink-0 gap-(--layout-xs)">
             {pressed.map((key) => (
               <Kbd key={key} keyName={key} size="text" />
@@ -200,7 +200,7 @@ export function ChordBand({ registry, group }: { registry: CommandRegistry; grou
             cancels
           </span>
         </div>
-        <ul className="grid gap-x-(--layout-action) gap-y-(--layout-gap) @min-[34rem]:grid-cols-2">
+        <ul className="grid px-(--layout-gutter) gap-x-(--layout-action) gap-y-(--layout-gap) @min-[34rem]:grid-cols-2">
           {heading
             ? live
                 .filter((verb) => verb.group === heading.id && verb.key)
@@ -306,7 +306,7 @@ export function CommandPalette({
           aria-label={mode === 'help' ? 'Keys' : 'Commands'}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-page pb-(--layout-sm) face-app type-command"
         >
-          {rows.length === 0 && <li className="px-(--layout-lg) py-(--layout-md) text-dialog-hint">No command matches.</li>}
+          {rows.length === 0 && <li className="px-(--layout-gutter) py-(--layout-md) text-dialog-hint">No command matches.</li>}
           {rows.map((verb, index) => {
             const title = sectionTitle(verb);
             const heading = index === 0 || title !== sectionTitle(rows[index - 1]) ? title : null;
@@ -316,7 +316,7 @@ export function CommandPalette({
                 {heading && (
                   <div
                     role="presentation"
-                    className={`px-(--layout-lg) pb-(--layout-sm) pt-(--layout-lg) type-command-group emphasis-strong text-dialog-foreground ${index === 0 ? '' : 'mt-(--layout-sm) border-t border-edge-strong'}`}
+                    className={`px-(--layout-gutter) pb-(--layout-sm) pt-(--layout-lg) type-command-group emphasis-strong text-dialog-foreground ${index === 0 ? '' : 'mt-(--layout-sm) border-t border-edge-strong'}`}
                   >
                     {heading}
                   </div>
@@ -326,7 +326,7 @@ export function CommandPalette({
                   role="option"
                   aria-selected={index === at}
                   aria-disabled={!isAvailable || undefined}
-                  className={`flex min-w-0 cursor-pointer items-baseline gap-(--layout-md) px-(--layout-lg) py-(--layout-compact) ${index === at ? 'bg-dialog-title text-dialog-title-foreground' : 'text-dialog-foreground'} ${isAvailable ? '' : 'cursor-default opacity-60'}`}
+                  className={`flex min-w-0 cursor-pointer items-baseline gap-(--layout-md) px-(--layout-gutter) py-(--layout-compact) ${index === at ? 'bg-dialog-title text-dialog-title-foreground' : 'text-dialog-foreground'} ${isAvailable ? '' : 'cursor-default opacity-60'}`}
                   onMouseMove={() => setActive(index)}
                   onClick={() => run(verb)}
                 >

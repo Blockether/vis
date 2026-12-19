@@ -286,7 +286,7 @@ type FooterProps = {
 function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: FooterProps) {
   return (
     <>
-      <div className="-mt-(--layout-pixel) flex justify-center border-t border-edge-strong px-(--layout-md) py-(--layout-sm) face-app type-trace-caption">
+      <div className="-mt-(--layout-pixel) flex justify-center border-t border-edge-strong px-(--layout-gutter) py-(--layout-sm) face-app type-trace-caption">
         {confirming
           ? <span role="alert" className="emphasis-strong text-err-ink">{scope}</span>
           : (
@@ -297,7 +297,7 @@ function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: Foote
           )}
       </div>
       {confirming && (
-        <div className="flex items-center justify-center gap-(--layout-lg) border-t border-edge-strong px-(--layout-md) py-(--layout-sm) face-app type-trace-caption">
+        <div className="flex items-center justify-center gap-(--layout-lg) border-t border-edge-strong px-(--layout-gutter) py-(--layout-sm) face-app type-trace-caption">
           <Button variant="ghost" size="inline" className="gap-(--layout-compact) emphasis-regular" disabled={!canStopAll} onClick={onYes}>
             <Kbd keyName="Enter" pointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
           </Button>
@@ -376,7 +376,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
   const text = lines?.join('\n') ?? '';
   const output = (
     <div data-theme="blockether-dark" className="flex min-h-0 flex-1 flex-col bg-code face-app type-trace-detail text-code-foreground">
-      <div ref={viewport} className="min-h-0 flex-1 overflow-auto overscroll-contain px-(--layout-lg) pt-(--layout-lg) rhythm-note"
+      <div ref={viewport} className="min-h-0 flex-1 overflow-auto overscroll-contain px-(--layout-gutter) pt-(--layout-lg) rhythm-note"
         onScroll={({ currentTarget: node }) => {
           follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 4;
         }}>
@@ -389,7 +389,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         </div>
         {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all face-app">{text}</pre>}
       </div>
-      <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-lg) py-(--layout-sm) type-trace-caption text-dialog-hint">
+      <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-gutter) py-(--layout-sm) type-trace-caption text-dialog-hint">
         {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
         <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
         {!expanded && (
