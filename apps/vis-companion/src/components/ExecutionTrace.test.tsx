@@ -39,6 +39,20 @@ afterEach(() => {
 });
 
 describe('execution grouping', () => {
+  it('indents the full step panel and keeps tab weights stable when selected', () => {
+    const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
+      source: 'assert x', error: { message: 'AssertionError: x' },
+    }])} />);
+    const tabs = view.getAllByRole('tab');
+    const weights = () => tabs.map(tab => [...tab.classList].filter(name => name.startsWith('emphasis-')));
+    const before = weights();
+    fireEvent.click(view.getByRole('tab', { name: 'Output' }));
+    expect(weights()).toEqual(before);
+    const group = view.getByRole('tablist').closest('[data-slot="tabs"]');
+    expect(group).toHaveClass('pl-(--layout-xl)');
+    expect(group).toContainElement(view.getByRole('tabpanel'));
+  });
+
   it('marks failures with the tab icon and matches the collapsed output height', () => {
     const view = renderOpenSteps(<IterationTrace whole iterations={iterations([{
       source: 'assert x', error: { message: 'AssertionError: x' },
