@@ -124,13 +124,19 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     const to = Math.min(end, seen);
     if (Math.abs(to - from) < 1) return false;
     if (fold.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
-    const animation = fold.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: FOLD_MS, easing: FOLD_EASE });
+    const animation = fold.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+      duration: FOLD_MS,
+      easing: FOLD_EASE,
+      // Hold zero until React removes the body and applies h-0.
+      fill: isOpening ? 'none' : 'forwards',
+    });
     motion.current = animation;
     animation.addEventListener('finish', () => {
       if (motion.current !== animation) return;
-      motion.current = null;
-      if (isOpening) opened.current?.();
-      else setMounted(false);
+      if (isOpening) {
+        motion.current = null;
+        opened.current?.();
+      } else setMounted(false);
     });
     return true;
   }, []);
@@ -164,6 +170,12 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     observer.observe(body);
     return () => observer.disconnect();
   }, [open, move]);
+  useLayoutEffect(() => {
+    if (!isMounted) {
+      motion.current?.cancel();
+      motion.current = null;
+    }
+  }, [isMounted]);
   const isShown = isMounted || isKept;
   return (
     <div
@@ -173,7 +185,9 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
       inert={!open}
       hidden={!open && isKept}
       // Clipping lets sticky headings use the page scroller.
-      className={cn('overflow-clip', !open && 'h-0')}
+      // Measuring the body with h-0 already applied would briefly expand
+      // the transcript to its final height and clamp its scroll position.
+      className={cn('overflow-clip', !isMounted && 'h-0')}
       {...props}
     >
       <div ref={bodyRef} className={className}>{isShown && (typeof children === 'function' ? children() : children)}</div>
