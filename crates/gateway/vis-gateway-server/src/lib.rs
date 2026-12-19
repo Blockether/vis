@@ -21,6 +21,8 @@ macro_rules! glog {
 
 mod awake;
 mod client;
+#[cfg(feature = "identity-bootstrap")]
+pub mod client_proof;
 #[cfg(windows)]
 mod compat;
 pub mod config;

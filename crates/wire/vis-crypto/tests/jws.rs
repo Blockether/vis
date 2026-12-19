@@ -180,6 +180,7 @@ fn each_signature_binds_the_document_purpose() {
         Purpose::NewRecoveryKey,
         Purpose::Profile,
         Purpose::InstallationOwner,
+        Purpose::ClientProof,
     ];
     assert_eq!(purposes.len(), cases["purposes"].as_array().unwrap().len());
     for (i, purpose) in purposes.into_iter().enumerate() {
