@@ -13,12 +13,17 @@ impl Approved for Host {
 }
 
 fn enroll(db: &mut Credentials, registry: &mut Host, parties: &Parties<'_>, seed: u8) -> Target {
+    let t = approve(registry, parties, seed);
+    db.provision(client(t).unwrap()).unwrap();
+    t
+}
+
+fn approve(registry: &mut Host, parties: &Parties<'_>, seed: u8) -> Target {
     let t = target(parties, Surface::Native);
     let e = Enrollment::issue(t, [seed; 32], parties, registry).unwrap();
     let human = sign(&e, t.human, 3, Purpose::ClientEnrollment);
     let proof = sign(&e, t.client, seed, Purpose::ClientProof);
     e.finish(t, parties, registry, &human, &proof).unwrap();
-    db.provision(client(t).unwrap()).unwrap();
     t
 }
 
@@ -123,5 +128,136 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     assert!(Exchange::issue(&db, t, &a, &registry, None).is_err());
     unrelated.validate(&db, u, &b, &registry).unwrap();
     drop(db);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Only the credential ledger is durable here. Rebuild the synthetic approval
+// from the same keys in each worker. Never send a credential to a worker.
+fn worker(phase: &str, dir: &std::path::Path) {
+    let mut db = Credentials::open(dir).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let mut first = history(Kind::Client, 5, 6);
+    let mut registry = host(&gateway);
+    let a = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &first,
+    };
+    let t = approve(&mut registry, &a, 5);
+    let c = client(t).unwrap();
+    let issue = || Exchange::issue(&db, t, &a, &registry, None);
+    match phase {
+        "refresh" => {
+            assert_eq!(db.generation(c, None).unwrap(), 1);
+            let login = finish(issue().unwrap(), &mut db, &a, &registry, 5).unwrap();
+            let renew = Exchange::issue(&db, t, &a, &registry, Some(&login)).unwrap();
+            let fresh = finish(renew, &mut db, &a, &registry, 5).unwrap();
+            assert!(login.validate(&db, t, &a, &registry).is_err());
+            fresh.validate(&db, t, &a, &registry).unwrap();
+        }
+        "logout" => {
+            assert_eq!(db.generation(c, None).unwrap(), 3);
+            let login = finish(issue().unwrap(), &mut db, &a, &registry, 5).unwrap();
+            login.logout(&mut db).unwrap();
+        }
+        "rotate" | "revoke" | "denied" => {
+            let rotation = first.sign(&registry, &pair(5), &pair(9), None).unwrap();
+            first.apply(&mut registry, &rotation).unwrap();
+            for key in first.key_fingerprints() {
+                registry.rows[0].components.insert(key, t.client);
+            }
+            let a = Parties {
+                gateway: &gateway,
+                human: &human,
+                client: &first,
+            };
+            let pending = Exchange::issue(&db, t, &a, &registry, None);
+            if phase == "denied" {
+                assert!(pending.is_err());
+                assert!(db.provision(c).is_err());
+                return;
+            }
+            assert!(finish(pending.unwrap(), &mut db, &a, &registry, 5).is_err());
+            if phase == "rotate" {
+                assert_eq!(db.generation(c, None).unwrap(), 5);
+                let next = Exchange::issue(&db, t, &a, &registry, None).unwrap();
+                let active = finish(next, &mut db, &a, &registry, 9).unwrap();
+                active.validate(&db, t, &a, &registry).unwrap();
+            } else {
+                assert_eq!(db.generation(c, None).unwrap(), 6);
+                db.revoke(c).unwrap();
+            }
+        }
+        _ => panic!("unknown worker phase"),
+    }
+}
+
+#[test]
+fn credential_ledger_across_processes() {
+    use std::{env, process::Command};
+    const PHASE: &str = "VIS_TEST_CREDENTIAL_PHASE";
+    if let Ok(phase) = env::var(PHASE) {
+        let dir = env::current_dir().unwrap();
+        assert_eq!(env::var_os("VIS_HOME").unwrap(), dir);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("worker-phase")).unwrap(),
+            phase
+        );
+        worker(&phase, &dir);
+        return;
+    }
+    let (_, dir) = crate::host::runtime::scratch::create("vis-auth-").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let first = history(Kind::Client, 5, 6);
+    let other = history(Kind::Client, 7, 8);
+    let mut registry = host(&gateway);
+    let a = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &first,
+    };
+    let b = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &other,
+    };
+    let mut db = Credentials::open(&dir).unwrap();
+    let t = enroll(&mut db, &mut registry, &a, 5);
+    let u = enroll(&mut db, &mut registry, &b, 7);
+    let login = Exchange::issue(&db, u, &b, &registry, None).unwrap();
+    let unrelated = finish(login, &mut db, &b, &registry, 7).unwrap();
+    drop(db);
+    for (phase, expected) in [
+        ("refresh", Some(3)),
+        ("logout", Some(5)),
+        ("rotate", Some(6)),
+        ("revoke", None),
+        ("denied", None),
+    ] {
+        std::fs::write(dir.join("worker-phase"), phase).unwrap();
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "client_proof::tests::enrollment::credentials::credential_ledger_across_processes",
+            ])
+            .env_clear()
+            .current_dir(&dir)
+            .env("HOME", &dir)
+            .env("VIS_HOME", &dir)
+            .env("TMPDIR", &dir)
+            .env(PHASE, phase)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{phase}: {output:?}"
+        );
+        let db = Credentials::open(&dir).unwrap();
+        assert_eq!(db.generation(client(t).unwrap(), None).ok(), expected);
+        unrelated.validate(&db, u, &b, &registry).unwrap();
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
