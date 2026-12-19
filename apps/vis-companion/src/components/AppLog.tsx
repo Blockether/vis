@@ -157,12 +157,12 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             // The detail action uses the same columns as a passive log row.
             className={cn('select-none app-focus-ring', ROW)}
           >
-            <span className="grid h-4 w-3 shrink-0 place-items-center text-dialog-hint">
+            <span className="grid h-4 w-(--layout-icon) shrink-0 place-items-center text-dialog-hint">
               <ChevronIcon open={isOpen} className="size-3 opacity-70" />
             </span>
             {columns}
           </Button>
-          <CollapsibleContent open={isOpen} id={detailId} className="mb-(--layout-xs) ml-(--layout-xl)">
+          <CollapsibleContent open={isOpen} id={detailId} className="mb-(--layout-xs) ml-(--layout-indent)">
             <pre
               tabIndex={0}
               aria-label={`Detail of ${entry.message}`}
@@ -174,7 +174,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
         </>
       ) : (
         <div className={ROW}>
-          <span aria-hidden className="h-4 w-3 shrink-0" />
+          <span aria-hidden className="h-4 w-(--layout-icon) shrink-0" />
           {columns}
         </div>
       )}

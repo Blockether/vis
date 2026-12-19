@@ -882,7 +882,7 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
       </div>
       {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
           chart cancels the inset on the left only; on the right it ends with the line. */}
-      <CollapsibleContent id={body} open={isOpen} className="pl-(--layout-xl) sm:pl-(--layout-sm) [&_[data-team-chart]]:mr-0">
+      <CollapsibleContent id={body} open={isOpen} className="pl-(--layout-indent) [&_[data-team-chart]]:mr-0">
         {table}
       </CollapsibleContent>
     </section>

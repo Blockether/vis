@@ -112,7 +112,7 @@ export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-
 export const HEADER_TRAIL = `flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-control) ${ICON_END}`;
 
 /** Machine and project headers align their identity and disclosure marks. */
-export const LIST_MARK = 'grid size-3.5 shrink-0 place-items-center';
+export const LIST_MARK = 'grid size-(--layout-icon) shrink-0 place-items-center';
 
 /** A mark a pointer sees only while it is over its header (`group/header`), or focused in it. */
 export const HOVER_MARK =
@@ -383,7 +383,7 @@ export function ProjectCrumb({
   } | null;
 }) {
   return (
-    <span className="relative flex min-w-0 flex-1 items-center py-(--layout-xs) pl-(--layout-sm) pr-(--layout-xs)">
+    <span className="relative flex min-w-0 flex-1 items-center py-(--layout-xs) pl-(--layout-gutter) pr-(--layout-xs)">
       {disclosure && (
         <Button
           variant="plain"
@@ -395,7 +395,7 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span aria-hidden className={`pointer-events-none mr-(--layout-compact) ${LIST_MARK} [&_svg]:size-3.5`}>
+      <span aria-hidden className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
         <FolderIcon open={disclosure?.isOpen ?? false} />
       </span>
       <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-detail emphasis-heading text-white" title={name}>
@@ -906,7 +906,7 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-(--layout-compact) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-11 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         {isBusy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
@@ -931,7 +931,7 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-(--layout-compact) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         <SearchIcon className="size-3.5" />

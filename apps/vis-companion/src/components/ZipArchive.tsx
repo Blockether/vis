@@ -38,7 +38,7 @@ const IMAGE_MEDIA: Record<string, string> = {
 const TEXT_PREVIEW_BYTES = 200_000;
 
 /** The preview starts under the file name: the row gutter, the chevron and its gap. */
-const PREVIEW_EDGE = 'pb-(--layout-md) pl-(--layout-branch) pr-(--layout-gutter)';
+const PREVIEW_EDGE = 'pb-(--layout-md) pl-(--layout-nested) pr-(--layout-gutter)';
 
 function extensionOf(name: string): string {
   const base = name.split('/').pop() ?? '';
@@ -205,7 +205,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   onClick={() => setSelected(isOpen ? null : entry.name)}
                 >
                   <span className="flex w-full min-w-0 items-center gap-(--layout-gap) face-app type-caption">
-                    <ChevronIcon className={`size-3 shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
+                    <ChevronIcon className={`size-(--layout-icon) shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
                     <span className="min-w-0 flex-1 text-left whitespace-normal [overflow-wrap:anywhere]">{entry.name}</span>
                     <span className="shrink-0 figures-table text-dialog-hint">
                       {entry.encrypted ? 'encrypted' : attachmentBytes(entry.size)}

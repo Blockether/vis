@@ -3313,9 +3313,10 @@ function StepDigest({
     <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-sm) mouse:py-(--layout-compact)" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
+        alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`relative flex-1 min-h-6 rhythm-trace after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative flex-1 min-h-6 rhythm-trace [&>svg:first-child]:size-(--layout-icon) after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">

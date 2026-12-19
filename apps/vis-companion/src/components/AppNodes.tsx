@@ -1367,7 +1367,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                   nativeClick
                   // The tree stylesheet gives folder rows their mark.
                   className="diff-tree-folder app-focus-ring"
-                  style={{ paddingLeft: `calc(var(--layout-sm) + ${row.depth} * var(--layout-md))` }}
+                  style={{ paddingLeft: `calc(var(--layout-sm) + min(var(--layout-depth-limit), ${row.depth} * var(--layout-indent)))` }}
                 >
                   <ChevronIcon open={!treeFolded.has(row.key)} className="size-3" />
                   {row.name}
@@ -1382,7 +1382,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                   nativeClick
                   // The tree stylesheet marks the current file.
                   className={cn('diff-tree-file app-focus-ring', `diff-tree-${fileChange(row.file)}`)}
-                  style={{ paddingLeft: `calc(var(--layout-sm) + ${row.depth} * var(--layout-md))` }}
+                  style={{ paddingLeft: `calc(var(--layout-sm) + min(var(--layout-depth-limit), ${row.depth} * var(--layout-indent)))` }}
                   onClick={() => {
                     setPickedFile(row.file.path);
                     setFolded((held) => {

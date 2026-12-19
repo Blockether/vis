@@ -49,7 +49,7 @@ describe('execution grouping', () => {
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     expect(weights()).toEqual(before);
     const group = view.getByRole('tablist').closest('[data-slot="tabs"]');
-    expect(group).toHaveClass('pl-(--layout-xl)');
+    expect(group).toHaveClass('pl-(--layout-indent)');
     expect(group).toContainElement(view.getByRole('tabpanel'));
   });
 

@@ -713,7 +713,7 @@ function GroupBand({
         className={cn(GROUP_DISCLOSURE_CLASS, isRenaming ? undefined : 'flex-1')}
       >
         {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
-        <span className={`mr-(--layout-sm) ${LIST_MARK}`}>
+        <span className={`mr-(--layout-gap) ${LIST_MARK}`}>
           <ChevronIcon open={isOpen} className="size-3.5 justify-self-start text-dialog-hint" />
         </span>
         {!isRenaming && (
@@ -2439,7 +2439,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   // A subagent row steps in under its parent; the rule on its left edge joins the team.
   const nestedRow = ({ session, depth }: NestedSession) =>
     depth === 0 ? row(session) : (
-      <div key={session.id} style={{ paddingLeft: `calc(${depth} * var(--layout-lg))` }} className="border-l border-edge" data-agent-depth={depth}>
+      <div key={session.id} style={{ paddingLeft: `calc(min(var(--layout-depth-limit), ${depth} * var(--layout-indent)) - var(--layout-pixel))` }} className="border-l border-edge" data-agent-depth={depth}>
         {row(session)}
       </div>
     );
@@ -2505,8 +2505,8 @@ export const ProjectGroup = memo(function ProjectGroup({
           }}
         >
           {isRenamingProject && projectActions ? (
-            <span className="flex min-w-0 flex-1 items-center pl-(--layout-sm) pr-(--layout-xs)">
-              <span aria-hidden className={`mr-(--layout-compact) ${LIST_MARK} [&_svg]:size-3.5`}>
+            <span className="flex min-w-0 flex-1 items-center pl-(--layout-gutter) pr-(--layout-xs)">
+              <span aria-hidden className={`mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
                 <FolderIcon open={isShowing} />
               </span>
               <NameField

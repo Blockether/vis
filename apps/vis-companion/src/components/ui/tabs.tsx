@@ -80,7 +80,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
     </div>
   );
   return (
-    <div data-slot="tabs" className={cn('min-w-0 space-y-(--layout-md)', digest && '@container pl-(--layout-xl)', className)}>
+    <div data-slot="tabs" className={cn('min-w-0 space-y-(--layout-md)', digest && '@container pl-(--layout-indent)', className)}>
       {plain ? null : bar ? <header className={bar.className}>{list}{bar.actions}</header> : list}
       {(plain || selectedAt >= 0) && (
         <div id={id} role={plain ? undefined : 'tabpanel'} className={cn('min-w-0', panelClassName)} aria-labelledby={plain ? undefined : `${id}-${selectedAt}`}>

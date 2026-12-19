@@ -1222,7 +1222,7 @@ const LiveTableRow = memo(function LiveTableRow({
   // A LEG moves one whole step in, mark and words together, so its mark stands
   // under its head's name. Indenting only the words left the mark on the outer
   // column, with a wider gap after it than any other row has.
-  const mark = row.parent ? 'ml-(--layout-xl)' : '';
+  const mark = row.parent ? 'ml-(--layout-indent)' : '';
   // The State column shows the tone, so the row then draws no lead mark (user report:
   // two marks for one state in a row).
   const hasLead = !hasState;
@@ -1255,9 +1255,9 @@ const LiveTableRow = memo(function LiveTableRow({
                   (user report: a skipped job stood 20px left). */}
               {hasLead &&
                 (row.tone === 'idle' ? (
-                  <span aria-hidden="true" className="w-3 shrink-0" />
+                  <span aria-hidden="true" className="w-(--layout-icon) shrink-0" />
                 ) : (
-                  <LineMark tone={row.tone} />
+                  <LineMark tone={row.tone} boxClassName="w-(--layout-icon)" />
                 ))}
               <RowName row={row} />
             </span>
@@ -1265,7 +1265,7 @@ const LiveTableRow = memo(function LiveTableRow({
         ) : (
           <span className="flex min-w-[18ch] items-start gap-(--layout-gap) px-(--layout-live-inset) py-(--layout-compact)">
             <span className={`flex min-w-0 flex-1 items-start gap-(--layout-gap) ${mark}`}>
-              {hasLead && <LineMark tone={row.tone} />}
+              {hasLead && <LineMark tone={row.tone} boxClassName="w-(--layout-icon)" />}
               <RowName row={row} />
             </span>
           </span>
