@@ -1,0 +1,70 @@
+{
+  "tools": [
+    {
+      "id": "run_tests",
+      "options": {
+        "paths": [
+          "tests"
+        ],
+        "keyword": "sample",
+        "max_failures": 1
+      }
+    },
+    {
+      "id": "repl_status"
+    },
+    {
+      "id": "repl_start"
+    },
+    {
+      "id": "repl_eval",
+      "args": [
+        "const n: number = 4"
+      ]
+    },
+    {
+      "id": "repl_eval",
+      "args": [
+        "console.log('hello'); n + 2   "
+      ]
+    },
+    {
+      "id": "repl_status"
+    },
+    {
+      "id": "repl_start"
+    },
+    {
+      "id": "repl_stop"
+    },
+    {
+      "id": "repl_status"
+    }
+  ],
+  "runner_report": {
+    "numTotalTests": 3,
+    "numPassedTests": 1,
+    "numPendingTests": 1,
+    "numFailedTests": 1,
+    "testResults": [
+      {
+        "name": "tests/sample.test.ts",
+        "assertionResults": [
+          {
+            "status": "failed",
+            "ancestorTitles": [
+              "suite"
+            ],
+            "title": "fails",
+            "failureMessages": [
+              "expected 1 to be 2"
+            ],
+            "location": {
+              "line": 4
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

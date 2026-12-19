@@ -1,0 +1,291 @@
+{
+  "contract_version": 2,
+  "name": "vis-lang-javascript",
+  "description": "JavaScript and TypeScript formatting, checks, tests and a managed REPL for Node.js and Bun.",
+  "prompt": "JavaScript and TypeScript tools, not shell (signatures: doc(name)):\n- Format -> js.format (paths write; dry=True previews; source stays in memory)\n- Lint and check types -> js.check (ESLint, Biome, tsc; never fixes)\n- Test -> js.run_tests (declared Vitest or Jest, else bun test or node:test)\n- Evaluate -> js.repl_eval; js.repl_start first when the project is not recognized\n- REPL persists between calls -> js.repl_status to check, js.repl_stop to end",
+  "category": "tools",
+  "alias": "js",
+  "permissions": {
+    "env": [
+      "NVM_DIR"
+    ],
+    "files": [
+      {
+        "path": "${root}",
+        "mode": "read_write",
+        "reason": "Read project configuration and write explicitly selected files when formatting."
+      }
+    ]
+  },
+  "tools": [],
+  "groups": [
+    {
+      "namespace": "js",
+      "methods": [
+        {
+          "activity": {
+            "label": "Check JavaScript project",
+            "presenter": "lint"
+          },
+          "doc": "Run project-local ESLint, Biome lint and the TypeScript compiler without fixing or emitting code. ESLint lints the project directory when the project configures it; Biome lints it too. tsc checks the nearest tsconfig.json or jsconfig.json, and each project it references. Each tool reports whether it ran or was skipped. No tools running, or a required tool missing, never counts as clean. No dependencies are installed.",
+          "id": "check",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory; inferred when empty.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": 120,
+              "doc": "Seconds allowed for each check.",
+              "name": "timeout",
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/lint_result"
+          },
+          "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Format JavaScript or TypeScript",
+            "presenter": "format"
+          },
+          "doc": "Format explicit files with project-local Prettier, Biome, or Oxfmt. File mode writes changed files by default; dry=true previews without writing. Pass source instead of paths to format in memory, even when source is empty. filename hints at the source language and config; it is never a write target. No dependencies are installed.",
+          "id": "format",
+          "parameters": [
+            {
+              "doc": "One existing file path or a nonempty list of file paths. No directories or globs. Omit when using source.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "string",
+                "array"
+              ]
+            },
+            {
+              "doc": "Source to format in memory, including an empty string. Omit when using paths.",
+              "name": "source",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "doc": "Filename hint for source, relative to cwd unless absolute. Defaults to stdin.js.",
+              "name": "filename",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Base directory for paths and filename; defaults to the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Preview file changes without writing. Source is always in memory.",
+              "name": "dry",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Run JavaScript tests",
+            "presenter": "tests"
+          },
+          "doc": "Run the project's own test runner: Vitest or Jest when package.json\ndeclares it, else bun test on Bun or node:test on Node.\n\nA declared runner wins over runtime. Jest and Vitest come from the\nproject's node_modules/.bin. Counts and failures come from the report\nthe runner writes: JSON for Jest and Vitest, JUnit for bun test and\nnode:test. A directory given to node:test runs its *.test.* and *.spec.*\nfiles. node:test refuses a nonzero max_failures. Jest and Vitest refuse\nruntime=\"bun\". Raises ToolMissing when the runner or runtime is not installed and\nToolTimeout when the run outlives timeout.",
+          "id": "run_tests",
+          "parameters": [
+            {
+              "default": [],
+              "doc": "Test files or directories; the runner discovers when empty.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "string",
+                "array"
+              ]
+            },
+            {
+              "default": "",
+              "doc": "Project directory; inferred from paths when empty.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Run only the tests whose name matches.",
+              "name": "keyword",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": 0,
+              "doc": "Set the failure limit for Bun, Jest or Vitest; 0 disables the limit.",
+              "name": "max_failures",
+              "required": false,
+              "type": "integer"
+            },
+            {
+              "default": 900,
+              "doc": "Seconds before the run is abandoned.",
+              "name": "timeout",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "default": "auto",
+              "doc": "auto (Bun when the project uses it, else Node), node or bun.",
+              "name": "runtime",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/test_result"
+          },
+          "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Start JavaScript REPL",
+            "presenter": "generic"
+          },
+          "doc": "Start a persistent REPL for this directory, or keep the live one.\n\n\"auto\" runs Bun when the project uses it (bun.lock, bun.lockb or\n\"packageManager\": \"bun@...\"), else Node. It needs Node 22.18 or newer\nfrom nvm or PATH, or Bun 1.4.5 or newer on PATH. A .nvmrc or .node-version\nfile selects an installed Node from nvm. require and import() resolve\nfrom the directory.\nA live REPL is never replaced, because its state is the work: \"auto\"\nkeeps it, and a live REPL on another named runtime is refused. A REPL\nwhose files are gone cannot be reached, so a start replaces it. It gets\nthe variables that a `before` op hook on `js.repl_start` adds with\n`hooks.env`, over those of env_file; NODE_OPTIONS and BUN_OPTIONS\nfrom the file are skipped. A live REPL with other variables is refused.\n\nWith nest, the REPL loads the built app (build it first) up to its\nNestFactory call and makes an application context from that root\nmodule. It does not listen, and without init no lifecycle hook runs.\nNest's REPL functions are bound (get, $, resolve, select, debug,\nmethods, help), every provider, controller and module class by name, and\nsvc(name), services(regex), load(path in dist), app and checkpoint().\nsvc refuses a request-scoped or transient provider: use await resolve(X).\nA `.vis/js-repl.cjs` in cwd or a parent can export before(ctx) and\nbindings(ctx). An interrupted eval fails at its next fetch, HTTP, pg or\nioredis call. Raises ToolMissing when the runtime is not installed or\nis too old, and RuntimeError when it fails its startup handshake.",
+          "id": "repl_start",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory to run the REPL in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "auto",
+              "doc": "auto (Bun when the project uses it, else Node), node or bun.",
+              "name": "runtime",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Built NestJS entry file to load the app from, relative to cwd, or auto for the one nest-cli.json names; empty for a plain REPL.",
+              "name": "nest",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Run the Nest app's init: lifecycle hooks, and with them its queues, schedules and connections.",
+              "name": "init",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Dotenv file, relative to cwd, whose variables the REPL gets.",
+              "name": "env_file",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Check JavaScript REPL",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Show the state of this project’s REPL without starting it: warming, ready, busy or stopped.",
+          "id": "repl_status",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
+            "label": "Stop JavaScript REPL",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Stop this directory's REPL. Safe when none is running.",
+          "id": "repl_stop",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Evaluate in JavaScript REPL",
+            "presenter": "repl"
+          },
+          "doc": "Evaluate code in the live REPL, keeping declarations between calls.\n\nTypeScript types are stripped before the code runs. Node 26 and later\ncannot transform enums, namespaces with runtime code, or parameter\nproperties. Use Node 24 or Bun, or compile the code first.\nTop-level await works. Use require() or await import()\nfor modules; on Node a static import statement is refused. On Bun a\nstatic import works, a const can be declared again, and a declaration\nanswers its value. The value of the last\nexpression comes back as util.inspect shows it, with what the code\nprinted. Code that does not parse runs nothing. A timeout interrupts\nsynchronous code, or abandons a promise that the code waits on; that\npromise can still run. Start the REPL first: evaluating without one\nraises ReplError, and so does code that does not stop.\n\nThe first JavaScript tool call in a recognized project can start the plain REPL automatically. Else start it explicitly with js.repl_start.",
+          "id": "repl_eval",
+          "parameters": [
+            {
+              "doc": "JavaScript or TypeScript source to evaluate.",
+              "name": "code",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": 30,
+              "doc": "Seconds to wait for the answer.",
+              "name": "timeout",
+              "required": false,
+              "type": "number"
+            }
+          ],
+          "result": {
+            "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_result"
+          },
+          "tag": "mutation"
+        }
+      ]
+    }
+  ]
+}

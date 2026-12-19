@@ -6,6 +6,7 @@ members = [
     "crates/relay/*",
     "crates/testkit",
     "crates/sdk/*",
+    "crates/lang/*",
     "crates/tools/vis-dev",
     "apps/vis-tui/crates/*",
 ]

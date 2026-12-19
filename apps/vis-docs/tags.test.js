@@ -92,10 +92,10 @@ test('a custom tag cannot create the official publisher badge', () => {
 const official = {
   ...item,
   id: 'official',
-  repository: 'Blockether/vis-lang-python',
-  repository_url: 'https://github.com/Blockether/vis-lang-python',
+  repository: 'Blockether/vis-lang-rust',
+  repository_url: 'https://github.com/Blockether/vis-lang-rust',
   subdirectory: '',
-  name: 'vis-lang-python',
+  name: 'vis-lang-rust',
   description: 'Python editor tools',
   tags: ['python', 'development'],
 };

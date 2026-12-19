@@ -26,6 +26,7 @@ pub(in crate::host) mod session;
 use crate::compat::fs::{DirBuilderExt, symlink};
 use crate::{config::NativeConfigFiles, discovery};
 use serde_json::{Value, json};
+pub(crate) use session::built_in;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::{
@@ -368,9 +369,17 @@ fn package_list(
                     .map(|((name, version), base)| (name, version, native::KIND, base)),
             )
             .collect();
+        if scope == "global" {
+            rows.extend(base.iter().flat_map(|base| {
+                built_in::versions()
+                    .map(move |(name, version)| (name, version, built_in::KIND, base))
+            }));
+        }
         rows.sort_unstable();
         for (name, version, kind, base) in rows {
-            let status = if disabled(&base.join(&name)) {
+            let status = if kind == native::KIND && built_in::reserved(&name) {
+                "  ignored: built in"
+            } else if disabled(&base.join(&name)) {
                 "  disabled"
             } else {
                 ""

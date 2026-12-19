@@ -54,7 +54,7 @@ const POLL: Duration = Duration::from_millis(50);
 #[derive(Clone, Debug)]
 enum Source {
     Runtime(Arc<Package>),
-    Native(PathBuf),
+    Native(PathBuf, Vec<String>),
 }
 
 /// The host selects the reviewed release, working directory, scratch and jail.
@@ -113,7 +113,7 @@ impl PackageRuntime {
         namespace: Namespace,
     ) -> Self {
         Self {
-            source: Source::Native(entry),
+            source: Source::Native(entry, Vec::new()),
             root: scratch.clone(),
             scratch,
             launcher,
@@ -123,8 +123,17 @@ impl PackageRuntime {
         }
     }
 
+    /// Pass `args` to a native worker, such as a worker built into the gateway.
+    #[must_use]
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        if let Source::Native(_, slot) = &mut self.source {
+            *slot = args;
+        }
+        self
+    }
+
     pub fn start_native(self) -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> {
-        if !matches!(self.source, Source::Native(_)) {
+        if !matches!(self.source, Source::Native(..)) {
             return Box::pin(async { Err(protocol()) });
         }
         let start = off_thread(move || self.spawn(Role::Extension, Sharing::None));
@@ -148,9 +157,9 @@ impl PackageRuntime {
                     )
                     .map_err(io_fault)?
             }
-            Source::Native(entry) => {
+            Source::Native(entry, args) => {
                 let mut command = std::process::Command::new(entry);
-                command.env_clear();
+                command.args(args).env_clear();
                 command
             }
         })

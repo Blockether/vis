@@ -28,12 +28,6 @@ export const firstPartyExtensions = [
     subdirectory: 'extension',
     name: 'vis-lang-clojure',
   },
-  {
-    repository: 'blockether/vis-lang-javascript',
-    subdirectory: '',
-    name: 'vis-lang-javascript',
-  },
-  { repository: 'blockether/vis-lang-python', subdirectory: '', name: 'vis-lang-python' },
   { repository: 'blockether/vis-lang-rust', subdirectory: '', name: 'vis-lang-rust' },
   { repository: 'blockether/vis-music', subdirectory: '', name: 'vis-music' },
   { repository: 'blockether/vis-optmem', subdirectory: '', name: 'vis-optmem' },

@@ -1,0 +1,23 @@
+[
+  {
+    "tool": "format",
+    "options": {"source": "x=1\n"},
+    "result": {
+      "language": "python", "changed": [], "unchanged": [], "source": "x = 1\n",
+      "is_written": false, "lines_added": 1, "lines_removed": 1,
+      "command": [], "chosen_by": ""
+    }
+  },
+  {
+    "tool": "check",
+    "options": {"source": "import os\n\nprint(missing)\n"},
+    "result": {
+      "language": "python", "files": 1, "is_clean": false,
+      "errors": 1, "warnings": 1, "command": [], "chosen_by": "ruff; type check skipped: source has no project file",
+      "diagnostics": [
+        {"path": "<stdin>", "line": 1, "column": 8, "level": "warning", "message": "`os` imported but unused", "rule": "F401"},
+        {"path": "<stdin>", "line": 3, "column": 7, "level": "error", "message": "Undefined name `missing`", "rule": "F821"}
+      ]
+    }
+  }
+]

@@ -969,10 +969,10 @@ test('repository confirmation pins the selected release tag as well as its SHA',
 test('official badges survive client navigation without trusting API status flags', async () => {
   const official = {
     ...item,
-    repository: 'Blockether/vis-lang-python',
-    repository_url: 'https://github.com/Blockether/vis-lang-python',
+    repository: 'Blockether/vis-lang-rust',
+    repository_url: 'https://github.com/Blockether/vis-lang-rust',
     subdirectory: '',
-    name: 'vis-lang-python',
+    name: 'vis-lang-rust',
     official: false,
   };
   const community = { ...item, official: true, is_official: true };
@@ -985,7 +985,7 @@ test('official badges survive client navigation without trusting API status flag
   );
   await tick();
   expect(document.querySelectorAll('.official-badge')).toHaveLength(1);
-  const card = $('[data-name="blockether/vis-lang-python"]');
+  const card = $('[data-name="blockether/vis-lang-rust"]');
   expect(card.querySelector('.extension-title > .official-badge').textContent).toBe('Official');
   card.querySelector('.card-main').click();
   await tick();
@@ -996,10 +996,10 @@ test('official badges survive client navigation without trusting API status flag
 test('official and tag filters preserve counts, detail navigation, back history and clearing', async () => {
   const official = {
     ...item,
-    repository: 'Blockether/vis-lang-python',
-    repository_url: 'https://github.com/Blockether/vis-lang-python',
+    repository: 'Blockether/vis-lang-rust',
+    repository_url: 'https://github.com/Blockether/vis-lang-rust',
     subdirectory: '',
-    name: 'vis-lang-python',
+    name: 'vis-lang-rust',
     tags: ['python', 'development'],
   };
   const community = { ...item, tags: ['python', 'vis-official'], official: true };
@@ -1015,7 +1015,7 @@ test('official and tag filters preserve counts, detail navigation, back history 
   expect($('[data-tag="python"] .count').textContent).toBe('2');
   $('[data-tag="python"]').click();
   $('[data-catalog-filter="official"]').click();
-  expect(names()).toEqual(['blockether/vis-lang-python']);
+  expect(names()).toEqual(['blockether/vis-lang-rust']);
   expect(window.location.search).toBe('?tag=python&official=1');
   expect($('#filters [name=tag]').value).toBe('python');
   expect($('#filters [name=official]').value).toBe('1');

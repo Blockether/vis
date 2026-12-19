@@ -1,0 +1,1274 @@
+{
+  "$defs": {
+    "sdk_1_0": {
+      "properties": {
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "sdk_1_1": {
+      "description": "One located finding from a linter, compiler or formatter.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_1_0"
+          },
+          "type": "array"
+        },
+        "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/sdk_1_2"
+        },
+        "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the tool reported.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File the finding is about; empty for a source string.",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "description": "Rule that fired; empty when the tool names none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column",
+        "level",
+        "message",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "sdk_1_2": {
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
+    "sdk_9_0": {
+      "description": "A place that never ran.",
+      "properties": {
+        "detail": {
+          "description": "What never ran, such as the source text or `12 -> 14`.",
+          "type": "string"
+        },
+        "end_line": {
+          "description": "1-based last line; equal to `line` for one line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "`line`, `branch` or `expression`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based first line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "end_line",
+        "kind",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "sdk_9_1": {
+      "description": "Coverage of one test run.",
+      "properties": {
+        "branches_covered": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branches_total": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "covered": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Measured files, least covered first.",
+          "items": {
+            "$ref": "#/$defs/sdk_9_2"
+          },
+          "type": "array"
+        },
+        "language": {
+          "type": "string"
+        },
+        "report": {
+          "default": "",
+          "description": "Report file the run wrote, for other tools to read.",
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "description": "What the tool counts: lines, or expressions.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "unit",
+        "covered",
+        "total",
+        "files",
+        "report",
+        "branches_covered",
+        "branches_total"
+      ],
+      "type": "object"
+    },
+    "sdk_9_2": {
+      "description": "How much of one source file the tests ran, and where they did not.",
+      "properties": {
+        "branches_covered": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branches_total": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "covered": {
+          "description": "Measured points that ran: lines, or expressions.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gaps": {
+          "default": [],
+          "description": "Places that never ran, in line order.",
+          "items": {
+            "$ref": "#/$defs/sdk_9_0"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "total": {
+          "description": "Measured points in the file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "covered",
+        "total",
+        "branches_covered",
+        "branches_total",
+        "gaps"
+      ],
+      "type": "object"
+    },
+    "sdk_9_3": {
+      "description": "One failing test.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_9_4"
+          },
+          "type": "array"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "1-based line, or 0 when the runner located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "Why it failed: the reason first, its details below.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File containing the test; empty when unknown.",
+          "type": "string"
+        },
+        "test": {
+          "description": "Test name as the runner spells it, nested names joined with ' › '.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test",
+        "path",
+        "line",
+        "message"
+      ],
+      "type": "object"
+    },
+    "sdk_9_4": {
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "test": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "test",
+        "path",
+        "line"
+      ],
+      "type": "object"
+    }
+  },
+  "alias": "py",
+  "category": "tools",
+  "context": {
+    "handler": "context"
+  },
+  "contract_version": 2,
+  "description": "Python tools: ruff formatting and lint, pytest runs and a managed project REPL.",
+  "groups": [
+    {
+      "methods": [
+        {
+          "activity": {
+            "label": "Find changed files",
+            "presenter": "generic"
+          },
+          "doc": "Report the gateway's snapshot of changes against HEAD, including untracked files, deletions and both sides of renames. Paths are relative to the session root. An incomplete snapshot must not be used to narrow work.",
+          "id": "affected",
+          "parameters": [],
+          "result": {
+            "description": "The wire shape from the gateway, with a schema for tool discovery.",
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "paths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "sequence": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "sequence",
+              "paths",
+              "complete"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
+            "label": "Check Python code",
+            "presenter": "lint"
+          },
+          "doc": "Check Python with Ruff and an installed project type checker.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.",
+          "id": "check",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory; inferred from paths when empty.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "aliases": [
+                "path",
+                "file",
+                "files"
+              ],
+              "default": [],
+              "doc": "Files or directories to lint.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "array",
+                "string"
+              ]
+            },
+            {
+              "aliases": [
+                "code"
+              ],
+              "default": null,
+              "doc": "Lint this text instead of files.",
+              "name": "source",
+              "required": false,
+              "type": [
+                "null",
+                "string"
+              ]
+            }
+          ],
+          "result": {
+            "description": "What a linter found.",
+            "properties": {
+              "chosen_by": {
+                "default": "",
+                "type": "string"
+              },
+              "command": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "diagnostics": {
+                "description": "The findings, in file order.",
+                "items": {
+                  "$ref": "#/$defs/sdk_1_1"
+                },
+                "type": "array"
+              },
+              "errors": {
+                "description": "Findings at error level.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "files": {
+                "description": "Number of files the linter read.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "is_clean": {
+                "description": "Whether the linter reported nothing at all.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "warnings": {
+                "description": "Findings at warning level.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "files",
+              "errors",
+              "warnings",
+              "diagnostics",
+              "is_clean",
+              "command",
+              "chosen_by"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Format Python code",
+            "presenter": "format",
+            "show_start": false
+          },
+          "doc": "Format Python with Ruff from the project or PATH.\n\nPass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.",
+          "id": "format",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Directory for relative paths; defaults to the workspace.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Preview file changes without writing.",
+              "name": "dry",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "aliases": [
+                "path",
+                "file",
+                "files"
+              ],
+              "default": null,
+              "doc": "Explicit files or directories to format, relative to cwd or the workspace.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "array",
+                "null",
+                "string"
+              ]
+            },
+            {
+              "aliases": [
+                "code"
+              ],
+              "default": null,
+              "doc": "Format this text in memory instead of using paths.",
+              "name": "source",
+              "required": false,
+              "type": [
+                "null",
+                "string"
+              ]
+            }
+          ],
+          "result": {
+            "description": "What formatting changed.",
+            "properties": {
+              "changed": {
+                "description": "Files whose contents were rewritten.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "chosen_by": {
+                "default": "",
+                "description": "Who chose the command: project, global, or preset:<name>.",
+                "type": "string"
+              },
+              "command": {
+                "default": [],
+                "description": "Command that ran, as argv; empty when the tool does not say.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "is_written": {
+                "default": false,
+                "description": "Whether the files on disk were rewritten.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "lines_added": {
+                "default": 0,
+                "description": "Lines formatting added, over every file or the source string.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lines_removed": {
+                "default": 0,
+                "description": "Lines formatting removed; a changed line counts as removed and added.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "default": "",
+                "description": "Formatted text when a source string was formatted.",
+                "type": "string"
+              },
+              "unchanged": {
+                "description": "Files that were already formatted.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "language",
+              "changed",
+              "unchanged",
+              "source",
+              "is_written",
+              "lines_added",
+              "lines_removed",
+              "command",
+              "chosen_by"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Read Python coverage",
+            "presenter": "generic"
+          },
+          "doc": "Read a coverage.py JSON report from this session's worker. It retains up to 16 reports, 32 MiB total.",
+          "id": "read_coverage",
+          "parameters": [
+            {
+              "doc": "Opaque coverage.report from this session.",
+              "name": "report",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
+            "label": "Evaluate in Python REPL",
+            "presenter": "repl"
+          },
+          "doc": "Evaluate code in the live interpreter, keeping globals between calls.\n\nThe value of a trailing expression comes back as its repr. The result also carries anything the code printed. Output includes loaded modules whose paths changed before evaluation. Start the REPL first.",
+          "id": "repl_eval",
+          "parameters": [
+            {
+              "aliases": [
+                "source"
+              ],
+              "default": "",
+              "doc": "Python source to evaluate.",
+              "name": "code",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Project directory the interpreter runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": null,
+              "doc": "Seconds to wait for the answer.",
+              "name": "timeout",
+              "required": false,
+              "type": [
+                "null",
+                "number"
+              ]
+            }
+          ],
+          "result": {
+            "description": "One evaluation in a kept REPL.",
+            "properties": {
+              "code": {
+                "default": "",
+                "description": "The evaluated code, pretty-printed when it parses.",
+                "type": "string"
+              },
+              "duration_ms": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "error": {
+                "description": "Error text; empty when the evaluation succeeded.",
+                "type": "string"
+              },
+              "id": {
+                "description": "Stable id of the REPL, usually its project directory.",
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the REPL is still available.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "output": {
+                "description": "Anything the evaluation printed.",
+                "type": "string"
+              },
+              "repairs": {
+                "default": [],
+                "description": "Structural repairs made to the code before it was evaluated.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "value": {
+                "description": "Printed value of the last expression.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "value",
+              "output",
+              "error",
+              "duration_ms",
+              "is_running",
+              "code",
+              "repairs"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Refresh Python REPL",
+            "presenter": "repl"
+          },
+          "doc": "Reload Python source modules in the live interpreter without restarting it. With no modules, find a single loaded module changed since the first eval or last successful refresh. Pass modules in dependency order to reload several explicitly. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.",
+          "id": "repl_refresh",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the interpreter runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": [],
+              "doc": "Loaded module names in dependency order. Empty uses the gateway snapshot.",
+              "name": "modules",
+              "required": false,
+              "type": [
+                "array",
+                "string"
+              ]
+            },
+            {
+              "default": null,
+              "doc": "Seconds to wait for the answer.",
+              "name": "timeout",
+              "required": false,
+              "type": [
+                "null",
+                "number"
+              ]
+            }
+          ],
+          "result": {
+            "description": "One evaluation in a kept REPL.",
+            "properties": {
+              "code": {
+                "default": "",
+                "description": "The evaluated code, pretty-printed when it parses.",
+                "type": "string"
+              },
+              "duration_ms": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "error": {
+                "description": "Error text; empty when the evaluation succeeded.",
+                "type": "string"
+              },
+              "id": {
+                "description": "Stable id of the REPL, usually its project directory.",
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the REPL is still available.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "output": {
+                "description": "Anything the evaluation printed.",
+                "type": "string"
+              },
+              "repairs": {
+                "default": [],
+                "description": "Structural repairs made to the code before it was evaluated.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "value": {
+                "description": "Printed value of the last expression.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "value",
+              "output",
+              "error",
+              "duration_ms",
+              "is_running",
+              "code",
+              "repairs"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Start Python REPL",
+            "presenter": "generic"
+          },
+          "doc": "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.",
+          "id": "repl_start",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the interpreter runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Install the newest versions the dependency files allow.",
+              "name": "upgrade",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "description": "A kept REPL process.",
+            "properties": {
+              "command": {
+                "description": "Command that launched it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "default": "",
+                "description": "What happened, for the transcript.",
+                "type": "string"
+              },
+              "directory": {
+                "description": "Directory the REPL runs in.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the process is alive now.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "state": {
+                "description": "One of warming, ready, busy or stopped.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "directory",
+              "command",
+              "state",
+              "is_running",
+              "detail"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Check Python REPL",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Whether this directory has a live interpreter, and what launched it.",
+          "id": "repl_status",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the interpreter runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "description": "A kept REPL process.",
+            "properties": {
+              "command": {
+                "description": "Command that launched it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "default": "",
+                "description": "What happened, for the transcript.",
+                "type": "string"
+              },
+              "directory": {
+                "description": "Directory the REPL runs in.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the process is alive now.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "state": {
+                "description": "One of warming, ready, busy or stopped.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "directory",
+              "command",
+              "state",
+              "is_running",
+              "detail"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
+            "label": "Stop Python REPL",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Stop this directory's interpreter and discard its globals. Confirm before using this to restart a live REPL. Safe when none is running.",
+          "id": "repl_stop",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the interpreter runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "description": "A kept REPL process.",
+            "properties": {
+              "command": {
+                "description": "Command that launched it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "default": "",
+                "description": "What happened, for the transcript.",
+                "type": "string"
+              },
+              "directory": {
+                "description": "Directory the REPL runs in.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the process is alive now.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "state": {
+                "description": "One of warming, ready, busy or stopped.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "directory",
+              "command",
+              "state",
+              "is_running",
+              "detail"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Run Python tests",
+            "presenter": "tests"
+          },
+          "doc": "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery, nonzero exit and detected changes during the run do not pass. With affected=true, follow local Python imports back to tests. The summary reports full project discovery when dependencies are uncertain.",
+          "id": "run_tests",
+          "parameters": [
+            {
+              "default": false,
+              "doc": "Consider the gateway snapshot; use full discovery when Python dependencies are uncertain.",
+              "name": "affected",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": false,
+              "doc": "Also measure coverage: lines, branches and gaps (coverage.py).",
+              "name": "coverage",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Project directory; inferred from paths when empty.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "aliases": [
+                "k",
+                "keywords"
+              ],
+              "default": "",
+              "doc": "Value for pytest's -k selection.",
+              "name": "keyword",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "aliases": [
+                "maxfail",
+                "max_fail"
+              ],
+              "default": 0,
+              "doc": "Stop after this many failures (pytest --maxfail); 0 runs every test.",
+              "name": "max_failures",
+              "required": false,
+              "type": "integer"
+            },
+            {
+              "aliases": [
+                "path",
+                "file",
+                "files"
+              ],
+              "default": [],
+              "doc": "Test files or directories; pytest discovers when empty.",
+              "name": "paths",
+              "required": false,
+              "type": [
+                "array",
+                "string"
+              ]
+            }
+          ],
+          "result": {
+            "description": "What a test run did.",
+            "properties": {
+              "coverage": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/sdk_9_1"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Coverage of the run; absent unless it was asked for."
+              },
+              "duration_ms": {
+                "description": "Wall time of the run in milliseconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failed": {
+                "description": "Tests that failed or errored.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failures": {
+                "items": {
+                  "$ref": "#/$defs/sdk_9_3"
+                },
+                "type": "array"
+              },
+              "is_passed": {
+                "default": false,
+                "description": "Whether the run finished with no failure.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "output": {
+                "default": "",
+                "description": "Tail of the runner's own output.",
+                "type": "string"
+              },
+              "passed": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "skipped": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total": {
+                "description": "Tests the runner executed.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "total",
+              "passed",
+              "failed",
+              "skipped",
+              "duration_ms",
+              "failures",
+              "output",
+              "is_passed",
+              "coverage"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Wait for changed files",
+            "presenter": "generic"
+          },
+          "doc": "Wait for changed paths since a revision. On timeout the revision is unchanged. An incomplete history cannot narrow work.",
+          "id": "watch_changes",
+          "parameters": [
+            {
+              "doc": "Revision from a previous snapshot.",
+              "name": "revision",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "doc": "Seconds to wait, up to 30.",
+              "name": "timeout",
+              "required": true,
+              "type": "number"
+            }
+          ],
+          "result": {
+            "description": "The wire shape from the gateway, with a schema for tool discovery.",
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "paths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "sequence": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "sequence",
+              "paths",
+              "complete"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
+        }
+      ],
+      "namespace": "py"
+    }
+  ],
+  "hooks": [
+    {
+      "handler": "before_block",
+      "id": "before_block",
+      "ops": [
+        "py3"
+      ],
+      "phase": "before"
+    },
+    {
+      "handler": "after_edit",
+      "id": "after_edit",
+      "ops": [
+        "py3"
+      ],
+      "phase": "after"
+    }
+  ],
+  "implementations": {
+    "native": {
+      "entry": "bin/vis-lang-python",
+      "protocol": {
+        "max": 1,
+        "min": 1
+      }
+    }
+  },
+  "name": "vis-lang-python",
+  "permissions": {
+    "env": [
+      "UV_CACHE_DIR",
+      "UV_PYTHON_INSTALL_DIR",
+      "POETRY_CACHE_DIR",
+      "PIP_CACHE_DIR",
+      "UV_OFFLINE"
+    ],
+    "files": [
+      {
+        "mode": "read_write",
+        "path": "${workspace}",
+        "reason": "Check and repair Python source files."
+      },
+      {
+        "mode": "read_write",
+        "path": "~/.local",
+        "reason": "Install ruff, pytest or coverage into the user site of a system Python."
+      },
+      {
+        "mode": "read_write",
+        "path": "~/Library/Python",
+        "reason": "Install ruff, pytest or coverage into the macOS user site of a system Python."
+      },
+      {
+        "mode": "read_write",
+        "path": "~/AppData/Roaming/Python",
+        "reason": "Install ruff, pytest or coverage into the Windows user site of a system Python."
+      }
+    ]
+  },
+  "prompt": "Python tools, not shell (signatures: doc(name)):\n- Format -> py.format (paths write by default; dry=True previews; source stays in memory)\n- Lint and check types -> py.check\n- Test without REPL -> py.run_tests (coverage=True: gaps per file, raw JSON via py.read_coverage(report); affected=True: full discovery when dependencies are uncertain)\n- Changed paths -> py.affected(); wait from a revision -> py.watch_changes(revision, timeout)\n- Start with project dependencies -> py.repl_start (install failures in detail)\n- Find a live REPL -> py.repl_status (it persists between calls)\n- Evaluate with project packages -> py.repl_eval (not sandbox Python); call py.repl_start if stopped\n- Refresh loaded source in place -> py.repl_refresh; existing imports and instances may need rebinding\n- End REPL -> py.repl_stop; confirm before discarding globals",
+  "settings": [
+    {
+      "default": false,
+      "id": "sync_dependencies",
+      "label": "Sync Python project dependencies",
+      "scopes": [
+        "global"
+      ],
+      "type": "boolean"
+    }
+  ],
+  "skills": [],
+  "tools": [],
+  "version": "5.0.0"
+}

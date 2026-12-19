@@ -840,6 +840,7 @@ async def proof() -> str:
             declaration: json!({"contract_version":2, "implementations":{(id):entry}, "name":"metadata", "description":"Test metadata services.", "env":["PATH"], "tools":[{"id":"proof", "doc":"Call a metadata service.", "parameters":[], "result":{"type":result}}]}),
             implementation: entry.into(),
             native_entry: None,
+            native_args: Vec::new(),
             prepared: Object::new(),
             policy: Policy { enabled: true, ..Default::default() },
             session_root: None,

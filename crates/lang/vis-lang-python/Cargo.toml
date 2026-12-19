@@ -1,0 +1,18 @@
+[package]
+name = "vis-lang-python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Python tools for Vis: Ruff formatting and checks, pytest runs and a managed project REPL."
+
+[dependencies]
+vis-extension = { path = "../../sdk/vis-extension" }
+vis-lang = { path = "../../sdk/vis-lang", features = ["manifest"] }
+serde.workspace = true
+serde_json.workspace = true
+quick-xml = "=0.38.4"
+
+[lints]
+workspace = true

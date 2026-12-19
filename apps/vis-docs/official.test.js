@@ -10,8 +10,6 @@ const officialSources = [
   ['Blockether/spel', 'extensions/vis-spel', 'vis-spel'],
   ['Blockether/vis-everystate', '', 'vis-everystate'],
   ['Blockether/vis-lang-clojure', 'extension', 'vis-lang-clojure'],
-  ['Blockether/vis-lang-javascript', '', 'vis-lang-javascript'],
-  ['Blockether/vis-lang-python', '', 'vis-lang-python'],
   ['Blockether/vis-lang-rust', '', 'vis-lang-rust'],
   ['Blockether/vis-music', '', 'vis-music'],
   ['Blockether/vis-optmem', '', 'vis-optmem'],

@@ -332,6 +332,12 @@ fn scope(globals: &Globals, project: bool) -> io::Result<(PathBuf, PathBuf)> {
 }
 
 pub(super) fn publish_in(home: &Path, directory: &Path, reviewed: &Review) -> io::Result<String> {
+    if super::built_in::reserved(&reviewed.name) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("{} is built into Vis. Nothing to install.", reviewed.name),
+        ));
+    }
     prepare_directory(directory)?;
     let target = Target::host()
         .filter(|target| target.tag() == reviewed.archive.target)

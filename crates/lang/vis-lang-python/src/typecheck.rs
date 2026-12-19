@@ -1,0 +1,293 @@
+//! Run one installed type checker after Ruff, without creating an environment.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use vis_extension::{CallContext, Error};
+use vis_lang::{Diagnostic, Level, LintResult};
+
+use crate::{errors, ruff, shell};
+
+pub(crate) const SOURCE_SKIPPED: &str = "ruff; type check skipped: source has no project file";
+const MISSING: &str = "ruff; type check skipped: no usable project pyright, mypy, or ty";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Checker {
+    Pyright,
+    Mypy,
+    Ty,
+}
+
+impl Checker {
+    const ALL: [Self; 3] = [Self::Pyright, Self::Mypy, Self::Ty];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pyright => "pyright",
+            Self::Mypy => "mypy",
+            Self::Ty => "ty",
+        }
+    }
+
+    fn configured(self, root: &Path, pyproject: &str, setup_cfg: &str) -> bool {
+        let has_table = |text: &str, name: &str| {
+            text.lines().any(|line| {
+                line.trim_start()
+                    .strip_prefix(&format!("[{name}"))
+                    .is_some_and(|rest| rest.starts_with([']', '.']))
+            })
+        };
+        let file = |name| root.join(name).is_file();
+        match self {
+            Self::Pyright => file("pyrightconfig.json") || has_table(pyproject, "tool.pyright"),
+            Self::Mypy => {
+                file("mypy.ini")
+                    || file(".mypy.ini")
+                    || has_table(pyproject, "tool.mypy")
+                    || has_table(setup_cfg, "mypy")
+            }
+            Self::Ty => file("ty.toml") || has_table(pyproject, "tool.ty"),
+        }
+    }
+
+    fn project_program(self, root: &Path) -> Option<String> {
+        let name = self.name();
+        let mut paths = Vec::new();
+        for env in [".venv", "venv"] {
+            paths.push(root.join(format!("{env}/bin/{name}")));
+            paths.push(root.join(format!("{env}/Scripts/{name}.exe")));
+        }
+        if self == Self::Pyright {
+            paths.push(root.join("node_modules/.bin/pyright"));
+            paths.push(root.join("node_modules/.bin/pyright.cmd"));
+        }
+        paths
+            .into_iter()
+            .find(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
+    }
+
+    fn argv(self, executable: String, files: &[PathBuf], root: &Path) -> Vec<String> {
+        let mut argv = vec![executable];
+        let flags: &[&str] = match self {
+            Self::Pyright => &["--outputjson"],
+            Self::Mypy => &["--output=json", "--no-incremental"],
+            Self::Ty => &["check", "--output-format", "concise", "--color", "never"],
+        };
+        argv.extend(flags.iter().map(|flag| (*flag).to_owned()));
+        if self != Self::Mypy
+            && let Some(python) = crate::interpreter::venv_python(root)
+        {
+            argv.push(
+                if self == Self::Pyright {
+                    "--pythonpath"
+                } else {
+                    "--python"
+                }
+                .into(),
+            );
+            argv.push(python.to_string_lossy().into_owned());
+        }
+        argv.extend(files.iter().map(|file| file.to_string_lossy().into_owned()));
+        argv
+    }
+
+    fn parse(self, report: &str, root: &Path) -> Option<Vec<Diagnostic>> {
+        match self {
+            Self::Pyright => {
+                let report: Value = serde_json::from_str(report).ok()?;
+                report
+                    .get("generalDiagnostics")?
+                    .as_array()?
+                    .iter()
+                    .map(|row| {
+                        let start = &row["range"]["start"];
+                        Some(diagnostic(
+                            root,
+                            row["file"].as_str().unwrap_or_default(),
+                            position(&start["line"], 1),
+                            position(&start["character"], 1),
+                            row["severity"].as_str()?,
+                            row["message"].as_str()?,
+                            row["rule"].as_str().unwrap_or_default(),
+                        ))
+                    })
+                    .collect()
+            }
+            Self::Mypy => report
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| {
+                    let row: Value = serde_json::from_str(line).ok()?;
+                    Some(diagnostic(
+                        root,
+                        row["file"].as_str().unwrap_or_default(),
+                        position(&row["line"], 0),
+                        position(&row["column"], 1),
+                        row["severity"].as_str()?,
+                        row["message"].as_str()?,
+                        row["code"].as_str().unwrap_or_default(),
+                    ))
+                })
+                .collect(),
+            Self::Ty => report
+                .lines()
+                .filter_map(|line| {
+                    let (at, finding) = line.split_once(": ")?;
+                    let (head, message) = finding.split_once("] ")?;
+                    let (severity, rule) = head.split_once('[')?;
+                    let mut fields = at.rsplitn(3, ':');
+                    let column = fields.next()?.parse().ok()?;
+                    let line = fields.next()?.parse().ok()?;
+                    let path = fields.next()?;
+                    Some(diagnostic(
+                        root, path, line, column, severity, message, rule,
+                    ))
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        }
+    }
+}
+
+fn position(value: &Value, offset: u32) -> u32 {
+    value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .map_or(0, |n| n.saturating_add(offset))
+}
+
+fn diagnostic(
+    root: &Path,
+    path: &str,
+    line: u32,
+    column: u32,
+    severity: &str,
+    message: &str,
+    rule: &str,
+) -> Diagnostic {
+    Diagnostic {
+        path: ruff::display_path(path, root),
+        line,
+        column,
+        level: match severity {
+            "error" => Level::Error,
+            "warning" => Level::Warning,
+            _ => Level::Info,
+        },
+        message: message.to_owned(),
+        rule: rule.to_owned(),
+    }
+}
+
+async fn select(cx: &CallContext, root: &Path) -> Result<Option<(Checker, String)>, Error> {
+    let pyproject = std::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
+    let setup_cfg = std::fs::read_to_string(root.join("setup.cfg")).unwrap_or_default();
+    let mut order = Checker::ALL;
+    order.sort_by_key(|checker| !checker.configured(root, &pyproject, &setup_cfg));
+    for checker in order {
+        let program = match checker.project_program(root) {
+            Some(path) => Some(path),
+            None if checker.configured(root, &pyproject, &setup_cfg) => {
+                crate::provision::find(cx, root, checker.name()).await?
+            }
+            None => None,
+        };
+        let Some(program) = program else { continue };
+        // The Python Pyright wrapper can install Node on demand.
+        if checker == Checker::Pyright && shell::which(cx, "node").await?.is_none() {
+            continue;
+        }
+        return Ok(Some((checker, program)));
+    }
+    Ok(None)
+}
+
+pub(crate) async fn combine(
+    cx: &CallContext,
+    root: &Path,
+    files: &[PathBuf],
+    mut lint: LintResult,
+) -> Result<LintResult, Error> {
+    let Some((checker, program)) = select(cx, root).await? else {
+        lint.chosen_by = MISSING.into();
+        return Ok(lint);
+    };
+    let run = vis_lang::run(cx, checker.argv(program, files, root))
+        .cwd(root)
+        .env("RAYON_NUM_THREADS", "2")
+        .env("NO_COLOR", "1")
+        .env("PYRIGHT_PYTHON_GLOBAL_NODE", "1")
+        .env("PYRIGHT_PYTHON_USE_BUNDLED_PYRIGHT", "1")
+        .env("PYRIGHT_PYTHON_IGNORE_WARNINGS", "1")
+        .env("npm_config_offline", "true")
+        .env_remove("PYRIGHT_PYTHON_FORCE_VERSION")
+        .env_remove("PYRIGHT_PYTHON_PYLANCE_VERSION")
+        .await?;
+    let found = checker.parse(&run.out, root);
+    let Some(found) =
+        found.filter(|found| run.exit_code == 0 || (run.exit_code == 1 && !found.is_empty()))
+    else {
+        return Err(errors::failed(format!(
+            "{} type check failed: {}",
+            checker.name(),
+            errors::tail(
+                if run.err.trim().is_empty() {
+                    run.out.trim()
+                } else {
+                    run.err.trim()
+                },
+                1000
+            )
+        )));
+    };
+    lint.diagnostics.extend(found);
+    lint.diagnostics
+        .sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    let mut result = LintResult::of("python", lint.files, lint.diagnostics);
+    result.command = run.command;
+    result.chosen_by = format!("ruff + {}", checker.name());
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_from_each_checker_keep_path_position_rule_and_level() {
+        let root = Path::new("/repo dir");
+        for (checker, text) in [
+            (
+                Checker::Pyright,
+                r#"{"generalDiagnostics":[{"file":"/repo dir/src/a.py","range":{"start":{"line":1,"character":2}},"severity":"error","message":"wrong type","rule":"assignment"}]}"#,
+            ),
+            (
+                Checker::Mypy,
+                r#"{"file":"src/a.py","line":2,"column":2,"severity":"error","message":"wrong type","code":"assignment"}"#,
+            ),
+            (
+                Checker::Ty,
+                "/repo dir/src/a.py:2:3: error[assignment] wrong type\nFound 1 diagnostic",
+            ),
+        ] {
+            let rows = checker.parse(text, root).unwrap();
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(
+                (&*row.path, row.line, row.column, row.level, &*row.rule),
+                ("src/a.py", 2, 3, Level::Error, "assignment")
+            );
+        }
+        assert_eq!(
+            Checker::Ty
+                .parse(
+                    r"C:\repo\a.py:2:3: warning[test] message: detail",
+                    Path::new("")
+                )
+                .unwrap()[0]
+                .path,
+            r"C:\repo\a.py"
+        );
+    }
+}

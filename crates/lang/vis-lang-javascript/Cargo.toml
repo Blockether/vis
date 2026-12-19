@@ -1,0 +1,18 @@
+[package]
+name = "vis-lang-javascript"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+roxmltree = "=0.21.3"
+tokio = { version = "=1.54.1", features = ["time", "sync", "macros", "rt"] }
+# `manifest` adds `Tool::declaration`; the gateway links the Python crate, which needs it.
+vis-extension = { path = "../../sdk/vis-extension", default-features = false, features = ["manifest"] }
+vis-lang = { path = "../../sdk/vis-lang" }
+
+[lints]
+workspace = true

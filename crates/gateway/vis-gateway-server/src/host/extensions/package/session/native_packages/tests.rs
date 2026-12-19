@@ -10,6 +10,15 @@ fn workspace() -> Scratch {
     Scratch(root)
 }
 
+/// Turn off the built-in packages in the global store of `home`.
+fn disable_built_ins(home: &Path, target: Target) {
+    for name in ["vis-lang-javascript", "vis-lang-python"] {
+        let container = native::base(&home.join("extensions"), target).join(name);
+        fs::create_dir_all(&container).unwrap();
+        fs::write(container.join(".disabled"), "").unwrap();
+    }
+}
+
 fn install(home: &Path) -> PathBuf {
     let target = Target::host().unwrap();
     let stage = workspace();
@@ -183,6 +192,39 @@ fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
 }
 
 #[test]
+fn built_in_packages_load_as_this_program_until_disabled() {
+    let home = workspace();
+    let user = workspace();
+    let target = Target::host().unwrap();
+    let pick = || {
+        super::super::pick(
+            &home.0,
+            &user.0,
+            None,
+            ConfigSources {
+                global: true,
+                project: true,
+            },
+            None,
+            (false, true),
+        )
+        .unwrap()
+    };
+    let reviewed = pick();
+    assert!(reviewed.failed.is_empty());
+    let names: Vec<_> = reviewed.snapshots.iter().map(Snapshot::name).collect();
+    assert_eq!(names, ["vis-lang-javascript", "vis-lang-python"]);
+    let program = env::current_exe().unwrap().canonicalize().unwrap();
+    for row in &reviewed.snapshots {
+        assert_eq!(row.native_entry.as_ref(), Some(&program));
+        assert_eq!(row.native_args, [built_in::WORKER_FLAG, row.name()]);
+        assert_eq!(row.programs.values().collect::<Vec<_>>(), [&program]);
+    }
+    disable_built_ins(&home.0, target);
+    assert!(pick().snapshots.is_empty());
+}
+
+#[test]
 fn native_selection_prefers_project_and_refuses_a_changed_tree() {
     let home = workspace();
     let project = workspace();
@@ -202,6 +244,7 @@ fn native_selection_prefers_project_and_refuses_a_changed_tree() {
         )
         .unwrap()
     };
+    disable_built_ins(&home.0, target);
     native::publish_in(
         &home.0,
         &home.0.join("extensions"),

@@ -1,6 +1,7 @@
 //! Bind approved packages for the selected session runtime.
 
 mod automation;
+pub(crate) mod built_in;
 mod commands;
 #[cfg(unix)]
 #[cfg_attr(
@@ -63,6 +64,8 @@ struct Snapshot {
     declaration: Value,
     implementation: String,
     native_entry: Option<PathBuf>,
+    /// The arguments of the native worker. A built-in worker names itself here.
+    native_args: Vec<String>,
     prepared: Object,
     policy: Policy,
     session_root: Option<PathBuf>,
@@ -505,6 +508,9 @@ fn pick(
             select_runtime(&source, runtime, &mut digest, &mut review, settings);
         }
         if include_native {
+            if layer == "global" {
+                built_in::select(&source, &mut review);
+            }
             native_packages::select(&source, &mut review);
         }
     }
@@ -630,6 +636,7 @@ fn select_runtime(
                 declaration,
                 implementation,
                 native_entry: None,
+                native_args: Vec::new(),
                 prepared: prepared
                     .as_object()
                     .cloned()
@@ -1303,6 +1310,7 @@ fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::wor
 struct Prepared {
     discovered: bool,
     native_entry: Option<PathBuf>,
+    native_args: Vec<String>,
     run: PathBuf,
     boot: Vec<PathBuf>,
     namespace: Namespace,
@@ -1350,6 +1358,7 @@ fn prepare(
         declaration,
         implementation,
         native_entry,
+        native_args,
         prepared,
         policy,
         session_root,
@@ -1482,6 +1491,7 @@ fn prepare(
     Ok(Prepared {
         discovered,
         native_entry,
+        native_args,
         run,
         boot,
         namespace,
@@ -1700,6 +1710,7 @@ async fn installed_worker(
             prepared.services.clone(),
             prepared.namespace.clone(),
         )
+        .with_args(prepared.native_args.clone())
     } else {
         PackageRuntime::new(
             runtime,

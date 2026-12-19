@@ -19,6 +19,10 @@ pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
         }
     };
     for (name, release) in rows {
+        // The gateway brings its own copy. An installed one is a leftover.
+        if built_in::reserved(&name) {
+            continue;
+        }
         let container = base.join(&name);
         let position = selected.binary_search_by(|row| row.name().cmp(&name));
         if disabled(&container) {
@@ -82,6 +86,7 @@ fn snapshot(
         declaration,
         implementation,
         native_entry,
+        native_args: Vec::new(),
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),
