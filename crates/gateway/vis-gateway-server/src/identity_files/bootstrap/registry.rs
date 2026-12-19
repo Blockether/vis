@@ -14,8 +14,10 @@ use std::{
 use vis_gateway_core::ports::identity::IdentityFiles;
 
 mod anchor;
+mod client_log;
 mod owner;
 pub use anchor::CredentialAnchor;
+pub use client_log::ClientLog;
 pub use owner::Invitation;
 
 const INTENT: &CStr = c"installation.intent";

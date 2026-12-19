@@ -33,6 +33,13 @@ fn identity(kind: Kind, seed: u8) -> (History, Seal) {
 }
 
 fn with_keys(kind: Kind, keys: SigningPair, backup: SigningPair) -> (History, Seal) {
+    let genesis = verified_genesis(kind, keys, backup);
+    let signer = genesis.id();
+    let seal = Seal(signer, *signer.as_bytes());
+    (History::restore(genesis, [], &seal).unwrap(), seal)
+}
+
+fn verified_genesis(kind: Kind, keys: SigningPair, backup: SigningPair) -> Genesis {
     let doc = body(
         kind,
         &keys.public_keys().unwrap(),
@@ -45,7 +52,7 @@ fn with_keys(kind: Kind, keys: SigningPair, backup: SigningPair) -> (History, Se
         epoch: 0,
         purpose,
     };
-    let genesis = Genesis::verify(
+    Genesis::verify(
         kind,
         signer,
         &doc,
@@ -54,9 +61,75 @@ fn with_keys(kind: Kind, keys: SigningPair, backup: SigningPair) -> (History, Se
             .sign(context(Purpose::GenesisRecovery), &doc)
             .unwrap(),
     )
-    .unwrap();
-    let seal = Seal(signer, *signer.as_bytes());
-    (History::restore(genesis, [], &seal).unwrap(), seal)
+    .unwrap()
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn client_log_restarts_and_fences_interrupted_or_forked_rotation() {
+    use crate::identity_files::bootstrap::ClientLog;
+    use std::fs;
+    let (_, root) = crate::host::runtime::scratch::create("vis-client-log-").unwrap();
+    let gateway = audience().gateway;
+    let genesis = || verified_genesis(Kind::Client, pair(5), pair(99));
+    let open = || ClientLog::open(&root, gateway, genesis());
+    let (mut client, mut seal) = with_keys(Kind::Client, pair(5), pair(99));
+    let id = client.id();
+    assert!(open().is_err());
+    ClientLog::provision(&root, gateway, id).unwrap();
+    assert!(ClientLog::open(&root, id, genesis()).is_err());
+    let mut log = open().unwrap();
+    assert!(open().is_err());
+    let fork = client.sign(&seal, &pair(5), &pair(8), None).unwrap();
+    let initial = seal.1;
+    for key in [5, 6] {
+        let mut r = client
+            .sign(&seal, &pair(key), &pair(key + 1), None)
+            .unwrap();
+        r.approval[0] ^= 1;
+        assert!(log.rotate(|| &r).is_err());
+        assert!(log.current(id, seal.1));
+        r.approval[0] ^= 1;
+        if key == 5 {
+            ClientLog::fail_sync_after(2);
+            assert!(log.rotate(|| &r).is_err());
+            assert!(log.history().is_err());
+            drop(log);
+            ClientLog::fail_sync_after(0);
+            assert!(open().is_err());
+            log = open().unwrap();
+        } else {
+            log.rotate(|| &r).unwrap();
+        }
+        client.apply(&mut seal, &r).unwrap();
+        assert!(log.rotate(|| &r).is_err());
+        drop(log);
+        log = open().unwrap();
+        assert!(log.current(id, seal.1));
+        assert!(!log.current(id, initial));
+        assert_eq!(log.history().unwrap().heads(), client.heads());
+    }
+    drop(log);
+    let path = root.join("client.log");
+    let pending = root.join("client.pending");
+    let saved = fs::read(&path).unwrap();
+    fs::write(&path, &saved[..96]).unwrap();
+    assert!(open().is_err());
+    fs::write(&path, saved).unwrap();
+    let mut log = open().unwrap();
+    ClientLog::fail_sync_after(0);
+    assert!(log.rotate(|| panic!("admitted before sync")).is_err());
+    assert!(log.history().is_err());
+    drop(log);
+    assert!(open().is_err());
+    assert!(ClientLog::provision(&root, gateway, id).is_err());
+    fs::rename(&pending, &path).unwrap();
+    let mut log = open().unwrap();
+    assert!(log.rotate(|| &fork).is_err());
+    assert!(log.history().is_err());
+    drop(log);
+    assert!(open().is_err());
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn audience() -> Audience {
