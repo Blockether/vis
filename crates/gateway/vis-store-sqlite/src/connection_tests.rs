@@ -2293,6 +2293,10 @@ fn audio_metadata_migrates_and_survives_transcription_and_forks() {
     assert_eq!(row.duration, Some(2.25));
     assert_eq!(row.peaks, Some(json!([0, 100, 16])));
     assert_eq!(row.transcription_status.as_deref(), Some("silent"));
+    assert_eq!(
+        store.attachment_meta(&sid, &aid, "transcription").unwrap(),
+        Some(json!({"status":"silent"}))
+    );
     store
         .save_transcription(&run, &aid, Some("words"), None)
         .unwrap();
@@ -2333,4 +2337,138 @@ fn audio_metadata_migrates_and_survives_transcription_and_forks() {
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn generation_48_preserves_attachment_fields_in_metadata() {
+    use serde_json::json;
+    use vis_store::IterationStore;
+    use vis_store::{AttachmentStore, NewAttachment, NewSession, NewTurn};
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let tid = store
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            attachments: vec![NewAttachment {
+                kind: Some("doc".into()),
+                media_type: "application/json".into(),
+                reference: Some("[FILE #3]".into()),
+                base64: Some("YWJj".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let id = store.turn_attachments(&tid).unwrap()[0].info.id.clone();
+    store.write(|db|{
+        db.execute_batch("UPDATE vis_schema SET generation=48;")?;
+        for name in ["view_id","live_invocation_id","live_activity_id","transcription","transcription_segments"] {
+            if !db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('session_attachment') WHERE name=?1)",[name],|r|r.get::<_,bool>(0))? {
+                db.execute_batch(&format!("ALTER TABLE session_attachment ADD COLUMN {name} TEXT;"))?;
+            }
+        }
+        db.execute("UPDATE session_attachment SET view_id='v',live_invocation_id='i',live_activity_id='a',transcription='hello',transcription_segments=?1",[json!([{"text":"hello","start":0,"end":1}]).to_string()])?;
+        Ok(())
+    }).unwrap();
+
+    drop(store);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    assert_eq!(
+        store.attachment_meta(&sid, &id, "live").unwrap(),
+        Some(json!({"view_id":"v","invocation_id":"i","activity_id":"a"}))
+    );
+    assert_eq!(
+        store.attachment_meta(&sid, &id, "transcription").unwrap(),
+        Some(json!({"text":"hello","segments":[{"text":"hello","start":0,"end":1}]}))
+    );
+    let row = &store.turn_attachments(&tid).unwrap()[0].info;
+    assert_eq!(row.view_id.as_deref(), Some("v"));
+    assert_eq!(
+        row.owner.as_ref().unwrap().activity_id.as_deref(),
+        Some("a")
+    );
+    assert_eq!(row.transcription.as_deref(), Some("hello"));
+    assert_eq!(
+        row.transcription_segments.as_ref().unwrap()[0]["text"],
+        "hello"
+    );
+    assert_eq!(row.kind, "doc");
+    assert_eq!(row.reference.as_deref(), Some("[FILE #3]"));
+    let columns = store
+        .read(|db| {
+            rows(
+                db,
+                "SELECT name FROM pragma_table_info('session_attachment')",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(columns.last().unwrap(), "bytes");
+    for name in [
+        "view_id",
+        "live_invocation_id",
+        "live_activity_id",
+        "transcription",
+        "transcription_segments",
+    ] {
+        assert!(!columns.iter().any(|column| column == name));
+    }
+    let iid = store
+        .iteration_append(&vis_store::NewIteration {
+            turn_id: tid,
+            attachments: vec![NewAttachment {
+                media_type: "text/html".into(),
+                view_id: row.view_id.clone(),
+                owner: row.owner.clone(),
+                transcription: row.transcription.clone(),
+                transcription_segments: row.transcription_segments.clone(),
+                base64: Some("YWJj".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let inserted = &store.iteration_attachments_meta(&iid).unwrap()[0].info;
+    assert_eq!(inserted.view_id, row.view_id);
+    assert_eq!(inserted.owner, row.owner);
+    assert_eq!(inserted.transcription, row.transcription);
+    assert_eq!(inserted.transcription_segments, row.transcription_segments);
+    store
+        .save_attachment_meta(
+            &sid,
+            &id,
+            "visualization",
+            &json!({"comment":"private-note"}),
+        )
+        .unwrap();
+    let tree = store.snapshot_tree(&sid, 1024).unwrap().unwrap();
+    assert!(!tree.to_string().contains("private-note"));
+    let (restored, _) = store
+        .restore_snapshot(
+            &tree,
+            &vis_store::RestoreSnapshot {
+                root: "/restored".into(),
+                group_id: None,
+                key: None,
+                sha256: "test".into(),
+                is_atif: false,
+            },
+        )
+        .unwrap();
+    let restored_rows = store.session_attachments_meta(&restored).unwrap();
+    assert_eq!(restored_rows.len(), 2);
+    for restored in restored_rows {
+        let info = restored.attachment.info;
+        assert_eq!(info.view_id, row.view_id);
+        assert_eq!(info.owner, row.owner);
+        assert_eq!(info.transcription, row.transcription);
+        assert_eq!(info.transcription_segments, row.transcription_segments);
+    }
 }

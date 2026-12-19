@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::schema::schema;
 use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
+/// Generation 49 groups live ownership and transcription with their attachment.
 /// Generation 48 moves audio and transcription status into attachment metadata.
 /// Generation 47 renames `session_team.busy_since` to `busy_started_at`.
 /// Generation 46 binds Council pings to the recipient and records delivery.
@@ -22,7 +23,7 @@ use crate::sql::{EMPTY, GENERATION_READ, GENERATION_TABLE, GENERATION_WRITE};
 /// generation 40 adds a key and an expiry to each sealed secret; generation 39
 /// drops the subagent model columns; generation 38 adds the sealed `secret`
 /// table; generation 37 lets sessions select a runtime by name.
-pub const GENERATION: i64 = 48;
+pub const GENERATION: i64 = 49;
 // The vendored `schema.sql` must be the generation that this store writes.
 const _: () = assert!(crate::sql::GENERATION == GENERATION);
 const WRITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -537,7 +538,7 @@ fn upgrade(db: &Connection, stored: i64) -> Result<()> {
         crate::sql::DISPLAY_REQUEST_FROM => {
             db.execute_batch(crate::sql::DISPLAY_REQUEST_UPGRADE)?
         }
-        32..=47 => (),
+        32..=48 => (),
         _ => return Err(SchemaError::mismatch(Some(stored))),
     }
     if stored < 43 {
@@ -599,6 +600,55 @@ fn migrate_attachment_metadata(db: &Connection) -> Result<()> {
                  DROP TABLE session_attachment_transcription_status;",
             )?;
     }
+    let columns = rows(
+        db,
+        "SELECT name FROM pragma_table_info('session_attachment')",
+        [],
+        |r| r.get::<_, String>(0),
+    )?;
+    for (key, fields) in [
+        (
+            "live",
+            &[
+                ("view_id", "view_id"),
+                ("invocation_id", "live_invocation_id"),
+                ("activity_id", "live_activity_id"),
+            ][..],
+        ),
+        (
+            "transcription",
+            &[
+                ("text", "transcription"),
+                ("segments", "transcription_segments"),
+            ][..],
+        ),
+    ] {
+        for &(field, column) in fields {
+            if !columns.iter().any(|name| name == column) {
+                continue;
+            }
+            let value = if field == "segments" {
+                format!("json({column})")
+            } else {
+                column.to_owned()
+            };
+            db.execute(&format!("INSERT INTO session_attachment_meta(attachment_id,key,value)
+                SELECT id,?1,json_object(?2,{value}) FROM session_attachment WHERE {column} IS NOT NULL
+                ON CONFLICT(attachment_id,key) DO UPDATE SET value=json_patch(value,excluded.value)"),
+                [key,field])?;
+            db.execute_batch(&format!(
+                "ALTER TABLE session_attachment DROP COLUMN {column}"
+            ))?;
+        }
+    }
+    db.execute_batch(
+        "INSERT INTO session_attachment_meta(attachment_id,key,value)
+         SELECT attachment_id,'transcription',json_object('status',json(value))
+         FROM session_attachment_meta WHERE key='transcription_status'
+         ON CONFLICT(attachment_id,key) DO UPDATE SET value=json_patch(value,excluded.value)
+         WHERE trim(coalesce(json_extract(value,'$.text'),''))='';
+         DELETE FROM session_attachment_meta WHERE key='transcription_status';",
+    )?;
     Ok(())
 }
 

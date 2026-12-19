@@ -299,7 +299,7 @@ fn copy_turn(
         db.execute(
             "INSERT INTO session_attachment_meta(attachment_id,key,value)
              SELECT ?2,key,value FROM session_attachment_meta
-             WHERE attachment_id=?1 AND key IN ('audio','transcription_status')",
+             WHERE attachment_id=?1 AND key IN ('audio','transcription','live')",
             params![from, to],
         )?;
     }

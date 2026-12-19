@@ -96,6 +96,25 @@ fn insert(
     mut row: Fields,
     bytes: Option<Vec<u8>>,
 ) -> Result<()> {
+    let attachment = if table == "session_attachment" {
+        let input = NewAttachment {
+            media_type: text(&row, "media_type").ok_or(INVALID)?.into(),
+            view_id: text(&row, "view_id").map(str::to_owned),
+            owner: text(&row, "live_invocation_id").map(|id| AttachmentOwner {
+                invocation_id: id.into(),
+                activity_id: text(&row, "live_activity_id").map(str::to_owned),
+            }),
+            transcription: text(&row, "transcription").map(str::to_owned),
+            transcription_segments: text(&row, "transcription_segments")
+                .map(serde_json::from_str)
+                .transpose()?,
+            transcription_status: text(&row, "transcription_status").map(str::to_owned),
+            ..Default::default()
+        };
+        Some((text(&row, "id").ok_or(INVALID)?.to_owned(), input))
+    } else {
+        None
+    };
     // SQL identifiers come only from the actual schema, never from the file.
     let statement = db.prepare_cached(&format!("SELECT * FROM {table} LIMIT 0"))?;
     let mut columns = Vec::new();
@@ -123,6 +142,9 @@ fn insert(
         &format!("INSERT INTO {table} ({names}) VALUES ({binds})"),
         params_from_iter(values),
     )?;
+    if let Some((id, input)) = attachment {
+        crate::attachments::insert_metadata(db, &id, &input)?;
+    }
     Ok(())
 }
 
@@ -158,7 +180,16 @@ impl SqliteStore {
                     let iterations = row_map(db,"SELECT * FROM session_turn_iteration WHERE session_turn_state_id=?1 ORDER BY position",&state_id)?;
                     (map(state),iterations.into_iter().map(map).collect())
                 } else { (S::Null, Vec::new()) };
-                let attachments = row_map(db,"SELECT * FROM session_attachment WHERE session_turn_soul_id=?1 ORDER BY position,id",&id)?
+                // Keep the exported fields stable. Private viewer keys stay on this gateway.
+                let attachments = row_map(db,&format!("SELECT a.*,
+                    json_extract(live.value,'$.view_id') view_id,
+                    json_extract(live.value,'$.invocation_id') live_invocation_id,
+                    json_extract(live.value,'$.activity_id') live_activity_id,
+                    json_extract(transcript.value,'$.text') transcription,
+                    json_extract(transcript.value,'$.segments') transcription_segments,
+                    json_extract(transcript.value,'$.status') transcription_status
+                    FROM session_attachment a {} WHERE a.session_turn_soul_id=?1 ORDER BY a.position,a.id",
+                    crate::attachments::METADATA),&id)?
                     .into_iter().map(|row| raw_attachment(row,&mut blobs,limit)).collect::<Result<Vec<_>>>()?;
                 turns.push(map([("soul",map(soul)),("state",state),("iterations", S::Array(iterations)),("attachments",S::Array(attachments)),("council-later-entry-ids",S::Array(vec![]))]));
             }

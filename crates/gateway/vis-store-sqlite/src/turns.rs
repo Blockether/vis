@@ -255,8 +255,8 @@ impl SqliteStore {
             if updated {
                 // Cancellation can drop ASR before the last file. No transcript will follow.
                 crate::execute_cached(db, "INSERT OR IGNORE INTO session_attachment_meta(attachment_id,key,value)
-                    SELECT id,'transcription_status',json_quote('unavailable') FROM session_attachment WHERE session_turn_soul_id=?1
-                    AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*' AND transcription IS NULL", [id])?;
+                    SELECT id,'transcription',json_object('status','unavailable') FROM session_attachment WHERE session_turn_soul_id=?1
+                    AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'", [id])?;
                 after(db)?;
             }
             Ok(updated)

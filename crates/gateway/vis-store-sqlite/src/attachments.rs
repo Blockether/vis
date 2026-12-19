@@ -19,11 +19,15 @@ const DECODE: GeneralPurpose = GeneralPurpose::new(
 );
 
 const INFO:&str="a.id,a.session_turn_soul_id,a.session_turn_iteration_id,a.tool_call_id,a.position,a.kind,a.media_type,a.filename,a.reference,a.version,
- a.audience,a.transcription,a.transcription_segments,a.storage_uri,a.size_bytes,a.queued_turn_id,a.view_id,a.live_invocation_id,a.live_activity_id,
+ a.audience,a.storage_uri,a.size_bytes,a.queued_turn_id,
+ json_extract(live.value,'$.view_id') view_id,json_extract(live.value,'$.invocation_id') live_invocation_id,
+ json_extract(live.value,'$.activity_id') live_activity_id,
+ json_extract(transcript.value,'$.text') transcription,json_extract(transcript.value,'$.segments') transcription_segments,
  json_extract(audio.value,'$.duration') duration,json_extract(audio.value,'$.peaks') peaks,
- json_extract(status.value,'$') transcription_status";
-const AUDIO:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
- LEFT JOIN session_attachment_meta status ON status.attachment_id=a.id AND status.key='transcription_status' AND a.media_type GLOB 'audio/*'";
+ json_extract(transcript.value,'$.status') transcription_status";
+pub(crate) const METADATA:&str="LEFT JOIN session_attachment_meta audio ON audio.attachment_id=a.id AND audio.key='audio' AND a.media_type GLOB 'audio/*'
+ LEFT JOIN session_attachment_meta transcript ON transcript.attachment_id=a.id AND transcript.key='transcription'
+ LEFT JOIN session_attachment_meta live ON live.attachment_id=a.id AND live.key='live'";
 
 fn info(row: &Row<'_>) -> rusqlite::Result<AttachmentInfo> {
     let iteration: Option<String> = row.get("session_turn_iteration_id")?;
@@ -110,6 +114,54 @@ struct AttachmentTarget<'a> {
     now: i64,
 }
 
+fn transcription_value(
+    text: Option<&str>,
+    segments: Option<&serde_json::Value>,
+    status: Option<&str>,
+) -> Result<String> {
+    #[derive(serde::Serialize)]
+    struct Transcription<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        segments: Option<&'a serde_json::Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<&'a str>,
+    }
+    Ok(serde_json::to_string(&Transcription {
+        text,
+        segments,
+        status,
+    })?)
+}
+
+pub(crate) fn insert_metadata(db: &Connection, id: &str, input: &NewAttachment) -> Result<()> {
+    if input.view_id.is_some() || input.owner.is_some() {
+        let mut live = match &input.owner {
+            Some(owner) => serde_json::to_value(owner)?,
+            None => serde_json::json!({}),
+        };
+        if let Some(view) = &input.view_id {
+            live["view_id"] = view.as_str().into();
+        }
+        db.execute(
+            "INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'live',?2)",
+            params![id, payload::pack(&live)?],
+        )?;
+    }
+    let text = input.transcription.as_deref().filter(|s| !s.is_empty());
+    let status = input.transcription_status.as_deref().filter(|s| {
+        input.media_type.starts_with("audio/")
+            && text.is_none_or(|t| t.trim().is_empty())
+            && matches!(*s, "silent" | "unavailable")
+    });
+    if text.is_some() || input.transcription_segments.is_some() || status.is_some() {
+        let value = transcription_value(text, input.transcription_segments.as_ref(), status)?;
+        db.execute("INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription',?2)",params![id,value])?;
+    }
+    Ok(())
+}
+
 fn insert(
     db: &Connection,
     target: &AttachmentTarget<'_>,
@@ -156,30 +208,11 @@ fn insert(
         "model" => "model",
         _ => "both",
     };
-    let transcription = input
-        .transcription
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let segments = input
-        .transcription_segments
-        .as_ref()
-        .map(payload::pack)
-        .transpose()?;
     db.execute("INSERT INTO session_attachment(id,session_turn_soul_id,session_turn_iteration_id,tool_call_id,position,kind,media_type,filename,reference,version,
-        audience,transcription,transcription_segments,storage_uri,size_bytes,compaction_pending,created_at,bytes,view_id,live_invocation_id,live_activity_id,queued_turn_id)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",params![id,target.turn,target.iteration,input.tool_call_id,target.position,
-            input.kind.as_deref().unwrap_or(default_kind),input.media_type,input.filename,input.reference,version,audience,transcription,segments,input.storage_uri,size,pending,target.now,bytes,
-            input.view_id,input.owner.as_ref().map(|o|&o.invocation_id),input.owner.as_ref().and_then(|o|o.activity_id.as_ref()),target.queued])?;
-    if input.media_type.starts_with("audio/")
-        && input
-            .transcription
-            .as_ref()
-            .is_none_or(|s| s.trim().is_empty())
-        && let Some(status @ ("silent" | "unavailable")) = input.transcription_status.as_deref()
-    {
-        db.execute("INSERT INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription_status',json_quote(?2))",params![id,status])?;
-    }
+        audience,storage_uri,size_bytes,compaction_pending,created_at,queued_turn_id,bytes)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",params![id,target.turn,target.iteration,input.tool_call_id,target.position,
+            input.kind.as_deref().unwrap_or(default_kind),input.media_type,input.filename,input.reference,version,audience,input.storage_uri,size,pending,target.now,target.queued,bytes])?;
+    insert_metadata(db, &id, input)?;
     Ok(Some(StoredAttachment {
         id,
         turn_id: target.turn.into(),
@@ -374,7 +407,7 @@ fn grouped_user_attachments(
         "WITH".into()
     };
     let sql=format!("{prefix} source AS ({source}) SELECT source.sid,{INFO},CASE WHEN ?3 IS NULL OR a.size_bytes<=?3 THEN a.bytes END bytes,a.storage_codec
-       FROM source LEFT JOIN session_attachment a ON {join} AND (?4 IS NULL OR a.id=?4) {AUDIO} ORDER BY source.sid,a.position");
+       FROM source LEFT JOIN session_attachment a ON {join} AND (?4 IS NULL OR a.id=?4) {METADATA} ORDER BY source.sid,a.position");
     for (id, value) in rows(
         db,
         &sql,
@@ -411,7 +444,7 @@ fn iteration_group<T>(
     let ids = serde_json::to_string(ids)?;
     let mut result = BTreeMap::<String, Vec<T>>::new();
     let sql = format!(
-        "SELECT {INFO},{projection} FROM session_attachment a {AUDIO} WHERE a.session_turn_iteration_id IN (SELECT value FROM json_each(?1)) ORDER BY a.session_turn_iteration_id,a.tool_call_id,a.position"
+        "SELECT {INFO},{projection} FROM session_attachment a {METADATA} WHERE a.session_turn_iteration_id IN (SELECT value FROM json_each(?1)) ORDER BY a.session_turn_iteration_id,a.tool_call_id,a.position"
     );
     for (id, value) in rows(db, &sql, [ids], |r| {
         Ok((r.get::<_, String>("session_turn_iteration_id")?, map(r)?))
@@ -423,7 +456,7 @@ fn iteration_group<T>(
 
 impl SqliteStore {
     pub fn turn_attachments(&self, turn: &str) -> vis_store::Result<Vec<Attachment>> {
-        self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {AUDIO} WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL ORDER BY a.position"),[turn],attachment))
+        self.read(|db|rows(db,&format!("SELECT {INFO},a.bytes,a.storage_codec FROM session_attachment a {METADATA} WHERE a.session_turn_soul_id=?1 AND a.session_turn_iteration_id IS NULL AND a.queued_turn_id IS NULL ORDER BY a.position"),[turn],attachment))
     }
 
     pub fn iterations_attachments(
@@ -550,7 +583,7 @@ impl AttachmentStore for SqliteStore {
                 CROSS JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
                 {THROUGH_CURRENT} {join}
                 LEFT JOIN session_turn_iteration i ON i.id=a.session_turn_iteration_id AND i.session_turn_state_id=ts.id
-                {AUDIO} WHERE a.media_type GLOB 'image/*'
+                {METADATA} WHERE a.media_type GLOB 'image/*'
                 ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position,a.rowid"),
                 params![session, current, ids], |r| {
                     let turn: Option<u64> = r.get("turn_number")?;
@@ -585,7 +618,7 @@ impl AttachmentStore for SqliteStore {
                 JOIN numbered n ON n.id=q.id
                 JOIN session_turn_iteration i ON i.session_turn_state_id=ts.id
                     AND i.position=json_extract(request.value,'$[2]')
-                {AUDIO}
+                {METADATA}
                 WHERE {ELIGIBLE} AND i.status!='running'
                     AND a.session_turn_soul_id IN (SELECT id FROM numbered)"),
                 params![session, current, requests], |r| Ok(ReplayImage {
@@ -604,25 +637,19 @@ impl AttachmentStore for SqliteStore {
         segments: Option<&serde_json::Value>,
     ) -> vis_store::Result<()> {
         let words = text.filter(|s| !s.trim().is_empty());
-        let segments = words.and(segments).map(payload::pack).transpose()?;
-        let status = if text.is_some() {
+        let status = words.is_none().then_some(if text.is_some() {
             "silent"
         } else {
             "unavailable"
-        };
+        });
+        let value = transcription_value(words, words.and(segments), status)?;
         self.write(|db| {
-            let updated = db.execute("UPDATE session_attachment SET transcription=?3, transcription_segments=?4
+            db.execute("INSERT INTO session_attachment_meta(attachment_id,key,value)
+                SELECT id,'transcription',?3 FROM session_attachment
                 WHERE id=?1 AND session_turn_iteration_id IS NULL AND media_type GLOB 'audio/*'
-                AND session_turn_soul_id=(SELECT session_turn_soul_id FROM session_turn_state WHERE id=?2 AND status='running')",
-                params![id,run,words,segments])?;
-            if updated == 0 {
-                return Ok(());
-            }
-            if words.is_some() {
-                db.execute("DELETE FROM session_attachment_meta WHERE attachment_id=?1 AND key='transcription_status'", [id])?;
-            } else {
-                db.execute("INSERT OR REPLACE INTO session_attachment_meta(attachment_id,key,value) VALUES (?1,'transcription_status',json_quote(?2))", params![id,status])?;
-            }
+                AND session_turn_soul_id=(SELECT session_turn_soul_id FROM session_turn_state WHERE id=?2 AND status='running')
+                ON CONFLICT(attachment_id,key) DO UPDATE SET value=excluded.value",
+                params![id,run,value])?;
             Ok(())
         })
     }
@@ -702,7 +729,7 @@ impl AttachmentStore for SqliteStore {
     }
 
     fn iteration_attachments_meta(&self, id: &str) -> vis_store::Result<Vec<AttachmentMeta>> {
-        self.read(|db| rows(db,&format!("SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM session_attachment a {AUDIO} WHERE a.session_turn_iteration_id=?1 ORDER BY a.tool_call_id,a.position"),[id],meta))
+        self.read(|db| rows(db,&format!("SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM session_attachment a {METADATA} WHERE a.session_turn_iteration_id=?1 ORDER BY a.tool_call_id,a.position"),[id],meta))
     }
 
     fn iterations_attachments_meta(
@@ -717,7 +744,7 @@ impl AttachmentStore for SqliteStore {
         id: &str,
     ) -> vis_store::Result<Vec<SessionAttachment<AttachmentMeta>>> {
         self.read(|db| rows(db,&format!("{CHAIN} SELECT {INFO},a.bytes IS NOT NULL has_bytes FROM chain c CROSS JOIN session_turn_soul q ON q.session_state_id=c.id
-            JOIN session_attachment a ON a.session_turn_soul_id=q.id {AUDIO} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,meta)))
+            JOIN session_attachment a ON a.session_turn_soul_id=q.id {METADATA} ORDER BY c.depth DESC,q.position,a.session_turn_iteration_id IS NOT NULL,a.position"),[id],|r|session_attachment(r,meta)))
     }
 }
 

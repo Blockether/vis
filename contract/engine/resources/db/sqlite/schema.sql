@@ -1080,12 +1080,6 @@ CREATE TABLE session_attachment (
   kind                      TEXT NOT NULL DEFAULT 'image',
   media_type                TEXT NOT NULL,
   filename                  TEXT,
-  -- A settled live view keeps the identity of the surface it replaces. NULL for
-  -- ordinary attachments.
-  view_id                   TEXT,
-  live_invocation_id        TEXT,
-  live_activity_id          TEXT,
-
   -- VERSION: artifacts with the SAME `filename` inside one session are ONE
   -- artifact iterated over time, not N loose files. The writer allocates
   -- `1 + max(version)` over the session's own rows for that name, so a rail of
@@ -1102,21 +1096,6 @@ CREATE TABLE session_attachment (
   -- NULL for attachments without a composer reference.
   reference                 TEXT,
 
-  -- TRANSCRIPTION: what a RECORDING says, in words. No provider wire carries
-  -- audio, so a voice memo is transcribed once by the local speech engine on the
-  -- turn that carried it and the words are stored beside the bytes: the model
-  -- reads them in the manifest, every player offers them under itself, and a
-  -- resumed session re-renders both without transcribing anything again. NULL for
-  -- every attachment that is not a recording, and for one nothing could read.
-  transcription             TEXT,
-
-  -- TRANSCRIPTION_SEGMENTS: the same words, cut into the lines they were spoken in,
-  -- as a JSON array of {start, end, text} with the seconds each line occupies. The
-  -- transcript alone cannot be followed while the recording plays: a player needs to
-  -- know which sentence is sounding right now, and a click on a sentence needs to
-  -- know where to seek to. NULL for every attachment that is not a recording, and
-  -- for one whose engine reported no times.
-  transcription_segments    TEXT,
   storage_uri               TEXT,
 
   -- COMPACTION_PENDING: 1 while the stored payload waits for its lossless
