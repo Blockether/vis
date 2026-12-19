@@ -96,12 +96,26 @@ impl Model {
         report: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         self.0.set_language(None).map_err(failed)?;
+        let mut opening = true;
         decode(
             pcm,
             windows,
             context,
             |part| {
                 let primary = recognize(&self.0, part)?;
+                if std::mem::take(&mut opening)
+                    && hint == Some("pl")
+                    && part.len() <= 6000 * MS
+                    && onset_ms(part) >= CHUNK_MS as usize
+                    && crate::live_language::confident(&primary).is_none_or(|lang| lang == "pl")
+                    && let Ok(candidate) = polish_stream(&self.0, part, CHUNK_MS as usize / 2)
+                    && (prefer_polish_stream(&primary, &candidate, true)
+                        || confirmed_extension(&primary, &candidate, || {
+                            polish_stream(&self.0, part, CHUNK_MS as usize * 3 / 4).ok()
+                        }))
+                {
+                    return Ok(candidate);
+                }
                 if let Some(language) = hint
                     && part.len() <= 6000 * MS
                     && retry_language(&primary, language)
@@ -117,10 +131,109 @@ impl Model {
                 }
                 Ok(primary)
             },
-            |part| stream_reading(&self.0, part),
+            |part| {
+                let auto = stream_reading(&self.0, part)?;
+                if hint == Some("pl")
+                    && part.len() <= 6000 * MS
+                    && (auto.is_empty()
+                        || auto.contains(['ą', 'ć', 'ę', 'ł', 'ń', 'ó', 'ś', 'ź', 'ż']))
+                    && let Ok(candidate) = polish_stream(&self.0, part, 80)
+                    && prefer_polish_stream(&auto, &candidate, false)
+                {
+                    return Ok(candidate);
+                }
+                Ok(auto)
+            },
             report,
         )
     }
+}
+
+fn onset_ms(part: &[f32]) -> usize {
+    part.iter()
+        .position(|v| v.abs() >= 0.025)
+        .unwrap_or(part.len())
+        / MS
+}
+
+// Shift only the decoder clock. Keep all samples, including soft consonants.
+// A long lead-in puts speech near the middle of a chunk. For tight cuts
+// leave the decoder more right context in the first chunk.
+fn polish_stream(
+    model: &vis_inference_c::Model,
+    part: &[f32],
+    offset: usize,
+) -> Result<String, vis_inference_c::Error> {
+    let chunk = CHUNK_MS as usize;
+    let padding = (offset + chunk - onset_ms(part) % chunk) % chunk;
+    let mut aligned = vec![0.; padding * MS];
+    aligned.extend_from_slice(part);
+    model.set_language(Some("pl"))?;
+    let result = stream_reading(model, &aligned);
+    model.set_language(None)?;
+    result
+}
+
+// A truncated opening has too few words for a shared suffix. Require
+// two matching words and the same text at a second frame alignment.
+fn confirmed_extension(
+    primary: &str,
+    candidate: &str,
+    retry: impl FnOnce() -> Option<String>,
+) -> bool {
+    let prefix: Vec<_> = words(primary).collect();
+    let full: Vec<_> = words(candidate).collect();
+    prefix.len() >= 2
+        && full.len() >= prefix.len() + 2
+        && full.first() == prefix.first()
+        && prefix[1..].iter().any(|w| full[1..].contains(w))
+        && !primary.contains(['"', '«', '„', '`'])
+        && !primary.contains(char::is_numeric)
+        && !candidate.contains(char::is_numeric)
+        && !prefix
+            .windows(2)
+            .any(|w| w[0].to_lowercase() == w[1].to_lowercase())
+        && crate::live_language::confident(candidate).as_deref() == Some("pl")
+        && retry().is_some_and(|text| words(&text).collect::<String>() == full.concat())
+}
+
+// Allow different word boundaries near the onset, but require agreement
+// on a run of words beyond it. Keep numbers, quotes and repetitions intact.
+fn prefer_polish_stream(primary: &str, candidate: &str, opening: bool) -> bool {
+    if crate::live_language::confident(candidate).as_deref() != Some("pl") {
+        return false;
+    }
+    let original = primary.to_lowercase();
+    let reading = candidate.to_lowercase();
+    let before: Vec<_> = words(&original).collect();
+    let after: Vec<_> = words(&reading).collect();
+    if primary.is_empty() {
+        return after.len() >= 3;
+    }
+    // The same sounds can be split differently ("tak że" / "także").
+    let agreement = if opening {
+        before.windows(4).skip(1).any(|run| {
+            let phrase = run.concat();
+            (3..=5).any(|n| after.windows(n).skip(1).any(|span| span.concat() == phrase))
+        })
+    } else {
+        after.windows(5).any(|tail| before.ends_with(tail))
+    };
+    (!opening
+        || (before.first() == after.first()
+            && after.len() + 1 >= before.len()
+            && after.concat().chars().count() > before.concat().chars().count()))
+        && !primary.contains(['"', '«', '„', '`'])
+        && before
+            .iter()
+            .filter(|w| w.contains(char::is_numeric))
+            .eq(after.iter().filter(|w| w.contains(char::is_numeric)))
+        && after.len().abs_diff(before.len()) <= 4
+        && agreement
+        && before
+            .windows(2)
+            .filter(|w| w[0] == w[1])
+            .all(|w| after.windows(2).any(|a| a == w))
 }
 
 // A short Latin-script utterance can be decoded entirely in Cyrillic.
@@ -959,6 +1072,84 @@ mod tests {
         assert!(!retry_language(primary, "ru"));
         assert!(!retry_language("Wstaw «пример» teraz.", "pl"));
         assert!(!retry_language("Switch to English.", "pl"));
+    }
+
+    #[test]
+    fn shifted_reading_keeps_quotes_numbers_and_repetitions() {
+        assert!(prefer_polish_stream(
+            "Dobra sobić, co nie, tak że da się zni.",
+            "Dobra zrobić, co nie, także da się z tym",
+            true
+        ));
+        let candidate = "Żeby działać trwał, że to po prostu działa tak wolno.";
+        assert!(prefer_polish_stream(
+            "It should be jall fast and lislak, że to po prostu działa tak wolno.",
+            candidate,
+            false
+        ));
+        for original in [
+            "Test 45, że to po prostu działa tak wolno.",
+            "„Fast”, że to po prostu działa tak wolno.",
+            "Dużo dużo, że to po prostu działa tak wolno.",
+            "Please check that the microphone is working.",
+            "Wszystko działa tak wolno.",
+        ] {
+            assert!(
+                !prefer_polish_stream(original, candidate, false),
+                "{original}"
+            );
+        }
+    }
+
+    #[test]
+    fn short_polish_opening_and_blank_fallback_keep_the_session_language() {
+        let (Some(home), Some(dir)) = (
+            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
+            std::env::var_os("VIS_INFER_OPENING_DIR"),
+        ) else {
+            return;
+        };
+        let worker = crate::speech::Worker::new(Path::new(&home));
+        let session = vis_gateway_core::ports::DictationSession {
+            id: "opening".into(),
+            title: Some("Panel domowej szklarni w Visie".into()),
+        };
+        let mut errors = Vec::new();
+        for name in [
+            "webkitAgain",
+            "wkSparse",
+            "crSparse",
+            "webkitWarm",
+            "chromiumWarm",
+            "webkitA",
+            "chromiumA",
+            "chromiumFixedA",
+            "webkitFixedA",
+            "webkitFinal",
+            "chromiumFinal",
+        ] {
+            for n in 0..2 {
+                let wav = std::fs::read(Path::new(&dir).join(format!("{name}{n}.wav"))).unwrap();
+                let row = worker
+                    .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
+                    .unwrap();
+                let text = row["text"].as_str().unwrap();
+                let ok = if n == 0 {
+                    text.starts_with("Dobra zrobić")
+                        && text.contains("co nie")
+                        && text.contains("da się")
+                } else {
+                    text.starts_with("Żeby")
+                        && text.contains("po prostu działa tak wolno")
+                        && !text.contains("fast")
+                        && !text.contains(" and ")
+                };
+                if !ok {
+                    errors.push(format!("{name}{n}: {text}"));
+                }
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
     }
 
     #[test]
