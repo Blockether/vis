@@ -9,6 +9,29 @@ impl Directory {
     }
 }
 
+#[test]
+fn assignments_commit_as_one_gateway_snapshot() {
+    let dir = Directory::new();
+    let mut db = dir.open();
+    let row = |scope, generation| Assignment {
+        scope,
+        session: "session",
+        subject: "alice",
+        membership: NonZeroU64::MIN,
+        incarnation: NonZeroU64::new(generation).unwrap(),
+    };
+    db.reconcile("a", &[row("one", 1), row("two", 2)]).unwrap();
+    db.reconcile("b", &[row("one", 1)]).unwrap();
+    assert!(db.reconcile("a", &[row("one", 2), row("two", 1)]).is_err());
+    drop(db);
+    let mut db = dir.open();
+    db.reconcile("a", &[row("one", 1), row("two", 2)]).unwrap();
+    db.reconcile("a", &[]).unwrap();
+    assert!(db.reconcile("a", &[row("one", 1)]).is_err());
+    db.reconcile("b", &[row("one", 1)]).unwrap();
+    db.reconcile("a", &[row("one", 2)]).unwrap();
+}
+
 fn key(digest: &[u8; 32]) -> Revision<'_> {
     Revision {
         gateway: "gateway",

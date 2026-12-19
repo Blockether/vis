@@ -24,7 +24,7 @@ fn bindings() -> Vec<Binding> {
 }
 
 fn replace(db: &mut Archive, grants: Vec<Grant>) {
-    db.replace_bound(grants, bindings());
+    db.replace_bound(grants, bindings()).unwrap();
 }
 
 fn entry() -> NewCouncilEntry {
@@ -98,6 +98,21 @@ fn restart_resolves_only_the_original_revision_from_current_grants() {
         );
         assert_eq!(read(&db, id + 1), None);
         assert_eq!(read(&db, id), Some(s.bytes().to_vec()));
+        let grants = || vec![grant("reader", Fetch, d)];
+        let mut removed = bindings();
+        removed.remove(1);
+        db.replace_bound(grants(), removed).unwrap();
+        assert_eq!(read(&db, id), None);
+        drop(db);
+        let mut db = Archive::open(dir, "gateway").unwrap();
+        assert!(db.replace_bound(grants(), bindings()).is_err());
+        assert_eq!(read(&db, id), None);
+        let mut rows = bindings();
+        rows[1].incarnation = NonZeroU64::new(2).unwrap();
+        db.replace_bound(grants(), rows).unwrap();
+        assert_eq!(read(&db, id), None);
+        assert!(db.replace_bound(grants(), bindings()).is_err());
+        assert_eq!(read(&db, id), None);
     });
 }
 
@@ -146,6 +161,9 @@ fn grants_alone_do_not_bind_sessions_to_users() {
         for index in [0, 1] {
             for change in 0..6 {
                 let mut rows = bindings();
+                for row in &mut rows {
+                    row.incarnation = NonZeroU64::new((index * 6 + change + 1) as u64).unwrap();
+                }
                 match change {
                     0 => rows[index].gateway = "elsewhere".into(),
                     1 => rows[index].scope = "space:b".into(),
@@ -154,12 +172,20 @@ fn grants_alone_do_not_bind_sessions_to_users() {
                     4 => rows[index].expires_at = 0,
                     _ => rows.push(bindings().remove(index)),
                 }
-                db.replace_bound(grants(), rows);
+                let result = db.replace_bound(grants(), rows);
+                assert_eq!(result.is_err(), matches!(change, 0 | 4 | 5));
                 assert!(send(&db).is_err());
             }
         }
         assert!(council.council_replay("sending", "once").unwrap().is_none());
-        replace(&mut db, grants());
+        let current = || {
+            let mut rows = bindings();
+            for row in &mut rows {
+                row.incarnation = NonZeroU64::new(13).unwrap();
+            }
+            rows
+        };
+        db.replace_bound(grants(), current()).unwrap();
         let id = send(&db).unwrap();
         let read = |db: &Archive, subject| {
             db.read_attachment(
@@ -169,17 +195,26 @@ fn grants_alone_do_not_bind_sessions_to_users() {
                 |_| panic!("reassigned session"),
             )
         };
-        let mut rows = bindings();
+        let mut rows = current();
         rows[1].subject = "other".into();
-        db.replace_bound(grants(), rows);
+        assert!(db.replace_bound(grants(), rows).is_err());
+        assert!(read(&db, "reader").is_err());
+        let mut rows = current();
+        rows[0].incarnation = NonZeroU64::new(14).unwrap();
+        db.replace_bound(grants(), rows).unwrap();
+        assert!(send(&db).is_err());
+        let mut rows = current();
+        rows[0].incarnation = NonZeroU64::new(14).unwrap();
+        rows[1].incarnation = NonZeroU64::new(14).unwrap();
+        rows[1].subject = "other".into();
+        db.replace_bound(grants(), rows).unwrap();
         assert!(read(&db, "reader").is_err());
         assert!(read(&db, "other").is_err());
-        for index in [0, 1] {
-            let mut rows = bindings();
-            rows[index].incarnation = second;
-            db.replace_bound(grants(), rows);
-            assert!(send(&db).is_err());
-        }
+        let mut rows = current();
+        rows[0].incarnation = NonZeroU64::new(14).unwrap();
+        rows[1].incarnation = NonZeroU64::new(15).unwrap();
+        db.replace_bound(grants(), rows).unwrap();
+        assert!(send(&db).is_err());
         assert!(read(&db, "reader").is_err());
         db.replace(grants());
         assert!(read(&db, "reader").is_err());
@@ -255,13 +290,15 @@ fn only_the_addressed_session_can_use_the_message_reference() {
         let membership = NonZeroU64::new(2).unwrap();
         let mut rows = bindings();
         rows[1].membership = membership;
+        rows[1].incarnation = membership;
         db.replace_bound(
             vec![Grant {
                 membership,
                 ..grant("reader", Fetch, d)
             }],
             rows,
-        );
+        )
+        .unwrap();
         let rejoined = Session {
             id: "receiving",
             request: db

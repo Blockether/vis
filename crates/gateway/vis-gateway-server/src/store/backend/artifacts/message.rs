@@ -65,9 +65,31 @@ fn fingerprint(sender: &str, message_hash: &str, descriptor: &Descriptor) -> Res
 }
 
 impl Archive {
-    pub(in crate::store) fn replace_bound(&mut self, grants: Vec<Grant>, bindings: Vec<Binding>) {
-        self.replace(grants);
+    /// Supply all current sessions for this gateway, not just grant holders.
+    /// On any failure invalidate queued requests and leave no authority installed.
+    pub(in crate::store) fn replace_bound(
+        &mut self,
+        grants: Vec<Grant>,
+        bindings: Vec<Binding>,
+    ) -> Result<()> {
+        self.replace(Vec::new());
+        let mut assignments = Vec::with_capacity(bindings.len());
+        for row in &bindings {
+            if row.gateway != self.gateway || !live(row.expires_at) {
+                return Err(denied());
+            }
+            assignments.push(vis_store_sqlite::artifacts::Assignment {
+                scope: &row.scope,
+                session: &row.id,
+                subject: &row.subject,
+                membership: row.membership,
+                incarnation: row.incarnation,
+            });
+        }
+        self.db.reconcile(&self.gateway, &assignments)?;
+        self.grants = grants;
         self.bindings = bindings;
+        Ok(())
     }
 
     fn bind(&self, session: &mut Session<'_>) -> Result<NonZeroU64> {

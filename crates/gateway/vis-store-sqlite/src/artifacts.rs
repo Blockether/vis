@@ -54,6 +54,22 @@ impl Revision<'_> {
     }
 }
 
+/// A verified host assignment. Incarnations increase per gateway, scope and
+/// session ID. This ledger rejects rollback; it never grants access by itself.
+pub struct Assignment<'a> {
+    pub scope: &'a str,
+    pub session: &'a str,
+    pub subject: &'a str,
+    pub membership: NonZeroU64,
+    pub incarnation: NonZeroU64,
+}
+
+impl std::fmt::Debug for Assignment<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Assignment").finish_non_exhaustive()
+    }
+}
+
 pub struct Artifacts(Connection);
 
 impl std::fmt::Debug for Artifacts {
@@ -85,8 +101,73 @@ impl Artifacts {
                 PRIMARY KEY(gateway,publisher,scope,name,revision),
                 FOREIGN KEY(gateway,publisher,scope,digest) REFERENCES content(gateway,publisher,scope,digest)
             ) STRICT;
+            CREATE TABLE IF NOT EXISTS session_binding (
+                gateway TEXT NOT NULL, scope TEXT NOT NULL, session_id TEXT NOT NULL,
+                subject TEXT NOT NULL, membership INTEGER NOT NULL CHECK(membership>0),
+                incarnation INTEGER NOT NULL CHECK(incarnation>0),
+                active INTEGER NOT NULL CHECK(active IN (0,1)),
+                PRIMARY KEY(gateway,scope,session_id)
+            ) STRICT;
             COMMIT;")?;
         Ok(Self(db))
+    }
+
+    /// Record one complete gateway snapshot under the host's authority lock.
+    /// Absence retires an assignment permanently, even across a restart.
+    pub fn reconcile(&mut self, gateway: &str, assignments: &[Assignment<'_>]) -> Result<()> {
+        let invalid = || Error::Invalid("Invalid artifact session assignment");
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut seen = std::collections::BTreeSet::new();
+        for row in assignments {
+            if [gateway, row.scope, row.session, row.subject]
+                .iter()
+                .any(|id| {
+                    id.is_empty()
+                        || id.len() > 256
+                        || id.trim() != *id
+                        || id.chars().any(char::is_control)
+                })
+                || !seen.insert((row.scope, row.session))
+            {
+                return Err(invalid());
+            }
+            let changed = tx.execute("INSERT INTO session_binding
+                (gateway,scope,session_id,subject,membership,incarnation,active) VALUES(?,?,?,?,?,?,1)
+                ON CONFLICT(gateway,scope,session_id) DO UPDATE SET
+                    subject=excluded.subject, membership=excluded.membership,
+                    incarnation=excluded.incarnation, active=1
+                WHERE excluded.incarnation>incarnation OR
+                    (excluded.incarnation=incarnation AND active=1
+                     AND excluded.subject=subject AND excluded.membership=membership)",
+                params![gateway,row.scope,row.session,row.subject,row.membership.get(),row.incarnation.get()])?;
+            if changed != 1 {
+                return Err(invalid());
+            }
+        }
+        let mut retired = Vec::new();
+        {
+            let mut query = tx.prepare(
+                "SELECT scope,session_id FROM session_binding WHERE gateway=? AND active=1",
+            )?;
+            let mut rows = query.query([gateway])?;
+            while let Some(row) = rows.next()? {
+                let scope: String = row.get(0)?;
+                let session: String = row.get(1)?;
+                if !seen.contains(&(scope.as_str(), session.as_str())) {
+                    retired.push((scope, session));
+                }
+            }
+        }
+        for (scope, session) in retired {
+            tx.execute(
+                "UPDATE session_binding SET active=0 WHERE gateway=? AND scope=? AND session_id=?",
+                params![gateway, scope, session],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Only the immediate successor can commit. Do not expose whether a blob
