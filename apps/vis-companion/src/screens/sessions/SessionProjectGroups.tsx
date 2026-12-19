@@ -46,7 +46,7 @@ import {
   DotsIcon,
   FolderPlusIcon,
   LoadingIcon,
-  PlusIcon,
+  FolderIcon,
   NewGroupIcon,
   NewSessionIcon,
   PaletteIcon,
@@ -2418,7 +2418,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       <SessionRow
         key={session.id}
         session={session}
-        paper="panel"
+        inProject
         group={groupById.get(typeof session.group_id === 'string' ? session.group_id : '') ?? null}
         draft={drafts[draftMessageKey(base, session.id)] ?? EMPTY_DRAFT_MESSAGE}
         conn={conn}
@@ -2486,7 +2486,7 @@ export const ProjectGroup = memo(function ProjectGroup({
         only two a jump can be sure of: which machine, and which root. */}
       <section
         ref={sectionRef}
-        // Adjacent projects meet at the next header rule, without empty page between them.
+        className="bg-panel mouse:mb-1.5"
         aria-label={`${project} sessions${isPicked ? ', selected' : ''}`}
         data-selected={isPicked || undefined}
         data-machine={machineKey(conn)}
@@ -2505,13 +2505,13 @@ export const ProjectGroup = memo(function ProjectGroup({
         >
           {isRenamingProject && projectActions ? (
             <span className="flex min-w-0 flex-1 items-center pl-4 pr-2 mouse:pr-2.5">
-              <span aria-hidden className={`mr-2 ${LIST_MARK}`}>
-                <ChevronIcon open={isShowing} className="size-3.5 text-dialog-hint" />
+              <span aria-hidden className={`mr-2 ${LIST_MARK} [&_svg]:size-3.5`}>
+                <FolderIcon open={isShowing} />
               </span>
               <NameField
                 name={project}
                 noun="project"
-                face="text-body font-bold text-white"
+                face="text-body font-semibold text-white"
                 onRename={(name) => projectActions.rename(conn, group, name)}
                 onCancel={() => setIsRenamingProject(false)}
               />
@@ -2529,8 +2529,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               }}
             />
           )}
-          <HeaderActions align="center">
-            {/* The plus is on the project itself: starting work is never behind a menu. */}
+          <span className="flex shrink-0 items-center gap-4 pr-4">
             <Button
               size="icon"
               variant="ghost"
@@ -2541,7 +2540,7 @@ export const ProjectGroup = memo(function ProjectGroup({
             >
               {creating?.at === creationKey(base, root)
                 ? <LoadingIcon className="size-3.5" />
-                : <PlusIcon className="size-3.5" />}
+                : <NewSessionIcon className="size-3.5" />}
             </Button>
             <Button
               size="icon"
@@ -2554,7 +2553,7 @@ export const ProjectGroup = memo(function ProjectGroup({
             >
               <DotsIcon className="size-3.5" />
             </Button>
-          </HeaderActions>
+          </span>
         </SectionHeader>
         {dropFailure && (
           <p role="alert" className="border-b border-edge px-4 py-3 font-mono text-meta text-danger">
@@ -2565,7 +2564,8 @@ export const ProjectGroup = memo(function ProjectGroup({
         <CollapsibleContent open={paintsSets}>
           <div
             ref={rowsRef}
-            className="bg-set-sessions pb-2"
+            data-project-rows=""
+            className="bg-panel pb-2 mouse:pb-0"
           >
             {groupView.isPainted && (
               <div>

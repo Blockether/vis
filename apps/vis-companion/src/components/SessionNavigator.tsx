@@ -26,7 +26,9 @@ import {
   NewSessionIcon,
   PlusIcon,
   SearchIcon,
-  ViewOptionsIcon,
+  DropdownChevronIcon,
+  FolderIcon,
+  FolderPlusIcon,
 } from './icons';
 import { DropdownMenu } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
@@ -398,17 +400,12 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span className="pointer-events-none relative min-w-0 flex-1" title={name}>
-        <span className="block truncate text-body font-medium text-white">
-          {name}
-        </span>
+      <span aria-hidden className={`pointer-events-none mr-2 ${LIST_MARK} [&_svg]:size-3.5`}>
+        <FolderIcon open={disclosure?.isOpen ?? false} />
       </span>
-      {/* The fold mark trails the name. A pointer sees it only over the header. */}
-      {disclosure && (
-        <span className={`pointer-events-none relative ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
-          <ChevronIcon open={disclosure.isOpen} className="size-3.5 text-dialog-hint" />
-        </span>
-      )}
+      <span className="pointer-events-none relative min-w-0 flex-1 truncate text-body font-semibold text-white" title={name}>
+        {name}
+      </span>
       {counts && (
         <span className={`pointer-events-none relative ml-2 ${HEADER_COUNTS}`}>
           {counts}
@@ -884,7 +881,7 @@ export function MachineProjectsButton({
       title={title}
       onClick={(event) => onPress(event.currentTarget)}
     >
-      <PlusIcon className="size-4" />
+      <FolderPlusIcon className="size-3.5" />
     </Button>
   );
 }
@@ -968,21 +965,21 @@ export function ProjectsHeader({
       aria-label="Projects"
       className="flex min-h-10 shrink-0 items-center gap-1 bg-panel pl-4 mouse:min-h-8"
     >
-      <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium text-dialog-hint">
-        Projects
-      </span>
-      <span className={`flex shrink-0 items-center gap-1 ${ICON_END}`}>
+      <span className="flex min-w-0 flex-1 items-center">
         <DropdownMenu
           label="Project list options"
           variant="band"
-          align="end"
-          icon={<ViewOptionsIcon className="size-4" />}
+          align="start"
+          className="gap-1 font-mono text-ui font-medium text-dialog-hint"
+          icon={<span className="flex items-center gap-1">Projects<DropdownChevronIcon className="size-3" /></span>}
           items={[
             { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-3.5" /> },
             { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-3.5" /> },
           ]}
           onSelect={(id) => onFoldAll(id === 'expand')}
         />
+      </span>
+      <span className="flex shrink-0 items-center pr-4">
         {children}
       </span>
     </div>

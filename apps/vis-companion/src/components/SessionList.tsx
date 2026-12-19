@@ -33,6 +33,7 @@ import {
   DownloadIcon,
   FolderPlusIcon,
   ForkIcon,
+  LoadingIcon,
   PencilIcon,
   ProjectsIcon,
   PinIcon,
@@ -198,6 +199,7 @@ export type SessionRowDeletion =
  * instead of after the screen mounts behind its own burst of requests.
  */
 function SessionRowSurface({
+  inProject,
   isEditing,
   isCurrent,
   isPreviewed = false,
@@ -208,6 +210,7 @@ function SessionRowSurface({
   onSelectionClick,
   children,
 }: {
+  inProject: boolean;
   isEditing: boolean;
   /** This session is the one standing open in the pane beside the list. */
   isCurrent: boolean;
@@ -221,13 +224,13 @@ function SessionRowSurface({
   onSelectionClick?: (event: MouseEvent<HTMLButtonElement>) => boolean;
   children: ReactNode;
 }) {
-  const layout =
-    // A grouped row stands beside its 4px rail (`--row-rail`); its text still starts 16px from the edge.
-    // EVEN GAPS on the right: star, age, chevron and menu stand 28px apart, ink to ink.
-    // The chevron and menu pitch belongs to HeaderActions, shared with every header, so
-    // the row matches it: the age fits its text, a 27px grid gap plus the star's 1px inset
-    // before it, and 14px (16px with a mouse) plus the chevron button's padding after it.
-    'flex min-h-10 min-w-0 flex-1 items-center py-1 pl-[calc(1rem-var(--row-rail,0px))] pr-3.5 text-left mouse:min-h-7 mouse:py-0 mouse:pr-4';
+  // The project inset (8px) and row padding (30px) align titles with the folder name.
+  const layout = cn(
+    'flex min-h-10 min-w-0 flex-1 items-center py-1 text-left mouse:py-0',
+    inProject
+      ? 'pl-[calc(30px-var(--row-rail,0px))] pr-2 mouse:min-h-[30px]'
+      : 'pl-[calc(1rem-var(--row-rail,0px))] pr-3.5 mouse:min-h-7 mouse:pr-4',
+  );
   const [isPressed, setIsPressed] = useState(false);
   useEffect(() => {
     if (!isPressed) return;
@@ -358,6 +361,104 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
 const OFFSCREEN_ROW_CLASS =
   '[contain-intrinsic-height:auto_50px] mouse:[contain-intrinsic-height:auto_46px] mouse:@3xl:[contain-intrinsic-height:auto_32px] in-data-rows-settled:[content-visibility:auto]';
 
+function SessionStatusDot({ status, inProject }: { status: string; inProject: boolean }) {
+  const pulse = status === 'LIVE' || status.startsWith('HITL');
+  return (
+    <span
+      data-session-status-dot
+      aria-hidden="true"
+      className={cn(
+        'size-1.5',
+        inProject && 'rounded-full',
+        status === 'IDLE' ? 'border border-current' : 'bg-current',
+        pulse && 'animate-pulse motion-reduce:animate-none',
+      )}
+    />
+  );
+}
+
+function SessionStatusMark({ status, inProject, renameBusy }: {
+  status: string;
+  inProject: boolean;
+  renameBusy: boolean;
+}) {
+  if (inProject && status === 'IDLE') return null;
+  const inputDescription =
+    !renameBusy && status.startsWith('HITL') ? status.replace('HITL', 'Input needed') : undefined;
+  return (
+    <span
+      data-session-status
+      title={
+        status === 'DIRTY'
+          ? "Unsent message waiting in this session's composer"
+          : inputDescription ?? status
+      }
+      className={`grid shrink-0 place-items-center ${inProject ? 'size-3.5' : 'size-1.5'} ${sessionStatusTone(status)}`}
+    >
+      {inProject && status === 'LIVE' ? (
+        <LoadingIcon className="size-3.5 text-dialog-hint" />
+      ) : (
+        <SessionStatusDot status={status} inProject={inProject} />
+      )}
+      {status !== 'IDLE' && (
+        <span className="sr-only" aria-hidden={inputDescription ? true : undefined}>{status}</span>
+      )}
+      {inputDescription && <span className="sr-only">{inputDescription}</span>}
+    </span>
+  );
+}
+
+// Project rows put status after the title. Other lists keep their fixed columns.
+function SessionRowContent({
+  inProject, status, isStarred, renameBusy, timestamp, children,
+}: {
+  inProject: boolean;
+  status: string;
+  isStarred: boolean;
+  renameBusy: boolean;
+  timestamp?: string;
+  children: ReactNode;
+}) {
+  const statusMark = <SessionStatusMark status={status} inProject={inProject} renameBusy={renameBusy} />;
+  return (
+    <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-2' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5'}>
+      <span className="col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-1.5">
+        {!inProject && statusMark}
+        {children}
+      </span>
+      {(!inProject || isStarred || renameBusy) && (
+        <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-2 justify-self-end">
+          <span
+            data-session-favorite-slot
+            className="grid size-3.5 shrink-0 place-items-center"
+            aria-hidden={!isStarred}
+          >
+            {isStarred && (
+              <>
+                <PinIcon filled className="size-3" />
+                <span className="sr-only">Pinned</span>
+              </>
+            )}
+          </span>
+          {renameBusy && (
+            <span role="status" className="font-mono text-chip font-bold tracking-[0.08em] text-dialog-hint">
+              Saving
+            </span>
+          )}
+        </span>
+      )}
+      <span
+        data-session-age
+        className={cn('col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums', inProject && 'mouse:hidden mouse:group-hover/session:block mouse:group-focus-within/session:block')}
+        title={formatExact(timestamp)}
+      >
+        {rowAge(timestamp)}
+      </span>
+      {inProject && statusMark}
+    </span>
+  );
+}
+
 export const SessionRow = memo(function SessionRow({
   session,
   group,
@@ -373,6 +474,7 @@ export const SessionRow = memo(function SessionRow({
   onSelectionClick,
   dragIds,
   isDraggable,
+  inProject = false,
   paper = 'panel',
 }: {
   session: Session;
@@ -415,6 +517,7 @@ export const SessionRow = memo(function SessionRow({
    */
   isDraggable?: boolean;
   /** Project sessions use their set's paper; other lists keep their panel paper. */
+  inProject?: boolean;
   paper?: 'panel' | 'set-sessions';
 }) {
   const timestamp = session.modified_at ?? session.created_at;
@@ -461,20 +564,18 @@ export const SessionRow = memo(function SessionRow({
   const renameSavingRef = useRef(false);
   const skipRenameBlurRef = useRef(false);
   const selectRenameOnFocusRef = useRef(false);
-  const inputDescription =
-    !renameBusy && status.startsWith('HITL') ? status.replace('HITL', 'Input needed') : undefined;
   const beginRename = useCallback(() => {
     if (renameSavingRef.current) return;
     skipRenameBlurRef.current = false;
     selectRenameOnFocusRef.current = true;
     setRenameError('');
     setRenameDraft(session.title?.trim() ?? '');
-  }, [session.title, setRenameError]);
+  }, [session.title, setRenameDraft, setRenameError]);
   const cancelRename = useCallback(() => {
     selectRenameOnFocusRef.current = false;
     setRenameError('');
     setRenameDraft(null);
-  }, [setRenameError]);
+  }, [setRenameDraft, setRenameError]);
   const commitRename = useCallback(async () => {
     if (renameDraft === null || renameSavingRef.current) return;
     const next = renameDraft.trim();
@@ -499,7 +600,7 @@ export const SessionRow = memo(function SessionRow({
     }
     renameSavingRef.current = false;
     setRenameBusy(false);
-  }, [cancelRename, commands, conn, renameDraft, session, setRenameError]);
+  }, [cancelRename, commands, conn, renameDraft, session, setRenameBusy, setRenameDraft, setRenameError]);
 
   const [forkBusy, setForkBusy] = useState(false);
   const [forkError, setForkError] = useState('');
@@ -659,7 +760,7 @@ export const SessionRow = memo(function SessionRow({
             }
           : undefined
       }
-      className={`${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
+      className={`${inProject ? 'group/session mx-2' : ''} ${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
     >
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
           with a caret. Metadata, status, and disclosure do not blink out around it. */}
@@ -749,6 +850,10 @@ export const SessionRow = memo(function SessionRow({
                   onCheckedChange={() => onPick(session.id)}
                 />
               </span>
+            ) : inProject ? (
+              <span className={cn('flex items-center pr-2', !statsOpen && 'mouse:sr-only mouse:group-hover/session:not-sr-only mouse:group-focus-within/session:not-sr-only')}>
+                {disclosure}
+              </span>
             ) : <HeaderActions align="center">{disclosure}</HeaderActions>
           }
         >
@@ -761,6 +866,7 @@ export const SessionRow = memo(function SessionRow({
               </span>
             )}
             <SessionRowSurface
+              inProject={inProject}
               isEditing={renameDraft !== null && !renameBusy}
               isCurrent={isOpen}
               isPreviewed={isPreviewed}
@@ -786,128 +892,72 @@ export const SessionRow = memo(function SessionRow({
                   : onSelectionClick ? (event) => onSelectionClick(session.id, event) : undefined
               }
             >
-              {/* Narrow lists stack metadata under the title. The container, not the
-                  viewport, selects the full-width table so desktop sidebars stay readable.
-                  The favorite shares the status cluster; no leading mark indents the title. */}
-              <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5">
-                {/* The NAME, and nothing but the name. The badges used to ride inside this
-              cell, so every row started its flags at a different x — the longer the
-              title, the further right its `NEW` — and a long title pushed them off
-              the line entirely. They have their own column now. */}
-                <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
-                  {/* THE STATUS is a dot before the title, so titles start at one x and the right
-                      edge carries only star and age. The word stays for screen readers and the
-                      tooltip. IDLE and ARCHIVED share grey ink, so IDLE's dot is hollow. */}
-                  <span
-                    data-session-status
-                    title={
-                      status === 'DIRTY'
-                        ? "Unsent message waiting in this session's composer"
-                        : inputDescription ?? status
-                    }
-                    className={`grid size-1.5 shrink-0 place-items-center ${sessionStatusTone(status)}`}
-                  >
-                    <span
-                      data-session-status-dot
-                      aria-hidden="true"
-                      className={`size-1.5 ${status === 'IDLE' ? 'border border-current' : 'bg-current'} ${live || status.startsWith('HITL') ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-                    />
-                    {/* IDLE is the quiet default: the dot shows it, and a screen reader hears nothing. */}
-                    {status !== 'IDLE' && (
-                      <span className="sr-only" aria-hidden={inputDescription ? true : undefined}>{status}</span>
-                    )}
-                    {inputDescription && <span className="sr-only">{inputDescription}</span>}
-                  </span>
-                  {/* THE LEAF is the one line a human wrote. It keeps the same
-                JetBrains Mono face as the whole app. Its 12px medium type completes
-                the hierarchy below the larger machine, project and set names, while
-                every fact beside it steps down to the metadata scale. A list is mostly
-                titles, so one step down is one more row in the same glass. */}
-                  {renameDraft !== null && !renameBusy ? (
-                    <EditableNameField
-                      ref={renameInputRef}
-                      autoFocus
-                      aria-label={`Rename ${title}`}
-                      autoCapitalize="sentences"
-                      autoCorrect="off"
-                      face="text-body font-medium text-white placeholder:text-white/45"
-                      fit="track"
-                      placeholder="Untitled session"
-                      value={renameDraft}
-                      onBlur={() => {
-                        if (skipRenameBlurRef.current) {
-                          skipRenameBlurRef.current = false;
-                          return;
-                        }
+              <SessionRowContent
+                inProject={inProject}
+                status={status}
+                isStarred={isStarred}
+                renameBusy={renameBusy}
+                timestamp={timestamp}
+              >
+                {renameDraft !== null && !renameBusy ? (
+                  <EditableNameField
+                    ref={renameInputRef}
+                    autoFocus
+                    aria-label={`Rename ${title}`}
+                    autoCapitalize="sentences"
+                    autoCorrect="off"
+                    face="text-body font-medium text-white placeholder:text-white/45"
+                    fit="track"
+                    placeholder="Untitled session"
+                    value={renameDraft}
+                    onBlur={() => {
+                      if (skipRenameBlurRef.current) {
+                        skipRenameBlurRef.current = false;
+                        return;
+                      }
+                      void commitRename();
+                    }}
+                    onFocus={(event) => {
+                      if (!selectRenameOnFocusRef.current) return;
+                      selectRenameOnFocusRef.current = false;
+                      const field = event.currentTarget;
+                      const end = field.value.length;
+                      if (!hasHardwarePointer()) {
+                        field.setSelectionRange(end, end);
+                        return;
+                      }
+                      field.setSelectionRange(0, end, 'backward');
+                      requestAnimationFrame(() => {
+                        if (renameInputRef.current === field) field.scrollLeft = 0;
+                      });
+                    }}
+                    onChange={(event) => {
+                      setRenameDraft(event.target.value);
+                      setRenameError('');
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
                         void commitRename();
-                      }}
-                      onFocus={(event) => {
-                        if (!selectRenameOnFocusRef.current) return;
-                        selectRenameOnFocusRef.current = false;
-                        const field = event.currentTarget;
-                        const end = field.value.length;
-                        if (!hasHardwarePointer()) {
-                          field.setSelectionRange(end, end);
-                          return;
-                        }
-                        field.setSelectionRange(0, end, 'backward');
-                        requestAnimationFrame(() => {
-                          if (renameInputRef.current === field) field.scrollLeft = 0;
-                        });
-                      }}
-                      onChange={(event) => {
-                        setRenameDraft(event.target.value);
-                        setRenameError('');
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault();
-                          void commitRename();
-                        }
-                        if (event.key === 'Escape') {
-                          event.preventDefault();
-                          skipRenameBlurRef.current = true;
-                          cancelRename();
-                        }
-                      }}
-                    />
-                  ) : (
-                    <span
-                      title={title}
-                      className={`min-w-0 truncate text-body font-medium mouse:group-hover:text-accent-ink ${
-                        session.title?.trim() ? 'text-white' : 'text-white/45'
-                      }`}
-                    >
-                      {title}
-                    </span>
-                  )}
-                </span>
-                <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-2 justify-self-end">
+                      }
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        skipRenameBlurRef.current = true;
+                        cancelRename();
+                      }
+                    }}
+                  />
+                ) : (
                   <span
-                    data-session-favorite-slot
-                    className="grid size-3.5 shrink-0 place-items-center"
-                    aria-hidden={!isStarred}
+                    title={title}
+                    className={`min-w-0 truncate text-body ${inProject && (isOpen || isPreviewed) ? 'font-semibold' : 'font-medium'} mouse:group-hover:text-accent-ink ${
+                      session.title?.trim() ? 'text-white' : 'text-white/45'
+                    }`}
                   >
-                    {isStarred && (
-                      <>
-                        <PinIcon filled className="size-3" />
-                        <span className="sr-only">Pinned</span>
-                      </>
-                    )}
+                    {title}
                   </span>
-                  {renameBusy && (
-                    <span role="status" className="font-mono text-chip font-bold tracking-[0.08em] text-dialog-hint">
-                      Saving
-                    </span>
-                  )}
-                </span>
-                <span
-                  className="col-start-3 row-start-1 justify-self-end whitespace-nowrap font-mono text-meta text-dialog-hint tabular-nums"
-                  title={formatExact(timestamp)}
-                >
-                  {rowAge(timestamp)}
-                </span>
-              </span>
+                )}
+              </SessionRowContent>
             </SessionRowSurface>
           </div>
         </SwipeActions>

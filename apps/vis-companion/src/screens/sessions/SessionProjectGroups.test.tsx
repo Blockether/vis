@@ -363,7 +363,7 @@ describe('ProjectGroup groups', () => {
     // The loose rows wear no caption, and no header counts sessions.
     expect(within(list).queryByText('Sessions')).toBeNull();
     const ungrouped = within(list).getByRole('group', { name: 'Ungrouped sessions' });
-    const sessionPaper = wallet.closest('.bg-set-sessions') as HTMLElement;
+    const sessionPaper = wallet.closest('[data-project-rows]') as HTMLElement;
     expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
     expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
     const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;
@@ -525,25 +525,36 @@ describe('ProjectGroup groups', () => {
     );
   });
 
-  // Regression: renaming replaced the project's chevron with an empty slot.
-  it.each([true, false])('keeps the project chevron while renaming with expanded=%s', async (expanded) => {
+  it('keeps quiet project rows clear until hover', async () => {
+    mount();
+    await band('Wallet work');
+    const row = surface(LOOSE.id);
+    expect(row.querySelector('[data-session-status-dot]')).toBeNull();
+    expect(row.querySelector('[data-session-favorite-slot]')).toBeNull();
+    expect(row.querySelector('[data-session-age]')).toHaveClass('mouse:hidden', 'mouse:group-hover/session:block');
+  });
+
+  // Regression: renaming replaced the project's folder with an empty slot.
+  it.each([true, false])('keeps the project folder while renaming with expanded=%s', async (expanded) => {
     const name = STORY_NEWER_PROJECT.name;
     const actions = { rename: vi.fn(async () => {}), move: vi.fn(), remove: vi.fn(async () => {}) };
     const { user } = mount(machine(), undefined, '', ROWS, actions);
     const dots = await screen.findByRole('button', { name: `Actions for ${name}` });
     if (!expanded) await user.click(screen.getByRole('button', { name: `Collapse ${name}` }));
     const header = dots.closest('header')!;
-    const chevron = header.querySelector('svg.lucide-chevron-right')!;
-    expect(chevron).toBeVisible();
-    const mark = chevron.outerHTML;
+    const selector = expanded ? 'svg.lucide-folder-open' : 'svg.lucide-folder';
+    const folder = header.querySelector(selector)!;
+    expect(folder).toBeVisible();
+    expect(header.querySelector('svg.lucide-square-pen')).toBeVisible();
+    const mark = folder.outerHTML;
 
     await user.click(dots);
     await user.click(within(sheet(name)).getByText('Manage project'));
     await user.click(within(sheet(name)).getByText('Rename project'));
     const field = screen.getByRole('textbox', { name: `Rename ${name}` });
-    const editingChevron = header.querySelector('svg.lucide-chevron-right');
-    expect(editingChevron).toBeVisible();
-    expect(editingChevron?.outerHTML).toBe(mark);
+    const editingFolder = header.querySelector(selector);
+    expect(editingFolder).toBeVisible();
+    expect(editingFolder?.outerHTML).toBe(mark);
     expect(field).toHaveFocus();
 
     await user.keyboard('{Escape}');
