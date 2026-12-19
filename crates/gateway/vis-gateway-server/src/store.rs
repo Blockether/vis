@@ -1269,7 +1269,16 @@ impl Store for NativeStore {
         id: String,
         save: Option<Value>,
     ) -> StoreFuture<'_, Value> {
-        self.call(move |w| w.views.visualization(&sid, &id, save))
+        self.call(move |w| {
+            if let Some(state) = save {
+                w.db.save_attachment_visualization(&sid, &id, &state)?;
+                return Ok(state);
+            }
+            if let Some(state) = w.db.attachment_visualization(&sid, &id)? {
+                return Ok(state);
+            }
+            w.views.migrate_visualization(&*w.db, &sid, &id)
+        })
     }
 
     fn attachment_note_put(

@@ -251,27 +251,25 @@ impl ViewStore {
         result
     }
 
-    pub(crate) fn visualization(
+    pub(crate) fn migrate_visualization(
         &self,
+        store: &dyn db::Store,
         sid: &str,
         aid: &str,
-        save: Option<serde_json::Value>,
     ) -> db::Result<serde_json::Value> {
-        let dir = self
-            .scope(Some(sid))
-            .filter(|_| is_uuid(aid))
-            .ok_or(db::Error::Invalid("Invalid visualization identity."))?
-            .join("visualizations");
-        let target = dir.join(format!("{aid}.json"));
-        let Some(value) = save else {
-            return match fs::read(target) {
-                Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({})),
-                Err(err) => Err(err.into()),
-            };
+        let Some(dir) = self.scope(Some(sid)).filter(|_| is_uuid(aid)) else {
+            return Ok(serde_json::json!({}));
         };
-        Self::write_snapshot(&dir, aid, &value)?;
-        Ok(value)
+        let file = dir.join("visualizations").join(format!("{aid}.json"));
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
+            Err(err) => return Err(err.into()),
+        };
+        let state = serde_json::from_slice(&bytes)?;
+        store.save_attachment_visualization(sid, aid, &state)?;
+        let _ = fs::remove_file(file);
+        Ok(state)
     }
 
     pub(crate) fn put(&mut self, row: &ViewRecord) -> db::Result<()> {
@@ -366,21 +364,74 @@ fn visualization_choices_survive_reopen_without_becoming_model_notes() {
     let home = std::env::temp_dir().join(format!("vis-preview-{}", NativeRandom.uuid().unwrap()));
     let sid = "aaaaaaaa-0000-4000-8000-000000000001";
     let aid = "aaaaaaaa-0000-4000-8000-000000000002";
+    use db::{AttachmentStore, IterationStore, SessionStore, TurnStore};
+    let store = vis_store_sqlite::SqliteStore::open(&home).unwrap();
+    store
+        .session_create(&db::NewSession {
+            id: Some(sid.into()),
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let turn = store
+        .turn_create(&db::NewTurn {
+            session_id: sid.into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let iteration = store
+        .iteration_append(&db::NewIteration {
+            turn_id: turn,
+            attachments: vec![db::NewAttachment {
+                id: Some(aid.into()),
+                filename: Some("music.visualize.html".into()),
+                media_type: "text/html".into(),
+                base64: Some("YWJj".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
     let choices = serde_json::json!({"edits":[
         {"variant":1},
         {"variant":1,"path":"button#play","label":"Play","comment":"Use green"}
     ]});
-    ViewStore::new(&home)
-        .visualization(sid, aid, Some(choices.clone()))
-        .unwrap();
-    let mut store = ViewStore::new(&home);
-    assert_eq!(store.visualization(sid, aid, None).unwrap(), choices);
+    let mut views = ViewStore::new(&home);
+    let dir = views.scope(Some(sid)).unwrap().join("visualizations");
+    ViewStore::write_snapshot(&dir, aid, &choices).unwrap();
+    let before = store.iteration_attachments_meta(&iteration).unwrap();
     assert_eq!(
-        store.visualization(aid, sid, None).unwrap(),
-        serde_json::json!({})
+        views.migrate_visualization(&store, sid, aid).unwrap(),
+        choices
     );
-    assert!(store.app_notes(sid).unwrap().1.is_empty());
-    assert!(store.list(Some(sid)).unwrap().is_empty());
-    assert!(store.visualization(sid, "../bad", Some(choices)).is_err());
+    assert!(!dir.join(format!("{aid}.json")).exists());
+    drop(store);
+    let store = vis_store_sqlite::SqliteStore::open(&home).unwrap();
+    assert_eq!(
+        store.attachment_visualization(sid, aid).unwrap(),
+        Some(choices.clone())
+    );
+    assert_eq!(store.attachment_visualization(aid, aid).unwrap(), None);
+    assert!(
+        store
+            .save_attachment_visualization(aid, aid, &choices)
+            .is_err()
+    );
+    let cleared = serde_json::json!({"edits":[]});
+    store
+        .save_attachment_visualization(sid, aid, &cleared)
+        .unwrap();
+    assert_eq!(
+        store.attachment_visualization(sid, aid).unwrap(),
+        Some(cleared)
+    );
+    assert_eq!(
+        store.iteration_attachments_meta(&iteration).unwrap(),
+        before
+    );
+    assert_eq!(store.attachment_bytes(aid).unwrap().unwrap(), b"abc");
+    assert!(views.app_notes(sid).unwrap().1.is_empty());
+    assert!(views.list(Some(sid)).unwrap().is_empty());
+    drop(store);
     fs::remove_dir_all(home).unwrap();
 }

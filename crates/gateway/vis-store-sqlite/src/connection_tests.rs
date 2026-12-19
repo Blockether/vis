@@ -2138,3 +2138,67 @@ fn upgrades_generation_45_council_pings_to_the_recipient() {
         ]
     );
 }
+
+#[test]
+fn existing_attachments_gain_private_state_that_follows_deletion() {
+    use vis_store::{
+        AttachmentStore, IterationStore, NewAttachment, NewIteration, NewSession, NewTurn,
+    };
+    let temp = Temp::new();
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let sid = store
+        .session_create(&NewSession {
+            root: "/work".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let tid = store
+        .turn_create(&NewTurn {
+            session_id: sid.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let iid = store
+        .iteration_append(&NewIteration {
+            turn_id: tid,
+            attachments: vec![NewAttachment {
+                media_type: "text/html".into(),
+                filename: Some("demo.visualize.html".into()),
+                base64: Some("YWJj".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let aid = store.iteration_attachments_meta(&iid).unwrap()[0]
+        .info
+        .id
+        .clone();
+    store
+        .write(|db| {
+            db.execute_batch("DROP TABLE session_attachment_visualization")?;
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    let store = SqliteStore::open(&temp.0).unwrap();
+    let state = serde_json::json!({"edits":[{"variant":1}]});
+    store
+        .save_attachment_visualization(&sid, &aid, &state)
+        .unwrap();
+    assert_eq!(
+        store.attachment_visualization(&sid, &aid).unwrap(),
+        Some(state)
+    );
+    store.session_delete_tree(&sid).unwrap();
+    let count = store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*) FROM session_attachment_visualization",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(count, 0);
+}

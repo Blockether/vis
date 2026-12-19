@@ -312,13 +312,7 @@ fn valid_edit(edit: &Value) -> bool {
 }
 
 fn valid_visualization_edits(edits: &[Value]) -> bool {
-    edits.len() <= 18445
-        && edits.iter().all(valid_edit)
-        && edits
-            .iter()
-            .filter(|edit| edit.get("path").is_some())
-            .count()
-            <= 12
+    edits.iter().all(valid_edit)
 }
 
 pub(super) fn visualization<'a>(
@@ -489,8 +483,7 @@ fn send(req: &Request, artifact: ArtifactBytes) -> Response {
 fn accepts_bounded_visualization_selections() {
     let mut pick = json!({"variant":1,"path":"button#play","label":"Play","comment":"Use green"});
     assert!(valid_edit(&pick));
-    assert!(valid_visualization_edits(&vec![pick.clone(); 12]));
-    assert!(!valid_visualization_edits(&vec![pick.clone(); 13]));
+    assert!(valid_visualization_edits(&vec![pick.clone(); 31]));
     pick["comment"] = json!("");
     assert!(valid_edit(&pick));
     pick["comment"] = json!("x".repeat(2001));

@@ -526,6 +526,14 @@ fn install(conn: &mut Connection) -> Result<()> {
                 .unwrap_or(0)
         };
         upgrade(tx, stored)?;
+        if !tx.table_exists(None, "session_attachment_visualization")? {
+            let schema = schema()?;
+            let (ddl, _) = schema
+                .split_once("-- Begin attachment visualization.")
+                .and_then(|(_, tail)| tail.split_once("-- End attachment visualization."))
+                .ok_or(Error::Invalid("Missing attachment visualization schema."))?;
+            tx.execute_batch(ddl)?;
+        }
         crate::request_data::install(tx)
     })
 }

@@ -525,6 +525,11 @@ const THROUGH_CURRENT: &str = "JOIN chain c ON c.id=q.session_state_id
 const ELIGIBLE: &str = "(c.depth>head.depth OR (c.depth=head.depth AND q.position<=cur.position))
     AND (q.id=?2 OR ts.status!='running') AND coalesce(substr(q.user_request,1,1),'')!='/'";
 
+const VISUALIZATION_ATTACHMENT: &str = "SELECT a.id FROM session_attachment a
+    JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
+    WHERE a.id=?2 AND q.session_state_id IN (SELECT id FROM chain)
+      AND a.filename GLOB '*.visualize.html'";
+
 impl AttachmentStore for SqliteStore {
     fn replay_image_meta(
         &self,
@@ -617,6 +622,43 @@ impl AttachmentStore for SqliteStore {
                 db.execute("DELETE FROM session_attachment_transcription_status WHERE attachment_id=?1", [id])?;
             } else {
                 db.execute("INSERT OR REPLACE INTO session_attachment_transcription_status(attachment_id,status) VALUES (?1,?2)", params![id,status])?;
+            }
+            Ok(())
+        })
+    }
+
+    fn attachment_visualization(
+        &self,
+        sid: &str,
+        id: &str,
+    ) -> vis_store::Result<Option<serde_json::Value>> {
+        self.read(|db| {
+            let sql = format!(
+                "{CHAIN} SELECT state FROM session_attachment_visualization
+                WHERE attachment_id=({VISUALIZATION_ATTACHMENT})"
+            );
+            one(db, &sql, params![sid, id], |r| r.get::<_, String>(0))?
+                .as_deref()
+                .map(payload::json)
+                .transpose()
+        })
+    }
+
+    fn save_attachment_visualization(
+        &self,
+        sid: &str,
+        id: &str,
+        state: &serde_json::Value,
+    ) -> vis_store::Result<()> {
+        let text = payload::pack(state)?;
+        self.write_session_metadata(sid, |db| {
+            let sql = format!(
+                "{CHAIN} INSERT INTO session_attachment_visualization(attachment_id,state)
+                SELECT id,?3 FROM ({VISUALIZATION_ATTACHMENT}) WHERE true
+                ON CONFLICT(attachment_id) DO UPDATE SET state=excluded.state"
+            );
+            if db.execute(&sql, params![sid, id, text])? == 0 {
+                return Err(crate::Error::Invalid("Unknown visualization attachment."));
             }
             Ok(())
         })

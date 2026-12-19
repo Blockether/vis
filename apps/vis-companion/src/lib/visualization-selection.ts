@@ -13,7 +13,6 @@ export const VISUALIZATION_SELECTION = `
 (() => {
   const picked = new Map();
   let active = false;
-  let limit = 12;
   let hover;
   function bounds(node) {
     if (node.childElementCount === 0 && node.textContent.trim() &&
@@ -80,7 +79,6 @@ export const VISUALIZATION_SELECTION = `
     highlight();
     picked.forEach(({mark}) => mark.remove());
     picked.clear();
-    limit = event.data.limit ?? 12;
     for (const path of event.data.paths || []) {
       try {
         const node = [...document.querySelectorAll(path)].find(el => !el.closest('section[data-variant][hidden]'));
@@ -112,7 +110,6 @@ export const VISUALIZATION_SELECTION = `
     if (!node) return;
     highlight();
     if (!picked.has(node)) {
-      if (picked.size >= limit) return;
       picked.set(node, {mark: outline(node, 'picked')});
     }
     const {mark} = picked.get(node);

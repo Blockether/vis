@@ -6307,7 +6307,7 @@
           "response_schema": "visualization_state",
           "tag": "observation",
           "summary": "Read visualization settings",
-          "description": "Read the selected variant and control values for one visualization revision. Settings are private to the session and stay out of the model context.",
+          "description": "Read the variant, controls, selections and comments for one visualization revision. Settings are private to the session and stay out of the model context.",
           "section": "Attachments",
           "statuses": {
             "200": {
@@ -6321,7 +6321,7 @@
           "response_schema": "visualization_state",
           "tag": "mutation",
           "summary": "Save visualization settings",
-          "description": "Save the selected variant and control values for one visualization revision. Settings are private to the session and stay out of the model context.",
+          "description": "Save the variant, controls, selections and comments for one visualization revision. Settings are private to the session and stay out of the model context.",
           "section": "Attachments",
           "statuses": {
             "200": {
@@ -10945,10 +10945,6 @@
       "properties": {
         "edits": {
           "type": "array",
-          "maxItems": 18445,
-          "contains": { "required": ["path"] },
-          "minContains": 0,
-          "maxContains": 12,
           "items": {
             "type": "object",
             "additionalProperties": false,

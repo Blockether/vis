@@ -66,7 +66,7 @@ function editKey(edit: Exclude<Change, {reset: true}>) {
 
 function decode(saved: unknown) {
   const changes = new Map<string, SavedEdit>();
-  if (!Array.isArray(saved) || saved.length > 1 + 64 * 24 * 12 + 12) return changes;
+  if (!Array.isArray(saved)) return changes;
   for (const edit of saved) {
     if (!edit || typeof edit !== 'object') continue;
     const { variant, group, field, value } = edit;
@@ -122,7 +122,7 @@ function applyEdit(changes: PreviewState['changes'], change: Change) {
   if ('path' in change) {
     const key = editKey(change);
     if ('remove' in change) changes.delete(key);
-    else if (changes.has(key) ? change.comment !== '' : selections(changes).length < 12) changes.set(key, change);
+    else if (change.comment !== '' || !changes.has(key)) changes.set(key, change);
   } else if ('reset' in change) {
     for (const [id, previous] of changes) {
       if ('group' in previous && previous.group === change.group) changes.delete(id);

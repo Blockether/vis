@@ -1195,6 +1195,13 @@ CREATE TABLE session_attachment_transcription_status (
   status                    TEXT NOT NULL CHECK (status IN ('silent', 'unavailable'))
 );
 
+-- Begin attachment visualization.
+CREATE TABLE session_attachment_visualization (
+  attachment_id TEXT PRIMARY KEY NOT NULL REFERENCES session_attachment(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (json_valid(state))
+) WITHOUT ROWID;
+-- End attachment visualization.
+
 -- =============================================================================
 -- transcript full-text search (FTS5)
 --

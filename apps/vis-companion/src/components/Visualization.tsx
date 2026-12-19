@@ -91,9 +91,8 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     const accent = getComputedStyle(element).getPropertyValue('--color-accent-ink');
     element.contentWindow?.postMessage({
       visualPicking: picking, accent, paths: picks.map(pick => pick.path),
-      limit: 12 - allPicks.length + picks.length,
     }, '*');
-  }, [ready, picking, picks, allPicks.length]);
+  }, [ready, picking, picks]);
 
   useEffect(() => {
     const element = frame.current;
@@ -107,7 +106,6 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
       if (!isVisualPick(pick)) return;
       const {label, path, box} = pick;
       if (!picks.some(item => item.path === path)) {
-        if (allPicks.length >= 12) return;
         edits.edit({variant, label, path, comment: ''});
       }
       setEditor({path, frame: element, box});
@@ -116,7 +114,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     return () => {
       window.removeEventListener('message', receive);
     };
-  }, [ready, picking, variant, picks, allPicks.length, edits]);
+  }, [ready, picking, variant, picks, edits]);
 
   useEffect(() => () => setEditor(undefined), [picking, variant]);
 

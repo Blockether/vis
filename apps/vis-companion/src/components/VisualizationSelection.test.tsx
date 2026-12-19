@@ -198,7 +198,7 @@ it('reopens the saved comment only on its variant with no local cache', async ()
   localStorage.removeItem('vis.visualization.' + key);
 });
 
-it('keeps a saved comment when the same element is picked during load and caps the snapshot', async () => {
+it('keeps a saved comment when the same element is picked during load without limiting picks across variants', async () => {
   const saved = {variant: 0, path: 'button#play', label: 'Play', comment: 'Use green'};
   const remote = vi.fn().mockResolvedValueOnce({edits: [saved]}).mockResolvedValue({});
   const edits = previewEdits('selection-loading', remote);
@@ -206,10 +206,10 @@ it('keeps a saved comment when the same element is picked during load and caps t
   edits.edit({...saved, comment: ''});
   await Promise.resolve();
   await Promise.resolve();
-  for (let i = 1; i <= 12; i++) edits.edit({...saved, variant: i});
+  for (let i = 1; i <= 30; i++) edits.edit({...saved, variant: i % 2, path: `button#play${i}`});
   close();
   const snapshot = remote.mock.lastCall![0];
-  expect(snapshot).toHaveLength(12);
+  expect(snapshot).toHaveLength(31);
   expect(snapshot[0]).toEqual(saved);
   localStorage.removeItem('vis.visualization.selection-loading');
 });
