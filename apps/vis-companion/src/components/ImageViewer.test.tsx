@@ -586,13 +586,23 @@ describe('a mouse while the pen is out', () => {
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();
+    const trigger = control('Selection actions');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
+    act(() => trigger.click());
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const tools = control('Delete selection').parentElement;
+    for (const label of ['Pen colour', 'Selection actions', 'Selection colour', 'Selection stroke width', 'Delete selection']) {
+      expect(control(label).querySelector('svg')).toHaveAttribute('fill', 'none');
+    }
     expect(tools).toContainElement(control('Selection colour'));
     expect(tools).toContainElement(control('Selection stroke width'));
     act(() => control('Selection colour').click());
     expect(document.querySelector('[aria-label="Pen colours"]')).toBeVisible();
     act(() => control('Red pen').click());
     const range = document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    act(() => trigger.click());
     act(() => control('Selection stroke width').click());
     expect(range).toBeVisible();
     act(() => {
@@ -621,16 +631,18 @@ describe('a mouse while the pen is out', () => {
   it.each(['button', 'Delete', 'Backspace'])('deletes a selection with %s and restores it with Undo', (key) => {
     drawStroke();
     selectMark();
-    expect(control('Delete selection')).toBeVisible();
-    expect(control('Delete selection').closest('[data-slot="viewer-island"]')).toBeNull();
-    if (key === 'button') act(() => control('Delete selection').click());
-    else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key })));
+    expect(control('Selection actions')).toBeVisible();
+    expect(control('Selection actions').closest('[data-slot="viewer-island"]')).toBeNull();
+    if (key === 'button') {
+      act(() => control('Selection actions').click());
+      act(() => control('Delete selection').click());
+    } else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key })));
     expect(document.querySelector('[aria-label="Selected annotation"]')).toBeNull();
     selectMark();
-    expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Selection actions"]')).toBeNull();
     act(() => control('Undo').click());
     selectMark();
-    expect(control('Delete selection')).toBeVisible();
+    expect(control('Selection actions')).toBeVisible();
   });
 
   it('selects and moves a mark without panning and can undo the move', () => {

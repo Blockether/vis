@@ -33,6 +33,7 @@ import {
   CloseIcon,
   CopyIcon,
   MoreIcon,
+  PaletteIcon,
   EditorAdjustmentsIcon,
   TrashIcon,
   TrimIcon,
@@ -231,7 +232,7 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | null>(null);
+  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | null>(null);
   const deleteSelection = useCallback(() => {
     annotationRef.current?.deleteSelection();
     setPanel(null);
@@ -500,7 +501,10 @@ export function ImageViewer({
                 tool={tool}
                 zoom={scale}
                 size={penSize}
-                onSelectionChange={setSelection}
+                onSelectionChange={(style) => {
+                  setSelection(style);
+                  if (!style) setPanel((current) => current === 'selection' ? null : current);
+                }}
                 onStrokesChange={setStrokeCount}
                 onUndoChange={setCanUndo}
                 onRedoChange={setCanRedo}
@@ -513,7 +517,7 @@ export function ImageViewer({
         </div>
 
         {selection && (
-          <SelectionTools color={selection.color} panel={panel} onPanel={togglePanel} onDelete={deleteSelection} />
+          <SelectionTools open={panel === 'selection'} onPanel={togglePanel} onDelete={deleteSelection} />
         )}
 
         {crop ? (
@@ -637,7 +641,7 @@ export function ImageViewer({
                       <TrimIcon className="size-4" />
                     </Button>
                     <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-                      <span className="size-4 scale-[0.875] border border-edge-strong" style={{ backgroundColor: activeColor }} />
+                      <PaletteIcon className="size-4" />
                     </Button>
                   </>
                 )}
@@ -655,13 +659,13 @@ export function ImageViewer({
   return createPortal(viewer, host);
 }
 
-function SelectionTools({ color, panel, onPanel, onDelete }: {
-  color: string;
-  panel: string | null;
-  onPanel: (panel: 'settings' | 'colour') => void;
+function SelectionTools({ open, onPanel, onDelete }: {
+  open: boolean;
+  onPanel: (panel: 'settings' | 'colour' | 'selection') => void;
   onDelete: () => void;
 }) {
   const toolbar = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const action = toolbar.current;
     const viewer = action?.parentElement;
@@ -676,21 +680,21 @@ function SelectionTools({ color, panel, onPanel, onDelete }: {
       const right = bounds.right - frame.left;
       const top = bounds.top - frame.top;
       const bottom = bounds.bottom - frame.top;
-      // Anchor the first icon to the corner. Fold the row above or below
-      // the box when the right edge leaves no room for a column.
-      const icons = action.getBoundingClientRect();
-      const radius = Math.min(icons.width, icons.height) / 2;
-      const span = Math.abs(icons.width - icons.height);
-      const offset = 28;
-      const minY = 68;
-      const maxY = frame.height - 76;
-      const side = right + offset <= frame.width - 22;
-      const up = side && top + span > maxY;
-      const x = side ? right + offset : Math.min(frame.width - 22, right) - span;
-      const y = side ? (up ? top - span : top) : top - offset >= minY ? top - offset : bottom + offset;
-      action.style.flexDirection = side ? (up ? 'column-reverse' : 'column') : 'row-reverse';
-      action.style.left = Math.max(22, x) - radius + 'px';
-      action.style.top = Math.max(minY, Math.min(maxY - (side ? span : 0), y)) - radius + 'px';
+      const side = right + 28 <= frame.width - 22;
+      const x = Math.max(22, Math.min(frame.width - 22, side ? right + 28 : right));
+      const y = Math.max(68, Math.min(frame.height - 76, side ? top : top >= 96 ? top - 28 : bottom + 28));
+      action.style.left = x - action.offsetWidth / 2 + 'px';
+      action.style.top = y - action.offsetHeight / 2 + 'px';
+      const list = menu.current;
+      if (list) {
+        const left = Math.max(8, Math.min(x - 8, frame.width - list.offsetWidth - 8));
+        const below = y + 24;
+        const above = y - 24 - list.offsetHeight;
+        const maxTop = frame.height - 64 - list.offsetHeight;
+        const menuTop = below <= maxTop ? below : Math.max(56, above);
+        list.style.left = left - action.offsetLeft + 'px';
+        list.style.top = menuTop - action.offsetTop + 'px';
+      }
     };
     position();
     const changes = new MutationObserver(position);
@@ -703,22 +707,28 @@ function SelectionTools({ color, panel, onPanel, onDelete }: {
       changes.disconnect();
       resize.disconnect();
     };
-  }, []);
+  }, [open]);
 
   return (
-    <div ref={toolbar} role="group" aria-label="Selection tools" className="absolute flex w-max gap-5 [&>button]:after:size-8">
-      <Button nativeClick size="icon" variant="ghost" aria-label="Delete selection" title="Delete selection"
-        aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
-        <TrashIcon className="size-4" />
+    <div ref={toolbar} className="absolute">
+      <Button nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
+        aria-expanded={open} className="after:size-8" onClick={() => onPanel('selection')}>
+        <MoreIcon className="size-4" />
       </Button>
-      <Button nativeClick size="icon" variant="ghost" aria-label="Selection colour" title="Selection colour"
-        aria-expanded={panel === 'colour'} onClick={() => onPanel('colour')}>
-        <span className="size-4 scale-[0.875] border border-edge-strong" style={{ backgroundColor: color }} />
-      </Button>
-      <Button nativeClick size="icon" variant="ghost" aria-label="Selection stroke width" title="Selection stroke width"
-        aria-expanded={panel === 'settings'} onClick={() => onPanel('settings')}>
-        <EditorAdjustmentsIcon className="size-4" />
-      </Button>
+      {open && (
+        <div ref={menu} role="group" aria-label="Selection tools"
+          className="absolute z-10 grid w-max border border-dialog-edge bg-panel px-3 text-sm text-answer-foreground shadow-float [&>button]:flex [&>button]:h-10 [&>button]:items-center [&>button]:gap-3 mouse:[&>button:hover]:text-accent-ink">
+          <Button nativeClick variant="plain" aria-label="Selection colour" onClick={() => onPanel('colour')}>
+            <PaletteIcon className="size-4" /> Colour
+          </Button>
+          <Button nativeClick variant="plain" aria-label="Selection stroke width" onClick={() => onPanel('settings')}>
+            <EditorAdjustmentsIcon className="size-4" /> Stroke width
+          </Button>
+          <Button nativeClick variant="plain" aria-label="Delete selection" aria-keyshortcuts="Delete Backspace" onClick={onDelete}>
+            <TrashIcon className="size-4" /> Delete
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
