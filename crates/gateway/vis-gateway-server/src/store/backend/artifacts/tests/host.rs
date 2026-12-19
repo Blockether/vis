@@ -200,3 +200,58 @@ fn host_requires_current_person_and_session_in_the_same_space() {
         reject(&mut db, &mut spaces, &rows);
     });
 }
+
+#[test]
+fn one_hosted_session_has_one_owner_across_spaces() {
+    archive(|dir, unused| {
+        drop(unused);
+        let host = identity(Kind::Gateway, 1);
+        let gateway = key(host.id());
+        let alice = identity(Kind::Human, 2).human_id().unwrap();
+        let bob = identity(Kind::Human, 3).human_id().unwrap();
+        let session = host.session("shared").unwrap();
+        let address = Address::verified(Participant::Session(session), &host).unwrap();
+        let mut spaces = Spaces::open(dir, &gateway).unwrap();
+        let mut db = Archive::open(dir, &gateway).unwrap();
+        let first = spaces.create_owned(alice).unwrap();
+        let second = spaces.create_owned(bob).unwrap();
+        let admin = |spaces: &Spaces, space, owner| {
+            spaces
+                .membership(space, &Address::person(owner))
+                .unwrap()
+                .unwrap()
+        };
+        for (space, owner) in [(&first, alice), (&second, bob)] {
+            spaces
+                .change(
+                    &admin(&spaces, space, owner),
+                    Change::Join(&address, Role::Member),
+                )
+                .unwrap();
+        }
+        spaces
+            .change(
+                &admin(&spaces, &second, bob),
+                Change::Join(&Address::person(alice), Role::Member),
+            )
+            .unwrap();
+        let assignment = |space, owner, generation| Ownership {
+            space,
+            owner,
+            session,
+            membership: NonZeroU64::new(generation).unwrap(),
+            incarnation: NonZeroU64::new(2).unwrap(),
+            expires_at: u64::MAX,
+        };
+        let mut rows = [assignment(&first, alice, 1), assignment(&second, bob, 1)];
+        assert!(
+            db.with_sessions(&host, &mut spaces, &rows, vec![], |_| -> Result<()> {
+                panic!("conflicting owners admitted")
+            })
+            .is_err()
+        );
+        rows[1] = assignment(&second, alice, 3);
+        db.with_sessions(&host, &mut spaces, &rows, vec![], |_| Ok(()))
+            .unwrap();
+    });
+}

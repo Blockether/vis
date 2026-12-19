@@ -92,10 +92,18 @@ impl Archive {
         if host.kind() != Kind::Gateway || gateway != self.gateway {
             return Err(denied());
         }
+        let mut session_owners = std::collections::BTreeMap::new();
         let mut selected = Vec::new();
         let mut bindings = Vec::new();
         for row in owners {
             let id = row.session.local_id(host).map_err(|_| denied())?;
+            // Membership is space-specific, but ownership belongs to the hosted session.
+            if session_owners
+                .insert(id, row.owner)
+                .is_some_and(|owner| owner != row.owner)
+            {
+                return Err(denied());
+            }
             let session = Address::verified(Participant::Session(row.session), host)?;
             for (address, generation) in [
                 (Address::person(row.owner), row.membership),
