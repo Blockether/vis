@@ -170,6 +170,15 @@ const UNREACHED: SearchAnswer = {
   matches: [], rows: [], reached: false, total: 0, nextCursor: null,
 };
 
+// The sidebar loads pins even beyond its page. Only the rows through the
+// oldest unpinned session are known to be consecutive in recent order.
+function loadedRecents(sessions: Session[]) {
+  const ordered = sessionOrder(sessions.filter((session) => !sessionIsArchived(session)));
+  let end = ordered.length;
+  while (end && isFavorite(ordered[end - 1])) end--;
+  return ordered.slice(0, end);
+}
+
 async function readSearchPage(
   api: GatewayClient,
   needle: string,
@@ -197,6 +206,7 @@ type SearchAnswers = {
   scopeKey: string;
   asked: string[];
   byMachine: Map<string, SearchAnswer>;
+  previousRecents?: Map<string, SearchAnswer>;
 };
 
 const NO_MACHINES: string[] = [];
@@ -1404,12 +1414,16 @@ export function SessionsScreen({
       searchFilter.machine,
       searchSilentRef.current,
     );
-    setSearchAnswers({
+    setSearchAnswers((previous) => ({
+      // Keep the last page visible without counting it as a new reply.
+      previousRecents: needle === '' && previous.needle === '' && previous.scopeKey === searchFilter.key
+        ? previous.byMachine
+        : undefined,
       needle,
       scopeKey: searchFilter.key,
       asked: fanout.asked.filter(searchFilter.accepts),
       byMachine: new Map(fanout.dark.filter(searchFilter.accepts).map((key) => [key, UNREACHED])),
-    });
+    }));
     const reachable = fanout.ask.filter((conn) => searchFilter.accepts(machineKey(conn)));
     if (reachable.length === 0) return;
     const controller = new AbortController();
@@ -1664,9 +1678,14 @@ export function SessionsScreen({
     const needle = searchNeedle.toLowerCase();
     return inScope.filter((machine) => searchFilter.accepts(machineKey(machine.conn))).map((machine) => {
       const api = clientFor(machine.conn);
-      const answered = (searchRows.get(machineKey(machine.conn)) ?? []).filter(
-        (session) => !api.isSessionDeleted(session.id),
-      );
+      // Show the loaded list while recents are in flight. An empty reply still wins.
+      const key = machineKey(machine.conn);
+      const previous = live?.previousRecents?.get(key);
+      const recentPage = searchRows.get(key) ?? (previous?.reached ? previous.rows : undefined);
+      const loaded = recentPage ?? (!needle && !searching
+        ? loadedRecents(machine.sessions ?? []).filter((session) => searchFilter.includes(machine.conn, session))
+        : []);
+      const answered = loaded.filter((session) => !api.isSessionDeleted(session.id));
       const isOpen = (session: Session) => sessionRowKey(machine.conn, session.id) === openRow;
       // The recents are painted as the gateway answered them: freshest first. Newer work
       // can push the open session out of their window; the row this device holds for it
@@ -1674,7 +1693,7 @@ export function SessionsScreen({
       if (!needle) {
         const open =
           answered.find(isOpen) ??
-          (openSid !== null &&
+          (recentPage !== undefined && openSid !== null &&
           sessionRowKey(machine.conn, openSid) === openRow &&
           !api.isSessionDeleted(openSid)
             ? (machine.sessions?.find(isOpen) ?? api.cachedSession(openSid))
@@ -1698,7 +1717,7 @@ export function SessionsScreen({
       );
       return { machine, sessions: sessionOrder([...answered, ...drafted]) };
     });
-  }, [isSearchOpen, inScope, searchNeedle, searchRows, draftMessages, openRow, openSid, searchFilter]);
+  }, [isSearchOpen, inScope, searching, searchNeedle, live, searchRows, draftMessages, openRow, openSid, searchFilter]);
 
   // A search is a FLEET question: it runs on every machine in scope, so the dialog
   // reports what came back and from how many of them.

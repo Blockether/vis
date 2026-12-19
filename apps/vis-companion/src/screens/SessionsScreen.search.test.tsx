@@ -551,6 +551,38 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
   });
 
+  it('shows loaded recents in order before the gateway replies on each open', async () => {
+    const extra = listSession({ id: 'extra', title: 'Earlier', modified_at: '2023-01-01T10:00:00Z' });
+    const view = renderSessionsScreen({ machines: recents([newer, older, extra]) });
+    restore = view.restore;
+    view.setOpenSession({ conn: view.conns[0], sid: 'older' });
+    await settle();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      view.openSearch();
+      expect(rowOrder('Recent sessions')).toEqual(attempt ? ['newer', 'older', 'extra'] : ['newer', 'older']);
+      expect(current()).toBe('older');
+      await settle();
+      expect(rowOrder('Recent sessions')).toEqual(['newer', 'older', 'extra']);
+      view.closeSearch();
+    }
+  });
+
+  it('does not fill gaps in recents with old pins from the sidebar', async () => {
+    const machines = recents([newer, older]);
+    const pin = { ...newer, favorite_rank: 2 };
+    machines[0].sessions = [
+      { ...older, id: 'old-pin', favorite_rank: 1, modified_at: '2021-01-01T10:00:00Z' },
+      pin, older,
+    ];
+    const view = renderSessionsScreen({ machines });
+    restore = view.restore;
+    await settle();
+    view.openSearch();
+    expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
+    await settle();
+    expect(rowOrder('Recent sessions')).toEqual(['newer', 'older']);
+  });
+
   it('lists the recents in the order the gateway answered', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]), isSearchOpen: true });
     restore = view.restore;

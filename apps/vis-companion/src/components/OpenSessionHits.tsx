@@ -22,7 +22,7 @@ export function OpenSessionHits({
           {note}
         </Text>
       ) : (
-        <ol className="px-1.5">
+        <ol>
           {shown.map((hit, index) => (
             <li key={`${hit.turn_id}-${hit.side}-${hit.part ?? ''}-${hit.occurrence}`}>
               <SearchResultRow

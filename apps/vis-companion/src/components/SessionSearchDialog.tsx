@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBackLayer } from '../lib/edge-back';
 import { SearchInput } from '@/components/ui/search-input';
 
@@ -59,7 +59,7 @@ export function SessionSearchDialog({
   }, [onClose]);
   // Keep the picked row in view as the arrows move it.
   const resultsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!activeId) return;
     resultsRef.current
       ?.querySelector(`[data-result-key="${CSS.escape(activeId)}"]`)
@@ -93,7 +93,7 @@ export function SessionSearchDialog({
     >
       <SearchInput
         ref={inputRef}
-        className="min-h-[var(--rail-band,0px)] gap-1.5 pl-[var(--rail-leading,0.5rem)] pr-[3px] pointer-fine:pr-[9px] [&>svg]:size-3.5"
+        className="min-h-[var(--rail-band,0px)] gap-1.5 pl-[var(--rail-leading,var(--layout-gutter))] pr-[3px] pointer-fine:pr-[9px] [&>svg]:size-3.5"
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onClear={() => onQuery('')}

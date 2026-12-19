@@ -31,7 +31,7 @@ export function SearchResultRows({
   onOpen: (result: SearchResult, hit: SessionMatchHit | null) => void;
 }) {
   return (
-    <ol className="px-1.5">
+    <ol>
       {results.map((result) => {
         const hit = needle ? firstHit(result.match) : null;
         const snippet = hit?.snippet ?? (needle ? (result.match?.requestSnippet ?? result.match?.replySnippet) : null);
@@ -82,7 +82,7 @@ export function SearchResultRow({
       data-result-key={resultKey}
       data-session-id={sessionId}
       aria-current={isActive || undefined}
-      className={`flex min-h-10 w-full items-center gap-1.5 rounded-none pl-0.5 pr-2.5 py-1 text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
+      className={`flex min-h-10 w-full items-center gap-1.5 rounded-none ${author ? 'pl-(--layout-gutter)' : 'pl-[calc(var(--layout-gutter)+1.25rem)]'} pr-(--layout-gutter) py-1 text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
       onClick={onPress}
     >
       {author && (
@@ -108,7 +108,7 @@ export function SearchResultRow({
 /** A group's name over its rows, with quiet notes: a count, what it still waits for. */
 export function SearchHeading({ label, notes = [] }: { label: string; notes?: readonly string[] }) {
   return (
-    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-2 pr-4 pointer-fine:min-h-7 face-app type-caption emphasis-label text-dialog-hint">
+    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-[calc(var(--layout-gutter)+1.25rem)] pr-(--layout-gutter) pointer-fine:min-h-7 face-app type-caption emphasis-label text-dialog-hint">
       <span className="mr-auto">{label}</span>
       {notes.map((note) => (
         <span key={note} className="figures-table">
