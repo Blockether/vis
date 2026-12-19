@@ -432,6 +432,19 @@ ol.markdown-list > li::before {
   margin-block: var(--layout-hairline) 0;
 }
 
+/* In Chrome device emulation the sandbox raster is clipped to the root
+   document extent before the frame is scaled. Leave room for that raster
+   outside the locked viewport without resizing any transcript scroller. */
+html:has(iframe[data-scaled-visualization])::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 400vw;
+  height: 400vh;
+  pointer-events: none;
+  visibility: hidden;
+}
+
 /* Chrome clips the scaled sandbox surface before painting it. The frame's
    clip-path bounds the visible document to the original file pane. */
 :where(body, .overflow-hidden, .overflow-auto):has(iframe[data-scaled-preview]) {

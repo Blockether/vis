@@ -454,7 +454,7 @@ export class SessionSubscriptionHub {
   constructor(client: GatewayClient) {
     this.client = client;
     this.stopMemoryReport = registerMemoryOwner('session streams', this, (hub) => hub.memoryCells());
-    this.stopAway = onAway(() => this.suspend());
+    this.stopAway = onAway(() => this.suspend(), true);
     this.stopWake = onWake(() => this.resync('wake'));
     this.supervisor = setInterval(() => {
       this.trimRecent();

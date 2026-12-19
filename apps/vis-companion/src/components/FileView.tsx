@@ -6,6 +6,7 @@ import {
   useEffect,
 } from "react";
 
+import { useSandboxViewport } from "../lib/sandbox-viewport";
 import type { GatewayClient } from "../lib/gateway";
 import { mediaStreamSrc } from "../lib/media-stream";
 import {
@@ -284,39 +285,14 @@ export function FileLines({
   );
 }
 
-// Some Chrome builds divide a sandboxed viewport by the emulated pixel ratio.
-// Measure a separate empty frame so the file cannot choose its own scale.
 function HtmlPreview({ name, source }: { name: string; source: string }) {
-  const [scale, setScale] = useState(1);
-  useEffect(() => {
-    const ratio = window.devicePixelRatio;
-    if (!(ratio > 1)) return;
-    const probe = document.createElement("iframe");
-    probe.setAttribute("aria-hidden", "true");
-    probe.tabIndex = -1;
-    probe.setAttribute("sandbox", "allow-scripts");
-    probe.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none;width:300px;height:30px;border:0";
-    probe.srcdoc = '<script>new ResizeObserver(()=>{if(innerWidth)parent.postMessage({previewWidth:innerWidth}, "*")}).observe(document.documentElement)</script>';
-    const measure = (event: MessageEvent) => {
-      if (!probe.contentWindow || event.source !== probe.contentWindow) return;
-      if (Math.abs(event.data?.previewWidth - 300 / ratio) < 1) setScale(ratio);
-      probe.remove();
-    };
-    window.addEventListener("message", measure);
-    document.body.append(probe);
-    return () => {
-      window.removeEventListener("message", measure);
-      probe.remove();
-    };
-  }, []);
-  const size = `${100 * scale}%`;
-  const crop = `${100 - 100 / scale}%`;
+  const viewport = useSandboxViewport();
   return (
     <iframe
       title={name}
       className="block size-full border-0 bg-white"
-      data-scaled-preview={scale !== 1 || undefined}
-      style={scale === 1 ? undefined : { width: size, height: size, clipPath: `inset(0 ${crop} ${crop} 0)` }}
+      data-scaled-preview={viewport ? true : undefined}
+      style={viewport}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       srcDoc={source}

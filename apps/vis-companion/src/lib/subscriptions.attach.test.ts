@@ -827,3 +827,21 @@ it('repairs a recent watch after switching away before the retry', async () => {
   expect(returned).toHaveBeenLastCalledWith(live('a', 2));
   expect(t.streams).toHaveLength(1);
 });
+
+it('does not occupy a gateway socket when a tab starts hidden', async () => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  try {
+    const t = attachTransport();
+    hub = new SessionSubscriptionHub(t.client);
+    hub.subscribeOpenSession('a', vi.fn());
+    expect(t.streams).toHaveLength(0);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(t.streams).toHaveLength(1);
+  } finally {
+    visibility.mockRestore();
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+});

@@ -32,7 +32,10 @@ try {
       literal: await metrics('.type-request p.text-left'),
     };
     const code = device === 'phone' ? ['11px', '16px'] : ['12px', '18px'];
-    assert.deepEqual(samples.inline, code);
+    assert.deepEqual(samples.inline, samples.answer);
+    assert.ok(await page.locator('.type-answer p code').first().evaluate((node) =>
+      getComputedStyle(node).fontFamily === getComputedStyle(node.parentElement).fontFamily),
+    `${device}: inline code changed the prose font`);
     assert.deepEqual(samples.literal, code);
     assert.deepEqual(samples.block, ['11px', '16px']);
     assert.deepEqual(samples.request, ['14px', '22px']);

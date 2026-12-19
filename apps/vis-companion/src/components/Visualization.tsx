@@ -6,29 +6,54 @@ import { visualizationPage } from '../lib/visualization';
 
 import { VisualizationComment } from './VisualizationComment';
 import { isVisualPick, type VisualPick } from '../lib/visualization-selection';
+import { SessionEventsContext } from '../lib/session-events';
+import { useSandboxViewport } from '../lib/sandbox-viewport';
+import { onWake } from '../lib/wake';
+import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { isVisualControls, type VisualControls } from '../lib/visualization-settings';
 import { VisualizationControls } from './VisualizationControls';
 
 const emptyView: VisualControls = { variants: [], active: 0, groups: [] };
 
-export function VisualizationPreview({ url, failed, open, source }: {
+export function VisualizationPreview({ url, failed, open, source, retry }: {
+  retry?: () => void;
   source: string;
   url: string | null;
   failed: boolean;
   open: () => void;
 }) {
+  const hub = useContext(SessionEventsContext);
+  useEffect(() => {
+    if (!failed || !retry) return;
+    if (!hub) return onWake(retry);
+    // The hub reports its current state immediately. Only retry after a gap.
+    let disconnected = false;
+    return hub.subscribeConnection((connected) => {
+      if (connected && disconnected) retry();
+      disconnected = !connected;
+    });
+  }, [failed, retry, hub]);
   return (
     <div className="min-w-0">
       {failed || !url ? (
         <Text as="p" variant="description" className="p-(--layout-md)">
           {failed ? 'Cannot load visualization.' : 'Loading visualization…'}
+          {failed && retry && (
+            <Button variant="link" size="sm" aria-label="Retry visualization" onClick={retry}>Retry</Button>
+          )}
         </Text>
       ) : (
         <Visualization key={url} expand={open} source={source} name="Visualization" url={url} />
       )}
     </div>
   );
+}
+
+// Chrome also offsets emulated taps by the frame's distance from the top.
+function frameLayout(fill: boolean, scaled: boolean) {
+  if (!fill) return 'max-h-[75dvh]';
+  return scaled ? 'shrink-0' : 'my-auto shrink-0';
 }
 
 export function Visualization({ name, url, source = name, fill = false, expand, onClose }: {
@@ -51,6 +76,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   const picks = useMemo(() => allPicks.filter(pick => pick.variant === variant), [allPicks, variant]);
   const [editor, setEditor] = useState<{path: string; frame: HTMLIFrameElement; box: {left: number; top: number; bottom: number}}>();
   const current = picks.find(pick => pick.path === editor?.path);
+  const viewport = useSandboxViewport();
   const [height, setHeight] = useState(320);
   useBackLayer(picking ? () => setPicking(false) : null);
 
@@ -122,16 +148,22 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   return page ? (
     <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden pb-(--layout-safe-bottom)' : 'contents'}>
       <div className={fill ? 'flex min-h-0 w-full flex-1 flex-col overflow-auto overscroll-contain' : 'contents'}>
-        <iframe
-          ref={frame}
-          title={name}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          srcDoc={page}
-          height={height}
-          className={fill ? 'my-auto block w-full shrink-0 border-0' : 'block max-h-[75dvh] w-full border-0'}
-        />
+        <div
+          className={`relative w-full overflow-clip ${frameLayout(fill, !!viewport)}`}
+          style={{ height }}
+        >
+          <iframe
+            ref={frame}
+            title={name}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            srcDoc={page}
+            style={viewport}
+            data-scaled-visualization={viewport ? true : undefined}
+            className="absolute left-0 top-0 block size-full border-0"
+          />
+        </div>
       </div>
       {editor && current && (
         <VisualizationComment key={current.path} pick={current} frame={editor.frame} box={editor.box}

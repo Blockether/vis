@@ -3,7 +3,8 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
-import { Visualization } from './Visualization';
+import { SessionEventsContext } from '../lib/session-events';
+import { Visualization, VisualizationPreview } from './Visualization';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -150,4 +151,68 @@ it('merges edits made during the gateway read and serializes saves across device
   await Promise.resolve();
   expect(other.postMessage).toHaveBeenCalledWith({visualEdit: {group: 0, field: 1, value: 29}}, '*');
   disconnect();
+});
+
+it('can retry a failed visualization without reloading the session', async () => {
+  const { AttachmentRail } = await import('./ChatContent');
+  const attachmentUrl = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue('blob:retry');
+  const client = {attachmentUrl, retainAttachment: () => () => {}} as unknown as import('../lib/gateway').GatewayClient;
+  vi.stubGlobal('fetch', async () => new Response('<p>Recovered</p>'));
+  const attachment = {filename: 'panel.visualize.html', media_type: 'text/html', iteration_id: 'step', index: 0};
+  render(<AttachmentRail client={client} sid="s" attachments={[attachment]} />);
+  await userEvent.setup().click(await screen.findByRole('button', {name: 'Retry visualization'}, {timeout: 1000}));
+  expect(await screen.findByTitle('Visualization')).toHaveAttribute('srcdoc', expect.stringContaining('Recovered'));
+  expect(attachmentUrl).toHaveBeenCalledTimes(2);
+});
+
+it('retries a failed preview on reconnect, not on the initial connection snapshot', () => {
+  const retry = vi.fn();
+  const off = vi.fn();
+  let notify!: (live: boolean) => void;
+  const hub = {
+    subscribeConnection(callback: typeof notify) {
+      notify = callback;
+      callback(true);
+      return off;
+    },
+  } as unknown as import('../lib/subscriptions').SessionSubscriptionHub;
+  const view = render(
+    <SessionEventsContext.Provider value={hub}>
+      <VisualizationPreview source="chart" failed url={null} open={vi.fn()} retry={retry} />
+    </SessionEventsContext.Provider>,
+  );
+  expect(retry).not.toHaveBeenCalled();
+  notify(false);
+  notify(true);
+  expect(retry).toHaveBeenCalledOnce();
+  view.unmount();
+  expect(off).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])('fills a 2x sandbox without doubling the space reserved for the preview (expanded %s)', async (fill) => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  vi.stubGlobal('fetch', async () => new Response('<p>Panel</p>'));
+  render(<Visualization url="blob:panel" name="Panel" fill={fill} />);
+  const frame = await screen.findByTitle('Panel') as HTMLIFrameElement;
+  const send = (source: Window | null, data: object) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', {source, data}));
+  });
+  send(frame.contentWindow, {visualHeight: 408, previewWidth: 150});
+  expect(frame.style.width).toBe('');
+  const probe = document.querySelector<HTMLIFrameElement>('iframe[aria-hidden="true"]');
+  expect(probe).not.toBeNull();
+  send(probe!.contentWindow, {previewWidth: 150});
+  expect(frame).toHaveAttribute('data-scaled-visualization');
+  expect(frame.parentElement).not.toHaveClass('my-auto');
+  expect(frame.style.width).toBe('200%');
+  expect(frame.style.height).toBe('200%');
+  expect(frame.style.clipPath).toBe('inset(0px 50% 50% 0px)');
+  expect(frame.parentElement!.style.height).toBe('408px');
+  expect(screen.getByTitle('Panel')).toBe(frame);
+  send(frame.contentWindow, {visualHeight: 305});
+  expect(frame.parentElement!.style.height).toBe('305px');
+  expect(frame.parentElement!.classList.contains('max-h-[75dvh]')).toBe(!fill);
+  vi.stubGlobal('devicePixelRatio', 1);
+  act(() => window.dispatchEvent(new Event('resize')));
+  expect(frame.style.width).toBe('');
 });

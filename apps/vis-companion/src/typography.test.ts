@@ -35,3 +35,9 @@ it('defines every typography role used by the app', () => {
   }
   expect([...missing]).toEqual([]);
 });
+
+it('keeps inline Markdown code on the surrounding face and scale', () => {
+  expect(catalog).toMatch(/code\.bg-result-path:not\(pre code\)\s*\{\s*font: inherit;/);
+  expect(catalog).not.toContain('code.bg-result-path { font-size:');
+  expect(catalog).toContain('pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }');
+});

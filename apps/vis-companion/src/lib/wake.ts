@@ -128,6 +128,8 @@ function onVisibility(): void {
 function install(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
+  // A tab can load in the background without receiving a visibility change.
+  if (document.visibilityState === 'hidden') sleptAt ??= Date.now();
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pageshow', onPageShow);
   window.addEventListener('pagehide', markAway);
@@ -223,9 +225,10 @@ export function onWakeThrottled(minGapMs: number, listener: WakeListener): () =>
  * Run `listener` synchronously on the first signal that the app is leaving the
  * foreground. This is the last safe moment to retire WebKit network streams.
  */
-export function onAway(listener: AwayListener): () => void {
+export function onAway(listener: AwayListener, includeCurrent = false): () => void {
   awayListeners.add(listener);
   install();
+  if (includeCurrent && sleptAt !== null) listener();
   return () => {
     awayListeners.delete(listener);
     if (listeners.size === 0 && awayListeners.size === 0) uninstall();

@@ -2611,7 +2611,7 @@ const AttachmentDocTile = memo(function AttachmentDocTile({
   // The bytes on screen, with the cut that they belong to.
   const [source, setSource] = useState<{ url: string; iterationId: string; index: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  const [wanted, setWanted] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // The ROW is always the newest cut. The reader may go back through the band's
   // own version cell, and then it is that cut's bytes the tile fetches.
   const [shownAt, setShownAt] = useState(0);
@@ -2619,10 +2619,10 @@ const AttachmentDocTile = memo(function AttachmentDocTile({
   const iterationId = cut.iteration_id ?? '';
   const index = cut.index ?? 0;
   const name = attachment.filename || 'document';
-  const needed = useCallback(() => setWanted(true), []);
+  const needed = useCallback(() => setAttempt(n => n + 1), []);
 
   useEffect(() => {
-    if (!wanted || !iterationId || !sid) return;
+    if (!attempt || !iterationId || !sid) return;
     let alive = true;
     // Another cut is another set of bytes: the ones on screen are dropped rather
     // than left painting the version that was just left behind.
@@ -2641,7 +2641,7 @@ const AttachmentDocTile = memo(function AttachmentDocTile({
       alive = false;
       release();
     };
-  }, [client, sid, iterationId, index, wanted]);
+  }, [client, sid, iterationId, index, attempt]);
 
   // An HTML page's note belongs to the cut whose bytes are on screen. Just after a
   // pick, the shown bytes can still be those of the cut before it.
