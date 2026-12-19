@@ -64,6 +64,24 @@ const open = () =>
   renderOpenBands(<SettingsDialog gateways={[MACHINE]} onAddMachine={async () => {}} onClose={() => {}} />);
 
 describe('opening settings for a machine that already answered', () => {
+  it('puts the MCP action beside Close only while the server list is open', async () => {
+    globalThis.fetch = machine() as unknown as typeof fetch;
+    open();
+    fireEvent.click(screen.getByRole('button', { name: '10.0.0.5:7890', expanded: false }));
+    fireEvent.click(await screen.findByRole('button', { name: 'MCP servers' }));
+    const add = await screen.findByRole('button', { name: 'Add an MCP server' });
+    const close = screen.getByRole('button', { name: 'Close Settings' });
+    expect(add.closest('header')).toBe(close.closest('header'));
+    expect(screen.queryByRole('heading', { name: 'MCP servers' })).toBeNull();
+    fireEvent.click(add);
+    expect(screen.getByLabelText('Server name')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Add an MCP server' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Add an MCP server' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Models' }));
+    expect(screen.queryByRole('button', { name: 'Add an MCP server' })).toBeNull();
+  });
+
   it('paints the MCP servers and providers in the first open frame', async () => {
     globalThis.fetch = machine() as unknown as typeof fetch;
     const first = open();

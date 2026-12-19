@@ -1,4 +1,6 @@
 import './settings.css';
+import { createPortal } from 'react-dom';
+import { SettingsPage } from './settings-page';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Children, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
@@ -143,8 +145,6 @@ export const SettingsBandsOpen = createContext(false);
  * fold, and its name is one heading level lower.
  */
 export const SettingsNested = createContext(false);
-/** The breadcrumb already names the section on a single-page view. */
-export const SettingsPageTitle = createContext<string | null>(null);
 /** One section band: every settings panel inside it is a subsection. */
 export function SettingsSection({
   title,
@@ -201,8 +201,8 @@ export function SettingsPanel({
   // header, such as a lone switch, has nothing to hide and shows no chevron.
   const bandsOpen = useContext(SettingsBandsOpen);
   const isNested = useContext(SettingsNested);
-  const pageTitle = useContext(SettingsPageTitle);
-  const isCard = pageTitle !== null && !isNested;
+  const page = useContext(SettingsPage);
+  const isCard = page !== null && !isNested;
   const [isOwnOpen, setOwnOpen] = useState(defaultOpen ?? bandsOpen);
   const hasBody = Children.toArray(children).length > 0;
   // A subsection shows its rows under its band, so only the band folds, unless it asks to fold.
@@ -261,9 +261,10 @@ export function SettingsPanel({
   const level = isNested ? headingLevel + 1 : headingLevel;
   const TitleContainer = fold && !isCard ? 'span' : 'div';
   const TitleHeading = fold && !isCard ? 'span' : level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5';
+  const namedInHeader = isCard && title === page.title;
   const titleBlock = (
     <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-3 gap-y-1">
-      <Text
+      {!namedInHeader && <Text
         as={TitleHeading}
         variant={titleVariant ?? (isNested ? 'group' : 'band')}
         role="heading"
@@ -271,7 +272,7 @@ export function SettingsPanel({
         className={`min-w-0 truncate ${note ? '' : 'flex-auto'}`}
       >
         {title}
-      </Text>
+      </Text>}
       {note && (
         <Text variant="meta" className="min-w-0 flex-auto italic [overflow-wrap:anywhere]">({note})</Text>
       )}
@@ -286,10 +287,11 @@ export function SettingsPanel({
   if (isCard) {
     return (
       <section ref={sectionRef} className="min-w-0 pt-2 first:pt-0">
-        {(title !== pageTitle || action || meta || note) && (
+        {namedInHeader && action && page.actions && createPortal(action, page.actions)}
+        {(!namedInHeader || meta || note) && (
           <header className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
             {titleBlock}
-            {action}
+            {!namedInHeader && action}
           </header>
         )}
         {hasBody && (

@@ -50,7 +50,8 @@ import {
 import { DiagnosticsPanel } from './settings/DiagnosticsPanel';
 import { MachineSettings, machineSections, searchMachine, type MachineSection } from './settings/MachineSettings';
 import { machineLabel } from '../lib/fleet';
-import { SettingsBandsOpen, SettingsPageTitle } from './settings/SettingsLayout';
+import { SettingsBandsOpen } from './settings/SettingsLayout';
+import { SettingsPage } from './settings/settings-page';
 
 type Page = 'app:general' | 'app:diagnostics' | MachineSection;
 
@@ -585,6 +586,9 @@ export function SettingsDialog({
   const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online';
   const showIdentity = page === 'general' && hasIdentity;
   const showPage = isPageShown && (machineAvailable || showIdentity);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const title = sectionTitle(page);
+  const pageHeader = useMemo(() => ({ title, actions }), [title, actions]);
   const content = needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-2">
@@ -607,7 +611,7 @@ export function SettingsDialog({
     </SettingsBandsOpen.Provider>
   ) : (
     <SettingsBandsOpen.Provider key={page} value>
-      <SettingsPageTitle.Provider value={sectionTitle(page)}>
+      <SettingsPage.Provider value={pageHeader}>
         {page === 'app:diagnostics' ? appDiagnostics
           : page === 'app:general' || !selected ? appGeneral
             : (
@@ -617,7 +621,7 @@ export function SettingsDialog({
                 {machineAvailable && machineSettings(selected, page)}
               </>
             )}
-      </SettingsPageTitle.Provider>
+      </SettingsPage.Provider>
     </SettingsBandsOpen.Provider>
   );
 
@@ -630,6 +634,12 @@ export function SettingsDialog({
         title="Settings"
         className="settings-view border-0"
         onClose={onClose}
+        actions={
+          <div ref={setActions} className={cn(
+            'grid size-9 shrink-0 place-items-center empty:hidden [&>button]:after:size-9',
+            !showPage && 'max-sm:hidden',
+          )} />
+        }
         band={(
           <span className="flex min-w-0 items-center gap-2">
             {showPage && !needle && (
@@ -645,7 +655,7 @@ export function SettingsDialog({
                   <span className="shrink-0 text-dialog-hint">{' / '}</span>
                 </>
               )}
-              {needle ? 'Search' : sectionTitle(page)}
+              {needle ? 'Search' : title}
             </Text>
           </span>
         )}
@@ -680,7 +690,7 @@ export function SettingsDialog({
             )}
           </nav>
           <main
-            aria-label={needle ? 'Search results' : sectionTitle(page)}
+            aria-label={needle ? 'Search results' : title}
             className={cn(
               'min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain',
               !showPage && !needle && 'hidden sm:block',
