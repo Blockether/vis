@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { APP_ACTION_WORDS, isRetryable, type AppActionResult, type AppActionStatus } from '../lib/app-actions';
 import { LIVE_MESSAGE_CHARS, isBlankDraft } from '../lib/live-view';
 import { useReviewState } from '../lib/review-memory';
+import { CloseIcon, EnterIcon } from './icons';
 import { Button } from './ui/button';
 import { Textarea } from './ui/textarea';
 
@@ -119,7 +120,7 @@ export function DraftEditor({
   };
   return (
     <form
-      className="diff-draft space-y-2"
+      className="diff-draft min-w-0"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -132,72 +133,60 @@ export function DraftEditor({
         }
       }}
     >
-      <Textarea
-        autoFocus={!wasFocused}
-        onFocus={() => setFocused(true)}
-        rows={3}
-        placeholder={placeholder}
-        // The row count sets the initial height.
-        className="min-h-0 px-2.5 py-1 font-mono text-body transition-none disabled:text-muted"
-        value={text}
-        aria-invalid={isTooLong || Boolean(failureReason) || undefined}
-        aria-label={label}
-        aria-keyshortcuts="Meta+Enter Control+Enter Escape"
-        disabled={isBusy}
-        onChange={(event) => {
-          setText(event.target.value);
-          if (!isBusy && !isConflict) setOutcome({ status: 'idle' });
-        }}
-        onKeyDown={(event) => {
-          if (isSaveShortcut(event) && (!isBlank || isBlankAllowed) && !isTooLong && !saving.current) {
-            event.preventDefault();
-            void save();
-          }
-        }}
-      />
-      <DraftActions
-        action={action} submitLabel={submitLabel} close={close} status={status}
-        isConflict={isConflict} failureReason={failureReason} maxLength={maxLength} isTooLong={isTooLong}
-        disabled={isBusy || isWaiting || isTooLong || (submitLabel === 'Comment' && isBlank)}
-      />
+      <div className="flex min-w-0 items-center border-l border-edge-strong bg-input focus-within:border-accent">
+        {action}
+        <Button type="button" variant="ghost" size="icon" className="size-8 after:size-8"
+          aria-label="Cancel" title="Cancel (Esc)" onClick={close}>
+          <CloseIcon className="size-3.5" />
+        </Button>
+        <Textarea
+          autoFocus={!wasFocused}
+          onFocus={() => setFocused(true)}
+          rows={1}
+          placeholder={placeholder}
+          className="field-sizing-content min-h-0 min-w-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-1 py-2 font-mono text-ui transition-none focus:ring-0 disabled:text-muted"
+          value={text}
+          aria-invalid={isTooLong || Boolean(failureReason) || undefined}
+          aria-label={label}
+          aria-keyshortcuts="Meta+Enter Control+Enter Escape"
+          disabled={isBusy}
+          onChange={(event) => {
+            setText(event.target.value);
+            if (!isBusy && !isConflict) setOutcome({ status: 'idle' });
+          }}
+          onKeyDown={(event) => {
+            if (isSaveShortcut(event) && (!isBlank || isBlankAllowed) && !isTooLong && !saving.current) {
+              event.preventDefault();
+              void save();
+            }
+          }}
+        />
+        <DraftSubmit
+          label={submitLabel} status={status} isConflict={isConflict}
+          disabled={isBusy || isWaiting || isTooLong || (submitLabel === 'Comment' && isBlank)}
+        />
+      </div>
+      {isTooLong && (
+        <p role="status" className="text-err-ink">Use at most {maxLength} characters.</p>
+      )}
+      {failureReason ? (
+        <p role="alert" className="break-words font-mono text-ui text-err-ink">{failureReason}</p>
+      ) : <ActionStatus status={status} />}
     </form>
   );
 }
 
-function DraftActions({ action, submitLabel, close, status, isConflict, failureReason, maxLength, isTooLong, disabled }: {
-  action?: ReactNode;
-  submitLabel: string;
-  close: () => void;
+function DraftSubmit({ label, status, isConflict, disabled }: {
+  label: string;
   status: AppActionStatus;
   isConflict: boolean;
-  failureReason?: string;
-  maxLength: number;
-  isTooLong: boolean;
   disabled: boolean;
 }) {
+  const name = isConflict ? 'Retry save' : isRetryable(status) ? 'Retry' : label;
   return (
-    <>
-      {isTooLong && (
-        <p role="status" className="text-err-ink">Use at most {maxLength} characters.</p>
-      )}
-      {failureReason && (
-        <p role="alert" className="break-words font-mono text-ui text-err-ink">{failureReason}</p>
-      )}
-      <div className="diff-draft-actions flex flex-wrap items-center gap-2">
-        {action}
-        <span className="flex-1 font-mono text-chip text-dialog-hint">⌘/Ctrl Enter to save</span>
-        <Button type="button" variant="outline" onClick={close}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant="default"
-          disabled={disabled}
-        >
-          {isConflict ? 'Retry save' : isRetryable(status) ? 'Retry' : submitLabel}
-        </Button>
-        {!failureReason && <ActionStatus status={status} />}
-      </div>
-    </>
+    <Button type="submit" variant="ghost" size="icon" disabled={disabled}
+      className="size-8 text-accent-ink after:size-8" aria-label={name} title={`${name} (⌘/Ctrl Enter)`}>
+      <EnterIcon className="size-3.5" />
+    </Button>
   );
 }

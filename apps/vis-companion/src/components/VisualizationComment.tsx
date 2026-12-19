@@ -1,20 +1,47 @@
-import type { MenuPosition } from '../lib/anchored-menu';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { MENU_WIDTH } from './ui/menu-sizes';
+import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
 import type { VisualPick } from '../lib/visualization-selection';
 import { TrashIcon } from './icons';
 import { DraftEditor } from './ReviewDraft';
 import { Button } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
 
-export function VisualizationComment({ pick, at, change, close, remove }: {
+export function VisualizationComment({ pick, frame, box, change, close, remove }: {
   pick: VisualPick;
-  at: MenuPosition;
+  frame: HTMLIFrameElement;
+  box: { left: number; top: number; bottom: number };
   change: (comment: string) => void;
   close: () => void;
   remove: () => void;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    const place = () => {
+      const rect = frame.getBoundingClientRect();
+      const clampY = (y: number) => Math.max(0, Math.min(window.innerHeight, rect.top + y));
+      setAt(menuPosition({
+        top: clampY(box.top), bottom: clampY(box.bottom), right: rect.left + box.left + MENU_WIDTH,
+      }, MENU_WIDTH, undefined, node.offsetHeight));
+    };
+    place();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(node);
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [frame, box]);
+
   return (
     <Popover open onOpenChange={close}>
-      <PopoverContent size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
+      <PopoverContent ref={panel} size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
         <DraftEditor
           memoryId={`visualization:${pick.id}`}
           label="Element comment"
@@ -22,7 +49,7 @@ export function VisualizationComment({ pick, at, change, close, remove }: {
           submitLabel={pick.comment ? 'Save' : 'Comment'}
           maxLength={2000}
           action={(
-            <Button type="button" variant="ghost" size="icon" className="size-7 after:size-7" onClick={remove}
+            <Button type="button" variant="ghost" size="icon" className="size-8 border-r border-edge after:size-8 enabled:hover:text-err-ink" onClick={remove}
               aria-label="Remove selection" title="Remove selection">
               <TrashIcon className="size-3.5" />
             </Button>

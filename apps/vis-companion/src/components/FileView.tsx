@@ -20,7 +20,7 @@ import { commentLines, type FileComment } from "../lib/file-comments";
 import { Markdown } from "./ChatContent";
 import { MediaRecording, mediaMeta, RecordingPlayer } from "./Media";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { DraftEditor } from "./ReviewDraft";
 import { Alert } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
 import { Text } from "@/components/ui/text";
@@ -93,43 +93,20 @@ function CommentForm({
   onSave: (body: string) => void;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState("");
-  const save = () => {
-    if (body.trim()) onSave(body.trim());
-  };
   return (
-    <div className="comment-panel m-2 space-y-2">
-      <Textarea
-        autoFocus
-        rows={3}
-        aria-label={`Comment on ${lines}`}
-        placeholder="Add a comment…"
-        value={body}
-        className="min-h-0 px-2.5 py-1 font-mono text-body"
-        onChange={(event) => setBody(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel();
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            save();
-          }
+    <div className="comment-panel m-2">
+      <DraftEditor
+        memoryId={`file:${lines}`}
+        label={`Comment on ${lines}`}
+        saved=""
+        submitLabel="Comment"
+        maxLength={Infinity}
+        onClose={onCancel}
+        onSave={async (body) => {
+          onSave(body.trim());
+          return { status: "saved" };
         }}
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex-1 font-mono text-chip text-dialog-hint">
-          ⌘/Ctrl Enter to save
-        </span>
-        <Button variant="outline" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          variant="default"
-          disabled={!body.trim()}
-          onClick={save}
-        >
-          Comment
-        </Button>
-      </div>
     </div>
   );
 }

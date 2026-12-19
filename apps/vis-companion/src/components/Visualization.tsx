@@ -4,8 +4,6 @@ import { useBackLayer } from '../lib/edge-back';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { VISUALIZATION_SHELL } from '../lib/visualization';
 
-import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
-import { MENU_WIDTH } from './ui/menu-sizes';
 import { VisualizationComment } from './VisualizationComment';
 import { isVisualPick, type VisualPick } from '../lib/visualization-selection';
 import { Text } from '@/components/ui/text';
@@ -48,7 +46,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
   const [controls, setControls] = useState<VisualControls>();
   const [picking, setPicking] = useState(false);
   const [picks, setPicks] = useState<VisualPick[]>([]);
-  const [editor, setEditor] = useState<{id: number; at: MenuPosition}>();
+  const [editor, setEditor] = useState<{id: number; frame: HTMLIFrameElement; box: {left: number; top: number; bottom: number}}>();
   const current = picks.find(pick => pick.id === editor?.id);
   const [height, setHeight] = useState(320);
   useBackLayer(picking ? () => setPicking(false) : null);
@@ -95,25 +93,15 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
       const pick = event.data?.visualPick;
       if (!isVisualPick(pick)) return;
       const {id, label, path, box} = pick;
-      const rect = element.getBoundingClientRect();
-      const clampY = (y: number) => Math.max(0, Math.min(window.innerHeight, rect.top + y));
-      const at = menuPosition({
-        top: clampY(box.top), bottom: clampY(box.bottom), right: rect.left + box.left + MENU_WIDTH,
-      }, MENU_WIDTH, undefined, 132);
       setPicks(previous => previous.some(item => item.id === id) || previous.length >= 12
         ? previous : [...previous, {id, label, path, comment: ''}]);
-      if (at) setEditor({id, at});
+      setEditor({id, frame: element, box});
     };
     window.addEventListener('message', receive);
-    const dismiss = (event: Event) => {
-      if (event.target instanceof Element && event.target.contains(element)) setEditor(undefined);
-    };
-    window.addEventListener('scroll', dismiss, true);
     const accent = getComputedStyle(element).getPropertyValue('--color-accent-ink');
     target.postMessage({ visualPicking: true, accent }, '*');
     return () => {
       window.removeEventListener('message', receive);
-      window.removeEventListener('scroll', dismiss, true);
       setEditor(undefined);
       target.postMessage({ visualPicking: false }, '*');
       setPicks([]);
@@ -136,7 +124,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
         />
       </div>
       {editor && current && (
-        <VisualizationComment key={current.id} pick={current} at={editor.at}
+        <VisualizationComment key={current.id} pick={current} frame={editor.frame} box={editor.box}
           close={() => setEditor(undefined)}
           change={comment => setPicks(items => items.map(item => item.id === current.id ? {...item, comment} : item))}
           remove={() => {

@@ -128,7 +128,18 @@ describe('DiffNodeView', () => {
     openLine(screen.getByRole('button', { name: 'Comment on a.txt line 1' }));
     const submit = screen.getByRole('button', { name: 'Comment' });
     expect(submit).toBeDisabled();
-    expect(screen.getByRole('textbox').closest('.comment-panel')).toContainElement(submit);
+    const field = screen.getByRole('textbox');
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(field.closest('.comment-panel')).toContainElement(submit);
+    expect(field).toHaveAttribute('rows', '1');
+    expect(field.parentElement).toHaveClass('flex');
+    expect(field.previousElementSibling).toBe(cancel);
+    expect(field.nextElementSibling).toBe(submit);
+    for (const control of [cancel, submit]) {
+      expect(control.textContent).toBe('');
+      expect(control.querySelector('svg')).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/Enter to save/)).toBeNull();
     expect(app.draft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('textbox')).toBeNull();

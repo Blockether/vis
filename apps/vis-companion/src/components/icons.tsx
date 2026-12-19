@@ -7,6 +7,7 @@
  */
 import {
   AudioLines,
+  CornerDownLeft,
   MousePointer2,
   PenLine,
   Redo2,
@@ -272,6 +273,10 @@ export function ClipIcon({ className }: { className?: string }) {
 /** A PASTE that the message holds folded: click it to read the pasted text. */
 export function PasteIcon({ className }: { className?: string }) {
   return <Mark icon={ClipboardPaste} className={className} />;
+}
+
+export function EnterIcon({ className }: { className?: string }) {
+  return <Mark icon={CornerDownLeft} className={className} />;
 }
 
 /** The way out of a dialog. Two strokes, not a `✕` set in the body font. */

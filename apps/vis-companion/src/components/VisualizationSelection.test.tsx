@@ -45,7 +45,12 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   expect(comment().closest('form')).toHaveClass('diff-draft');
   const submit = screen.getByRole('button', {name: 'Comment'});
   expect(submit).toBeDisabled();
+  expect(comment().previousElementSibling).toBe(screen.getByRole('button', {name: 'Cancel'}));
+  expect(comment().nextElementSibling).toBe(submit);
+  expect(comment()).toHaveAttribute('rows', '1');
   await user.type(comment(), 'Make smaller');
+  act(() => frame.parentElement!.dispatchEvent(new Event('scroll')));
+  expect(comment()).toHaveValue('Make smaller');
   await user.click(submit);
   expect(screen.queryByRole('textbox')).toBeNull();
   const next = {visualPick: {id: 2, label: 'Next', path: 'button#next', box}};

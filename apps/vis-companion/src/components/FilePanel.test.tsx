@@ -326,6 +326,8 @@ describe("open files", () => {
     const field = screen.getByRole("textbox", { name: "Comment on L1-2" });
     const submit = screen.getByRole("button", { name: "Comment" });
     expect(field.closest(".comment-panel")).toContainElement(submit);
+    expect(field).toHaveAttribute("rows", "1");
+    expect(field.nextElementSibling).toBe(submit);
     fireEvent.change(field, { target: { value: "Inline the answer." } });
     fireEvent.click(submit);
     expect(comments).toEqual([

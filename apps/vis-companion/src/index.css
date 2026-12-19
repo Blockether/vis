@@ -1605,8 +1605,11 @@ header .icon-control:focus-visible * {
   color: var(--dialog-hint);
 }
 .diff-draft textarea {
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui--line-height);
+}
+.comment-panel:has(> .diff-draft:only-child) {
+  padding: 0;
 }
 .comment-panel {
   @apply min-w-0 border border-edge-strong bg-panel-2 px-3 py-2;
