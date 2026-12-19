@@ -4075,6 +4075,8 @@ async fn dictation_language_survives_reopen_and_settings_edits() {
     tokio::task::spawn_blocking(move || {
         assert_eq!(writer.load_language(&session), None);
         writer.save_language(&session, "pl");
+        writer.save_language(&session, "pl");
+        writer.save_language(&session, "en");
     })
     .await
     .unwrap();
@@ -4093,8 +4095,12 @@ async fn dictation_language_survives_reopen_and_settings_edits() {
     opened.await.unwrap().unwrap();
     assert_eq!(store.settings_read(owner).await.unwrap(), updated);
     tokio::task::spawn_blocking(move || {
-        assert_eq!(store.load_language(&id).as_deref(), Some("pl"));
+        assert_eq!(store.load_language(&id).as_deref(), Some("en"));
+        assert_eq!(store.load_language("other").as_deref(), Some("pl"));
+        store.save_language(&id, "en");
         assert_eq!(store.load_language("other"), None);
+        store.save_language(&id, "en");
+        assert_eq!(store.load_language("other").as_deref(), Some("en"));
     })
     .await
     .unwrap();

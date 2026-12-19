@@ -506,10 +506,10 @@ impl vis_inference::DictationLanguageStore for NativeStore {
         let id = session.to_owned();
         self.call_blocking(move |w| {
             let settings = w.db.scoped_settings(db::SettingScope::Session, &id)?;
-            Ok(settings
-                .get(DICTATION_LANGUAGE)
-                .and_then(Value::as_str)
-                .map(str::to_owned))
+            if let Some(code) = settings.get(DICTATION_LANGUAGE).and_then(Value::as_str) {
+                return Ok(Some(code.to_owned()));
+            }
+            voice::preferred_language(&*w.db)
         })
         .ok()
         .flatten()
@@ -517,15 +517,15 @@ impl vis_inference::DictationLanguageStore for NativeStore {
 
     fn save_language(&self, session: &str, language: &str) {
         let id = session.to_owned();
-        let value = json!(language);
+        let language = language.to_owned();
         // A failed preference write must not discard a successful transcript.
         let _ = self.call_blocking(move |w| {
             w.db.edit_scoped_settings(db::SettingScope::Session, &id, &mut |current| {
                 let mut next = current.clone();
-                next.insert(DICTATION_LANGUAGE.into(), value.clone());
+                next.insert(DICTATION_LANGUAGE.into(), json!(language));
                 Ok(next)
-            })
-            .map(|_| ())
+            })?;
+            voice::count_language(&*w.db, language)
         });
     }
 }

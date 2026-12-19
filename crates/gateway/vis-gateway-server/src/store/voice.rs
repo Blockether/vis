@@ -1,6 +1,6 @@
-//! Admission receipts use one aggregate scope.
+//! Voice admission receipts and gateway-wide dictation counts.
 
-use super::{NativeStore, StoreFuture, Value, db, json};
+use super::{BTreeMap, NativeStore, StoreFuture, Value, db, json};
 
 const EXTENSION: &str = "com.blockether.vis.internal.gateway.voice";
 const FIELDS: &[&str] = &[
@@ -13,6 +13,52 @@ const FIELDS: &[&str] = &[
     "status",
     "error",
 ];
+
+const LANGUAGES: &str = "dictation_languages";
+
+fn language_counts(store: &dyn db::Store) -> db::Result<BTreeMap<String, u64>> {
+    let row = store.extension_aggregate_get(&db::AggregateFilter {
+        extension_id: Some(EXTENSION.into()),
+        aggregate_key: Some(json!(LANGUAGES)),
+        kind: Some(json!("counts")),
+        exact_scope: true,
+        ..Default::default()
+    })?;
+    match row.and_then(|r| r.content) {
+        Some(value) => serde_json::from_value(value)
+            .map_err(|_| db::Error::Invalid("Invalid dictation language counts")),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+// A tie leaves the choice to the session title or automatic detection.
+pub(super) fn preferred_language(store: &dyn db::Store) -> db::Result<Option<String>> {
+    let counts = language_counts(store)?;
+    let Some(max) = counts.values().max() else {
+        return Ok(None);
+    };
+    let mut leaders = counts.iter().filter(|(_, n)| *n == max);
+    let first = leaders.next();
+    Ok(first
+        .filter(|_| leaders.next().is_none())
+        .map(|(code, _)| code.clone()))
+}
+
+// The single store worker serializes the whole read-modify-write.
+pub(super) fn count_language(store: &dyn db::Store, language: String) -> db::Result<()> {
+    let mut counts = language_counts(store)?;
+    let count = counts.entry(language).or_default();
+    *count = count.saturating_add(1);
+    store.extension_aggregate_put(&db::NewAggregate {
+        extension_id: EXTENSION.into(),
+        aggregate_key: json!(LANGUAGES),
+        kind: json!("counts"),
+        content: Some(json!(counts)),
+        index_data: None,
+        scope: Default::default(),
+    })?;
+    Ok(())
+}
 
 fn scope(sid: String) -> db::AggregateScope {
     db::AggregateScope {
