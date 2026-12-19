@@ -1,3 +1,4 @@
+mod credentials;
 use super::{Head, Record, pair, with_keys};
 use crate::client_proof::{
     enrollment::{Enrollment, Parties, Registration, Registry, Surface, Target},
@@ -9,16 +10,25 @@ struct Host {
     gateway: IdentityId,
     rows: Vec<Registration>,
     frozen: Option<IdentityId>,
+    rotated: Option<(IdentityId, Head)>,
     offline: bool,
     fail_commit: bool,
 }
 
 impl Journal for Host {
     fn current(&self, id: IdentityId, seal: Head) -> bool {
-        self.frozen != Some(id) && seal == *id.as_bytes()
+        let current = self
+            .rotated
+            .filter(|(who, _)| *who == id)
+            .map_or(*id.as_bytes(), |(_, head)| head);
+        self.frozen != Some(id) && seal == current
     }
-    fn append(&mut self, _: IdentityId, _: Head, _: Head, _: &Record) -> bool {
-        false
+    fn append(&mut self, id: IdentityId, prior: Head, next: Head, _: &Record) -> bool {
+        if !self.current(id, prior) {
+            return false;
+        }
+        self.rotated = Some((id, next));
+        true
     }
 }
 
@@ -64,6 +74,7 @@ fn host(gateway: &History) -> Host {
         gateway: gateway.id(),
         rows: Vec::new(),
         frozen: None,
+        rotated: None,
         offline: false,
         fail_commit: false,
     }

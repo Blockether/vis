@@ -11,6 +11,8 @@ mod checkpoints;
 mod cipher;
 mod connection;
 mod council;
+#[cfg(feature = "authority")]
+pub mod credentials;
 mod forks;
 mod fts_rebuild;
 mod history;

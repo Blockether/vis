@@ -1,5 +1,6 @@
 //! Host only. Keep one pending challenge per exchange. Never persist or
 //! reconstruct it from a response. Restart cancels all pending exchanges.
+pub mod credentials;
 pub mod enrollment;
 use std::time::{Duration, Instant, SystemTime};
 use vis_crypto::{
@@ -44,6 +45,13 @@ impl std::fmt::Debug for Challenge {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Terms {
+    Credential(credentials::Terms),
+    Enrollment(enrollment::Terms),
+}
+
 impl Challenge {
     pub fn issue(
         audience: Audience,
@@ -57,14 +65,14 @@ impl Challenge {
         audience: Audience,
         client: &History,
         journal: &impl Journal,
-        enrollment: Option<enrollment::Terms>,
+        terms: Option<Terms>,
     ) -> Result<Self, Invalid> {
         #[derive(serde::Serialize)]
         struct Body<'a> {
             action: Action,
             client: &'a [u8; 32],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            enrollment: Option<enrollment::Terms>,
+            #[serde(flatten)]
+            terms: Option<Terms>,
             epoch: u64,
             expires_at: u64,
             gateway: &'a [u8; 32],
@@ -83,7 +91,7 @@ impl Challenge {
         let document = serde_json::to_vec(&Body {
             action: audience.action,
             client: client.id().as_bytes(),
-            enrollment,
+            terms,
             epoch,
             expires_at: millis(expires)?,
             gateway: audience.gateway.as_bytes(),
@@ -146,9 +154,18 @@ fn millis(time: SystemTime) -> Result<u64, Invalid> {
 
 impl Pending {
     fn fresh(&self, now: Instant, wall: SystemTime) -> Result<(), Invalid> {
-        if now.checked_duration_since(self.started).ok_or(Invalid)? >= LIFETIME
-            || wall < self.issued
-            || millis(wall)? >= millis(self.issued.checked_add(LIFETIME).ok_or(Invalid)?)?
+        Self::check_window(self.started, self.issued, now, wall)
+    }
+
+    fn check_window(
+        started: Instant,
+        issued: SystemTime,
+        now: Instant,
+        wall: SystemTime,
+    ) -> Result<(), Invalid> {
+        if now.checked_duration_since(started).ok_or(Invalid)? >= LIFETIME
+            || wall < issued
+            || millis(wall)? >= millis(issued.checked_add(LIFETIME).ok_or(Invalid)?)?
         {
             return Err(Invalid);
         }

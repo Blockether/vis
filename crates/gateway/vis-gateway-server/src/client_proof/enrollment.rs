@@ -130,8 +130,12 @@ impl Enrollment {
             human_epoch,
             surface: target.surface,
         };
-        let challenge =
-            Challenge::issue_bound(target.audience(), parties.client, registry, Some(terms))?;
+        let challenge = Challenge::issue_bound(
+            target.audience(),
+            parties.client,
+            registry,
+            Some(super::Terms::Enrollment(terms)),
+        )?;
         Ok(Self {
             challenge,
             target,
