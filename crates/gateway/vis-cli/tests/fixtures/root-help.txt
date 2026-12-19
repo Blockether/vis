@@ -31,7 +31,6 @@ EXAMPLES
   vis-agent --gateway 10.0.0.5 sessions list
 
 APPS
-  tui             Open the terminal client.
   desktop         Open the Companion desktop app.
   web             Open the web app in a browser.
 

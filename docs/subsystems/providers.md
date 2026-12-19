@@ -201,7 +201,7 @@ printf 'Probe home: %s\n' "$VIS_HOME"
 "$binary" gateway start --host 127.0.0.1 --port 0 --require-token
 ```
 
-In another shell, set `VIS_PROBE_URL` to the printed loopback address and `VIS_PROBE_HOME` to `$probe/vis`. Keep `$probe/vis/gateway.token` private. The example passes it to curl over stdin. Set keys in the test TUI and choose a preset ID. [Attach protocol](../ATTACH.md)
+In another shell, set `VIS_PROBE_URL` to the printed loopback address and `VIS_PROBE_HOME` to `$probe/vis`. Keep `$probe/vis/gateway.token` private. The example passes it to curl over stdin. Set keys in Companion and choose a preset ID. [Attach protocol](../ATTACH.md)
 
 ```sh
 id=openai
@@ -247,7 +247,7 @@ probe_api PATCH v1/router --json "$(jq -nc --arg p "$id" --arg m "$model" \
   '{provider:$p,model:$m}')"
 mkdir -p "$VIS_PROBE_HOME/probe-project"
 sid=$(probe_api POST v1/sessions --json "$(jq -nc \
-  --arg w "$VIS_PROBE_HOME/probe-project" '{channel:"tui",root:$w,runtime_id:"python"}')" | jq -er .id)
+  --arg w "$VIS_PROBE_HOME/probe-project" '{channel:"web",root:$w,runtime_id:"python"}')" | jq -er .id)
 tid=$(probe_api POST "v1/sessions/$sid/turns" \
   --json '{"request":"Reply with one word: ready."}' | jq -er .turn_id)
 probe_api GET "v1/sessions/$sid/turns/$tid"

@@ -55,7 +55,6 @@ UPDATES
   vis-agent update               Install the newest build of the recorded track (release).
   vis-agent update <identifier>  Install a track (release, beta, dev) or a version, and follow it.
   vis-agent update --list        Show the installed build and every version you can select.
-  vis-agent update dev --only X  Build only the gateway or only the tui on the dev track.
   vis-agent uninstall            Remove Vis, its data and the desktop app (--keep-data keeps data).
 
 CONFIGURATION
@@ -225,7 +224,7 @@ SUBCOMMANDS
   delete          Delete a session tree from persistent storage.
   export          Export a session as Markdown, ATIF JSON, HTML, or a snapshot.
   import          Import a .vissnap snapshot or ATIF JSON as a new session.
-  search          Transcript search with the same matching semantics as the TUI session navigator.
+  search          Search session transcripts.
 
 EXAMPLES
   $ vis-agent sessions
@@ -344,10 +343,10 @@ USAGE
   vis-agent sessions search <query> [--limit N]
 
 DESCRIPTION
-  Transcript search with the same matching semantics as the TUI session navigator.
+  Search session transcripts.
 
 ARGUMENTS
-  [query]         Words to search for (case-insensitive token prefixes, as in the TUI).
+  [query]         Words to search for (case-insensitive token prefixes).
 
 FLAGS
   --limit LIMIT       Max hits to print (default 25).
@@ -897,7 +896,6 @@ DESCRIPTION
   Start, inspect, or stop the long-lived gateway daemon.
 
 SUBCOMMANDS
-  tui             Run the terminal client with a local gateway lease (used by the launcher).
   desktop         Open the desktop app with a local gateway that stays up while the app runs (used by the launcher).
   start           Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.
   status          Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.
@@ -908,13 +906,6 @@ EXAMPLES
   $ vis-agent gateway start
 
 Run "vis-agent gateway <subcommand> --help" for more details.
-
-@@ gateway tui
-USAGE
-  vis-agent gateway tui
-
-DESCRIPTION
-  Run the terminal client with a local gateway lease (used by the launcher).
 
 @@ gateway desktop
 USAGE

@@ -27,8 +27,8 @@ Vis is an agent harness you adapt to your project and workflow.
 
 Compare results after each change.
 
-The Rust gateway runs the agent. The terminal, desktop and phone clients share sessions.
-The TUI, Companion and SDK connect over HTTP and server-sent events.
+The Rust gateway runs the agent. The web, desktop and phone clients share sessions.
+Companion and SDK connect over HTTP and server-sent events.
 
 ## Install
 
@@ -51,7 +51,7 @@ irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 
 [docs/RELEASE.md](docs/RELEASE.md#install-with-vis-agent)
 
-Run `vis-agent tui` or install Companion for desktop or phone.
+Run `vis-agent web` or install Companion for desktop or phone.
 
 <p>
 <a class="store-windows" href="https://github.com/Blockether/vis/releases/download/v1.0.1/vis-companion-1.0.0-windows-x64.msi"><img src="resources/vis-docs/assets/install-windows.png" alt="Download Vis for Windows x64" height="40"></a>
@@ -70,7 +70,6 @@ Vis supports hosted models, local decision models, speech recognition and speech
 | Path | Contents |
 | --- | --- |
 | `crates/` | Rust packages grouped by [domain](docs/subsystems/README.md#crate-groups) in one Cargo workspace. |
-| `apps/vis-tui/` | The terminal client (Rust crates in the same workspace, snapshot grids, end-to-end checks). |
 | `apps/vis-companion/` | The Companion app for desktop, browser, iOS and Android. |
 | `crates/relay/` | The Companion push relay: shared logic, native server and Cloudflare Worker. |
 | `apps/vis-docs/` | The public documentation site and the Extension Center. |
@@ -83,7 +82,6 @@ Vis supports hosted models, local decision models, speech recognition and speech
 
 ```sh
 cargo check --locked -j2 -p vis-gateway-server   # quick check
-cargo test --locked -j2 -p vis-tui        # terminal client tests
 tools/test-env stage                      # stage the core runtime, external runtimes and jail
 tools/release/release <target>            # build and pack Vis for one target
 ```

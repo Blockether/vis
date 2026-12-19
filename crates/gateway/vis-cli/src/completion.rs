@@ -116,7 +116,6 @@ pub fn kind_of(path: &[&str], name: &str) -> Option<&'static str> {
         (_, "runtime" | "runtimes") | (["set", "runtime"], "id") => "runtimes",
         (_, "track") => "tracks",
         (_, "components") => "components",
-        (_, "only") => "parts",
         (_, "channel") => "channels",
         (_, "scope") => "scopes",
         (_, "transport") => "transports",
@@ -146,16 +145,10 @@ pub fn static_values(kind: &str) -> Option<&'static [(&'static str, &'static str
             ("beta", "Newest published beta."),
             ("dev", "Newest main source, built here with Cargo."),
         ],
-        "parts" => &[
-            ("gateway", "Build only the gateway on the dev track."),
-            ("tui", "Build only the terminal client on the dev track."),
-        ],
         "components" => &[
-            ("tui,web", "The default."),
-            ("all", "tui, web and desktop."),
+            ("all", "web and desktop."),
             ("none", "No optional part."),
-            ("tui", "The terminal client."),
-            ("web", "The web app."),
+            ("web", "The web app (default)."),
             ("desktop", "The desktop app."),
         ],
         "channels" => &[("all", ""), ("tui", ""), ("cli", "")],
@@ -614,7 +607,7 @@ mod tests {
     const UPDATE: Extra = Extra {
         name: "update",
         doc: "Install a build.",
-        values: &["only"],
+        values: &["components"],
         flags: &["list"],
         positional: Some("update"),
     };
@@ -635,7 +628,6 @@ mod tests {
             "gateway",
             "providers",
             "desktop",
-            "tui",
             "web",
             "install",
             "update",
@@ -660,7 +652,6 @@ mod tests {
             ("-p --session-id", "", &["3a7b2c1d-0000"][..]),
             ("install --track", "b", &["beta"][..]),
             ("update", "l", &["latest"][..]),
-            ("update --only", "t", &["tui"][..]),
         ] {
             assert_eq!(run(line, current), expected, "{line} {current}");
         }

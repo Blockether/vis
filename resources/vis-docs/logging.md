@@ -16,7 +16,6 @@ Paths below start in the dated folder. Parts in angle brackets vary by run.
 
 | Other logs | Where to look |
 | --- | --- |
-| Terminal client | `~/.vis/logs/tui/tui-<time>-pid<PID>.log` on the client |
 | Bash stdout and stderr | `~/.vis/tool-output/YYYY-MM-DD/shell/<session>/<id>.log` |
 | Bash task still in the session | Read logs through the task handle from `await bash.get(id)` |
 | Foreground gateway | Redirect standard error to save it |

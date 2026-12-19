@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 export LC_ALL=C
 members=$(cargo metadata --no-deps --format-version 1 |
     jq -r '.packages[].manifest_path' | sort)
-files=$(find "$(pwd -P)/crates" "$(pwd -P)/apps/vis-tui/crates" -name Cargo.toml -print | sort)
+files=$(find "$(pwd -P)/crates" -name Cargo.toml -print | sort)
 if [[ $members != "$files" ]]; then
     echo 'Cargo workspace mismatch: - missing member, + unexpected member' >&2
     diff -u <(echo "$files") <(echo "$members") >&2

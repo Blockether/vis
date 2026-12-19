@@ -129,10 +129,7 @@ pub(super) const RUN_HELP: &[&str] = &[
     "  vis-agent -p --vanilla --code \"write a shell one-liner that counts lines\"",
 ];
 /// Commands that `vis-agent` runs itself, before the engine: name and summary.
-pub(super) const APPS: &[(&str, &str)] = &[
-    ("tui", "Open the terminal client."),
-    ("desktop", "Open the Companion desktop app."),
-];
+pub(super) const APPS: &[(&str, &str)] = &[("desktop", "Open the Companion desktop app.")];
 
 /// Install commands of `vis-agent`: name and summary.
 pub(super) const INSTALLATION: &[(&str, &str)] = &[
@@ -1349,14 +1346,14 @@ pub(super) const SPECS: &[Spec] = &[
     },
     Spec {
         path: &["sessions", "search"],
-        doc: "Transcript search with the same matching semantics as the TUI session navigator.",
+        doc: "Search session transcripts.",
         usage: Some("vis-agent sessions search <query> [--limit N]"),
         raw: false,
         runnable: true,
         args: &[
             Arg {
                 name: "query",
-                doc: "Words to search for (case-insensitive token prefixes, as in the TUI).",
+                doc: "Words to search for (case-insensitive token prefixes).",
                 kind: Kind::Text,
                 flag: false,
                 required: false,

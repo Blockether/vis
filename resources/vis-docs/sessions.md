@@ -23,7 +23,7 @@ Use Companion in a desktop browser with local GigaAM streaming ASR and Supertoni
 
 The browser must report echo cancellation on. Capture stops if it reports off or unknown. The check cannot measure sound quality.
 
-Use dictation or text in the TUI or when speech is unavailable. Hands-free voice uses the transcription and speech engines
+Use dictation or text when speech is unavailable. Hands-free voice uses the transcription and speech engines
 chosen in Companion. A [provider engine](speech.md#provider-engines) sends audio to that provider; the FireRedVAD detector still runs locally.
 
 ### Test voice on a phone
@@ -120,7 +120,6 @@ Keep the client visible and active. Mobile audio is test-only. Capture stops in 
 
 | Where | New session | New session in a group |
 |---|---|---|
-| Terminal | **Ctrl+X s n** | Select the group in [Projects](#find-a-saved-session) and press **n**. |
 | Desktop or phone | **New session** | Choose **+** in the group header. |
 
 A new group session opens at the top.
@@ -171,14 +170,13 @@ Each progress note has a digest for the steps after it. A row like `1 mutation �
 
 A Task is one operation, such as Bash or a tool call. **Background** lists Tasks in the open session. Calls Vis waits for show after 3 seconds. Other Tasks show at once. Find subagents in the agent team.
 
-In the terminal, expand **TEAM** in a past turn to see each agent’s last progress note, status, and work time. Select an agent with a session to open its conversation. These rows stay available if the leader’s turn fails.
 
 | Action | How |
 |---|---|
 | See running count | Check the chip under the message box, such as **■ 2 background**. |
 | Open Background | Select the chip or press **Ctrl+X b b**. Each row gives the command or tool name and elapsed time. |
-| Open a live view | Select its app row or press **Enter** on it in the terminal. |
-| Stop one Task | Choose **stop** on its row. The turn continues. [Background keys](keyboard-shortcuts.md#use-background-in-the-terminal) |
+| Open a live view | Select its app row. |
+| Stop one Task | Choose **stop** on its row. The turn continues. |
 | Stop all Tasks and running subagents | Choose **stop all** or press **Ctrl+X b s**. Confirm with **Enter** or leave them running with **Esc**. |
 
 **stopping…** stays until the Task ends. Then the row leaves **Background**. Its changes stay. When a subagent's turn ends, Vis stops its Bash processes, REPLs, and Tasks.
@@ -187,19 +185,17 @@ In the terminal, expand **TEAM** in a past turn to see each agent’s last progr
 
 Press **Enter** to start a turn or add the message to the bottom of the queue under progress. The oldest runs next. Resume the queue after a failed turn. Edits keep their place, and the order is shared across clients and saved across gateway restarts.
 
-| Action | Terminal | Desktop or phone |
-|---|---|---|
-| Select a row | **Ctrl+X q e**, then **↑** or **↓** | Use the row controls. |
-| Move it | **Shift+↑** or **Shift+↓**, or **K** and **J** | **Move up** or **Move down** |
-| Edit it in the composer | **Enter** on the row | Pencil |
-| Remove it | **Delete** | Bin |
-| Recall the bottom message | **↑** in an empty composer | |
+| Action | Desktop or phone |
+|---|---|
+| Select a row | Use the row controls. |
+| Move it | **Move up** or **Move down** |
+| Edit it in the composer | Pencil |
+| Remove it | Bin |
 
 ### Send a queued message now
 
 | Where | Whole queue | One row |
 |---|---|---|
-| Terminal | **Ctrl+X q s** | **Send** or **Ctrl+X q** plus the row number, starting at 1 |
 | Desktop or phone | **Send all now** | **Send** |
 
 **next iter** marks a sent row. Choose **Unsend** to make it wait for the next turn. The running turn reads marked messages and images in queue order at its next step. Vis shows each as **You** under **Queued · sent now · iter N**, with the receiving iteration. Images survive app reloads.
@@ -208,7 +204,7 @@ If the running turn ends first, sent messages start their own turns before the r
 
 ### Cancel a turn
 
-Press **Esc** or **Ctrl+G**. Vis moves queued messages into one draft. Submit it to run them. The cancelled message stays in the conversation. Press **↑** to recall it in the terminal.
+Press **Esc** or **Ctrl+G**. Vis moves queued messages into one draft. Submit it to run them. The cancelled message stays in the conversation. Press **↑** to recall it.
 
 ### Quit
 
@@ -224,30 +220,6 @@ Press **Esc** or **Ctrl+G**. Vis moves queued messages into one draft. Submit it
 Search titles or conversation text. Results show project, group, and status (`IDLE`, `NEW`, or `LIVE`). Project and group filters also apply to recent sessions. Select several groups to match any of them within the project.
 
 Messages appear to the right, or below the list on a phone or narrow app window. Matches highlight search terms. Before you type or when no message matches, you see recent messages.
-
-### In the terminal
-
-Press **Ctrl+X s s** to open the switcher. Type to search, then select with **↑** or **↓** and open with **Enter**. In the terminal, messages stay on the right, newest turn first, with time and author (**You** or **Vis**). A note marks a search with no matching messages.
-
-| Keys in the switcher | Action |
-|---|---|
-| Ctrl+P | Choose one project or all projects. All projects clears groups. |
-| Ctrl+G | Choose groups when the project has them. Clear the selection for all groups. |
-| Ctrl+N | Start a session. |
-| Ctrl+F | Fork the selected session. |
-| Ctrl+S | Star or unstar it. |
-| Ctrl+D | Delete it after confirmation. |
-| Ctrl+X | Export it to a file. |
-| Esc | Close the switcher. |
-
-**Ctrl+X b w** opens **Projects**, including sessions from the connected gateway you haven't opened. New entries appear on their own and the selected row keeps focus while listed.
-
-| In Projects | Action |
-|---|---|
-| **↑** or **↓**, then **Enter** | Select a project, group, or session. Expand the row or resume the session. |
-| **?** | Show all Projects keys. Menu choices act on the selected row. With mouse support, click rows or choices, or right-click a row for its menu. |
-| **/** | Search across all pages. Select a result-page row for more matches. **Esc** restores the previous folds and page. |
-| Page controls | See more sessions and groups. |
 
 ### In the desktop or phone app
 
@@ -269,7 +241,6 @@ Vis shows the project name, which starts as the folder name. Changing folders ke
 
 | Where | Action |
 |---|---|
-| Projects in the terminal | Select the project. **R** renames it. **F**, a path, and **Enter** change its folder. |
 | Desktop or phone | Use the folder icon by **+** to add a folder. Right-click a project or open its three-dot menu for **Rename project**, **Change folder**, **Settings**, or **Delete project**. |
 
 ## Fork a session
@@ -286,8 +257,7 @@ The fork keeps the selected turn and all turns before it. Each turn starts with 
 
 | Where | Action |
 |---|---|
-| Terminal | **Ctrl+X s t** opens **Fork session at…**. Type to filter starting messages. Select the last turn to keep and press **Enter**. |
-| App or terminal with mouse support | Choose **Fork from this turn** on a finished answer. In a narrow terminal it reads **Fork**. |
+| App | Choose **Fork from this turn** on a finished answer. |
 
 ### What a fork keeps
 
@@ -303,11 +273,11 @@ The fork keeps the selected turn and all turns before it. Each turn starts with 
 
 A group holds sessions in one project and shows a name, color, and count. Expand or collapse it. Groups set which sessions can talk in [Council](council.md#groups-and-settings).
 
-| Action | Desktop or phone | Terminal Projects |
-|---|---|---|
-| Create | Project header **⋮**, then **New group** | **G** on a project, **Groups**, or **Sessions** row |
-| Manage | Header menu to rename, recolor, delete, or file sessions on the page | On a group, **R** renames, **c** recolors, **A** archives, **D** deletes |
-| Move sessions | **Move to...** or drag the row to a group header | **m** on one session. For several, mark with **Space**, then press **m** on the group. **Ctrl+X s m** moves the open session. |
+| Action | Desktop or phone |
+|---|---|
+| Create | Project header **⋮**, then **New group** |
+| Manage | Header menu to rename, recolor, delete, or file sessions on the page |
+| Move sessions | **Move to...** or drag the row to a group header |
 
 When deleting a group, choose whether to delete its sessions or return them to the project's ungrouped list.
 
@@ -315,13 +285,6 @@ When deleting a group, choose whether to delete its sessions or return them to t
 
 Deletion is permanent. Vis asks before deleting projects, groups, or sessions.
 
-| Desktop or phone action | Terminal Projects key |
-|---|---|
-| **Rename** | **R** |
-| **Star** | **f** |
-| **Archive** | **A** |
-| **Delete** | **D** |
-| | **d** shows details, **v** shows archived sessions, **V** shows archived groups. |
 
 Stars are shared across clients. Archived sessions appear when you choose to show them.
 
@@ -336,7 +299,7 @@ vis-agent sessions show 3a7b2c1d          # one session's details and turns
 vis-agent sessions delete 3a7b2c1d        # permanent
 ```
 
-`vis-agent sessions fork` records a branch point in the same session. `vis-agent sessions show` lists it. For a separate copy, [fork in the terminal or app](#fork-a-session).
+`vis-agent sessions fork` records a branch point in the same session. `vis-agent sessions show` lists it. For a separate copy, [fork in the app](#fork-a-session).
 
 ## Export a session
 
@@ -350,7 +313,6 @@ Exports can contain private data. [Review the file before sharing it](reporting-
 
 | Where | How to export |
 |---|---|
-| Terminal | **Ctrl+X s e** for this session, **Ctrl+X** on a switcher row, or **e** in Projects. The file goes to **Vis Artifacts** under downloads. Click its name in the notice to open the folder. |
 | Desktop | Session actions, **Export**. Vis opens the new folder in **Vis Artifacts** under downloads. Click the path in the notice to show the file again. |
 | Phone | Session actions, **Export**. Vis opens the share sheet. |
 | Browser | The file goes to downloads. |
@@ -423,15 +385,14 @@ A `.vissnap` file saves the full conversation, tool output, and attachments. It 
 4. Open the ID printed by the import.
 
    ```bash
-   vis-agent tui --session-id <NEW-SESSION-ID>
+   vis-agent sessions show <NEW-SESSION-ID>
    ```
 
 | Where | How to import |
 |---|---|
 | Desktop, phone, or browser | In the project **Sessions** actions, choose **Import snapshot** and pick the file. To import into a group, use its actions. |
-| Terminal | **Ctrl+X s i**, then the file path. If the project has groups, choose its sessions or a group. In **Projects**, **i** imports into the selected project or group. |
 
-Both open the new session. The command imports into the current folder by default.
+The command imports into the current folder by default.
 
 | Option | Effect |
 |---|---|

@@ -5,7 +5,7 @@ Vis can play sounds when a turn ends or needs your answer.
 
 ## Turn on sounds
 
-In Companion or the TUI, turn on **Settings → Sounds → Sounds**. It starts off.
+In Companion, turn on **Settings → Sounds → Sounds**. It starts off.
 The **Sound preset** row appears. The next completed turn plays the **Classic** finish sound.
 
 ## Which events play a sound

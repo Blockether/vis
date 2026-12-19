@@ -14,7 +14,7 @@ describe('gitHubLabel', () => {
     ['https://github.com/blockether/vis/blob/main/src/lib/a.ts', 'a.ts'],
     ['https://github.com/blockether/vis/blob/main/src/lib/a.ts#L12', 'a.ts · L12'],
     ['https://github.com/blockether/vis/blob/main/src/lib/a.ts#L12-L30', 'a.ts · L12-30'],
-    ['https://github.com/blockether/vis/tree/main/apps/vis-tui', 'vis/apps/vis-tui'],
+    ['https://github.com/blockether/vis/tree/main/apps/vis-companion', 'vis/apps/vis-companion'],
     ['https://github.com/blockether/vis/actions', 'blockether/vis'],
   ])('%s -> %s', (href, label) => {
     expect(gitHubLabel(href)).toBe(label);

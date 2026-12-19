@@ -27,7 +27,7 @@ mod tests {
     }
 }`.split("\n");
 
-const LINKS = `The fix is in [file_link.rs](file:///Users/ana/vis/apps/vis-tui/crates/vis-tui-text/src/file_link.rs#L12) and [\`ChatContent.tsx:676\`](/Users/ana/vis/apps/vis-companion/src/components/ChatContent.tsx:676).
+const LINKS = `The fix is in [paths.rs](file:///Users/ana/vis/crates/gateway/vis-agent/src/paths.rs#L12) and [\`ChatContent.tsx:676\`](/Users/ana/vis/apps/vis-companion/src/components/ChatContent.tsx:676).
 
 - Pull request: <https://github.com/blockether/vis/pull/412>
 - Commit: <https://github.com/blockether/vis/commit/bf1256e8b0c1>

@@ -50,7 +50,6 @@ rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --compo
 ```text
 vis-agent-native                  # vis-agent-native.exe in a Windows ZIP
 vis-agent-native.build            # <version> <full commit> <track> <UTC ISO instant>
-vis-tui                           # terminal client (apps/vis-tui); vis-tui.exe on Windows
 LICENSE
 manifest.json                    # target, edition, source commit, runtime pins, file digests
 runtimes/<id>/<version>/         # core and external runtime packages
@@ -81,20 +80,18 @@ Scripts forward arguments to `vis-agent install`. Set `VIS_AGENT_TAG` to pick th
 | Command | Result |
 | --- | --- |
 | `vis-agent install` | Copy the command to `--install-dir` (default `VIS_INSTALL_DIR`, else `~/.local/bin`, or `%LOCALAPPDATA%\Vis\bin` on Windows). Install a release and add the folder to `PATH`. |
-| `vis-agent update` (`upgrade`) `[release\|beta\|dev\|vX.Y.Z\|beta-<commit>\|<commit>]` | Install the newest build of the recorded track, or the track or build it names, and follow that track. This also replaces the command. `--list` shows the builds. `--only gateway\|tui` builds one part on the dev track. |
+| `vis-agent update` (`upgrade`) `[release\|beta\|dev\|vX.Y.Z\|beta-<commit>\|<commit>]` | Install the newest build of the recorded track, or the track or build it names, and follow that track. This also replaces the command. `--list` shows the builds. |
 | `vis-agent rollback` | Select the previous build. |
 | `vis-agent uninstall [--yes] [--keep-data] [--dry-run]` | Stop the gateway and remove what the installer made. |
-| `vis-agent tui` | Start the terminal client with a local gateway. |
 | `vis-agent desktop [--track T] [--update] [--no-gateway]` | Install and open the Companion desktop app. |
 
 | Option | Commands and values |
 | --- | --- |
 | `--track` | `install`. Values `release\|beta\|dev`. `update` takes the track as a positional argument and keeps `--track` only for older desktop apps and scripts. |
 | `--version` | `install` only. Values `vX.Y.Z\|beta-<commit>`. Give the tag as a positional argument to `update`. |
-| `--components` | `install`, `update`. Values `tui,web,desktop\|all\|none`. |
+| `--components` | `install`, `update`. Values `web,desktop\|all\|none`. |
 | `--runtimes` | `install`, `update`. Values `all\|none\|<ids>`. |
 | `--keep-gateway` | `install`, `update`. Skips `gateway stop --if-idle` before the new build is selected. |
-| `--only` | `update` on the dev track. Values `gateway\|tui`. |
 | `--list` | `update`. Show the installed build and the published builds. |
 | `--install-dir`, `--no-modify-path` | `install` only. |
 
@@ -103,22 +100,22 @@ State lives in `$VIS_HOME/install` (default `~/.vis/install` or `%LOCALAPPDATA%\
 ```text
 install.json          # the command path, the edition, and the PATH entry that install added
 track                 # release, beta or dev
-components            # for example tui,web
+components            # for example web
 runtimes              # all, none or runtime IDs
 selected              # <stamp>[ rollback=<bundle>] bundle=<bundle>
 bundles/<tag>.<edition>.<id>/   # unpacked archives; the selected and the rollback bundle stay
-src/, tui-src/        # dev track source checkouts
+src/, desktop-src/        # dev track source checkouts
 ```
 
 | Source | Details |
 | --- | --- |
 | GitHub | `VIS_REPO_SLUG` defaults to `Blockether/vis`. `release` follows `releases/latest`. `beta` reads `installer/native-beta`. `GH_TOKEN` or `GITHUB_TOKEN` goes only to `api.github.com`. |
 | Local test releases | Set `VIS_AGENT_RELEASES=<dir>` with `<dir>/<tag>/<asset>`, `<dir>/latest` and `<dir>/installer/native-beta`. |
-| Dev | Git and Cargo build `main` from `VIS_GATEWAY_REPO_URL` (gateway) and `VIS_REPO_URL` (`apps/vis-tui`). Dev uses the previously selected release bundle's resources. |
+| Dev | Git and Cargo build `main` from `VIS_GATEWAY_REPO_URL`. Dev uses the previously selected release bundle's resources. |
 
 An update finds the archive in `SHA256SUMS`, verifies its SHA-256 and unpacks safe paths into staging. It checks `manifest.json` for target, edition, version, commit, file sizes and digests, then checks `vis-agent <version>`. It publishes by rename and writes `selected` atomically. Failed checks leave the install intact. New runtime versions join existing ones in `$VIS_HOME/runtimes`.
 
-The public command runs the selected engine via Unix `exec` or starts it and waits on Windows. The engine finds the jail, runtimes and `vis-tui` beside its file. On Unix the command raises the open-file limit to 65536, capped at the hard limit.
+The public command runs the selected engine via Unix `exec` or starts it and waits on Windows. The engine finds the jail and runtimes beside its file. On Unix the command raises the open-file limit to 65536, capped at the hard limit.
 
 An update copies the new engine to the command path. Windows first moves the running command to `vis-agent.exe.old-<id>`. The next start deletes it, or a hidden helper deletes it after uninstall.
 
@@ -140,20 +137,15 @@ An update copies the new engine to the command path. Windows first moves the run
 Run `gh workflow run release.yml --ref main` on the release commit before tagging.
 For seven days, a tag with the same commit and version can use the verified assets
 and notes. Another manual run checks the candidate without touching the draft.
-Use `-f rebuild=true` to skip both candidate and terminal client reuse.
-
-On a different commit, the workflow can still reuse all five terminal clients from
-one successful manual run on `main` for seven days. The version, TUI sources,
-local dependencies, contracts, embedded page, Cargo files, toolchain and build
-recipe must match. The agent and Companion embed the commit, so they build again.
+Use `-f rebuild=true` to skip candidate reuse.
 
 | Job | Behavior |
 | --- | --- |
-| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `tools/release/release` and uploads artifacts for five targets. Bundles `apps/vis-tui` via `--tui` or `VIS_RELEASE_TUI`. |
+| Build | Manual dispatch or `v*` tag. Uses the same standard library selector as `tools/release/release` and uploads artifacts for five targets. |
 | Version | `vX.Y.Z` supplies `X.Y.Z`. A manual run defaults to the workspace version. Set `version` (`VIS_RELEASE_VERSION`) to override it for a dry run. |
 | Install | Stages a local release folder and runs `install.sh` or `install.ps1` on each OS, including both Windows targets. Linux install does not ask for elevated privileges or change host security settings. Test Linux with and without unprivileged namespaces. When neither namespaces nor Landlock are available, `vis-agent doctor` reports the refusal. |
 | Publish | On a `v*` tag, `promote` verifies the candidate or waits for `ready` to assemble a new one. It attaches archives, both install scripts and one `SHA256SUMS` to the tag's existing draft. Published releases are immutable. Manual runs are dry runs. |
-| Runners | The local `vis-macos-arm64` runner builds the agent, packs and signs the Mac release and tests installation. A hosted Mac builds the TUI and runs routine CI. CI runs the full check, jail tests and Windows smoke nightly, on manual dispatch and on `v*` tags. Branch pushes and pull requests run the small check. |
+| Runners | The local `vis-macos-arm64` runner builds the agent, packs and signs the Mac release and tests installation. A hosted Mac runs routine CI. CI runs the full check, jail tests and Windows smoke nightly, on manual dispatch and on `v*` tags. Branch pushes and pull requests run the small check. |
 
 Create the tag and draft before publishing. The `promote` job replaces the draft's notes with the
 tag's `CHANGELOG.md` section from `vis-changelog notes <tag>`. The section comes from the

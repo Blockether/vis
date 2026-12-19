@@ -7,7 +7,7 @@ use crate::{
     paths::{self, Layout},
     source::Source,
     state::{self, PathEntry, Record},
-    track::{self, Part, Target, Track, Wanted},
+    track::{self, Target, Track, Wanted},
     ui::{self, Ctx, fail},
     uninstall,
 };
@@ -186,7 +186,7 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         Some(list) => track::components(list).ok_or_else(|| {
             fail(&[
                 format!("unknown components '{list}'"),
-                "Use none, all, or tui, web and desktop separated by commas.".to_owned(),
+                "Use none, all, or web and desktop separated by commas.".to_owned(),
             ])
         })?,
         None => state::components(&ctx.layout),
@@ -200,17 +200,6 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         })?,
         None => state::runtimes(&ctx.layout),
     };
-    let only = parsed
-        .value("only")
-        .map(Part::parse)
-        .transpose()
-        .map_err(|lines| fail(&lines))?;
-    if only.is_some() && plan.track != Track::Dev {
-        return Err(fail(&[
-            "--only works on the dev track".to_owned(),
-            "A release or beta ships every part in one archive. Run: vis-agent update".to_owned(),
-        ]));
-    }
     if plan.track == Track::Dev && runtimes != "all" && runtimes != "none" {
         return Err(fail(&[
             "runtime packages by ID require a release build".to_owned(),
@@ -224,7 +213,6 @@ fn choice(ctx: &Ctx, parsed: &Parsed, plan: track::Plan) -> io::Result<Choice> {
         components,
         runtimes,
         keep_gateway: parsed.flag("keep-gateway"),
-        only,
     })
 }
 
@@ -238,17 +226,10 @@ fn run_choice(ctx: &Ctx, choice: &Choice) -> io::Result<()> {
             install::release(ctx, &source, choice)?;
         }
     }
-    match choice.only {
-        Some(part) => ctx.say(&format!(
-            "installed the {} of the {} track; the other parts are unchanged",
-            part.name(),
-            choice.track
-        )),
-        None => ctx.say(&format!(
-            "installed the {} track (components: {})",
-            choice.track, choice.components
-        )),
-    }
+    ctx.say(&format!(
+        "installed the {} track (components: {})",
+        choice.track, choice.components
+    ));
     install::clean_runtime_store(ctx);
     desktop::after_update(ctx, choice.track, &choice.components);
     Ok(())
@@ -340,12 +321,7 @@ fn add_to_path(ctx: &Ctx, dir: &Path, record: &mut Record) -> io::Result<()> {
 }
 
 fn next_steps(ctx: &Ctx, choice: &Choice, pinned: bool) {
-    let tui = if track::has_component(&choice.components, "tui") {
-        "; vis-agent tui"
-    } else {
-        ""
-    };
-    ctx.print(&format!("Run: vis-agent help{tui}\n"));
+    ctx.print("Run: vis-agent help\n");
     if !pinned {
         ctx.print(&format!(
             "Update this track: vis-agent update {}\n",

@@ -1,4 +1,4 @@
-//! Start another program in place of this one: the selected engine or the terminal client.
+//! Start the selected engine in place of this process.
 use std::{
     ffi::OsStr,
     io,

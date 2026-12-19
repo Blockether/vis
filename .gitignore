@@ -70,4 +70,3 @@ graphify-out/
 *.mp4
 *.mov
 # Media inputs of the terminal snapshots are tracked.
-!apps/vis-tui/golden/**/*.mp4

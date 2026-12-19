@@ -1,10 +1,10 @@
 # Forms and user input
 
-`hitl.ask` opens a form in the TUI or Companion and pauses Python until it gets an answer.
+`hitl.ask` opens a form in Companion and pauses Python until it gets an answer.
 
 ## Before you start
 
-Bind a session with an available TUI or Companion client. Call from an extension tool or gateway script.
+Bind a session with an available Companion client. Call from an extension tool or gateway script.
 For local tests, bind `testing.LocalBackend` and set `answer_with` first.
 
 ## Ask and handle cancellation
@@ -31,7 +31,7 @@ else:
     log.info("Deploy skipped: %s", answer.reason)
 ```
 
-The TUI masks the token. Forms from tools show the tool name.
+Forms from tools show the tool name.
 
 [![Terminal form with Target, Release notes, and a masked token](assets/screenshots/ask.png)](assets/screenshots/ask.png)
 

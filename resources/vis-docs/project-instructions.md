@@ -94,8 +94,7 @@ Project templates override `~/.vis/prompts/`. [Extension commands](extension-api
 
 | Control | What it shows |
 |---|---|
-| **Goal:** `<status> - <time>` in Companion's header or the TUI | Status, iterations used, limit, and active elapsed time. The button goes away on completion. Find the objective in the conversation. |
-| **Limits** in the TUI | Provider quotas and reset times. Always available. |
+| **Goal:** `<status> - <time>` in Companion's header | Status, iterations used, limit, and active elapsed time. The button goes away on completion. Find the objective in the conversation. |
 
 [Control goals from your code](project-instructions-api.md#set-a-goal).
 

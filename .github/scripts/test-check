@@ -125,7 +125,7 @@ for line in 4 5 9 10; do grep -q "lint test.rs:$line:" .git/errors; done
 rm 'lint test.rs'
 
 # Stub metadata so this test never needs a Rust toolchain.
-mkdir -p crates/demo apps/vis-tui/crates
+mkdir -p crates/demo crates/extra
 cat >bin/cargo <<'EOF'
 #!/bin/sh
 [ "$1" = metadata ] || exit 42
@@ -133,6 +133,6 @@ printf '{"packages":[{"manifest_path":"%s/crates/demo/Cargo.toml"}]}\n' "$(pwd -
 EOF
 touch crates/demo/Cargo.toml
 .github/scripts/check-layout
-touch apps/vis-tui/crates/Cargo.toml
+touch crates/extra/Cargo.toml
 if .github/scripts/check-layout >.git/errors 2>&1; then exit 1; fi
-grep -q 'apps/vis-tui/crates/Cargo.toml' .git/errors
+grep -q 'crates/extra/Cargo.toml' .git/errors

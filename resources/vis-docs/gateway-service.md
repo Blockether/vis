@@ -1,7 +1,7 @@
 # Running a gateway
 
-The HTTP gateway runs Vis with your projects and tools and shares sessions with terminal,
-Companion, and script clients. For local terminal use, `vis-agent tui` starts it as needed.
+The HTTP gateway runs Vis with your projects and tools. It shares sessions with
+Companion and script clients. Run `vis-agent web` to start it locally.
 [Terminal lifecycle](distributions.md#terminal-gateway-lifecycle).
 
 ## Install the runtime
@@ -139,7 +139,7 @@ Set `VIS_GATEWAY_URL` and `VIS_GATEWAY_TOKEN` to keep the token out of arguments
 CLI also takes root flags.
 
 ```bash
-vis-agent --gateway 10.0.0.5 --gateway-token "$TOKEN" tui
+vis-agent --gateway 10.0.0.5 --gateway-token "$TOKEN" gateway status
 vis-agent --gateway https://gateway.example.com/vis --gateway-token "$TOKEN" gateway status
 ```
 
@@ -147,7 +147,7 @@ vis-agent --gateway https://gateway.example.com/vis --gateway-token "$TOKEN" gat
 
 ```bash
 ssh -N -L 7890:127.0.0.1:7890 you@10.0.0.5 &
-vis-agent --gateway 127.0.0.1 tui
+vis-agent --gateway 127.0.0.1 gateway status
 ```
 
 Supply a token if required. An unreachable target fails without local fallback. Manage

@@ -198,47 +198,6 @@ pub(crate) fn target(identifier: &str) -> Result<Target, Vec<String>> {
     ])
 }
 
-/// The part of an installation that `update --only` builds. The other part
-/// comes from the selected build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Part {
-    Gateway,
-    Tui,
-}
-
-impl Part {
-    pub(crate) fn parse(text: &str) -> Result<Self, Vec<String>> {
-        match text.trim() {
-            "gateway" => Ok(Self::Gateway),
-            "tui" => Ok(Self::Tui),
-            other => Err(vec![
-                format!("unknown part '{other}'"),
-                "Use --only gateway or --only tui; without --only, update builds both.".to_owned(),
-            ]),
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Gateway => "gateway",
-            Self::Tui => "tui",
-        }
-    }
-}
-
-/// The wire protocol of one part: what it speaks and the oldest peer it takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Protocol {
-    pub(crate) protocol: u64,
-    /// The oldest client for a gateway, the oldest gateway for a client.
-    pub(crate) oldest_peer: u64,
-}
-
-/// Whether a terminal client and a gateway can talk, as the client checks it.
-pub(crate) fn compatible(gateway: Protocol, tui: Protocol) -> bool {
-    tui.protocol >= gateway.oldest_peer && gateway.protocol >= tui.oldest_peer
-}
-
 /// The one beta tag among `tags` that starts with `beta-<prefix>`.
 pub(crate) fn match_commit_prefix(prefix: &str, tags: &[String]) -> Result<String, Vec<String>> {
     let wanted = format!("beta-{prefix}");
@@ -263,8 +222,8 @@ pub(crate) fn match_commit_prefix(prefix: &str, tags: &[String]) -> Result<Strin
 }
 
 /// The optional parts of an installation, in canonical order.
-pub(crate) const COMPONENTS: [&str; 3] = ["tui", "web", "desktop"];
-pub(crate) const DEFAULT_COMPONENTS: &str = "tui,web";
+pub(crate) const COMPONENTS: [&str; 2] = ["web", "desktop"];
+pub(crate) const DEFAULT_COMPONENTS: &str = "web";
 
 /// `none`, `all` or names separated by commas. `None` for an unknown name.
 pub(crate) fn components(list: &str) -> Option<String> {
@@ -292,14 +251,6 @@ pub(crate) fn components(list: &str) -> Option<String> {
 
 pub(crate) fn has_component(list: &str, name: &str) -> bool {
     list.split(',').any(|item| item == name)
-}
-
-/// The list plus one more part, for a hint.
-pub(crate) fn with_component(list: &str, name: &str) -> String {
-    if list == "none" {
-        return name.to_owned();
-    }
-    components(&format!("{list},{name}")).unwrap_or_else(|| name.to_owned())
 }
 
 fn runtime_id(text: &str) -> bool {
@@ -509,29 +460,6 @@ mod tests {
     }
 
     #[test]
-    fn only_names_one_part() {
-        assert_eq!(Part::parse("gateway").unwrap(), Part::Gateway);
-        assert_eq!(Part::parse("tui").unwrap(), Part::Tui);
-        for text in ["web", "gateway,tui", ""] {
-            assert!(Part::parse(text).is_err(), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_client_and_a_gateway_talk_when_each_accepts_the_other() {
-        let at = |protocol, oldest_peer| Protocol {
-            protocol,
-            oldest_peer,
-        };
-        assert!(compatible(at(24, 24), at(24, 24)));
-        assert!(compatible(at(25, 24), at(24, 24)));
-        // The gateway needs a newer client.
-        assert!(!compatible(at(25, 25), at(24, 24)));
-        // The client needs a newer gateway.
-        assert!(!compatible(at(24, 24), at(25, 25)));
-    }
-
-    #[test]
     fn commit_prefix_must_match_one_beta() {
         let tags = vec![
             format!("beta-{C}"),
@@ -550,19 +478,17 @@ mod tests {
     #[test]
     fn components_are_canonical() {
         for (input, expected) in [
-            ("web,tui", Some("tui,web")),
-            ("all", Some("tui,web,desktop")),
+            ("web,web", Some("web")),
+            ("all", Some("web,desktop")),
             ("none", Some("none")),
-            ("tui,tui", Some("tui")),
-            ("tui,gui", None),
+            ("desktop,desktop", Some("desktop")),
+            ("unknown,gui", None),
             ("", None),
         ] {
             assert_eq!(components(input).as_deref(), expected, "{input:?}");
         }
-        assert!(has_component("tui,web", "web"));
-        assert!(!has_component("none", "tui"));
-        assert_eq!(with_component("none", "tui"), "tui");
-        assert_eq!(with_component("web", "tui"), "tui,web");
+        assert!(has_component("web", "web"));
+        assert!(!has_component("none", "desktop"));
     }
 
     #[test]

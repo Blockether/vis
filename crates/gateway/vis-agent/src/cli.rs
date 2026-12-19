@@ -14,8 +14,8 @@ Install the vis-agent command and the newest complete release of its track.
   --track NAME       release (default), beta, or dev (build main with Cargo).
   --version TAG      exactly that release (vX.Y.Z) or published beta
                      (beta-<commit>). It never falls back to another build.
-  --components LIST  tui, web and desktop separated by commas, all, or none.
-                     The default is tui,web, or the earlier selection.
+  --components LIST  web and desktop separated by commas, all, or none.
+                     The default is web, or the earlier selection.
   --runtimes LIST    all bundled runtime packages (default), none, or IDs.
   --no-modify-path   do not add the folder to PATH.
 Each archive must match the SHA256SUMS of its release before it is unpacked.
@@ -25,7 +25,7 @@ State and bundles live in $VIS_HOME/install (default ~/.vis/install,
 
 pub(crate) const UPDATE_HELP: &str = "\
 Usage: vis-agent update|upgrade [release|beta|dev|vX.Y.Z|beta-<commit>|<commit>]
-                               [--only gateway|tui] [--keep-gateway]
+                               [--keep-gateway]
                                [--components LIST] [--runtimes LIST]
        vis-agent update --list
   `upgrade` is an alias of `update`.
@@ -41,15 +41,12 @@ Usage: vis-agent update|upgrade [release|beta|dev|vX.Y.Z|beta-<commit>|<commit>]
   <commit>      the published beta of that commit: 7 to 40 hex characters.
   --list        show the installed build, the tracks and the published
                 versions, and change nothing.
-  --only PART   on the dev track, build only the gateway or only the terminal
-                client. The other part comes from the installed dev build. The
-                update stops when the two parts cannot talk to each other.
   --keep-gateway
                 leave a running gateway alone. Otherwise an idle managed gateway
                 is released before its runtime is replaced. Busy or user-owned
                 gateways are never stopped.
   --components LIST
-                optional parts: tui, web and desktop separated by commas, all,
+                optional parts: web and desktop separated by commas, all,
                 or none. Each update keeps the last selection.
   --runtimes LIST
                 copy all bundled runtime packages (default), none, or IDs.
@@ -111,29 +108,6 @@ pub(crate) const COMPLETION: &[Extra] = &[
         doc: "Remove Vis from this computer",
         values: UNINSTALL.values,
         flags: UNINSTALL.flags,
-        positional: None,
-    },
-    Extra {
-        name: "tui",
-        doc: "Open the terminal client with a local gateway",
-        values: &[
-            "gateway",
-            "gateway-token",
-            "runtime",
-            "session-id",
-            "extensions",
-            "tools",
-        ],
-        flags: &[
-            "resume",
-            "continue",
-            "check-audio",
-            "no-global",
-            "no-project",
-            "vanilla",
-            "debug",
-            "version",
-        ],
         positional: None,
     },
     Extra {
@@ -252,7 +226,7 @@ pub(crate) const INSTALL: Spec = Spec {
 
 /// `track` stays for older desktop apps and scripts. The help leaves it out.
 pub(crate) const UPDATE: Spec = Spec {
-    values: &["track", "components", "runtimes", "only"],
+    values: &["track", "components", "runtimes"],
     flags: &["keep-gateway", "list"],
     positional: 1,
 };
@@ -292,13 +266,13 @@ mod tests {
     fn values_flags_and_positionals() {
         let parsed = parse(
             "update",
-            &args("v0.2.0 --track=release --components tui --keep-gateway"),
+            &args("v0.2.0 --track=release --components web --keep-gateway"),
             UPDATE,
         )
         .unwrap();
         assert_eq!(parsed.positional, ["v0.2.0"]);
         assert_eq!(parsed.value("track"), Some("release"));
-        assert_eq!(parsed.value("components"), Some("tui"));
+        assert_eq!(parsed.value("components"), Some("web"));
         assert!(parsed.flag("keep-gateway"));
         for text in ["v1 v2", "--nope", "--track", "--keep-gateway=1"] {
             assert!(parse("update", &args(text), UPDATE).is_err(), "{text}");

@@ -12,7 +12,7 @@ the request body, the rate-limit counters and the provider call.
 | `hyper-util` | Adapt a Tokio socket and timer to Hyper | Adapter only |
 | `http-body-util` | Collect request frames and build reply bodies | Body helpers only |
 | `bytes` | Body buffers | Shared with `hyper` |
-| `reqwest` | HTTPS POST with HTTP/2 for APNs, no redirects | Brings `rustls` and its providers, the largest cost here. Shared with `vis-llm` and `vis-tui-wire` |
+| `reqwest` | HTTPS POST with HTTP/2 for APNs, no redirects | Brings `rustls` and its providers, the largest cost here. Shared with `vis-llm` |
 | `serde_json` | The timeout envelope, and the core's own JSON | Shared with `vis-relay-core` |
 
 The core is not `Send`, so a request is served on the thread that accepted it, inside a

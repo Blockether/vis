@@ -18,20 +18,19 @@ irm https://raw.githubusercontent.com/Blockether/vis/main/install.ps1 | iex
 
 The script checks the newest `vis-agent` binary against `SHA256SUMS`, then passes your
 arguments to `vis-agent install`. It puts the command in `~/.local/bin` or
-`%LOCALAPPDATA%\Vis\bin`. On Debian or Ubuntu, install `libasound2` or `libasound2t64`
-before running the TUI.
+`%LOCALAPPDATA%\Vis\bin`.
 
 Pass options after `sh -s --`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh -s -- --components tui
+curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh -s -- --components web
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `--track release`, `beta`, or `dev` | Build line to follow. The default is `release`. |
 | `--version vX.Y.Z` | Exact release to install. |
-| `--components tui,web,desktop`, `all`, or `none` | Optional parts to install. |
+| `--components web,desktop`, `all`, or `none` | Optional parts to install. |
 | `--runtimes all`, `none`, or runtime IDs | Guest runtime packages to install. |
 | `--install-dir PATH` | Command directory. `VIS_INSTALL_DIR` sets the same value. |
 | `--no-modify-path` | Skip adding the command directory to `PATH`. |
@@ -89,22 +88,9 @@ vis-agent update v1.2.3    # one release
 vis-agent update 7b015e3   # the published beta of that commit
 ```
 
-The `dev` track builds `main` and needs Git and Cargo. It builds the gateway and the terminal
-client one after the other. To build one of them, pass `--only`:
-
-```bash
-vis-agent update dev --only gateway   # build the gateway, keep the terminal client
-vis-agent update dev --only tui       # build the terminal client, keep the gateway
-```
-
+The `dev` track builds `main` and needs Git and Cargo.
 A gateway build on macOS or Linux stages the core runtime from the same source and external
-runtimes from the lock file. Windows keeps the previous runtime packages. `--only tui` keeps
-the installed gateway, runtime packages, jail and manual.
-
-The kept part comes from the installed dev build. The update stops before it builds when the
-two parts could not talk to each other, and when the installed build does not say which
-protocol its part speaks. Build both once with `vis-agent update dev`. A release or a beta
-ships every part in one archive, so `--only` works on the `dev` track only.
+runtimes from the lock file. Windows keeps the previous runtime packages.
 
 ### Go back to the previous release
 
@@ -119,7 +105,7 @@ the old worker protocol cannot be restored. Start a new session to use the curre
 
 ### How you learn that a newer version is running
 
-If versions differ, the terminal prints one line per run, the TUI shows a header notice,
+If versions differ, the terminal prints one line per run,
 and `vis-agent gateway status` names both versions. Keep working or run
 `vis-agent update` on the older machine.
 
@@ -127,9 +113,8 @@ and `vis-agent gateway status` names both versions. Keep working or run
 
 | Command or event | Gateway behavior |
 | --- | --- |
-| `vis-agent tui` | Reuses a compatible local gateway or starts one from the selected release. A gateway that exits before it's ready stops the command, which shows the tail of the boot log under `~/.vis/logs/`. |
 | Last client disconnects | The managed gateway stops once work finishes. A manually started gateway keeps running. |
-| `--gateway`, `VIS_GATEWAY_URL`, or standalone `vis-tui` | Connects only. Unset `VIS_GATEWAY_URL` from your shell profile for automatic startup with `vis-agent tui`. |
+| `--gateway` or `VIS_GATEWAY_URL` | Connects to the specified gateway. |
 | Help or version | Skips gateway startup. |
 
 ## Open the web app
@@ -198,7 +183,7 @@ you quit and clients and work are gone. A manually started gateway stays up.
 
 The launcher skips local startup if the gateway is missing, if you pass `--no-gateway`,
 or if `--gateway` or `VIS_GATEWAY_URL` points elsewhere. An explicit target also skips
-local startup in the TUI and `vis-agent web`.
+local startup in `vis-agent web`.
 
 On first launch, use `http://127.0.0.1:7890` with an empty bearer token for the local machine,
 or the remote machine's URL and token.
@@ -241,4 +226,4 @@ SHA256SUMS
 ```
 
 Windows uses `.zip`. `<target>` is a Rust target such as `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`.
-Linux needs glibc 2.39 or newer, as in Ubuntu 24.04. Each archive includes the terminal client.
+Linux needs glibc 2.39 or newer, as in Ubuntu 24.04.

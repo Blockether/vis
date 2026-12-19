@@ -4,7 +4,7 @@
 //!                                     --out <dir> [--sessions N] [--events N,..]
 //!   cargo run --bin vis-bench -- run --vis <bin> --runtimes <dir> --resources <dir>
 //!                                   [--store <dir>] [--quick] [--json <file>]
-//!                                   [--check <thresholds.json>] [--only a,b] [--tui <client>]
+//!                                   [--check <thresholds.json>] [--only a,b]
 //!
 //! `--runtimes` is a runtime package store and `--resources` the jail resources,
 //! as `tools/stage-linux-jail-test` stages them. The bench never reads `~/.vis`.
@@ -16,7 +16,6 @@
 mod gateway;
 mod http;
 mod provider;
-mod tui;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -62,7 +61,6 @@ struct Options {
     quick: bool,
     sessions: usize,
     events: Vec<usize>,
-    tui: Option<PathBuf>,
 }
 
 pub(crate) fn run(root: &Path, args: &[&str]) -> io::Result<()> {
@@ -103,7 +101,6 @@ fn parse(root: &Path, args: &[&str]) -> io::Result<Options> {
             "--out" => options.out = Some(path),
             "--json" => options.json = Some(path),
             "--check" => options.check = Some(path),
-            "--tui" => options.tui = Some(path),
             "--only" => options.only = value.split(',').map(str::to_owned).collect(),
             "--sessions" => options.sessions = number(value)?,
             "--events" => {
@@ -235,11 +232,6 @@ fn run_all(options: &Options) -> io::Result<()> {
     {
         big(&setup, store, options, reps, &mut report)?;
     }
-    if let Some(client) = &options.tui
-        && wanted(options, "tui")
-    {
-        tui(&setup, client, reps, &mut report)?;
-    }
     let output = json!({
         "binary": options.vis,
         "build": build_id(&options.vis),
@@ -286,7 +278,7 @@ fn cold(setup: &Setup, reps: usize, report: &mut Report) -> io::Result<()> {
 }
 
 fn create_session(client: &mut Client, root: &Path) -> io::Result<String> {
-    let body = json!({"channel": "tui", "root": root, "runtime_id": runtime_id()});
+    let body = json!({"channel": "web", "root": root, "runtime_id": runtime_id()});
     let reply = client
         .call("POST", "/v1/sessions", Some(&body))?
         .ok("create session")?;
@@ -679,34 +671,6 @@ fn attach(
         &json!({"events": events, "bytes": all}),
     );
     Ok(())
-}
-
-fn tui(setup: &Setup, client_binary: &Path, reps: usize, report: &mut Report) -> io::Result<()> {
-    let home = temp_home("tui")?;
-    let gateway = gateway::start(&home, setup)?;
-    let result = (|| {
-        let mut client = gateway.client();
-        let sid = create_session(&mut client, &gateway.root())?;
-        let gateway_url = format!("http://{}", gateway.addr);
-        let target = tui::Target {
-            client: client_binary,
-            gateway: &gateway_url,
-            token: &gateway.token,
-            session: &sid,
-            home: &home.join("tui"),
-        };
-        let times = tui::measure(&target, reps.min(10))?;
-        for (name, values) in [
-            ("first_frame", times.first_frame),
-            ("key_to_paint", times.key_to_paint),
-        ] {
-            report.put(&format!("tui.{name}"), &Samples(values), &json!({}));
-        }
-        Ok(())
-    })();
-    gateway.stop();
-    let _ = fs::remove_dir_all(&home);
-    result
 }
 
 /// Fail when a p50 is above its limit. The limits are loose on purpose:

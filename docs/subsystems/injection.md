@@ -58,7 +58,7 @@ not cover shell commands, file writes, extensions or other MCP methods.
    Never send on a mismatch, timeout, cancellation or replay. A retry needs a
    fresh decision. Do not accept model text, a tool form or MCP input as consent.
 5. **Show it at the source.** Define the event and approval contract in
-   `contract/`. Ship fixtures, gateway, TUI, Companion and SDK together. Attach
+   `contract/`. Ship fixtures, gateway, Companion and SDK together. Attach
    the finding to the user-provided document or tool result in the transcript,
    not a new model message. Show destination, masked arguments and reason.
    Offer **Allow once** and **Deny** on the pending operation. **Mark as benign**

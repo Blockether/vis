@@ -1,11 +1,10 @@
 # Configuration
 
-Vis settings choose models, load tools, and control command access. Use the terminal
-or Companion for most changes, and YAML to share project settings.
+Vis settings choose models, load tools, and control command access. Use Companion for most changes, and YAML to share project settings.
 
 ## Quick setup
 
-In the terminal provider picker, choose **Add Provider**. In Companion, open **Settings** >
+In Companion, open **Settings** >
 **Providers** > **Add provider**. Sign in and pick a model. [API keys, local models, and custom endpoints](#providers-and-models).
 
 ## Choose the session runtime
@@ -104,7 +103,7 @@ A gateway-wide `agent_name` in `state.yml` overrides project files. Each `extens
 declaration replaces the whole package entry. [Package scopes and `vis-agent extension sync --trust`](extension-packages.md#declare-packages-in-configuration).
 
 Use `snake_case`. Most booleans start with `is_`. Exceptions include `enabled` and `tls_strict`.
-Vis rejects unknown keys. On invalid files, `vis-agent tui` and `vis-agent -p` print each
+Vis rejects unknown keys. On invalid files, `vis-agent -p` prints each
 invalid path and exit with status 2.
 
 ```text
@@ -131,12 +130,12 @@ environment:
 ### Leave out global or project configuration
 
 ```bash
-vis-agent tui --no-global                 # only the project configuration
-vis-agent tui --no-project                # only your global configuration
-vis-agent tui --vanilla                   # neither: plain Vis with your providers
-vis-agent tui --extensions gh,clj         # only these extensions
-vis-agent tui --extensions -spel,-uplink  # every extension except these
-vis-agent tui --extensions none           # no optional extension
+vis-agent -p "List the available tools" --no-global                 # only the project configuration
+vis-agent -p "List the available tools" --no-project                # only your global configuration
+vis-agent -p "List the available tools" --vanilla                   # neither: plain Vis with your providers
+vis-agent -p "List the available tools" --extensions gh,clj         # only these extensions
+vis-agent -p "List the available tools" --extensions -spel,-uplink  # every extension except these
+vis-agent -p "List the available tools" --extensions none           # no optional extension
 ```
 
 | Flag | What the session leaves out |
@@ -163,9 +162,9 @@ Edits to skipped files return 409. [Create a session by API](sessions-api.md#cre
 ### Choose single tools
 
 ```bash
-vis-agent tui --tools py.check,py.repl_eval   # only these two tools of py
-vis-agent tui --tools -py.repl_stop               # every tool except py.repl_stop
-vis-agent tui --tools 'py.repl_*'                 # only the REPL tools of py
+vis-agent -p "List the available tools" --tools py.check,py.repl_eval   # only these two tools of py
+vis-agent -p "List the available tools" --tools -py.repl_stop               # every tool except py.repl_stop
+vis-agent -p "List the available tools" --tools 'py.repl_*'                 # only the REPL tools of py
 ```
 
 `--tools` takes callable names such as `py.check`. `*` matches any part of a name.
@@ -182,8 +181,8 @@ extensions with **Auto**, **On**, and **Off** support selection.
 
 ```bash
 vis-agent -p --session-id 6d78b3f2 --tools -py.repl_stop "Run the tests"
-vis-agent tui --continue --tools py.check,py.repl_eval
-vis-agent tui --resume --tools '*'                # every tool on again
+vis-agent -p "List the available tools" --continue --tools py.check,py.repl_eval
+vis-agent -p "List the available tools" --resume --tools '*'                # every tool on again
 ```
 
 `--tools` saves the replacement list for the first session opened with `--session-id`,
@@ -426,7 +425,7 @@ vis-agent providers logout alibaba-coding-plan --console  # unlink; the API key 
 
 | Way | Where |
 | --- | --- |
-| Browser sign-in | Companion: **Connect cloud** on the provider. TUI: **Connect Alibaba Cloud Account** (`l`). CLI: `--console` as above. |
+| Browser sign-in | Companion: **Connect cloud** on the provider. CLI: `--console` as above. |
 | AccessKey pair | `access_key_id` and `access_key_secret` in the provider entry. |
 
 - The sign-in uses the `bailian-cli` client. The browser returns to `http://127.0.0.1:12345/oauth/callback`.

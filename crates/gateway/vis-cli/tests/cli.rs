@@ -141,11 +141,11 @@ fn global_selectors_and_child_arguments_stay_separate() {
         [
             "--gateway=server",
             "__launch",
-            "tui",
+            "desktop",
             "--runtime",
             "sample-2",
             "--",
-            "vis-tui",
+            "vis-desktop",
             "--gateway",
             "another",
             "-h",
@@ -155,10 +155,13 @@ fn global_selectors_and_child_arguments_stay_separate() {
     );
     assert_eq!(globals.gateway.as_deref(), Some("server"));
     assert_eq!(globals.runtime.as_deref(), Some("sample-2"));
-    let Command::Gateway(GatewayCommand::Tui, args) = command else {
-        panic!("expected TUI helper")
+    let Command::Gateway(GatewayCommand::Desktop, args) = command else {
+        panic!("expected desktop helper")
     };
-    assert_eq!(args.raw, ["--", "vis-tui", "--gateway", "another", "-h"]);
+    assert_eq!(
+        args.raw,
+        ["--", "vis-desktop", "--gateway", "another", "-h"]
+    );
 }
 
 #[test]

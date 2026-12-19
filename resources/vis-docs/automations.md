@@ -72,8 +72,7 @@ Schedules and webhooks need a running gateway. If your computer sleeps,
 
 ## Create an automation
 
-Use the app or [API](automations-api.md#create-an-automation). The TUI only manages existing
-automations. Chat has no automation controls.
+Use the app or [API](automations-api.md#create-an-automation). Chat has no automation controls.
 
 1. In **Settings**, open the machine and select **+** under **Automations**.
 2. Set the trigger, time, task, target, and delivery, one step at a time.
@@ -96,7 +95,7 @@ Use the trash button to remove a filter. [Matching rules](#filter-events)
 
 ## Manage automations
 
-In the TUI palette, open **Automations**. In the app, open the machine in **Settings**.
+In the app, open the machine in **Settings**.
 **Automations** appears if the machine answers the automations request. Select an automation.
 
 | Control | Effect |
@@ -145,7 +144,7 @@ Add only trusted projects. Vis loads their extensions in the background on add. 
 it loads global and project extensions in the background, including archived projects.
 Vis registers each declared automation when its extension loads.
 
-The app and TUI show **From extension**, its name, and the automation key. Edit the extension
+The app shows **From extension**, its name, and the automation key. Edit the extension
 to change it. The usual run, pause, resume, and delete controls still apply.
 
 | Change | Effect |

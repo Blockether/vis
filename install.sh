@@ -7,7 +7,7 @@
 # profiles unchanged.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Blockether/vis/main/install.sh | sh
-#   curl -fsSL .../install.sh | sh -s -- --track beta --components tui
+#   curl -fsSL .../install.sh | sh -s -- --track beta --components web
 #
 # VIS_AGENT_TAG selects a release (vX.Y.Z or beta-<commit>) for this binary.
 # VIS_REPO_SLUG selects another GitHub repository. VIS_AGENT_RELEASES uses a

@@ -11,7 +11,7 @@ SUBCOMMANDS
   delete          Delete a session tree from persistent storage.
   export          Export a session as Markdown, ATIF JSON, HTML, or a snapshot.
   import          Import a .vissnap snapshot or ATIF JSON as a new session.
-  search          Transcript search with the same matching semantics as the TUI session navigator.
+  search          Search session transcripts.
 
 EXAMPLES
   $ vis-agent sessions

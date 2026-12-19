@@ -705,7 +705,7 @@ fn stop_process(ctx: &Ctx, pid: u32, command: &str) {
 
 /// Build the desktop app from the Vis source of the dev track. Returns the version folder name.
 fn dev_build(ctx: &Ctx, platform: &Platform, dir: &Path) -> io::Result<String> {
-    let source = ctx.layout.file("tui-src");
+    let source = ctx.layout.file("desktop-src");
     let companion = source.join("apps/vis-companion");
     if !companion.join("package.json").is_file() {
         return Err(fail(&[

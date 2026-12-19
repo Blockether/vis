@@ -31,7 +31,7 @@ afterEach(() => {
   for (const dom of documents.splice(0)) dom.window.close();
 });
 
-test('one gallery combines all nine screenshots', async () => {
+test('one gallery combines all six screenshots', async () => {
   const { window, gallery, track } = galleryDocument({ enhanced: false });
   expect(window.document.querySelectorAll('[data-screenshot-gallery]')).toHaveLength(1);
   expect(gallery.getAttribute('aria-label')).toBe('Vis screenshots');
@@ -40,7 +40,7 @@ test('one gallery combines all nine screenshots', async () => {
   const ids = [...window.document.querySelectorAll('[id]')].map((node) => node.id);
   expect(new Set(ids).size).toBe(ids.length);
   expect(track.tabIndex).toBe(0);
-  expect(track.children).toHaveLength(9);
+  expect(track.children).toHaveLength(6);
   expect(gallery.querySelector('.screenshot-gallery__controls').hidden).toBe(true);
   for (const button of gallery.querySelectorAll('button')) {
     expect(button.getAttribute('aria-controls')).toBe(track.id);
@@ -49,14 +49,14 @@ test('one gallery combines all nine screenshots', async () => {
   for (const [index, slide] of [...track.children].entries()) {
     const image = slide.querySelector('img');
     const source = image.getAttribute('src');
-    const platform = source.match(/^assets\/screenshots\/(ios|desktop|tui)-[a-z]+\.png$/)?.[1];
+    const platform = source.match(/^assets\/screenshots\/(ios|desktop)-[a-z]+\.png$/)?.[1];
     expect(platform).toBeDefined();
     platforms.push(platform);
-    expect(slide.getAttribute('aria-label')).toBe(`${index + 1} of 9`);
+    expect(slide.getAttribute('aria-label')).toBe(`${index + 1} of 6`);
     expect(slide.querySelector('a').getAttribute('href')).toBe(source);
     expect(image.alt.length).toBeGreaterThan(30);
     expect(image.getAttribute('loading')).toBe('lazy');
-    expect(slide.querySelector('figcaption').textContent).toMatch(/^(iOS|Desktop|TUI) · .{1,24}$/);
+    expect(slide.querySelector('figcaption').textContent).toMatch(/^(iOS|Desktop) · .{1,24}$/);
     const metadata = await sharp(`../../resources/vis-docs/${source}`).metadata();
     expect(metadata.width).toBe(Number(image.getAttribute('width')));
     expect(metadata.height).toBe(Number(image.getAttribute('height')));
@@ -66,38 +66,35 @@ test('one gallery combines all nine screenshots', async () => {
   expect(platforms).toEqual([
     'desktop',
     'ios',
-    'tui',
     'desktop',
     'ios',
-    'tui',
     'desktop',
     'ios',
-    'tui',
   ]);
-  for (const platform of ['ios', 'desktop', 'tui']) {
+  for (const platform of ['ios', 'desktop']) {
     const anchor = window.document.getElementById(`${platform}-gallery`);
     expect(anchor.parentElement).toBe(track);
     expect(anchor.querySelector('img').getAttribute('src')).toContain(`/${platform}-`);
   }
 });
 
-test('buttons browse all nine screenshots and stop at both boundaries', () => {
+test('buttons browse all six screenshots and stop at both boundaries', () => {
   const { gallery } = galleryDocument();
   const previous = gallery.querySelector('[data-previous]');
   const next = gallery.querySelector('[data-next]');
   expect(gallery.querySelector('.screenshot-gallery__controls').hidden).toBe(false);
   expect(previous.disabled).toBe(true);
-  for (let index = 2; index <= 9; index++) {
+  for (let index = 2; index <= 6; index++) {
     next.click();
-    expect(gallery.querySelector('[role="status"]').textContent).toBe(`${index} / 9`);
+    expect(gallery.querySelector('[role="status"]').textContent).toBe(`${index} / 6`);
     expect(previous.disabled).toBe(false);
   }
   expect(next.disabled).toBe(true);
   next.click();
-  expect(gallery.querySelector('[role="status"]').textContent).toBe('9 / 9');
-  for (let index = 8; index >= 1; index--) {
+  expect(gallery.querySelector('[role="status"]').textContent).toBe('6 / 6');
+  for (let index = 5; index >= 1; index--) {
     previous.click();
-    expect(gallery.querySelector('[role="status"]').textContent).toBe(`${index} / 9`);
+    expect(gallery.querySelector('[role="status"]').textContent).toBe(`${index} / 6`);
   }
   expect(previous.disabled).toBe(true);
   expect(next.disabled).toBe(false);
@@ -117,7 +114,7 @@ test('keyboard navigation is scoped to the track and respects reduced motion', (
   expect(key(track, 'ArrowRight')).toBe(false);
   expect(track.scrollTo).toHaveBeenLastCalledWith({ left: 600, behavior: 'instant' });
   key(track, 'End');
-  expect(track.scrollTo).toHaveBeenLastCalledWith({ left: 4800, behavior: 'instant' });
+  expect(track.scrollTo).toHaveBeenLastCalledWith({ left: 3000, behavior: 'instant' });
   key(track, 'Home');
   key(track, 'ArrowLeft');
   expect(track.scrollLeft).toBe(0);
@@ -130,12 +127,12 @@ test('keyboard navigation is scoped to the track and respects reduced motion', (
 
 test('native scrolling updates the count and button state without starting autoplay', () => {
   const { window, gallery, track } = galleryDocument();
-  track.scrollLeft = 4790;
+  track.scrollLeft = 2990;
   track.dispatchEvent(new window.Event('scroll'));
-  expect(gallery.querySelector('[role="status"]').textContent).toBe('9 / 9');
+  expect(gallery.querySelector('[role="status"]').textContent).toBe('6 / 6');
   expect(gallery.querySelector('[data-next]').disabled).toBe(true);
   gallery.querySelector('[data-previous]').click();
-  expect(track.scrollTo).toHaveBeenLastCalledWith({ left: 4200, behavior: 'smooth' });
+  expect(track.scrollTo).toHaveBeenLastCalledWith({ left: 2400, behavior: 'smooth' });
   expect(script).not.toMatch(/setInterval|setTimeout/);
 });
 

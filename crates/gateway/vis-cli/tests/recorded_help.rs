@@ -54,7 +54,7 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
         } else {
             heading.split_ascii_whitespace().collect::<Vec<_>>()
         };
-        if matches!(words.as_slice(), ["gateway", "tui" | "desktop"]) {
+        if matches!(words.as_slice(), ["gateway", "desktop"]) {
             assert!(help(&words).is_err(), "{heading} is now a root command");
             continue;
         }
@@ -81,7 +81,7 @@ fn pinned_built_in_commands_render_help_with_the_registered_flags() {
             }
         }
     }
-    assert_eq!(count, 82);
+    assert_eq!(count, 81);
     assert!(
         missing.is_empty(),
         "missing pinned CLI help:\n{}",

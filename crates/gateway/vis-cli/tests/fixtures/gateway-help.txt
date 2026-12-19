@@ -5,7 +5,6 @@ DESCRIPTION
   Start, inspect, or stop the long-lived gateway daemon.
 
 SUBCOMMANDS
-  tui             Run the terminal client with a local gateway lease (used by the launcher).
   desktop         Open the desktop app with a local gateway that stays up while the app runs (used by the launcher).
   start           Start the long-lived gateway daemon (HTTP + SSE runtime) in the foreground, always on THIS machine.
   status          Show the gateway this invocation drives — the --gateway target, else the daemon registered for the current DB — without starting it.

@@ -1,6 +1,6 @@
 # Sounds API
 
-Python's `sounds` module reads and changes [Companion and TUI sound settings](sounds.md).
+Python's `sounds` module reads and changes [Companion sound settings](sounds.md).
 For HTTP, use the [OpenAPI document](index.md#build-in-any-language).
 
 ## Before you start

@@ -718,7 +718,7 @@ button.primary:hover {
 .toc a.lvl-3 {
   padding-left: 1.5rem;
 }
-/* syntax tokens — match the TUI's code-syntax-* palette (light theme) */
+/* Syntax tokens for the light theme. */
 .token.comment {
   color: var(--faint);
   font-style: italic;

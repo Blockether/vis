@@ -20,14 +20,13 @@ another version.
 
 ## Launch
 
-The `vis-agent` launcher selects the release track and finds the engine and `vis-tui` in the bundle. Older layouts try the state bundle, then `PATH`. The launcher owns update, upgrade, switch, uninstall and desktop. The selected engine manages runtime packages. It forwards properties such as `-Duser.home=HOME`.
+The `vis-agent` launcher selects the release track and finds the engine in the bundle. Older layouts try the state bundle, then `PATH`. The launcher owns update, upgrade, switch, uninstall and desktop. The selected engine manages runtime packages. It forwards properties such as `-Duser.home=HOME`.
 
 | Launch path | Behavior |
 | --- | --- |
-| Managed terminal | `ENGINE __launch tui -- TUI -Duser.home=HOME [TUI_ARGS...]`. Everything after `--` goes to the child. Remote targets, help, version and `--check-audio` can launch without the helper. |
 | Managed desktop | `ENGINE __launch desktop -- APP [ARGS...]`. The launcher still downloads and selects releases. |
 | Gateway helper | Finds a daemon by canonical DB path, or attaches to `--gateway` / `VIS_GATEWAY_URL` without starting one. Otherwise re-executes `gateway start` with DB, bind host and port, token file and `VIS_GATEWAY_MANAGED=1`. Uses `VIS_HOME` or `$HOME/.vis` and writes boot output to `$VIS_HOME/logs/YYYY-MM-DD/`. |
-| Child | After health and lease, inherits the terminal and cwd, `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN`, `VIS_TUI_LOCAL_GATEWAY` (empty for remote) and explicit `VIS_RUNTIME`. The token stays out of argv. On return the helper releases the lease and forwards the exit code. The daemon controls idle shutdown. |
+| Child | After health and lease, inherits the terminal and cwd, `VIS_GATEWAY_URL`, `VIS_GATEWAY_TOKEN` and explicit `VIS_RUNTIME`. The token stays out of argv. On return the helper releases the lease and forwards the exit code. The daemon controls idle shutdown. |
 | SDK and Companion | HTTP clients check health or capabilities, then register as needed. The SDK can own `ENGINE stdio` with `VIS_DB_PATH`. Requests and streams share stdin and stdout without an HTTP listener. |
 
 ## Shell completion
@@ -53,7 +52,7 @@ Unavailable commands exit 2 with `vis-agent: not implemented in this build` and 
 | `completion bash\|zsh\|fish\|powershell`, `__complete` | The script asks the binary for candidates. Not in the help, so the help stays as in Vis | CLI; dynamic values from the host |
 | `gateway start` | Native foreground daemon | Host |
 | `gateway status`, `gateway stop [--if-idle]` | Native discovery and HTTP; no signal escalation | Host |
-| `__launch tui`, `__launch desktop` | Raw argv; discover, start, lease, run child | Host |
+| `__launch desktop` | Raw argv; discover, start, lease, run child | Host |
 | `gateway pair` and `gateway start --pair` / `--advertise` | Native: pairing link, reachable hosts, router hint and terminal QR; a loopback bind is refused with a restart command | Pairing and web |
 | `web` | Launch an installed web app; no bundle download | Web bundle and browser launcher |
 | `-p`, `--print` | Stream one turn over the gateway, with `--json`, `--code`, `--json-schema`, `--toggles` and `--trajectory`. The trace streams and `--reasoning-effort` are not available | Engine |

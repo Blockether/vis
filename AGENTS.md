@@ -1,14 +1,15 @@
 # Vis guidance
 
 ## Layout
-- One Cargo workspace. Rust crates live in `crates/<group>/<crate>`, terminal client crates in
-  `apps/vis-tui/crates/`; `.github/scripts/check-layout` refuses others. Owners: `docs/subsystems/README.md`.
+- One Cargo workspace. Rust crates live in `crates/<group>/<crate>`.
+  `.github/scripts/check-layout` checks membership. Owners: `docs/subsystems/README.md`.
+- Vis TUI is on hold. We may revisit it. The last version lives in
+  `apps/vis-tui/` at `5f9a2209bf60fc84081d972ba27fe0f974c3930f`.
 - `contract/` owns wire keys, vocabulary, bounds and fixtures. A change there changes the gateway, the
-  terminal client, the Companion and the SDK in the same work. Test wire values against it.
+  Companion and the SDK in the same work. Test wire values against it.
 - Time names: a value a model or a person types is `timeout` (Council: `reply_timeout`), seconds as
   a float. Wire, JSON and stored durations end `_ms`, instants end `_at`; both integer milliseconds.
   A renamed stored key migrates old rows.
-- The terminal client talks to the gateway over HTTP and SSE only and links no gateway crate.
 - `vis-gateway-core` and `vis-contract` get sockets, files, clocks and processes from `vis-gateway-server` via ports.
 - The Companion relay keeps no device tokens and takes no OAuth callbacks.
 - Companion control -> `apps/vis-companion/src/components/ui/` (shadcn/ui style, one family per file).

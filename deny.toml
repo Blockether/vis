@@ -40,7 +40,7 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# vis-tui and vis-inference link unmodified Symphonia crates from crates.io.
+# vis-inference links unmodified Symphonia crates from crates.io.
 # MPL-2.0 covers those files, not the rest of Vis. Keep the source links in
 # the shipped LICENSE in sync with these exact versions (MPL sections 3.2–3.3).
 [[licenses.exceptions]]

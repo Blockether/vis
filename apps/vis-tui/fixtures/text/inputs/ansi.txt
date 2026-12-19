@@ -1,4 +1,0 @@
-[mreset [31mred[0m [32mgreen[0m [33mwarn[0m [34mnumber[0m
-[35mspecial[1;36mkeyword[37mwhite[90mcomment[91merror[92mok[m base
-[7;1mhighlight[0m é ✈️ 👩🏽‍💻 bold inline
-  [31mno reset[foo

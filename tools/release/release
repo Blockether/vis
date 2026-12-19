@@ -241,10 +241,6 @@ def release(args):
     extension = ".zip" if windows else ".tar.gz"
     stamp = "beta" if "-" in version else "release"
     out = args.output.resolve() / target
-    tui = getattr(args, "tui", None)
-    tui = Path(tui).resolve() if tui else None
-    if tui and not tui.is_file():
-        raise ValueError(f"No terminal client at {tui}.")
     out.mkdir(parents=True, exist_ok=True)
     # Use the same volume so the final rename is atomic for each asset.
     with tempfile.TemporaryDirectory(prefix="stage-", dir=out) as temporary:
@@ -264,8 +260,6 @@ def release(args):
         # The installer scripts download this binary alone; it installs the archives.
         standalone = work / f"vis-agent-{target}{'.exe' if windows else ''}"
         shutil.copy2(executable, standalone)
-        if tui:
-            shutil.copy2(tui, root / ("vis-tui.exe" if windows else "vis-tui"))
         (root / "vis-agent-native.build").write_bytes(f"{version} {commit} {stamp} {instant}\n".encode())
         shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
         shutil.copytree(work / "vis-jail", root / "vis-jail")
@@ -695,8 +689,6 @@ def main():
     parser.add_argument("--save-manual", type=Path, help="save the verified manual for a later build")
     parser.add_argument("--manual-dir", type=Path, help="staged manual directory with a SOURCE file; by default the release renders it")
     parser.add_argument("--agent", type=Path, help="vis-agent built for this commit and target")
-    parser.add_argument("--tui", type=Path, default=os.getenv("VIS_RELEASE_TUI") or None,
-                        help="vis-tui binary for this target; each native archive includes it")
     try:
         args = parser.parse_args()
         if args.target is None:

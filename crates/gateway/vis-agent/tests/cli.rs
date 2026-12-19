@@ -79,10 +79,9 @@ fn argument_errors_follow_vis() {
         "vis-agent: 'main' is not a version or a track\n  Run: vis-agent update --list\n"
     );
 
-    // A release ships every part in one archive, so --only is for dev builds.
     let out = home.run(&["update", "release", "--only", "gateway"]);
     assert!(
-        text(&out.stderr).starts_with("vis-agent: --only works on the dev track\n"),
+        text(&out.stderr).starts_with("vis-agent: update: unknown option --only\n"),
         "{}",
         text(&out.stderr)
     );
@@ -97,13 +96,6 @@ fn argument_errors_follow_vis() {
     let out = home.run(&["switch", "list"]);
     assert!(
         text(&out.stderr).ends_with("Run: vis-agent update --list\n"),
-        "{}",
-        text(&out.stderr)
-    );
-
-    let out = home.run(&["update", "dev", "--only", "web"]);
-    assert!(
-        text(&out.stderr).starts_with("vis-agent: unknown part 'web'\n"),
         "{}",
         text(&out.stderr)
     );
@@ -140,17 +132,17 @@ fn complete_reads_both_command_trees() {
         .lines()
         .map(|l| l.split('\t').next().unwrap_or_default().to_owned())
         .collect();
-    for name in ["install", "update", "tui", "sessions", "gateway"] {
+    for name in ["install", "update", "sessions", "gateway"] {
         assert!(words.iter().any(|w| w == name), "{name}: {words:?}");
     }
-    assert!(!words.iter().any(|w| w == "switch"), "{words:?}");
+    assert!(
+        !words.iter().any(|w| w == "switch" || w == "tui"),
+        "{words:?}"
+    );
     let out = home.run(&["__complete", "update", "=be"]);
     assert_eq!(text(&out.stdout), "beta\tNewest published beta.\n");
-    let out = home.run(&["__complete", "update", "--only", "=g"]);
-    assert_eq!(
-        text(&out.stdout),
-        "gateway\tBuild only the gateway on the dev track.\n"
-    );
+    let out = home.run(&["__complete", "update", "--components", "=d"]);
+    assert_eq!(text(&out.stdout), "desktop\tThe desktop app.\n");
     let out = home.run(&["__complete", "providers", "status", "=openai"]);
     assert!(
         text(&out.stdout).starts_with("openai\t"),

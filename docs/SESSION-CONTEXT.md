@@ -293,7 +293,7 @@ these owners. Record the replacement and removal in the same change.
 | `vis-engine/src/transcript.rs`, `fold.rs`, `cache.rs` | One visible-state replay and checkpoint policy |
 | Gateway `turns.rs`, `turns/goals.rs`, `store/restart.rs` | One prepare/send path; replace shell draft/reset, budget text and goal snapshots; retain behavioral rules |
 | `vis-tools/src/shell/context.rs`, `native/session/shell_context.rs` | Sample facts and queue events; retire the separate model-visible sent baseline |
-| Runtime packages, Rust SDK, TUI, Companion, manual | Consume shared fixtures and the new wire; no local diff or alternate path spelling |
+| Runtime packages, Rust SDK, Companion, manual | Consume shared fixtures and the new wire; no local diff or alternate path spelling |
 
 Build in dependency order: fixtures and failing regressions, canonical state,
 shell ID service, projections, diff, replay, consumers, then cutover. Test the core
@@ -343,7 +343,7 @@ that production uses it. Start every visible bug with a failing regression.
   frame at most per request, one owner per fact and no duplicate finish event
   after confirmed delivery. Verify with cache on and off.
 - [ ] **Integration:** run affected Rust packages with `cargo test --locked -j2`,
-  runtime suites and SDK conformance, TUI tests, Companion typecheck and affected
+  runtime suites and SDK conformance, Companion typecheck and affected
   tests, manual checks and `.github/scripts/check`. Run platform-specific shell cases on
   supported platforms. Report skipped checks and pre-existing failures separately.
   No snapshot rewrites to mask regressions. Attach trace and benchmark results.

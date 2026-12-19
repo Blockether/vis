@@ -43,7 +43,7 @@ const SUPPORTED: bool = cfg!(any(
     target_os = "windows"
 ));
 
-/// The installer without the terminal client. `desktop` makes each later update
+/// The desktop installer. `desktop` makes each later update
 /// refresh this app too.
 #[cfg(not(windows))]
 const INSTALL: &str = r#"exec 2>&1
@@ -111,7 +111,9 @@ fn home() -> PathBuf {
 
 #[cfg(windows)]
 fn home() -> PathBuf {
-    env_dir("USERPROFILE").or_else(|| env_dir("HOME")).unwrap_or_default()
+    env_dir("USERPROFILE")
+        .or_else(|| env_dir("HOME"))
+        .unwrap_or_default()
 }
 
 /// The state directory of Vis, as the `vis-agent` command reads it.
@@ -140,7 +142,11 @@ fn bin_dir() -> PathBuf {
 }
 
 fn launcher() -> PathBuf {
-    bin_dir().join(if cfg!(windows) { "vis-agent.exe" } else { "vis-agent" })
+    bin_dir().join(if cfg!(windows) {
+        "vis-agent.exe"
+    } else {
+        "vis-agent"
+    })
 }
 
 fn gateway_pid_file() -> PathBuf {
@@ -192,14 +198,12 @@ fn build(track: &str) -> Option<String> {
 
 /// The saved optional parts, with the desktop app.
 fn components() -> String {
-    let saved = first_line(&vis_home().join("install").join("components"))
-        .unwrap_or_else(|| "tui,web".into());
-    if saved == "none" {
-        "desktop".into()
-    } else if saved == "all" || saved.split(',').any(|part| part == "desktop") {
-        saved
+    let saved =
+        first_line(&vis_home().join("install").join("components")).unwrap_or_else(|| "web".into());
+    if saved == "all" || saved.split(',').any(|part| part == "web") {
+        "web,desktop".into()
     } else {
-        format!("{saved},desktop")
+        "desktop".into()
     }
 }
 
@@ -366,15 +370,13 @@ fn task_shell(script: &str) -> Command {
 /// Base64 of the UTF-16LE text, as `powershell.exe -EncodedCommand` reads it.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn encoded_command(script: &str) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let group = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |sum, (i, byte)| sum | u32::from(*byte) << (16 - 8 * i));
+        let group = chunk.iter().enumerate().fold(0u32, |sum, (i, byte)| {
+            sum | u32::from(*byte) << (16 - 8 * i)
+        });
         for i in 0..4 {
             text.push(if i <= chunk.len() {
                 ALPHABET[(group >> (18 - 6 * i) & 63) as usize] as char
@@ -605,7 +607,10 @@ pub async fn engine_gateway_running() -> bool {
 #[tauri::command]
 pub async fn engine_gateway_log() -> Vec<String> {
     let text = fs::read_to_string(gateway_log_file()).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     lines[lines.len().saturating_sub(GATEWAY_LOG_LINES)..]
         .iter()
         .map(|line| line.to_string())
@@ -742,9 +747,11 @@ mod tests {
             value(&env, "NVM_BIN").as_deref(),
             Some("/nvm/versions/node/current/bin")
         );
-        assert!(value(&env, "PATH")
-            .unwrap()
-            .starts_with("/nvm/versions/node/current/bin:"));
+        assert!(
+            value(&env, "PATH")
+                .unwrap()
+                .starts_with("/nvm/versions/node/current/bin:")
+        );
         assert_eq!(value(&env, "PWD"), None);
     }
 

@@ -86,7 +86,7 @@ Vis loads engines on demand and advertises them once the assets and backend can 
 
 ## Behavior proof
 
-Check every JSON route test against its `response_schema` in `contract/schema` before calling the route complete. Run shared cases from `contract/fixtures/*.json` and exercise the TUI, SDK suite and Companion against a disposable gateway.
+Check every JSON route test against its `response_schema` in `contract/schema` before calling the route complete. Run shared cases from `contract/fixtures/*.json` and exercise the SDK suite and Companion against a disposable gateway.
 
 ## Dependencies
 

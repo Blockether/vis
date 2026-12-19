@@ -111,10 +111,6 @@ pub(crate) fn engine_file() -> String {
     exe("vis-agent-native")
 }
 
-pub(crate) fn tui_file() -> String {
-    exe("vis-tui")
-}
-
 pub(crate) fn command_file() -> String {
     exe("vis-agent")
 }

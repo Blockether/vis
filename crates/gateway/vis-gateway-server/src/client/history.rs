@@ -136,7 +136,7 @@ fn session(
                 .map(|s| format!("  Title:        {s}\n"))
                 .unwrap_or_default();
             Ok(Output::stdout(format!(
-                "\n  Forked session {id}\n{title}  New state-id: {state}\n\n  Resume with: vis-agent tui --session-id {id}\n\n"
+                "\n  Forked session {id}\n{title}  New state-id: {state}\n\n  Show: vis-agent sessions show {id}\n\n"
             )))
         }
         "export" => export(globals, args, id),
@@ -217,7 +217,7 @@ fn list(store: &dyn db::Store, channel: Option<&str>) -> io::Result<Output> {
     );
     let _ = writeln!(
         output,
-        "\n  {} session(s)\n\n  Resume with: vis-agent tui --session-id <ID>  (full or short)\n  Pick latest: vis-agent tui --continue\n  Browse:      vis-agent tui --resume\n  Show:        vis-agent sessions show <ID>\n  Fork:        vis-agent sessions fork <ID> [--title TITLE]\n  Export:      vis-agent sessions export <ID> --md\n  Move:        vis-agent sessions export <ID> --snapshot FILE",
+        "\n  {} session(s)\n\n  Show:        vis-agent sessions show <ID>\n  Fork:        vis-agent sessions fork <ID> [--title TITLE]\n  Export:      vis-agent sessions export <ID> --md\n  Move:        vis-agent sessions export <ID> --snapshot FILE",
         rows.len()
     );
     Ok(Output::stdout(output))
@@ -281,7 +281,7 @@ fn show(store: &dyn db::Store, s: &db::Session) -> db::Result<String> {
     }
     let _ = write!(
         text,
-        "\n  Resume:  vis-agent tui --session-id {id}\n  Export:  vis-agent sessions export {} --md\n\n",
+        "\n  Export:  vis-agent sessions export {} --md\n\n",
         id.get(..8).unwrap_or(id)
     );
     Ok(text)
@@ -290,7 +290,11 @@ fn show(store: &dyn db::Store, s: &db::Session) -> db::Result<String> {
 fn search(store: &dyn db::Store, args: &Arguments) -> io::Result<Output> {
     let query = args.value("query").unwrap_or_default();
     if query.trim().is_empty() {
-        return Ok(stdout_error("vis-agent sessions search <query> [--limit N]\n\nSearches transcripts exactly like the TUI session navigator.\n".into(),1));
+        return Ok(stdout_error(
+            "vis-agent sessions search <query> [--limit N]\n\nSearches session transcripts.\n"
+                .into(),
+            1,
+        ));
     }
     let limit = args
         .value("limit")
@@ -503,9 +507,7 @@ fn import(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         .filter(|t| !t.is_empty())
         .map(|t| format!(" \"{t}\""))
         .unwrap_or_default();
-    Ok(Output::stdout(format!(
-        "Imported session {id}{title}\n  Resume:  vis-agent tui --session-id {id}\n"
-    )))
+    Ok(Output::stdout(format!("Imported session {id}{title}\n")))
 }
 
 fn export(globals: &Globals, args: &Arguments, id: &str) -> io::Result<Output> {

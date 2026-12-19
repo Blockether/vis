@@ -58,7 +58,7 @@ rows specify proposed changes, not additional entry points for the model.
 | Policy | Add an operation decision to [vis-policy](../../crates/gateway/vis-policy/src/lib.rs). Hard denial wins. Only explicit operator policy permits silent dispatch. Treat MCP read-only hints as untrusted. |
 | Preview | [guest_call](../../crates/gateway/vis-gateway-server/src/host/mcp.rs#L539) currently restores secrets before listing tools. Split the tool branch from prompts. Resolve names, defaults, masked arguments and secret references before asking. Delay secret materialization until authorized. |
 | Dispatch | [Registry::call_with_input](../../crates/gateway/vis-gateway-core/src/mcp.rs#L811) checks visibility and normalizes params. Add a required host authorization port for the protected origin after those checks and before the connection call. Carry origin from the gateway, never caller JSON. Do not let another entry point forge an exempt origin. |
-| Clients | Define events and decisions in [contract](../../contract/) first. Update SDK, fixtures, [TUI activity](../../apps/vis-tui/crates/vis-tui/src/transcript/activity.rs) and [Companion activity](../../apps/vis-companion/src/components/ActivityPanel.tsx) together. Use message rendering for user documents. Replays show the outcome, not live buttons. |
+| Clients | Define events and decisions in [contract](../../contract/) first. Update SDK, fixtures and [Companion activity](../../apps/vis-companion/src/components/ActivityPanel.tsx) together. Use message rendering for user documents. Replays show the outcome, not live buttons. |
 
 ## Executable Rust prototype
 

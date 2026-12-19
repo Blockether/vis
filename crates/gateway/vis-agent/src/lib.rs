@@ -7,6 +7,7 @@
 //! download) it is the engine itself. The commands of this crate run in place
 //! in both roles. See `docs/RELEASE.md`.
 mod archive;
+mod arguments;
 mod cli;
 mod commands;
 mod completions;
@@ -31,7 +32,6 @@ mod install;
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 mod package_fetch;
-mod parts;
 mod pathenv;
 mod paths;
 mod running;
@@ -47,17 +47,10 @@ mod source;
 mod state;
 mod sums;
 mod track;
-mod tui;
 mod ui;
 mod uninstall;
 
-use std::{
-    env,
-    ffi::OsString,
-    io,
-    path::{Path, PathBuf},
-    process::ExitCode,
-};
+use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
 
 /// Run the engine with these arguments.
 pub type Engine = fn(Vec<String>) -> io::Result<()>;
@@ -82,7 +75,7 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
         }
     };
     if env::var_os("VIS_HOME").is_none_or(|home| home.to_string_lossy().trim().is_empty()) {
-        // The engine, the gateway and the terminal client use the same state folder.
+        // The engine and the gateway use the same state folder.
         // SAFETY: no other thread runs yet.
         unsafe { env::set_var("VIS_HOME", &layout.home) };
     }
@@ -92,14 +85,13 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
         edition,
     };
     // `vis-agent --debug desktop` is `vis-agent desktop --debug`, as in Vis.
-    let own = if let tui::Launch::Engine(words) = tui::plan(&args, false).0
-        && words.first().is_some_and(|w| w == "desktop")
-    {
-        words
+    let words = arguments::plan(&args);
+    let own = if words.first().is_some_and(|word| word == "desktop") {
+        &words
     } else {
-        args.clone()
+        &args
     };
-    let result = commands::launcher(&ctx, &own).unwrap_or_else(|| launch(&ctx, &args, engine));
+    let result = commands::launcher(&ctx, own).unwrap_or_else(|| launch(&ctx, &args, engine));
     result.unwrap_or_else(|error| {
         ui::report(&ctx.env, &error);
         ExitCode::from(1)
@@ -131,12 +123,9 @@ fn selected_is_this_build(ctx: &ui::Ctx) -> bool {
 
 /// True when the engine answers these arguments from its command tree alone
 /// (help, version, a usage error), without the bundle, files or the network.
-fn static_answer(args: &[String], remote: bool) -> bool {
-    let tui::Launch::Engine(words) = tui::plan(args, remote).0 else {
-        return false;
-    };
+fn static_answer(args: &[String]) -> bool {
     matches!(
-        vis_gateway_server::vis_cli::parse(words).1,
+        vis_gateway_server::vis_cli::parse(arguments::plan(args)).1,
         vis_gateway_server::vis_cli::Command::Display(_)
             | vis_gateway_server::vis_cli::Command::Version
     )
@@ -146,7 +135,7 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
     let remote = ctx.env.get("VIS_GATEWAY_URL").is_some();
     // The public command runs the selected bundle. When that bundle is this
     // build, help and version need no second process.
-    let in_process = || static_answer(args, remote) && selected_is_this_build(ctx);
+    let in_process = || static_answer(args) && selected_is_this_build(ctx);
     if let Some(command) = public_command(ctx).filter(|_| !in_process()) {
         install::remove_old_commands(&command);
         let selection = state::selection(&ctx.layout).ok_or_else(|| {
@@ -165,13 +154,6 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
                 "Repair it: vis-agent update".to_owned(),
             ]));
         }
-        // A terminal client without a local gateway needs no engine: start it at once.
-        let bundle_tui = ctx.layout.bundle(&selection.bundle).join(paths::tui_file());
-        if let tui::Launch::RemoteTui(words) = tui::plan(args, remote).0
-            && bundle_tui.is_file()
-        {
-            return forward::run(&bundle_tui, &words, &[]);
-        }
         if selection.stamp.track == "dev"
             && !remote
             && ctx.env.get("VIS_WEB_DIR").is_none()
@@ -187,15 +169,7 @@ fn launch(ctx: &ui::Ctx, args: &[String], engine: Engine) -> io::Result<ExitCode
         }
         return forward::run(&bundle_engine, args, &[]);
     }
-    match tui::plan(args, remote).0 {
-        tui::Launch::Engine(args) => launch_engine(ctx, args, engine),
-        tui::Launch::LocalTui { before, after } => {
-            let tui = tui_path(ctx)?;
-            engine(tui::local_tui_args(&before, &tui.to_string_lossy(), &after))?;
-            Ok(ExitCode::SUCCESS)
-        }
-        tui::Launch::RemoteTui(args) => forward::run(&tui_path(ctx)?, &args, &[]),
-    }
+    launch_engine(ctx, arguments::plan(args), engine)
 }
 
 fn launch_engine(ctx: &ui::Ctx, args: Vec<String>, engine: Engine) -> io::Result<ExitCode> {
@@ -213,35 +187,4 @@ fn launch_engine(ctx: &ui::Ctx, args: Vec<String>, engine: Engine) -> io::Result
     }
     engine(args)?;
     Ok(ExitCode::SUCCESS)
-}
-
-/// The terminal client next to this engine.
-fn tui_path(ctx: &ui::Ctx) -> io::Result<PathBuf> {
-    let exe = env::current_exe()?;
-    let path = exe.parent().map_or_else(
-        || PathBuf::from(paths::tui_file()),
-        |dir| dir.join(paths::tui_file()),
-    );
-    if is_file(&path) {
-        return Ok(path);
-    }
-    let selected = state::components(&ctx.layout);
-    Err(if track::has_component(&selected, "tui") {
-        ui::fail(&[
-            "the terminal client is not installed".to_owned(),
-            "Run: vis-agent update".to_owned(),
-        ])
-    } else {
-        ui::fail(&[
-            "the terminal client is not a selected component".to_owned(),
-            format!(
-                "Add it: vis-agent update --components {}",
-                track::with_component(&selected, "tui")
-            ),
-        ])
-    })
-}
-
-fn is_file(path: &Path) -> bool {
-    path.is_file()
 }

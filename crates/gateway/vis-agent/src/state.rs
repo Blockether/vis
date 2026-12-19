@@ -1,7 +1,7 @@
 //! Installation state under `$VIS_HOME/install`.
 //!
 //! - `track`: the installed track (release, beta or dev).
-//! - `components`: the optional parts (`tui,web`, `none`, ...).
+//! - `components`: the optional parts (`web`, `none`, ...).
 //! - `runtimes`: the runtime package selection (`all`, `none` or IDs).
 //! - `selected`: the selection record of the bundle that runs.
 //! - `install.json`: what `vis-agent install` made: the command, the edition,
@@ -62,7 +62,18 @@ pub(crate) fn track(layout: &Layout) -> Option<Track> {
 /// The saved selection, or the default for an installation that never chose one.
 pub(crate) fn components(layout: &Layout) -> String {
     read_line(&layout.file(COMPONENTS))
-        .and_then(|text| track::components(&text))
+        .and_then(|text| {
+            if text == "tui" {
+                return Some("none".to_owned());
+            }
+            track::components(
+                &text
+                    .split(',')
+                    .filter(|name| *name != "tui")
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        })
         .unwrap_or_else(|| track::DEFAULT_COMPONENTS.to_owned())
 }
 
@@ -211,14 +222,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vis-agent-choices-{}", std::process::id()));
         let layout = Layout::at(dir.clone());
         assert_eq!(track(&layout), None);
-        assert_eq!(components(&layout), "tui,web");
+        assert_eq!(components(&layout), "web");
         assert_eq!(runtimes(&layout), "all");
         save_choices(&layout, Track::Beta, "none", "lisp").unwrap();
         assert_eq!(track(&layout), Some(Track::Beta));
         assert_eq!(components(&layout), "none");
         assert_eq!(runtimes(&layout), "lisp");
-        fs::write(layout.file(COMPONENTS), "tui,gui\n").unwrap();
-        assert_eq!(components(&layout), "tui,web");
+        fs::write(layout.file(COMPONENTS), "tui,desktop").unwrap();
+        assert_eq!(components(&layout), "desktop");
+        fs::write(layout.file(COMPONENTS), "tui").unwrap();
+        assert_eq!(components(&layout), "none");
+        fs::write(layout.file(COMPONENTS), "bad,gui\n").unwrap();
+        assert_eq!(components(&layout), "web");
         fs::remove_dir_all(dir).unwrap();
     }
 }

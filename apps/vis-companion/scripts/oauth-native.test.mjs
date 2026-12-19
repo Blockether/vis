@@ -30,12 +30,11 @@ it('returns to the app without replaying the authorization callback', () => {
   expect(page).not.toContain('<script>');
 });
 
-it('allows the exact close-tab script in both desktop receivers', () => {
+it('allows the exact close-tab script in the gateway receiver', () => {
   const read = (file) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
   const script = read('resources/oauth-loopback.html').split('<script>')[1].split('</script>')[0];
   const digest = createHash('sha256').update(script).digest('base64');
   for (const file of [
-    'apps/vis-tui/crates/vis-tui/src/settings/oauth.rs',
     'crates/gateway/vis-llm/src/native/oauth_loopback.rs',
   ]) {
     expect(read(file)).toContain(`script-src 'sha256-${digest}'`);

@@ -61,7 +61,6 @@ pub enum GatewayCommand {
     Status,
     Stop,
     Pair,
-    Tui,
     Desktop,
     Web,
     Domain(&'static [&'static str]),
@@ -345,14 +344,10 @@ fn parse_command(args: &[String], run: Vec<String>) -> Command {
     if let [launch, client, raw @ ..] = args
         && launch == "__launch"
         && raw.first().is_some_and(|word| word == "--")
-        && let Some(command) = match client.as_str() {
-            "tui" => Some(GatewayCommand::Tui),
-            "desktop" => Some(GatewayCommand::Desktop),
-            _ => None,
-        }
+        && client == "desktop"
     {
         return Command::Gateway(
-            command,
+            GatewayCommand::Desktop,
             Arguments {
                 raw: raw.to_vec(),
                 ..Arguments::default()

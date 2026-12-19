@@ -4,8 +4,6 @@ on:
     inputs:
       manual_key: {type: string, required: true}
       manual_run: {type: string, required: false}
-      tui_key: {type: string, required: true}
-      tui_run: {type: string, required: false}
       target: {type: string, required: true}
       runner: {type: string, required: true}
       version: {type: string, required: true}
@@ -18,20 +16,9 @@ env:
   VIS_RELEASE_VERSION: ${{ inputs.version }}
 jobs:
   compile:
-    strategy:
-      fail-fast: false
-      matrix:
-        binary: ${{ fromJSON(inputs.tui_run && '["vis-agent"]' || '["vis-agent","vis-tui"]') }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     steps:
-      - name: Install Linux audio headers
-        if: runner.os == 'Linux'
-        run: |
-          if ! pkg-config --exists alsa; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libasound2-dev
-          fi
       - uses: actions/checkout@v6
       - &home
         name: Give the job its own home on the local Mac
@@ -48,60 +35,53 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: runner.environment != 'self-hosted'
         with:
-          key: release-${{ inputs.target }}-${{ matrix.binary }}
+          key: release-${{ inputs.target }}-vis-agent
       # Cargo restores dependencies. sccache keys local libraries by compiler inputs.
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-        if: matrix.binary == 'vis-agent' && runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted'
         with:
           version: v0.21.0
-      - name: Compile ${{ matrix.binary }}
+      - name: Compile vis-agent
         shell: bash
-        env:
-          BINARY: ${{ matrix.binary }}
         run: |
           git config --global --add safe.directory "$PWD"
           version="$VIS_RELEASE_VERSION"
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
           test -n "$version"
-          if [ "$BINARY" = vis-tui ]; then
-            VIS_VERSION="$version" cargo build --locked --release -j2 --target "$TARGET" -p vis-tui
-          else
-            if [ "$(tools/build --release-std "$TARGET")" = small ]; then
-              rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
-            fi
-            if [ "$RUNNER_OS" != macOS ]; then
-              export RUSTC_WRAPPER=sccache SCCACHE_GHA_ENABLED=true SCCACHE_IGNORE_SERVER_IO_ERROR=1
-              export RUSTC_LOG=rustc_codegen_llvm::back::lto=info,rustc_codegen_ssa::back::link=info
-            fi
-            export VIS_VERSION="$version" VIS_BUILD_ID="$GITHUB_SHA"
-            # Time the final LTO and linker boundaries without changing rustc flags.
-            mkdir -p target
-            SECONDS=0
-            tools/build --release --timings --target "$TARGET" -p vis-agent --bin vis-agent 2>&1 | {
-              lto=false
-              while IFS= read -r line; do
-                case "$line" in
-                  *rustc_codegen_llvm::back::lto*)
-                    if ! $lto; then echo "${SECONDS}s LLVM LTO started"; lto=true; fi ;;
-                  *rustc_codegen_ssa::back::link*'preparing Executable'*) echo "${SECONDS}s Linking executable" ;;
-                  *rustc_codegen_ssa::back::link*'reporting linker output'*) echo "${SECONDS}s Linker returned" ;;
-                  *'INFO rustc_codegen_ssa::back::link'*) ;;
-                  *) printf '%s\n' "$line" ;;
-                esac
-              done
-            } | tee target/compiler.log
+          if [ "$(tools/build --release-std "$TARGET")" = small ]; then
+            rustup toolchain install "$(cat rust-toolchain-small)" --profile minimal --component rust-src
           fi
+          if [ "$RUNNER_OS" != macOS ]; then
+            export RUSTC_WRAPPER=sccache SCCACHE_GHA_ENABLED=true SCCACHE_IGNORE_SERVER_IO_ERROR=1
+            export RUSTC_LOG=rustc_codegen_llvm::back::lto=info,rustc_codegen_ssa::back::link=info
+          fi
+          export VIS_VERSION="$version" VIS_BUILD_ID="$GITHUB_SHA"
+          # Time the final LTO and linker boundaries without changing rustc flags.
+          mkdir -p target
+          SECONDS=0
+          tools/build --release --timings --target "$TARGET" -p vis-agent --bin vis-agent 2>&1 | {
+            lto=false
+            while IFS= read -r line; do
+              case "$line" in
+                *rustc_codegen_llvm::back::lto*)
+                  if ! $lto; then echo "${SECONDS}s LLVM LTO started"; lto=true; fi ;;
+                *rustc_codegen_ssa::back::link*'preparing Executable'*) echo "${SECONDS}s Linking executable" ;;
+                *rustc_codegen_ssa::back::link*'reporting linker output'*) echo "${SECONDS}s Linker returned" ;;
+                *'INFO rustc_codegen_ssa::back::link'*) ;;
+                *) printf '%s\n' "$line" ;;
+              esac
+            done
+          } | tee target/compiler.log
           case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
           mkdir -p target/staged
-          cp "target/$TARGET/release/$BINARY$exe" target/staged/
+          cp "target/$TARGET/release/vis-agent$exe" target/staged/
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.binary == 'vis-tui' && format('tui-{0}-{1}', inputs.tui_key, inputs.target) || format('agent-{0}', inputs.target) }}
+          name: agent-${{ inputs.target }}
           path: target/staged/
           if-no-files-found: error
-          retention-days: ${{ matrix.binary == 'vis-tui' && 7 || 1 }}
+          retention-days: 1
       - uses: actions/upload-artifact@v4
-        if: matrix.binary == 'vis-agent'
         with:
           name: timings-${{ inputs.target }}
           path: |
@@ -133,12 +113,6 @@ jobs:
           name: agent-${{ inputs.target }}
           path: ${{ runner.temp }}/release-inputs/bin
       - uses: actions/download-artifact@v8
-        with:
-          name: tui-${{ inputs.tui_key }}-${{ inputs.target }}
-          path: ${{ runner.temp }}/release-inputs/bin
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.tui_run || github.run_id }}
-      - uses: actions/download-artifact@v8
         if: inputs.manual_run != ''
         with:
           name: manual-${{ inputs.manual_key }}-${{ inputs.target }}
@@ -163,8 +137,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$PWD"
           case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
-          chmod +x "$RUNNER_TEMP/release-inputs/bin/vis-agent$exe" "$RUNNER_TEMP/release-inputs/bin/vis-tui$exe"
-          staged=(--agent "$RUNNER_TEMP/release-inputs/bin/vis-agent$exe" --tui "$RUNNER_TEMP/release-inputs/bin/vis-tui$exe")
+          chmod +x "$RUNNER_TEMP/release-inputs/bin/vis-agent$exe"
+          staged=(--agent "$RUNNER_TEMP/release-inputs/bin/vis-agent$exe")
           if [ -n "$MANUAL_RUN" ]; then
             staged+=(--manual-dir "$RUNNER_TEMP/release-inputs/manual")
           else
@@ -193,7 +167,7 @@ jobs:
           if-no-files-found: error
 
   # Install the archives as a local release folder, as a user would: install.sh
-  # or install.ps1, then an update, the terminal client and uninstall.
+  # or install.ps1, then an update and uninstall.
   install:
     needs: bundle
     if: ${{ !cancelled() && needs.bundle.result == 'success' }}
@@ -250,7 +224,7 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/home" VIS_INSTALL_DIR="$RUNNER_TEMP/home/bin"
           mkdir -p "$HOME"
-          sh install.sh --components tui,web --no-modify-path
+          sh install.sh --components web --no-modify-path
           test -s "$HOME"/.vis/install/bundles/*/vis-web/index.html
           vis="$VIS_INSTALL_DIR/vis-agent"
           test "$("$vis" --version)" = "vis-agent ${VIS_TAG#v}"
@@ -264,7 +238,7 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'local'
           $env:VIS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           $null = New-Item -ItemType Directory -Force $env:LOCALAPPDATA
-          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --components 'tui,web' --no-modify-path
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 --components 'web' --no-modify-path
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed: $LASTEXITCODE" }
           $vis = Join-Path $env:VIS_INSTALL_DIR 'vis-agent.exe'
           $version = & $vis --version

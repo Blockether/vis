@@ -4,11 +4,11 @@ Status: partly built. Built: the shared quota router (`f80ffbfcc`), rule 3 for s
 and subagents, account ids and order (step 1, `aa2acb874`) and per-account auth files,
 locks, leases, projects and the migration (step 2, `30fb2e6a6`). Step 3 in part: account
 order and per-account health in the router and driver. Step 4: the contract (`fdd9cfc33`),
-the SDK routes (`83b004e24`), the TUI and Companion screens (accounts per provider with
+the SDK routes (`83b004e24`), the Companion screens (accounts per provider with
 status and limits, add with a label, sign in and out per account, pin text
 `provider@label/model`), the gateway handlers for the account paths (`eb6394806`) and the
 pinned account (store generation 45), the account on the turn row and stickiness to it,
-rule 4 and the driver honouring a pinned account. The TUI and Companion model menus list
+rule 4 and the driver honouring a pinned account. The Companion model menu lists
 `provider@label/model` per signed-in account when a provider has two or more, send `account`
 on the pin, mark the pinned one and offer Auto. Their status bar and session header show
 `provider@label/model` for the account the session runs on, read from `default.account` in
@@ -17,7 +17,7 @@ on the pin, mark the pinned one and offer Auto. Their status bar and session hea
 Alibaba console sign-ins moved to `auth/`. Rule 6 for projects: one health map per project. Step 5: per-model
 blocks, one trial request after a reset, and stale usage rows ignored. The gateway asks
 before it saves a sign-in whose workspace id another account has (`confirm-account`), and the
-TUI and Companion put that question to the person, after PKCE and device-code sign-ins
+Companion puts that question to the person, after PKCE and device-code sign-ins
 (tests in `vis-llm/tests/oauth.rs`). Both Alibaba plans share one console sign-in per site.
 
 ## Goal
@@ -242,7 +242,7 @@ Contract shape (built in `fdd9cfc33`; fixture `contract/fixtures/provider-accoun
 3. Router: account expansion in `ordered_routes`, account order in `candidates`, session
    `route`, thread cursors per account, subagent start on the leader's account, one health
    map for projects.
-4. Contract, then SDK, TUI and Companion together.
+4. Contract, then SDK and Companion together.
 5. Built: per-model blocks inside an account, one trial request after a reset, usage rows
    whose reset already passed are ignored.
 

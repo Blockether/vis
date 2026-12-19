@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 const root = resolve(import.meta.dirname, '..');
-const cases = JSON.parse(readFileSync(resolve(root, '../vis-tui/fixtures/gallery/inputs/run-cases.json'), 'utf8'));
+const cases = JSON.parse(readFileSync(resolve(root, 'src/look/run-cases.json'), 'utf8'));
 const notes = [...cases.settled, ...cases.live].map((step) => step.assistant_prose).filter(Boolean);
 const server = await createServer({ root, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
 await server.listen();

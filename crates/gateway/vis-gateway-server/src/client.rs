@@ -733,7 +733,6 @@ fn with_child(
     health: Value,
     globals: &Globals,
     args: &[String],
-    desktop: bool,
     temp: Option<&Path>,
 ) -> io::Result<Output> {
     let protocol = &health["protocol"];
@@ -762,16 +761,6 @@ fn with_child(
         "VIS_GATEWAY_TOKEN",
         endpoint.token.as_deref().unwrap_or_default(),
     );
-    if !desktop {
-        child.env(
-            "VIS_TUI_LOCAL_GATEWAY",
-            if endpoint.local_pid.is_some() {
-                &url
-            } else {
-                ""
-            },
-        );
-    }
     if let Some(runtime) = &globals.runtime {
         child.env("VIS_RUNTIME", runtime);
     }
@@ -964,10 +953,10 @@ fn execute(
             }
             stop(&Target::new(&opt)?, args.flag("if-idle"))
         }
-        GatewayCommand::Tui | GatewayCommand::Desktop => {
+        GatewayCommand::Desktop => {
             let argv = args.raw.trim_ascii_separator();
             if argv.is_empty() {
-                return Err(argument("terminal executable is required"));
+                return Err(argument("desktop executable is required"));
             }
             let (endpoint, health) = if let Some(endpoint) = remote {
                 let health = endpoint.health()?;
@@ -983,14 +972,7 @@ fn execute(
                 }
                 Target::new(&Options::new(globals, args)?)?.start(globals)?
             };
-            with_child(
-                endpoint,
-                health,
-                globals,
-                argv,
-                command == GatewayCommand::Desktop,
-                temp,
-            )
+            with_child(endpoint, health, globals, argv, temp)
         }
         _ => Ok(Output::unimplemented()),
     }

@@ -1,7 +1,7 @@
 # Quickstart
 
 Vis is an agent harness. Its tools let a model read your project, edit code, and run checks. Give it a task from
-the terminal, desktop app, or phone.
+a browser, desktop app, or phone.
 
 <nav class="quick-links" aria-label="Quickstart">
   <a href="#install">Install</a>
@@ -64,15 +64,10 @@ Install the public beta and [pair it](#pair-a-phone).
 [Choose a provider and model](configuration.md#providers-and-models). Providers may need an
 account or API key and charge for use. For local models, use Ollama or LM Studio.
 
-### In the terminal
+### In a browser
 
-```bash
-cd /path/to/project
-vis-agent tui
-```
+Run `vis-agent web` to open Companion.
 
-Vis starts a local gateway if needed. Add a provider in the picker, follow its sign-in
-instructions, and choose a model. **Enter** sends. [New line and other shortcuts](keyboard-shortcuts.md)
 
 ### In the desktop or phone app
 

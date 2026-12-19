@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import runCases from '../../../vis-tui/fixtures/gallery/inputs/run-cases.json';
+import runCases from './run-cases.json';
 import { AssistantMessage, IterationTrace, UserMessage } from '../components/ChatContent';
 import type { TranscriptIteration } from '../lib/types';
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

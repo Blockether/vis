@@ -235,7 +235,7 @@ print(session.model())
 
 | Call | Behavior |
 |---|---|
-| `Model.list()` | `Model` records in TUI and app picker order. Filter with `provider`. `is_available=True` limits results to signed-in providers. |
+| `Model.list()` | `Model` records in app picker order. Filter with `provider`. `is_available=True` limits results to signed-in providers. |
 | `Model.limits(provider)` | Fresh limits report or an error report if the read fails. |
 | `session.select_model(provider, model)` | Pin for new turns. Running and queued turns keep their models. |
 | `session.reset_model()` | Clear the pin. |
@@ -466,7 +466,7 @@ To poll, use `GET /v1/sessions/:sid/events-since?tasks=true&cursor=-1` for `task
 
 ## Attach to live sessions
 
-The TUI and Companion use one SSE stream per client. Open `GET /v1/attach` and wait for `stream.ready` with `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`. A stream allows 32 sessions and requires gateway protocol 25. Incompatible clients get `426`.
+Companion uses one SSE stream per client. Open `GET /v1/attach` and wait for `stream.ready` with `stream_id`, `epoch`, `server_time_ms`, and `max_sessions`. A stream allows 32 sessions and requires gateway protocol 25. Incompatible clients get `426`.
 
 | Query field | Value |
 |---|---|
@@ -800,7 +800,7 @@ app = View.attach(
 
 ### Run a global app from a program
 
-A global app belongs to no session. Only a program can open one, and `key` is required. Users access it from the Companion header icon or the TUI apps list (`C-x b o`).
+A global app belongs to no session. Only a program can open one, and `key` is required. Users access it from the Companion header icon.
 
 ```python
 from blockether.vis import View, ui

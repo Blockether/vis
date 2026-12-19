@@ -8,7 +8,6 @@ members = [
     "crates/sdk/*",
     "crates/lang/*",
     "crates/tools/vis-dev",
-    "apps/vis-tui/crates/*",
 ]
 # The desktop Companion build unpacks a Tauri project here. It is not a member.
 exclude = ["apps/vis-companion/build"]
@@ -20,48 +19,12 @@ license = "Apache-2.0"
 publish = false
 rust-version = "1.100"
 
-# Shared dependency versions of the terminal client crates.
 [workspace.dependencies]
-ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
-crossterm = { version = "=0.29.0", features = ["event-stream", "bracketed-paste"] }
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "process", "signal"] }
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "json", "stream", "http2", "gzip", "query"] }
-rustix = { version = "=1.1.6", features = ["event", "fs"] }
-nix = { version = "=0.32.0", default-features = false, features = ["poll"] }
-futures = "=0.3.34"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
-pulldown-cmark = { version = "=0.13.6", default-features = false }
-unicode-width = "=0.2.3"
-unicode-segmentation = "=1.13.3"
-regex = "=1.13.2"
-anyhow = "=1.0.105"
-thiserror = "=2.0.21"
-tracing = "=0.1.44"
-portable-pty = "=0.9.0"
-tiny_http = "=0.12.0"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
-base64 = "=0.23.1"
-re_mp4 = "=0.5.1"
-rust_h264 = "=0.4.0"
-url = "=2.5.9"
 tempfile = "=3.27.0"
-ab_glyph = "=0.2.32"
-time = { version = "=0.3.55", features = ["parsing", "formatting", "macros"] }
-sha2 = "=0.11.3"
-cpal = "=0.18.2"
 symphonia = { version = "=0.6.1", default-features = false, features = ["aiff", "pcm", "wav"] }
-tokio-util = { version = "=0.7.20", features = ["io"] }
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-vis-expr = { path = "crates/wire/vis-expr" }
-vis-tui-grid = { path = "apps/vis-tui/crates/vis-tui-grid" }
-vis-tui-theme = { path = "apps/vis-tui/crates/vis-tui-theme" }
-vis-tui-wire = { path = "apps/vis-tui/crates/vis-tui-wire" }
-vis-tui-text = { path = "apps/vis-tui/crates/vis-tui-text" }
-vis-tui-width = { path = "apps/vis-tui/crates/vis-tui-width" }
-vis-tui-syntax = { path = "apps/vis-tui/crates/vis-tui-syntax" }
-vis-tui-mermaid = { path = "apps/vis-tui/crates/vis-tui-mermaid" }
 
 # Strict lints. docs/LINT.md tells how the set grows.
 # A lint here has no finding today. tools/lint-ratchet.json counts the strict lints
@@ -253,10 +216,6 @@ debug = "line-tables-only"
 opt-level = 3
 
 [profile.dev.package.crc32fast]
-opt-level = 3
-
-# The terminal client is tuned for speed, not size.
-[profile.release.package.vis-tui]
 opt-level = 3
 
 # The secret scanner runs on every tool result: speed over size, still under 1 MB.

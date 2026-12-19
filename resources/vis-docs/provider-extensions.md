@@ -174,7 +174,7 @@ If a request lacks a usable token, concurrent requests share one `auth_fn` call.
 | --- | --- |
 | CLI | `vis-agent providers auth <id>` |
 | First use | Send a request while signed out. |
-| Provider row | **Sign in** in Companion or **Authenticate** in the TUI. The gateway runs `auth_fn`, and the client shows its `printer` lines. Print a fallback URL in case no browser opens on the gateway. |
+| Provider row | **Sign in** in Companion. The gateway runs `auth_fn`, and the client shows its `printer` lines. Print a fallback URL in case no browser opens on the gateway. |
 
 ## Store and renew tokens safely
 

@@ -23,7 +23,7 @@ Typed calls validate responses and return records. Generated methods return JSON
 ## List slash commands
 
 ```python
-commands = client.routes.get_session_slashes(session.id, query={"channel": "tui"})["commands"]
+commands = client.routes.get_session_slashes(session.id, query={"channel": "web"})["commands"]
 for command in commands:
     print(command["name"], command["doc"])
 ```

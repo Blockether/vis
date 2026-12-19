@@ -3,8 +3,8 @@
  * ONE version for the whole product.
  *
  * The workspace version in the repo-root `Cargo.toml` is the single source of
- * truth. A regular Vis release tag must match it exactly, and the gateway, the
- * terminal client and the companion app all read that same value. App-only store rebuilds keep the marketing version
+ * truth. A regular Vis release tag must match it exactly, and the gateway and
+ * the companion app read that same value. App-only store rebuilds keep the marketing version
  * and get a new git-derived build number instead of inventing an app version.
  *
  * `package.json` and the root package in `package-lock.json` still need valid

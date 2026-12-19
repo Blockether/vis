@@ -1,7 +1,7 @@
 //! Install one release bundle: download, verify, unpack, check, select.
 //!
 //! A bundle is an immutable folder `$VIS_HOME/install/bundles/<name>` with the
-//! engine, its resources and the optional terminal client. The selection record
+//! engine and its resources. The selection record
 //! names the bundle that runs and the one before it. Each step before the
 //! selection changes nothing that runs; a failure leaves the old selection.
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     source::Source,
     state::{self, Record},
     sums::{self, Sums},
-    track::{self, Part, Selection, Stamp, Track, Wanted},
+    track::{self, Selection, Stamp, Track, Wanted},
     ui::{Ctx, fail, fail1},
 };
 use serde_json::Value;
@@ -33,8 +33,6 @@ pub(crate) struct Choice {
     pub(crate) components: String,
     pub(crate) runtimes: String,
     pub(crate) keep_gateway: bool,
-    /// Build only this part on the dev track; the other comes from the selected build.
-    pub(crate) only: Option<Part>,
 }
 
 impl Choice {
@@ -257,9 +255,6 @@ pub(crate) fn finish(
     )?;
     let mut parts = vec!["engine"];
     let dir = ctx.layout.bundle(&name);
-    if dir.join(paths::tui_file()).is_file() {
-        parts.push("TUI");
-    }
     if dir.join("vis-web").is_dir() || dir.join("vis-web-dev").is_dir() {
         parts.push("web app");
     }
@@ -393,16 +388,6 @@ fn components(
     pinned_beta: bool,
     staging: &Path,
 ) -> io::Result<()> {
-    let tui = bundle.join(paths::tui_file());
-    if track::has_component(&choice.components, "tui") {
-        if !tui.is_file() {
-            ctx.warn(&format!(
-                "{tag} has no terminal client for this platform; vis-agent tui is not available"
-            ));
-        }
-    } else if tui.exists() {
-        fs::remove_file(&tui)?;
-    }
     if track::has_component(&choice.components, "web") {
         if sums.get("vis-web.tar.gz").is_some() {
             let archive = staging.join("vis-web.tar.gz");
@@ -464,22 +449,6 @@ pub(crate) fn smoke(ctx: &Ctx, bundle: &Path, version: &str) -> io::Result<()> {
             format!("the new engine reports '{reported}', not version {version}"),
             "Installation unchanged.".to_owned(),
         ]));
-    }
-    let tui = bundle.join(paths::tui_file());
-    if tui.is_file() {
-        let ok = Command::new(&tui)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        if !ok {
-            return Err(fail(&[
-                "the new terminal client did not start with --version".to_owned(),
-                "Installation unchanged.".to_owned(),
-            ]));
-        }
     }
     Ok(())
 }

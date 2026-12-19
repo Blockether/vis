@@ -74,7 +74,6 @@ fn build_release(root: &Path, tag: &str, version: &str, commit: &str, track: &st
     fs::create_dir_all(stage.join("runtimes/demo/1.0.0")).unwrap();
     let mut files: Vec<(String, Vec<u8>, bool)> = vec![
         (exe("vis-agent-native"), engine(version), true),
-        (exe("vis-tui"), engine(&format!("tui {version}")), true),
         (
             "vis-agent-native.build".to_owned(),
             format!("{version} {commit} {track} 2026-12-07T00:00:00Z\n").into_bytes(),
@@ -342,7 +341,7 @@ fn install_update_rollback_uninstall() {
         fs::write(&profile, "export EDITOR=vi\n").unwrap();
     }
 
-    let mut install = vec!["install", "--components", "tui"];
+    let mut install = vec!["install", "--components", "none"];
     let user_path = env::var_os("VIS_AGENT_TEST_USER_PATH").is_some();
     if cfg!(windows) && !user_path {
         install.push("--no-modify-path");
@@ -376,9 +375,6 @@ fn install_update_rollback_uninstall() {
             .is_file()
     );
 
-    // The public command starts the selected engine; `tui --version` runs the client.
-    let text = world.ok(&world.command(), &["tui", "--version"]);
-    assert!(text.contains("vis-agent dev"), "{text}");
     let text = world.ok(&world.command(), &["update", "--list"]);
     assert!(text.contains("installed vis 0.1.0"), "{text}");
     assert!(text.contains("v0.1.0  (installed)"), "{text}");
@@ -454,23 +450,6 @@ fn install_update_rollback_uninstall() {
     // Older desktop apps still pass --track, which the help leaves out.
     let text = world.ok(&world.command(), &["update", "--track", "release"]);
     assert!(text.contains("already up to date"), "{text}");
-    let bundle = world
-        .selected()
-        .split("bundle=")
-        .nth(1)
-        .unwrap()
-        .trim()
-        .to_owned();
-    assert!(
-        !world
-            .vis_home()
-            .join("install/bundles")
-            .join(&bundle)
-            .join(exe("vis-tui"))
-            .exists()
-    );
-    let output = world.run(&world.command(), &["tui", "--version"]);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not a selected component"));
 
     world.ok(&world.command(), &["rollback"]);
     assert_eq!(world.command_marker(), "0.2.1-beta.1");
@@ -726,12 +705,6 @@ fn dev_track_builds_from_source() {
         eprintln!("{text}");
         (output.status.success(), text)
     };
-    // --only keeps one part of an installed dev build, and there is none yet.
-    let (ok, text) = dev(&["update", "dev", "--only", "gateway"]);
-    assert!(
-        !ok && text.contains("--only gateway needs an installed dev build"),
-        "{text}"
-    );
     let (ok, text) = dev(&["update", "dev"]);
     assert!(ok, "{text}");
     let selected = world.selected();
@@ -746,27 +719,12 @@ fn dev_track_builds_from_source() {
         fs::read_to_string(world.vis_home().join("install/track")).unwrap(),
         "dev\n"
     );
-    // The dev bundle records the protocol of the gateway it built.
-    let parts = fs::read_to_string(bundle.join("parts.json")).unwrap();
-    assert!(parts.contains("\"gateway\""), "{parts}");
     // The command is now the dev build; the bootstrap switches back.
     world.ok(&bootstrap, &["rollback"]);
     assert_eq!(world.command_marker(), "0.1.0");
 
-    // On a dev build, a gateway alone builds; a client alone needs the client selected.
     let (ok, text) = dev(&["update", "dev"]);
     assert!(ok, "{text}");
-    let (ok, text) = dev(&["update", "dev", "--only", "gateway"]);
-    assert!(
-        ok && text.contains("installed the gateway of the dev track"),
-        "{text}"
-    );
-    assert!(world.selected().contains(" dev @"), "{}", world.selected());
-    let (ok, text) = dev(&["update", "dev", "--only", "tui"]);
-    assert!(
-        !ok && text.contains("--only tui builds the terminal client"),
-        "{text}"
-    );
 }
 
 /// The asset platform of this computer, as the Vis releases name it.

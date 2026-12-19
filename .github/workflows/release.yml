@@ -32,8 +32,6 @@ jobs:
       version: ${{ steps.find.outputs.version }}
       artifact: ${{ steps.find.outputs.artifact }}
       seal: ${{ steps.find.outputs.seal }}
-      tui_key: ${{ steps.find.outputs.tui_key }}
-      tui_run: ${{ steps.parts.outputs.tui_run }}
       manual_key: ${{ steps.find.outputs.manual_key }}
       manual_run: ${{ steps.parts.outputs.manual_run }}
     steps:
@@ -54,12 +52,6 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ] || { [ "$GITHUB_REF" = refs/heads/main ] && [ "$version" = "$workspace" ]; }; then
             echo "seal=true" >> "$GITHUB_OUTPUT"
           fi
-          # The TUI embeds the version but not the commit. Include its local
-          # dependencies, embedded files, build recipe and pinned toolchain.
-          key=$(git ls-files -s -- Cargo.lock '**/Cargo.toml' Cargo.toml .cargo rust-toolchain.toml \
-            apps/vis-tui crates/wire/vis-expr contract resources/oauth-loopback.html \
-            .github/workflows/release-target.yml | git hash-object --stdin)
-          echo "tui_key=$version-$key" >> "$GITHUB_OUTPUT"
           # The rendered manual includes platform-specific runtime pages.
           manual=$(git ls-files -s -- resources/vis-docs contract/engine/runtimes.lock \
             crates/gateway/vis-python-runtime \
@@ -84,7 +76,6 @@ jobs:
         if: steps.find.outputs.artifact == '' && !inputs.rebuild
         env:
           GH_TOKEN: ${{ github.token }}
-          TUI: ${{ steps.find.outputs.tui_key }}
           MANUAL: ${{ steps.find.outputs.manual_key }}
         run: |
           set -euo pipefail
@@ -107,7 +98,6 @@ jobs:
               fi
             done
           }
-          lookup tui "$TUI"
           lookup manual "$MANUAL"
 
   # Start each platform's install as soon as its archive is ready.
@@ -131,8 +121,6 @@ jobs:
       target: ${{ matrix.target }}
       manual_key: ${{ needs.plan.outputs.manual_key }}
       manual_run: ${{ needs.plan.outputs.manual_run }}
-      tui_key: ${{ needs.plan.outputs.tui_key }}
-      tui_run: ${{ needs.plan.outputs.tui_run }}
       runner: ${{ matrix.runner }}
       version: ${{ needs.plan.outputs.version }}
 
