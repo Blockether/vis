@@ -117,6 +117,7 @@ import {
   Volume2,
   Ellipsis,
   EllipsisVertical,
+  Move,
   Eraser,
   Folder,
   FolderPlus,
@@ -881,6 +882,10 @@ export function AlertIcon({ className }: { className?: string }) {
  */
 export function DotsIcon({ className }: { className?: string }) {
   return <Mark icon={EllipsisVertical} className={className} />;
+}
+
+export function MoveMenuIcon({ className }: { className?: string }) {
+  return <Mark icon={Move} className={className} />;
 }
 
 /**

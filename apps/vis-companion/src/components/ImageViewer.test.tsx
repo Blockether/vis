@@ -772,6 +772,34 @@ describe('a mouse while the pen is out', () => {
     expect(control('Reset zoom').textContent).toBe('100%');
   });
 
+  it.each(['mouse', 'touch'])('moves the selection menu with %s and keeps it inside the viewer', (pointerType) => {
+    drawStroke();
+    selectMark();
+    const trigger = control('Selection actions');
+    const viewer = trigger.parentElement!.parentElement!;
+    viewer.getBoundingClientRect = () => new DOMRect(30, 20, 800, 600);
+    act(() => trigger.click());
+    const handle = control('Move menu');
+    const menu = handle.closest<HTMLElement>('[role="menu"]')!;
+    Object.defineProperties(menu, { offsetWidth: { value: 300 }, offsetHeight: { value: 100 } });
+    menu.getBoundingClientRect = () => new DOMRect(130, 120, 300, 100);
+    const point = (type: string, clientX: number, clientY: number) => act(() => {
+      handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType, clientX, clientY }));
+    });
+    point('pointerdown', 410, 140);
+    point('pointermove', 500, 220);
+    expect(menu.style.left).toBe('190px');
+    expect(menu.style.top).toBe('180px');
+    point('pointermove', 1100, 900);
+    expect(menu.style.left).toBe('492px');
+    expect(menu.style.top).toBe('436px');
+    point('pointerup', 1100, 900);
+    point('pointermove', 410, 140);
+    expect(menu.style.left).toBe('492px');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(control('Undo')).toBeEnabled();
+  });
+
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();

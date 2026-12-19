@@ -33,6 +33,7 @@ import {
   CopyIcon,
   MoreIcon,
   DotsIcon,
+  MoveMenuIcon,
   TextToolIcon,
   PaletteIcon,
   EditorAdjustmentsIcon,
@@ -731,6 +732,14 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
   }
 }
 
+function placeMenu(list: HTMLElement, action: HTMLElement, frame: DOMRect, left: number, top: number) {
+  const x = Math.max(8, Math.min(left, frame.width - list.offsetWidth - 8));
+  const y = Math.max(56, Math.min(top, frame.height - 64 - list.offsetHeight));
+  list.style.left = x - action.offsetLeft + 'px';
+  list.style.top = y - action.offsetTop + 'px';
+  return { x, y };
+}
+
 function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider }: {
   open: boolean;
   onToggle: () => void;
@@ -742,7 +751,19 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
   const isText = Boolean(onEdit);
   const toolbar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const manual = useRef<{ x: number; y: number } | null>(null);
+  const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
+  function moveMenu(left: number, top: number) {
+    const action = toolbar.current;
+    const frame = action?.parentElement?.getBoundingClientRect();
+    if (!frame || !action || !menu.current) return;
+    manual.current = placeMenu(menu.current, action, frame, left - frame.left, top - frame.top);
+  }
   useLayoutEffect(() => {
+    if (!open) {
+      manual.current = null;
+      drag.current = null;
+    }
     const action = toolbar.current;
     const viewer = action?.parentElement;
     const box = viewer?.querySelector('[data-slot="selection-box"]');
@@ -763,6 +784,10 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
       action.style.top = y - action.offsetHeight / 2 + 'px';
       const list = menu.current;
       if (list) {
+        if (manual.current) {
+          manual.current = placeMenu(list, action, frame, manual.current.x, manual.current.y);
+          return;
+        }
         const farRight = frame.width - list.offsetWidth - 8;
         let left = Math.max(8, Math.min(x - 8, farRight));
         const height = list.offsetHeight;
@@ -781,9 +806,7 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
             menuTop = isText ? maxTop : below;
           }
         }
-        menuTop = Math.max(56, Math.min(menuTop, maxTop));
-        list.style.left = left - action.offsetLeft + 'px';
-        list.style.top = menuTop - action.offsetTop + 'px';
+        placeMenu(list, action, frame, left, menuTop);
       }
     };
     position();
@@ -801,6 +824,33 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
     };
   }, [open, isText]);
 
+  const handle = (
+    <Button nativeClick size="icon" variant="ghost" aria-label="Move menu" title="Move menu"
+      className="touch-none cursor-grab active:cursor-grabbing after:size-8"
+      onPointerDown={(event) => {
+        const rect = menu.current?.getBoundingClientRect();
+        if (!rect || event.button !== 0 || drag.current) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+      }}
+      onPointerMove={(event) => {
+        const grab = drag.current;
+        if (grab?.id === event.pointerId) moveMenu(event.clientX - grab.dx, event.clientY - grab.dy);
+      }}
+      onPointerUp={() => { drag.current = null; }}
+      onLostPointerCapture={() => { drag.current = null; }}
+      onKeyDown={(event) => {
+        const rect = menu.current?.getBoundingClientRect();
+        if (!rect || !event.key.startsWith('Arrow')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const dx = event.key === 'ArrowLeft' ? -16 : event.key === 'ArrowRight' ? 16 : 0;
+        const dy = event.key === 'ArrowUp' ? -16 : event.key === 'ArrowDown' ? 16 : 0;
+        moveMenu(rect.left + dx, rect.top + dy);
+      }}>
+      <MoveMenuIcon className="size-4" />
+    </Button>
+  );
   return (
     <div ref={toolbar} className="absolute">
       <Button nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
@@ -811,13 +861,19 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
           className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)] overflow-clip')}>
           {onEdit && (
-            <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Edit text" aria-label="Edit text"
-              icon={<TextToolIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
+            <div className="flex items-center pr-(--layout-menu-inset)">
+              <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title="Edit text" aria-label="Edit text"
+                icon={<TextToolIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
+              {handle}
+            </div>
           )}
           {colours}
           {widthSlider}
-          <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
-            icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
+          <div className="flex items-center pr-(--layout-menu-inset)">
+            <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title="Delete" aria-label="Delete selection"
+              icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
+            {!onEdit && handle}
+          </div>
         </DropdownMenuContent>
       )}
     </div>
