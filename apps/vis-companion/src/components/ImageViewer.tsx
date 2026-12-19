@@ -774,7 +774,8 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
     };
     position();
     const changes = new MutationObserver(position);
-    changes.observe(box, { attributes: true });
+    // Keep the open menu under the pointer as the font slider resizes the label.
+    if (!open) changes.observe(box, { attributes: true });
     changes.observe(picture, { attributes: true });
     const resize = new ResizeObserver(position);
     resize.observe(viewer);

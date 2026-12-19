@@ -694,7 +694,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Undo')).toBeDisabled();
   });
 
-  it.each(['Move', 'Text'])('sizes and edits a label through its menu with %s', (tool) => {
+  it.each(['Move', 'Text'])('sizes and edits a label through its menu with %s', async (tool) => {
     Element.prototype.setPointerCapture = vi.fn();
     const { viewport, stage } = surface();
     document.querySelector('canvas')!.getBoundingClientRect = stage.getBoundingClientRect;
@@ -717,15 +717,26 @@ describe('a mouse while the pen is out', () => {
     }
     const trigger = control('Selection actions');
     expect(trigger.querySelector('svg')).toHaveAttribute('fill', 'none');
+    const toolbar = trigger.parentElement!;
+    const box = document.querySelector<HTMLElement>('[data-slot="selection-box"]')!;
+    toolbar.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
+    box.getBoundingClientRect = () => new DOMRect(210, 230, parseFloat(box.style.width) * 3, 24);
     act(() => trigger.click());
+    const left = toolbar.style.left;
+    const originalWidth = box.style.width;
     expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
     const range = document.querySelector<HTMLInputElement>('input[aria-label="Font size"]')!;
     expect(range).toBeVisible();
-    act(() => {
+    await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '36');
       range.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(range).toHaveAttribute('aria-valuetext', '36px');
+    expect(box.style.width).not.toBe(originalWidth);
+    expect(toolbar.style.left).toBe(left);
+    act(() => trigger.click());
+    expect(toolbar.style.left).not.toBe(left);
+    act(() => trigger.click());
     const style = document.documentElement.style;
     style.setProperty('--annotation-family', 'monospace');
     style.setProperty('--annotation-weight', '400');
