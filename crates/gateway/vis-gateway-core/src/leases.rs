@@ -3,6 +3,9 @@
 use crate::contract_data::{LEASE_TOUCH_MS, LEASE_TTL_MS};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 struct Lease {
     pid: Option<i64>,
@@ -44,6 +47,22 @@ pub(crate) enum Input<'a> {
 pub(crate) struct Effects {
     pub(crate) unknown: bool,
     pub(crate) removed: Vec<String>,
+}
+
+fn touch(now: u64, last: u64, pid: bool) -> u64 {
+    if now < last {
+        return last;
+    }
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the guard proves now >= last"
+    )]
+    let age = now - last;
+    if (pid || age <= LEASE_TTL_MS) && age > LEASE_TOUCH_MS {
+        now
+    } else {
+        last
+    }
 }
 
 impl Leases {
@@ -106,10 +125,7 @@ impl Leases {
             }
             Input::Touch { id, now } => {
                 if let Some(lease) = self.held.get_mut(id) {
-                    let age = now.saturating_sub(lease.last_seen);
-                    if (lease.pid.is_some() || age <= LEASE_TTL_MS) && age > LEASE_TOUCH_MS {
-                        lease.last_seen = now;
-                    }
+                    lease.last_seen = touch(now, lease.last_seen, lease.pid.is_some());
                 } else {
                     effects.unknown = true;
                 }
