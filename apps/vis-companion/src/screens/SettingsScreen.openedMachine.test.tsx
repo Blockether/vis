@@ -100,12 +100,18 @@ describe('machine settings disclosures', () => {
     const machines = within(nav).getByRole('group', { name: 'Machines' });
     expect(machines).not.toHaveClass('px-(--layout-sm)');
     expect(within(machines).getByRole('button', { name: 'Add machine' }))
-      .toHaveClass('min-h-(--layout-row)', 'px-(--layout-gutter)');
+      .toHaveClass('session-row-height', 'type-navigation-detail', 'px-(--layout-gutter)');
+    expect(within(machines).getByRole('heading', { name: 'Machines' })).toHaveClass('type-navigation-section');
+    const app = within(nav).getByRole('group', { name: 'Application' });
+    expect(within(app).getByRole('button', { name: 'General' })).toHaveClass('session-row-height', 'type-navigation-detail');
     const tower = within(machines).getByRole('button', { name: 'tower', expanded: false });
     expect(within(machines).queryByText('Models')).toBeNull();
     fireEvent.click(tower);
     expect(await within(machines).findByRole('button', { name: 'MCP servers' })).toBeVisible();
     expect(tower).toHaveAttribute('aria-expanded', 'true');
+    expect(tower).toHaveClass('project-row-height', 'type-navigation-detail', 'gap-(--layout-gap)');
+    expect(tower.querySelector('svg')).toHaveClass('size-(--layout-icon)');
+    expect(within(machines).getByRole('button', { name: 'Models' })).toHaveClass('session-row-height', 'type-navigation-detail');
     expect(band()).toHaveTextContent('Settings / tower / General');
     expect(automations).not.toHaveBeenCalled();
     expect(screen.queryByText('Extensions')).toBeNull();
@@ -136,6 +142,7 @@ describe('machine settings disclosures', () => {
     expect(nav.queryByText('Manage')).toBeNull();
     const pinned = nav.getByRole('button', { name: 'Primary machine tower' });
     expect(pinned).toBeDisabled();
+    expect(pinned).toHaveClass('icon-control');
     expect(pinned.querySelector('svg')).toHaveClass('lucide-pin');
     fireEvent.click(nav.getByRole('button', { name: 'Make primary laptop' }));
     expect(primary).toHaveBeenCalledWith(laptop);

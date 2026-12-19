@@ -398,9 +398,9 @@ export function SettingsDialog({
           if (machine) setSelectedId(machineId(machine));
           choose(id);
         }}
-        className="flex min-h-(--layout-row) w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-strong aria-[current=page]:text-foreground"
+        className="flex session-row-height w-full min-w-0 items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-navigation-detail emphasis-label text-dialog-hint transition-colors duration-150 hover:text-foreground focus-visible:underline focus-visible:outline-none aria-[current=page]:emphasis-heading aria-[current=page]:text-foreground"
       >
-        <Icon className="size-4 shrink-0" />
+        <Icon className="size-(--layout-icon) shrink-0" />
         <span className="truncate">{label}</span>
       </Button>
     );
@@ -417,12 +417,12 @@ export function SettingsDialog({
     const open = expandedId === id && (!unavailable || hasIdentity);
     return (
       <>
-        <div className="flex min-h-(--layout-row) items-center gap-(--layout-xs) pl-(--layout-gutter) pr-(--layout-action-gutter)">
+        <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-gutter)">
           {(!unavailable || hasIdentity) && (
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}
-              className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-settings-detail text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
-              <AddressIcon className="size-4 shrink-0" />
+              className="flex project-row-height min-w-0 flex-1 items-center gap-(--layout-gap) text-left type-navigation-detail emphasis-heading text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
+              <AddressIcon className="size-(--layout-icon) shrink-0" />
               <span className="min-w-0 truncate">{label}</span>
               <ChevronIcon open={open} className="size-3.5 shrink-0" />
             </Button>
@@ -437,11 +437,11 @@ export function SettingsDialog({
                 if (state !== 'online') void retry(conn);
                 else setExpandedId(id);
               }}
-              className={cn('flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-gap) type-settings-detail text-dialog-hint hover:text-foreground',
+              className={cn('flex project-row-height min-w-0 items-center gap-(--layout-gap) type-navigation-detail emphasis-label text-dialog-hint hover:text-foreground',
                 hasIdentity ? 'max-w-[40%] gap-(--layout-xs)' : 'flex-1')}>
               {!hasIdentity && <span className="truncate">{label}</span>}
               {problem && <Text variant="meta" className="truncate">{problem}</Text>}
-              <RefreshIcon isBusy={checking} className="size-4 shrink-0" />
+              <RefreshIcon isBusy={checking} className="size-(--layout-icon) shrink-0" />
             </Button>
           )}
           {actions}
@@ -451,7 +451,7 @@ export function SettingsDialog({
             {unavailable ? navItem('general', 'General', conn) : expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
-              <Text as="p" variant="meta" role="status" className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">Loading settings…</Text>
+              <Text as="p" variant="meta" role="status" className="flex session-row-height items-center px-(--layout-gutter)">Loading settings…</Text>
             )}
           </div>
         )}
@@ -459,10 +459,10 @@ export function SettingsDialog({
     );
   };
   const navGroup = (title: string, children: ReactNode) => (
-    <div role="group" aria-label={title} className="pb-(--layout-sm)">
-      <div className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
-        <Text as="h3" variant="group" className="min-w-0 flex-1 truncate text-dialog-hint">{title}</Text>
-      </div>
+    <div role="group" aria-label={title} className="pb-(--layout-xs)">
+      <h3 className="flex min-h-10 items-center px-(--layout-gutter) type-navigation-section emphasis-label text-dialog-hint mouse:min-h-8">
+        {title}
+      </h3>
       {children}
     </div>
   );
@@ -562,14 +562,14 @@ export function SettingsDialog({
       />
       <Button
         variant="plain"
-        className="mt-(--layout-xs) flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
+        className="flex session-row-height w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-accent-ink"
         aria-expanded={isAdding}
         onClick={() => {
           setIsAdding((open) => !open);
           clearSearchText();
         }}
       >
-        {isAdding ? <MinusIcon className="size-4 shrink-0" /> : <PlusIcon className="size-4 shrink-0" />}
+        {isAdding ? <MinusIcon className="size-(--layout-icon) shrink-0" /> : <PlusIcon className="size-(--layout-icon) shrink-0" />}
         {isAdding ? 'Cancel adding a machine' : 'Add machine'}
       </Button>
       {isAdding && (

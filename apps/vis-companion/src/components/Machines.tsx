@@ -702,22 +702,23 @@ export function MachineRows({
 
         if (renderNavigation) {
           const controls = (
-            <div className="flex shrink-0 items-center">
+            <div className="flex shrink-0 items-center gap-(--layout-xxl) pointer-fine:gap-(--layout-lg) [&_svg]:size-(--layout-icon)">
               {onMakePrimary && conn.url === primaryUrl && (
-                <Button variant="plain" disabled aria-label={`Primary machine ${name}`} title="Primary machine"
-                  className="grid size-8 place-items-center text-accent-ink">
+                <Button variant="default" size="icon" disabled aria-label={`Primary machine ${name}`} title="Primary machine"
+                  className="disabled:text-accent-ink after:size-9 pointer-fine:after:size-7 mouse:after:size-7">
                   <PinIcon filled className="size-4" />
                 </Button>
               )}
               {actions.map((action) => (
                 <Button
                   key={action.key}
-                  variant="plain"
+                  variant={action.tone === 'danger' ? 'remove' : 'ghost'}
+                  size="icon"
                   nativeClick
                   aria-label={`${action.name ?? action.label} ${name}`}
                   title={action.name ?? action.label}
                   onClick={(event) => action.onSelect(event.currentTarget)}
-                  className={`grid size-8 place-items-center text-dialog-hint ${action.tone === 'danger' ? 'hover:text-err' : 'hover:text-foreground'}`}
+                  className="text-dialog-hint after:size-9 pointer-fine:after:size-7 mouse:after:size-7"
                 >
                   {action.icon}
                 </Button>
