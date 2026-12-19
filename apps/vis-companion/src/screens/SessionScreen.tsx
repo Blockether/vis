@@ -1314,10 +1314,9 @@ export function SessionScreen({
         setAttachmentsSnapshot(detached);
         if (!detached.some((attachment) => attachment.reference)) imageCounterRef.current = 0;
       }
-      if (next) dismissPrediction();
       setPromptSnapshot(next);
     },
-    [confirmedText, draftMessageId, dismissPrediction],
+    [confirmedText, draftMessageId],
   );
   const [draftMessageReady, setDraftMessageReady] = useState(false);
   // Same fact, readable SYNCHRONOUSLY: the effects below run in declaration
@@ -3781,7 +3780,7 @@ export function SessionScreen({
           predictionTurn.current = event.type === 'turn.completed' ? tid : null;
           setPrediction('');
         }
-        if (event.type === 'session.prompt_suggested' && tid && tid === predictionTurn.current && !composerRef.current?.value) {
+        if (event.type === 'session.prompt_suggested' && tid && tid === predictionTurn.current) {
           setPrediction(eventString(event, 'text'));
         }
         switch (event.type) {
@@ -7261,10 +7260,12 @@ export function SessionScreen({
       ) : null}
     />
   );
-  const showPrediction = !!prediction && !prompt && !running && !queued.length && !attachments.length &&
+  const canSuggest = !!prediction && !running && !queued.length && !attachments.length &&
     voicePhase === 'idle' && !inVoice && !isArchived;
+  const showPrediction = canSuggest && !prompt;
   function acceptPrediction() {
     if (!showPrediction || composerRef.current?.value) return;
+    dismissPrediction();
     setPrompt(prediction);
     composerRef.current?.focus();
   }
@@ -7745,7 +7746,6 @@ export function SessionScreen({
                       }
                       recordComposerDraft(text);
                       startTransition(() => {
-                        if (text) dismissPrediction();
                         setPromptSnapshot(text);
                         setCaret(position);
                         setSlashIndex(0);
@@ -7806,6 +7806,14 @@ export function SessionScreen({
                       if (slashMatches.length && event.key === 'Escape') {
                         event.preventDefault();
                         setSlashDismissed(true);
+                        return;
+                      }
+                      if (
+                        event.key === 'Escape' && canSuggest && event.currentTarget.value &&
+                        !event.nativeEvent.isComposing && !isLayerUp()
+                      ) {
+                        event.preventDefault();
+                        setPrompt('');
                         return;
                       }
                       // Page Up and Page Down page the transcript, as they do with the

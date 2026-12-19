@@ -27,6 +27,29 @@ describe('native composer input', () => {
     editNatively(screen.getByLabelText('Message Vis') as ComposerEditorElement, '');
   });
 
+  it.each(['before', 'during'])('restores a suggestion received %s typing on Escape', async (when) => {
+    const hub = subscriptionHub();
+    renderSessionScreen({ subscriptions: hub });
+    const composer = screen.getByLabelText('Message Vis') as ComposerEditorElement;
+    vi.useFakeTimers();
+    try {
+      const suggest = () => act(() => {
+        hub.emit({ type: 'session.prompt_suggested', turn_id: 't', text: 'Run tests', seq: 2 });
+        vi.advanceTimersByTime(250);
+      });
+      act(() => { hub.emit({ type: 'turn.completed', turn_id: 't', seq: 1 }); });
+      if (when === 'before') suggest();
+      act(() => { editNatively(composer, 'draft'); });
+      if (when === 'during') suggest();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(screen.queryByRole('button', { name: 'Suggestion: Run tests' })).toBeNull();
+    fireEvent.keyDown(composer, { key: 'Escape' });
+    expect(composer.value).toBe('');
+    expect(await screen.findByRole('button', { name: 'Suggestion: Run tests' })).toBeVisible();
+  });
+
   it.each(['Tab', 'click'])('inserts a suggestion only on %s', async (method) => {
     const suggestion = 'Dodaj testy ' + 'dla długiej podpowiedzi '.repeat(8).trim();
     const hub = subscriptionHub();
