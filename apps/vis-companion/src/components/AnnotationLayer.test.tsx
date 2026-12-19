@@ -244,6 +244,40 @@ describe('the other tools', () => {
     expect(undo).toHaveBeenLastCalledWith(false);
   });
 
+  it.each(['select', 'text'] as const)('edits a label in place on double tap with %s', (tool) => {
+    const changed = vi.fn();
+    const { canvas, render, ref } = sheet('text', changed);
+    const tap = () => draw(canvas, [[32, 35]]);
+    const edit = (value: string, key: string) => {
+      const field = host.querySelector('textarea')!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      });
+    };
+    draw(canvas, [[20, 30]]);
+    edit('Original', 'Enter');
+    render(tool);
+    const reopen = (value: string) => {
+      tap();
+      tap();
+      const field = host.querySelector('textarea');
+      expect(field).toHaveValue(value);
+      expect(field).toHaveFocus();
+      expect(field?.style.left).toBe('10%');
+    };
+    reopen('Original');
+    edit('Changed', 'Enter');
+    expect(changed).toHaveBeenLastCalledWith(1);
+    reopen('Changed');
+    edit('Discard', 'Escape');
+    reopen('Changed');
+    edit('Changed', 'Enter');
+    act(() => surface(ref).undo());
+    reopen('Original');
+  });
+
   it.each(['Enter', 'tool change'])('writes text where the sheet was tapped on %s', (action) => {
     const changed = vi.fn();
     const { canvas, render } = sheet('text', changed);

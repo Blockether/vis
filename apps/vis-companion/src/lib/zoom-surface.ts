@@ -122,6 +122,7 @@ export function useZoomPan(options: ZoomPanOptions) {
   const shiftRef = useRef(0);
   // One finger that has not travelled yet, the tap that came before it, and when
   // the last double tap zoomed.
+  const penHandled = useRef(false);
   const tapRef = useRef<Tap | null>(null);
   const lastTapRef = useRef<Tap | null>(null);
   const tappedAtRef = useRef(Number.NEGATIVE_INFINITY);
@@ -244,7 +245,11 @@ export function useZoomPan(options: ZoomPanOptions) {
       point.y > box.bottom;
     const isMovingByMouse = event.pointerType === 'mouse' && isOffPicture;
     // A selection miss leaves the drag to pan the picture.
-    if (pen && !pinching && !isMovingByMouse && pen.current?.beginAt(point.x, point.y) !== false) {
+    penHandled.current = !!pen && !pinching && !isMovingByMouse && pen.current?.beginAt(point.x, point.y) !== false;
+    if (penHandled.current) {
+      // The annotation owns both taps, including the browser's double click.
+      tapRef.current = null;
+      lastTapRef.current = null;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
@@ -348,7 +353,7 @@ export function useZoomPan(options: ZoomPanOptions) {
   // On a desk the double click is the double tap. A phone may send it too, after
   // the double tap already zoomed.
   function onDoubleClick(event: ReactMouseEvent<HTMLDivElement>) {
-    if (event.timeStamp - tappedAtRef.current < TAP_ECHO_MS) return;
+    if (penHandled.current || event.timeStamp - tappedAtRef.current < TAP_ECHO_MS) return;
     toggle({ x: event.clientX, y: event.clientY });
   }
 

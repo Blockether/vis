@@ -694,6 +694,31 @@ describe('a mouse while the pen is out', () => {
     expect(control('Undo')).toBeDisabled();
   });
 
+  it('keeps zoom still when a double tap edits a label', () => {
+    Element.prototype.setPointerCapture = vi.fn();
+    const { viewport, stage } = surface();
+    document.querySelector('canvas')!.getBoundingClientRect = stage.getBoundingClientRect;
+    act(() => control('Text').click());
+    mouse(viewport, 'pointerdown', 210, 230);
+    mouse(viewport, 'pointerup', 210, 230);
+    const field = document.querySelector('textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Original');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    act(() => control('Move').click());
+    for (const type of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) {
+      act(() => {
+        viewport.dispatchEvent(new PointerEvent(type, {
+          pointerId: 3, pointerType: 'touch', clientX: 215, clientY: 232, bubbles: true,
+        }));
+      });
+    }
+    expect(document.querySelector('textarea')).toHaveValue('Original');
+    expect(control('Reset zoom').textContent).toBe('100%');
+  });
+
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();

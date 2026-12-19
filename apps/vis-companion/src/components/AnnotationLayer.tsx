@@ -21,7 +21,7 @@ import {
   type Stroke,
   type Tool,
 } from '../lib/annotate';
-import type { Point, Rect } from '../lib/zoom-pan';
+import { isDoubleTap, type Tap, type Point, type Rect } from '../lib/zoom-pan';
 import {
   EditorAdjustmentsIcon,
   EraserToolIcon,
@@ -91,6 +91,7 @@ export interface AnnotationSurface {
 
 /** A text mark being typed: where it sits, in picture pixels, and its look. */
 interface Draft {
+  original?: Stroke;
   at: Point;
   color: string;
   width: number;
@@ -142,6 +143,7 @@ export function AnnotationLayer({
   const moving = useRef<{
     index: number; origin: Point; stroke: Stroke; changed: boolean; resize?: Resize;
   } | null>(null);
+  const lastTextTap = useRef<(Tap & { stroke: Stroke }) | null>(null);
   const selection = useRef<Stroke | null>(null);
   const [selected, setSelected] = useState<{ stroke: Stroke; width: number; height: number } | null>(null);
   const past = useRef<Sheet[]>([]);
@@ -191,7 +193,10 @@ export function AnnotationLayer({
   function paint(): void {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
-    if (canvas && context) repaintStrokes(context, canvas, strokesRef.current);
+    if (!canvas || !context) return;
+    const original = draftRef.current?.original;
+    const strokes = strokesRef.current;
+    repaintStrokes(context, canvas, original ? strokes.filter(stroke => stroke !== original) : strokes);
   }
 
   function repaint(): void {
@@ -229,10 +234,24 @@ export function AnnotationLayer({
 
   function commitDraft(): void {
     const current = draftRef.current;
+    if (!current) return;
     draftRef.current = null;
     setDraft(null);
-    const text = current?.text.trim();
-    if (!current || !text) return;
+    const text = current.text.trim();
+    const original = current.original;
+    if (original) {
+      const index = strokesRef.current.indexOf(original);
+      if (!text || text === original.text || index < 0) {
+        paint();
+        return;
+      }
+      remember();
+      future.current = [];
+      strokesRef.current[index] = { ...original, text };
+      repaint();
+      return;
+    }
+    if (!text) return;
     remember();
     future.current = [];
     strokesRef.current.push({
@@ -245,23 +264,25 @@ export function AnnotationLayer({
     repaint();
   }
 
-  function openDraft(canvas: HTMLCanvasElement, point: Point): void {
-    const at = {
+  function openDraft(canvas: HTMLCanvasElement, point: Point, original?: Stroke): void {
+    const at = original?.points[0] ?? {
       x: Math.min(Math.max(point.x, 0), canvas.width),
       y: Math.min(Math.max(point.y, 0), canvas.height),
     };
-    const width = strokeWidthFor(canvas.width, canvas.height, pen.current.size);
+    const width = original?.width ?? strokeWidthFor(canvas.width, canvas.height, pen.current.size);
     const ratio = canvas.clientWidth && canvas.width ? canvas.clientWidth / canvas.width : 1;
     const next: Draft = {
       at,
       left: `${(at.x / canvas.width) * 100}%`,
       top: `${(at.y / canvas.height) * 100}%`,
-      color: callbacks.current.textColorAt?.(at.x / canvas.width, at.y / canvas.height) ?? pen.current.color,
+      original,
+      color: original?.color ?? callbacks.current.textColorAt?.(at.x / canvas.width, at.y / canvas.height) ?? pen.current.color,
       width,
       screenSize: textSizeFor({ width }) * ratio,
-      text: '',
+      text: original?.text ?? '',
     };
     draftRef.current = next;
+    if (original) paint();
     setDraft(next);
   }
 
@@ -287,9 +308,28 @@ export function AnnotationLayer({
     if (!on || busy() || !canvas) return false;
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
+    commitDraft();
+    const previousTap = lastTextTap.current;
+    lastTextTap.current = null;
+    const pixel = canvas.width / canvas.getBoundingClientRect().width;
+    let index = -1;
+    if (hand === 'select' || hand === 'text') {
+      index = strokesRef.current.length - 1;
+      while (index >= 0 && !touchesStroke(strokesRef.current[index], point, 10 * pixel)) index--;
+      const label = strokesRef.current[index];
+      if (label?.kind === 'text') {
+        const tap = { at: { x: clientX, y: clientY }, time: performance.now(), stroke: label };
+        if (previousTap?.stroke === label && isDoubleTap(previousTap, tap)) {
+          select(null);
+          dropSelection();
+          openDraft(canvas, point, label);
+          return true;
+        }
+        lastTextTap.current = tap;
+        if (hand === 'text') return true;
+      }
+    }
     if (hand === 'select') {
-      const pixel = canvas.width / canvas.getBoundingClientRect().width;
-      const radius = 10 * pixel;
       const selectedStroke = selection.current;
       if (selectedStroke) {
         const resize = resizeAt(selectedStroke, point, pixel);
@@ -299,8 +339,6 @@ export function AnnotationLayer({
           return true;
         }
       }
-      let index = strokesRef.current.length - 1;
-      while (index >= 0 && !touchesStroke(strokesRef.current[index], point, radius)) index--;
       const stroke = strokesRef.current[index];
       select(stroke ?? null);
       if (!stroke) return false;
@@ -313,7 +351,6 @@ export function AnnotationLayer({
     // the pen writes over it. The pen owns the surface: taking the sheet drops
     // whatever was highlighted.
     dropSelection();
-    commitDraft();
     if (hand === 'text') {
       openDraft(canvas, point);
       return true;
@@ -523,7 +560,8 @@ export function AnnotationLayer({
   // Leaving the text tool, or the editor, keeps what was typed.
   const finishText = useEffectEvent(commitDraft);
   useEffect(() => {
-    if (!active || tool !== 'text') finishText();
+    lastTextTap.current = null;
+    finishText();
   }, [active, tool]);
 
   function begin(event: ReactPointerEvent<HTMLCanvasElement>): void {
@@ -556,6 +594,7 @@ export function AnnotationLayer({
       event.stopPropagation();
       draftRef.current = null;
       setDraft(null);
+      paint();
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       commitDraft();
