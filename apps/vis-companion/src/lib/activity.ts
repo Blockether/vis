@@ -106,11 +106,21 @@ function firstInvocationId(row: ActivityRow): string {
   ).id;
 }
 
+// Live rows usually arrive in order. Only copy and sort a reordered receipt.
+function inSequence(rows: readonly ActivityRow[]): readonly ActivityRow[] {
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].sequence < rows[i - 1].sequence) {
+      return [...rows].sort((a, b) => a.sequence - b.sequence);
+    }
+  }
+  return rows;
+}
+
 /** Exact operation/argument pairs, within one block. Unknown keys never collapse. */
 export function argumentGroups(rows: readonly ActivityRow[]): ArgumentGroup[] {
   const groups: ArgumentGroup[] = [];
   const byArguments = new Map<string, ArgumentGroup>();
-  for (const row of [...rows].sort((a, b) => a.sequence - b.sequence)) {
+  for (const row of inSequence(rows)) {
     const key = row.argument_key ? JSON.stringify([row.operation, row.argument_key]) : undefined;
     const existing = key === undefined ? undefined : byArguments.get(key);
     if (existing) existing.rows.push(row);
@@ -134,7 +144,7 @@ export function operationGroups(rows: readonly ActivityRow[]): OperationGroup[] 
   const labels: Readonly<Record<string, string>> =
     activitySchema.$defs.row.properties.operation['x-vis-group-labels'];
   const byOperation = new Map<string, ActivityRow[]>();
-  for (const row of [...rows].sort((a, b) => a.sequence - b.sequence)) {
+  for (const row of inSequence(rows)) {
     const operation =
       row.presenter === 'shell' ? 'shell' : (languageKind(row) ?? row.operation);
     const members = byOperation.get(operation);
@@ -513,16 +523,17 @@ export function mergeActivity(activities: readonly ActivityProjection[]): Activi
   // Scope even the first receipt: appending another form must not change its row IDs.
   const counts = { running: 0, succeeded: 0, failed: 0, cancelled: 0 };
   const rows: ActivityRow[] = [];
-  const scopedRow = (row: ActivityRow, scope: number): ActivityRow => ({
+  const scopedRow = (row: ActivityRow, scope: number, sequence = row.sequence): ActivityRow => ({
     ...row,
     id: `${scope}:${row.id}`,
+    sequence,
     ...(row.children ? { children: row.children.map((child) => scopedRow(child, scope)) } : {}),
   });
   activities.forEach((activity, index) => {
     for (const key of Object.keys(counts) as Array<keyof typeof counts>)
       counts[key] += activity.counts[key];
-    for (const row of [...activity.rows].sort((a, b) => a.sequence - b.sequence)) {
-      rows.push({ ...scopedRow(row, index), sequence: rows.length });
+    for (const row of inSequence(activity.rows)) {
+      rows.push(scopedRow(row, index, rows.length));
     }
   });
   const state =
@@ -676,13 +687,13 @@ export function activityCopyText(activity: ActivityProjection): string {
       }
     }
     if (row.is_truncated) add('Details truncated');
-    for (const child of [...(row.children ?? [])].sort((a, b) => a.sequence - b.sequence))
+    for (const child of inSequence(row.children ?? []))
       lines.push('', rowText(child, depth + 1));
     return lines.join('\n');
   };
   const blocks = [
     'ACTIVITY',
-    ...[...activity.rows].sort((a, b) => a.sequence - b.sequence).map((row) => rowText(row, 0)),
+    ...inSequence(activity.rows).map((row) => rowText(row, 0)),
   ];
   return blocks.join('\n\n');
 }

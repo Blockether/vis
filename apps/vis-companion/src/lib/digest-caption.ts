@@ -25,10 +25,20 @@ function blockTitle(source: string): string {
   return /^(?:#|\/\/|--|;+)\s*Step:\s*(.+)$/.exec(line)?.[1].trim() ?? '';
 }
 
+export function commandLabel(text: string): string {
+  return text.replace(/^[a-z]/, (letter) => letter.toUpperCase());
+}
+
 // Older shell receipts use the command line as their headline. Keep arguments
 // in the expanded terminal, even when the provider supplied no heading.
 function shellStart(command: string) {
   return command.trim().replace(/^cd\s+[^;&\n]+(?:&&|;)\s*/, '');
+}
+
+function fileCommand(command: string) {
+  if (/^(?:(?:rg|ripgrep)\s+--files|ls|tree|find)\b/.test(command)) return 'files';
+  if (/^(?:rg|ripgrep|grep|git\s+grep)\b/.test(command)) return 'search';
+  return undefined;
 }
 
 export function operationIcon(row: ActivityRow | undefined) {
@@ -36,8 +46,8 @@ export function operationIcon(row: ActivityRow | undefined) {
   if (row.presenter === 'shell') {
     const terminal = row.presentation?.content.find((block) => block.type === 'terminal');
     const command = shellStart(terminal?.command[0] || row.presentation?.headline || row.summary);
-    if (/^(?:rg\s+--files|ls|tree|find)\b/.test(command)) return 'files';
-    if (/^(?:rg|grep)\b/.test(command)) return 'search';
+    const kind = fileCommand(command);
+    if (kind) return kind;
   }
   if (row.operation === 'grep' || row.operation === 'search') return 'search';
   if (row.operation === 'cat' || row.operation === 'ls') return 'files';
@@ -56,8 +66,9 @@ function shellTitle(command: string): string {
   if (/^git\s+log\b/.test(start)) return 'Reading commit history';
   if (/^git\s+diff\b/.test(start)) return 'Reviewing changes';
   if (/^wc\s+-l\b/.test(start)) return 'Counting lines';
-  if (/^rg\s+--files\b/.test(start)) return 'Listing files';
-  if (/^(?:rg|grep|find)\b/.test(start)) return 'Searching files';
+  const kind = fileCommand(start);
+  if (kind === 'files') return 'Listing files';
+  if (kind === 'search') return 'Searching files';
   if (/^(?:cargo test|npm test|pytest|vitest)\b/.test(start)) return 'Running tests';
   if (/^(?:cargo check|npm run typecheck)\b/.test(start)) return 'Checking types';
   if (/^(?:cargo build|npm run build)\b/.test(start)) return 'Building the project';
@@ -71,7 +82,8 @@ function activityTitle(row: ActivityRow | undefined): string {
   if (row.presenter === 'shell') return shellTitle(row.presentation?.headline || row.summary);
   const fallback = row.fallback;
   const action = [fallback?.headline, fallback?.object].filter(Boolean).join(' ');
-  return row.presentation?.headline.trim() || action;
+  const label = row.presentation?.headline.trim() || action;
+  return row.operation === 'grep' || row.operation === 'search' ? commandLabel(label) : label;
 }
 
 export function digestCaption(

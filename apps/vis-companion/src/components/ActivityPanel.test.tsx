@@ -73,6 +73,22 @@ it('shows legacy Bash activity as one row with its exit code in the summary', ()
   expect(screen.getAllByText(/Command finished/)).toHaveLength(1);
 });
 
+it.each(['grep', 'rg', 'ripgrep', 'find'])('capitalizes the %s preview only', (tool) => {
+  const activity = activityProjection();
+  const command = `${tool} -i MixedCase src`;
+  activity.rows = [{
+    ...activity.rows[0], operation: 'bash', presenter: 'shell', summary: command,
+    presentation: {
+      headline: command, summary: '',
+      content: [{ type: 'terminal', command: [command], lines: [] }],
+    },
+  }];
+  paintActivity({ activity });
+  const head = screen.getByRole('button', { name: new RegExp(tool[0].toUpperCase() + tool.slice(1) + ' -i MixedCase') });
+  fireEvent.click(head);
+  expect(screen.getByRole('group', { name: 'Terminal' })).toHaveTextContent(command);
+});
+
 it('keeps chained shell commands short, with one rail and a clock before the time', () => {
   const activity = activityProjection();
   const command = [
@@ -90,8 +106,8 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   }];
   activity.counts = { running: 0, succeeded: 1, failed: 0, cancelled: 0 };
   paintActivity({ activity });
-  const head = screen.getByRole('button', { name: /gh run cancel/ });
-  expect(head).toHaveTextContent('gh run cancel · git tag · git push …');
+  const head = screen.getByRole('button', { name: /Gh run cancel/ });
+  expect(head).toHaveTextContent('Gh run cancel · Git tag · Git push …');
   expect(head).not.toHaveTextContent('50395172722');
   const time = within(head).getByLabelText('Duration 50.5s');
   expect(time.firstElementChild).toHaveClass('lucide-clock');
@@ -141,7 +157,7 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   expect(document.querySelector('[data-activity-outcome]')).toHaveTextContent('41 passed');
   expect(document.querySelector('[data-activity-aside]')).toHaveTextContent('~/vis · exit 0');
   expect(document.querySelector('[data-activity-terminal]')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /npm test && npm run lint/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Npm test && npm run lint/ }));
   const block = screen.getByRole('group', { name: 'Terminal' });
   // A phone hides the aside in the head line, so the open step repeats it first.
   expect(document.querySelector('[data-activity-aside-body]')).toHaveTextContent('~/vis · exit 0');
@@ -616,12 +632,12 @@ describe('what the iteration cost', () => {
   });
 
   it.each([
-    ['mutation', '1 mutation', '1 mut'],
-    ['observation', '1 observation', '1 obs'],
-    ['verification', '1 verification', '1 ver'],
-    ['external', '1 external', '1 ext'],
+    ['mutation', '1 mutation', 'mutation'],
+    ['observation', '1 observation', 'observation'],
+    ['verification', '1 verification', 'verification'],
+    ['external', '1 external', 'external'],
     ['generic', '', ''],
-  ] as const)('hides zero counters for %s activity on web and phone', (signal, text, short) => {
+  ] as const)('hides zero counters for %s activity on web and phone', (signal, text, icon) => {
     const projection = activityProjection();
     const activity = {
       ...projection,
@@ -630,16 +646,14 @@ describe('what the iteration cost', () => {
     };
     const parts = activityCostParts(activity);
     expect(parts.map((part) => part.text)).toEqual(text ? [text] : []);
-    expect(parts.map((part) => part.short)).toEqual(short ? [short] : []);
+    expect(parts.map((part) => part.icon)).toEqual(icon ? [icon] : []);
 
     render(<ActivityPanel activity={activity} />);
     const band = screen.getByRole('button', { name: 'Expand Activity' });
     expect(band).not.toHaveTextContent(/\b0 (mut|obs|ver|ext)/);
     expect(band).not.toHaveTextContent('·');
     expect(band).toHaveTextContent(text || /^ACTIVITY$/);
-    const phone = band.cloneNode(true) as HTMLElement;
-    phone.querySelectorAll('.max-sm\\:hidden').forEach((node) => node.remove());
-    expect(phone).toHaveTextContent(short || /^ACTIVITY$/);
+    if (text) expect(within(band).getByTitle(text).querySelector('svg')).toBeInTheDocument();
   });
 
   it('leaves the failures to the marks and the state word', () => {
@@ -671,9 +685,11 @@ describe('what the iteration cost', () => {
     });
     expect(parts.map((part) => part.text)).toEqual(['3 commands', '1 external']);
     const { container } = render(<ActivityTally parts={parts} />);
-    const phone = container.cloneNode(true) as HTMLElement;
-    phone.querySelectorAll('.max-sm\\:hidden').forEach((node) => node.remove());
-    expect(phone).toHaveTextContent(/^3 cmd · 1 ext$/);
+    expect(container.querySelectorAll('svg')).toHaveLength(2);
+    expect(screen.getByTitle('3 commands')).toHaveTextContent('3 commands');
+    expect(screen.getByTitle('1 external')).toHaveTextContent('1 external');
+    container.querySelectorAll('.sr-only').forEach((node) => node.remove());
+    expect(container).toHaveTextContent(/^31$/);
   });
 
   it('counts non-shell calls tagged external', () => {

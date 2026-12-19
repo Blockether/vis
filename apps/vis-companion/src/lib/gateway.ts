@@ -6090,22 +6090,23 @@ export class GatewayClient {
   ): TranscriptTurn[] {
     if (!previous?.length) return incoming;
     if (!incoming.length) return previous;
-    const index = new Map(previous.map((turn, at) => [turn.turn_id, at]));
-    const merged = previous.slice();
+    // Refreshing the same page needs neither a full history index nor a copy.
+    const start = where === 'tail' ? previous.length - incoming.length : 0;
+    const aligned = start >= 0 && incoming.every((turn, i) => previous[start + i]?.turn_id === turn.turn_id);
+    const index = aligned ? null : new Map(previous.map((turn, at) => [turn.turn_id, at]));
+    let merged = previous;
     const fresh: TranscriptTurn[] = [];
-    let changed = false;
-    for (const turn of incoming) {
-      const at = index.get(turn.turn_id);
+    for (let i = 0; i < incoming.length; i++) {
+      const turn = incoming[i];
+      const at = index ? index.get(turn.turn_id) : start + i;
       if (at === undefined) {
         fresh.push(turn);
-        changed = true;
-        continue;
+      } else if (!sameJson(merged[at], turn)) {
+        if (merged === previous) merged = previous.slice();
+        merged[at] = turn;
       }
-      const kept = reconcileRow(merged[at], turn);
-      if (kept !== merged[at]) changed = true;
-      merged[at] = kept;
     }
-    if (!fresh.length) return changed ? merged : previous;
+    if (!fresh.length) return merged;
     return where === 'head' ? fresh.concat(merged) : merged.concat(fresh);
   }
 

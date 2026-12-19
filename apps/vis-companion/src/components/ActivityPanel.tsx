@@ -1,5 +1,5 @@
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
-import { operationIcon } from '../lib/digest-caption';
+import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
@@ -67,7 +67,7 @@ function activityStepHeadline(row: ActivityRow): string {
 /** One counter in the margin: the words, and the tone that repeats them. */
 export interface ActivityCostPart {
   readonly text: string;
-  /** The phone's abbreviation, such as 3 mut or 2 cmd. */
+  readonly icon?: 'mutation' | 'observation' | 'verification' | 'command' | 'external';
   readonly short?: string;
   /** Empty for the margin's own ink — a count that needs no colour to be read. */
   readonly tone: string;
@@ -76,60 +76,38 @@ export interface ActivityCostPart {
 // Local shell jobs also carry the external signal. Count a job once across
 // receipts, even if a later read or wait shares its handle. Without a handle
 // two identical commands can be distinct runs.
-function externalCounts(rows: ActivityRow[]) {
-  const handles = new Set<string>();
-  let commands = 0;
-  let external = 0;
-  for (const row of rows) {
-    if (row.signal !== 'external') continue;
-    if (row.presenter !== 'shell') {
-      external++;
-      continue;
-    }
-    const handle = row.handle_id ?? row.presentation?.handle_id;
-    if (handle) handles.add(handle);
-    else commands++;
-  }
-  return { commands: commands + handles.size, external };
-}
-
 export function activityCostParts(activity?: ActivityProjection): readonly ActivityCostPart[] {
-  const rows = activity?.rows ?? [];
-  const tally = (signal: string) => rows.filter((row) => row.signal === signal).length;
-  const noun = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? '' : 's'}`;
-  const observations = tally('observation');
-  const verifications = tally('verification');
-  const { commands, external } = externalCounts(rows);
-  const mutations = tally('mutation');
-  return [
-    ...(mutations
-      ? [{ text: noun(mutations, 'mutation'), short: `${mutations} mut`, tone: 'text-accent-ink' }]
-      : []),
-    ...(observations
-      ? [
-          {
-            text: noun(observations, 'observation'),
-            short: `${observations} obs`,
-            tone: 'text-code-syntax-keyword',
-          },
-        ]
-      : []),
-    ...(verifications
-      ? [{ text: noun(verifications, 'verification'), short: `${verifications} ver`, tone: '' }]
-      : []),
-    ...(commands
-      ? [{ text: noun(commands, 'command'), short: `${commands} cmd`, tone: 'text-code-syntax-special' }]
-      : []),
-    ...(external
-      ? [{ text: `${external} external`, short: `${external} ext`, tone: 'text-code-syntax-special' }]
-      : []),
-  ];
+  const handles = new Set<string>();
+  const counts = { mutation: 0, observation: 0, verification: 0, command: 0, external: 0 };
+  for (const row of activity?.rows ?? []) {
+    const signal = row.signal;
+    if (signal === 'external' && row.presenter === 'shell') {
+      const handle = row.handle_id ?? row.presentation?.handle_id;
+      if (handle) handles.add(handle);
+      else counts.command++;
+    } else if (signal === 'mutation' || signal === 'observation' ||
+               signal === 'verification' || signal === 'external') {
+      counts[signal]++;
+    }
+  }
+  counts.command += handles.size;
+  const parts: ActivityCostPart[] = [];
+  function add(icon: keyof typeof counts, tone: string) {
+    const count = counts[icon];
+    if (!count) return;
+    const plural = count === 1 || icon === 'external' ? '' : 's';
+    parts.push({ icon, text: `${count} ${icon}${plural}`, tone });
+  }
+  add('mutation', 'text-accent-ink');
+  add('observation', 'text-code-syntax-keyword');
+  add('verification', '');
+  add('command', 'text-code-syntax-special');
+  add('external', 'text-code-syntax-special');
+  return parts;
 }
 
-/**
- * The counters of a closed band, each in its own ink. A narrow screen shows the short
- * words; a copy keeps the whole words.
- */
+const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
+
 export function ActivityTally({
   parts,
   placement,
@@ -139,24 +117,35 @@ export function ActivityTally({
 }) {
   return (
     <Text variant="tally" className={placement === 'trailing' ? 'ml-auto min-w-0 break-words text-right' : undefined}>
-      {parts.map((part, index) => (
-        <Fragment key={part.text}>
-          {index ? ' · ' : null}
-          <span className={part.tone || undefined}>
-            {part.short && !part.text.startsWith(part.short) ? (
-              <>
-                <span className="sm:hidden">{part.short}</span>
-                <span className="max-sm:hidden">{part.text}</span>
-              </>
-            ) : (
-              <>
-                {part.short ?? part.text}
-                {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
-              </>
-            )}
-          </span>
-        </Fragment>
-      ))}
+      {parts.map((part, index) => {
+        if (part.icon) {
+          const split = part.text.indexOf(' ');
+          return (
+            <Fragment key={part.text}>
+              {index > 0 && <span className="sr-only"> · </span>}
+              <span
+                title={part.text}
+                className={`inline-flex items-center align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
+                style={{ gap: 'calc(var(--layout-gap) / 2)' }}
+              >
+                {part.icon === 'mutation'
+                  ? <PencilIcon className="size-3" />
+                  : <AppIcon name={tallyMarks[part.icon]} className="size-3" />}
+                <span>{part.text.slice(0, split)}<span className="sr-only">{part.text.slice(split)}</span></span>
+              </span>
+            </Fragment>
+          );
+        }
+        return (
+          <Fragment key={part.text}>
+            {index ? ' · ' : null}
+            <span className={part.tone || undefined}>
+              {part.short ?? part.text}
+              {part.short && <span className="max-sm:hidden">{part.text.slice(part.short.length)}</span>}
+            </span>
+          </Fragment>
+        );
+      })}
     </Text>
   );
 }
@@ -165,7 +154,7 @@ export function ActivityTally({
 const STATE_SHORT = { running: 'run', failed: 'fail', cancelled: 'canc' } as const;
 
 /**
- * One run-state counter (`1 failed`). A narrow band shows `1 fail`, as it shows `3 obs`,
+ * One run-state counter (`1 failed`). A narrow band shows `1 fail`,
  * so a band with failures and cancellations keeps its counts on one line.
  */
 export function activityStatePart(
@@ -579,7 +568,7 @@ function chainPreview(command: string) {
     if (!part || /^(cd|sleep)\s/.test(part)) continue;
     const name = /^(?:gh\s+[\w-]+\s+[\w-]+|(?:git|npm|cargo|docker|gh)\s+[\w-]+|[a-zA-Z][\w.-]*)(?=\s|$)/.exec(part)?.[0];
     if (!name) break;
-    names.push(name);
+    names.push(commandLabel(name));
     if (names.length === 3) break;
   }
   return names.length > 1 ? names.join(' · ') : '';
@@ -1020,8 +1009,10 @@ function ActivityStep({
     (block): block is ActivityTerminalBlock => block.type === 'terminal',
   );
   const lead = row.presenter === 'shell' && terminal?.command.length
-    ? commandPreview(headline)
-    : headline;
+    ? commandLabel(commandPreview(headline))
+    : row.presenter === 'shell' || row.operation === 'grep' || row.operation === 'search'
+      ? commandLabel(headline)
+      : headline;
   const linkedSummary =
     Boolean(caption) && !captionIsOutcome && presentation?.summary_format === 'markdown';
   // A failed command says why on its own line: the reason is the news, and the head is full.
