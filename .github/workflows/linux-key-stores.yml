@@ -1,0 +1,77 @@
+name: Linux key stores
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Record the base image before installing test tools
+        run: |
+          uname -rm
+          for path in /dev/tpm0 /dev/tpmrm0 /sys/class/tpm/tpm0; do
+            if test -e "$path"; then echo "present $path"; else echo "absent $path"; fi
+          done
+          dpkg-query -W | grep -E '^(gnome-keyring|libkf5wallet-bin|swtpm|tpm2-tools)[[:space:]]' || true
+      - name: Install test services on the disposable VM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring \
+            libkf5wallet-bin libtss2-tcti-swtpm0 swtpm tpm2-tools
+          dpkg-query -W gnome-keyring libkf5wallet-bin swtpm tpm2-tools
+      - name: Check desktop interfaces without opening a collection
+        run: |
+          for desktop in GNOME KDE; do
+            export XDG_CURRENT_DESKTOP="$desktop"
+            HOME=$(mktemp -d)
+            export XDG_RUNTIME_DIR="$HOME/run" QT_QPA_PLATFORM=offscreen
+            mkdir -m 700 "$XDG_RUNTIME_DIR"
+            timeout 30 dbus-run-session -- bash -eu <<'SESSION'
+          if [[ $XDG_CURRENT_DESKTOP == GNOME ]]; then
+            gnome-keyring-daemon --foreground --components=secrets &
+            name=org.freedesktop.secrets
+          else
+            kwalletd5 &
+            name=org.kde.kwalletd5
+          fi
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          owns() {
+            [[ $(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+              org.freedesktop.DBus NameHasOwner s "$1") == 'b true' ]]
+          }
+          for _ in {1..50}; do owns "$name" && break; sleep 0.1; done
+          owns "$name"
+          echo "$XDG_CURRENT_DESKTOP owns $name"
+          if owns org.freedesktop.secrets; then
+            busctl --user --auto-start=no --no-pager introspect org.freedesktop.secrets \
+              /org/freedesktop/secrets org.freedesktop.Secret.Service --no-legend > "$HOME/api"
+            grep -E 'OpenSession|SearchItems' "$HOME/api"
+          else
+            echo 'No Secret Service name in this session'
+            [[ $XDG_CURRENT_DESKTOP == KDE ]]
+          fi
+          SESSION
+          done
+      - name: Query only the disposable software TPM
+        if: ${{ !cancelled() }}
+        run: |
+          state=$(mktemp -d)
+          swtpm socket --tpm2 --tpmstate dir="$state" --flags not-need-init \
+            --server type=unixio,path="$state/tpm" --ctrl type=unixio,path="$state/tpm.ctrl" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in {1..50}; do test -S "$state/tpm" && break; sleep 0.1; done
+          tpm2_startup -T "swtpm:path=$state/tpm" -c
+          tpm2_getcap -T "swtpm:path=$state/tpm" properties-fixed | grep -A2 TPM2_PT_MANUFACTURER
