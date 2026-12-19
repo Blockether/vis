@@ -1843,6 +1843,22 @@ mod usage_tests {
     }
 
     #[test]
+    fn logical_breakdown_matches_the_reported_shares_seen_by_clients() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../contract/fixtures/session-health.json"
+        ))
+        .unwrap();
+        let case = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "logical message sources")
+            .unwrap();
+        let usage = usage_metrics(json!({"health": case["recorded_health"]}));
+        assert_eq!(usage["health"]["breakdown"], case["health"]["breakdown"]);
+    }
+
+    #[test]
     fn usage_health_splits_the_reported_input_by_the_local_shares() {
         let usage = usage_metrics(json!({"health":{
             "last_request_tokens":100,"budget_tokens":1000,

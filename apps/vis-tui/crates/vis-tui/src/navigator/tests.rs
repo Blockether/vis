@@ -784,6 +784,15 @@ fn metrics_keeps_the_gateway_accounting_and_scrolls_disclosures() {
                 .and_then(|r| r.value.as_deref())
         };
         let who = case["name"].as_str().unwrap();
+        if who == "logical message sources" {
+            for part in case["health"]["breakdown"].as_array().unwrap() {
+                let expected = format!("~{}", part["tokens"]);
+                assert_eq!(
+                    stat(part["label"].as_str().unwrap()),
+                    Some(expected.as_str())
+                );
+            }
+        }
         assert!(
             joined.contains(expected["pressure"].as_str().unwrap()),
             "{who}"

@@ -44,6 +44,60 @@ mod tests {
     }
 
     #[test]
+    fn logical_message_sources_match_the_client_fixture() {
+        use vis_llm_providers::canonical::MessageKind;
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../contract/fixtures/session-health.json"
+        ))
+        .unwrap();
+        let case = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "logical message sources")
+            .unwrap();
+        let mut call = request();
+        for (role, kind) in [
+            (Role::System, MessageKind::SystemInstruction),
+            (Role::User, MessageKind::UserRequest),
+            (Role::Assistant, MessageKind::AssistantResponse),
+            (Role::Assistant, MessageKind::ToolCall),
+            (Role::User, MessageKind::ToolResult),
+            (Role::User, MessageKind::ToolReplay),
+            (Role::User, MessageKind::FoldSummary),
+            (Role::User, MessageKind::ProactiveSummary),
+            (Role::User, MessageKind::EmergencySummary),
+            (Role::User, MessageKind::EmergencyExcerpt),
+            (Role::User, MessageKind::PressureHint),
+            (Role::User, MessageKind::ContextUpdate),
+            (Role::User, MessageKind::DelegatedContext),
+            (Role::User, MessageKind::CouncilMessage),
+            (Role::User, MessageKind::RuntimeNotice),
+        ] {
+            call.request_mut()
+                .messages
+                .push(text_message(role, "same").with_kind(kind));
+        }
+        let fields = health(
+            &call,
+            &[],
+            None,
+            Budget {
+                model_input_limit: 250,
+                auto_compress_above: 200,
+            },
+            100,
+            None,
+        );
+        assert_eq!(fields["breakdown"], case["recorded_health"]["breakdown"]);
+        assert_eq!(fields["budget_remaining_tokens"], 100);
+        assert_eq!(
+            vis_engine::request_health::estimate_input(&call.request),
+            75
+        );
+    }
+
+    #[test]
     fn request_health_keeps_exact_count_separate_from_reported_usage() {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../../contract/fixtures/session-health.json"
@@ -299,7 +353,7 @@ mod tests {
                 {"label":"AGENTS.md", "path":"/one", "tokens":4},
                 {"label":"AGENTS.md", "path":"/two", "tokens":2},
                 {"label":"User requests", "tokens":1},
-                {"label":"Conversation and tool results", "tokens":2},
+                {"label":"Assistant responses", "tokens":2},
                 {"label":"Message framing", "tokens":16}
             ])
         );

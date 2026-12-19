@@ -52,6 +52,11 @@ describe('session health in metrics', () => {
         expected.reported!,
       );
       expect(screen.queryByText('Local estimate')).not.toBeInTheDocument();
+      for (const part of health?.breakdown ?? []) {
+        expect(screen.getByText(part.label).nextElementSibling).toHaveTextContent(
+          `≈${humanizeCount(part.tokens)}`,
+        );
+      }
       expect(screen.getByText(new RegExp(expected.scope!))).toBeInTheDocument();
     } else {
       expect(screen.queryByRole('button', { name: /Context breakdown/ })).not.toBeInTheDocument();

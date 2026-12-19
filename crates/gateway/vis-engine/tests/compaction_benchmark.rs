@@ -6,9 +6,10 @@ use vis_engine::{
     cache::{Namespace, Reuse, Sample},
     fold::{FoldSnapshot, Intent},
     queue::Turn,
+    request_health::{estimate_input, named_estimate},
     transcript::{Form, Step, ToolResult, project_history, text_message},
 };
-use vis_llm_providers::canonical::{Content, Message, Role, Route, ToolCall};
+use vis_llm_providers::canonical::{CanonicalRequest, Content, Message, Role, Route, ToolCall};
 
 const TURNS: u64 = 176;
 const STEPS: usize = 2836;
@@ -200,4 +201,18 @@ fn long_running_compaction() {
         "prefix ({prefix_elapsed:?}, synthetic input tokens): final fold {reuse_after_fold:?}/{} prior input; append {reuse_after_append:?}/{} prior input",
         old.input_tokens, new.input_tokens
     );
+
+    compacted.pop(); // Exclude the append probe from the folded request.
+    for (stage, messages) in [("before", plain), ("after", compacted)] {
+        let request = CanonicalRequest {
+            messages,
+            ..Default::default()
+        };
+        let (estimated, breakdown) = named_estimate(&request, None, &[], None);
+        assert_eq!(estimated, estimate_input(&request));
+        println!(
+            "{}",
+            json!({"stage":stage, "estimated_input_tokens":estimated, "breakdown":breakdown})
+        );
+    }
 }

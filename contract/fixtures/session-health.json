@@ -749,6 +749,164 @@
         "scope": null
       },
       "recorded_health": null
+    },
+    {
+      "name": "logical message sources",
+      "health": {
+        "last_request_tokens": 100,
+        "budget_tokens": 200,
+        "call": 4,
+        "counted_projection": "logical-request",
+        "breakdown": [
+          {
+            "label": "System instructions",
+            "tokens": 1
+          },
+          {
+            "label": "User requests",
+            "tokens": 1
+          },
+          {
+            "label": "Assistant responses",
+            "tokens": 2
+          },
+          {
+            "label": "Tool calls",
+            "tokens": 1
+          },
+          {
+            "label": "Tool results",
+            "tokens": 1
+          },
+          {
+            "label": "Tool replay",
+            "tokens": 2
+          },
+          {
+            "label": "Manual fold summaries",
+            "tokens": 1
+          },
+          {
+            "label": "Proactive summaries",
+            "tokens": 1
+          },
+          {
+            "label": "Emergency summaries",
+            "tokens": 2
+          },
+          {
+            "label": "Emergency excerpts",
+            "tokens": 1
+          },
+          {
+            "label": "Context warnings",
+            "tokens": 1
+          },
+          {
+            "label": "Context updates",
+            "tokens": 2
+          },
+          {
+            "label": "Delegated context",
+            "tokens": 1
+          },
+          {
+            "label": "Council messages",
+            "tokens": 1
+          },
+          {
+            "label": "Runtime notices",
+            "tokens": 2
+          },
+          {
+            "label": "Message framing",
+            "tokens": 80
+          }
+        ],
+        "budget_used_percent": 50,
+        "budget_used_ratio": 0.5,
+        "budget_remaining_tokens": 100,
+        "budget_state": "within-budget"
+      },
+      "expected": {
+        "pressure": "Within budget",
+        "percent": 50,
+        "reported": "100 tokens",
+        "projection": "Logical request",
+        "scope": "Splits the reported input over messages and tools"
+      },
+      "recorded_health": {
+        "last_request_tokens": 100,
+        "budget_tokens": 200,
+        "call": 4,
+        "counted_projection": "logical-request",
+        "breakdown": [
+          {
+            "label": "System instructions",
+            "tokens": 1
+          },
+          {
+            "label": "User requests",
+            "tokens": 1
+          },
+          {
+            "label": "Assistant responses",
+            "tokens": 1
+          },
+          {
+            "label": "Tool calls",
+            "tokens": 1
+          },
+          {
+            "label": "Tool results",
+            "tokens": 1
+          },
+          {
+            "label": "Tool replay",
+            "tokens": 1
+          },
+          {
+            "label": "Manual fold summaries",
+            "tokens": 1
+          },
+          {
+            "label": "Proactive summaries",
+            "tokens": 1
+          },
+          {
+            "label": "Emergency summaries",
+            "tokens": 1
+          },
+          {
+            "label": "Emergency excerpts",
+            "tokens": 1
+          },
+          {
+            "label": "Context warnings",
+            "tokens": 1
+          },
+          {
+            "label": "Context updates",
+            "tokens": 1
+          },
+          {
+            "label": "Delegated context",
+            "tokens": 1
+          },
+          {
+            "label": "Council messages",
+            "tokens": 1
+          },
+          {
+            "label": "Runtime notices",
+            "tokens": 1
+          },
+          {
+            "label": "Message framing",
+            "tokens": 60
+          }
+        ]
+      }
     }
   ]
 }

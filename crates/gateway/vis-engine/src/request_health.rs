@@ -422,31 +422,46 @@ impl<'a> Breakdown<'a> {
 const IMAGE_LABEL: &str = "Attached images";
 
 fn message_label(message: &Message) -> &'static str {
-    if matches!(
-        message.parts.kind(),
-        Some(
-            MessageKind::FoldSummary
-                | MessageKind::ProactiveSummary
-                | MessageKind::EmergencySummary
-        )
-    ) {
-        return "Fold summaries";
+    if let Some(kind) = message.parts.kind() {
+        return match kind {
+            MessageKind::SystemInstruction => "System instructions",
+            MessageKind::UserRequest => "User requests",
+            MessageKind::AssistantResponse => "Assistant responses",
+            MessageKind::ToolCall => "Tool calls",
+            MessageKind::ToolResult => "Tool results",
+            MessageKind::ToolReplay => "Tool replay",
+            MessageKind::FoldSummary => "Manual fold summaries",
+            MessageKind::ProactiveSummary => "Proactive summaries",
+            MessageKind::EmergencySummary => "Emergency summaries",
+            MessageKind::EmergencyExcerpt => "Emergency excerpts",
+            MessageKind::PressureHint => "Context warnings",
+            MessageKind::ContextUpdate => "Context updates",
+            MessageKind::DelegatedContext => "Delegated context",
+            MessageKind::CouncilMessage => "Council messages",
+            MessageKind::RuntimeNotice => "Runtime notices",
+        };
     }
+    // Older rows have only wire roles and structured parts, not trusted text markers.
     match message.role {
-        Role::System => "System instructions",
+        Role::System | Role::Developer => "System instructions",
+        Role::Assistant
+            if message
+                .parts
+                .iter()
+                .any(|p| matches!(p.content, Content::ToolCall(_))) =>
+        {
+            "Tool calls"
+        }
+        Role::Assistant => "Assistant responses",
         Role::User
             if message
                 .parts
                 .iter()
-                .any(|p| matches!(p.content, Content::Text { .. }))
-                && message
-                    .parts
-                    .iter()
-                    .all(|p| matches!(p.content, Content::Text { .. } | Content::Image { .. })) =>
+                .any(|p| matches!(p.content, Content::ToolResult { .. })) =>
         {
-            "User requests"
+            "Tool results"
         }
-        _ => "Conversation and tool results",
+        Role::User => "User requests",
     }
 }
 
@@ -480,7 +495,8 @@ fn named_messages<'a>(
     }
 }
 
-fn named_estimate(
+/// Logical input by source before scaling to provider usage. Rows sum to the estimate.
+pub fn named_estimate(
     request: &CanonicalRequest,
     history: Option<&EstimateSpan>,
     sections: &[crate::prompt::Section],
@@ -625,19 +641,51 @@ mod tests {
     }
 
     #[test]
+    fn many_gists_reconcile_with_and_without_cached_history() {
+        let mut history = HistoryEstimate::default();
+        let mut request = CanonicalRequest::default();
+        let kinds = [
+            MessageKind::FoldSummary,
+            MessageKind::ProactiveSummary,
+            MessageKind::EmergencySummary,
+        ];
+        for i in 0..600 {
+            let message = text_message(Role::User, "gist".repeat(128)).with_kind(kinds[i % 3]);
+            history.extend(std::slice::from_ref(&message));
+            request.messages.push(message);
+        }
+        request
+            .messages
+            .push(text_message(Role::User, "gist").with_kind(MessageKind::UserRequest));
+        let direct = named_estimate(&request, None, &[], None);
+        assert_eq!(
+            direct,
+            named_estimate(&request, Some(&history.at(0)), &[], None)
+        );
+        assert_eq!(direct.0, estimate_input(&request));
+        assert_eq!(
+            direct.1,
+            vec![
+                json!({"label":"Manual fold summaries","tokens":25600}),
+                json!({"label":"Proactive summaries","tokens":25600}),
+                json!({"label":"Emergency summaries","tokens":25600}),
+                json!({"label":"User requests","tokens":1}),
+                json!({"label":"Message framing","tokens":2404}),
+            ]
+        );
+    }
+
+    #[test]
     fn user_quoting_a_memory_header_is_still_a_request() {
         let quote = text_message(Role::User, "[Working memory: t1/i1]\nUse the old plan.");
         let request = quote.clone().with_kind(MessageKind::UserRequest);
         assert_eq!(message_label(&request), "User requests");
-        for kind in [
-            MessageKind::FoldSummary,
-            MessageKind::ProactiveSummary,
-            MessageKind::EmergencySummary,
+        for (kind, label) in [
+            (MessageKind::FoldSummary, "Manual fold summaries"),
+            (MessageKind::ProactiveSummary, "Proactive summaries"),
+            (MessageKind::EmergencySummary, "Emergency summaries"),
         ] {
-            assert_eq!(
-                message_label(&quote.clone().with_kind(kind)),
-                "Fold summaries"
-            );
+            assert_eq!(message_label(&quote.clone().with_kind(kind)), label);
         }
     }
 
