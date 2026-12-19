@@ -2164,7 +2164,7 @@ describe('steps between progress notes', () => {
     expect(bands(painted.container)).toEqual([['Read the sources first.', 'One more source.']]);
     expect(follows(first, band)).toBe(true);
     fireEvent.click(painted.getByRole('tab', { name: 'Code' }));
-    expect(painted.container.querySelector('[data-code-number]')).toHaveTextContent('1');
+    expect(painted.container.querySelector('[data-code-number]')).toBeNull();
     const code = painted.container.querySelector('[data-execution-code]')?.textContent;
     expect(code).toContain('read_first()');
     expect(code).toContain('read_second()');

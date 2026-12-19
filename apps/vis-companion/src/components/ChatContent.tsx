@@ -1695,7 +1695,7 @@ function FormCode({ value, language, interrupted, standalone }: {
       ) : stop}
       <CollapsibleContent open={!standalone || expanded}>{() => (
         <div data-code-body className="mb-1 border-l border-edge-strong">
-          <SyntaxCodeBlock value={value} language={language} compact bare frameless startLine={1} />
+          <SyntaxCodeBlock value={value} language={language} compact bare frameless />
         </div>
       )}</CollapsibleContent>
     </section>
@@ -1964,7 +1964,7 @@ const FormTrace = memo(function FormTrace({
           interrupted={showInterruptionInCode} standalone={panel === 'single'} />
       )}
       {stdout && (
-        <pre data-code-result className="min-w-0 bg-result px-3 py-2 font-mono text-meta whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">{stdout}</pre>
+        <pre data-code-result className="min-w-0 border-l border-edge-strong px-3 py-2 font-mono text-meta whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">{stdout}</pre>
       )}
       <div
         hidden={panel !== 'activity' && panel !== 'single'}

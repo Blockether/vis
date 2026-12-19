@@ -72,6 +72,7 @@ describe('execution grouping', () => {
     expect(view.getByRole('tabpanel')).not.toHaveTextContent(/private|fail\(\)|42/);
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));
     expect(view.getByText('42')).toBeVisible();
+    expect(view.getByText('42')).toHaveClass('border-l', 'border-edge-strong');
     expect(view.queryByText('File unavailable')).toBeNull();
   });
 
