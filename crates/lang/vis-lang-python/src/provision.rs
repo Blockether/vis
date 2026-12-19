@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use vis_lang::fs::PathExt as _;
 
 use vis_extension::{CallContext, Error};
 
@@ -106,7 +107,7 @@ pub fn script_in(dirs: &[PathBuf], name: &str) -> Option<String> {
     let names = [name.to_owned(), format!("{name}.exe")];
     dirs.iter()
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|path| path.is_file())
+        .find(|path| path.file_exists())
         .map(|path| path.to_string_lossy().into_owned())
 }
 

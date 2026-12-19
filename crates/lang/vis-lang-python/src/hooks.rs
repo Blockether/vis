@@ -9,6 +9,7 @@
 //! reported in the stored notes, not to the person mid-block.
 
 use std::path::{Path, PathBuf};
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Error};
@@ -82,7 +83,7 @@ pub async fn after_edit(cx: &CallContext) -> Result<(), Error> {
     }
     let mut sources = Vec::new();
     for path in &changed {
-        if let Ok(text) = std::fs::read_to_string(path) {
+        if let Ok(text) = vis_lang::fs::read_to_string(path) {
             sources.push((path.clone(), text));
         }
     }
@@ -152,7 +153,7 @@ async fn repair(
 
 /// Replace `path` with `fixed` when its text still reads `before`.
 fn write_back(path: &Path, before: &str, fixed: &str) -> bool {
-    if !std::fs::read_to_string(path).is_ok_and(|text| text == before) {
+    if !vis_lang::fs::read_to_string(path).is_ok_and(|text| text == before) {
         return false;
     }
     let temporary = path.with_extension(format!(
@@ -162,23 +163,23 @@ fn write_back(path: &Path, before: &str, fixed: &str) -> bool {
             .unwrap_or("py")
     ));
     use std::io::Write;
-    let Ok(meta) = path.symlink_metadata() else {
+    let Ok(meta) = path.link_meta() else {
         return false;
     };
     if !meta.is_file() || meta.permissions().readonly() {
         return false;
     }
-    let Ok(mut file) = std::fs::File::create_new(&temporary) else {
+    let Ok(mut file) = vis_lang::fs::create_new(&temporary) else {
         return false;
     };
     let ready = file.set_permissions(meta.permissions()).is_ok()
         && file.write_all(fixed.as_bytes()).is_ok();
     drop(file);
     let written = ready
-        && std::fs::read_to_string(path).is_ok_and(|text| text == before)
-        && std::fs::rename(&temporary, path).is_ok();
+        && vis_lang::fs::read_to_string(path).is_ok_and(|text| text == before)
+        && vis_lang::fs::rename(&temporary, path).is_ok();
     if !written {
-        let _ = std::fs::remove_file(&temporary);
+        let _ = vis_lang::fs::remove_file(&temporary);
     }
     written
 }

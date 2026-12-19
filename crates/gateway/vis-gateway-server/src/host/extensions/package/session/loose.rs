@@ -144,7 +144,7 @@ fn staged(source: scan::Source, session_root: Option<&Path>) -> io::Result<Snaps
         declaration: Value::Null,
         implementation: source.entry,
         native_entry: None,
-        native_args: Vec::new(),
+        built_in: None,
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),

@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use vis_lang::fs::PathExt as _;
 
 use vis_extension::{CallContext, Error};
 use vis_lang::TestResult;
@@ -79,7 +80,7 @@ fn workspace(base: PathBuf) -> Result<PathBuf, Error> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let directory = base.join(format!("vis-lang-python-{}-{stamp}", std::process::id()));
-    std::fs::create_dir(&directory)?;
+    vis_lang::fs::create_dir(&directory)?;
     Ok(directory)
 }
 
@@ -118,7 +119,7 @@ async fn attempt(
     }
     let done = call.await?;
     let output = errors::tail(&format!("{}{}", done.out, done.err), OUTPUT_TAIL);
-    if report.is_file() {
+    if report.file_exists() {
         let mut result = result_of(&report, &output, done.duration_ms)?;
         if !done.is_ok() {
             result.is_passed = false;
@@ -178,7 +179,7 @@ pub async fn run(
     }
     let workspace = workspace(cx.temp_dir().await?)?;
     let result = run_in(cx, &python, options, &workspace, measured).await;
-    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = vis_lang::fs::remove_dir_all(&workspace);
     result
 }
 
@@ -209,7 +210,7 @@ async fn run_in(
             workspace.join(".coverage").to_string_lossy(),
         )
         .await?;
-    if !(written.is_ok() && target.is_file()) {
+    if !(written.is_ok() && target.file_exists()) {
         let said = errors::tail(format!("{}{}", written.out, written.err).trim(), 1000);
         let why = if said.is_empty() {
             "no report".to_owned()

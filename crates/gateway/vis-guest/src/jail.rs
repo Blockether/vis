@@ -45,6 +45,26 @@ pub use linux::landlock::LinuxPolicyRefusal;
 ))]
 mod macos;
 
+/// The system folders that every jailed session process can read.
+#[must_use]
+pub fn system_read() -> &'static [&'static str] {
+    #[cfg(all(
+        target_os = "macos",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    return macos::seatbelt::SYSTEM;
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    return linux::SYSTEM;
+    #[allow(
+        unreachable_code,
+        reason = "a platform without a jail list reads nothing extra"
+    )]
+    &[]
+}
+
 #[cfg(windows)]
 pub const PATH_LAUNCH_UNSUPPORTED: &str =
     "Process denied: use WindowsJail on Windows; JailPolicy is not supported";

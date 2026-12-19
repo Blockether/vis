@@ -11,7 +11,7 @@ use std::{
 };
 use vis_policy::{Egress, Profile, Rule};
 
-const SYSTEM: &[&str] = &[
+pub(crate) const SYSTEM: &[&str] = &[
     "/usr",
     "/bin",
     "/sbin",

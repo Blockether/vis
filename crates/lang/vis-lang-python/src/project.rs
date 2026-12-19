@@ -1,6 +1,7 @@
 //! Project discovery and file selection, shared with the other language workers.
 
 use std::path::{Path, PathBuf};
+use vis_lang::fs::PathExt as _;
 
 use vis_lang::{project_root, source_files};
 
@@ -21,7 +22,7 @@ pub(crate) fn recognized(start: &Path) -> Option<PathBuf> {
         .find(|dir| {
             crate::environment::DEPENDENCY_FILES
                 .iter()
-                .any(|marker| dir.join(marker).is_file())
+                .any(|marker| dir.join(marker).file_exists())
         })
         .map(Path::to_owned)
 }
@@ -46,7 +47,7 @@ pub fn absolute(path: &str, workspace: &Path) -> PathBuf {
 /// `path` with a leading `~` replaced by the home directory.
 #[must_use]
 pub fn expand_home(path: &str) -> PathBuf {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let home = || vis_lang::fs::var_os("HOME").map(PathBuf::from);
     if path == "~" {
         return home().unwrap_or_else(|| PathBuf::from(path));
     }

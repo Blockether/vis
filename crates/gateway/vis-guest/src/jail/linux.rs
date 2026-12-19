@@ -14,7 +14,7 @@ use std::{
 };
 use vis_policy::{Egress, Profile, Rule};
 
-const SYSTEM: &[&str] = &[
+pub(crate) const SYSTEM: &[&str] = &[
     "/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/nix", "/run", "/var/lib",
 ];
 const LOADER_DATA: &[&str] = &[

@@ -64,12 +64,12 @@ pub(crate) async fn save(
     };
     let path = cx.state_dir().await?.join(name);
     if errors.is_empty() && repairs.is_empty() {
-        match std::fs::remove_file(path) {
+        match vis_lang::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => (),
         }
     } else {
-        std::fs::write(path, render(errors, repairs))?;
+        vis_lang::fs::write(path, render(errors, repairs))?;
     }
     Ok(())
 }
@@ -84,7 +84,7 @@ pub async fn report(
     let Ok(dir) = cx.state_dir().await else {
         return Ok(None);
     };
-    Ok(std::fs::read_to_string(dir.join(name))
+    Ok(vis_lang::fs::read_to_string(dir.join(name))
         .ok()
         .filter(|text| !text.trim().is_empty()))
 }

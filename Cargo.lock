@@ -4766,6 +4766,7 @@ dependencies = [
  "vis-guest",
  "vis-inference",
  "vis-injection-guard",
+ "vis-lang",
  "vis-lang-javascript",
  "vis-lang-python",
  "vis-llm",

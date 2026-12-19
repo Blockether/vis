@@ -64,8 +64,8 @@ struct Snapshot {
     declaration: Value,
     implementation: String,
     native_entry: Option<PathBuf>,
-    /// The arguments of the native worker. A built-in worker names itself here.
-    native_args: Vec<String>,
+    /// A package built into the gateway: it runs on a gateway thread, not a process.
+    built_in: Option<built_in::Make>,
     prepared: Object,
     policy: Policy,
     session_root: Option<PathBuf>,
@@ -636,7 +636,7 @@ fn select_runtime(
                 declaration,
                 implementation,
                 native_entry: None,
-                native_args: Vec::new(),
+                built_in: None,
                 prepared: prepared
                     .as_object()
                     .cloned()
@@ -1310,7 +1310,7 @@ fn installed_launch(launch: InstalledLaunch<'_>) -> io::Result<loose_review::wor
 struct Prepared {
     discovered: bool,
     native_entry: Option<PathBuf>,
-    native_args: Vec<String>,
+    built_in: Option<built_in::Make>,
     run: PathBuf,
     boot: Vec<PathBuf>,
     namespace: Namespace,
@@ -1358,7 +1358,7 @@ fn prepare(
         declaration,
         implementation,
         native_entry,
-        native_args,
+        built_in,
         prepared,
         policy,
         session_root,
@@ -1371,12 +1371,13 @@ fn prepare(
         ..
     } = snapshot;
     let discovered = source_dir.is_some();
-    let run = if discovered || native_entry.is_some() {
+    let native = native_entry.is_some() || built_in.is_some();
+    let run = if discovered || native {
         scratch.0.join("run")
     } else {
         scratch.0.clone()
     };
-    let mut boot = if native_entry.is_some() {
+    let mut boot = if native {
         fs::create_dir(&run)?;
         Vec::new()
     } else {
@@ -1491,7 +1492,7 @@ fn prepare(
     Ok(Prepared {
         discovered,
         native_entry,
-        native_args,
+        built_in,
         run,
         boot,
         namespace,
@@ -1538,6 +1539,7 @@ async fn finish(
         bind,
         stream_offered,
         native_entry,
+        built_in,
         vis_home,
         user,
         ..
@@ -1555,7 +1557,9 @@ async fn finish(
             .await
             .map_err(|error| io::Error::other(error.message))?
     };
-    if let Some(vis_home) = vis_home.filter(|_| !discovered && native_entry.is_none()) {
+    if let Some(vis_home) =
+        vis_home.filter(|_| !discovered && native_entry.is_none() && built_in.is_none())
+    {
         let host = check_installed_bind(&declaration, &bound)?;
         let (read, read_write) = grants::host_roots(&host, &user, &vis_home)?;
         if let Some(bus) = &bus {
@@ -1676,6 +1680,27 @@ async fn installed_worker(
         Some(home) => jail_mode(home, prepared.relay_root.as_deref(), prepared.sources).await,
         None => JailMode::Bare,
     };
+    if let Some(make) = prepared.built_in {
+        #[cfg(unix)]
+        let jailed = !matches!(mode, JailMode::Off);
+        #[cfg(not(unix))]
+        let jailed = true;
+        let door = built_in::Door::new(
+            prepared.policy.clone(),
+            jailed,
+            &prepared.run,
+            &prepared.user,
+            prepared.state_directory.as_deref().map(Path::new),
+        )?;
+        let name = prepared.declaration["name"].as_str().unwrap_or_default();
+        let peer = PackageRuntime::local(
+            built_in::local(name, make, door),
+            prepared.run.clone(),
+            prepared.services.clone(),
+            prepared.namespace.clone(),
+        );
+        return greet(peer, true, runtime.descriptor().clone(), prepared, session).await;
+    }
     #[cfg(unix)]
     if let Some(pool) =
         pool.filter(|_| prepared.native_entry.is_none() && matches!(mode, JailMode::Off))
@@ -1710,7 +1735,6 @@ async fn installed_worker(
             prepared.services.clone(),
             prepared.namespace.clone(),
         )
-        .with_args(prepared.native_args.clone())
     } else {
         PackageRuntime::new(
             runtime,
@@ -1730,6 +1754,17 @@ async fn installed_worker(
         peer = peer.with_logs(logs);
     }
     let native = prepared.native_entry.is_some();
+    greet(peer, native, descriptor, prepared, session).await
+}
+
+/// Start `peer` and greet it with the prepared limits and bind request.
+async fn greet(
+    peer: PackageRuntime,
+    native: bool,
+    descriptor: vis_guest::runtime::Descriptor,
+    prepared: &Prepared,
+    session: &str,
+) -> io::Result<(Box<dyn RuntimeWorker>, vis_guest::runtime::Capabilities)> {
     installed::start(
         move || {
             let peer = peer.clone();

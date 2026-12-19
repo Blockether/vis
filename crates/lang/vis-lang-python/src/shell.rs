@@ -38,7 +38,7 @@ pub async fn which(cx: &CallContext, program: &str) -> Result<Option<String>, Er
 /// # Errors
 /// The file cannot be read.
 pub fn read_text(path: &Path) -> Result<String, Error> {
-    std::fs::read_to_string(path).map_err(|error| {
+    vis_lang::fs::read_to_string(path).map_err(|error| {
         super::errors::failed(format!("{} cannot be read: {error}", path.display()))
     })
 }

@@ -44,7 +44,7 @@ async def proof():
         ]}),
         implementation: "proof.py".into(),
         native_entry: None,
-        native_args: Vec::new(),
+        built_in: None,
         prepared: Object::new(),
         policy: Policy {
             enabled: true,

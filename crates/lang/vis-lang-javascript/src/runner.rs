@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Result};
@@ -64,7 +65,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value, runtime: &str) -> 
     } else {
         Vec::new()
     };
-    let Ok(written) = std::fs::read_to_string(&report) else {
+    let Ok(written) = vis_lang::fs::read_to_string(&report) else {
         return if unloaded.is_empty() {
             Ok(failed_run(name, ran.exit_code, &output, duration_ms))
         } else {
@@ -153,7 +154,7 @@ fn binary(root: &Path, name: &str) -> Result<String> {
         }
         for candidate in candidates {
             let found = directory.join("node_modules").join(".bin").join(&candidate);
-            if found.exists() {
+            if found.entry_exists() {
                 return Ok(found.to_string_lossy().into_owned());
             }
         }
@@ -260,7 +261,7 @@ fn node_paths(root: &Path, paths: &[String]) -> Vec<String> {
         .iter()
         .map(|path| {
             let named = path.trim_end_matches('/');
-            if root.join(named).is_dir() {
+            if root.join(named).dir_exists() {
                 format!("{named}/{NODE_TEST_FILES}")
             } else {
                 path.clone()
@@ -293,7 +294,8 @@ fn relative(path: &str, root: &Path) -> String {
         // A runner's own relative path is already spelled from the project root.
         return path.to_string_lossy().into_owned();
     }
-    let settled = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let settled =
+        |path: &Path| vis_lang::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     match settled(path).strip_prefix(settled(root)) {
         Ok(inside) => inside.to_string_lossy().into_owned(),
         Err(_) => path.to_string_lossy().into_owned(),
@@ -775,7 +777,7 @@ pub(crate) struct Scratch(PathBuf);
 impl Scratch {
     pub(crate) async fn new(cx: &CallContext, purpose: &str) -> Result<Self> {
         let base = cx.temp_dir().await?.join("vis-lang-javascript");
-        std::fs::create_dir_all(&base)?;
+        vis_lang::fs::create_dir_all(&base)?;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
@@ -784,7 +786,7 @@ impl Scratch {
                 "{purpose}-{}-{nanos}-{attempt}",
                 std::process::id()
             ));
-            match std::fs::create_dir(&path) {
+            match vis_lang::fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error.into()),
@@ -800,7 +802,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
+        vis_lang::fs::remove_dir_all(&self.0).ok();
     }
 }
 

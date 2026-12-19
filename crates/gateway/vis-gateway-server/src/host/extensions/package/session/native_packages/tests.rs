@@ -192,7 +192,7 @@ fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
 }
 
 #[test]
-fn built_in_packages_load_as_this_program_until_disabled() {
+fn built_in_packages_load_in_process_until_disabled() {
     let home = workspace();
     let user = workspace();
     let target = Target::host().unwrap();
@@ -214,11 +214,9 @@ fn built_in_packages_load_as_this_program_until_disabled() {
     assert!(reviewed.failed.is_empty());
     let names: Vec<_> = reviewed.snapshots.iter().map(Snapshot::name).collect();
     assert_eq!(names, ["vis-lang-javascript", "vis-lang-python"]);
-    let program = env::current_exe().unwrap().canonicalize().unwrap();
     for row in &reviewed.snapshots {
-        assert_eq!(row.native_entry.as_ref(), Some(&program));
-        assert_eq!(row.native_args, [built_in::WORKER_FLAG, row.name()]);
-        assert_eq!(row.programs.values().collect::<Vec<_>>(), [&program]);
+        assert!(row.native_entry.is_none() && row.built_in.is_some());
+        assert!(row.programs.is_empty());
     }
     disable_built_ins(&home.0, target);
     assert!(pick().snapshots.is_empty());

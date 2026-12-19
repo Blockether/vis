@@ -52,7 +52,7 @@ def inspect():
         for path in folder.iterdir():
             if path.is_symlink():
                 raise ValueError('symbolic link')
-            if path.is_dir():
+            if os.path.isdir(path):
                 if path == Path('tests'):
                     visit(path)
                 elif path.name not in ('.git', '.venv', '__pycache__', '.pytest_cache'):

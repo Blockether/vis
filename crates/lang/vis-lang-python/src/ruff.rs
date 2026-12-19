@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Error};
@@ -194,7 +195,7 @@ pub async fn path(cx: &CallContext, root: &Path) -> Result<String, Error> {
     ];
     for name in names {
         let candidate = root.join(name);
-        if candidate.is_file() {
+        if candidate.file_exists() {
             return Ok(candidate.to_string_lossy().into_owned());
         }
     }

@@ -192,7 +192,7 @@ impl Run<'_> {
             });
         }
         let read = |path: &PathBuf| {
-            std::fs::read(path)
+            crate::fs::read(path)
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         };
@@ -226,13 +226,13 @@ struct Work(PathBuf);
 impl Work {
     fn new(scratch: &Path) -> io::Result<Self> {
         let base = scratch.join("vis-lang");
-        std::fs::create_dir_all(&base)?;
+        crate::fs::create_dir_all(&base)?;
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         for attempt in 0..16_u32 {
             let path = base.join(format!("run-{}-{nanos}-{attempt}", std::process::id()));
-            match std::fs::create_dir(&path) {
+            match crate::fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
@@ -248,6 +248,6 @@ impl Work {
 impl Drop for Work {
     fn drop(&mut self) {
         // A run directory left behind is scratch the host clears with the worker.
-        std::fs::remove_dir_all(&self.0).ok();
+        crate::fs::remove_dir_all(&self.0).ok();
     }
 }

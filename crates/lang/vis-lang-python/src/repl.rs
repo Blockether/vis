@@ -15,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use vis_lang::fs::PathExt as _;
 
 use serde_json::{Value, json};
 use vis_extension::{
@@ -174,7 +175,7 @@ pub fn id_of(dir: &Path) -> String {
 #[must_use]
 pub fn abbreviate_home(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
-    match std::env::var_os("HOME") {
+    match vis_lang::fs::var_os("HOME") {
         Some(home) => {
             let home = home.to_string_lossy().into_owned();
             text.strip_prefix(&home)
@@ -195,10 +196,10 @@ async fn rendezvous(cx: &CallContext, dir: &Path) -> Result<PathBuf, Error> {
         .unwrap_or_default()
         .as_nanos();
     let place = scratch.join(format!("{}-{}-{nonce}", id_of(dir), std::process::id()));
-    std::fs::create_dir(&place)?;
+    vis_lang::fs::create_dir(&place)?;
     let driver = place.join("driver.py");
-    if !std::fs::read_to_string(&driver).is_ok_and(|text| text == DRIVER) {
-        std::fs::write(&driver, DRIVER)
+    if !vis_lang::fs::read_to_string(&driver).is_ok_and(|text| text == DRIVER) {
+        vis_lang::fs::write(&driver, DRIVER)
             .map_err(|error| errors::failed(format!("the driver cannot be written: {error}")))?;
     }
     Ok(place)
@@ -211,7 +212,7 @@ fn ping(id: &str) -> Value {
 
 /// Only accept the atomic reply for this request, not the last eval's.
 fn answer(path: &Path, wanted: &str) -> Option<Value> {
-    let value: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let value: Value = serde_json::from_slice(&vis_lang::fs::read(path).ok()?).ok()?;
     (value["id"] == wanted).then_some(value)
 }
 
@@ -379,7 +380,7 @@ pub async fn start(cx: &CallContext, cwd: &str, upgrade: bool) -> Result<ReplSes
             if upgrade {
                 return Err(live_upgrade());
             }
-            if !session.answer.is_file() {
+            if !session.answer.file_exists() {
                 await_startup(cx, session).await?;
                 return Ok(session_of(&dir, Some(session), "ready", "running"));
             }
@@ -466,7 +467,7 @@ fn displayed(cmd: &[String]) -> Vec<String> {
 
 /// How long the REPL may stay idle.
 fn idle_limit() -> u64 {
-    std::env::var("VIS_LANG_IDLE_S")
+    vis_lang::fs::var("VIS_LANG_IDLE_S")
         .ok()
         .and_then(|value| value.trim().parse::<f64>().ok())
         .map_or(DEFAULT_IDLE_S, |value| value.max(0.0) as u64)
@@ -519,7 +520,7 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 }
 
 async fn probe(cx: &CallContext, session: &mut Session) -> Result<ReplSession, Error> {
-    let (state, detail) = if !session.answer.is_file() {
+    let (state, detail) = if !session.answer.file_exists() {
         let mut attached = attach(&mut session.handle, cx)?;
         if attached
             .task
@@ -627,7 +628,7 @@ async fn run_request(
             _ => {}
         }
     }
-    if !session.answer.is_file() {
+    if !session.answer.file_exists() {
         ACTIVE.with(|active| active.borrow_mut().insert(lease.id.clone(), "warming"));
         await_startup(cx, session).await?;
         ACTIVE.with(|active| active.borrow_mut().insert(lease.id.clone(), "busy"));

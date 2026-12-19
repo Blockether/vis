@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
-    fs,
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
@@ -14,6 +13,7 @@ use vis_extension::{
     CallContext, Error, Result, encode_result,
     services::{ShellHandle, ShellTask},
 };
+use vis_lang::fs::PathExt as _;
 use vis_lang::{ReplResult, ReplSession};
 
 struct Live {
@@ -30,7 +30,7 @@ struct Live {
 }
 impl Drop for Live {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
+        let _ = vis_lang::fs::remove_dir_all(&self.dir);
     }
 }
 #[derive(Default)]
@@ -122,7 +122,7 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
     };
     if let Some(live) = active.as_mut()
         && !live.ready.is_null()
-        && (op != "repl_eval" || !live.dir.join("live").exists())
+        && (op != "repl_eval" || !live.dir.join("live").entry_exists())
     {
         let stopped = Bound::new(&mut live.shell, cx)
             .shell()?
@@ -139,7 +139,7 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
             let profile = runtime::profile(root, args)?;
             let mut vars = match text(args, "env_file") {
                 "" => BTreeMap::new(),
-                name => runtime::variables(&fs::read_to_string(root.join(name))?),
+                name => runtime::variables(&vis_lang::fs::read_to_string(root.join(name))?),
             };
             vars.extend(
                 cx.host_call::<BTreeMap<String, String>>("hook-env", ())
@@ -184,8 +184,8 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
             if let Some(live) = active.as_ref()
                 && live.ready.is_null()
             {
-                if !live.dir.join("live").exists()
-                    && !live.dir.join("failed").exists()
+                if !live.dir.join("live").entry_exists()
+                    && !live.dir.join("failed").entry_exists()
                     && live.started.elapsed() < start_limit(live)
                     && !Bound::new(&mut active.as_mut().ok_or(Error::Closed)?.shell, cx)
                         .shell()?
@@ -223,7 +223,14 @@ pub async fn call(cx: &CallContext, op: &str, root: &Path, args: &Value) -> Resu
         .unwrap_or_else(|| (vec![], "stopped".into()));
     let state = match active.as_ref() {
         None => "stopped",
-        Some(live) if live.outstanding.as_ref().is_some_and(|path| !path.exists()) => "busy",
+        Some(live)
+            if live
+                .outstanding
+                .as_ref()
+                .is_some_and(|path| !path.entry_exists()) =>
+        {
+            "busy"
+        }
         Some(_) => "ready",
     };
     session(id, state, command, detail)
@@ -245,9 +252,9 @@ async fn answer(cx: &CallContext, path: &Path, limit: Duration) -> Result<Option
     let start = Instant::now();
     loop {
         cx.check_cancelled()?;
-        match fs::read(path) {
+        match vis_lang::fs::read(path) {
             Ok(bytes) => {
-                let _ = fs::remove_file(path);
+                let _ = vis_lang::fs::remove_file(path);
                 return serde_json::from_slice(&bytes)
                     .map(Some)
                     .map_err(|_| Error::InvalidResult);
@@ -286,7 +293,7 @@ async fn launch(
             .as_nanos()
     ));
     let program = runtime::program(root, selected)?;
-    fs::create_dir(&dir)?;
+    vis_lang::fs::create_dir(&dir)?;
     let mut command = vec![program];
     if selected == "bun" {
         command.push("--no-env-file".into())
@@ -304,10 +311,10 @@ async fn launch(
         seq: 0,
         outstanding: None,
     };
-    macro_rules! copy_driver {($($file:literal),*)=>{$(fs::write(live.dir.join($file),include_bytes!(concat!("driver/",$file)))?;)*}}
+    macro_rules! copy_driver {($($file:literal),*)=>{$(vis_lang::fs::write(live.dir.join($file),include_bytes!(concat!("driver/",$file)))?;)*}}
     copy_driver!("core.mjs", "resolve.mjs", "cancel.cjs", "nest.cjs");
-    fs::write(live.dir.join("driver.mjs"), include_bytes!("driver.mjs"))?;
-    fs::write(live.dir.join("profile.json"), live.profile.to_string())?;
+    vis_lang::fs::write(live.dir.join("driver.mjs"), include_bytes!("driver.mjs"))?;
+    vis_lang::fs::write(live.dir.join("profile.json"), live.profile.to_string())?;
     #[cfg(not(windows))]
     let shell = cx.bash("exec");
     #[cfg(windows)]
@@ -349,10 +356,10 @@ async fn finish_start(
     let result = async {
         loop {
             cx.check_cancelled()?;
-            if live.dir.join("failed").exists() {
+            if live.dir.join("failed").entry_exists() {
                 return Err(fault(text(&runtime::json(live.dir.join("failed")), "exc")));
             }
-            if live.dir.join("live").exists() {
+            if live.dir.join("live").entry_exists() {
                 let ready = runtime::json(live.dir.join("live"));
                 if ready["runtime"] != selected {
                     return Err(Error::InvalidResult);
@@ -418,9 +425,9 @@ struct Pending<'a> {
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
         if let Some(path) = self.response.as_ref()
-            && !path.exists()
+            && !path.entry_exists()
         {
-            let _ = fs::write(self.dir.join("interrupt"), b"!");
+            let _ = vis_lang::fs::write(self.dir.join("interrupt"), b"!");
         }
     }
 }
@@ -445,8 +452,8 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
         live.outstanding = None;
     }
     let pending = live.dir.join("pending");
-    fs::write(&pending, json!({"id":key,"code":code}).to_string())?;
-    fs::rename(pending, live.dir.join("request"))?;
+    vis_lang::fs::write(&pending, json!({"id":key,"code":code}).to_string())?;
+    vis_lang::fs::rename(pending, live.dir.join("request"))?;
     live.outstanding = Some(response.clone());
     let guard = Pending {
         response: &mut live.outstanding,
@@ -458,7 +465,7 @@ async fn eval(cx: &CallContext, live: &mut Live, args: &Value, id: String) -> Re
         Some(v) => v,
         None => {
             timed_out = true;
-            fs::write(live.dir.join("interrupt"), b"!")?;
+            vis_lang::fs::write(live.dir.join("interrupt"), b"!")?;
             match answer(cx, &response, Duration::from_secs(5)).await? {
                 Some(v) => v,
                 None => {

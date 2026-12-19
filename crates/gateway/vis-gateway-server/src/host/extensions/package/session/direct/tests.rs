@@ -161,7 +161,7 @@ fn snapshot(probe: &Path) -> Snapshot {
         declaration,
         implementation: "worker".into(),
         native_entry: Some(entry),
-        native_args: Vec::new(),
+        built_in: None,
         prepared: Object::new(),
         policy: Policy::default(),
         session_root: None,

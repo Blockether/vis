@@ -1,3 +1,4 @@
+use vis_lang::fs::PathExt as _;
 mod check;
 mod format;
 mod repl;
@@ -31,8 +32,8 @@ impl Tool for Method {
                     .or_else(|| args["paths"].get(0)?.as_str())
                     .unwrap_or_default();
                 let start = base.join(if cwd.is_empty() { first } else { cwd });
-                let start = start.canonicalize().unwrap_or(start);
-                let here = if start.is_file() {
+                let start = start.real().unwrap_or(start);
+                let here = if start.file_exists() {
                     start.parent().unwrap_or(&start)
                 } else {
                     &start
@@ -53,7 +54,7 @@ impl Tool for Method {
                 return encode_result(runner::run(cx, &root, &args, selected).await?)
                     .map(vis_lang::present);
             }
-            let root = base.join(cwd).canonicalize()?;
+            let root = base.join(cwd).real()?;
             if self.0 == "repl_eval" && args["code"].is_string() {
                 repl::warm(cx, &root).await;
             }

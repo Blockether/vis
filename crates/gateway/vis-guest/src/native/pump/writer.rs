@@ -12,6 +12,10 @@ impl Writer {
         Self(Some(pipe))
     }
 
+    pub(super) fn close(&mut self) {
+        self.0 = None;
+    }
+
     pub(super) fn send(&mut self, frame: &impl Serialize) -> Result<(), Fault> {
         let bytes = encode(frame, Framing::Lines).map_err(|_| protocol())?;
         if bytes.len() > FRAME_BYTES + 1 {

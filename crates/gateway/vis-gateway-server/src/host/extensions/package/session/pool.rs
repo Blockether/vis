@@ -66,6 +66,7 @@ mod unix {
                     .iter()
                     .filter(|item| {
                         item.native_entry.is_none()
+                            && item.built_in.is_none()
                             && (item.loose_review.is_some()
                                 || item.vis_home.is_some() && item.source_dir.is_none())
                     })

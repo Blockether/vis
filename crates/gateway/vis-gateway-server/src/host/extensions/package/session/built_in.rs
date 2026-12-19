@@ -1,19 +1,31 @@
-//! Language extensions built into the gateway. Each runs as this program in its own jailed worker.
+//! Language extensions built into the gateway. Each runs on a thread of the
+//! gateway, one per session, and reaches files only through a door that applies
+//! the policy its jail would.
 use super::*;
 use crate::host::extensions::package::native;
+use std::ffi::OsString;
+use vis_guest::jail::files::{self, Authority, FileDoor, Identity};
 
-/// The argument that starts a built-in worker instead of the gateway.
-pub const WORKER_FLAG: &str = "--extension-worker";
-
-/// The program name of the gateway in the worker's grants.
+/// The entry the declaration names. A built-in never launches it.
 const ENTRY: &str = "vis";
 
 type Declaration = fn() -> Value;
 
+/// Build the worker of a built-in package, on its own thread.
+pub(super) type Make = fn() -> vis_extension::Extension;
+
 /// Each built-in package, by name.
-const PACKAGES: [(&str, Declaration); 2] = [
-    ("vis-lang-javascript", vis_lang_javascript::declaration),
-    ("vis-lang-python", vis_lang_python::declaration),
+const PACKAGES: [(&str, Declaration, Make); 2] = [
+    (
+        "vis-lang-javascript",
+        vis_lang_javascript::declaration,
+        vis_lang_javascript::extension,
+    ),
+    (
+        "vis-lang-python",
+        vis_lang_python::declaration,
+        vis_lang_python::extension,
+    ),
 ];
 
 /// The kind of a built-in package in `vis-agent extension list`.
@@ -21,7 +33,7 @@ pub const KIND: &str = "built-in";
 
 /// The name and version of each built-in package.
 pub(crate) fn versions() -> impl Iterator<Item = (String, String)> {
-    PACKAGES.iter().map(|(name, declaration)| {
+    PACKAGES.iter().map(|(name, declaration, _)| {
         let version = declaration()["version"]
             .as_str()
             .unwrap_or_default()
@@ -32,17 +44,133 @@ pub(crate) fn versions() -> impl Iterator<Item = (String, String)> {
 
 /// True when `name` is built in. An installed copy of it does not load.
 pub(crate) fn reserved(name: &str) -> bool {
-    PACKAGES.iter().any(|(id, _)| *id == name)
+    PACKAGES.iter().any(|(id, ..)| *id == name)
 }
 
-/// Serve the worker of the built-in package `name` on standard input and output.
-pub fn serve(name: &str) -> io::Result<()> {
-    let extension = match name {
-        "vis-lang-javascript" => vis_lang_javascript::extension(),
-        "vis-lang-python" => vis_lang_python::extension(),
-        _ => return Err(bad("Name a built-in extension.")),
-    };
-    vis_extension::serve(extension).map_err(|error| io::Error::other(error.to_string()))
+/// The files and environment of one built-in worker: what its jail would allow.
+#[derive(Clone)]
+pub(super) struct Door {
+    policy: Arc<Policy>,
+    run: PathBuf,
+    home: PathBuf,
+    env: Arc<BTreeMap<String, OsString>>,
+}
+
+/// The policy as it stands. A built-in holds no file lock and has no extra gate.
+struct Fixed<'a>(&'a Policy);
+
+impl Authority for Fixed<'_> {
+    fn policy(&self) -> Policy {
+        self.0.clone()
+    }
+    fn held(&self, _: &Path, _: Option<Identity>) -> bool {
+        false
+    }
+    fn gate(&self, _: vis_policy::Access, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn refused(error: files::Error) -> io::Error {
+    match error {
+        files::Error::Io(error) => error,
+        other => io::Error::new(io::ErrorKind::PermissionDenied, other.to_string()),
+    }
+}
+
+impl Door {
+    /// `policy` is the worker's jail policy; `jailed` is false when the jail is off.
+    pub(super) fn new(
+        mut policy: Policy,
+        jailed: bool,
+        run: &Path,
+        user: &Path,
+        state: Option<&Path>,
+    ) -> io::Result<Self> {
+        let run = run.canonical()?;
+        policy.enabled = jailed;
+        policy.read_write.extend(state.map(Path::to_owned));
+        // The session's own processes read these too; tools are found there.
+        policy.read_only.extend(
+            vis_guest::jail::system_read()
+                .iter()
+                .filter_map(|path| Path::new(path).canonical().ok()),
+        );
+        let path = |path: &Path| path.as_os_str().to_owned();
+        let home = if jailed { &run } else { user };
+        let env = BTreeMap::from([
+            ("HOME".to_owned(), path(home)),
+            ("TMPDIR".to_owned(), path(&run)),
+            ("VIS_HOME".to_owned(), path(state.unwrap_or(&run))),
+            ("VIS_USER_HOME".to_owned(), path(user)),
+            (
+                "VIS_HOST_BUILD".to_owned(),
+                crate::host_build().to_string().into(),
+            ),
+        ]);
+        Ok(Self {
+            policy: Arc::new(policy),
+            run,
+            home: user.to_owned(),
+            env: Arc::new(env),
+        })
+    }
+
+    fn files(&self) -> FileDoor<'_> {
+        FileDoor {
+            scope: vis_policy::Scope {
+                root: &self.run,
+                scratch: Some(&self.run),
+            },
+            home: &self.home,
+        }
+    }
+}
+
+fn access(access: vis_lang::fs::Access) -> vis_policy::Access {
+    match access {
+        vis_lang::fs::Access::Read => vis_policy::Access::Read,
+        vis_lang::fs::Access::Write => vis_policy::Access::Write,
+    }
+}
+
+impl vis_lang::fs::Door for Door {
+    fn resolve(&self, path: &Path, want: vis_lang::fs::Access) -> io::Result<PathBuf> {
+        self.files()
+            .resolve(&Fixed(&self.policy), path, access(want))
+            .map(|resolved| resolved.target)
+            .map_err(refused)
+    }
+
+    #[cfg(unix)]
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let authority = Fixed(&self.policy);
+        let mut file = self
+            .files()
+            .open(&authority, path, vis_policy::Access::Read)
+            .map_err(refused)?;
+        file.read_at_most(u64::MAX).map_err(refused)
+    }
+
+    fn var(&self, name: &str) -> Option<OsString> {
+        self.env.get(name).cloned()
+    }
+}
+
+/// Start `make` on its own thread behind `door`.
+pub(super) fn local(name: &str, make: Make, door: Door) -> vis_guest::native::LocalStart {
+    let name = format!("vis-{name}");
+    Arc::new(move || {
+        let door = door.clone();
+        let local = vis_extension::serve_local(&name, move || {
+            vis_lang::fs::enter(std::rc::Rc::new(door));
+            make()
+        })?;
+        Ok(vis_guest::native::ControlPipes::new(
+            local.input,
+            local.output,
+        ))
+    })
 }
 
 /// Add the built-in packages to the global scope. A `.disabled` marker in
@@ -50,7 +178,7 @@ pub fn serve(name: &str) -> io::Result<()> {
 pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
     let base =
         vis_guest::native::Target::host().map(|target| native::base(source.directory, target));
-    for (name, declaration) in PACKAGES {
+    for (name, declaration, make) in PACKAGES {
         let position = review
             .snapshots
             .binary_search_by(|row| row.name().cmp(name));
@@ -63,7 +191,7 @@ pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
             }
             continue;
         }
-        match (snapshot(source, name, declaration()), position) {
+        match (snapshot(source, name, declaration(), make), position) {
             (Ok(row), Ok(index)) => review.snapshots[index] = row,
             (Ok(row), Err(index)) => review.snapshots.insert(index, row),
             (Err(error), _) => {
@@ -75,7 +203,12 @@ pub(super) fn select(source: &PackageScope<'_>, review: &mut Review) {
     }
 }
 
-fn snapshot(source: &PackageScope<'_>, name: &str, mut declaration: Value) -> io::Result<Snapshot> {
+fn snapshot(
+    source: &PackageScope<'_>,
+    name: &str,
+    mut declaration: Value,
+    make: Make,
+) -> io::Result<Snapshot> {
     let PackageScope {
         home,
         user,
@@ -96,7 +229,6 @@ fn snapshot(source: &PackageScope<'_>, name: &str, mut declaration: Value) -> io
         serde_json::to_vec(&declaration).map_err(io::Error::other)?,
     )?;
     let policy = grants::policy(grants::rows(&declaration)?, session_root, None, user, home)?;
-    let program = env::current_exe()?.canonical()?;
     Ok(Snapshot {
         id,
         scratch,
@@ -104,8 +236,8 @@ fn snapshot(source: &PackageScope<'_>, name: &str, mut declaration: Value) -> io
         installed,
         declaration,
         implementation: ENTRY.into(),
-        native_entry: Some(program.clone()),
-        native_args: vec![WORKER_FLAG.into(), name.into()],
+        native_entry: None,
+        built_in: Some(make),
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),
@@ -120,8 +252,7 @@ fn snapshot(source: &PackageScope<'_>, name: &str, mut declaration: Value) -> io
             name,
         )?),
         vis_home: Some(home.to_owned()),
-        // The jail lets the worker run this program and nothing else.
-        programs: BTreeMap::from([(ENTRY.to_owned(), program)]),
+        programs: BTreeMap::new(),
         host_programs: BTreeMap::new(),
     })
 }
@@ -132,7 +263,7 @@ mod tests {
 
     #[test]
     fn each_built_in_has_a_valid_declaration_under_its_name() {
-        for (name, declaration) in PACKAGES {
+        for (name, declaration, _) in PACKAGES {
             let mut declaration = declaration();
             assert_eq!(declaration["name"], name);
             assert!(declaration.get("implementations").is_none(), "{name}");
@@ -144,5 +275,160 @@ mod tests {
             assert!(reserved(name));
         }
         assert!(!reserved("vis-lang-rust"));
+    }
+
+    fn place(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("vis-built-in-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("run")).unwrap();
+        fs::create_dir_all(dir.join("project")).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    fn session(root: &Path, jailed: bool) -> Door {
+        let policy = Policy {
+            enabled: true,
+            read_write: vec![root.join("project")],
+            ..Policy::default()
+        };
+        Door::new(policy, jailed, &root.join("run"), root, None).unwrap()
+    }
+
+    /// What one session's worker thread can do with its own and the other's files.
+    fn reach(door: Door, own: PathBuf, other: PathBuf) -> [bool; 7] {
+        std::thread::spawn(move || {
+            vis_lang::fs::enter(std::rc::Rc::new(door));
+            let (mine, theirs) = (own.join("project"), other.join("project"));
+            [
+                vis_lang::fs::read_to_string(mine.join("a.py")).is_ok(),
+                vis_lang::fs::write(mine.join("b.py"), "x").is_ok(),
+                vis_lang::fs::write(own.join("run/scratch"), "x").is_ok(),
+                vis_lang::fs::read_to_string(theirs.join("a.py")).is_ok(),
+                vis_lang::fs::write(theirs.join("b.py"), "x").is_ok()
+                    || vis_lang::fs::remove_file(theirs.join("a.py")).is_ok(),
+                vis_lang::fs::read(mine.join("link.py")).is_ok()
+                    || vis_lang::fs::read(other.join("run/scratch")).is_ok(),
+                vis_lang::fs::is_file(theirs.join("a.py")),
+            ]
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_session_worker_cannot_reach_another_sessions_files() {
+        let (a, b) = (place("a"), place("b"));
+        for root in [&a, &b] {
+            fs::write(root.join("project/a.py"), "secret").unwrap();
+            fs::write(root.join("run/scratch"), "secret").unwrap();
+        }
+        std::os::unix::fs::symlink(b.join("project/a.py"), a.join("project/link.py")).unwrap();
+        std::os::unix::fs::symlink(a.join("project/a.py"), b.join("project/link.py")).unwrap();
+        let own_only = [true, true, true, false, false, false, false];
+        assert_eq!(reach(session(&a, true), a.clone(), b.clone()), own_only);
+        assert_eq!(reach(session(&b, true), b.clone(), a.clone()), own_only);
+        for root in [&a, &b] {
+            assert_eq!(
+                fs::read_to_string(root.join("project/a.py")).unwrap(),
+                "secret"
+            );
+        }
+        assert!(
+            !b.join("project/b.py").exists()
+                || fs::read_to_string(b.join("project/b.py")).unwrap() == "x"
+        );
+        // The jail off lets the worker run as the user, as an unjailed process would.
+        assert!(reach(session(&a, false), a.clone(), b.clone())[3]);
+        for root in [a, b] {
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    /// Every file and environment access of a built-in goes through its door.
+    #[test]
+    fn built_in_code_reaches_files_only_through_its_door() {
+        let mut root = env::current_dir().unwrap();
+        while !root.join("Cargo.toml").is_file() || !root.join("crates").is_dir() {
+            assert!(root.pop(), "no workspace above the test");
+        }
+        // A `Metadata` or `FileType` query is not a disk access.
+        let direct = |line: &str| {
+            [
+                "std::fs::",
+                " fs::",
+                "(fs::",
+                "File::open",
+                "File::create",
+                "env::var",
+            ]
+            .iter()
+            .any(|call| line.contains(call))
+                || [
+                    ".is_file()",
+                    ".is_dir()",
+                    ".exists()",
+                    ".canonicalize()",
+                    ".metadata()",
+                    ".symlink_metadata()",
+                ]
+                .iter()
+                .any(|query| {
+                    line.match_indices(query).any(|(at, _)| {
+                        !(line[..at].ends_with("meta") || line[..at].ends_with("kind"))
+                    })
+                })
+        };
+        let mut found = Vec::new();
+        for dir in [
+            "crates/lang/vis-lang-python/src",
+            "crates/lang/vis-lang-javascript/src",
+            "crates/sdk/vis-lang/src",
+        ] {
+            let mut pending = vec![root.join(dir)];
+            while let Some(dir) = pending.pop() {
+                for entry in fs::read_dir(&dir).unwrap().flatten() {
+                    let path = entry.path();
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    if path.is_dir() {
+                        pending.push(path);
+                        continue;
+                    }
+                    if !name.ends_with(".rs")
+                        || name == "tests.rs"
+                        || path.ends_with("vis-lang/src/fs.rs")
+                    {
+                        continue;
+                    }
+                    let text = fs::read_to_string(&path).unwrap();
+                    let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                    for (number, line) in code.lines().enumerate() {
+                        let line = line.trim_start();
+                        let used = line
+                            .replace("vis_lang::fs::", "")
+                            .replace("crate::fs::", "");
+                        if !line.starts_with("//") && !line.starts_with("use ") && direct(&used) {
+                            found.push(format!("{}:{}: {line}", path.display(), number + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "use vis_lang::fs:\n{}", found.join("\n"));
+    }
+
+    #[test]
+    fn a_worker_thread_reads_the_system_tools_its_shell_runs() {
+        let a = place("tools");
+        let found = std::thread::spawn({
+            let door = session(&a, true);
+            move || {
+                vis_lang::fs::enter(std::rc::Rc::new(door));
+                vis_lang::fs::is_file("/bin/sh")
+            }
+        })
+        .join()
+        .unwrap();
+        assert!(found);
+        let _ = fs::remove_dir_all(a);
     }
 }

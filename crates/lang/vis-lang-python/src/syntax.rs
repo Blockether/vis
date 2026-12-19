@@ -147,7 +147,7 @@ pub fn stamps(root: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory)?.flatten() {
+        for entry in vis_lang::fs::read_dir(&directory)?.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             let kind = entry.file_type()?;
@@ -165,8 +165,7 @@ pub fn stamps(root: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
             if !python {
                 continue;
             }
-            let stamp = entry
-                .metadata()
+            let stamp = vis_lang::fs::metadata(&path)
                 .ok()
                 .and_then(|meta| meta.modified().ok())
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())

@@ -1,9 +1,10 @@
 //! Find the project a tool runs in and the files it reads.
 
+use crate::fs::PathExt as _;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -35,13 +36,14 @@ pub const IGNORED_DIRECTORIES: &[&str] = &[
 /// # Errors
 /// The path does not exist or cannot be read.
 pub fn real_path(path: &Path) -> io::Result<PathBuf> {
-    resolve(path, |path| fs::canonicalize(path))
+    resolve(path, |path| crate::fs::canonicalize(path))
 }
 
 fn resolve(path: &Path, canonical: impl Fn(&Path) -> io::Result<PathBuf>) -> io::Result<PathBuf> {
     match canonical(path) {
         Err(error)
-            if error.kind() == io::ErrorKind::PermissionDenied && fs::metadata(path).is_ok() =>
+            if error.kind() == io::ErrorKind::PermissionDenied
+                && crate::fs::metadata(path).is_ok() =>
         {
             std::path::absolute(path)
         }
@@ -54,13 +56,13 @@ fn resolve(path: &Path, canonical: impl Fn(&Path) -> io::Result<PathBuf>) -> io:
 #[must_use]
 pub fn project_root(start: &Path, markers: &[&str]) -> PathBuf {
     let here = real_path(start).unwrap_or_else(|_| start.to_owned());
-    let here = if here.is_file() {
+    let here = if here.file_exists() {
         here.parent().map_or_else(|| here.clone(), Path::to_owned)
     } else {
         here
     };
     here.ancestors()
-        .find(|dir| markers.iter().any(|marker| dir.join(marker).exists()))
+        .find(|dir| markers.iter().any(|marker| dir.join(marker).entry_exists()))
         .unwrap_or(&here)
         .to_owned()
 }
@@ -79,7 +81,7 @@ pub fn source_files(
     let mut found = BTreeSet::new();
     for path in paths {
         let start = real_path(path.as_ref())?;
-        if start.is_file() {
+        if start.file_exists() {
             found.insert(start);
             continue;
         }
@@ -103,7 +105,7 @@ fn walk(
     limit: usize,
     found: &mut BTreeSet<PathBuf>,
 ) -> io::Result<()> {
-    let mut entries = fs::read_dir(dir)?
+    let mut entries = crate::fs::read_dir(dir)?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .collect::<Vec<_>>();
@@ -118,13 +120,13 @@ fn walk(
             .unwrap_or_default();
         // A link is followed as a file and never as a directory, so a cycle cannot loop.
         let is_link = path
-            .symlink_metadata()
+            .link_meta()
             .is_ok_and(|meta| meta.file_type().is_symlink());
-        if path.is_dir() {
+        if path.dir_exists() {
             if !is_link && !IGNORED_DIRECTORIES.contains(&name) {
                 walk(&path, suffixes, limit, found)?;
             }
-        } else if path.is_file() && suffixes.iter().any(|suffix| name.ends_with(suffix)) {
+        } else if path.file_exists() && suffixes.iter().any(|suffix| name.ends_with(suffix)) {
             found.insert(path);
         }
     }
@@ -166,6 +168,7 @@ impl From<OneOrMany> for Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {

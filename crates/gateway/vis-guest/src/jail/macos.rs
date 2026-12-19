@@ -1,1 +1,1 @@
-pub(super) mod seatbelt;
+pub(crate) mod seatbelt;

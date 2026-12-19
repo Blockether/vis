@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vis_lang::fs::PathExt as _;
 
 use serde::{Deserialize, Serialize};
 use vis_extension::{CallContext, Error};
@@ -106,11 +107,11 @@ pub fn fingerprint(root: &Path) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     for name in DEPENDENCY_FILES {
         let path = root.join(name);
-        if !path.is_file() {
+        if !path.file_exists() {
             continue;
         }
         // FNV-1a is stable across launches; this stamp is not a security check.
-        let digest = std::fs::read(path).map_or_else(
+        let digest = vis_lang::fs::read(path).map_or_else(
             |_| "unreadable".to_owned(),
             |bytes| {
                 let hash = bytes
@@ -144,7 +145,7 @@ pub struct Stamp {
 /// The stamp of the last successful install, or `None`.
 #[must_use]
 pub fn read_stamp(root: &Path) -> Option<Stamp> {
-    let text = std::fs::read_to_string(stamp_path(root)).ok()?;
+    let text = vis_lang::fs::read_to_string(stamp_path(root)).ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -159,28 +160,28 @@ pub fn write_stamp(
 ) -> std::io::Result<()> {
     let path = stamp_path(root);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        vis_lang::fs::create_dir_all(parent)?;
     }
     let stamp = Stamp {
         tool: tool.to_owned(),
         files: files.clone(),
     };
     let text = serde_json::to_string(&stamp).map_err(std::io::Error::other)?;
-    std::fs::write(path, text)
+    vis_lang::fs::write(path, text)
 }
 
 /// The installer this project uses, from its lock file or its pyproject table.
 #[must_use]
 pub fn installer(root: &Path) -> Option<&'static str> {
-    let pyproject = std::fs::read_to_string(root.join("pyproject.toml")).ok();
-    let is_poetry = root.join("poetry.lock").is_file()
+    let pyproject = vis_lang::fs::read_to_string(root.join("pyproject.toml")).ok();
+    let is_poetry = root.join("poetry.lock").file_exists()
         || pyproject
             .as_deref()
             .is_some_and(|text| text.contains("[tool.poetry"));
     if is_poetry {
         return Some("poetry");
     }
-    if pyproject.is_some() || root.join("uv.lock").is_file() {
+    if pyproject.is_some() || root.join("uv.lock").file_exists() {
         return Some("uv");
     }
     None
@@ -315,7 +316,9 @@ fn save_log(root: &Path, tool: &str, output: &str) -> String {
         .map_or(0, |elapsed| elapsed.as_millis());
     let directory = root.join(".vis");
     let path = directory.join(format!("python-sync-{stamp}.log"));
-    if std::fs::create_dir_all(&directory).is_err() || std::fs::write(&path, output).is_err() {
+    if vis_lang::fs::create_dir_all(&directory).is_err()
+        || vis_lang::fs::write(&path, output).is_err()
+    {
         return String::new();
     }
     let _ = tool;

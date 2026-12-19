@@ -1,9 +1,9 @@
 //! Run the configured formatter on stdin before touching any target file.
 use std::{
     collections::HashSet,
-    fs,
     path::{Component, Path, PathBuf},
 };
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Error, Result};
@@ -55,7 +55,7 @@ impl Formatter {
             Self::Oxfmt => &[".oxfmtrc.json", ".oxfmtrc.jsonc"],
             Self::Prettier => PRETTIER,
         };
-        files.iter().any(|name| dir.join(name).is_file())
+        files.iter().any(|name| dir.join(name).file_exists())
             || self == Self::Prettier
                 && runtime::json(dir.join("package.json"))
                     .get("prettier")
@@ -106,7 +106,7 @@ fn select(dir: &Path) -> Result<(Formatter, String, &Path)> {
         ));
     }
     let root = check::scope(dir)
-        .find(|path| path.join("package.json").is_file() || path.join(".git").exists())
+        .find(|path| path.join("package.json").file_exists() || path.join(".git").entry_exists())
         .unwrap_or(dir);
     Ok((tool, bin, root))
 }
@@ -145,11 +145,11 @@ impl<'a> Plan<'a> {
                 .as_bool()
                 .ok_or_else(|| fault("dry must be a boolean"))
         })?;
-        let base = base.canonicalize()?;
+        let base = base.real()?;
         let cwd = base
             .join(optional_text(args, "cwd")?.unwrap_or_default())
-            .canonicalize()?;
-        if !cwd.starts_with(&base) || !cwd.is_dir() {
+            .real()?;
+        if !cwd.starts_with(&base) || !cwd.dir_exists() {
             return Err(fault("cwd must be a directory inside the session root"));
         }
         let input = if let Some(contents) = optional_text(args, "source")? {
@@ -162,11 +162,11 @@ impl<'a> Plan<'a> {
                 || filename.file_name().is_none()
                 || !filename.starts_with(&base)
                 || filename.components().any(|c| c == Component::ParentDir)
-                || filename.is_dir()
+                || filename.dir_exists()
             {
                 return Err(fault("filename must name a file inside the session root"));
             }
-            let scope = existing_parent(&filename).canonicalize()?;
+            let scope = existing_parent(&filename).real()?;
             if !scope.starts_with(&base) {
                 return Err(fault("filename must name a file inside the session root"));
             }
@@ -188,9 +188,9 @@ impl<'a> Plan<'a> {
                 }
                 let path = cwd
                     .join(&name)
-                    .canonicalize()
+                    .real()
                     .map_err(|error| fault(format!("Cannot open format target {name}: {error}")))?;
-                if !path.starts_with(&base) || !path.is_file() {
+                if !path.starts_with(&base) || !path.file_exists() {
                     return Err(fault(format!(
                         "Format target must be a file inside the session root: {name}"
                     )));
@@ -218,7 +218,7 @@ fn optional_text<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>> {
 fn existing_parent(file: &Path) -> &Path {
     file.ancestors()
         .skip(1)
-        .find(|path| path.is_dir())
+        .find(|path| path.dir_exists())
         .unwrap_or(file)
 }
 
@@ -240,7 +240,7 @@ pub(crate) async fn run(cx: &CallContext, base: &Path, args: &Value) -> Result<F
             let count = paths.len();
             let mut files = Vec::with_capacity(count);
             for path in paths {
-                let before = fs::read_to_string(&path)?;
+                let before = vis_lang::fs::read_to_string(&path)?;
                 let formatted = invoke(cx, &path, &before).await?;
                 if count == 1 {
                     result.command = formatted.command;
@@ -298,8 +298,8 @@ fn finish_files(
 ) -> Result<()> {
     if !dry {
         for file in files.iter().filter(|file| file.before != file.after) {
-            if file.path.canonicalize()? != file.path
-                || fs::read_to_string(&file.path)? != file.before
+            if file.path.real()? != file.path
+                || vis_lang::fs::read_to_string(&file.path)? != file.before
             {
                 return Err(fault(format!(
                     "Format target changed during formatting: {}",
@@ -323,7 +323,7 @@ fn finish_files(
             result.unchanged.push(name);
         } else {
             if !dry {
-                fs::write(&path, &after)?;
+                vis_lang::fs::write(&path, &after)?;
                 result.is_written = true;
             }
             add_lines(result, &before, &after);

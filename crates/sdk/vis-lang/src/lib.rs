@@ -8,6 +8,7 @@
 
 mod changes;
 mod coordination;
+pub mod fs;
 mod present;
 mod project;
 pub mod results;

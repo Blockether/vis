@@ -86,7 +86,7 @@ fn snapshot(
         declaration,
         implementation,
         native_entry,
-        native_args: Vec::new(),
+        built_in: None,
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),

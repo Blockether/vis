@@ -74,16 +74,6 @@ pub fn main(engine: Engine, edition: &'static str) -> ExitCode {
         ui::report(&env, &ui::fail1("each argument must be valid Unicode"));
         return ExitCode::from(2);
     };
-    // A jailed extension worker has no Vis home: it must not reach the launcher.
-    if let Some(result) = vis_gateway_server::extension_worker(&args) {
-        return result.map_or_else(
-            |error| {
-                eprintln!("vis-agent: {error}");
-                ExitCode::from(1)
-            },
-            |()| ExitCode::SUCCESS,
-        );
-    }
     let layout = match paths::Layout::new(&env) {
         Ok(layout) => layout,
         Err(error) => {

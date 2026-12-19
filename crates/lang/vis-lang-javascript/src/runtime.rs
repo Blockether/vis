@@ -5,11 +5,11 @@ use crate::{fault, text};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
 use vis_extension::{CallContext, Error, Result};
+use vis_lang::fs::PathExt as _;
 use vis_lang::{RunError, run as run_tool};
 
 /// The oldest Node that the tools run on: it strips TypeScript types by default.
@@ -32,7 +32,7 @@ const PATH_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
 
 /// The JSON of a file, or an empty value when it is missing or broken.
 pub fn json(file: PathBuf) -> Value {
-    fs::read(file)
+    vis_lang::fs::read(file)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
@@ -56,7 +56,7 @@ pub fn select(root: &Path, requested: &str) -> Result<&'static str> {
 /// The runtime that `root` or its nearest parent up to the repository root declares.
 fn detected(root: &Path) -> &'static str {
     for dir in root.ancestors() {
-        if BUN_LOCKS.iter().any(|name| dir.join(name).exists()) {
+        if BUN_LOCKS.iter().any(|name| dir.join(name).entry_exists()) {
             return "bun";
         }
         let manifest = json(dir.join("package.json"));
@@ -65,8 +65,8 @@ fn detected(root: &Path) -> &'static str {
             return "bun";
         }
         if !manager.is_empty()
-            || OTHER_LOCKS.iter().any(|name| dir.join(name).exists())
-            || dir.join(".git").exists()
+            || OTHER_LOCKS.iter().any(|name| dir.join(name).entry_exists())
+            || dir.join(".git").entry_exists()
         {
             break;
         }
@@ -184,14 +184,14 @@ fn pin_file(root: &Path) -> Option<PathBuf> {
     let mut fallback = None;
     for dir in root.ancestors() {
         let nvmrc = dir.join(PINS[0]);
-        if nvmrc.is_file() {
+        if nvmrc.file_exists() {
             return Some(nvmrc);
         }
         let node_version = dir.join(PINS[1]);
-        if fallback.is_none() && node_version.is_file() {
+        if fallback.is_none() && node_version.file_exists() {
             fallback = Some(node_version);
         }
-        if dir.join(".git").exists() {
+        if dir.join(".git").entry_exists() {
             break;
         }
     }
@@ -207,7 +207,7 @@ fn pin_name(pin: &Path) -> String {
 
 /// The version or alias that a version file names, without its comments.
 fn read_spec(path: &Path) -> std::io::Result<String> {
-    let raw = fs::read_to_string(path)?;
+    let raw = vis_lang::fs::read_to_string(path)?;
     Ok(raw
         .lines()
         .filter_map(|line| {
@@ -222,7 +222,7 @@ fn read_spec(path: &Path) -> std::io::Result<String> {
 fn nvm_home() -> PathBuf {
     ["NVM_DIR", "NVM_HOME"]
         .into_iter()
-        .find_map(|name| std::env::var_os(name).map(PathBuf::from))
+        .find_map(|name| vis_lang::fs::var_os(name).map(PathBuf::from))
         .or_else(|| home().map(|home| home.join(".nvm")))
         .unwrap_or_else(|| PathBuf::from(".nvm"))
 }
@@ -230,15 +230,15 @@ fn nvm_home() -> PathBuf {
 /// The home directory of the user that runs the worker.
 fn home() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(name)
-        .or_else(|| std::env::var_os("HOME"))
+    vis_lang::fs::var_os(name)
+        .or_else(|| vis_lang::fs::var_os("HOME"))
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
 /// The `PATH` that the worker runs with.
 fn path_var() -> String {
-    std::env::var("PATH").unwrap_or_default()
+    vis_lang::fs::var("PATH").unwrap_or_default()
 }
 
 /// The newest installed Node that `spec` names, or `None`.
@@ -249,7 +249,7 @@ fn nvm_binary(home: &Path, spec: &str) -> Option<PathBuf> {
     let mut found: Option<(Vec<u32>, PathBuf)> = None;
     // nvm keeps its versions under `versions/node`; nvm-windows keeps them at home.
     for root in [home.join("versions").join("node"), home.to_path_buf()] {
-        let Ok(entries) = fs::read_dir(&root) else {
+        let Ok(entries) = vis_lang::fs::read_dir(&root) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -325,12 +325,12 @@ fn executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        path.metadata()
+        path.meta()
             .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
-        path.is_file()
+        path.file_exists()
     }
 }
 
@@ -451,7 +451,7 @@ static SEEN: std::sync::Mutex<BTreeMap<String, (Option<std::time::SystemTime>, S
 
 /// When `binary` was last written, or `None` for a name that only `PATH` knows.
 fn stamp(binary: &Path) -> Option<std::time::SystemTime> {
-    binary.metadata().and_then(|meta| meta.modified()).ok()
+    binary.meta().and_then(|meta| meta.modified()).ok()
 }
 
 /// The version that an unchanged `binary` already answered.
@@ -548,7 +548,7 @@ pub fn profile(root: &Path, args: &Value) -> Result<Value> {
         nest_entry(root)?
     } else {
         let named = root.join(wanted);
-        if !named.is_file() {
+        if !named.file_exists() {
             return Err(fault(format!(
                 "{} does not exist. Build the app first, for example with `nest build`.",
                 settle(&named).display()
@@ -576,7 +576,7 @@ fn nest_entry(root: &Path) -> Result<PathBuf> {
         root.join("dist").join(&source_root).join(&entry),
     ];
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    for path in candidates.iter().filter(|path| path.is_file()) {
+    for path in candidates.iter().filter(|path| path.file_exists()) {
         let when = modified(path);
         // A strict comparison keeps the newer layout when both were built at once.
         if newest.as_ref().is_none_or(|(best, _)| when > *best) {
@@ -600,14 +600,14 @@ fn nest_entry(root: &Path) -> Result<PathBuf> {
 
 /// When a file was last written, or the epoch when that is unknown.
 fn modified(path: &Path) -> std::time::SystemTime {
-    path.metadata()
+    path.meta()
         .and_then(|meta| meta.modified())
         .unwrap_or(std::time::UNIX_EPOCH)
 }
 
 /// A path with its symbolic links resolved, or itself when it does not exist.
 fn settle(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    vis_lang::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The variables of a dotenv file: `NAME=value`, optionally after `export`.

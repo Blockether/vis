@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Result};
@@ -38,7 +39,7 @@ pub(crate) fn scope(start: &Path) -> impl Iterator<Item = &Path> {
         if *ended {
             return None;
         }
-        *ended = path.join(".git").exists();
+        *ended = path.join(".git").entry_exists();
         Some(path)
     })
 }
@@ -47,7 +48,7 @@ pub(crate) fn recognized(path: &Path) -> bool {
     MARKERS
         .iter()
         .chain(BIOME_CONFIGS)
-        .any(|marker| path.join(marker).is_file())
+        .any(|marker| path.join(marker).file_exists())
 }
 
 pub(crate) fn binary(root: &Path, name: &str) -> Option<String> {
@@ -58,14 +59,14 @@ pub(crate) fn binary(root: &Path, name: &str) -> Option<String> {
     };
     scope(root)
         .map(|dir| dir.join("node_modules/.bin").join(&name))
-        .find(|bin| bin.is_file())
+        .find(|bin| bin.file_exists())
         .map(|bin| bin.to_string_lossy().into_owned())
 }
 
 fn ts_config(root: &Path) -> Option<PathBuf> {
     scope(root)
         .flat_map(|dir| [dir.join("tsconfig.json"), dir.join("jsconfig.json")])
-        .find(|config| config.is_file())
+        .find(|config| config.file_exists())
 }
 
 /// The configs `tsc --project` must check: the config itself unless it is an
@@ -79,7 +80,7 @@ fn ts_projects(config: &Path) -> Vec<PathBuf> {
             continue;
         }
         seen.push(config.clone());
-        let parsed = std::fs::read_to_string(&config)
+        let parsed = vis_lang::fs::read_to_string(&config)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&jsonc(&text)).ok())
             .unwrap_or_default();
@@ -95,7 +96,7 @@ fn ts_projects(config: &Path) -> Vec<PathBuf> {
                 continue;
             };
             let path = dir.join(path);
-            queue.push(if path.is_dir() {
+            queue.push(if path.dir_exists() {
                 path.join("tsconfig.json")
             } else {
                 path
@@ -177,7 +178,7 @@ fn lint_expected(root: &Path) -> bool {
             || MARKERS
                 .iter()
                 .filter(|name| name.contains("eslint"))
-                .any(|name| dir.join(name).is_file())
+                .any(|name| dir.join(name).file_exists())
     })
 }
 
@@ -261,7 +262,9 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value) -> Result<LintResu
         ran = true;
     } else {
         let expected = scope(root).any(|dir| {
-            BIOME_CONFIGS.iter().any(|name| dir.join(name).is_file())
+            BIOME_CONFIGS
+                .iter()
+                .any(|name| dir.join(name).file_exists())
                 || declares(&runtime::json(dir.join("package.json")), "@biomejs/biome")
         });
         diagnostics.push(coverage(

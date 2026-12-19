@@ -3,6 +3,7 @@
 mod base64;
 mod error;
 pub mod frame;
+mod local;
 mod macros;
 #[cfg(feature = "manifest")]
 pub mod manifest;
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 pub use error::{Error, Fault, Result};
 mod host_exec;
 pub use host_exec::{ExecOutput, HomeMode, HostExec};
+pub use local::{Input, Local, Output, serve_local};
 pub use peer::{CallContext, serve, serve_on};
 #[cfg(feature = "manifest")]
 #[doc(hidden)]

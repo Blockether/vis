@@ -11,7 +11,8 @@ pub use shared::{SharedExtension, SharedPackage};
 use writer::Writer;
 
 use crate::native::{
-    CallbackCancel, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio, Launcher, Package,
+    CallbackCancel, ControlPipes, Error, HostCalls, HostRequest, LaunchPurpose, LaunchStdio,
+    Launcher, Package,
     package::{CommandKind, CommandPaths},
     process::Process,
 };
@@ -51,10 +52,38 @@ const EXTENSION_START: Duration = Duration::from_secs(30);
 const CANCEL: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Debug)]
+/// Start a worker on a thread of this process and return its pipes.
+pub type LocalStart = Arc<dyn Fn() -> io::Result<ControlPipes> + Send + Sync>;
+
+#[derive(Clone)]
 enum Source {
     Runtime(Arc<Package>),
-    Native(PathBuf, Vec<String>),
+    Native(PathBuf),
+    Local(LocalStart),
+}
+
+impl fmt::Debug for Source {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Runtime(package) => out.debug_tuple("Runtime").field(package).finish(),
+            Self::Native(entry) => out.debug_tuple("Native").field(entry).finish(),
+            Self::Local(_) => out.write_str("Local"),
+        }
+    }
+}
+
+/// A local worker has no process to launch.
+struct NoLaunch;
+
+impl Launcher for NoLaunch {
+    fn spawn(
+        &self,
+        _: std::process::Command,
+        _: LaunchPurpose,
+        _: LaunchStdio,
+    ) -> io::Result<Box<dyn crate::native::WorkerProcess>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// The host selects the reviewed release, working directory, scratch and jail.
@@ -113,7 +142,7 @@ impl PackageRuntime {
         namespace: Namespace,
     ) -> Self {
         Self {
-            source: Source::Native(entry, Vec::new()),
+            source: Source::Native(entry),
             root: scratch.clone(),
             scratch,
             launcher,
@@ -123,17 +152,27 @@ impl PackageRuntime {
         }
     }
 
-    /// Pass `args` to a native worker, such as a worker built into the gateway.
-    #[must_use]
-    pub fn with_args(mut self, args: Vec<String>) -> Self {
-        if let Source::Native(_, slot) = &mut self.source {
-            *slot = args;
+    /// A worker on a thread of this process. `start` gives it its own view of
+    /// the session's files before it serves; nothing here confines it.
+    pub fn local(
+        start: LocalStart,
+        scratch: PathBuf,
+        host: Arc<dyn HostCalls>,
+        namespace: Namespace,
+    ) -> Self {
+        Self {
+            source: Source::Local(start),
+            root: scratch.clone(),
+            scratch,
+            launcher: Arc::new(NoLaunch),
+            host,
+            namespace,
+            logs: None,
         }
-        self
     }
 
     pub fn start_native(self) -> RuntimeFuture<'static, Box<dyn RuntimeWorker>> {
-        if !matches!(self.source, Source::Native(..)) {
+        if !matches!(self.source, Source::Native(..) | Source::Local(..)) {
             return Box::pin(async { Err(protocol()) });
         }
         let start = off_thread(move || self.spawn(Role::Extension, Sharing::None));
@@ -157,39 +196,23 @@ impl PackageRuntime {
                     )
                     .map_err(io_fault)?
             }
-            Source::Native(entry, args) => {
+            Source::Native(entry) => {
                 let mut command = std::process::Command::new(entry);
-                command.args(args).env_clear();
+                command.env_clear();
                 command
             }
+            Source::Local(_) => return Err(protocol()),
         })
     }
 
     fn spawn(self, role: Role, sharing: Sharing) -> Result<Worker, Fault> {
-        let deadline = Instant::now() + EXTENSION_START;
-        let mut command = self.command(role)?;
-        command
-            .current_dir(self.root)
-            .env("VIS_HOME", &self.scratch)
-            .env("TMPDIR", &self.scratch)
-            .env("HOME", &self.scratch);
-        let purpose = LaunchPurpose::Extension {
-            run_dir: self.scratch,
+        let (pipes, process) = match &self.source {
+            Source::Local(start) => (start().map_err(io_fault)?, None),
+            Source::Runtime(_) | Source::Native(_) => {
+                let mut process = self.launch(role)?;
+                (process.take_control().map_err(io_fault)?, Some(process))
+            }
         };
-        let stdio = self
-            .logs
-            .as_deref()
-            .map_or_else(LaunchStdio::default, LaunchStdio::worker_logs);
-        let mut process =
-            Process::spawn_package(self.launcher.clone(), command, purpose, stdio, deadline)
-                .map_err(|error| {
-                    crate::log::line(
-                        None,
-                        format_args!("Cannot launch the runtime package: {error}"),
-                    );
-                    start_process_fault(error, "Cannot launch the confined runtime package.")
-                })?;
-        let pipes = process.take_control().map_err(io_fault)?;
         let live = Arc::new(Live {
             writer: Arc::new(Mutex::new(Writer::new(
                 self.launcher.extension_input(pipes.write),
@@ -197,7 +220,7 @@ impl PackageRuntime {
             seq: Arc::default(),
             sharing,
             state: Mutex::new(State::default()),
-            process: Mutex::new(Some(process)),
+            process: Mutex::new(process),
             aborting: AtomicBool::new(false),
             host: self.host,
             namespace: self.namespace,
@@ -216,6 +239,32 @@ impl PackageRuntime {
             })
             .map_err(io_fault)?;
         Ok(Worker(live))
+    }
+
+    fn launch(&self, role: Role) -> Result<Process, Fault> {
+        let deadline = Instant::now() + EXTENSION_START;
+        let mut command = self.command(role)?;
+        command
+            .current_dir(&self.root)
+            .env("VIS_HOME", &self.scratch)
+            .env("TMPDIR", &self.scratch)
+            .env("HOME", &self.scratch);
+        let purpose = LaunchPurpose::Extension {
+            run_dir: self.scratch.clone(),
+        };
+        let stdio = self
+            .logs
+            .as_deref()
+            .map_or_else(LaunchStdio::default, LaunchStdio::worker_logs);
+        Process::spawn_package(self.launcher.clone(), command, purpose, stdio, deadline).map_err(
+            |error| {
+                crate::log::line(
+                    None,
+                    format_args!("Cannot launch the runtime package: {error}"),
+                );
+                start_process_fault(error, "Cannot launch the confined runtime package.")
+            },
+        )
     }
 }
 
@@ -690,6 +739,12 @@ impl Live {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+        // A local worker has no child process to stop. It waits for EOF
+        // while the reply reader holds this Live, including its writer.
+        self.writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close();
     }
 
     fn close_lane(&self, reason: &Fault) -> Vec<CallId> {
@@ -1292,6 +1347,25 @@ mod tests {
             json!({"id":message["id"],"value":{"protocol_version":PROTOCOL_VERSION,"capabilities":[]}}),
         );
         hello.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn dropping_a_local_worker_closes_its_input_and_releases_the_host() {
+        let (live, mut guest, callbacks) = pipe_pair_for(Role::Extension);
+        // Like serve_local, keep the reply pipe open until the host sends EOF.
+        let peer = thread::spawn(move || {
+            let mut line = String::new();
+            let read = guest.0.read_line(&mut line).unwrap();
+            drop(guest);
+            read
+        });
+        drop(Worker(live));
+        assert_eq!(
+            callbacks.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "the reader retained the host after abort"
+        );
+        assert_eq!(peer.join().unwrap(), 0);
     }
 
     #[test]

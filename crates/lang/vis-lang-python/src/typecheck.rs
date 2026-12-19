@@ -1,6 +1,7 @@
 //! Run one installed type checker after Ruff, without creating an environment.
 
 use std::path::{Path, PathBuf};
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_extension::{CallContext, Error};
@@ -37,7 +38,7 @@ impl Checker {
                     .is_some_and(|rest| rest.starts_with([']', '.']))
             })
         };
-        let file = |name| root.join(name).is_file();
+        let file = |name| root.join(name).file_exists();
         match self {
             Self::Pyright => file("pyrightconfig.json") || has_table(pyproject, "tool.pyright"),
             Self::Mypy => {
@@ -63,7 +64,7 @@ impl Checker {
         }
         paths
             .into_iter()
-            .find(|p| p.is_file())
+            .find(|p| p.file_exists())
             .map(|p| p.to_string_lossy().into_owned())
     }
 
@@ -181,8 +182,8 @@ fn diagnostic(
 }
 
 async fn select(cx: &CallContext, root: &Path) -> Result<Option<(Checker, String)>, Error> {
-    let pyproject = std::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
-    let setup_cfg = std::fs::read_to_string(root.join("setup.cfg")).unwrap_or_default();
+    let pyproject = vis_lang::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
+    let setup_cfg = vis_lang::fs::read_to_string(root.join("setup.cfg")).unwrap_or_default();
     let mut order = Checker::ALL;
     order.sort_by_key(|checker| !checker.configured(root, &pyproject, &setup_cfg));
     for checker in order {

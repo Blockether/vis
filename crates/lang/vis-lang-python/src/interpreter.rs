@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use vis_lang::fs::PathExt as _;
 
 use vis_extension::CallContext;
 
@@ -88,7 +89,7 @@ pub fn venv_python(root: &Path) -> Option<PathBuf> {
     for venv in [".venv", "venv"] {
         for name in names {
             let candidate = root.join(venv).join(name);
-            if candidate.is_file() {
+            if candidate.file_exists() {
                 return Some(candidate);
             }
         }
@@ -102,7 +103,7 @@ pub fn venv_python(root: &Path) -> Option<PathBuf> {
 /// out `[tool.uv]` are not a uv project.
 #[must_use]
 pub fn is_uv_marked(root: &Path, pyproject: &str) -> bool {
-    if root.join("uv.lock").is_file() {
+    if root.join("uv.lock").file_exists() {
         return true;
     }
     pyproject.lines().map(str::trim).any(|line| {
@@ -121,7 +122,7 @@ pub fn system_candidates(path: &OsStr) -> Vec<PathBuf> {
         .filter(|directory| {
             !directory
                 .parent()
-                .is_some_and(|parent| parent.join("pyvenv.cfg").is_file())
+                .is_some_and(|parent| parent.join("pyvenv.cfg").file_exists())
         })
         .collect();
     for extra in EXTRA_DIRECTORIES {
@@ -131,7 +132,7 @@ pub fn system_candidates(path: &OsStr) -> Vec<PathBuf> {
     for root in windows_roots() {
         directories.extend(install_dirs(&root));
     }
-    if let Ok(versions) = std::fs::read_dir("/Library/Frameworks/Python.framework/Versions") {
+    if let Ok(versions) = vis_lang::fs::read_dir("/Library/Frameworks/Python.framework/Versions") {
         let mut bins: Vec<PathBuf> = versions
             .filter_map(Result::ok)
             .map(|entry| entry.path().join("bin"))
@@ -144,8 +145,8 @@ pub fn system_candidates(path: &OsStr) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     for directory in directories {
         for candidate in names_in(&directory) {
-            let key = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
-            if candidate.is_file() && seen.insert(key) {
+            let key = vis_lang::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+            if candidate.file_exists() && seen.insert(key) {
                 found.push(candidate);
             }
         }
@@ -157,10 +158,10 @@ pub fn system_candidates(path: &OsStr) -> Vec<PathBuf> {
 /// since a Windows jail runs only those, then the current user.
 #[cfg(windows)]
 fn windows_roots() -> Vec<PathBuf> {
-    let program_files = std::env::var_os("ProgramFiles")
+    let program_files = vis_lang::fs::var_os("ProgramFiles")
         .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
     let mut roots = vec![program_files];
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+    if let Some(local) = vis_lang::fs::var_os("LOCALAPPDATA") {
         roots.push(PathBuf::from(local).join("Programs").join("Python"));
     }
     roots
@@ -172,7 +173,7 @@ fn windows_roots() -> Vec<PathBuf> {
     expect(dead_code, reason = "only Windows has this install layout")
 )]
 fn install_dirs(root: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<(u32, PathBuf)> = std::fs::read_dir(root)
+    let mut found: Vec<(u32, PathBuf)> = vis_lang::fs::read_dir(root)
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
@@ -190,7 +191,7 @@ fn install_dirs(root: &Path) -> Vec<PathBuf> {
 
 /// `python3`, `python3.exe` and every `python3.N` in `directory`, newest first.
 fn names_in(directory: &Path) -> Vec<PathBuf> {
-    let mut versioned: Vec<(u32, PathBuf)> = match std::fs::read_dir(directory) {
+    let mut versioned: Vec<(u32, PathBuf)> = match vis_lang::fs::read_dir(directory) {
         Ok(entries) => entries
             .filter_map(Result::ok)
             .filter_map(|entry| {
@@ -275,13 +276,13 @@ pub(crate) async fn facts(cx: &CallContext, root: &Path) -> Result<Facts, vis_ex
             ..Facts::default()
         });
     }
-    let poetry_lock = root.join("poetry.lock").is_file();
+    let poetry_lock = root.join("poetry.lock").file_exists();
     let poetry = if poetry_lock {
         shell::which(cx, "poetry").await?
     } else {
         None
     };
-    let pyproject = std::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
+    let pyproject = vis_lang::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
     let is_uv = is_uv_marked(root, &pyproject);
     let uv = if is_uv && poetry.is_none() {
         shell::which(cx, "uv").await?
@@ -313,7 +314,7 @@ async fn poetry_executable(
     Ok(done
         .is_ok()
         .then_some(executable)
-        .filter(|path| Path::new(path).is_absolute() && Path::new(path).is_file())
+        .filter(|path| Path::new(path).is_absolute() && Path::new(path).file_exists())
         .map(str::to_owned))
 }
 
@@ -325,7 +326,7 @@ pub async fn system_python(
     cx: &CallContext,
     root: &Path,
 ) -> Result<Vec<String>, vis_extension::Error> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = vis_lang::fs::var_os("PATH").unwrap_or_default();
     let probe = format!("import sys; sys.exit(sys.version_info < (3, {OLDEST_MINOR}))");
     for candidate in system_candidates(&path) {
         // Windows has no interpreter links to resolve, and a verbatim path
@@ -333,7 +334,7 @@ pub async fn system_python(
         #[cfg(windows)]
         let real = candidate;
         #[cfg(not(windows))]
-        let real = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+        let real = vis_lang::fs::canonicalize(&candidate).unwrap_or(candidate);
         let call = vis_lang::run(
             cx,
             [

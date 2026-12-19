@@ -220,9 +220,6 @@ pub fn main() -> io::Result<()> {
 
 /// Run Vis with these arguments. The program name is not one of them.
 pub fn main_with(args: Vec<String>) -> io::Result<()> {
-    if let Some(result) = extension_worker(&args) {
-        return result;
-    }
     if let Some(root) = option_env!("VIS_BUILD_IDENTITY_ROOT") {
         #[cfg(all(
             feature = "identity-bootstrap",
@@ -419,24 +416,6 @@ pub mod native_extension {
     };
 }
 pub use vis_cli;
-
-/// Serve a built-in extension worker when `args` ask for one, before any setup.
-pub fn extension_worker(args: &[String]) -> Option<io::Result<()>> {
-    #[cfg(any(
-        all(
-            any(target_os = "macos", target_os = "linux"),
-            any(target_arch = "aarch64", target_arch = "x86_64")
-        ),
-        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-    ))]
-    if let [flag, name] = args
-        && flag == host::extensions::package::built_in::WORKER_FLAG
-    {
-        return Some(host::extensions::package::built_in::serve(name));
-    }
-    let _ = args;
-    None
-}
 
 /// The name of this program as the shell knows it, for its completion script.
 fn program_name() -> String {

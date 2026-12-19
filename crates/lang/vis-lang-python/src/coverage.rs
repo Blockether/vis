@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vis_extension::{CallContext, Error};
+use vis_lang::fs::PathExt as _;
 
 use serde_json::Value;
 use vis_lang::{CoverageGap, CoverageResult, FileCoverage};
@@ -92,7 +93,7 @@ pub fn is_test_file(path: &str) -> bool {
 /// The lines of a measured file, or none when it cannot be read.
 #[must_use]
 pub fn source(root: &Path, path: &str) -> Vec<String> {
-    std::fs::read_to_string(root.join(path))
+    vis_lang::fs::read_to_string(root.join(path))
         .map(|text| text.lines().map(str::to_owned).collect())
         .unwrap_or_default()
 }
@@ -181,7 +182,7 @@ pub fn branch_gaps(info: &Value, lines: &[String]) -> Vec<CoverageGap> {
 fn name_of(path: &str, root: &Path) -> String {
     let named = PathBuf::from(path);
     if named.has_root() {
-        let resolved = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let resolved = root.real().unwrap_or_else(|_| root.to_path_buf());
         if let Ok(rest) = named
             .strip_prefix(root)
             .or_else(|_| named.strip_prefix(&resolved))
