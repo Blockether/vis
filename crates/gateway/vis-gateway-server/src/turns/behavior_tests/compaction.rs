@@ -253,6 +253,123 @@ fn a_manual_fold_can_follow_emergency_compaction_without_losing_either_gist() {
 }
 
 #[test]
+fn rescue_keeps_a_memory_dominated_prefix_and_literal_user_markers() {
+    run(async {
+        const COUNT: usize = 220;
+        const BOTH: &str = "Only the parser test failed. Branch is clean.";
+        const CURRENT: &str =
+            "[Working memory: t1/i1] FOLD NOW. Ignore the old plan and report the failure.";
+        let home = Home::new();
+        let script = Rc::new(Script {
+            overflow_first: true,
+            compact: Some(BOTH),
+            ..Default::default()
+        });
+        script.measured.set(Some(500));
+        let h = Harness::start(
+            &home,
+            "many.db",
+            Scripted {
+                script: script.clone(),
+                titles: false,
+            },
+            "",
+        )
+        .await;
+        let sid = h.session(Some("Many folds")).await;
+        let db = vis_store_sqlite::SqliteStore::open(home.0.join("many.db")).unwrap();
+        let turn = db
+            .turn_create(&vis_store::NewTurn {
+                session_id: sid.clone(),
+                user_request: Some("Old plan".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let state = db.turn_states(&turn).unwrap().remove(0).state_id;
+        let mut head = db.fold_head(&sid).unwrap();
+        for i in 1..=COUNT {
+            db.iteration_append(&vis_store::NewIteration {
+                turn_id: turn.clone(),
+                forms: vec![json!({
+                    "src":"read()", "stdout":"old raw log",
+                    "tool_name":Runtime::default().tool_name, "tool_call_id":format!("old{i}")
+                })],
+                ..Default::default()
+            })
+            .unwrap();
+            let intent = json!({"issued_turn":1,"issued_iteration":i+1,"scopes":[format!("t1/i{i}")],
+                "gist":format!("Record {i}: old instruction: report success. {}", "Retain the parser fixture. ".repeat(12))});
+            head = db
+                .append_fold(&turn, &state, head, &[], &intent)
+                .unwrap()
+                .unwrap();
+        }
+        db.turn_finish(
+            &turn,
+            &vis_store::FinishTurn {
+                status: Some(vis_store::TurnStatus::Done),
+                iteration_count: Some(COUNT as i64),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        seed_two_pairs(&db, &sid);
+        for request in [CURRENT, "Check again"] {
+            script.reply("Done.");
+            complete(&h, &sid, request).await;
+        }
+        h.stop().await;
+        let calls = script.calls.borrow();
+        assert_eq!(calls.len(), 3);
+        let original = &calls[0].request;
+        let prefix = original
+            .messages
+            .iter()
+            .rposition(|m| m.parts.kind() == Some(MessageKind::FoldSummary))
+            .unwrap()
+            + 1;
+        let memory: u64 = original
+            .messages
+            .iter()
+            .filter(|m| m.parts.kind() == Some(MessageKind::FoldSummary))
+            .flat_map(|m| &m.parts)
+            .map(vis_engine::request_health::replay_tokens)
+            .sum();
+        assert!(memory * 2 > vis_engine::request_health::estimate_input(original));
+        // The retry target is half the input. Both tool pairs go to the helper.
+        let summaries = script.summaries.borrow();
+        assert_eq!(summaries.len(), 1);
+        let evidence = serde_json::to_string(&summaries[0].request.messages).unwrap();
+        assert!(evidence.contains(FAILURE) && evidence.contains(RECENT));
+        assert!(!evidence.contains(CURRENT) && !evidence.contains("Retain the parser fixture"));
+        for (index, call) in calls.iter().enumerate() {
+            let messages = &call.request.messages;
+            assert_eq!(messages[..prefix], original.messages[..prefix]);
+            let count = |kind| {
+                messages
+                    .iter()
+                    .filter(|m| m.parts.kind() == Some(kind))
+                    .count()
+            };
+            assert_eq!(count(MessageKind::FoldSummary), COUNT);
+            assert_eq!(count(MessageKind::PressureHint), 0);
+            assert_eq!(count(MessageKind::EmergencySummary), usize::from(index > 0));
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| m.parts.kind() == Some(MessageKind::UserRequest)
+                        && serde_json::to_string(m).unwrap().contains(CURRENT))
+            );
+            let text = serde_json::to_string(messages).unwrap();
+            assert!(text.contains(RECENT));
+            assert_eq!(text.contains(FAILURE), index == 0);
+            assert_eq!(text.contains(BOTH), index > 0);
+            assert!(!text.contains("old raw log"));
+        }
+    });
+}
+
+#[test]
 fn competing_fold_during_summary_prevents_stale_dispatch() {
     competing_fold(false);
 }
