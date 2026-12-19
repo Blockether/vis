@@ -9,6 +9,7 @@ use vis_crypto::{
 use vis_gateway_core::ports::identity::{IdentityFiles, IdentitySecrets, StoreError};
 use zeroize::Zeroizing;
 
+pub mod headless;
 mod registry;
 pub use registry::{CredentialAnchor, Invitation, Startup};
 

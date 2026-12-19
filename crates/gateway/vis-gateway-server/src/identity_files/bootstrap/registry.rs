@@ -34,11 +34,16 @@ pub struct Startup<'a> {
     pub allow_first_use: bool,
 }
 
-fn lock(slot: &Slot<'_>) -> Result<File, StoreError> {
+fn lock_dir(slot: &Slot<'_>) -> Result<File, StoreError> {
     // Open a new file description even when two callers share LocalFiles.
     let dir = open_at(slot.files.dir.as_raw_fd(), c".", READ | libc::O_DIRECTORY)
         .map_err(|_| Unreadable)?;
     private(&dir, true)?;
+    Ok(dir)
+}
+
+fn lock(slot: &Slot<'_>) -> Result<File, StoreError> {
+    let dir = lock_dir(slot)?;
     dir.lock().map_err(|_| Unreadable)?;
     Ok(dir)
 }
@@ -136,6 +141,13 @@ impl Startup<'_> {
     }
 
     fn lock_slots(&self) -> Result<(File, Option<File>), StoreError> {
+        self.lock_with(lock)
+    }
+
+    fn lock_with(
+        &self,
+        lock: impl Fn(&Slot<'_>) -> Result<File, StoreError>,
+    ) -> Result<(File, Option<File>), StoreError> {
         self.gateway.check(Custodian::Gateway)?;
         Ok(if let Some(slot) = &self.local {
             slot.check(Custodian::Human)?;
@@ -161,6 +173,17 @@ impl Startup<'_> {
         }
         let (gateway, _owner) = self.lock_slots()?;
         self.open_locked(&gateway, store, self.allow_first_use)
+    }
+
+    // The headless host has already checked its home. Never retain delivered
+    // keys while waiting for another process to release an installation lock.
+    pub(super) fn try_open_external(&self) -> Result<Installation, StoreError> {
+        let (gateway, _owner) = self.lock_with(|slot| {
+            let dir = lock_dir(slot)?;
+            dir.try_lock().map_err(|_| Conflict)?;
+            Ok(dir)
+        })?;
+        self.open_locked(&gateway, KeyStore::External, self.allow_first_use)
     }
 
     fn open_locked(
