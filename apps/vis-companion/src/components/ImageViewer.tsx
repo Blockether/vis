@@ -41,8 +41,8 @@ import {
 import { useFileActions } from './Media';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
-import { dropdownSurface } from '@/components/ui/dropdown-menu-variants';
-import { COMPACT_MENU } from '@/components/ui/menu-sizes';
+import { dropdownRow } from '@/components/ui/dropdown-menu-variants';
+import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { CropFrame } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
@@ -235,8 +235,8 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | SelectionPanel | null>(null);
-  const localPanel = panel === 'selection' || panel === 'selection-colour' || panel === 'selection-width' ? panel : null;
+  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | null>(null);
+  const selectionOpen = panel === 'selection';
   const deleteSelection = useCallback(() => {
     annotationRef.current?.deleteSelection();
     setPanel(null);
@@ -442,16 +442,16 @@ export function ImageViewer({
 
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
   const widthSlider = editable && (
-    <WidthSlider compact={panel === 'selection-width'} size={selection?.size ?? penSize} onSize={(size, continuing) => {
+    <WidthSlider compact={selectionOpen} size={selection?.size ?? penSize} onSize={(size, continuing) => {
       if (selection) annotationRef.current?.styleSelection({ size }, continuing);
       else setPenSize(size);
     }} />
   );
   const colours = (
-    <ColorPicker compact={panel === 'selection-colour'} color={activeColor} onColor={(colour) => {
+    <ColorPicker compact={selectionOpen} color={activeColor} onColor={(colour) => {
       if (selection) annotationRef.current?.styleSelection({ color: colour });
       else setPenColor(colour);
-      setPanel(null);
+      if (!selectionOpen) setPanel(null);
     }} />
   );
   const viewer = (
@@ -520,7 +520,7 @@ export function ImageViewer({
                 size={penSize}
                 onSelectionChange={(style) => {
                   setSelection(style);
-                  if (!style && localPanel) setPanel(null);
+                  if (!style && selectionOpen) setPanel(null);
                 }}
                 onStrokesChange={setStrokeCount}
                 onUndoChange={setCanUndo}
@@ -534,9 +534,8 @@ export function ImageViewer({
         </div>
 
         {selection && (
-          <SelectionTools panel={localPanel} onPanel={setPanel} onDelete={deleteSelection}>
-            {panel === 'selection-colour' ? colours : widthSlider}
-          </SelectionTools>
+          <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
+            colours={colours} widthSlider={widthSlider} />
         )}
 
         {crop ? (
@@ -604,7 +603,7 @@ export function ImageViewer({
             <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
               <div hidden={panel !== 'settings'} className="absolute bottom-full left-1/2 mb-6 w-[min(22rem,94cqw)] -translate-x-1/2">
                 <div className="border border-dialog-edge bg-panel/95 px-4 py-2 shadow-float backdrop-blur-md">
-                  {panel !== 'selection-width' && widthSlider}
+                  {!selectionOpen && widthSlider}
                   <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
                     <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
                       <span ref={labelRef}>{Math.round(scale * 100)}%</span>
@@ -612,7 +611,7 @@ export function ImageViewer({
                   </EditorSlider>
                 </div>
               </div>
-              {editable && panel !== 'selection-colour' && (
+              {editable && !selectionOpen && (
                 <div hidden={panel !== 'colour'} className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2">
                   {colours}
                 </div>
@@ -669,17 +668,15 @@ export function ImageViewer({
   return createPortal(viewer, host);
 }
 
-type SelectionPanel = 'selection' | 'selection-colour' | 'selection-width';
-
-function SelectionTools({ panel, onPanel, onDelete, children }: {
-  panel: SelectionPanel | null;
-  onPanel: (panel: SelectionPanel | null) => void;
+function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
+  open: boolean;
+  onToggle: () => void;
   onDelete: () => void;
-  children: ReactNode;
+  colours: ReactNode;
+  widthSlider: ReactNode;
 }) {
   const toolbar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const menuHeight = useRef(0);
   useLayoutEffect(() => {
     const action = toolbar.current;
     const viewer = action?.parentElement;
@@ -702,9 +699,7 @@ function SelectionTools({ panel, onPanel, onDelete, children }: {
       const list = menu.current;
       if (list) {
         const left = Math.max(8, Math.min(x - 8, frame.width - list.offsetWidth - 8));
-        // Keep the same origin when the shorter palette or slider replaces the menu.
-        if (panel === 'selection') menuHeight.current = list.offsetHeight;
-        const height = Math.max(menuHeight.current, list.offsetHeight);
+        const height = list.offsetHeight;
         const below = y + 24;
         const above = y - 24 - height;
         const maxTop = frame.height - 64 - height;
@@ -724,30 +719,31 @@ function SelectionTools({ panel, onPanel, onDelete, children }: {
       changes.disconnect();
       resize.disconnect();
     };
-  }, [panel]);
+  }, [open]);
 
   return (
     <div ref={toolbar} className="absolute">
       <Button nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
-        aria-expanded={!!panel} className="after:size-8" onClick={() => onPanel(panel ? null : 'selection')}>
+        aria-expanded={open} className="after:size-8" onClick={onToggle}>
         <MoreIcon className="size-4" />
       </Button>
-      {panel && (
-        <div ref={menu} className="absolute z-10 max-w-[calc(100cqw-1rem)]" style={{ width: COMPACT_MENU.width }}>
-          {panel === 'selection' ? (
-            <DropdownMenuContent size="sm" label="Selection tools" className="w-full">
-              <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Colour" aria-label="Selection colour"
-                icon={<PaletteIcon className="size-4" />} isNavigation onSelect={() => onPanel('selection-colour')} />
-              <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Stroke width" aria-label="Selection stroke width"
-                icon={<EditorAdjustmentsIcon className="size-4" />} isNavigation onSelect={() => onPanel('selection-width')} />
-              <DropdownMenuSeparator className={COMPACT_MENU.separator} />
-              <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
-                icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
-            </DropdownMenuContent>
-          ) : (
-            <div className={cn(dropdownSurface, 'grid min-h-11 items-center px-2')}>{children}</div>
-          )}
-        </div>
+      {open && (
+        <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
+          className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)]')}>
+          <div className={cn(dropdownRow, 'min-h-11 mouse:min-h-8')}>
+            <PaletteIcon className="size-3 text-dialog-hint" />
+            <span className="w-20 shrink-0">Colour</span>
+            {colours}
+          </div>
+          <div className={cn(dropdownRow, 'py-0 mouse:py-0')}>
+            <EditorAdjustmentsIcon className="size-3 text-dialog-hint" />
+            <span className="w-20 shrink-0">Stroke width</span>
+            {widthSlider}
+          </div>
+          <DropdownMenuSeparator className={COMPACT_MENU.separator} />
+          <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
+            icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
+        </DropdownMenuContent>
       )}
     </div>
   );

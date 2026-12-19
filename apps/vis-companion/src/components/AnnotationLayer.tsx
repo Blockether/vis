@@ -31,6 +31,7 @@ import {
   TextToolIcon,
   UndoIcon,
 } from './icons';
+import { RangeSlider } from '@/components/ui/range-slider';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -828,7 +829,7 @@ export function ColorPicker({ color, onColor, compact }: { compact?: boolean; co
     <div
       role="group"
       aria-label="Pen colours"
-      className={cn('flex items-center', compact ? 'justify-between' : 'gap-4')}
+      className={cn('flex items-center', compact ? 'min-w-0 flex-1 justify-between gap-2 flex-wrap [&>*]:size-5' : 'gap-4')}
     >
       <label
         title="Custom colour"
@@ -882,14 +883,13 @@ export function EditorSlider({
   const dragging = useRef<'start' | 'moving' | null>(null);
   const end = () => { dragging.current = null; };
   return (
-    <div className="flex h-11 min-w-0 flex-1 items-center gap-3 text-sm text-dialog-hint">
+    <div className={cn('flex min-w-0 flex-1 items-center text-sm text-dialog-hint', compact ? 'gap-2' : 'h-11 gap-3')}>
       <span className={compact ? 'sr-only' : 'w-24 shrink-0'}>{label}</span>
-      <input
-        type="range"
+      <RangeSlider
+        className="flex-1"
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}
-        className="h-10 min-w-0 flex-1 appearance-none bg-transparent bg-[linear-gradient(var(--color-dialog-hint),var(--color-dialog-hint))] bg-size-[100%_2px] bg-center bg-no-repeat [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:bg-accent [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:rounded-none [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-accent"
         min={min}
         max={max}
         step={step}
@@ -905,7 +905,7 @@ export function EditorSlider({
           if (dragging.current) dragging.current = 'moving';
         }}
       />
-      <span className="w-12 text-right font-mono text-xs tabular-nums text-white">{children ?? valueText}</span>
+      <span className={cn('text-right font-mono text-xs tabular-nums text-white', compact ? 'w-8' : 'w-12')}>{children ?? valueText}</span>
     </div>
   );
 }
