@@ -106,6 +106,33 @@ impl<R: Approved> Authority<R> {
         state.db.revoke(client(target)?).map_err(|_| Invalid)
     }
 
+    /// Host-only restart repair. Never adopt a log as an approval or walk a
+    /// gap: SQLite accepts only the direct child of its anchored head.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn reconcile(
+        &self,
+        target: Target,
+        log: &crate::identity_files::bootstrap::ClientLog,
+    ) -> Result<(), Invalid> {
+        let State { db, registry } = &mut *self.lock()?;
+        let history = log.history().map_err(|_| Invalid)?;
+        if log.gateway() != target.gateway
+            || registry.gateway() != target.gateway
+            || registry.approved(target.client)? != target
+            || history.id() != target.client
+        {
+            return Err(Invalid);
+        }
+        let c = client(target)?;
+        db.generation(c, None).map_err(|_| Invalid)?;
+        Self::check_reservations(registry, history)?;
+        if history.heads() == [db.client_head(c).map_err(|_| Invalid)?] {
+            return Ok(());
+        }
+        let record = log.last_rotation().map_err(|_| Invalid)?;
+        db.rotate(c, history, &record).map_err(|_| Invalid)
+    }
+
     /// The journal owns the decision and reserves new keys on append. If
     /// projection fails, the old history fails the journal check and the new
     /// one fails the ledger check until trusted reconciliation.
@@ -128,14 +155,19 @@ impl<R: Approved> Authority<R> {
         }
         db.generation(c, None).map_err(|_| Invalid)?;
         history.apply(registry, record)?;
+        Self::check_reservations(registry, history)?;
+        db.rotate(c, history, record).map_err(|_| Invalid)
+    }
+
+    fn check_reservations(registry: &R, history: &History) -> Result<(), Invalid> {
         if history.active(registry).is_none() {
             return Err(Invalid);
         }
         for key in history.key_fingerprints() {
-            if registry.key_owner(key)? != Some(target.client) {
+            if registry.key_owner(key)? != Some(history.id()) {
                 return Err(Invalid);
             }
         }
-        db.rotate(c, history, record).map_err(|_| Invalid)
+        Ok(())
     }
 }

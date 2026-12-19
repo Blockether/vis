@@ -113,6 +113,138 @@ fn journal_ahead_of_ledger_blocks_both_client_histories() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn reconcile_only_one_approved_rotation_after_restart() {
+    for gap in [false, true] {
+        reconcile_after_restart(gap);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn reconcile_after_restart(gap: bool) {
+    use crate::{client_proof::authority::Authority, identity_files::bootstrap::ClientLog};
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    let (_, dir) = crate::host::runtime::scratch::create("vis-auth-").unwrap();
+    let root = dir.join("log");
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let mut db = ledger(&dir).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let human = history(Kind::Human, 3, 4);
+    let old = history(Kind::Client, 5, 6);
+    let other = history(Kind::Client, 7, 8);
+    let mut registry = host(&gateway);
+    let a = Parties {
+        gateway: &gateway,
+        human: &human,
+        client: &old,
+    };
+    let b = Parties {
+        client: &other,
+        ..a
+    };
+    let t = enroll(&mut db, &mut registry, &a, 5);
+    let u = enroll(&mut db, &mut registry, &b, 7);
+    let c = client(t).unwrap();
+    let mut login = |target, parties: &Parties<'_>, seed| {
+        let pending = Exchange::issue(&db, target, parties, &registry, None).unwrap();
+        finish(pending, &mut db, parties, &registry, seed).unwrap()
+    };
+    let original = login(t, &a, 5);
+    let unrelated = login(u, &b, 7);
+    let generation = db.generation(c, None).unwrap();
+    drop(db);
+    let open = || {
+        ClientLog::open(
+            &root,
+            t.gateway,
+            super::super::verified_genesis(Kind::Client, pair(5), pair(6)),
+        )
+        .unwrap()
+    };
+    ClientLog::provision(&root, t.gateway, t.client).unwrap();
+    let mut log = open();
+    let mut live = history(Kind::Client, 5, 6);
+    let r = live.sign(&registry, &pair(5), &pair(9), None).unwrap();
+    log.rotate(|| &r).unwrap();
+    drop(log);
+    let log = open();
+    let stale = Authority::new(ledger(&dir).unwrap(), registry);
+    assert!(stale.reconcile(t, &log).is_err());
+    drop(stale);
+    let restore = || {
+        let db = ledger(&dir).unwrap();
+        let mut registry = host(&gateway);
+        for (target, parties) in [(t, &a), (u, &b)] {
+            let row = restore_approval(&db, target, parties, &registry).unwrap();
+            registry.insert(&row).unwrap();
+        }
+        (db, registry)
+    };
+    let (db, mut missing) = restore();
+    let mut unreserved = history(Kind::Client, 5, 6);
+    unreserved.apply(&mut missing, &r).unwrap();
+    let key = *r.change.identity.ed.fingerprint().as_bytes();
+    assert_eq!(missing.rows[0].components.remove(&key), Some(t.client));
+    assert!(log.history().unwrap().active(&missing).is_some());
+    assert_eq!(missing.key_owner(key), Ok(None));
+    let incomplete = Authority::new(db, missing);
+    assert!(incomplete.reconcile(t, &log).is_err());
+    drop(incomplete);
+    let (db, mut registry) = restore();
+    live.apply(&mut registry, &r).unwrap();
+    let authority = Authority::new(db, registry);
+    let current = Parties {
+        client: log.history().unwrap(),
+        ..a
+    };
+    assert!(authority.reconcile(u, &log).is_err());
+    let fail = dir.join("fail-advance");
+    fs::write(&fail, []).unwrap();
+    assert!(authority.reconcile(t, &log).is_err());
+    assert!(authority.issue(t, &current, None).is_err());
+    fs::remove_file(fail).unwrap();
+    authority.reconcile(t, &log).unwrap();
+    authority.reconcile(t, &log).unwrap();
+    assert!(authority.issue(t, &a, None).is_err());
+    assert!(authority.issue(t, &current, Some(&original)).is_err());
+    authority.issue(t, &current, None).unwrap();
+    authority
+        .dispatch(&unrelated, u, &b, || Ok(|| Ok(())))
+        .unwrap();
+    drop(authority);
+    let (db, mut registry) = restore();
+    assert_eq!(db.generation(c, None).unwrap(), generation + 1);
+    assert_eq!(db.rotations(c).unwrap().len(), 1);
+    let mut replay = history(Kind::Client, 5, 6);
+    replay.apply(&mut registry, &r).unwrap();
+    let mut log = log;
+    if gap {
+        for seed in [9, 10] {
+            let next = replay
+                .sign(&registry, &pair(seed), &pair(seed + 1), None)
+                .unwrap();
+            log.rotate(|| &next).unwrap();
+            replay.apply(&mut registry, &next).unwrap();
+        }
+    }
+    let authority = Authority::new(db, registry);
+    if gap {
+        assert!(authority.reconcile(t, &log).is_err());
+    } else {
+        authority.reconcile(t, &log).unwrap();
+    }
+    authority.revoke(t).unwrap();
+    assert!(authority.reconcile(t, &log).is_err());
+    authority
+        .dispatch(&unrelated, u, &b, || Ok(|| Ok(())))
+        .unwrap();
+    drop(authority);
+    drop(log);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn dispatch_excludes_rotation_logout_and_revocation() {
     use crate::client_proof::authority::Authority;

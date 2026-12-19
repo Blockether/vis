@@ -112,6 +112,7 @@ impl Slot {
 
 pub struct ClientLog {
     slot: Slot,
+    gateway: IdentityId,
     history: History,
     seal: Head,
     digest: Head,
@@ -165,6 +166,7 @@ impl ClientLog {
         history.active(&stage).ok_or(Corrupt)?;
         Ok(Self {
             slot,
+            gateway,
             history,
             seal,
             digest: sha256(&bytes),
@@ -184,6 +186,16 @@ impl ClientLog {
     pub fn history(&self) -> Result<&History, StoreError> {
         self.checked()?;
         Ok(&self.history)
+    }
+    pub(crate) fn gateway(&self) -> IdentityId {
+        self.gateway
+    }
+    /// Read only the tail of the exact snapshot verified on open or append.
+    pub(crate) fn last_rotation(&self) -> Result<Record, StoreError> {
+        let bytes = self.checked()?;
+        let records = bytes[96..].strip_suffix(b"\n").ok_or(Conflict)?;
+        let last = records.rsplit(|b| *b == b'\n').next().ok_or(Corrupt)?;
+        Record::decode_rotation(last).map_err(|_| Corrupt)
     }
     pub fn current(&self, id: IdentityId, seal: Head) -> bool {
         self.history.id() == id && self.seal == seal && self.checked().is_ok()
