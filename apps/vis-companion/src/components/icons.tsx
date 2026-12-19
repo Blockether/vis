@@ -518,9 +518,25 @@ export function RedoIcon({ className }: { className?: string }) {
   return <Mark icon={Redo2} className={className} />;
 }
 
-/** The editor tool that moves the picture instead of marking it. */
+// Match the pen's 20-unit ink span and 2-unit stroke in a 24-unit view box.
+// The pointer, T and sliders have different built-in margins in Lucide.
+function EditorGlyph({ icon: Icon, span, center = 12, className }: {
+  icon: LucideIcon;
+  span: number;
+  center?: number;
+  className?: string;
+}) {
+  const size = span * 24 / 20;
+  const start = center - size / 2;
+  return <Icon aria-hidden="true" className={className} viewBox={`${start} ${start} ${size} ${size}`} strokeWidth={span / 10} />;
+}
+
+export function EditorAdjustmentsIcon({ className }: { className?: string }) {
+  return <EditorGlyph icon={SlidersHorizontal} span={18} className={className} />;
+}
+
 export function SelectToolIcon({ className }: { className?: string }) {
-  return <Mark icon={MousePointer2} className={className} />;
+  return <EditorGlyph icon={MousePointer2} span={17} center={12.5} className={className} />;
 }
 
 /** The editor pen. */
@@ -530,7 +546,7 @@ export function PenToolIcon({ className }: { className?: string }) {
 
 /** The editor tool that writes text on a picture. */
 export function TextToolIcon({ className }: { className?: string }) {
-  return <Mark icon={Type} className={className} />;
+  return <EditorGlyph icon={Type} span={16} className={className} />;
 }
 
 /** The editor tool that draws a rectangle. */

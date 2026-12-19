@@ -32,7 +32,7 @@ import {
   CloseIcon,
   CopyIcon,
   MoreIcon,
-  ViewOptionsIcon,
+  EditorAdjustmentsIcon,
   TrimIcon,
 } from './icons';
 import { useFileActions } from './Media';
@@ -478,6 +478,7 @@ export function ImageViewer({
                 active={drawing}
                 color={penColor}
                 tool={tool}
+                zoom={scale}
                 size={penSize}
                 onStrokesChange={setStrokeCount}
                 onUndoChange={setCanUndo}
@@ -604,12 +605,12 @@ export function ImageViewer({
                       <TrimIcon className="size-4" />
                     </Button>
                     <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-                      <span className="size-4 border border-edge-strong" style={{ backgroundColor: penColor }} />
+                      <span className="size-4 scale-[0.875] border border-edge-strong" style={{ backgroundColor: penColor }} />
                     </Button>
                   </>
                 )}
                 <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
-                  <ViewOptionsIcon className="size-4" />
+                  <EditorAdjustmentsIcon className="size-4" />
                 </Button>
               </div>
             </div>

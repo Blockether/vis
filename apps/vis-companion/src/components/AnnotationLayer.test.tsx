@@ -189,6 +189,40 @@ describe('the other tools', () => {
     return { ref, canvas: layer(), render };
   }
 
+  it('resizes a selected pen mark from the corner and undoes the resize alone', () => {
+    const { ref, canvas, render } = sheet('pen');
+    draw(canvas, [[20, 40], [100, 60]]);
+    render('select');
+    draw(canvas, [[60, 50]]);
+    const box = () => host.querySelector<HTMLElement>('[aria-label="Selected annotation"]')!;
+    expect(box().querySelectorAll('[data-handle]')).toHaveLength(4);
+    const before = box().style.width;
+    draw(canvas, [[102, 62], [122, 72], [142, 82]]);
+    expect(parseFloat(box().style.width)).toBeCloseTo(parseFloat(before) + 20);
+    act(() => surface(ref).undo());
+    draw(canvas, [[60, 50]]);
+    expect(box().style.width).toBe(before);
+    act(() => surface(ref).redo());
+    draw(canvas, [[80, 60]]);
+    expect(parseFloat(box().style.width)).toBeCloseTo(parseFloat(before) + 20);
+  });
+
+  it('gives a dot distinct handles and cancels a resize when a pinch starts', () => {
+    const { ref, canvas, render } = sheet('pen');
+    draw(canvas, [[80, 80]]);
+    render('select');
+    draw(canvas, [[80, 80]]);
+    const box = () => host.querySelector<HTMLElement>('[aria-label="Selected annotation"]')!;
+    expect(box().style.minHeight).toBe('24px');
+    const before = box().style.width;
+    pointer(canvas, 'pointerdown', 68, 68);
+    pointer(canvas, 'pointermove', 48, 48);
+    expect(parseFloat(box().style.width)).toBeGreaterThan(parseFloat(before));
+    act(() => surface(ref).cancelStroke());
+    draw(canvas, [[80, 80]]);
+    expect(box().style.width).toBe(before);
+  });
+
   it('erases the mark it touches, and undo puts it back', () => {
     const changed = vi.fn();
     const { ref, canvas, render } = sheet('pen', changed);

@@ -22,7 +22,7 @@ import {
   type Stroke,
   type Tool,
 } from '../lib/annotate';
-import type { Point } from '../lib/zoom-pan';
+import type { Point, Rect } from '../lib/zoom-pan';
 import {
   EraserToolIcon,
   PenToolIcon,
@@ -96,6 +96,7 @@ export function AnnotationLayer({
   active,
   color,
   tool = 'pen',
+  zoom = 1,
   size = 1,
   className = '',
   label = 'Drawing layer',
@@ -109,6 +110,7 @@ export function AnnotationLayer({
   /** A CSS colour. */
   color: string;
   tool?: Tool;
+  zoom?: number;
   /** The width slider: 1 is the nib the picture's size gives. */
   size?: number;
   className?: string;
@@ -121,9 +123,13 @@ export function AnnotationLayer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const original = useRef<{ width: number; height: number; strokes: Stroke[] } | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
-  const moving = useRef<{ index: number; origin: Point; stroke: Stroke; changed: boolean } | null>(null);
+  const moving = useRef<{
+    index: number; origin: Point; stroke: Stroke; changed: boolean; resize?: Resize;
+  } | null>(null);
+  const selection = useRef<Stroke | null>(null);
   const [selected, setSelected] = useState<{ stroke: Stroke; width: number; height: number } | null>(null);
   function select(stroke: Stroke | null) {
+    selection.current = stroke;
     const canvas = canvasRef.current;
     setSelected(stroke && canvas ? { stroke, width: canvas.width, height: canvas.height } : null);
   }
@@ -237,7 +243,17 @@ export function AnnotationLayer({
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
     if (hand === 'select') {
-      const radius = 10 * canvas.width / canvas.getBoundingClientRect().width;
+      const pixel = canvas.width / canvas.getBoundingClientRect().width;
+      const radius = 10 * pixel;
+      const selectedStroke = selection.current;
+      if (selectedStroke) {
+        const resize = resizeAt(selectedStroke, point, pixel);
+        const index = strokesRef.current.indexOf(selectedStroke);
+        if (resize && index >= 0) {
+          moving.current = { index, origin: point, stroke: selectedStroke, changed: false, resize };
+          return true;
+        }
+      }
       let index = strokesRef.current.length - 1;
       while (index >= 0 && !touchesStroke(strokesRef.current[index], point, radius)) index--;
       const stroke = strokesRef.current[index];
@@ -293,7 +309,9 @@ export function AnnotationLayer({
         remember();
         drag.changed = true;
       }
-      const moved = { ...drag.stroke, points: drag.stroke.points.map(({ x, y }) => ({ x: x + dx, y: y + dy })) };
+      const moved = drag.resize
+        ? resizeMark(drag.stroke, drag.resize, dx, dy)
+        : { ...drag.stroke, points: drag.stroke.points.map(({ x, y }) => ({ x: x + dx, y: y + dy })) };
       strokesRef.current[drag.index] = moved;
       select(moved);
       paint();
@@ -517,7 +535,7 @@ export function AnnotationLayer({
         onPointerCancel={finish}
       />
       {selected && active && tool === 'select' && (
-        <SelectionBox {...selected} />
+        <SelectionBox {...selected} zoom={zoom} />
       )}
       {draft ? (
         <textarea
@@ -546,7 +564,10 @@ export function AnnotationLayer({
   );
 }
 
-function SelectionBox({ stroke, ...canvas }: { stroke: Stroke; width: number; height: number }) {
+const corners = ['nw', 'ne', 'sw', 'se'] as const;
+type Resize = { anchor: Point; span: Point; direction: Point };
+
+function markBounds(stroke: Stroke): Rect {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const { x, y } of stroke.points) {
     left = Math.min(left, x);
@@ -559,14 +580,82 @@ function SelectionBox({ stroke, ...canvas }: { stroke: Stroke; width: number; he
     right += Math.max(...lines.map((line) => line.length)) * textSizeFor(stroke) * 0.6;
     bottom += lines.length * textSizeFor(stroke) * 1.2;
   }
-  const pad = stroke.width / 2;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** Pick the nearest corner in screen space, even for narrow strokes. */
+function resizeAt(stroke: Stroke, point: Point, pixel: number): Resize | undefined {
+  let reach = 12 * pixel;
+  const box = markBounds(stroke);
+  // Reserve the centre of even a tiny mark for moving it.
+  if (Math.hypot(point.x - box.x - box.width / 2, point.y - box.y - box.height / 2) < reach / 2) return;
+  let nearest: Resize | undefined;
+  const xPad = Math.max(stroke.width / 2, reach - box.width / 2);
+  const yPad = Math.max(stroke.width / 2, reach - box.height / 2);
+  for (const corner of corners) {
+    const east = corner[1] === 'e';
+    const south = corner[0] === 's';
+    const x = box.x + (east ? box.width + xPad : -xPad);
+    const y = box.y + (south ? box.height + yPad : -yPad);
+    const distance = Math.hypot(point.x - x, point.y - y);
+    if (distance > reach) continue;
+    reach = distance;
+    nearest = {
+      direction: { x: east ? 1 : -1, y: south ? 1 : -1 },
+      anchor: { x: box.x + (east ? 0 : box.width), y: box.y + (south ? 0 : box.height) },
+      span: { x: east ? box.width : -box.width, y: south ? box.height : -box.height },
+    };
+  }
+  return nearest;
+}
+
+/** Always transform the original points so a drag cannot accumulate rounding errors. */
+function resizeMark(stroke: Stroke, { anchor, span, direction }: Resize, dx: number, dy: number): Stroke {
+  const length = span.x ** 2 + span.y ** 2;
+  if (!length) {
+    const width = Math.max(1, stroke.width + dx * direction.x + dy * direction.y);
+    return { ...stroke, width };
+  }
+  const factor = Math.max(0.01, 1 + (dx * span.x + dy * span.y) / length);
+  const text = stroke.kind === 'text';
+  const width = text ? Math.max(2, stroke.width * factor) : stroke.width;
+  const sx = text ? width / stroke.width : span.x ? Math.max(0.01, 1 + dx / span.x) : 1;
+  const sy = text ? width / stroke.width : span.y ? Math.max(0.01, 1 + dy / span.y) : 1;
+  return {
+    ...stroke, width,
+    points: stroke.points.map(({ x, y }) => ({
+      x: anchor.x + (x - anchor.x) * sx,
+      y: anchor.y + (y - anchor.y) * sy,
+    })),
+  };
+}
+
+function SelectionBox({ stroke, width, height, zoom }: { stroke: Stroke; width: number; height: number; zoom: number }) {
+  const box = markBounds(stroke);
   return (
-    <div role="img" aria-label="Selected annotation" className="pointer-events-none absolute outline-2 outline-offset-2 outline-accent" style={{
-      left: ((left - pad) / canvas.width) * 100 + '%',
-      top: ((top - pad) / canvas.height) * 100 + '%',
-      width: ((right - left + 2 * pad) / canvas.width) * 100 + '%',
-      height: ((bottom - top + 2 * pad) / canvas.height) * 100 + '%',
-    }} />
+    <div role="img" aria-label="Selected annotation" className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 outline-accent" style={{
+      left: ((box.x + box.width / 2) / width) * 100 + '%',
+      top: ((box.y + box.height / 2) / height) * 100 + '%',
+      width: ((box.width + stroke.width) / width) * 100 + '%',
+      height: ((box.height + stroke.width) / height) * 100 + '%',
+      minWidth: 24 / zoom,
+      minHeight: 24 / zoom,
+      outlineStyle: 'solid',
+      outlineWidth: 1 / zoom,
+    }}>
+      {corners.map((corner) => (
+        <span key={corner} data-handle={corner} aria-hidden="true"
+          className="pointer-events-auto absolute grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center"
+          style={{
+            top: corner[0] === 'n' ? 0 : '100%',
+            left: corner[1] === 'w' ? 0 : '100%',
+            cursor: corner + '-resize',
+            transform: `scale(${1 / zoom})`,
+          }}>
+          <span className="size-2 border border-panel bg-accent" />
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -581,8 +670,8 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
 const CHOSEN = 'aria-pressed:text-accent-ink';
 
 const figures = [
-  { tool: 'shape', label: 'Rectangle', path: 'M3 5H21V19H3Z' },
-  { tool: 'ellipse', label: 'Ellipse', path: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0' },
+  { tool: 'shape', label: 'Rectangle', path: 'M2 3H22V21H2Z' },
+  { tool: 'ellipse', label: 'Ellipse', path: 'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0' },
   { tool: 'triangle', label: 'Triangle', path: 'M12 3L22 20H2Z' },
 ] as const;
 
