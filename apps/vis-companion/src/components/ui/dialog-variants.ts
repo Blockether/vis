@@ -24,7 +24,7 @@ export const dialogVariants = cva('flex w-full flex-col', {
 });
 
 export const dialogHeaderVariants = cva(
-  'flex min-h-8 shrink-0 items-stretch overflow-hidden border-b border-edge bg-[color:light-dark(white,var(--surface))] text-foreground',
+  'flex min-h-8 shrink-0 items-stretch overflow-hidden border-b border-edge bg-panel-2 text-dialog-hint',
   {
     variants: {
       isUnderNotch: { true: 'box-content pt-[env(safe-area-inset-top)] sm:pt-0' },

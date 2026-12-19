@@ -193,7 +193,7 @@ export const CloseButton = forwardRef<HTMLButtonElement, CloseButtonProps>(funct
   return (
     <Button ref={ref} data-slot="close-button" variant="close" size={size} aria-label={label} title={label} {...props}>
       {size === 'band-leading' ? (
-        <ChevronIcon back className="size-6" />
+        <ChevronIcon back className="mx-px size-3.5" />
       ) : (
         <CloseIcon className={size === 'sm' ? 'size-2.5' : undefined} />
       )}

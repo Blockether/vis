@@ -228,19 +228,19 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
       data-tauri-drag-region={isWindowTop || undefined}
       className={cn(
         dialogHeaderVariants({ isUnderNotch, isWindowTop, isStacked, wrapActions }),
-        band && 'min-h-9 bg-panel-2 text-foreground mouse:min-h-8',
+        band && 'min-h-9 mouse:min-h-8',
         className,
       )}
     >
       {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1', !isCloseLeading && LIST_EDGE, band && 'flex items-center')}>
+      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1', !isCloseLeading && LIST_EDGE, band && 'flex items-center text-foreground')}>
         {/* File names use one row. Questions can wrap to three. */}
         <DialogTitle
           id={titleId}
           className={isTitleHidden || band
             ? 'sr-only'
-            : cn('font-mono text-ui font-medium tracking-normal', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
+            : cn('font-mono text-ui font-medium tracking-normal text-foreground', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
           title={typeof title === 'string' ? title : undefined}
         >
           {title}
