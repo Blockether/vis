@@ -32,6 +32,8 @@ import {
   CloseIcon,
   CopyIcon,
   MoreIcon,
+  DotsIcon,
+  TextToolIcon,
   PaletteIcon,
   EditorAdjustmentsIcon,
   TrashIcon,
@@ -441,7 +443,11 @@ export function ImageViewer({
   };
 
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
-  const widthSlider = editable && (
+  const widthSlider = selection?.fontSize !== undefined ? (
+    <EditorSlider label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
+      amount={selection.fontSize} valueText={selection.fontSize + 'px'}
+      onChange={(fontSize, continuing) => annotationRef.current?.styleSelection({ fontSize }, continuing)} />
+  ) : editable && (
     <WidthSlider size={selection?.size ?? penSize} onSize={(size, continuing) => {
       if (selection) annotationRef.current?.styleSelection({ size }, continuing);
       else setPenSize(size);
@@ -583,6 +589,7 @@ export function ImageViewer({
         )}
         {selection && panel !== 'sample' && (
           <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
+            onEdit={selection.fontSize === undefined ? undefined : () => annotationRef.current?.editText()}
             colours={colours} widthSlider={widthSlider} />
         )}
 
@@ -724,9 +731,10 @@ function imageColourAt(image: HTMLImageElement, x: number, y: number) {
   }
 }
 
-function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
+function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider }: {
   open: boolean;
   onToggle: () => void;
+  onEdit?: () => void;
   onDelete: () => void;
   colours: ReactNode;
   widthSlider: ReactNode;
@@ -747,9 +755,9 @@ function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
       const right = bounds.right - frame.left;
       const top = bounds.top - frame.top;
       const bottom = bounds.bottom - frame.top;
-      const side = right + 28 <= frame.width - 22;
-      const x = Math.max(22, Math.min(frame.width - 22, side ? right + 28 : right));
-      const y = Math.max(68, Math.min(frame.height - 76, side ? top : top >= 96 ? top - 28 : bottom + 28));
+      const side = right + 20 <= frame.width - 22;
+      const x = Math.max(22, Math.min(frame.width - 22, side ? right + 20 : right));
+      const y = Math.max(68, Math.min(frame.height - 76, side ? top : top >= 88 ? top - 20 : bottom + 20));
       action.style.left = x - action.offsetWidth / 2 + 'px';
       action.style.top = y - action.offsetHeight / 2 + 'px';
       const list = menu.current;
@@ -782,11 +790,15 @@ function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
     <div ref={toolbar} className="absolute">
       <Button nativeClick size="icon" variant="ghost" aria-label="Selection actions" title="Selection actions"
         aria-expanded={open} className="after:size-8" onClick={onToggle}>
-        <MoreIcon className="size-4" />
+        <DotsIcon className="size-4" />
       </Button>
       {open && (
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
           className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)] overflow-clip')}>
+          {onEdit && (
+            <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Edit text" aria-label="Edit text"
+              icon={<TextToolIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
+          )}
           {colours}
           {widthSlider}
           <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"

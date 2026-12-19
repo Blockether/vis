@@ -60,9 +60,9 @@ export function strokeWidthFor(width: number, height: number, scale = 1): number
   return Math.max(3, Math.max(width, height) * 0.006) * scale;
 }
 
-/** Text is sized from the nib, so the slider sets both. */
+export const TEXT_SIZE_PER_WIDTH = 6;
 export function textSizeFor(stroke: Pick<Stroke, 'width'>): number {
-  return Math.max(12, stroke.width * 6);
+  return Math.max(12, stroke.width * TEXT_SIZE_PER_WIDTH);
 }
 
 /** The canvas font for a text mark of `size` pixels. */

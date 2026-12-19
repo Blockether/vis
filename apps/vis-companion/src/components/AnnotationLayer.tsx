@@ -17,11 +17,12 @@ import {
   strokeWidthFor,
   textFont,
   textSizeFor,
+  TEXT_SIZE_PER_WIDTH,
   touchesStroke,
   type Stroke,
   type Tool,
 } from '../lib/annotate';
-import { isDoubleTap, type Tap, type Point, type Rect } from '../lib/zoom-pan';
+import type { Point, Rect } from '../lib/zoom-pan';
 import {
   EditorAdjustmentsIcon,
   EraserToolIcon,
@@ -56,11 +57,12 @@ import { Button } from '@/components/ui/button';
 
 type Sheet = { width: number; height: number; strokes: Stroke[]; source: string | null };
 
-export type MarkStyle = { color: string; size: number };
+export type MarkStyle = { color: string; size: number; fontSize?: number };
 
 /** What an owner may ask of the layer it mounted. */
 export interface AnnotationSurface {
   deselect(): void;
+  editText(): void;
   deleteSelection(): void;
   styleSelection(change: Partial<MarkStyle>, continuing?: boolean): void;
   /** Match a picture's own pixel grid. Resizing a canvas erases it, so this clears. */
@@ -143,7 +145,6 @@ export function AnnotationLayer({
   const moving = useRef<{
     index: number; origin: Point; stroke: Stroke; changed: boolean; resize?: Resize;
   } | null>(null);
-  const lastTextTap = useRef<(Tap & { stroke: Stroke }) | null>(null);
   const selection = useRef<Stroke | null>(null);
   const [selected, setSelected] = useState<{ stroke: Stroke; width: number; height: number } | null>(null);
   const past = useRef<Sheet[]>([]);
@@ -166,9 +167,13 @@ export function AnnotationLayer({
     const previous = selection.current;
     selection.current = stroke;
     const canvas = canvasRef.current;
-    if (previous !== stroke && (!previous || !stroke || previous.width !== stroke.width || previous.color !== stroke.color)) {
+    if (previous !== stroke && (!previous || !stroke || previous.kind !== stroke.kind || previous.width !== stroke.width || previous.color !== stroke.color)) {
       callbacks.current.onSelectionChange?.(stroke && canvas
-        ? { color: stroke.color, size: stroke.width / strokeWidthFor(canvas.width, canvas.height) }
+        ? {
+            color: stroke.color,
+            size: stroke.width / strokeWidthFor(canvas.width, canvas.height),
+            fontSize: stroke.kind === 'text' ? Math.round(textSizeFor(stroke)) : undefined,
+          }
         : null);
     }
     setSelected(stroke && canvas ? { stroke, width: canvas.width, height: canvas.height } : null);
@@ -309,27 +314,13 @@ export function AnnotationLayer({
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
     commitDraft();
-    const previousTap = lastTextTap.current;
-    lastTextTap.current = null;
     const pixel = canvas.width / canvas.getBoundingClientRect().width;
     let index = -1;
     if (hand === 'select' || hand === 'text') {
       index = strokesRef.current.length - 1;
       while (index >= 0 && !touchesStroke(strokesRef.current[index], point, 10 * pixel)) index--;
-      const label = strokesRef.current[index];
-      if (label?.kind === 'text') {
-        const tap = { at: { x: clientX, y: clientY }, time: performance.now(), stroke: label };
-        if (previousTap?.stroke === label && isDoubleTap(previousTap, tap)) {
-          select(null);
-          dropSelection();
-          openDraft(canvas, point, label);
-          return true;
-        }
-        lastTextTap.current = tap;
-        if (hand === 'text') return true;
-      }
     }
-    if (hand === 'select') {
+    if (hand === 'select' || (hand === 'text' && strokesRef.current[index]?.kind === 'text')) {
       const selectedStroke = selection.current;
       if (selectedStroke) {
         const resize = resizeAt(selectedStroke, point, pixel);
@@ -455,7 +446,9 @@ export function AnnotationLayer({
     const next = change && {
       ...stroke,
       color: change.color ?? stroke.color,
-      width: change.size === undefined ? stroke.width : strokeWidthFor(canvas.width, canvas.height, change.size),
+      width: change.fontSize !== undefined && stroke.kind === 'text'
+        ? change.fontSize / TEXT_SIZE_PER_WIDTH
+        : change.size === undefined ? stroke.width : strokeWidthFor(canvas.width, canvas.height, change.size),
     };
     if (next && next.width === stroke.width && next.color === stroke.color) return;
     if (!continuing) remember();
@@ -470,6 +463,14 @@ export function AnnotationLayer({
     ref,
     (): AnnotationSurface => ({
       deselect() { select(null); },
+      editText() {
+        const label = selection.current;
+        const canvas = canvasRef.current;
+        if (!canvas || label?.kind !== 'text' || busy()) return;
+        select(null);
+        dropSelection();
+        openDraft(canvas, label.points[0], label);
+      },
       deleteSelection() { editSelection(null); },
       styleSelection: editSelection,
       fit(width, height) {
@@ -560,7 +561,6 @@ export function AnnotationLayer({
   // Leaving the text tool, or the editor, keeps what was typed.
   const finishText = useEffectEvent(commitDraft);
   useEffect(() => {
-    lastTextTap.current = null;
     finishText();
   }, [active, tool]);
 
@@ -625,7 +625,7 @@ export function AnnotationLayer({
         onPointerUp={finish}
         onPointerCancel={finish}
       />
-      {selected && active && tool === 'select' && (
+      {selected && active && (tool === 'select' || tool === 'text') && (
         <SelectionBox {...selected} zoom={zoom} />
       )}
       {draft ? (
@@ -880,7 +880,7 @@ export function HistoryButtons({
 export function EditorSlider({
   label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
 }: {
-  label: 'Zoom' | 'Stroke width';
+  label: 'Zoom' | 'Stroke width' | 'Font size';
   amount: number;
   onChange: (value: number, continuing: boolean) => void;
   valueText: string;

@@ -694,7 +694,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Undo')).toBeDisabled();
   });
 
-  it('keeps zoom still when a double tap edits a label', () => {
+  it.each(['Move', 'Text'])('sizes and edits a label through its menu with %s', (tool) => {
     Element.prototype.setPointerCapture = vi.fn();
     const { viewport, stage } = surface();
     document.querySelector('canvas')!.getBoundingClientRect = stage.getBoundingClientRect;
@@ -707,15 +707,37 @@ describe('a mouse while the pen is out', () => {
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    act(() => control('Move').click());
-    for (const type of ['pointerdown', 'pointerup', 'pointerdown', 'pointerup']) {
+    if (tool === 'Move') act(() => control('Move').click());
+    for (const type of ['pointerdown', 'pointerup']) {
       act(() => {
         viewport.dispatchEvent(new PointerEvent(type, {
           pointerId: 3, pointerType: 'touch', clientX: 215, clientY: 232, bubbles: true,
         }));
       });
     }
+    const trigger = control('Selection actions');
+    expect(trigger.querySelector('svg')).toHaveAttribute('fill', 'none');
+    act(() => trigger.click());
+    expect(document.querySelector('input[aria-label="Stroke width"]')).toBeNull();
+    const range = document.querySelector<HTMLInputElement>('input[aria-label="Font size"]')!;
+    expect(range).toBeVisible();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '36');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(range).toHaveAttribute('aria-valuetext', '36px');
+    const style = document.documentElement.style;
+    style.setProperty('--annotation-family', 'monospace');
+    style.setProperty('--annotation-weight', '400');
+    try {
+      act(() => control('Edit text').click());
+    } finally {
+      style.removeProperty('--annotation-family');
+      style.removeProperty('--annotation-weight');
+    }
     expect(document.querySelector('textarea')).toHaveValue('Original');
+    expect(document.querySelector('textarea')).toHaveFocus();
+    expect(document.querySelector('textarea')?.style.fontSize).toBe('36px');
     expect(control('Reset zoom').textContent).toBe('100%');
   });
 

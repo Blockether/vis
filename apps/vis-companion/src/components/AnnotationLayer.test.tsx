@@ -244,7 +244,7 @@ describe('the other tools', () => {
     expect(undo).toHaveBeenLastCalledWith(false);
   });
 
-  it.each(['select', 'text'] as const)('edits a label in place on double tap with %s', (tool) => {
+  it.each(['select', 'text'] as const)('edits a label in place from the selection menu with %s', (tool) => {
     const changed = vi.fn();
     const { canvas, render, ref } = sheet('text', changed);
     const tap = () => draw(canvas, [[32, 35]]);
@@ -261,7 +261,7 @@ describe('the other tools', () => {
     render(tool);
     const reopen = (value: string) => {
       tap();
-      tap();
+      act(() => surface(ref).editText());
       const field = host.querySelector('textarea');
       expect(field).toHaveValue(value);
       expect(field).toHaveFocus();
