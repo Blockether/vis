@@ -51,6 +51,7 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   await user.type(comment(), 'Make smaller');
   act(() => frame.parentElement!.dispatchEvent(new Event('scroll')));
   expect(comment()).toHaveValue('Make smaller');
+  expect(screen.queryByRole('button', {name: 'Remove selection'})).toBeNull();
   await user.click(submit);
   expect(screen.queryByRole('textbox')).toBeNull();
   const next = {visualPick: {id: 2, label: 'Next', path: 'button#next', box}};
@@ -65,7 +66,15 @@ it('puts expand in the toolbar and adds only explicit picks from this preview to
   expect(comment()).toHaveValue('Make smaller');
   await user.type(comment(), ' please');
   await user.click(screen.getByRole('button', {name: 'Save'}));
-  send({visualPick: {id: 3, label: 'Title', path: 'h1', box}});
+  const title = {visualPick: {id: 3, label: 'Title', path: 'h1', box}};
+  send(title);
+  expect(screen.queryByRole('button', {name: 'Remove selection'})).toBeNull();
+  await user.click(screen.getByRole('button', {name: 'Cancel'}));
+  expect(bar.getByText('2')).toBeVisible();
+  send(title);
+  await user.type(comment(), 'Smaller{Control>}{Enter}{/Control}');
+  send(title);
+  expect(comment()).toHaveValue('Smaller');
   await user.click(screen.getByRole('button', {name: 'Remove selection'}));
   expect(prepare).not.toHaveBeenCalled();
   await user.click(bar.getByRole('button', {name: 'Add to prompt'}));

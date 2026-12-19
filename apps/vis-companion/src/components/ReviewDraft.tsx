@@ -62,6 +62,7 @@ interface DraftEditorProps {
   canRetryConflict?: boolean;
   onSave: (body: string) => Promise<AppActionResult>;
   onClose: () => void;
+  onCancel?: () => void;
 }
 
 /**
@@ -82,14 +83,15 @@ export function DraftEditor({
   canRetryConflict,
   onSave,
   onClose,
+  onCancel = onClose,
 }: DraftEditorProps) {
   const [text, setText] = useReviewState(`${memoryId}:text`, saved);
   // A diff mounts an open editor again when it scrolls back: only the first open takes the focus.
   const [wasFocused, setFocused] = useReviewState(`${memoryId}:focused`, false);
-  const close = () => {
+  const close = (finish: () => void) => {
     setText(saved);
     setFocused(false);
-    onClose();
+    finish();
   };
   const [outcome, setOutcome] = useState<Pick<AppActionResult, 'status' | 'message'>>({ status: 'idle' });
   const { status } = outcome;
@@ -103,7 +105,7 @@ export function DraftEditor({
   const save = async () => {
     if (saving.current || isTooLong || isWaiting) return;
     if (isBlank && saved === '' && !isBlankAllowed) {
-      onClose();
+      close(onCancel);
       return;
     }
     saving.current = true;
@@ -112,7 +114,7 @@ export function DraftEditor({
     try {
       const result = await onSave(draft);
       setOutcome(result);
-      if (result.status === 'saved') close();
+      if (result.status === 'saved') close(onClose);
     } catch {
       setOutcome({ status: 'failed' });
     }
@@ -129,14 +131,14 @@ export function DraftEditor({
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          close();
+          close(onCancel);
         }
       }}
     >
       <div className="flex min-w-0 items-center border-l border-edge-strong bg-input focus-within:border-accent">
         {action}
         <Button type="button" variant="ghost" size="icon" className="size-8 after:size-8"
-          aria-label="Cancel" title="Cancel (Esc)" onClick={close}>
+          aria-label="Cancel" title="Cancel (Esc)" onClick={() => close(onCancel)}>
           <CloseIcon className="size-3.5" />
         </Button>
         <Textarea

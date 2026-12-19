@@ -39,8 +39,9 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
     };
   }, [frame, box]);
 
+  const cancel = pick.comment ? close : remove;
   return (
-    <Popover open onOpenChange={close}>
+    <Popover open onOpenChange={cancel}>
       <PopoverContent ref={panel} size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
         <DraftEditor
           memoryId={`visualization:${pick.id}`}
@@ -48,16 +49,18 @@ export function VisualizationComment({ pick, frame, box, change, close, remove }
           saved={pick.comment}
           submitLabel={pick.comment ? 'Save' : 'Comment'}
           maxLength={2000}
-          action={(
+          action={pick.comment && (
             <Button type="button" variant="ghost" size="icon" className="size-8 border-r border-edge after:size-8 enabled:hover:text-err-ink" onClick={remove}
               aria-label="Remove selection" title="Remove selection">
               <TrashIcon className="size-3.5" />
             </Button>
           )}
           onSave={async body => {
-            change(body);
+            if (body) change(body);
+            else remove();
             return {status: 'saved'};
           }}
+          onCancel={cancel}
           onClose={close}
         />
       </PopoverContent>
