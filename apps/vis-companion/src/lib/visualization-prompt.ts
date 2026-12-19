@@ -1,3 +1,4 @@
+import type { VisualPick } from './visualization-selection';
 import { createContext } from 'react';
 import type { GatewayClient } from './gateway';
 import type { VisualControls, VisualEdit, VisualField } from './visualization-settings';
@@ -19,13 +20,17 @@ function display(field: VisualField) {
   return quote(field.value);
 }
 
-export function designPrompt(source: string, view: VisualControls) {
+export function designPrompt(source: string, view: VisualControls, picks: VisualPick[] = []) {
   const name = source.replace(/\.visualize\.html$/, '');
   const lines = ['Implement the selected design from the ' + quote(name) + ' visualization.'];
   if (view.variants.length) lines.push('Variant ' + (view.active + 1) + ' of ' + view.variants.length + ' ' + quote(view.variants[view.active]));
   for (const group of view.groups) {
     if (group.label) lines.push(quote(group.label));
     for (const field of group.fields) lines.push('- ' + quote(field.label) + ' = ' + display(field));
+  }
+  if (picks.length) {
+    lines.push('Selected elements (labels and DOM paths):');
+    for (const pick of picks) lines.push('- ' + quote(pick.label) + ' ' + quote(pick.path));
   }
   return lines.join('\n');
 }

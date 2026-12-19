@@ -1,7 +1,8 @@
+import type { VisualPick } from '../lib/visualization-selection';
 import { useState } from 'react';
 import type { VisualControls, VisualEdit, VisualField } from '../lib/visualization-settings';
 import { SettingsItemList } from '../screens/settings/SettingsSection';
-import { ChevronIcon, UndoIcon, MessageIcon, ViewOptionsIcon } from './icons';
+import { ChevronIcon, FullScreenIcon, SelectIcon, UndoIcon, MessageIcon, ViewOptionsIcon } from './icons';
 import { Button } from './ui/button';
 import { DropdownMenu } from './ui/dropdown-menu';
 import { Input } from './ui/input';
@@ -53,10 +54,49 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
   }
 }
 
-export function VisualizationControls({ view, edit, prepare }: {
+type SelectionProps = {
+  prepare?: () => void;
+  picking: boolean;
+  picks: VisualPick[];
+  togglePicking: () => void;
+};
+
+function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionProps) {
+  return (
+    <div className="flex">
+      {prepare && (
+        <>
+          <Button variant="ghost" size="icon" className="size-8 after:size-8"
+            aria-label="Add to prompt" title="Add to prompt" onClick={prepare} disabled={picking && !picks.length}>
+            <MessageIcon className="size-3.5" />
+          </Button>
+          <Button variant="ghost" size="icon" className="size-8 after:size-8 aria-pressed:text-accent-ink"
+            aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
+            <SelectIcon className="size-3.5" />
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SelectionStatus({ picks }: { picks: VisualPick[] }) {
+  return (
+    <div role="status" className="flex min-h-7 items-center gap-2 border-t border-edge px-3 font-mono text-meta text-dialog-hint">
+      {picks.length ? (
+        <>
+          <span className="shrink-0 text-accent-ink">{picks.length} / 12</span>
+          <span className="truncate">{picks.map(pick => pick.label).join(', ')}</span>
+        </>
+      ) : 'Select elements in the preview, then add to prompt'}
+    </div>
+  );
+}
+
+export function VisualizationControls({ view, edit, prepare, expand, picking, picks, togglePicking }: SelectionProps & {
   view: VisualControls;
   edit: (edit: VisualEdit) => void;
-  prepare?: () => void;
+  expand?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const count = view.variants.length;
@@ -68,16 +108,11 @@ export function VisualizationControls({ view, edit, prepare }: {
     </Button>
   );
   const move = (offset: number) => edit({ variant: (view.active + offset + count) % count });
-  if (!view.groups.length && count < 2 && !prepare) return null;
+  if (!view.groups.length && count < 2 && !prepare && !expand) return null;
   return (
-    <div className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
+    <div role="group" aria-label="Visualization controls" className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
       <div className="grid min-h-8 grid-cols-[1fr_minmax(0,auto)_1fr] items-center">
-        {prepare && (
-          <Button variant="ghost" size="icon" className="size-8 after:size-8 justify-self-start"
-            aria-label="Add to prompt" title="Add to prompt" onClick={prepare}>
-            <MessageIcon className="size-3.5" />
-          </Button>
-        )}
+        <SelectionActions prepare={prepare} picking={picking} picks={picks} togglePicking={togglePicking} />
         {count > 1 && (
           <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center">
             <Button variant="ghost" size="icon" className="size-8 after:size-8" aria-label="Previous variant" onClick={() => move(-1)}>
@@ -99,16 +134,23 @@ export function VisualizationControls({ view, edit, prepare }: {
             </Button>
           </nav>
         )}
-        {view.groups.length > 0 && (
-          <div className="col-start-3 row-start-1 flex justify-end">
-            {open && single && reset(single.id)}
+        <div className="col-start-3 row-start-1 flex justify-end">
+          {open && single && reset(single.id)}
+          {view.groups.length > 0 && (
             <Button variant="ghost" size="icon" className="size-8 after:size-8 aria-expanded:text-accent-ink"
               onClick={() => setOpen(!open)} aria-label="Design settings" aria-expanded={open} title="Design settings">
               <ViewOptionsIcon className="size-3.5" />
             </Button>
-          </div>
-        )}
+          )}
+          {expand && (
+            <Button variant="ghost" size="icon" className="size-8 after:size-8"
+              aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
+              <FullScreenIcon className="size-3.5" />
+            </Button>
+          )}
+        </div>
       </div>
+      {picking && <SelectionStatus picks={picks} />}
       {open && view.groups.map(group => (
         <SettingsItemList key={group.id} className="border-t border-edge">
           {!single && (

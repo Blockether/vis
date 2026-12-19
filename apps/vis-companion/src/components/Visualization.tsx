@@ -1,13 +1,15 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { designPrompt, PreviewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
+import { useBackLayer } from '../lib/edge-back';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { VISUALIZATION_SHELL } from '../lib/visualization';
 
-import { Button } from '@/components/ui/button';
+import { isVisualSelection, type VisualPick } from '../lib/visualization-selection';
 import { Text } from '@/components/ui/text';
 import { isVisualControls, type VisualControls } from '../lib/visualization-settings';
 import { VisualizationControls } from './VisualizationControls';
-import { FullScreenIcon } from './icons';
+
+const emptyView: VisualControls = { variants: [], active: 0, groups: [] };
 
 export function VisualizationPreview({ url, failed, open, source }: {
   source: string;
@@ -16,34 +18,24 @@ export function VisualizationPreview({ url, failed, open, source }: {
   open: () => void;
 }) {
   return (
-    <div className="relative min-w-0">
+    <div className="min-w-0">
       {failed || !url ? (
         <Text as="p" variant="description" className="p-3">
           {failed ? 'Cannot load visualization.' : 'Loading visualization…'}
         </Text>
       ) : (
-        <Visualization key={url} source={source} name="Visualization" url={url} />
+        <Visualization key={url} expand={open} source={source} name="Visualization" url={url} />
       )}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="absolute right-0 top-0 flex size-8 items-center justify-center"
-        aria-label="Expand visualization"
-        title="Expand visualization"
-        onClick={open}
-      >
-        <FullScreenIcon className="size-4" />
-      </Button>
     </div>
   );
 }
 
-/** Only preview height and local design controls cross the sandbox boundary. */
-export function Visualization({ name, url, source = name, fill = false, onClose }: {
+export function Visualization({ name, url, source = name, fill = false, expand, onClose }: {
   name: string;
   source?: string;
   url: string;
   fill?: boolean;
+  expand?: () => void;
   onClose?: () => void;
 }) {
   const prepare = useContext(VisualizationPrompt);
@@ -51,7 +43,10 @@ export function Visualization({ name, url, source = name, fill = false, onClose 
   const frame = useRef<HTMLIFrameElement>(null);
   const [page, setPage] = useState<string>();
   const [controls, setControls] = useState<VisualControls>();
+  const [picking, setPicking] = useState(false);
+  const [picks, setPicks] = useState<VisualPick[]>([]);
   const [height, setHeight] = useState(320);
+  useBackLayer(picking ? () => setPicking(false) : null);
 
   useEffect(() => {
     let alive = true;
@@ -84,6 +79,25 @@ export function Visualization({ name, url, source = name, fill = false, onClose 
     if (target && ready) return shared?.connect(target);
   }, [ready, shared]);
 
+  useEffect(() => {
+    const element = frame.current;
+    const target = element?.contentWindow;
+    if (!target || !ready || !picking) return;
+    const receive = (event: MessageEvent) => {
+      if (event.source !== target || !isVisualSelection(event.data?.visualSelection)) return;
+      setPicks(event.data.visualSelection);
+      if (event.data.exitPicking === true) setPicking(false);
+    };
+    window.addEventListener('message', receive);
+    const accent = getComputedStyle(element).getPropertyValue('--color-accent-ink');
+    target.postMessage({ visualPicking: true, accent }, '*');
+    return () => {
+      window.removeEventListener('message', receive);
+      target.postMessage({ visualPicking: false }, '*');
+      setPicks([]);
+    };
+  }, [ready, picking, controls?.active]);
+
   if (page === '') return <p role="alert">Could not load preview.</p>;
   return page ? (
     <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden pb-[env(safe-area-inset-bottom)]' : 'contents'}>
@@ -99,14 +113,16 @@ export function Visualization({ name, url, source = name, fill = false, onClose 
           className={fill ? 'my-auto block w-full shrink-0 border-0' : 'block max-h-[75dvh] w-full border-0'}
         />
       </div>
-      {controls && (
-        <VisualizationControls view={controls}
-          edit={shared?.edit ?? (visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*'))}
-          prepare={prepare ? () => {
-            prepare(designPrompt(source, controls), controls.variants[controls.active] || source.replace(/\.visualize\.html$/, ''));
-            onClose?.();
-          } : undefined} />
-      )}
+      <VisualizationControls view={controls ?? emptyView} expand={expand}
+        picking={picking} picks={picks} togglePicking={() => setPicking(!picking)}
+        edit={shared?.edit ?? (visualEdit => frame.current?.contentWindow?.postMessage({ visualEdit }, '*'))}
+        prepare={prepare && controls ? () => {
+          const name = controls.variants[controls.active] || source.replace(/\.visualize\.html$/, '');
+          const label = picks.length ? picks.map(pick => pick.label).join(', ') : name;
+          prepare(designPrompt(source, controls, picks), label);
+          setPicking(false);
+          onClose?.();
+        } : undefined} />
     </div>
   ) : null;
 }
