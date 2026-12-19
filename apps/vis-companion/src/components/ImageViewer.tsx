@@ -40,7 +40,7 @@ import {
 } from './icons';
 import { useFileActions } from './Media';
 import { Button } from '@/components/ui/button';
-import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { COMPACT_MENU, PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { CropFrame } from './CropFrame';
 import { Spinner } from '@/components/ui/spinner';
@@ -739,7 +739,6 @@ function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
             <span className="w-20 shrink-0">Stroke width</span>
             {widthSlider}
           </DropdownMenuItem>
-          <DropdownMenuSeparator className={COMPACT_MENU.separator} />
           <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
             icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />
         </DropdownMenuContent>
