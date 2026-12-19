@@ -49,4 +49,20 @@ test('blind ballot uses anonymous slots and font URLs', async (t) => {
   assert.equal((await post('vote', { win: 1, done: 0 })).status, 200);
   assert.equal((await post('vote', { win: 0, done: 0 })).status, 409);
   assert.deepEqual((await (await post('undo', { done: 1 })).json()).pairs, first.pairs);
+  for (let done = 0; done < 80; done++) assert.equal((await post('vote', { done, win: 0 })).status, 200);
+  const finals = JSON.parse(await get('state'));
+  assert.deepEqual(finals.personal, []);
+  assert.equal(finals.pairs.length, 20);
+  for (let done = 0; done < 10; done++) {
+    const result = await (await post('vote', { personal: true, done, win: 1 })).json();
+    assert.equal(result.done, 80);
+    assert.deepEqual(
+      result.personal,
+      Array.from({ length: done + 1 }, (_, i) => 2 * i + 1),
+    );
+    assert.deepEqual(result.pairs, finals.pairs);
+  }
+  assert.equal((await post('vote', { personal: true, done: 9, win: 1 })).status, 409);
+  assert.equal((await post('undo', { done: 80 })).status, 409);
+  assert.equal((await (await post('undo', { personal: true, done: 10 })).json()).personal.length, 9);
 });

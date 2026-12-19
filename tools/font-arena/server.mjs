@@ -22,6 +22,7 @@ const db = new DatabaseSync(join(home, 'votes.sqlite'));
 db.exec(`
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS arena(id INTEGER PRIMARY KEY, seed TEXT, catalog TEXT, phase TEXT);
+  CREATE TABLE IF NOT EXISTS shortlist(pos INTEGER PRIMARY KEY, win INTEGER);
   CREATE TABLE IF NOT EXISTS voters(id TEXT PRIMARY KEY, name TEXT UNIQUE, schedule TEXT);
   CREATE TABLE IF NOT EXISTS votes(voter TEXT, pos INTEGER, win INTEGER, lose INTEGER,
     voted_at INTEGER, PRIMARY KEY(voter,pos));
@@ -41,6 +42,7 @@ if (!seed.spaced && game().phase === 'solo') {
   seed = spaceDraw(seed, done);
   sql('UPDATE arena SET seed=? WHERE id=1').run(JSON.stringify(seed));
 }
+const shortlist = () => sql('SELECT win FROM shortlist ORDER BY pos').all();
 const votes = (id) => sql('SELECT win,lose FROM votes WHERE voter=? ORDER BY pos').all(id);
 const solo = () =>
   selection(
@@ -171,6 +173,12 @@ function state(admin, id, phone) {
       starting: !!guestServer && !invite,
     });
   if (owner || phase === 'closed') {
+    if (phase === 'solo') {
+      const finalists = solo().finalists;
+      base.pairs = finalists.map((id) => anonymous[id]);
+      base.personal = shortlist().map(({ win }) => finalists.indexOf(win));
+      return base;
+    }
     const rows = results().slice(0, phase === 'closed' ? 5 : 20);
     base.pairs = rows.map(({ id }) => anonymous[id]);
     base.ranking = rows.map(({ wins }, id) => ({ id, wins }));
@@ -258,6 +266,17 @@ function handler(key, phone = false) {
         (admin || phone ? phase === 'solo' : phase === 'group' && voter(id)) &&
         ['vote', 'undo'].includes(path)
       ) {
+        if (data.personal === true) {
+          const finalists = (admin || phone) && solo().finalists;
+          const pos = shortlist().length;
+          if (!finalists || data.done !== pos) return error('Nieaktualna para', 409);
+          if (path === 'undo' && pos > 0) sql('DELETE FROM shortlist WHERE pos=?').run(pos - 1);
+          else if (path === 'vote' && pos < 10 && [0, 1].includes(data.win))
+            sql('INSERT INTO shortlist VALUES (?,?)').run(pos, finalists[2 * pos + data.win]);
+          else return error('Nieaktualna para', 409);
+          return send(200, state(admin, id, phone));
+        }
+        if ((admin || phone) && shortlist().length) return error('Trwa kolejna runda', 409);
         const { match, done } = current(id);
         if (data.done !== done) return error('Wynik zmienił się. Odświeżono stan.', 409);
         if (path === 'undo' && done > 0) {

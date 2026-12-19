@@ -15,6 +15,14 @@ const icons = {
 };
 const icon = (id) =>
   `<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="${icons[id]}"/></svg>`;
+let comparing = location.hash === '#battle';
+function switchView(active) {
+  if (busy) return;
+  comparing = active;
+  history.replaceState(null, '', active ? '#battle' : '#all');
+  window.scrollTo(0, 0);
+  load();
+}
 let state,
   busy = false,
   ready = false,
@@ -103,10 +111,15 @@ function selectSide(i) {
     .forEach((el, k) => el.setAttribute('aria-pressed', String(i === k)));
 }
 function vote(i) {
-  if (!busy && ready && state.match && !dialog.open) load('vote', { done: state.done, win: state.match[i] });
+  if (!busy && ready && state.match && !dialog.open)
+    load('vote', { done: state.done, win: i, personal: !!state.personal });
 }
 function undo() {
-  if (!busy && state.done && !dialog.open) load('undo', { done: state.done });
+  if (!busy && state.done && !dialog.open)
+    load(
+      'undo',
+      state.personal?.length ? { personal: true, done: state.personal.length } : { done: state.done },
+    );
 }
 function login() {
   app.innerHTML = `<form class="panel join"><div><div class="eyebrow">Finał · 20 par</div><h1>Kto głosuje?</h1></div>
@@ -173,15 +186,14 @@ function finalView() {
   const { admin, phase, ranking, participants = [], invite, starting, tunnelError } = state;
   const closed = phase === 'closed';
   const count = participants.filter((p) => p.done === 50).length;
-  if (state.phone && !closed) {
-    app.innerHTML =
-      '<div class="panel join"><h1>20 par w finale</h1><p>Otwórz panel na komputerze, żeby zaprosić znajomych.</p>' +
-      (phase === 'solo' ? '<button id="undo">Cofnij ostatni wybór</button>' : '') +
-      '</div>';
-    if ($('#undo')) $('#undo').onclick = undo;
-    return;
-  }
-  if (!admin && !closed) {
+  const picks = state.personal;
+  const complete = picks?.length === 10;
+  const list = picks
+    ? state.pairs
+        .map((_, id) => ({ id }))
+        .sort((a, b) => (complete ? Number(picks.includes(b.id)) - Number(picks.includes(a.id)) : 0))
+    : ranking;
+  if (!admin && !state.phone && !closed) {
     app.innerHTML = `<div class="panel join"><div class="eyebrow">50 / 50</div><h1>Dzięki!</h1><p>Wszystkie wybory zapisane. Piątka pojawi się tutaj po zamknięciu głosowania.</p><button id="undo">Cofnij ostatni głos</button></div>`;
     $('#undo').onclick = undo;
     refreshTimer = setTimeout(() => load(), 15000);
@@ -189,8 +201,9 @@ function finalView() {
   }
   const scores = closed || count > 0;
   app.innerHTML = `<div class="title"><div><div class="eyebrow">${closed ? 'Wynik końcowy' : 'Selekcja ukończona'}</div>
-    <h1>${closed ? 'Pięć najlepszych par' : '20 par w finale'}</h1></div>
+    <h1>${closed ? 'Pięć najlepszych par' : complete ? 'Twoja dziesiątka' : '20 par w finale'}</h1></div>
     ${phase === 'solo' ? '<button id="undo">↶ Cofnij ostatni głos</button>' : ''}</div>
+    ${picks && !complete ? `<button id="battle" class="primary">Porównaj 20 → 10 · ${picks.length}/10</button>` : ''}
     ${
       admin
         ? `<div class="panel">
@@ -218,14 +231,15 @@ function finalView() {
         : ''
     }
     <p class="quiet">${scores ? 'Wygrane pojedynki' : 'Kolejność bez znaczenia'} · wybierz parę, by zobaczyć próbkę</p>
-    ${ranking
+    ${list
       .slice(0, closed ? 5 : 20)
       .map(({ id, wins }, i) => {
-        return `<div class="result"><span class="mono">${String(i + 1).padStart(2, '0')}</span>
-        <button class="name" data-id="${id}" style="font-family:'${state.pairs[id][0]}'">Próbka ${id + 1} <small style="font-family:'${state.pairs[id][1]}'">print(r.stdout)</small></button>
-        <span class="score">${scores ? wins : '↗'}</span></div>`;
+        return `${complete && i === 10 ? '<h2>Pozostałe 10</h2>' : ''}<div class="result"><span class="mono">${String(i + 1).padStart(2, '0')}</span>
+        <button class="name" data-id="${id}" style="font-family:'${state.pairs[id][0]}'">Zmiany są już gotowe. <small style="font-family:'${state.pairs[id][1]}'">print(r.stdout)</small></button>
+        <span class="score">${scores ? wins : picks?.includes(id) ? '✓' : '↗'}</span></div>`;
       })
       .join('')}`;
+  if ($('#battle')) $('#battle').onclick = () => switchView(true);
   document.querySelectorAll('[data-id]').forEach((b) => (b.onclick = () => showPair(+b.dataset.id)));
   if ($('#undo')) $('#undo').onclick = undo;
   for (const name of ['share', 'stop', 'finish'])
@@ -255,6 +269,14 @@ function finalView() {
 function render() {
   ready = false;
   generation++;
+  $('#all')?.remove();
+  if (comparing && state.personal && state.personal.length < 10) {
+    state.done = state.personal.length;
+    state.total = 10;
+    state.match = [2 * state.done, 2 * state.done + 1];
+    $('#progress').insertAdjacentHTML('beforebegin', '<button id="all">Wszystkie 20</button>');
+    $('#all').onclick = () => switchView(false);
+  }
   $('header').hidden = !state.match;
   $('#back').hidden = !state.match;
   $('#progress').innerHTML = state.match ? `<b>${state.done}</b> / ${state.total}` : '';
