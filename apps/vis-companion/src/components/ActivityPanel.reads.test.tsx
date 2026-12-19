@@ -39,11 +39,26 @@ it('merges ranges into one summary without a disclosure or changing invocation c
   );
   expect(document.querySelectorAll('[data-activity-row]')).toHaveLength(1);
   const row = document.querySelector('[data-activity-row="0:read-1"]')!;
+  expect(row).not.toHaveTextContent(/Read|^·/);
   expect(row).toHaveTextContent('PLAN.md · lines 583–584, 615–616');
   expect(within(row as HTMLElement).queryByRole('button')).toBeNull();
   expect(within(row as HTMLElement).getByLabelText('Duration 3ms')).toBeVisible();
   expect(row.querySelector('[data-activity-content]')).toBeNull();
   expect(activity).toEqual(readFixture);
+});
+
+it('shows only the arguments under a shared operation and keeps distinct headlines', () => {
+  const activity = reads();
+  activity.rows.forEach((row, index) => {
+    delete row.read_key;
+    delete row.argument_key;
+    delete row.presentation;
+    row.fallback = { headline: index ? 'Read failed' : 'Read', object: `file-${index}.rs` };
+  });
+  openReads(activity);
+  const rows = document.querySelectorAll('[data-activity-row]');
+  expect(rows[0]).toHaveTextContent(/^file-0.rs/);
+  expect(rows[1]).toHaveTextContent('Read failed ·file-1.rs');
 });
 
 it('updates the summary-only row when another range arrives', () => {

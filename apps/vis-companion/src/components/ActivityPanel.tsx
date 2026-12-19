@@ -976,10 +976,12 @@ function TestCounts({ row }: { row: ActivityRow }) {
 
 function ActivityStep({
   row,
+  groupLabel,
   depth = 0,
   onToggle,
 }: {
   row: ActivityRow;
+  groupLabel?: string;
   depth?: number;
   onToggle?: (open: boolean) => void;
 }) {
@@ -1065,11 +1067,16 @@ function ActivityStep({
     Boolean(error) ||
     hasChildren;
 
+  const argumentOnly =
+    groupLabel === lead && !rich && !linkedSummary && !cancelled && !testRun &&
+    Boolean(object || (caption && !captionIsOutcome));
   const captionLabel = caption && (
     <>
-      <span aria-hidden="true" className="text-dialog-hint">
-        {captionIsOutcome ? '→' : '·'}
-      </span>
+      {!argumentOnly && (
+        <span aria-hidden="true" className="text-dialog-hint">
+          {captionIsOutcome ? '→' : '·'}
+        </span>
+      )}
       <span
         data-activity-summary
         data-activity-outcome={captionIsOutcome || undefined}
@@ -1152,14 +1159,14 @@ function ActivityStep({
     <span
       className={`flex min-w-0 flex-auto items-baseline gap-x-2 ${labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
     >
-      {/* The same dot as a summary caption: the verb, then what it touched. The space
-          keeps the two words apart for a screen reader, which skips the dot. */}
-      {object ? ' ' : null}
       {object && (
         <>
-        <span aria-hidden="true" className="text-dialog-hint">
-          ·
-        </span>
+        {!argumentOnly && (
+          <>
+            {' '}
+            <span aria-hidden="true" className="text-dialog-hint">·</span>
+          </>
+        )}
         <span className="min-w-0 flex-1 truncate emphasis-regular text-dialog-hint" title={object}>
           {row.operation === 'cat' || row.operation === 'patch' ? (
             <ActivityPath id={object} diff={patch} />
@@ -1191,19 +1198,19 @@ function ActivityStep({
               size="sm"
               inlineChevron
               className={`rhythm-trace after:inset-y-0 ${linkedSummary && !rich ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}`}
-              tally={detail}
+              tally={argumentOnly ? undefined : detail}
               onClick={() => {
                 setOpen(!open);
                 onToggle?.(!open);
               }}
             >
-              {label}
+              {argumentOnly ? detail : label}
             </CollapsibleTrigger>
           ) : (
             <div
               className={`flex min-h-6 items-center gap-x-2 ${linkedSummary && !rich ? 'min-w-0 max-w-[45%]' : ''}`}
             >
-              {label}
+              {!argumentOnly && label}
               {detail}
             </div>
           )}
@@ -1470,13 +1477,16 @@ function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow
 
 function ActivityGroup({
   group,
-  repeated = false,
+  parent,
   onStepToggle,
 }: {
   group: OperationGroup;
-  repeated?: boolean;
+  parent?: OperationGroup;
   onStepToggle?: (open: boolean) => void;
 }) {
+  const repeated = parent !== undefined;
+  const operation = parent ?? group;
+  const groupLabel = operation.rows.length > 1 || operation.language ? operation.label : undefined;
   const singleton = group.rows.length === 1 && !group.language;
   const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
   // EVERY GROUP OPENS SHUT. A panel that opens half unfolded — these rows showing, their
@@ -1519,11 +1529,13 @@ function ActivityGroup({
       )}
       <CollapsibleContent open={expanded}>{() => (
         <ol
-          className={singleton ? 'min-w-0' : 'min-w-0 pl-3'}
+          className="min-w-0"
           aria-label={singleton ? undefined : `${title} operations`}
         >
           {repeated || group.language
-            ? group.rows.map((row) => <ActivityStep key={row.id} row={row} onToggle={remember} />)
+            ? group.rows.map((row) => (
+                <ActivityStep key={row.id} row={row} groupLabel={groupLabel} onToggle={remember} />
+              ))
             : argumentGroups(mergePatchRows(mergeReadRows(group.rows))).map((argumentsGroup) => (
                 <ActivityGroup
                   key={argumentsGroup.id}
@@ -1532,7 +1544,7 @@ function ActivityGroup({
                     label: activityStepObject(argumentsGroup.rows[0]) || group.label,
                   }}
                   onStepToggle={remember}
-                  repeated
+                  parent={group}
                 />
               ))}
         </ol>
