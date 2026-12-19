@@ -30,13 +30,139 @@ const VERIFIERS: [Verifier; 6] = [
 
 fn replay_page(gw: &Gateway, path: &str, proof: &str, after: u64) -> Value {
     let mut req = event_request("GET", path, proof);
-    req.headers.insert("last-event-id", &after.to_string());
+    req.headers.insert("last-event-id", after.to_string());
     let response = ready(gw.handle(req));
     assert_eq!(response.status, 200);
     let Body::Bytes(bytes) = response.body else {
         panic!("expected a replay page")
     };
     serde_json::from_slice(&bytes).unwrap()
+}
+
+fn publish_title(gw: &Gateway, sid: &str, title: &str) -> u64 {
+    gw.events()
+        .publish(
+            vis_events::Kind::SessionTitleUpdated,
+            sid,
+            1,
+            json!({"title":title}).as_object().unwrap().clone(),
+            true,
+        )
+        .unwrap()
+        .seq()
+}
+
+fn next_event(stream: &mut events::ByteStream) -> Value {
+    let Poll::Ready(Some(bytes)) = stream
+        .as_mut()
+        .poll_next(&mut Context::from_waker(Waker::noop()))
+    else {
+        panic!("expected a queued event")
+    };
+    let frames = vis_codec::sse::Decoder::default().push(&bytes).unwrap();
+    let [vis_codec::sse::Item::Event(frame)] = frames.as_slice() else {
+        panic!("expected one event")
+    };
+    serde_json::from_str(&frame.data).unwrap()
+}
+
+// A scoped extension can lose its grant while a separate owner HTTP stream
+// stays open. The HTTP denial below checks a new request, not a live lease.
+#[test]
+fn revocation_discards_queued_events_only_for_the_scoped_reader() {
+    for ((label, role, _), check) in ROLES.into_iter().zip(VERIFIERS) {
+        for (direction, subject, proof, sid, owner, owner_proof) in [
+            ("alice_to_bob", "alice", "a", B, "bob", "b"),
+            ("bob_to_alice", "bob", "b", A, "alice", "a"),
+        ] {
+            let id = format!("sse.cutoff.{label}.{direction}");
+            let (mut gw, source) = sessions();
+            let path = format!("/v1/events?sids={sid}:0&replay=full");
+            let response = ready(gw.handle(event_request("GET", &path, owner_proof)));
+            assert_eq!(response.status, 200, "{id}");
+            let Body::Stream(mut unaffected) = response.body else {
+                panic!("expected owner stream")
+            };
+            assert_eq!(
+                next_event(&mut unaffected)["type"],
+                "subscription.ready",
+                "{id}"
+            );
+            gw.verify_actor = Some(check);
+            let grant = Rc::new(Cell::new(label != "unrelated"));
+            let current = {
+                let grant = grant.clone();
+                Rc::new(move || grant.get())
+            };
+            let scope = gw.extension_session(sid, current);
+            if label == "unrelated" {
+                assert!(matches!(scope, Err(error) if error.status == 401), "{id}");
+                publish_title(&gw, sid, "first");
+                publish_title(&gw, sid, "queued");
+            } else {
+                let scope = scope.unwrap();
+                let mut stream = ready(scope.stream(0)).unwrap();
+                assert_eq!(
+                    next_event(&mut stream)["type"],
+                    "subscription.ready",
+                    "{id}"
+                );
+                publish_title(&gw, sid, "first");
+                assert_eq!(next_event(&mut stream)["seq"], 1, "{id}");
+                publish_title(&gw, sid, "queued");
+                grant.set(false);
+                assert_eq!(
+                    stream
+                        .as_mut()
+                        .poll_next(&mut Context::from_waker(Waker::noop())),
+                    Poll::Ready(None),
+                    "buffer: {id}"
+                );
+                assert!(
+                    matches!(ready(scope.stream(1)), Err(error) if error.status == 401),
+                    "{id}"
+                );
+                // Replacing a grant cannot resurrect a closed subscription.
+                grant.set(true);
+                assert_eq!(
+                    stream
+                        .as_mut()
+                        .poll_next(&mut Context::from_waker(Waker::noop())),
+                    Poll::Ready(None),
+                    "closed: {id}"
+                );
+                grant.set(false);
+            }
+            let members = role.map(|r| (subject, r)).into_iter().collect();
+            assert!(
+                !allows(
+                    "local",
+                    &members,
+                    Actor::User {
+                        audience: "local",
+                        subject
+                    },
+                    Action::ReadPrivate {
+                        gateway: "local",
+                        owner
+                    }
+                ),
+                "policy: {id}"
+            );
+            let before = source.reads.get();
+            assert_eq!(
+                ready(gw.handle(event_request("GET", &path, proof))).status,
+                401,
+                "HTTP: {id}"
+            );
+            assert_eq!(source.reads.get(), before, "effect: {id}");
+            assert_eq!(gw.events().activity_counts().0, 1, "{id}");
+            publish_title(&gw, sid, "after");
+            for seq in 1..=3 {
+                assert_eq!(next_event(&mut unaffected)["seq"], seq, "owner: {id}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -48,18 +174,7 @@ fn a_resume_cursor_does_not_transfer_private_access() {
         ] {
             let id = format!("sse.resume.{label}.{direction}");
             let (mut gw, source) = sessions();
-            let publish = |title: &str| {
-                gw.events()
-                    .publish(
-                        vis_events::Kind::SessionTitleUpdated,
-                        sid,
-                        1,
-                        json!({"title":title}).as_object().unwrap().clone(),
-                        true,
-                    )
-                    .unwrap()
-                    .seq()
-            };
+            let publish = |title: &str| publish_title(&gw, sid, title);
             let path = format!("/v1/sessions/{sid}/events-since?cursor=0");
             assert_eq!(publish("first"), 1);
             let first = replay_page(&gw, &path, owner_proof, 0);
@@ -88,7 +203,7 @@ fn a_resume_cursor_does_not_transfer_private_access() {
             let original = gw.verify_actor.replace(check);
             let before = source.reads.get();
             let mut req = event_request("GET", &path, proof);
-            req.headers.insert("last-event-id", &cursor.to_string());
+            req.headers.insert("last-event-id", cursor.to_string());
             assert_eq!(ready(gw.handle(req)).status, 401, "HTTP: {id}");
             assert_eq!(source.reads.get(), before, "effect: {id}");
 
