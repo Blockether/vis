@@ -1,0 +1,1 @@
+Fold when the user asks for it, or when a hint appears and a large phase follows. Fold only results you have read. Put the fold first in your next block, then continue work in that block. Example: {example} folds every step through t3/i7. Use the ID of your last tool result. Keep conclusions, exact paths, evidence, test state and dirty files in the gist.

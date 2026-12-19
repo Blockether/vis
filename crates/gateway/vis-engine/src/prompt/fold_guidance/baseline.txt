@@ -1,0 +1,1 @@
+Fold completed work whenever it is useful, without waiting for a reminder. Example: {example}. Replace the example scope with real settled steps and supply a concise gist. Keep decisions, exact paths, results, errors and next steps. A fold changes your view, not the saved history. Do not fold a fold receipt.
