@@ -103,12 +103,8 @@ export const LIST_EDGE_END = 'pr-3 sm:pr-4';
  */
 const LIST_TRAIL = 'flex shrink-0 items-stretch gap-2 self-stretch pr-[7px] mouse:gap-2.5 mouse:pr-0.5';
 
-/**
- * The end inset of a trailing 14px icon. Its 32px touch button or 28px pointer button
- * has 9px or 7px of empty face beside the glyph. This inset puts the glyph itself 16px
- * from the edge, where the leading ink of every row starts.
- */
-export const ICON_END = 'pr-[7px] mouse:pr-[9px]';
+/** Bare action glyphs sit 16px from the right edge. */
+export const ICON_END = 'pr-4';
 
 // A right-click opens the same menu. Keep the trigger for touch and keyboard focus.
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
@@ -911,10 +907,10 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-2.5 bg-panel pl-4 pr-4 text-left text-body font-medium text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-11 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left text-body font-medium text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
-        {isBusy ? <LoadingIcon className="size-4" /> : <NewSessionIcon className="size-4" />}
+        {isBusy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
       </span>
       New session
     </Button>
@@ -936,10 +932,10 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-2.5 bg-panel pl-4 pr-4 text-left text-body font-medium text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-1.5 bg-panel pl-2 pr-4 text-left text-body font-medium text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
-        <SearchIcon className="size-4" />
+        <SearchIcon className="size-3.5" />
       </span>
       Search
     </Button>

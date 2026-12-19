@@ -44,7 +44,7 @@ export function SessionSearchDialog({
   // The caret belongs to the dialog that just opened: a search a human still has to
   // tap into asks for the tap twice.
   useEffect(() => {
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
   }, []);
   // Escape leaves, because a dialog that covers the screen has to be leavable without
   // aiming at a control. A key that something inside already handled stays its own.
@@ -83,16 +83,17 @@ export function SessionSearchDialog({
     onPick();
   };
   return (
-    // It stands IN the sidebar, over the list it searches, not as a popup over the app.
+    // Cover the app name without taking its height away from the list.
     // A non-modal dialog: the transcript beside it stays usable.
     <section
       role="dialog"
       aria-label="Search sessions"
       data-slot="sidebar-search"
-      className="absolute inset-0 z-30 flex min-h-0 flex-col overflow-hidden bg-panel font-mono"
+      className="absolute inset-x-0 bottom-0 top-[calc(0px-var(--rail-heading,0px))] z-30 flex min-h-0 flex-col overflow-hidden bg-panel font-mono"
     >
       <SearchInput
         ref={inputRef}
+        className="min-h-[var(--rail-heading,0px)] gap-1.5 pr-[3px] [&>button:first-child]:pl-[7px] pointer-fine:pl-2 pointer-fine:pr-[9px] pointer-fine:[&>svg]:size-3.5"
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onClear={() => onQuery('')}

@@ -48,6 +48,26 @@ const fleet = () => [
 // transcript): a desk is a SPLIT — the list stands in a sidebar, the conversation
 // fills the rest, and nothing navigates away from the list to read one.
 describe('a desk keeps the list beside the conversation', () => {
+  it('keeps the app name row in place under search so the list never moves', async () => {
+    const restoreDensity = onADesk();
+    const view = renderApp({ machines: fleet() });
+    restore = () => {
+      view.restore();
+      restoreDensity();
+    };
+    await screen.findByText('Alpha one');
+    const trigger = screen.getByRole('button', { name: 'Search sessions' });
+    const heading = trigger.closest('[data-app-name]')!;
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog', { name: 'Search sessions' });
+    expect(heading).toBeInTheDocument();
+    expect(heading).toHaveAttribute('inert');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Search sessions' })).toBe(trigger);
+    expect(heading).not.toHaveAttribute('inert');
+    view.unmount();
+  });
+
   it('opens a session beside the list, with no way back because nothing was left', async () => {
     const restoreDensity = onADesk();
     const view = renderApp({ machines: fleet() });

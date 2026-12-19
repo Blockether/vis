@@ -1518,7 +1518,7 @@ export function App({ launch = null }: AppProps = {}) {
     </>
   );
   const sidebarToggle = (
-    <SidebarToggle className="w-auto! pl-3 mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
+    <SidebarToggle className="w-auto! pl-[7px] mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? undefined : (
     <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-2 window-top:pl-20 ${canSplit ? '' : 'pl-3'}`}>
@@ -1551,9 +1551,12 @@ export function App({ launch = null }: AppProps = {}) {
         {sidebarToggle}
         {arrows}
       </div>
-      {!searching && (
-        <AppNameRow onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} onSearch={sessionsMounted ? openSearch : null} />
-      )}
+      <AppNameRow
+        searching={searching}
+        onSettings={openSettings}
+        onMachines={() => setSettingsDestination({ machines: true })}
+        onSearch={sessionsMounted ? openSearch : null}
+      />
     </div>
   );
   const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
@@ -1606,7 +1609,7 @@ export function App({ launch = null }: AppProps = {}) {
                 width — its scroll, scope and folds are the reader's frame either way. */}
             {sessionsMounted && (
               <div
-                className={railTop ? `${listBox.className} flex flex-col` : listBox.className}
+                className={railTop ? `${listBox.className} flex flex-col [--rail-heading:2.75rem] mouse:[--rail-heading:2.25rem]` : listBox.className}
                 aria-hidden={!sessionsVisible || undefined}
               >
                 {railTop}
@@ -1769,7 +1772,8 @@ interface HeaderProps {
  * The app's name at the top of the sidebar, as Codex names itself there. Its chevron opens
  * the app's own menu; the glass beside it opens the search.
  */
-function AppNameRow({ onSettings, onMachines, onSearch }: {
+function AppNameRow({ searching, onSettings, onMachines, onSearch }: {
+  searching: boolean;
   onSettings: () => void;
   onMachines: () => void;
   onSearch: (() => void) | null;
@@ -1781,7 +1785,8 @@ function AppNameRow({ onSettings, onMachines, onSearch }: {
     if (trigger.current) setMenu(menuPosition(trigger.current.getBoundingClientRect(), MENU_WIDTH));
   };
   return (
-    <div data-app-name className="flex min-h-11 items-center gap-2 pr-2 pl-4 mouse:min-h-9 mouse:pr-1.5">
+    <div data-app-name inert={searching} aria-hidden={searching || undefined}
+      className="flex h-[var(--rail-heading)] items-center gap-2 pl-2 pr-4 inert:invisible">
       <Button variant="plain"
         ref={trigger}
         type="button"
@@ -1805,7 +1810,7 @@ function AppNameRow({ onSettings, onMachines, onSearch }: {
         disabled={!onSearch}
         onClick={() => onSearch?.()}
       >
-        <SearchIcon className="size-4" />
+        <SearchIcon className="size-3.5" />
       </Button>
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}>

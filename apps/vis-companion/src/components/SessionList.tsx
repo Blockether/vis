@@ -228,8 +228,8 @@ function SessionRowSurface({
   const layout = cn(
     'flex min-h-10 min-w-0 flex-1 items-center py-1 text-left mouse:py-0',
     inProject
-      ? 'pl-[calc(20px-var(--row-rail,0px))] pr-1 mouse:min-h-[30px]'
-      : 'pl-[calc(1rem-var(--row-rail,0px))] pr-3.5 mouse:min-h-7 mouse:pr-4',
+      ? 'pl-[calc(20px-var(--row-rail,0px))] pr-1 mouse:min-h-[30px] mouse:pr-2 mouse:group-hover/session:pr-1 mouse:group-focus-within/session:pr-1'
+      : 'pl-[calc(0.75rem-var(--row-rail,0px))] pr-3.5 mouse:min-h-7 mouse:pr-4',
   );
   const [isPressed, setIsPressed] = useState(false);
   useEffect(() => {
@@ -423,7 +423,7 @@ function SessionRowContent({
   return (
     <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-1' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5'}>
       <span className={cn(
-        'col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-1.5',
+        'col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-2.5',
         inProject && 'mr-auto max-w-[var(--project-title-width)]',
       )}>
         {!inProject && statusMark}

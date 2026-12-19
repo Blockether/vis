@@ -805,7 +805,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
   };
   return (
     <section aria-label="Pinned" className={isOpen ? 'pb-2' : undefined}>
-      <div className="group/header relative flex min-h-10 items-center bg-panel pr-2 pl-4 mouse:min-h-8 mouse:pr-2.5 mouse:hover:bg-hover">
+      <div className="group/header relative flex min-h-10 items-center bg-panel pr-4 pl-2 mouse:min-h-8 mouse:hover:bg-hover">
         <Button
           variant="plain"
           nativeClick
@@ -819,7 +819,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
         <span className={`pointer-events-none ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
           <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
         </span>
-        <span className="pointer-events-none ml-auto font-mono text-chip text-dialog-hint">{rows.length}</span>
+        <span className="pointer-events-none ml-auto min-w-3.5 text-center font-mono text-chip text-dialog-hint">{rows.length}</span>
       </div>
       {isOpen && rows.map(({ conn, session }) => {
         const key = sessionRowKey(conn, session.id);
