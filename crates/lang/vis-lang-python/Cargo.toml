@@ -12,7 +12,7 @@ vis-extension = { path = "../../sdk/vis-extension" }
 vis-lang = { path = "../../sdk/vis-lang", features = ["manifest"] }
 serde.workspace = true
 serde_json.workspace = true
-quick-xml = "=0.38.4"
+quick-xml = "=0.41.0"
 
 [lints]
 workspace = true

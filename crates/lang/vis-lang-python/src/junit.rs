@@ -3,7 +3,7 @@
 //! Counts and failures come from the report pytest writes, never from its
 //! printed output. `junit_family=xunit1` keeps the file and line of each case.
 
-use quick_xml::{Reader, events::BytesStart, events::Event};
+use quick_xml::{Reader, XmlVersion, events::BytesStart, events::Event};
 use vis_lang::{TestFailure, TestResult};
 
 /// Why a report could not be read.
@@ -211,7 +211,7 @@ fn attr(start: &BytesStart<'_>, key: &str) -> Option<String> {
         .attributes()
         .flatten()
         .find(|attribute| attribute.key.as_ref() == key.as_bytes())
-        .and_then(|attribute| attribute.unescape_value().ok())
+        .and_then(|attribute| attribute.normalized_value(XmlVersion::Implicit1_0).ok())
         .map(|value| value.into_owned())
 }
 
