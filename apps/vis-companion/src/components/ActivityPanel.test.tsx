@@ -100,8 +100,7 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   expect(terminal).not.toHaveClass('border-l');
   expect(terminal.closest('[data-activity-chronology]')).toHaveClass('before:border-l');
   expect(within(terminal).getByText('Cancelled')).toBeVisible();
-  expect(within(terminal).getByText(command)).not.toBeVisible();
-  fireEvent.click(within(terminal).getByText('Command'));
+  expect(terminal.querySelector('details')).toBeNull();
   expect(within(terminal).getByText(command)).toBeVisible();
 });
 
@@ -147,8 +146,8 @@ it('paints a Bash terminal block with its outcome, aside and live tail', () => {
   // A phone hides the aside in the head line, so the open step repeats it first.
   expect(document.querySelector('[data-activity-aside-body]')).toHaveTextContent('~/vis · exit 0');
   expect(within(block).getByText('41 passed')).toBeVisible();
-  expect(within(block).getByText('npm test')).not.toBeVisible();
-  fireEvent.click(within(block).getByText('Command'));
+  expect(within(block).getByText('npm test')).toBeVisible();
+  expect(within(block).getByText('Output')).toHaveClass('border-t');
   const stages = block.querySelectorAll('[data-terminal-stage]');
   expect(stages[0]).toBeVisible();
   expect([...stages].map((stage) => stage.textContent)).toEqual(['$ npm test', '&& npm run lint']);

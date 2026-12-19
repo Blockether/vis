@@ -54,7 +54,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
             digest && 'min-h-12 flex-auto flex-col justify-center gap-1 p-0 text-meta leading-3.5 @xs:text-ui @lg:min-h-7 @lg:flex-none @lg:flex-row @lg:gap-1.5',
             digest && index === selectedAt && 'border-current font-semibold',
             digest && choice.id === 'failures' && 'text-err-ink',
-            digest && choice.id === 'activity' && choices.length > 1 &&
+            digest && index < choices.length - 1 &&
               'relative after:absolute after:top-1/4 after:-right-0.5 after:h-1/2 after:border-r after:border-edge-strong @lg:after:-right-2.5',
           )}
           onClick={() => onSelect(choice.id)}

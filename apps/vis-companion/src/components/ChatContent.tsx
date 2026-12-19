@@ -1694,7 +1694,7 @@ function FormCode({ value, language, interrupted, standalone }: {
         </CollapsibleTrigger>
       ) : stop}
       <CollapsibleContent open={!standalone || expanded}>{() => (
-        <div data-code-body className="mb-1 bg-code">
+        <div data-code-body className="mb-1 border-l border-edge-strong">
           <SyntaxCodeBlock value={value} language={language} compact bare frameless startLine={1} />
         </div>
       )}</CollapsibleContent>

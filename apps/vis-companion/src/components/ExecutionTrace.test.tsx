@@ -52,6 +52,8 @@ describe('execution grouping', () => {
       'Activity', 'Thinking', 'Code', 'Output', 'Failures',
     ]);
     for (const tab of tabs) expect(tab.querySelector('svg')).toBeTruthy();
+    for (const tab of tabs.slice(0, -1)) expect(tab).toHaveClass('after:border-r');
+    expect(tabs.at(-1)).not.toHaveClass('after:border-r');
     expect(tabs[3].querySelector('svg.lucide-file-text')).toBeTruthy();
     const code = view.getByRole('tab', { name: 'Code' });
     expect(code).toHaveTextContent(/^Code$/);
@@ -62,6 +64,7 @@ describe('execution grouping', () => {
     expect(view.getByRole('tab', { name: 'Failures' })).toHaveTextContent(/^Failures$/);
     fireEvent.click(code);
     expect(view.container.querySelector('[data-code-body]')).toHaveTextContent('fail()');
+    expect(view.container.querySelector('[data-code-body]')).toHaveClass('border-l', 'border-edge-strong');
     expect(view.getByRole('tabpanel')).not.toHaveTextContent(/python|2 lines|File unavailable/i);
     expect(view.queryByRole('button', { name: /error details/ })).toBeNull();
     fireEvent.click(view.getByRole('tab', { name: 'Failures' }));

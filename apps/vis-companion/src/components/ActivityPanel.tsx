@@ -26,7 +26,7 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { AppIcon, ArrowOutIcon, ChevronIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
+import { AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 
@@ -623,13 +623,10 @@ function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
   });
   if (!command.length) return null;
   return (
-    <details className="group/command">
-      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 text-dialog-hint mouse:min-h-6 [&::-webkit-details-marker]:hidden">
-        <ChevronIcon open={false} className="size-3 group-open/command:rotate-90 group-hover/command:text-accent-ink" />
-        Command
-      </summary>
+    <div>
+      <div className="mb-1 font-semibold text-dialog-hint">Command</div>
       {stages}
-    </details>
+    </div>
   );
 }
 
@@ -649,6 +646,9 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
       className="max-w-full overflow-x-auto overscroll-x-contain py-0.5 font-mono text-meta"
     >
       {tail === undefined && <TerminalCommand command={block.command} />}
+      {tail === undefined && block.command.length > 0 && (lines.length > 0 || Boolean(block.omitted_lines)) && (
+        <div className="mb-1 mt-2 border-t border-edge-strong pt-2 font-semibold text-dialog-hint">Output</div>
+      )}
       {tail === undefined && Boolean(block.omitted_lines) && (
         <div className="text-dialog-hint">… {block.omitted_lines} earlier lines</div>
       )}
