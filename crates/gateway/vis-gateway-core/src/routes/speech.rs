@@ -4,8 +4,8 @@ use super::common::{invalid, not_found, path_id};
 use crate::{
     ApiError, Body, Gateway, Method, Params, Request, Response,
     ports::{
-        Audio, Direction, Inference, SpeechBatch, SpeechCatalog, SpeechEngine, SpeechModel,
-        SpeechWork, VoiceClip,
+        Audio, DictationSession, Direction, Inference, SpeechBatch, SpeechCatalog, SpeechEngine,
+        SpeechModel, SpeechWork, VoiceClip,
     },
     services::ApiFuture,
 };
@@ -177,7 +177,11 @@ fn name(kw: &str) -> &str {
     }
 }
 
-pub(super) async fn check_session(g: &Gateway, id: &str, write: bool) -> Result<String, ApiError> {
+pub(super) async fn check_session(
+    g: &Gateway,
+    id: &str,
+    write: bool,
+) -> Result<DictationSession, ApiError> {
     let facts = super::sessions::lookup(g, id)
         .await?
         .ok_or_else(|| not_found("session", id))?;
@@ -198,14 +202,10 @@ pub(super) async fn check_session(g: &Gateway, id: &str, write: bool) -> Result<
             .public(msg)
             .extra("session_id", facts.session.id));
     }
-    Ok(facts.session.id)
-}
-
-async fn check_scope(g: &Gateway, p: Params<'_>) -> Result<(), ApiError> {
-    if p.get("sid").is_some() {
-        check_session(g, &path_id(p, "sid"), false).await?;
-    }
-    Ok(())
+    Ok(DictationSession {
+        id: facts.session.id,
+        title: facts.session.title,
+    })
 }
 
 fn model_query(dir: Direction, engine: &SpeechEngine, req: Option<&Request>) -> SpeechModel {
@@ -319,7 +319,11 @@ pub(super) fn submit<'a>(
     p: Params<'a>,
 ) -> ApiFuture<'a, Response> {
     Box::pin(async move {
-        check_scope(g, p).await?;
+        let session = if p.get("sid").is_some() {
+            Some(check_session(g, &path_id(p, "sid"), false).await?)
+        } else {
+            None
+        };
         let dir = direction(req);
         let (port, engine) = engine(g, req, dir).await?;
         let reply = match dir {
@@ -339,6 +343,7 @@ pub(super) fn submit<'a>(
                 port.submit(SpeechBatch::Transcribe {
                     engine: engine.id,
                     wav: bytes.to_vec(),
+                    session,
                     preserve_audio: match req.query_str("preserve_audio").as_deref() {
                         None | Some("false") => false,
                         Some("true") => true,

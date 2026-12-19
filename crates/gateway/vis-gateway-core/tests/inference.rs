@@ -789,6 +789,7 @@ impl Inference for Models {
                     engine,
                     wav,
                     preserve_audio,
+                    ..
                 } => {
                     assert!(!preserve_audio);
                     assert_eq!(engine, "fake");

@@ -129,14 +129,21 @@ impl Jobs {
                 wav,
                 engine,
                 preserve_audio,
+                session,
             } => {
                 self.advance(id, "transcribing", 0, None, None);
                 worker
-                    .transcribe(&engine, &wav, preserve_audio, |progress| {
-                        if progress < 100 {
-                            self.advance(id, "transcribing", progress, None, None);
-                        }
-                    })
+                    .transcribe(
+                        &engine,
+                        &wav,
+                        preserve_audio,
+                        session.as_ref(),
+                        |progress| {
+                            if progress < 100 {
+                                self.advance(id, "transcribing", progress, None, None);
+                            }
+                        },
+                    )
                     .map(|row| (row, None))
             }
             SpeechBatch::Synthesize(request) => {
@@ -332,11 +339,13 @@ pub(crate) fn local_fallback(worker: &Worker, work: SpeechBatch) -> Option<Speec
         SpeechBatch::Transcribe {
             wav,
             preserve_audio,
+            session,
             ..
         } => ready.asr.then(|| SpeechBatch::Transcribe {
             engine: crate::asr::ENGINE.into(),
             wav,
             preserve_audio,
+            session,
         }),
         SpeechBatch::Synthesize(request) => ready.tts.map(|engine| {
             SpeechBatch::Synthesize(vis_gateway_core::ports::SpeechWork {
@@ -357,6 +366,7 @@ mod tests {
             engine: "local".into(),
             wav: wav.to_vec(),
             preserve_audio: true,
+            session: None,
         }
     }
 

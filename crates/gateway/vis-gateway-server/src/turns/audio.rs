@@ -16,6 +16,7 @@ async fn transcribe(port: &dyn Inference, wav: Vec<u8>) -> Option<Value> {
             engine,
             wav,
             preserve_audio: true,
+            session: None,
         })
         .await
         .ok()?;

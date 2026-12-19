@@ -106,8 +106,8 @@ fn dictation<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'
             .ok_or_else(|| ApiError::new(503, "engine-unavailable", "Local ASR unavailable"))?;
         let data = host
             .start(LiveStart {
-                session,
-                body: json!({"dictation":true}),
+                session: session.id,
+                body: json!({"dictation":true, "title":session.title}),
                 origin: req.headers.get("origin").map(str::to_owned),
                 readiness: LiveReadiness::default(),
             })
@@ -212,7 +212,7 @@ fn start<'a>(g: &'a Gateway, req: &'a Request, p: Params<'a>) -> ApiFuture<'a, R
         };
         let data = host
             .start(LiveStart {
-                session,
+                session: session.id,
                 body,
                 origin: req.headers.get("origin").map(str::to_owned),
                 readiness,

@@ -6,7 +6,7 @@ use super::{
 use serde_json::{Value, json};
 use std::{io, rc::Rc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
-use vis_gateway_core::ports::Inference;
+use vis_gateway_core::ports::{DictationSession, Inference};
 use vis_inference::NativeInference;
 
 const LIMIT: usize = 30 * 16000;
@@ -40,6 +40,7 @@ impl Phrase {
         request: &[u8],
         port: &NativeInference,
         id: &str,
+        session: &DictationSession,
     ) -> io::Result<Value> {
         let control: Value = serde_json::from_slice(request)?;
         let end = control["sample_offset"]
@@ -54,7 +55,7 @@ impl Phrase {
             let samples = self.pcm.drain(..end).collect();
             self.previewed = 0;
             let row = port
-                .finish_dictation(id.to_owned(), samples)
+                .finish_dictation(id.to_owned(), samples, session.clone())
                 .await
                 .map_err(|_| io::ErrorKind::Other)?;
             (
@@ -72,7 +73,12 @@ impl Phrase {
                 .get(self.previewed..)
                 .ok_or(io::ErrorKind::InvalidData)?;
             let text = port
-                .dictation(id.to_owned(), self.previewed, delta.to_vec())
+                .dictation(
+                    id.to_owned(),
+                    self.previewed,
+                    delta.to_vec(),
+                    session.clone(),
+                )
                 .await
                 .map_err(|_| io::ErrorKind::Other)?;
             self.previewed = end;
@@ -88,6 +94,10 @@ pub(super) async fn run(
     lease: Rc<Lease>,
     port: Rc<NativeInference>,
 ) {
+    let session = DictationSession {
+        id: lease.sid.clone(),
+        title: lease.dictation_title.clone(),
+    };
     let mut frames = Frames::default();
     let mut phrase = Phrase::default();
     let mut closed = lease.closed.subscribe();
@@ -101,7 +111,8 @@ pub(super) async fn run(
         lease.touch();
         let result = match message {
             Message::Audio(bytes) => phrase.append(&bytes),
-            Message::Text(request) => match phrase.read(&request, &port, &lease.id).await {
+            Message::Text(request) => match phrase.read(&request, &port, &lease.id, &session).await
+            {
                 Ok(row) => socket::send(&mut io, 1, row.to_string().as_bytes()).await,
                 Err(error) => Err(error),
             },
@@ -120,7 +131,9 @@ pub(super) async fn run(
     }
     let _ = socket::send(&mut io, 8, &code.to_be_bytes()).await;
     if phrase.previewed > 0 {
-        let _ = port.finish_dictation(lease.id.clone(), Vec::new()).await;
+        let _ = port
+            .finish_dictation(lease.id.clone(), Vec::new(), session)
+            .await;
     }
 }
 

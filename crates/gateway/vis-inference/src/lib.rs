@@ -130,7 +130,12 @@ impl std::fmt::Debug for Remote {
 
 impl NativeInference {
     /// Finish a prefix of the microphone stream at its native 16 kHz rate.
-    pub async fn finish_dictation(&self, id: String, pcm: Vec<i16>) -> Result<Value, ApiError> {
+    pub async fn finish_dictation(
+        &self,
+        id: String,
+        pcm: Vec<i16>,
+        session: vis_gateway_core::ports::DictationSession,
+    ) -> Result<Value, ApiError> {
         let worker = self.work.clone();
         blocking(move || {
             let preview = worker.asr.take_preview(&id, pcm.len());
@@ -138,12 +143,14 @@ impl NativeInference {
                 return Ok(serde_json::json!({"text":"","speech_spans":[]}));
             }
             let samples: Vec<_> = pcm.into_iter().map(|n| f32::from(n) / 32768.).collect();
-            let mut row = worker.transcribe_pcm(&samples, true, &mut |_| {})?;
+            let mut row = worker.transcribe_pcm(&samples, true, Some(&session), &mut |_| {})?;
             if let Some(preview) = preview {
                 let text = row["text"].as_str().unwrap_or_default();
                 if let Some(recovered) =
                     asr::recover_short_final(&preview, text, &samples, |audio| {
-                        let alternative = worker.transcribe_pcm(audio, true, &mut |_| {}).ok()?;
+                        let alternative = worker
+                            .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
+                            .ok()?;
                         Some(alternative["text"].as_str()?.to_owned())
                     })
                 {
@@ -190,7 +197,8 @@ impl NativeInference {
             Err(_) if self.work.live_readiness().asr => {
                 let worker = self.work.clone();
                 let row =
-                    blocking(move || worker.transcribe(asr::ENGINE, &wav, false, |_| {})).await?;
+                    blocking(move || worker.transcribe(asr::ENGINE, &wav, false, None, |_| {}))
+                        .await?;
                 Ok(row["text"].as_str().unwrap_or_default().to_owned())
             }
             Err(error) => Err(error),
@@ -623,10 +631,21 @@ impl Inference for NativeInference {
         })
     }
 
-    fn dictation(&self, id: String, offset: usize, pcm: Vec<i16>) -> ApiFuture<'_, String> {
+    fn dictation(
+        &self,
+        id: String,
+        offset: usize,
+        pcm: Vec<i16>,
+        session: vis_gateway_core::ports::DictationSession,
+    ) -> ApiFuture<'_, String> {
         let worker = self.work.clone();
         Box::pin(async move {
-            blocking(move || worker.asr.dictation(&worker.assets, id, offset, &pcm)).await
+            blocking(move || {
+                worker
+                    .asr
+                    .dictation(&worker.assets, id, offset, &pcm, &session)
+            })
+            .await
         })
     }
 
@@ -797,6 +816,7 @@ mod tests {
                     engine: "openai-codex/transcribe".into(),
                     wav: b"RIFF".to_vec(),
                     preserve_audio: false,
+                    session: None,
                 })
                 .await
                 .unwrap();
@@ -1088,7 +1108,7 @@ mod tests {
             .expect("temporary home needs a spoken PCM WAV as reference.wav");
         let text = port
             .work
-            .transcribe(asr::ENGINE, &wav, false, |_| {})
+            .transcribe(asr::ENGINE, &wav, false, None, |_| {})
             .expect("decode with the installed GigaAM model");
         assert!(text["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
     }

@@ -60,8 +60,11 @@ impl Model {
         Ok(Self(model))
     }
 
-    pub(crate) fn dictation(&mut self) -> Result<vis_inference_c::Stream, String> {
-        self.0.set_language(None).map_err(failed)?;
+    pub(crate) fn dictation(
+        &mut self,
+        hint: Option<&str>,
+    ) -> Result<vis_inference_c::Stream, String> {
+        self.0.set_language(hint).map_err(failed)?;
         self.0.stream(CHUNK_MS, threads()).map_err(failed)
     }
 
@@ -89,6 +92,7 @@ impl Model {
         pcm: &[f32],
         windows: &[std::ops::Range<usize>],
         context: Final<'_>,
+        hint: Option<&str>,
         report: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         self.0.set_language(None).map_err(failed)?;
@@ -96,11 +100,51 @@ impl Model {
             pcm,
             windows,
             context,
-            |part| recognize(&self.0, part),
+            |part| {
+                let primary = recognize(&self.0, part)?;
+                if let Some(language) = hint
+                    && part.len() <= 6000 * MS
+                    && retry_language(&primary, language)
+                {
+                    self.0.set_language(Some(language))?;
+                    let candidate = self.0.transcribe(part, None);
+                    self.0.set_language(None)?;
+                    if let Ok(text) = candidate
+                        && prefer_reading(&primary, &text, language)
+                    {
+                        return Ok(text);
+                    }
+                }
+                Ok(primary)
+            },
             |part| stream_reading(&self.0, part),
             report,
         )
     }
+}
+
+// A short Latin-script utterance can be decoded entirely in Cyrillic.
+// Mixed scripts, quotations and clear language switches stay in auto mode.
+fn retry_language(primary: &str, language: &str) -> bool {
+    matches!(
+        language,
+        "de" | "en" | "es" | "fr" | "it" | "nl" | "pl" | "pt" | "ro"
+    ) && !primary.contains(['"', '«', '„', '`'])
+        && primary
+            .chars()
+            .any(|c| ('\u{400}'..='\u{4ff}').contains(&c))
+        && !primary
+            .chars()
+            .any(|c| c.is_alphabetic() && !('\u{400}'..='\u{4ff}').contains(&c))
+        && crate::live_language::confident(primary).is_none()
+}
+
+fn prefer_reading(primary: &str, candidate: &str, language: &str) -> bool {
+    words(primary).count() == words(candidate).count()
+        && words(primary)
+            .filter(|w| w.contains(char::is_numeric))
+            .eq(words(candidate).filter(|w| w.contains(char::is_numeric)))
+        && crate::live_language::confident(candidate).as_deref() == Some(language)
 }
 
 /// Only accept an isolated, sound-aligned reading. A language guess alone
@@ -886,6 +930,55 @@ mod tests {
     }
 
     #[test]
+    fn short_dictation_needs_a_confident_reading_with_the_same_numbers() {
+        let primary = "Змень давка воды на 500 мл.";
+        let candidate = "Zmień dawkę wody na 500 ml.";
+        assert!(retry_language(primary, "pl"));
+        assert!(prefer_reading(primary, candidate, "pl"));
+        assert!(!prefer_reading(
+            primary,
+            &candidate.replace("500", "50"),
+            "pl"
+        ));
+        assert!(!prefer_reading(
+            primary,
+            "Измени дозу воды на 500 мл.",
+            "pl"
+        ));
+        assert!(!retry_language(primary, "ru"));
+        assert!(!retry_language("Wstaw «пример» teraz.", "pl"));
+        assert!(!retry_language("Switch to English.", "pl"));
+    }
+
+    #[test]
+    fn short_polish_dictation_keeps_the_session_language() {
+        let (Some(home), Some(path)) = (
+            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
+            std::env::var_os("VIS_INFER_PL_WAV"),
+        ) else {
+            return;
+        };
+        let worker = crate::speech::Worker::new(Path::new(&home));
+        let session = vis_gateway_core::ports::DictationSession {
+            id: "greenhouse".into(),
+            title: Some("Panel domowej szklarni w Visie".into()),
+        };
+        let wav = std::fs::read(path).unwrap();
+        let row = worker
+            .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
+            .unwrap();
+        assert_eq!(row["text"], "Zmień dawkę wody na 500 ml.");
+        assert_eq!(row["text"], row["segments"][0]["text"]);
+        if let Some(ru) = std::env::var_os("VIS_INFER_RU_WAV") {
+            let wav = std::fs::read(ru).unwrap();
+            let row = worker
+                .transcribe(ENGINE, &wav, true, Some(&session), |_| {})
+                .unwrap();
+            assert_eq!(row["text"], "Измени дозу воды на 500 мл.");
+        }
+    }
+
+    #[test]
     fn fast_repetition_survives_final_decode() {
         let (Some(home), Some(path)) = (
             std::env::var_os("VIS_INFERENCE_TEST_HOME"),
@@ -895,7 +988,7 @@ mod tests {
         };
         let worker = crate::speech::Worker::new(Path::new(&home));
         let wav = std::fs::read(path).unwrap();
-        let row = worker.transcribe(ENGINE, &wav, true, |_| {}).unwrap();
+        let row = worker.transcribe(ENGINE, &wav, true, None, |_| {}).unwrap();
         assert!(
             row["text"].as_str().unwrap().contains("dużo, dużo"),
             "{row}"
@@ -912,7 +1005,7 @@ mod tests {
         };
         let worker = crate::speech::Worker::new(Path::new(&home));
         let wav = std::fs::read(path).unwrap();
-        let row = worker.transcribe(ENGINE, &wav, true, |_| {}).unwrap();
+        let row = worker.transcribe(ENGINE, &wav, true, None, |_| {}).unwrap();
         assert!(row["text"].as_str().is_some_and(|s| !s.trim().is_empty()));
     }
 
@@ -944,6 +1037,7 @@ mod tests {
                 &pcm,
                 std::slice::from_ref(&(0..pcm.len())),
                 context(),
+                None,
                 &mut |_| {},
             )
             .unwrap();

@@ -165,6 +165,7 @@ mod tests {
                         lexicon: &crate::lexicon::Lexicon::default(),
                         speech: &|part| Regions::detect(&vad, part).unwrap(),
                     },
+                    None,
                     &mut |_| {},
                 )
                 .unwrap();

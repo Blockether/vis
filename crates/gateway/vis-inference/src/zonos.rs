@@ -261,6 +261,7 @@ mod tests {
                         lexicon: &lexicon,
                         speech: &|_| crate::regions::Regions::from_scores(&[1.; 5]),
                     },
+                    None,
                     &mut |_| {},
                 )
                 .unwrap();

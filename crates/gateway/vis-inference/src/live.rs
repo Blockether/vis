@@ -4,7 +4,7 @@ use std::{
 };
 
 use serde_json::Value;
-use vis_gateway_core::ports::{LiveReadiness, LiveUpdate, LiveWork};
+use vis_gateway_core::ports::{DictationSession, LiveReadiness, LiveUpdate, LiveWork};
 
 use crate::{asr, assets::Assets, speech::Worker};
 
@@ -27,6 +27,7 @@ struct State {
     used: Option<Instant>,
     active: Option<(String, asr::Stream)>,
     previews: std::collections::HashMap<String, Preview>,
+    languages: crate::live_language::DictationLanguages,
 }
 
 struct Preview {
@@ -124,6 +125,7 @@ impl Decoder {
         id: String,
         offset: usize,
         pcm: &[i16],
+        session: &DictationSession,
     ) -> Result<String, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         state.expire_previews(Instant::now());
@@ -138,7 +140,8 @@ impl Decoder {
                     .ok_or("Missing dictation stream")?;
                 state.previews.remove(&oldest);
             }
-            let stream = state.model(assets)?.dictation()?;
+            let hint = state.languages.hint(session);
+            let stream = state.model(assets)?.dictation(hint.as_deref())?;
             state.previews.insert(
                 id.clone(),
                 Preview {
@@ -172,12 +175,14 @@ impl Decoder {
         worker: &Worker,
         pcm: &[f32],
         windows: &[std::ops::Range<usize>],
+        session: Option<&DictationSession>,
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
         }
+        let hint = session.and_then(|s| state.languages.hint(s));
         let result = state.model(&worker.assets)?.batch(
             pcm,
             windows,
@@ -185,8 +190,14 @@ impl Decoder {
                 lexicon: &worker.lexicon,
                 speech: &|part| worker.speech_regions(part),
             },
+            hint.as_deref(),
             progress,
         );
+        if let (Some(session), Ok(row)) = (session, &result)
+            && let Some(text) = row["text"].as_str()
+        {
+            state.languages.observe(session, text);
+        }
         state.used = Some(Instant::now());
         result
     }
@@ -327,7 +338,12 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     };
     let assets = Assets::new(&home);
     let decoder = Decoder::default();
-    let feed = |id: &str, offset| decoder.dictation(&assets, id.to_owned(), offset, &[0; 5120]);
+    let session = DictationSession {
+        id: "session".into(),
+        title: None,
+    };
+    let feed =
+        |id: &str, offset| decoder.dictation(&assets, id.to_owned(), offset, &[0; 5120], &session);
     assert!(feed("cut", 0).is_ok());
     assert!(decoder.take_preview("cut", 5000).is_none());
     assert!(feed("cut", 0).is_ok());

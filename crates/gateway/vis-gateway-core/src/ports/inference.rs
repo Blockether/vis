@@ -57,11 +57,19 @@ pub struct VoiceClip {
 }
 
 #[derive(Clone, Debug)]
+pub struct DictationSession {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug)]
 pub enum SpeechBatch {
     Transcribe {
         engine: String,
         wav: Vec<u8>,
         preserve_audio: bool,
+        /// Local language context. Never sent to a provider.
+        session: Option<DictationSession>,
     },
     Synthesize(SpeechWork),
 }
@@ -428,7 +436,13 @@ pub trait Inference {
     fn live_readiness(&self) -> ApiFuture<'_, LiveReadiness> {
         Box::pin(async { Ok(LiveReadiness::default()) })
     }
-    fn dictation(&self, _id: String, _offset: usize, _pcm: Vec<i16>) -> ApiFuture<'_, String> {
+    fn dictation(
+        &self,
+        _id: String,
+        _offset: usize,
+        _pcm: Vec<i16>,
+        _session: DictationSession,
+    ) -> ApiFuture<'_, String> {
         unavailable()
     }
     fn live(&self, _id: String, _work: LiveWork) -> ApiFuture<'_, LiveUpdates> {

@@ -52,6 +52,7 @@ fn provider_engine(body: &Value, key: &str) -> Option<String> {
 
 struct Lease {
     dictation: bool,
+    dictation_title: Option<String>,
     sid: String,
     id: String,
     // Use HMAC as the constant-time ticket verifier; never store the raw ticket.
@@ -244,6 +245,7 @@ impl VoiceMedia for Registry {
             let now = Instant::now();
             let lease = Lease {
                 dictation,
+                dictation_title: request.body["title"].as_str().map(str::to_owned),
                 sid: request.session,
                 id: id.clone(),
                 ticket_key,
