@@ -11,7 +11,8 @@ import { ReviewMemoryContext } from '../lib/review-memory';
 import type { AppActionStatus } from '../lib/app-actions';
 import viewSchema from '../../../../contract/schema/view.json';
 import type { LiveCanvasCard, LiveCanvasNode, LiveMessage, LiveThread } from '../lib/live-view';
-import { ActionStatus, DraftEditor, type AppNodeActions } from './AppNodes';
+import type { AppNodeActions } from './AppNodes';
+import { ActionStatus, DraftEditor } from './ReviewDraft';
 import { AppIcon, CheckIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
 import { Button, CloseButton } from '@/components/ui/button';
 

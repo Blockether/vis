@@ -99,7 +99,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
       const clampY = (y: number) => Math.max(0, Math.min(window.innerHeight, rect.top + y));
       const at = menuPosition({
         top: clampY(box.top), bottom: clampY(box.bottom), right: rect.left + box.left + MENU_WIDTH,
-      }, MENU_WIDTH, undefined, 72);
+      }, MENU_WIDTH, undefined, 132);
       setPicks(previous => previous.some(item => item.id === id) || previous.length >= 12
         ? previous : [...previous, {id, label, path, comment: ''}]);
       if (at) setEditor({id, at});

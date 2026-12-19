@@ -74,21 +74,14 @@ function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionP
             aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
             <SelectIcon className="size-3.5" />
           </Button>
+          {picks.length > 0 && (
+            <span aria-live="polite" title={picks.map(pick => pick.label).join(', ')}
+              className="self-center font-mono text-meta tabular-nums text-accent-ink">
+              {picks.length}<span className="sr-only"> selected</span>
+            </span>
+          )}
         </>
       )}
-    </div>
-  );
-}
-
-function SelectionStatus({ picks }: { picks: VisualPick[] }) {
-  return (
-    <div role="status" className="flex min-h-7 items-center gap-2 border-t border-edge px-3 font-mono text-meta text-dialog-hint">
-      {picks.length ? (
-        <>
-          <span className="shrink-0 text-accent-ink">{picks.length} / 12</span>
-          <span className="truncate">{picks.map(pick => pick.label).join(', ')}</span>
-        </>
-      ) : 'Select elements in the preview, then add to prompt'}
     </div>
   );
 }
@@ -150,7 +143,6 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
           )}
         </div>
       </div>
-      {picking && <SelectionStatus picks={picks} />}
       {open && view.groups.map(group => (
         <SettingsItemList key={group.id} className="border-t border-edge">
           {!single && (

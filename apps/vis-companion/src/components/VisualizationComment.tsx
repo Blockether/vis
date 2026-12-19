@@ -1,9 +1,9 @@
 import type { MenuPosition } from '../lib/anchored-menu';
 import type { VisualPick } from '../lib/visualization-selection';
-import { SendIcon, TrashIcon } from './icons';
+import { TrashIcon } from './icons';
+import { DraftEditor } from './ReviewDraft';
 import { Button } from './ui/button';
 import { Popover, PopoverContent } from './ui/popover';
-import { Textarea } from './ui/textarea';
 
 export function VisualizationComment({ pick, at, change, close, remove }: {
   pick: VisualPick;
@@ -14,32 +14,25 @@ export function VisualizationComment({ pick, at, change, close, remove }: {
 }) {
   return (
     <Popover open onOpenChange={close}>
-      <PopoverContent passive size="menu" label="Element comment" at={at} className="rounded-none bg-input"
-        onKeyDown={event => {
-          event.stopPropagation();
-          if (event.key === 'Escape') close();
-        }}>
-        <div className="flex items-center gap-2 pl-2 font-mono text-meta text-dialog-hint">
-          <span className="min-w-0 flex-1 truncate">{pick.label}</span>
-          <Button variant="ghost" size="icon" className="size-7 after:size-7" onClick={remove}
-            aria-label="Remove selection" title="Remove selection">
-            <TrashIcon className="size-3.5" />
-          </Button>
-        </div>
-        <div className="flex items-end">
-          <Textarea autoFocus rows={2} maxLength={2000} aria-label="Element comment" placeholder="What should change?"
-            className="min-h-0 min-w-0 flex-1 resize-none rounded-none border-0 px-2 py-1 text-ui focus-visible:ring-0"
-            value={pick.comment} onChange={event => change(event.currentTarget.value)}
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              close();
-            }} />
-          <Button variant="ghost" size="icon" className="size-7 self-end text-accent-ink after:size-7"
-            aria-label="Save comment" title="Save comment" onClick={close}>
-            <SendIcon className="size-3.5" />
-          </Button>
-        </div>
+      <PopoverContent size="menu" label={pick.label} at={at} className="comment-panel overflow-y-auto rounded-none">
+        <DraftEditor
+          memoryId={`visualization:${pick.id}`}
+          label="Element comment"
+          saved={pick.comment}
+          submitLabel={pick.comment ? 'Save' : 'Comment'}
+          maxLength={2000}
+          action={(
+            <Button type="button" variant="ghost" size="icon" className="size-7 after:size-7" onClick={remove}
+              aria-label="Remove selection" title="Remove selection">
+              <TrashIcon className="size-3.5" />
+            </Button>
+          )}
+          onSave={async body => {
+            change(body);
+            return {status: 'saved'};
+          }}
+          onClose={close}
+        />
       </PopoverContent>
     </Popover>
   );
