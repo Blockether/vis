@@ -618,8 +618,11 @@ export function VerticalSlider({
     if (rect?.height) set(1 - (clientY - rect.top) / rect.height);
   };
   return (
-    <div className="flex w-12 flex-col items-center gap-2 font-mono text-meta text-dialog-hint">
-      <span aria-hidden="true" className="text-center uppercase tracking-[0.06em]">
+    <div className={cn(
+      'flex w-12 flex-col items-center gap-2 font-mono text-meta text-dialog-hint',
+      top ? '@max-xl:w-auto @max-xl:flex-row-reverse @max-xl:gap-4' : '@max-xl:hidden',
+    )}>
+      <span aria-hidden="true" className="text-center uppercase tracking-[0.06em] @max-xl:hidden">
         {label}
       </span>
       {top}
@@ -633,7 +636,7 @@ export function VerticalSlider({
         aria-valuemax={100}
         aria-valuenow={Math.round(at * 100)}
         aria-valuetext={valueText}
-        className="group grid w-8 cursor-ns-resize touch-none justify-items-center py-1.5 focus-visible:outline-none"
+        className="group grid w-8 @max-xl:hidden cursor-ns-resize touch-none justify-items-center py-1.5 focus-visible:outline-none"
         onKeyDown={(event) => {
           const step = event.shiftKey ? 0.1 : 0.02;
           const moves: Record<string, number> = {
@@ -670,7 +673,7 @@ export function VerticalSlider({
         </div>
       </div>
       {bottom}
-      <span className="tabular-nums">{value ?? valueText}</span>
+      <span className="tabular-nums @max-xl:order-[-1]">{value ?? valueText}</span>
     </div>
   );
 }
@@ -681,11 +684,26 @@ const MAX_SIZE = 4;
 /** The nib: up is wider. */
 export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
   return (
-    <VerticalSlider
-      label="Stroke width"
-      share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
-      onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
-      valueText={`${size.toFixed(1)}×`}
-    />
+    <>
+      <label className="flex h-10 items-center gap-2 font-mono text-meta tabular-nums text-dialog-hint @xl:hidden">
+        <input
+          type="range"
+          aria-label="Stroke width"
+          className="h-10 min-w-0 flex-1 appearance-auto accent-accent"
+          min={MIN_SIZE}
+          max={MAX_SIZE}
+          step={0.1}
+          value={size}
+          onChange={(event) => onSize(event.currentTarget.valueAsNumber)}
+        />
+        {size.toFixed(1)}×
+      </label>
+      <VerticalSlider
+        label="Stroke width"
+        share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
+        onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
+        valueText={`${size.toFixed(1)}×`}
+      />
+    </>
   );
 }

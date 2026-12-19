@@ -471,10 +471,10 @@ export function ImageViewer({
             // THE WORK AREA HAS AN EDGE. The picture pans, zooms and takes ink
             // inside this box only; the bars and sliders sit outside it. The box
             // is a sunken well, a step darker than the chrome in either theme.
-            'absolute inset-x-14 top-[calc(3.5rem+env(safe-area-inset-top))] grid cursor-grab place-items-center border border-edge-strong bg-[color-mix(in_oklab,var(--fg)_9%,var(--surface))] p-3 shadow-[inset_0_1px_6px_color-mix(in_oklab,var(--fg)_12%,transparent)] active:cursor-grabbing sm:inset-x-20 sm:top-14 sm:bottom-16',
+            'absolute inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] grid cursor-grab place-items-center border border-edge-strong bg-[color-mix(in_oklab,var(--fg)_9%,var(--surface))] p-1 @xl:p-3 shadow-[inset_0_1px_6px_color-mix(in_oklab,var(--fg)_12%,transparent)] active:cursor-grabbing @xl:inset-x-20 @xl:top-14 @xl:bottom-16',
             editable
-              ? 'bottom-[calc(6.5rem+env(safe-area-inset-bottom))] [--chrome:11.5rem] [--side:8.5rem] sm:[--chrome:9rem] sm:[--side:11.5rem]'
-              : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:9rem] [--side:8.5rem] sm:[--chrome:9rem] sm:[--side:11.5rem]',
+              ? 'bottom-[calc(6.5rem+env(safe-area-inset-bottom))] top-[calc(6rem+env(safe-area-inset-top))] [--chrome:13.125rem] [--side:0.625rem] @xl:[--chrome:9rem] @xl:[--side:11.5rem]'
+              : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] [--chrome:8.125rem] [--side:0.625rem] @xl:[--chrome:9rem] @xl:[--side:11.5rem]',
             ZOOM_FRAME_CLASS,
           )}
           {...handlers}
@@ -487,7 +487,7 @@ export function ImageViewer({
               alt={shown.name}
               draggable={false}
               onLoad={fitAnnotations}
-              className="block max-h-[calc(var(--card-h)-var(--chrome)-env(safe-area-inset-top))] max-w-[calc(var(--card-w)-var(--side))] select-none object-contain sm:max-h-[calc(var(--card-h)-var(--chrome))]"
+              className="block max-h-[calc(var(--card-h)-var(--chrome)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[calc(var(--card-w)-var(--side))] select-none object-contain @xl:max-h-[calc(var(--card-h)-var(--chrome))]"
             />
             {editable ? (
               <AnnotationLayer
@@ -508,7 +508,7 @@ export function ImageViewer({
 
         <div
           data-slot="viewer-bar"
-          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 px-3 pt-[env(safe-area-inset-top)] sm:h-14 sm:px-4 sm:pt-0 [&>*]:pointer-events-auto"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 px-3 pt-[env(safe-area-inset-top)] @xl:h-14 @xl:px-4 @xl:pt-0 [&>*]:pointer-events-auto"
         >
           <Button
             type="button"
@@ -520,14 +520,14 @@ export function ImageViewer({
           >
             <CloseIcon className="size-4" />
           </Button>
-          <div className="flex min-w-0 max-w-[30%] items-baseline gap-2 font-mono text-meta text-dialog-hint max-sm:sr-only">
+          <div className="flex min-w-0 max-w-[30%] items-baseline gap-2 font-mono text-meta text-dialog-hint @max-xl:sr-only">
             <h2 className="truncate font-normal" title={shown.name}>
               {shown.name}
             </h2>
             {gallery ? <span className="shrink-0 tabular-nums">{`${step + 1} of ${gallery.length}`}</span> : null}
           </div>
           {editable ? (
-            <div className="absolute left-1/2 -translate-x-1/2">
+            <div className="absolute left-4 top-full flex h-10 items-center @xl:left-1/2 @xl:top-auto @xl:-translate-x-1/2">
               <ToolPicker tool={tool} onTool={setTool} />
             </div>
           ) : null}
@@ -561,20 +561,17 @@ export function ImageViewer({
             ) : null}
           </div>
         </div>
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 sm:top-14">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 @xl:top-14">
           {file.notice}
         </div>
 
         {editable ? (
-          <div className="absolute left-2 top-1/2 z-20 -translate-y-1/2 sm:left-4">
+          <div className="absolute right-4 left-48 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 @xl:right-auto @xl:left-4 @xl:top-1/2 @xl:-translate-y-1/2">
             <WidthSlider size={penSize} onSize={setPenSize} />
           </div>
         ) : null}
 
-        {/* The two sliders frame the picture: what the pen leaves on the left,
-            how near the picture is on the right. Each is named above its track
-            and says its value below it. */}
-        <div className="absolute right-2 top-1/2 z-20 -translate-y-1/2 sm:right-4" role="group" aria-label="Zoom controls">
+        <div className="absolute left-12 top-[calc(1.75rem+env(safe-area-inset-top))] z-20 -translate-y-1/2 @xl:left-auto @xl:right-4 @xl:top-1/2" role="group" aria-label="Zoom controls">
           <VerticalSlider
             label="Zoom"
             share={zoomShare}
@@ -606,16 +603,16 @@ export function ImageViewer({
           />
         </div>
 
-        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 sm:flex-row sm:items-center sm:gap-3 sm:px-4 sm:pb-3">
+        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1 @xl:flex-row @xl:items-center @xl:gap-3 @xl:px-4 @xl:pb-3">
           {editable ? (
-            <div className="flex min-w-0 justify-center sm:order-2 sm:flex-1">
+            <div className="flex min-w-0 justify-center @xl:order-2 @xl:flex-1">
               <ColorPicker color={penColor} onColor={setPenColor} />
             </div>
           ) : null}
           {/* One row on a phone; on a wider screen the row dissolves so the inks sit
               between its two ends: picture verbs left, the check right. File verbs sit top right by undo. */}
-          <div className="flex items-center justify-between gap-5 mouse:gap-4 sm:contents">
-            <div className="flex items-center gap-5 mouse:gap-4 sm:order-1 sm:flex-1">
+          <div className="flex items-center justify-between gap-5 mouse:gap-4 @xl:contents">
+            <div className="flex items-center gap-5 mouse:gap-4 @xl:order-1 @xl:flex-1">
               {gallery ? (
                 <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="Pictures">
                   <Button type="button" size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
@@ -648,7 +645,7 @@ export function ImageViewer({
                 </Button>
               )}
             </div>
-            <div className="flex shrink-0 items-center justify-end gap-5 mouse:gap-4 sm:order-3 sm:flex-1">
+            <div className="flex shrink-0 items-center justify-end gap-5 mouse:gap-4 @xl:order-3 @xl:flex-1">
             {editable ? (
               <Button
                 type="button"

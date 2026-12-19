@@ -933,3 +933,15 @@ describe('the grid is the gallery', () => {
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('edit-0.png');
   });
 });
+
+it('keeps the phone and desktop stroke widths in sync when the pane changes size', () => {
+  const range = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Stroke width"]')!;
+  const slider = document.querySelector('[role="slider"][aria-label="Stroke width"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '2.5');
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(slider.getAttribute('aria-valuetext')).toBe('2.5×');
+  act(() => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+  expect(range.value).toBe('0.4');
+});
