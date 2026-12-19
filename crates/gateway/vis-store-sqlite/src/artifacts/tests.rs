@@ -1,32 +1,11 @@
 use super::*;
-use std::{
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use crate::private::tests::Directory;
+#[cfg(unix)]
+use std::fs;
 
-struct Directory(PathBuf);
 impl Directory {
-    fn new() -> Self {
-        static ID: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "vis-artifacts-{}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&path).unwrap();
-        Self(path)
-    }
     fn open(&self) -> Artifacts {
         Artifacts::open(&self.0).unwrap()
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
     }
 }
 

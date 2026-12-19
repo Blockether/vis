@@ -180,10 +180,16 @@ pub(crate) fn bound(
     Ok(Some(value))
 }
 
+fn local_group(id: &str) -> Option<String> {
+    vis_codec::id::SpaceId::parse(id)
+        .is_none()
+        .then(|| id.to_owned())
+}
+
 async fn session_group(gw: &Gateway, facts: &SessionFacts) -> Result<Option<String>, ApiError> {
     let session = &facts.session;
     if let Some(gid) = session.group_id.as_ref().or(session.project_id.as_ref()) {
-        return Ok(Some(gid.clone()));
+        return Ok(local_group(gid));
     }
     let Some(root) = facts.root.as_ref().filter(|r| !r.is_empty()) else {
         return Ok(None);
@@ -194,7 +200,7 @@ async fn session_group(gw: &Gateway, facts: &SessionFacts) -> Result<Option<Stri
         .project_by_root(session.owner_id.clone(), root.clone())
         .await?
     {
-        return Ok(Some(project.id));
+        return Ok(local_group(&project.id));
     }
     let key = canonical_json_str(&json!([
         session.owner_id.as_deref().unwrap_or("local"),

@@ -48,6 +48,7 @@ fn facts(id: String) -> SessionFacts {
 
 #[derive(Default)]
 struct Scheduler {
+    scope: Option<(bool, String)>,
     rows: RefCell<Vec<Value>>,
     sequence: Cell<i64>,
     admitted: RefCell<Vec<String>>,
@@ -105,10 +106,13 @@ impl Store for Scheduler {
     fn session_get(&self, id: String) -> StoreFuture<'_, Option<SessionFacts>> {
         Box::pin(async move {
             let turn_count = i64::from(self.admitted.borrow().contains(&id));
-            Ok(Some(SessionFacts {
-                turn_count,
-                ..facts(id)
-            }))
+            let mut row = facts(id);
+            row.turn_count = turn_count;
+            if let Some((project, scope)) = &self.scope {
+                row.session.group_id = (!project).then(|| scope.clone());
+                row.session.project_id = project.then(|| scope.clone());
+            }
+            Ok(Some(row))
         })
     }
 
@@ -232,6 +236,23 @@ fn gateway(scheduler: Rc<Scheduler>) -> Gateway {
             ..Services::default()
         },
     )
+}
+
+#[test]
+fn explicit_space_id_never_selects_a_local_council() {
+    let id = "space:0123456789abcdef0123456789abcdef";
+    let gw = gateway(Rc::default());
+    assert_eq!(ready(council::group(&gw, LEADER, None)).unwrap(), "group");
+    assert!(ready(council::group(&gw, LEADER, Some(id))).is_err());
+    for project in [false, true] {
+        let gw = gateway(Rc::new(Scheduler {
+            scope: Some((project, id.into())),
+            ..Default::default()
+        }));
+        for requested in [None, Some(id)] {
+            assert!(ready(council::group(&gw, LEADER, requested)).is_err());
+        }
+    }
 }
 
 #[test]

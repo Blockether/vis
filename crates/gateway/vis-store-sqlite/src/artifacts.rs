@@ -2,7 +2,7 @@
 //! Only the host supplies the database directory and the complete reviewed key.
 //! A digest alone neither identifies a publication nor authorizes a read.
 use crate::{Error, Result};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{num::NonZeroU64, path::Path};
 use vis_codec::etag::sha256;
 
@@ -71,26 +71,8 @@ impl std::fmt::Debug for Revision<'_> {
 impl Artifacts {
     /// Use a host-owned private directory, not an upload or a session path.
     pub fn open(directory: &Path) -> Result<Self> {
-        if !directory.is_absolute() || !directory.symlink_metadata()?.is_dir() {
-            return Err(Error::Invalid("Expected a private artifact directory"));
-        }
-        #[cfg(unix)]
-        if std::os::unix::fs::PermissionsExt::mode(&directory.metadata()?.permissions()) & 0o077
-            != 0
-        {
-            return Err(Error::Invalid("Artifact directory must be private"));
-        }
-        let db = Connection::open_with_flags(
-            directory.join("council-artifacts.sqlite"),
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.execute_batch("PRAGMA trusted_schema=OFF;
-            PRAGMA foreign_keys=ON;
-            PRAGMA journal_mode=DELETE;
-            PRAGMA synchronous=FULL;
-            BEGIN IMMEDIATE;
+        let db = crate::private::open(directory, "council-artifacts.sqlite")?;
+        db.execute_batch("BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS content (
                 gateway TEXT NOT NULL, publisher TEXT NOT NULL, scope TEXT NOT NULL,
                 digest BLOB NOT NULL CHECK(length(digest)=32), bytes BLOB NOT NULL,

@@ -20,6 +20,7 @@ mod navigation;
 mod packed_json;
 mod payload;
 mod payload_maintenance;
+mod private;
 #[cfg(feature = "authority")]
 pub mod profiles;
 mod queue;
@@ -33,6 +34,7 @@ mod sessions;
 mod settings;
 mod snapshot;
 mod snapshot_plan;
+pub mod spaces;
 mod tasks;
 mod turns;
 mod usage;

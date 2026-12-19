@@ -9,9 +9,51 @@ pub fn is_uuid(text: &str) -> bool {
         })
 }
 
+/// A Council address, never evidence of membership. Keep its namespace out of
+/// local group resolution, even if a stored project has the same spelling.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct SpaceId(String);
+
+impl SpaceId {
+    const PREFIX: &'static str = "space:";
+
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(format!(
+            "{}{:032x}",
+            Self::PREFIX,
+            u128::from_be_bytes(bytes)
+        ))
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let hex = text.strip_prefix(Self::PREFIX)?;
+        (hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+            .then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_uuid;
+    use super::{SpaceId, is_uuid};
+
+    #[test]
+    fn spaces_have_one_spelling() {
+        let id = "space:0123456789abcdef0123456789abcdef";
+        assert_eq!(SpaceId::parse(id).unwrap().as_str(), id);
+        for bad in [
+            &id[6..],
+            &id[..37],
+            &format!("{id}0"),
+            &id.replace('a', "A"),
+            "space:../project",
+        ] {
+            assert!(SpaceId::parse(bad).is_none());
+        }
+    }
 
     #[test]
     fn accepts_only_the_uuid_shape() {
