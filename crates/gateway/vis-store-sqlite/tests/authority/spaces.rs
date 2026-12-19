@@ -2,6 +2,8 @@
 mod history;
 #[path = "spaces/invitations.rs"]
 mod invitations;
+#[path = "spaces/questions.rs"]
+mod questions;
 
 use super::{Kind, party};
 use std::{fs, path::Path};

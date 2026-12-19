@@ -3,6 +3,7 @@
 //! After a backup restore, reconcile membership before accepting commands.
 pub mod history;
 mod invitations;
+pub mod questions;
 pub use invitations::Invitation;
 
 use super::{Connection, Error, Result, SpaceId, Spaces};
@@ -27,7 +28,27 @@ CREATE TABLE IF NOT EXISTS space_invite (
     issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL CHECK(expires_at>issued_at),
     consumed_at INTEGER, revoked_at INTEGER,
     CHECK(consumed_at IS NULL OR (revoked_at IS NULL AND consumed_at>=issued_at AND consumed_at<expires_at))
-) STRICT;";
+) STRICT;
+CREATE TABLE IF NOT EXISTS space_question (
+    id BLOB PRIMARY KEY CHECK(length(id)=16), space BLOB NOT NULL REFERENCES space(id),
+    sender BLOB NOT NULL, sender_generation INTEGER NOT NULL,
+    recipient BLOB NOT NULL, recipient_generation INTEGER NOT NULL,
+    question TEXT NOT NULL, answer TEXT, CHECK(sender<>recipient),
+    FOREIGN KEY(space,sender) REFERENCES space_member(space,participant),
+    FOREIGN KEY(space,recipient) REFERENCES space_member(space,participant)
+) STRICT;
+CREATE INDEX IF NOT EXISTS space_questions ON space_question(space,recipient) WHERE answer IS NULL;
+CREATE VIEW IF NOT EXISTS live_question AS
+    SELECT q.id,q.space,s.gateway,q.answer IS NOT NULL AS answered,
+        CASE WHEN q.answer IS NULL THEN q.recipient ELSE q.sender END AS destination,
+        CASE WHEN q.answer IS NULL THEN q.recipient_generation ELSE q.sender_generation END AS generation,
+        CASE WHEN q.answer IS NULL THEN q.sender ELSE q.recipient END AS source,
+        coalesce(q.answer,q.question) AS body
+    FROM space_question q JOIN space s ON s.id=q.space
+    JOIN space_member a ON a.space=q.space AND a.participant=q.sender
+    JOIN space_member b ON b.space=q.space AND b.participant=q.recipient
+    WHERE a.generation=q.sender_generation AND b.generation=q.recipient_generation
+      AND a.role IN ('owner','admin','member') AND b.role IN ('owner','admin','member');";
 
 fn denied() -> Error {
     Error::Invalid("Council membership denied")
