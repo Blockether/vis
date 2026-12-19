@@ -1,5 +1,6 @@
 //! Host only. Keep one pending challenge per exchange. Never persist or
 //! reconstruct it from a response. Restart cancels all pending exchanges.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod authority;
 pub mod credentials;
 pub mod enrollment;

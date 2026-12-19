@@ -32,6 +32,17 @@ impl<R: Approved> Authority<R> {
         self.0.try_lock().map_err(|_| Invalid)
     }
 
+    /// Recheck the live pins and anchored ticket under the dispatch lock.
+    pub fn resume(
+        &self,
+        target: Target,
+        parties: &Parties<'_>,
+        ticket: &[u8; 64],
+    ) -> Result<Credential, Invalid> {
+        let state = self.lock()?;
+        Credential::resume(&state.db, target, parties, &state.registry, ticket)
+    }
+
     pub fn issue(
         &self,
         target: Target,
@@ -66,7 +77,7 @@ impl<R: Approved> Authority<R> {
         F: FnOnce() -> Result<T, Invalid>,
     {
         self.dispatch_with_clock(credential, target, parties, prepare, || {
-            (std::time::SystemTime::now(), std::time::Instant::now())
+            Ok((std::time::SystemTime::now(), super::credentials::ticks()?))
         })
     }
 
@@ -76,7 +87,7 @@ impl<R: Approved> Authority<R> {
         target: Target,
         parties: &Parties<'_>,
         prepare: impl FnOnce() -> Result<F, Invalid>,
-        clock: impl FnOnce() -> (std::time::SystemTime, std::time::Instant),
+        clock: impl FnOnce() -> Result<(std::time::SystemTime, u64), Invalid>,
     ) -> Result<T, Invalid>
     where
         F: FnOnce() -> Result<T, Invalid>,
@@ -84,7 +95,7 @@ impl<R: Approved> Authority<R> {
         let state = self.lock()?;
         credential.validate(&state.db, target, parties, &state.registry)?;
         let commit = prepare()?;
-        let (wall, now) = clock();
+        let (wall, now) = clock()?;
         if !credential.current(false, super::millis(wall)?, now) {
             return Err(Invalid);
         }

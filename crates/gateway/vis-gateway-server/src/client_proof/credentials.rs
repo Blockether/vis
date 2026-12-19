@@ -110,12 +110,93 @@ fn pins(
     })
 }
 
+// Only the client retains this value. The anchored digest covers the random
+// bytes, both clock windows and all approval pins. Never serialize Instant.
+const TICKET: usize = 64;
+
+pub(super) fn ticks() -> Result<u64, Invalid> {
+    let mut time = std::mem::MaybeUninit::uninit();
+    // SAFETY: the OS writes a timespec on success.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, time.as_mut_ptr()) } != 0 {
+        return Err(Invalid);
+    }
+    // SAFETY: clock_gettime succeeded above.
+    let time = unsafe { time.assume_init() };
+    u64::try_from(time.tv_sec)
+        .ok()
+        .and_then(|s| s.checked_mul(1000))
+        .and_then(|n| n.checked_add(u64::try_from(time.tv_nsec).ok()? / 1_000_000))
+        .ok_or(Invalid)
+}
+
+// Compare monotonic ticks only within the issuing boot and clock domain.
+#[cfg(target_os = "linux")]
+fn boot() -> Result<[u8; 32], Invalid> {
+    let id = std::fs::read("/proc/sys/kernel/random/boot_id").map_err(|_| Invalid)?;
+    if id.len() != 37 {
+        return Err(Invalid);
+    }
+    // A time namespace can offset CLOCK_MONOTONIC without a reboot. Require
+    // the active thread to match the process namespace whose offsets we read.
+    let namespace = std::fs::read_link("/proc/thread-self/ns/time").map_err(|_| Invalid)?;
+    let children = std::fs::read_link("/proc/self/ns/time_for_children").map_err(|_| Invalid)?;
+    if namespace != children {
+        return Err(Invalid);
+    }
+    let offsets = std::fs::read("/proc/self/timens_offsets").map_err(|_| Invalid)?;
+    if !offsets.starts_with(b"monotonic") {
+        return Err(Invalid);
+    }
+    Ok(sha256(
+        &[
+            id.as_slice(),
+            namespace.as_os_str().as_encoded_bytes(),
+            &offsets,
+        ]
+        .concat(),
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn boot() -> Result<[u8; 32], Invalid> {
+    let mut id = [0u8; 37];
+    let mut size = id.len();
+    // SAFETY: the name is terminated, the buffer has size bytes and no input is supplied.
+    if unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            id.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || size != id.len()
+    {
+        return Err(Invalid);
+    }
+    Ok(sha256(&id))
+}
+
+fn digest(ticket: &[u8; TICKET], pins: Pins) -> Result<[u8; 32], Invalid> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(TICKET + 152));
+    bytes.extend_from_slice(&boot()?);
+    bytes.extend_from_slice(&pins.client.gateway);
+    bytes.extend_from_slice(&pins.client.client);
+    bytes.extend_from_slice(&pins.client.approval);
+    for epoch in pins.epochs {
+        bytes.extend_from_slice(&epoch.to_be_bytes());
+    }
+    bytes.extend_from_slice(ticket);
+    Ok(sha256(&bytes))
+}
+
 /// Opaque. Neither logs nor the store receive the random value.
 pub struct Credential {
-    secret: Zeroizing<[u8; 32]>,
+    secret: Zeroizing<[u8; TICKET]>,
     pins: Pins,
-    started: Instant,
-    refresh_end: Instant,
+    started: u64,
+    refresh_end: u64,
     issued_at: u64,
     expires_at: u64,
     refresh_until_at: u64,
@@ -128,7 +209,50 @@ impl std::fmt::Debug for Credential {
 }
 
 impl Credential {
-    pub(super) fn current(&self, refresh: bool, wall: u64, now: Instant) -> bool {
+    /// Private host transport only. Treat the whole ticket as a secret.
+    pub fn ticket(&self) -> &[u8; TICKET] {
+        &self.secret
+    }
+
+    /// Resume after a process restart on the same host boot. Every use still
+    /// checks the live approval and digest. Refresh never resets either clock.
+    pub(super) fn resume(
+        db: &Credentials,
+        target: Target,
+        parties: &Parties<'_>,
+        registry: &impl Approved,
+        ticket: &[u8; TICKET],
+    ) -> Result<Self, Invalid> {
+        let pins = pins(db, target, parties, registry)?;
+        db.generation(pins.client, Some(digest(ticket, pins)?))
+            .map_err(|_| Invalid)?;
+        Self::restore(pins, ticket, millis(SystemTime::now())?, ticks()?)
+    }
+
+    fn restore(pins: Pins, ticket: &[u8; TICKET], wall: u64, now: u64) -> Result<Self, Invalid> {
+        let read =
+            |i: usize| u64::from_be_bytes(ticket[i..i + 8].try_into().expect("fixed ticket field"));
+        let issued_at = read(32);
+        let refresh_until_at = read(40);
+        let credential = Self {
+            secret: Zeroizing::new(*ticket),
+            pins,
+            started: read(48),
+            refresh_end: read(56),
+            issued_at,
+            expires_at: issued_at
+                .checked_add(ACCESS_MS)
+                .ok_or(Invalid)?
+                .min(refresh_until_at),
+            refresh_until_at,
+        };
+        credential
+            .current(true, wall, now)
+            .then_some(credential)
+            .ok_or(Invalid)
+    }
+
+    pub(super) fn current(&self, refresh: bool, wall: u64, now: u64) -> bool {
         let deadline = if refresh {
             self.refresh_until_at
         } else {
@@ -137,7 +261,7 @@ impl Credential {
         (self.issued_at..deadline).contains(&wall)
             && now >= self.started
             && now < self.refresh_end
-            && (refresh || now.duration_since(self.started) < Duration::from_millis(ACCESS_MS))
+            && (refresh || now - self.started < ACCESS_MS)
     }
 
     fn generation(&self, db: &Credentials, pins: Pins, refresh: bool) -> Result<u64, Invalid> {
@@ -145,9 +269,9 @@ impl Credential {
             return Err(Invalid);
         }
         let generation = db
-            .generation(pins.client, Some(sha256(&*self.secret)))
+            .generation(pins.client, Some(digest(&self.secret, pins)?))
             .map_err(|_| Invalid)?;
-        if !self.current(refresh, millis(SystemTime::now())?, Instant::now()) {
+        if !self.current(refresh, millis(SystemTime::now())?, ticks()?) {
             return Err(Invalid);
         }
         Ok(generation)
@@ -178,7 +302,7 @@ pub struct Exchange {
     challenge: Challenge,
     pins: Pins,
     generation: u64,
-    refresh_until_at: Option<(u64, Instant)>,
+    refresh_until_at: Option<(u64, u64)>,
 }
 
 impl Exchange {
@@ -249,31 +373,43 @@ impl Exchange {
             proof,
         )?;
         let issued_at = millis(SystemTime::now())?;
-        let begin = Instant::now();
+        let start_tick = ticks()?;
         let (refresh_until_at, refresh_end) = self.refresh_until_at.unwrap_or((
             issued_at.checked_add(REFRESH_MS).ok_or(Invalid)?,
-            begin
-                .checked_add(Duration::from_millis(REFRESH_MS))
-                .ok_or(Invalid)?,
+            start_tick.checked_add(REFRESH_MS).ok_or(Invalid)?,
         ));
         let expires_at = issued_at
             .checked_add(ACCESS_MS)
             .ok_or(Invalid)?
             .min(refresh_until_at);
-        let mut secret = Zeroizing::new([0; 32]);
-        getrandom::fill(&mut *secret).map_err(|_| Invalid)?;
-        db.replace(pins.client, self.generation, Some(sha256(&*secret)), || {
-            let now = SystemTime::now();
-            let monotonic = Instant::now();
-            monotonic < refresh_end
-                && Pending::check_window(started, issued, monotonic, now).is_ok()
-                && millis(now).is_ok_and(|time| (issued_at..expires_at).contains(&time))
-        })
+        let mut secret = Zeroizing::new([0; TICKET]);
+        getrandom::fill(&mut secret[..32]).map_err(|_| Invalid)?;
+        for (field, value) in secret[32..].as_chunks_mut::<8>().0.iter_mut().zip([
+            issued_at,
+            refresh_until_at,
+            start_tick,
+            refresh_end,
+        ]) {
+            field.copy_from_slice(&value.to_be_bytes());
+        }
+        db.replace(
+            pins.client,
+            self.generation,
+            Some(digest(&secret, pins)?),
+            || {
+                let now = SystemTime::now();
+                let monotonic = Instant::now();
+                ticks().is_ok_and(|tick| {
+                    (start_tick..refresh_end).contains(&tick) && tick - start_tick < ACCESS_MS
+                }) && Pending::check_window(started, issued, monotonic, now).is_ok()
+                    && millis(now).is_ok_and(|time| (issued_at..expires_at).contains(&time))
+            },
+        )
         .map_err(|_| Invalid)?;
         Ok(Credential {
             secret,
             pins,
-            started: begin,
+            started: start_tick,
             refresh_end,
             issued_at,
             expires_at,
@@ -298,26 +434,34 @@ mod tests {
 
     #[test]
     fn expiry_is_exclusive_on_both_clocks() {
-        let start = Instant::now();
-        let tick = Duration::from_millis(1);
-        let refresh_end = start + Duration::from_millis(REFRESH_MS);
-        let c = Credential {
-            secret: Zeroizing::new([0; 32]),
-            pins: Pins {
-                client: Client {
-                    gateway: [1; 32],
-                    client: [2; 32],
-                    approval: [3; 32],
-                },
-                epochs: [0; 3],
+        let start = 10u64;
+        let tick = 1;
+        let refresh_end = start + REFRESH_MS;
+        let pins = Pins {
+            client: Client {
+                gateway: [1; 32],
+                client: [2; 32],
+                approval: [3; 32],
             },
-            started: start,
-            refresh_end,
-            issued_at: 1,
-            expires_at: 1 + ACCESS_MS,
-            refresh_until_at: 1 + REFRESH_MS,
+            epochs: [0; 3],
         };
-        let access_end = start + Duration::from_millis(ACCESS_MS);
+        let mut ticket = [0; TICKET];
+        for (field, value) in ticket[32..].as_chunks_mut::<8>().0.iter_mut().zip([
+            1,
+            1 + REFRESH_MS,
+            start,
+            refresh_end,
+        ]) {
+            field.copy_from_slice(&value.to_be_bytes());
+        }
+        let restore = |wall, now| Credential::restore(pins, &ticket, wall, now);
+        assert!(restore(0, start).is_err());
+        assert!(restore(1, start - 1).is_err());
+        assert!(restore(1, refresh_end).is_err());
+        assert!(restore(1 + REFRESH_MS, start).is_err());
+        assert!(restore(1, refresh_end - 1).is_ok());
+        let c = restore(1, start + ACCESS_MS).unwrap();
+        let access_end = start + ACCESS_MS;
         assert!(c.current(false, ACCESS_MS, access_end.checked_sub(tick).unwrap()));
         assert!(!c.current(false, 1, access_end));
         assert!(!c.current(false, c.expires_at, start));

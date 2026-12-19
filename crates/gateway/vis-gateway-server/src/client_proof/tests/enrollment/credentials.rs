@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod restart;
 use super::*;
 use crate::client_proof::credentials::{
     Approved, Credential, Exchange, client, provision, restore_approval,
@@ -294,10 +296,11 @@ fn dispatch_excludes_rotation_logout_and_revocation() {
             || {
                 assert!(prepared.get());
                 let late = Duration::from_secs(360);
+                let now = crate::client_proof::credentials::ticks()?;
                 if monotonic {
-                    (SystemTime::now(), Instant::now() + late)
+                    Ok((SystemTime::now(), now + 360_000))
                 } else {
-                    (SystemTime::now() + late, Instant::now())
+                    Ok((SystemTime::now() + late, now))
                 }
             },
         );
