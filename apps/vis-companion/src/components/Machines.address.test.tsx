@@ -3,15 +3,6 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// Regression, user report ("why are the addresses not in the slide of the machine
-// line — it should be a simple dropdown after I click bind a different address, I
-// don't need a separate place for it"): the addresses of a machine were a SECOND
-// LIST. An `Address` panel stood under the machine rows, it existed only for the
-// machine the settings column happened to be READING, it vanished entirely when a
-// machine had fewer than two addresses, and each address was a sliding row of its
-// own carrying `Use` / `Pin` / `Auto`. So "which machine" and "which route to it"
-// were two lists asking one question.
-
 // Nothing here is about the network — except the one address that answers nothing,
 // which is what the menu has to be able to SAY.
 vi.mock('../lib/gateway', async (importOriginal) => ({
@@ -27,7 +18,7 @@ vi.mock('../lib/gateway', async (importOriginal) => ({
   },
 }));
 
-import { MachineRows } from './Machines';
+import { MachineIdentity } from './Machines';
 import type { GatewayConn } from '../lib/types';
 
 const TAILSCALE = 'http://100.64.0.10:7890';
@@ -50,32 +41,25 @@ const nas: GatewayConn = { url: 'http://10.0.0.9:7890', token: 't', label: 'nas'
 // wiping the body out from under it.
 afterEach(cleanup);
 
-/** The settings column's list, with the binding verb wired. */
-function fleet(conns: GatewayConn[] = [tower, nas], primaryUrl?: string) {
+function fleet(conns: GatewayConn[] = [tower, nas]) {
   const bound: Array<[string, string, boolean]> = [];
-  render(
-    <MachineRows
-      conns={conns}
-      selectedUrl={conns[0]?.url}
-      primaryUrl={primaryUrl}
-      health={{}}
-      onPick={() => {}}
-      onSelectAddress={(conn, url, pinned) => {
-        bound.push([conn.url, url, pinned]);
-      }}
-    />,
-  );
+  for (const conn of conns) {
+    render(
+      <div role="group" aria-label={conn.label}>
+        <MachineIdentity conn={conn} onSelectAddress={(machine, url, pinned) => {
+          bound.push([machine.url, url, pinned]);
+        }} />
+      </div>,
+    );
+  }
   return bound;
 }
 
-/** Open one machine's addresses from its own row, and read the menu back. */
 async function openAddresses(machine: string) {
   const user = userEvent.setup();
-  await user.click(
-    within(screen.getByRole('group', { name: `${machine} actions` })).getByRole('button', {
-      name: 'Bind to another address',
-    }),
-  );
+  await user.click(within(screen.getByRole('group', { name: machine })).getByRole('button', {
+    name: 'Bind to another address',
+  }));
   return { menu: within(await screen.findByRole('dialog')), user };
 }
 
@@ -87,20 +71,12 @@ const rowsOf = (menu: ReturnType<typeof within>) =>
     .filter(Boolean);
 
 describe('binding a machine to one of its addresses', () => {
-  it("offers the address as the row's own verb, and only where there is a choice", () => {
+  it('shows the current address and offers a menu only when there is a choice', () => {
     fleet();
-
-    // Regression, user report ("what for I need this bottom row? for changing address
-    // we should have the address icon after swipe"): every machine row carried a
-    // SECOND line under it repeating the address the row's own name already said,
-    // with a chevron on it. The route is a verb in the row's slide now.
-    const verb = screen.getByRole('button', { name: 'Bind to another address' });
-    expect(verb.textContent).toContain('Address');
-    expect(screen.queryByText(LAN)).toBeNull();
-
-    // One address and no pin is simply "the address": no verb at all.
-    expect(screen.queryByRole('group', { name: 'nas actions' })).toBeNull();
-    expect(screen.queryByText(nas.url)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Bind to another address' })).toHaveTextContent('192.168.0.5:7890');
+    const single = within(screen.getByRole('group', { name: 'nas' }));
+    expect(single.queryByRole('button')).toBeNull();
+    expect(single.getByText('10.0.0.9:7890')).toBeVisible();
   });
 
   it('offers every address this device knows, most durable first', async () => {
@@ -165,7 +141,7 @@ describe('binding a machine to one of its addresses', () => {
       pinned: true,
       alts: [DEAD_TAILSCALE],
     };
-    const bound = fleet([pinned, nas], nas.url);
+    const bound = fleet([pinned, nas]);
     const { menu, user } = await openAddresses('tower');
 
     await waitFor(() =>

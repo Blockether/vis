@@ -39,7 +39,7 @@ import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import { AddMachine, MachineRows, useFleetHealth } from '../components/Machines';
+import { AddMachine, MachineIdentity, MachineRows, useFleetHealth } from '../components/Machines';
 import { ThisComputer } from '../components/ThisComputer';
 import {
   ENGINE_VERBS,
@@ -404,6 +404,7 @@ export function SettingsDialog({
       </Button>
     );
   };
+  const hasIdentity = Boolean(onRename || onSelectAddress);
   const machineNav = (conn: GatewayConn, actions: ReactNode) => {
     const id = machineId(conn);
     const label = machineLabel(conn);
@@ -411,41 +412,42 @@ export function SettingsDialog({
     const checking = health[conn.url]?.retrying;
     const problem = state === 'auth' ? 'Token required' : state === 'offline' ? 'Offline'
       : failedUrl === conn.url ? 'Settings unavailable' : undefined;
-    const open = expandedId === id && !problem && !checking;
+    const unavailable = Boolean(problem || checking);
+    const open = expandedId === id && (!unavailable || hasIdentity);
     return (
       <>
         <div className="flex min-h-9 items-center gap-1 pl-3 pr-1">
-          <Button
-            variant="plain"
-            nativeClick
-            aria-label={problem ? `Retry connection to ${label}` : checking ? `Checking connection to ${label}` : label}
-            title={problem ? `${label} · ${problem} · Retry` : label}
-            aria-expanded={problem || checking ? undefined : open}
-            aria-busy={checking || undefined}
-            aria-disabled={checking || undefined}
-            onClick={() => {
-              if (checking) return;
-              if (problem) {
+          {(!unavailable || hasIdentity) && (
+            <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
+              onClick={() => setExpandedId(open ? undefined : id)}
+              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground">
+              <AddressIcon className="size-4 shrink-0" />
+              <span className="min-w-0 truncate">{label}</span>
+              <ChevronIcon open={open} className="size-3.5 shrink-0" />
+            </Button>
+          )}
+          {unavailable && (
+            <Button variant="plain" nativeClick
+              aria-label={`${checking ? 'Checking' : 'Retry'} connection to ${label}`}
+              title={`${label} · ${problem ?? 'Checking'} · Retry`}
+              aria-busy={checking || undefined} disabled={checking}
+              onClick={() => {
                 setFailedUrl(undefined);
                 if (state !== 'online') void retry(conn);
                 else setExpandedId(id);
-                return;
-              }
-              setExpandedId(open ? undefined : id);
-            }}
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left text-ui text-dialog-hint hover:text-foreground focus-visible:underline focus-visible:outline-none aria-expanded:text-foreground"
-          >
-            {problem || checking ? <RefreshIcon isBusy={checking} className="size-4 shrink-0" />
-              : <AddressIcon className="size-4 shrink-0" />}
-            <span className="min-w-0 truncate">{label}</span>
-            {problem ? <Text variant="meta" className="max-w-[48%] shrink-0 truncate">{problem}</Text>
-              : !checking && <ChevronIcon open={open} className="size-3.5 shrink-0" />}
-          </Button>
+              }}
+              className={cn('flex min-h-9 min-w-0 items-center gap-2 text-ui text-dialog-hint hover:text-foreground',
+                hasIdentity ? 'max-w-[40%] gap-1' : 'flex-1')}>
+              {!hasIdentity && <span className="truncate">{label}</span>}
+              {problem && <Text variant="meta" className="truncate">{problem}</Text>}
+              <RefreshIcon isBusy={checking} className="size-4 shrink-0" />
+            </Button>
+          )}
           {actions}
         </div>
         {open && (
           <div className="pl-5">
-            {expandedGroups ? (
+            {unavailable ? navItem('general', 'General', conn) : expandedGroups ? (
               machineSections(expandedGroups).map((section) => navItem(section.id, section.title, conn))
             ) : (
               <Text as="p" variant="meta" role="status" className="flex min-h-9 items-center px-3">Loading settings…</Text>
@@ -557,9 +559,7 @@ export function SettingsDialog({
         health={health}
         primaryUrl={primaryUrl}
         onMakePrimary={onMakePrimary}
-        onRename={onRename}
         onForget={onRemove}
-        onSelectAddress={onSelectAddress}
       />
     </>
   );
@@ -581,7 +581,8 @@ export function SettingsDialog({
   // A search shows every match at once: the machines with their open settings, then
   // this device's own rows. Without one, the page holds one section.
   const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online';
-  const showPage = isPageShown && machineAvailable;
+  const showIdentity = page === 'general' && hasIdentity;
+  const showPage = isPageShown && (machineAvailable || showIdentity);
   const content = needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-2">
@@ -607,7 +608,13 @@ export function SettingsDialog({
       <SettingsPageTitle.Provider value={sectionTitle(page)}>
         {page === 'app:diagnostics' ? appDiagnostics
           : page === 'app:general' || !selected ? appGeneral
-            : machineAvailable && machineSettings(selected, page)}
+            : (
+              <>
+                {showIdentity && <MachineIdentity key={selected.url} conn={selected}
+                  onRename={onRename} onSelectAddress={onSelectAddress} />}
+                {machineAvailable && machineSettings(selected, page)}
+              </>
+            )}
       </SettingsPageTitle.Provider>
     </SettingsBandsOpen.Provider>
   );

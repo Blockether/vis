@@ -37,7 +37,6 @@ import { ItemConfirm, Item } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { Text } from '@/components/ui/text';
 import {
-  AddressIcon,
   HelpIcon,
   PairIcon,
   PairLinkIcon,
@@ -47,7 +46,8 @@ import {
   PencilIcon,
   RefreshIcon,
   SortIcon,
-  StarIcon,
+  PinIcon,
+  DropdownChevronIcon,
   TrashIcon,
 } from './icons';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
@@ -435,17 +435,7 @@ function ReachDot({ state }: { state: AddressReach }) {
   );
 }
 
-/**
- * THE DROPDOWN THE ROW'S `Address` VERB OPENS: every address this device knows for one
- * machine, the reach that makes each of them durable, which one is in use, which
- * one is not answering — and, while a choice is pinned, the way back to letting
- * this device pick.
- *
- * Picking an address PINS it: asking for a route by name is the explicit choice
- * that outranks the durability order, and it is the same commit the panel's `Use`
- * verb made. `Automatic` hands the rank back and lands on the most durable address
- * that answers.
- */
+// An explicit address stays pinned until Automatic picks a reachable route.
 function AddressMenu({
   conn,
   at,
@@ -489,6 +479,89 @@ function AddressMenu({
     </DropdownMenuContent></DropdownMenu>
   );
 }
+
+/** These settings live on this device and work while the gateway is offline. */
+export function MachineIdentity({ conn, onRename, onSelectAddress }: {
+  conn: GatewayConn;
+  /** The name THIS DEVICE shows; `undefined` gives the machine its host back. */
+  onRename?: (conn: GatewayConn, label: string | undefined) => void | Promise<void>;
+  /** Bind the machine to a reachable address. */
+  onSelectAddress?: (conn: GatewayConn, url: string, pinned: boolean) => void | Promise<void>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [at, setAt] = useState<MenuPosition | null>(null);
+  const name = machineLabel(conn);
+  const editing = draft !== null;
+  const bindable = canBind(conn);
+  const row = 'flex min-h-9 w-full min-w-0 items-center gap-2 px-3 text-left sm:px-4';
+
+  useEffect(() => {
+    if (!editing && !at) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDraft(null);
+      setAt(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [editing, at]);
+
+  const address = (
+    <>
+      <Text variant="label">Address</Text>
+      <Text variant="meta" className="ml-auto truncate">{hostOf(conn.url)}</Text>
+      {conn.pinned && <Text variant="meta">(pinned)</Text>}
+      {bindable && <DropdownChevronIcon className="size-3.5 text-dialog-hint" />}
+    </>
+  );
+
+  return (
+    <>
+      {onRename && (draft === null ? (
+        <Button variant="plain" className={row} aria-label={`Rename ${name}`}
+          onClick={() => setDraft(typedLabel(conn) ?? '')}>
+          <Text variant="label">Name</Text>
+          <Text variant="meta" className="ml-auto truncate">{typedLabel(conn) || conn.name?.trim() || 'Automatic'}</Text>
+          <PencilIcon className="size-3.5 text-dialog-hint" />
+        </Button>
+      ) : (
+        <div className={row}>
+          <Text variant="label">Name</Text>
+          <Input autoFocus value={draft} aria-label={`Rename ${name}`}
+            className="min-w-0 flex-1" inputClassName="text-right"
+            placeholder={conn.name?.trim() || hostOf(conn.url)}
+            autoCapitalize="none" autoCorrect="off"
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => {
+              const next = draft.trim() || undefined;
+              setDraft(null);
+              if (next !== typedLabel(conn)) void onRename(conn, next);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
+        </div>
+      ))}
+      {onSelectAddress && (bindable ? (
+        <Button variant="plain" className={row} aria-label="Bind to another address" aria-expanded={!!at}
+          onClick={(event) => setAt(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))}>
+          {address}
+        </Button>
+      ) : <div className={row}>{address}</div>)}
+      {at && onSelectAddress && (
+        <AddressMenu conn={conn} at={at} onDismiss={() => setAt(null)}
+          onSelect={(url, pinned) => {
+            setAt(null);
+            void onSelectAddress(conn, url, pinned);
+          }} />
+      )}
+    </>
+  );
+}
+
 /**
  * Paired machines render as one-line rows. A sole online machine's settings stay
  * visible under a static header; fleets disclose each machine independently.
@@ -507,9 +580,7 @@ export function MachineRows({
   renderNavigation,
   alignMenuWithHeader = false,
   onMakePrimary,
-  onRename,
   onForget,
-  onSelectAddress,
 }: {
   conns: GatewayConn[];
   /** The row painted "you are here", in a list whose rows are places to GO. */
@@ -534,66 +605,24 @@ export function MachineRows({
   alignMenuWithHeader?: boolean;
   /** Rank this machine first: the app opens on it, and the row wears `PRIMARY`. */
   onMakePrimary?: (conn: GatewayConn) => void | Promise<void>;
-  /** The name THIS DEVICE shows; `undefined` gives the machine its host back. */
-  onRename?: (conn: GatewayConn, label: string | undefined) => void | Promise<void>;
   /** Deletes this machine's address and token from this device. */
   onForget?: (conn: GatewayConn) => void | Promise<void>;
-  /** Bind the machine to a reachable address. */
-  onSelectAddress?: (conn: GatewayConn, url: string, pinned: boolean) => void | Promise<void>;
 }) {
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
   const [forgetting, setForgetting] = useState<string | null>(null);
-  /** The machine whose address dropdown is open, and where it hangs. */
-  const [binding, setBinding] = useState<{ url: string; at: MenuPosition } | null>(null);
-
   // One id per LIST, so a machine's panel can be named by the row that opens it.
   const listId = useId();
-  // Escape unwinds THIS row's own surface first. Settings closes itself on an
-  // Escape it hears on the window, so a rename opened inside it used to leave with
-  // the whole dialog on one keystroke; a capture listener always runs before
-  // that one, whatever order the two mounted in.
   useEffect(() => {
-    if (renaming === null && forgetting === null && binding === null) return;
+    if (!forgetting) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      setRenaming(null);
       setForgetting(null);
-      setBinding(null);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [renaming, forgetting, binding]);
+  }, [forgetting]);
 
-  // The field holds only a label that a person typed on this device. The host
-  // that pairing saved as the label is not one, so the field starts empty.
-  function startRename(conn: GatewayConn) {
-    setDraft(typedLabel(conn) ?? '');
-    setRenaming(conn.url);
-  }
-
-  // An unnamed machine wears the name that its gateway reports, else its host,
-  // so an EMPTY field means "no label of its own" — never that name typed back
-  // in as a label. Leaving commits, as it does in every other name this app
-  // edits in place: a phone keyboard is dismissed far more often than Enter is
-  // pressed.
-  function commitRename(conn: GatewayConn) {
-    setRenaming(null);
-    const next = draft.trim() || undefined;
-    if (next !== typedLabel(conn)) void onRename?.(conn, next);
-  }
-
-  /** Hang this machine's addresses under the cell the press came from. */
-  function openAddresses(conn: GatewayConn, anchor: HTMLElement) {
-    const at = menuPosition(anchor.getBoundingClientRect(), MENU_WIDTH);
-    if (at) setBinding({ url: conn.url, at });
-  }
-
-  // The open machine, re-read from the live list: the row it was opened from is
-  // replaced whenever a probe answers or a name changes.
-  const bound = binding ? (conns.find((c) => c.url === binding.url) ?? null) : null;
   // Rank marks only exist where there is a fleet to rank: see the header.
   const isFleet = conns.length > 1;
   // A panel that has opened stays mounted while its machine is not online, only hidden.
@@ -620,25 +649,6 @@ export function MachineRows({
         const hv = healthView(health[conn.url]);
         const name = machineLabel(conn);
 
-        if (renaming === conn.url)
-          return (
-            <div key={conn.url} className="flex min-h-12 items-center px-3 py-2 sm:px-4">
-              <Input
-                autoFocus
-                value={draft}
-                aria-label={`Rename ${name}`}
-                placeholder={conn.name?.trim() || hostOf(conn.url)}
-                autoCapitalize="none"
-                autoCorrect="off"
-                onChange={(event) => setDraft(event.target.value)}
-                onBlur={() => commitRename(conn)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
-              />
-            </div>
-          );
-
         if (forgetting === conn.url)
           return (
             <ItemConfirm
@@ -664,35 +674,15 @@ export function MachineRows({
         const isMarked = isOpen || conn.url === selectedUrl;
         const isPrimaryMark = isFleet && conn.url === primaryUrl;
         const panelId = `${listId}-machine-${index}`;
-        // Is there a route to CHOOSE? One address and no pin is simply "the address".
-        const bindable = Boolean(onSelectAddress) && canBind(conn);
         const actions: SwipeAction[] = [];
         if (onMakePrimary && conn.url !== primaryUrl)
           actions.push({
             key: 'primary',
             label: 'Primary',
             name: 'Make primary',
-            icon: <StarIcon className="size-4" />,
-            // The one verb here that is a RANK rather than an edit, so it wears the
-            // amber every rank mark in this app wears — the same slab `Star` has.
+            icon: <PinIcon className="size-4" />,
             tone: 'accent',
             onSelect: () => void onMakePrimary(conn),
-          });
-        if (onRename)
-          actions.push({
-            key: 'rename',
-            label: 'Rename',
-            name: 'Rename',
-            icon: <PencilIcon className="size-4" />,
-            onSelect: () => startRename(conn),
-          });
-        if (bindable)
-          actions.push({
-            key: 'address',
-            label: 'Address',
-            name: 'Bind to another address',
-            icon: <AddressIcon className="size-4" />,
-            onSelect: (anchor) => openAddresses(conn, anchor),
           });
         if (onForget)
           actions.push({
@@ -710,7 +700,7 @@ export function MachineRows({
               {onMakePrimary && conn.url === primaryUrl && (
                 <Button variant="plain" disabled aria-label={`Primary machine ${name}`} title="Primary machine"
                   className="grid size-8 place-items-center text-accent-ink">
-                  <StarIcon filled className="size-4" />
+                  <PinIcon filled className="size-4" />
                 </Button>
               )}
               {actions.map((action) => (
@@ -817,17 +807,6 @@ export function MachineRows({
           </div>
         );
       })}
-      {bound && onSelectAddress && binding && (
-        <AddressMenu
-          conn={bound}
-          at={binding.at}
-          onDismiss={() => setBinding(null)}
-          onSelect={(url, pinned) => {
-            setBinding(null);
-            void onSelectAddress(bound, url, pinned);
-          }}
-        />
-      )}
     </div>
   );
 }

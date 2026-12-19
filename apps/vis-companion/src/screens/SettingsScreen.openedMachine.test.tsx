@@ -112,11 +112,15 @@ describe('machine settings disclosures', () => {
       onRename={rename} onRemove={remove} onAddMachine={async () => {}} />);
     const nav = within(screen.getByRole('navigation'));
     expect(nav.queryByText('Manage')).toBeNull();
-    expect(nav.getByRole('button', { name: 'Primary machine tower' })).toBeDisabled();
+    const pinned = nav.getByRole('button', { name: 'Primary machine tower' });
+    expect(pinned).toBeDisabled();
+    expect(pinned.querySelector('svg')).toHaveClass('lucide-pin');
     fireEvent.click(nav.getByRole('button', { name: 'Make primary laptop' }));
     expect(primary).toHaveBeenCalledWith(laptop);
-    fireEvent.click(nav.getByRole('button', { name: 'Rename tower' }));
-    const input = nav.getByRole('textbox', { name: 'Rename tower' });
+    expect(nav.queryByRole('button', { name: /Rename/ })).toBeNull();
+    const main = within(screen.getByRole('main'));
+    fireEvent.click(main.getByRole('button', { name: 'Rename tower' }));
+    const input = main.getByRole('textbox', { name: 'Rename tower' });
     fireEvent.change(input, { target: { value: 'desktop' } });
     fireEvent.blur(input);
     expect(rename).toHaveBeenCalledWith(tower, 'desktop');
@@ -264,6 +268,21 @@ describe('machine settings disclosures', () => {
     expect(retry.parentElement).toContainElement(within(nav).getByRole('button', { name: 'Forget laptop' }));
     expect(screen.queryByText('Manage')).toBeNull();
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('offers local name and address in General even when the machine is offline', async () => {
+    const laptop = { url: 'http://10.0.0.9:7891', label: 'laptop', alts: [URL_B] };
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed'));
+    render(<SettingsDialog gateways={[laptop]} onRename={vi.fn()} onSelectAddress={vi.fn()} onAddMachine={async () => {}} />);
+    const nav = within(screen.getByRole('navigation'));
+    await nav.findByRole('button', { name: 'Retry connection to laptop' });
+    expect(nav.queryByRole('button', { name: /Bind to another address|Rename/ })).toBeNull();
+    fireEvent.click(nav.getByRole('button', { name: 'laptop' }));
+    fireEvent.click(within(nav.getByRole('group', { name: 'Machines' })).getByText('General'));
+    const main = within(screen.getByRole('main'));
+    expect(main.getByRole('button', { name: 'Rename laptop' })).toBeVisible();
+    fireEvent.click(main.getByRole('button', { name: 'Bind to another address' }));
+    expect(await screen.findByText('10.0.0.6:7890')).toBeVisible();
   });
 
   it('retries an offline machine without fetching or expanding its settings', async () => {
