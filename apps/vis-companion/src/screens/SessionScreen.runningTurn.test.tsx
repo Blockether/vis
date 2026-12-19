@@ -896,7 +896,7 @@ describe('a windowed running turn', () => {
       HTMLElement,
     );
     expect(screen.queryByRole('button', { name: /earlier step/ })).toBeNull();
-    if (live) expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't-large', expect.any(AbortSignal));
+    if (live) expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', 't-large', expect.any(AbortSignal), undefined, true);
     else expect(turnTrace).not.toHaveBeenCalled();
   });
 });

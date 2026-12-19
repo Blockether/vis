@@ -7490,7 +7490,7 @@ export class GatewayClient {
   }
 
   async turnTrace(
-    sid: string, tid: string, signal?: AbortSignal, turn?: TranscriptTurn,
+    sid: string, tid: string, signal?: AbortSignal, turn?: TranscriptTurn, urgent = false,
   ): Promise<TranscriptIteration[]> {
     const revision = turn?.trace_revision;
     const before = turn?.iterations_offset;
@@ -7502,6 +7502,7 @@ export class GatewayClient {
       `/v1/sessions/${encodeURIComponent(sid)}/turns/${encodeURIComponent(tid)}?include=trace${prefixQuery}`,
       undefined,
       signal,
+      urgent,
     );
     if (!Array.isArray(trace?.iterations)) throw new Error('Could not load turn steps.');
     const prefix = !!prefixQuery && trace.prefix_revision === revision;

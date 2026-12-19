@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 
-import { renderSessionScreen } from './session-screen-harness';
+import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
 // Regression, session 617d3b77-8522-4866-b4b4-01cc8253bf1a: an image-heavy traced
 // answer stayed hidden behind "Loading session…" while the off-screen history
@@ -226,6 +226,22 @@ describe('opening on a long turn in view', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('keeps visible live history covered while the attach fills its missing steps', async () => {
+    placeEarlierSteps(300);
+    let finish!: (steps: object[]) => void;
+    const turnTrace = vi.fn(() => new Promise<object[]>((resolve) => { finish = resolve; }));
+    renderSessionScreen({
+      session: sessionFixture({ live: true, status: 'running', current_turn_id: 'live', running_request: 'Continue' }),
+      attachIteration: 3,
+      client: { transcript: async () => [{ ...longTurn, iterations_offset: 0 }], turnTrace },
+    });
+    await waitFor(() => expect(turnTrace).toHaveBeenCalled());
+    await act(() => new Promise((done) => setTimeout(done, 150)));
+    expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
+    await act(async () => finish([{ position: 1, assistant_prose: 'First step' }]));
+    await waitFor(() => expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument());
   });
 
   it('holds the sheet until the earlier steps land', async () => {

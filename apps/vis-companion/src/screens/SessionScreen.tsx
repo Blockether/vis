@@ -3093,7 +3093,7 @@ export function SessionScreen({
     const controller = new AbortController();
     pendingPrefix.current = prefixRead;
     const timer = window.setTimeout(reveal, OPENING_RAMP_MAX_MS);
-    void client.turnTrace(sid, tid, controller.signal).then((rows) => {
+    void client.turnTrace(sid, tid, controller.signal, undefined, true).then((rows) => {
       if (controller.signal.aborted || runningTurnRef.current?.id !== tid) return;
       updateRunningTurn((turn) => turn?.id === tid ? mergeStoredPrefix(turn, rows, before, replace) : turn);
       for (const [index, row] of rows.entries()) {
@@ -6338,6 +6338,9 @@ export function SessionScreen({
             {runningTurn.request}
           </UserMessage>
         )}
+        {openingPrefix?.sid === sid && openingPrefix.tid === runningTurn.id && (
+          <div aria-hidden="true" data-anchor="skip" data-earlier-steps="" />
+        )}
         <AssistantMessage
           agentName={sessionAgentName}
           turn={runningTurnAsTranscriptTurn(paintedRunningTurn ?? runningTurn)}
@@ -6371,6 +6374,7 @@ export function SessionScreen({
     paintableTurns.length,
     runningTurn,
     runningTurnId,
+    openingPrefix,
     paintedRunningTurn,
     hidePendingPrompt,
     openedAt,
@@ -7329,11 +7333,9 @@ export function SessionScreen({
                     </div>
                   )}
 
-                  <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={jumpTarget ?? revealTarget ?? glideTarget} />
-
-                  {settlingRow}
-
                   <TraceGrowthContext.Provider value={followTraceGrowth}>
+                    <TurnChunks turns={visibleTurns} rows={turnRows} pinnedTurnId={jumpTarget ?? revealTarget ?? glideTarget} />
+                    {settlingRow}
                     {liveRow}
                   </TraceGrowthContext.Provider>
                 </>
@@ -7342,7 +7344,7 @@ export function SessionScreen({
             {pickedApp?.slot === 'chat' && (
               <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="chat" onClose={closeApp} />
             )}
-            {loading && !runningTurn && !settlingTurn && (
+            {loading && (!runningTurn || (openingPrefix?.sid === sid && openingPrefix.tid === runningTurn.id)) && !settlingTurn && (
               <div className="absolute inset-0 z-10 flex items-center justify-center bg-ink">
                 <LoadingSession
                   ready={Math.min(hydratedTurnCount, visibleTurnCount, turns.length)}

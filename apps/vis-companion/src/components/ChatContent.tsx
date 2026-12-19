@@ -5474,6 +5474,10 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
   const [history, setHistory] = useState(() =>
     cachedHistory(turn, props.client, props.sid));
   const [cachedAtMount] = useState(history !== null);
+  const onGrowth = useContext(TraceGrowthContext);
+  useLayoutEffect(() => {
+    if (history && !cachedAtMount) onGrowth?.();
+  }, [history, cachedAtMount, onGrowth]);
   const [historyError, setHistoryError] = useState('');
   const markRef = useRef<HTMLDivElement>(null);
   const reading = useRef(false);

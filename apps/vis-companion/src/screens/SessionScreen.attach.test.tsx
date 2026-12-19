@@ -266,5 +266,5 @@ it('shows a partial step and reads it from the trace after it ends', async () =>
   await act(async () => subscriptions.emit({ type: 'iteration.completed', turn_id: tid, iteration: 1, seq: 5 }));
   expect(await screen.findByText('The full stored step')).toBeVisible();
   expect(screen.queryByText('Step data is incomplete.')).toBeNull();
-  expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', tid, expect.any(AbortSignal));
+  expect(turnTrace).toHaveBeenCalledExactlyOnceWith('s1', tid, expect.any(AbortSignal), undefined, true);
 });
