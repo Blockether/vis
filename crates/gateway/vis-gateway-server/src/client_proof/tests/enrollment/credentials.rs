@@ -124,6 +124,7 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     let prior = login(&mut db, &a, &registry, 5);
     let rotation = first.sign(&registry, &pair(5), &pair(9), None).unwrap();
     first.apply(&mut registry, &rotation).unwrap();
+    db.rotate(c, &first, &rotation).unwrap();
     let a = Parties {
         gateway: &gateway,
         human: &human,
@@ -163,21 +164,6 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     std::fs::write(file, backup).unwrap();
     assert!(ledger(&dir).is_err());
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-fn rotation_record(bytes: &[u8]) -> Record {
-    let (parents, epoch, approval, possession) = serde_json::from_slice(bytes).unwrap();
-    Record {
-        change: vis_crypto::genesis::history::Change {
-            parents,
-            epoch,
-            identity: pair(9).public_keys().unwrap(),
-            recovery: None,
-        },
-        approval,
-        possession,
-        recovery_possession: None,
-    }
 }
 
 fn worker_ledger(dir: &std::path::Path, gateway: IdentityId) -> Credentials {
@@ -228,25 +214,40 @@ fn worker(phase: &str, dir: &std::path::Path) {
             login.logout(&mut db).unwrap();
         }
         "rotate" | "revoke" | "denied" => {
-            let path = dir.join("rotation");
             if phase == "rotate" {
-                let r = first.sign(&registry, &pair(5), &pair(9), None).unwrap();
-                let bytes = serde_json::to_vec(&(
-                    r.change.parents,
-                    r.change.epoch,
-                    r.approval,
-                    r.possession,
-                ))
-                .unwrap();
-                std::fs::write(&path, bytes).unwrap();
+                let mut r = first.sign(&registry, &pair(5), &pair(9), None).unwrap();
+                assert!(db.rotate(c, &first, &r).is_err());
+                first.apply(&mut registry, &r).unwrap();
+                r.approval[0] ^= 1;
+                assert!(db.rotate(c, &first, &r).is_err());
+                r.approval[0] ^= 1;
+                db.rotate(c, &first, &r).unwrap();
+                assert!(db.rotate(c, &first, &r).is_err());
+                let next = first.sign(&registry, &pair(9), &pair(10), None).unwrap();
+                first.apply(&mut registry, &next).unwrap();
+                db.rotate(c, &first, &next).unwrap();
+            } else {
+                assert!(issue().is_err());
+                let mut rotations = db.rotations(c).unwrap();
+                assert_eq!(rotations.len(), 2);
+                let next = rotations.pop().unwrap();
+                assert!(first.apply(&mut registry, &next).is_err());
+                let mut r = rotations.pop().unwrap();
+                r.approval[0] ^= 1;
+                assert!(first.apply(&mut registry, &r).is_err());
+                r.approval[0] ^= 1;
+                first.apply(&mut registry, &r).unwrap();
+                for key in first.key_fingerprints() {
+                    registry.rows[0].components.insert(key, t.client);
+                }
+                let partial = Parties {
+                    gateway: &gateway,
+                    human: &human,
+                    client: &first,
+                };
+                assert!(Exchange::issue(&db, t, &partial, &registry, None).is_err());
+                first.apply(&mut registry, &next).unwrap();
             }
-            let saved = std::fs::read(path).unwrap();
-            let mut bad = rotation_record(&saved);
-            bad.approval[0] ^= 1;
-            assert!(first.apply(&mut registry, &bad).is_err());
-            first
-                .apply(&mut registry, &rotation_record(&saved))
-                .unwrap();
             for key in first.key_fingerprints() {
                 registry.rows[0].components.insert(key, t.client);
             }
@@ -262,10 +263,10 @@ fn worker(phase: &str, dir: &std::path::Path) {
                 return;
             }
             assert!(finish(pending.unwrap(), &mut db, &a, &registry, 5).is_err());
-            let expected = if phase == "rotate" { 5 } else { 6 };
+            let expected = if phase == "rotate" { 7 } else { 8 };
             assert_eq!(db.generation(c, None).unwrap(), expected);
             let next = Exchange::issue(&db, t, &a, &registry, None).unwrap();
-            let active = finish(next, &mut db, &a, &registry, 9).unwrap();
+            let active = finish(next, &mut db, &a, &registry, 10).unwrap();
             active.validate(&db, t, &a, &registry).unwrap();
             if phase == "revoke" {
                 db.revoke(c).unwrap();
@@ -334,7 +335,7 @@ fn credential_ledger_across_processes() {
     for (phase, expected) in [
         ("refresh", Some(3)),
         ("logout", Some(5)),
-        ("rotate", Some(6)),
+        ("rotate", Some(8)),
         ("revoke", None),
         ("denied", None),
     ] {

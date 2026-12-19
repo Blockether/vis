@@ -28,6 +28,7 @@ pub trait Approved: Registry {
 fn approval(row: &enrollment::Registration) -> Approval {
     Approval {
         epochs: [row.gateway_epoch, row.human_epoch, row.client_epoch],
+        client_head: row.client_head,
         components: row
             .components
             .iter()
@@ -74,7 +75,12 @@ struct Pins {
     epochs: [u64; 3],
 }
 
-fn pins(t: Target, p: &Parties<'_>, registry: &impl Approved) -> Result<Pins, Invalid> {
+fn pins(
+    db: &Credentials,
+    t: Target,
+    p: &Parties<'_>,
+    registry: &impl Approved,
+) -> Result<Pins, Invalid> {
     if registry.gateway() != t.gateway || registry.approved(t.client)? != t {
         return Err(Invalid);
     }
@@ -90,8 +96,12 @@ fn pins(t: Target, p: &Parties<'_>, registry: &impl Approved) -> Result<Pins, In
         }
         Ok(epoch)
     };
+    let client = client(t)?;
+    if p.client.heads() != [db.client_head(client).map_err(|_| Invalid)?] {
+        return Err(Invalid);
+    }
     Ok(Pins {
-        client: client(t)?,
+        client,
         epochs: [
             epoch(p.gateway, t.gateway, Kind::Gateway)?,
             epoch(p.human, t.human, Kind::Human)?,
@@ -151,7 +161,7 @@ impl Credential {
         parties: &Parties<'_>,
         registry: &impl Approved,
     ) -> Result<u64, Invalid> {
-        self.generation(db, pins(target, parties, registry)?, false)?;
+        self.generation(db, pins(db, target, parties, registry)?, false)?;
         Ok(self.expires_at)
     }
 
@@ -181,7 +191,7 @@ impl Exchange {
         registry: &impl Approved,
         previous: Option<&Credential>,
     ) -> Result<Self, Invalid> {
-        let pins = pins(target, parties, registry)?;
+        let pins = pins(db, target, parties, registry)?;
         let generation = match previous {
             Some(old) => old.generation(db, pins, true)?,
             None => db.generation(pins.client, None).map_err(|_| Invalid)?,
@@ -223,7 +233,7 @@ impl Exchange {
         registry: &impl Approved,
         proof: &[u8],
     ) -> Result<Credential, Invalid> {
-        let pins = pins(target, parties, registry)?;
+        let pins = pins(db, target, parties, registry)?;
         if self.pins != pins {
             return Err(Invalid);
         }

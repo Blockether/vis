@@ -5,6 +5,10 @@ use crate::{Error, Result};
 use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
+use vis_crypto::genesis::{
+    Kind,
+    history::{History, Record},
+};
 
 /// One trusted slot per ledger, outside the backup domain. Provision with
 /// `empty_seal` only at installation. Missing or uncertain state must deny.
@@ -23,12 +27,18 @@ const SCHEMA: &str = "CREATE TABLE credential (
         ) STRICT;
         CREATE TABLE credential_epoch (
             gateway BLOB NOT NULL, client BLOB NOT NULL,
-            gateway_epoch INTEGER NOT NULL, human_epoch INTEGER NOT NULL, client_epoch INTEGER NOT NULL,
+            gateway_epoch INTEGER NOT NULL, human_epoch INTEGER NOT NULL, client_epoch INTEGER NOT NULL, client_head BLOB NOT NULL,
             PRIMARY KEY(gateway,client), FOREIGN KEY(gateway,client) REFERENCES credential(gateway,client)
         ) STRICT;
         CREATE TABLE credential_key (
             gateway BLOB NOT NULL, client BLOB NOT NULL, fingerprint BLOB NOT NULL, owner BLOB NOT NULL,
+            rotated INTEGER NOT NULL DEFAULT 0 CHECK(rotated IN (0,1)),
             PRIMARY KEY(gateway,client,fingerprint), FOREIGN KEY(gateway,client) REFERENCES credential(gateway,client)
+        ) STRICT;
+        CREATE TABLE credential_rotation (
+            gateway BLOB NOT NULL, client BLOB NOT NULL, epoch INTEGER NOT NULL,
+            head BLOB NOT NULL, record BLOB NOT NULL, PRIMARY KEY(gateway,client,epoch),
+            FOREIGN KEY(gateway,client) REFERENCES credential(gateway,client)
         ) STRICT;
         CREATE INDEX credential_reservation ON credential_key(gateway,fingerprint);";
 
@@ -83,7 +93,7 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
         hash.update(digest.unwrap_or_default());
     }
     let mut query = db.prepare(
-        "SELECT gateway,client,gateway_epoch,human_epoch,client_epoch
+        "SELECT gateway,client,gateway_epoch,human_epoch,client_epoch,client_head
         FROM credential_epoch ORDER BY gateway,client",
     )?;
     let mut rows = query.query([])?;
@@ -92,20 +102,31 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
         for col in 0..2 {
             hash.update(row.get::<_, [u8; 32]>(col)?);
         }
+        hash.update(row.get::<_, [u8; 32]>(5)?);
         for col in 2..5 {
             hash.update(row.get::<_, u64>(col)?.to_be_bytes());
         }
     }
     let mut query = db.prepare(
-        "SELECT gateway,client,fingerprint,owner
+        "SELECT gateway,client,fingerprint,owner,rotated
         FROM credential_key ORDER BY gateway,client,fingerprint",
     )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
-        hash.update([2]);
+        hash.update([2, row.get::<_, u8>(4)?]);
         for col in 0..4 {
             hash.update(row.get::<_, [u8; 32]>(col)?);
         }
+    }
+    let mut query = db.prepare("SELECT gateway,client,epoch,head,record FROM credential_rotation ORDER BY gateway,client,epoch")?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        hash.update([3]);
+        for col in [0, 1, 3] {
+            hash.update(row.get::<_, [u8; 32]>(col)?);
+        }
+        hash.update(row.get::<_, u64>(2)?.to_be_bytes());
+        hash.update(Sha256::digest(row.get::<_, Vec<u8>>(4)?));
     }
     Ok(hash.finalize().into())
 }
@@ -134,12 +155,24 @@ pub struct Client {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Approval {
+    pub client_head: [u8; 32],
     pub epochs: [u64; 3],
     pub components: BTreeMap<[u8; 32], [u8; 32]>,
 }
 
 fn denied() -> Error {
     Error::Invalid("Credential unavailable")
+}
+
+fn current_head(db: &Connection, c: Client) -> rusqlite::Result<[u8; 32]> {
+    db.query_row(
+        "SELECT COALESCE((SELECT head FROM credential_rotation
+        WHERE gateway=?1 AND client=?2 ORDER BY epoch DESC LIMIT 1),client_head)
+        FROM credential_epoch JOIN credential USING(gateway,client)
+        WHERE gateway=?1 AND client=?2 AND approval=?3",
+        params![c.gateway, c.client, c.approval],
+        |r| r.get(0),
+    )
 }
 
 impl Credentials {
@@ -197,8 +230,8 @@ impl Credentials {
                     }
                 }
                 let [gateway,human,client] = record.epochs;
-                tx.execute("INSERT INTO credential_epoch VALUES(?,?,?,?,?)",
-                    params![c.gateway,c.client,gateway,human,client])
+                tx.execute("INSERT INTO credential_epoch VALUES(?,?,?,?,?,?)",
+                    params![c.gateway,c.client,gateway,human,client,record.client_head])
             },
             || true,
         )
@@ -208,22 +241,94 @@ impl Credentials {
     pub fn approval(&self, c: Client) -> Result<Approval> {
         let tx = self.0.unchecked_transaction()?;
         verify(&tx, self.1.as_ref())?;
-        let epochs = tx.query_row(
-            "SELECT gateway_epoch,human_epoch,client_epoch
+        let (epochs, client_head) = tx.query_row(
+            "SELECT gateway_epoch,human_epoch,client_epoch,client_head
             FROM credential_epoch JOIN credential USING(gateway,client)
             WHERE gateway=? AND client=? AND approval=?",
             params![c.gateway, c.client, c.approval],
-            |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
+            |r| Ok(([r.get(0)?, r.get(1)?, r.get(2)?], r.get(3)?)),
         )?;
         let mut query = tx
-            .prepare("SELECT fingerprint,owner FROM credential_key WHERE gateway=? AND client=?")?;
+            .prepare("SELECT fingerprint,owner FROM credential_key WHERE gateway=? AND client=? AND rotated=0")?;
         let components = query
             .query_map(params![c.gateway, c.client], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
         if components.is_empty() {
             return Err(denied());
         }
-        Ok(Approval { epochs, components })
+        Ok(Approval {
+            epochs,
+            components,
+            client_head,
+        })
+    }
+
+    pub fn client_head(&self, c: Client) -> Result<[u8; 32]> {
+        let tx = self.0.unchecked_transaction()?;
+        verify(&tx, self.1.as_ref())?;
+        Ok(current_head(&tx, c)?)
+    }
+
+    /// Project a host-verified linear client rotation under the authority lock.
+    /// A failed projection requires reconciliation before further dispatch.
+    pub fn rotate(&mut self, c: Client, history: &History, record: &Record) -> Result<()> {
+        if history.kind() != Kind::Client || *history.id().as_bytes() != c.client {
+            return Err(denied());
+        }
+        let bytes = history.encode_rotation(record).map_err(|_| denied())?;
+        let [head]: [_; 1] = history.heads().try_into().map_err(|_| denied())?;
+        let change = &record.change;
+        let keys = [
+            *change.identity.ed.fingerprint().as_bytes(),
+            *change.identity.ml.fingerprint().as_bytes(),
+        ];
+        self.write(
+            |tx| {
+                if change.parents != [current_head(tx, c)?] {
+                    return Ok(0);
+                }
+                for key in keys {
+                    if tx.execute(
+                        "INSERT INTO credential_key(gateway,client,fingerprint,owner,rotated)
+                    SELECT ?1,?2,?3,?2,1 WHERE NOT EXISTS (
+                        SELECT 1 FROM credential_key WHERE gateway=?1 AND fingerprint=?3
+                    )",
+                        params![c.gateway, c.client, key],
+                    )? != 1
+                    {
+                        return Ok(0);
+                    }
+                }
+                tx.execute(
+                    "INSERT INTO credential_rotation VALUES(?,?,?,?,?)",
+                    params![c.gateway, c.client, change.epoch, head, bytes],
+                )?;
+                tx.execute(
+                    "UPDATE credential SET generation=generation+1,digest=NULL
+                WHERE gateway=? AND client=? AND approval=? AND revoked=0",
+                    params![c.gateway, c.client, c.approval],
+                )
+            },
+            || true,
+        )
+    }
+
+    /// Replay through History and compare the final head before dispatch.
+    pub fn rotations(&self, c: Client) -> Result<Vec<Record>> {
+        let tx = self.0.unchecked_transaction()?;
+        verify(&tx, self.1.as_ref())?;
+        current_head(&tx, c)?;
+        let mut query = tx.prepare(
+            "SELECT record FROM credential_rotation
+            WHERE gateway=? AND client=? ORDER BY epoch",
+        )?;
+        let mut rows = query.query(params![c.gateway, c.client])?;
+        let mut records = Vec::new();
+        while let Some(row) = rows.next()? {
+            let bytes: Vec<u8> = row.get(0)?;
+            records.push(Record::decode_rotation(&bytes).map_err(|_| denied())?);
+        }
+        Ok(records)
     }
 
     /// A missing digest selects the generation for a fresh proof, not access.
@@ -294,6 +399,7 @@ mod tests {
 
     fn approval() -> Approval {
         Approval {
+            client_head: [7; 32],
             epochs: [1, 2, 3],
             components: BTreeMap::from([([5; 32], [2; 32])]),
         }

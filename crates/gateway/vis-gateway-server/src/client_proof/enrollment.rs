@@ -58,6 +58,7 @@ pub struct Registration {
     pub gateway_epoch: u64,
     pub human_epoch: u64,
     pub client_epoch: u64,
+    pub client_head: [u8; 32],
     pub components: BTreeMap<[u8; 32], IdentityId>,
 }
 
@@ -97,6 +98,12 @@ impl Target {
             gateway_epoch: pin(parties.gateway, self.gateway, Kind::Gateway)?,
             human_epoch: pin(parties.human, self.human, Kind::Human)?,
             client_epoch: pin(parties.client, self.client, Kind::Client)?,
+            client_head: parties
+                .client
+                .heads()
+                .try_into()
+                .map(|[head]: [_; 1]| head)
+                .map_err(|_| Invalid)?,
             components,
         })
     }

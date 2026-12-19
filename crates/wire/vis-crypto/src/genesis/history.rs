@@ -33,6 +33,31 @@ pub struct Record {
     pub recovery_possession: Option<Vec<u8>>,
 }
 
+impl Record {
+    /// Decode an untrusted ordinary rotation from private storage. This is
+    /// not proof of authority. Replay through History before using the keys.
+    pub fn decode_rotation(bytes: &[u8]) -> Result<Self, Invalid> {
+        let (parent, epoch, Object(keys), approval, possession): (
+            Head,
+            u64,
+            Object<Keys>,
+            Vec<u8>,
+            Vec<u8>,
+        ) = serde_json::from_slice(bytes).map_err(|_| Invalid)?;
+        Ok(Self {
+            change: Change {
+                parents: vec![parent],
+                epoch,
+                identity: keys.import()?,
+                recovery: None,
+            },
+            approval,
+            possession,
+            recovery_possession: None,
+        })
+    }
+}
+
 impl Change {
     fn document(&self, id: IdentityId) -> Result<Vec<u8>, Invalid> {
         #[derive(Serialize)]
@@ -149,6 +174,26 @@ impl History {
                 ]
             })
             .collect()
+    }
+
+    /// Only persist a verified ordinary rotation at the sole installed head.
+    /// Recovery and forks require a separate host reconciliation path.
+    pub fn encode_rotation(&self, record: &Record) -> Result<Vec<u8>, Invalid> {
+        let change = &record.change;
+        let [parent] = change.parents.as_slice() else {
+            return Err(Invalid);
+        };
+        if self.blocked || change.recovery.is_some() || self.heads() != [self.validate(record)?.0] {
+            return Err(Invalid);
+        }
+        serde_json::to_vec(&(
+            parent,
+            change.epoch,
+            Keys::encode(&change.identity),
+            &record.approval,
+            &record.possession,
+        ))
+        .map_err(|_| Invalid)
     }
 
     pub fn heads(&self) -> Vec<Head> {
