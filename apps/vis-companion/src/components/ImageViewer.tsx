@@ -234,7 +234,7 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | null>(null);
+  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | 'sample' | null>(null);
   const selectionOpen = panel === 'selection';
   const deleteSelection = useCallback(() => {
     annotationRef.current?.deleteSelection();
@@ -332,7 +332,7 @@ export function ImageViewer({
         onClose();
       }
       // The width slider owns its own arrows.
-      if (event.target instanceof Element && event.target.closest('input[type="range"]')) return;
+      if (event.target instanceof Element && event.target.closest('input[type="range"], [role="slider"]')) return;
       if (event.key === 'ArrowLeft') stepTo(step - 1);
       if (event.key === 'ArrowRight') stepTo(step + 1);
     };
@@ -446,15 +446,31 @@ export function ImageViewer({
       else setPenSize(size);
     }} />
   );
+  function changeColour(colour: string, preset = false) {
+    if (selection) annotationRef.current?.styleSelection({ color: colour });
+    else setPenColor(colour);
+    if (preset && !selectionOpen) setPanel(null);
+  }
+
+  function sampleColour(clientX: number, clientY: number) {
+    const image = imageRef.current;
+    if (!image) return;
+    const rect = image.getBoundingClientRect();
+    const x = (clientX - rect.left) / rect.width;
+    const y = (clientY - rect.top) / rect.height;
+    if (x < 0 || y < 0 || x >= 1 || y >= 1) return;
+    const colour = imageColourAt(image, x, y);
+    if (colour) changeColour(colour);
+    else setError('Could not read the colour of this pixel');
+    setPanel(selection ? 'selection' : 'colour');
+  }
+
   const colours = (
-    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap')}>
+    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0 mouse:py-0')}>
       <PaletteIcon className="size-3 text-dialog-hint" />
       <span className="w-20 shrink-0">Colour</span>
-      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS} color={activeColor} onColor={(colour) => {
-        if (selection) annotationRef.current?.styleSelection({ color: colour });
-        else setPenColor(colour);
-        if (!selectionOpen) setPanel(null);
-      }} />
+      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
+        color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
     </DropdownMenuItem>
   );
   const viewer = (
@@ -487,11 +503,22 @@ export function ImageViewer({
           data-slot="viewer-stage"
           className={cn(
             'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
+            panel === 'sample' && 'cursor-crosshair [&_*]:cursor-crosshair',
             crop && 'top-[calc(3.5rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
             ZOOM_FRAME_CLASS,
           )}
-          {...(crop ? {} : handlers)}
+          {...(crop || panel === 'sample' ? {} : handlers)}
+          // Reopen the menu only after the tap's click. WebKit can otherwise
+          // send that click to a newly mounted command under the finger.
+          onClickCapture={panel === 'sample' ? (event) => {
+            event.stopPropagation();
+            sampleColour(event.clientX, event.clientY);
+          } : undefined}
           onPointerDownCapture={crop ? undefined : (event) => {
+            if (panel === 'sample') {
+              event.stopPropagation();
+              return;
+            }
             if (panel) {
               setPanel(null);
               event.stopPropagation();
@@ -536,7 +563,11 @@ export function ImageViewer({
           </div>
         </div>
 
-        {selection && (
+        {panel === 'sample' && (
+          <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-3 py-1 text-white"
+            onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
+        )}
+        {selection && panel !== 'sample' && (
           <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
             colours={colours} widthSlider={widthSlider} />
         )}
@@ -606,7 +637,7 @@ export function ImageViewer({
             <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
               <div className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2">
                 <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
-                  className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)]')}>
+                  className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] overflow-clip')}>
                   {!selectionOpen && widthSlider}
                   <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
                     <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
@@ -616,7 +647,7 @@ export function ImageViewer({
                 </DropdownMenuContent>
                 {editable && !selectionOpen && (
                   <DropdownMenuContent hidden={panel !== 'colour'} size="sm" label="Image colours"
-                    className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)]')}>
+                    className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] overflow-clip')}>
                     {colours}
                   </DropdownMenuContent>
                 )}
@@ -671,6 +702,25 @@ export function ImageViewer({
   );
 
   return createPortal(viewer, host);
+}
+
+// Composite the picture and the ink at one pixel, excluding editor controls.
+function imageColourAt(image: HTMLImageElement, x: number, y: number) {
+  const pixel = document.createElement('canvas');
+  pixel.width = pixel.height = 1;
+  const context = pixel.getContext('2d');
+  if (!context) return null;
+  try {
+    context.drawImage(image, Math.floor(x * image.naturalWidth), Math.floor(y * image.naturalHeight), 1, 1, 0, 0, 1, 1);
+    const ink = image.parentElement?.querySelector('canvas');
+    if (ink) context.drawImage(ink, Math.floor(x * ink.width), Math.floor(y * ink.height), 1, 1, 0, 0, 1, 1);
+    const data = context.getImageData(0, 0, 1, 1).data;
+    if (!data[3]) return null;
+    return '#' + Array.from(data.slice(0, 3), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    // Cross-origin pictures may be visible but unreadable.
+    return null;
+  }
 }
 
 function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
@@ -735,7 +785,7 @@ function SelectionTools({ open, onToggle, onDelete, colours, widthSlider }: {
       </Button>
       {open && (
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
-          className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)]')}>
+          className={cn(PANEL_SIZES.menu.className, 'absolute z-10 max-w-[calc(100cqw-1rem)] overflow-clip')}>
           {colours}
           {widthSlider}
           <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"

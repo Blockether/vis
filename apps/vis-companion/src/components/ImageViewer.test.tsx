@@ -159,8 +159,10 @@ describe('ImageViewer', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hex(), '#12ab34');
       hex().dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(document.querySelector('input[aria-label="Green"]')).toHaveValue('171');
-    act(() => control('Apply colour').click());
+    expect(document.querySelector('[aria-label="Colour spectrum"]')).toBeVisible();
+    expect(control('Pick colour from image')).toBeVisible();
+    expect(document.querySelector('[aria-label="Apply colour"], [aria-label="Cancel colour"]')).toBeNull();
+    act(() => control('Pen colour').click());
     act(() => control('Pen colour').click());
     act(() => control('Custom colour').click());
     expect(hex().value.toLowerCase()).toBe('#12ab34');
@@ -616,6 +618,26 @@ describe('a mouse while the pen is out', () => {
     mouse(viewport, 'pointerup', 230, 220);
   }
 
+  it('waits for the sampling click before putting Delete back under the pointer', () => {
+    const stage = drawStroke();
+    selectMark();
+    act(() => control('Selection actions').click());
+    act(() => control('Custom colour').click());
+    act(() => control('Pick colour from image').click());
+    const image = document.querySelector<HTMLImageElement>('[role="dialog"] img')!;
+    image.getBoundingClientRect = stage.getBoundingClientRect;
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray([220, 38, 38, 255]) }),
+    } as unknown as CanvasRenderingContext2D);
+    mouse(image, 'pointerdown', 210, 230);
+    mouse(image, 'pointerup', 210, 230);
+    expect(document.querySelector('[aria-label="Delete selection"]')).toBeNull();
+    act(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 210, clientY: 230 })));
+    expect(control('Delete selection')).toBeVisible();
+    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();
@@ -628,7 +650,8 @@ describe('a mouse while the pen is out', () => {
     expect(tools).toBeVisible();
     const rows = tools!.querySelectorAll('[data-slot="dropdown-menu-item"]');
     expect(rows).toHaveLength(3);
-    for (const row of rows) expect(row).toHaveClass('min-h-8', 'mouse:min-h-6', 'py-1', 'mouse:py-0.5');
+    for (const row of rows) expect(row).toHaveClass('min-h-8', 'mouse:min-h-6');
+    expect(tools).toHaveClass('overflow-clip');
     expect(control('Delete selection')).toHaveClass('text-err-ink');
     expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull();
     for (const icon of [trigger, control('Pen colour'), tools!].flatMap((element) => [...element.querySelectorAll('svg')])) {

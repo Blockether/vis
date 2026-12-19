@@ -10,6 +10,7 @@ import {
   CornerDownLeft,
   MousePointer2,
   PenLine,
+  Pipette,
   Redo2,
   Shapes,
   Type,
@@ -664,6 +665,10 @@ export function FolderPlusIcon({ className }: { className?: string }) {
  */
 export function ArchiveIcon({ className }: { className?: string }) {
   return <Mark icon={Archive} className={className} />;
+}
+
+export function PipetteIcon({ className }: { className?: string }) {
+  return <Mark icon={Pipette} className={className} />;
 }
 
 /**

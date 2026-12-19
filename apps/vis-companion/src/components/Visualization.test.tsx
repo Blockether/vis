@@ -61,10 +61,10 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   await user.click(screen.getByRole('button', { name: 'Ink' }));
   const hex = screen.getByLabelText('Hex colour');
   await user.clear(hex);
-  await user.type(hex, '#123456');
+  await user.type(hex, '#12345');
   const update = { visualEdit: { group: 0, field: 1, value: '#123456' } };
   expect(post).not.toHaveBeenCalledWith(update, '*');
-  await user.click(screen.getByRole('button', { name: 'Apply colour' }));
+  await user.type(hex, '6');
   expect(post).toHaveBeenCalledWith(update, '*');
 });
 
