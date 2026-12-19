@@ -57,14 +57,20 @@ describe('a desk keeps the list beside the conversation', () => {
     };
     await screen.findByText('Alpha one');
     const trigger = screen.getByRole('button', { name: 'Search sessions' });
-    const heading = trigger.closest('[data-app-name]')!;
+    const heading = document.querySelector('[data-app-name]')!;
+    const band = trigger.closest('[data-window-band]');
+    expect(band).toBeInTheDocument();
     fireEvent.click(trigger);
     const dialog = await screen.findByRole('dialog', { name: 'Search sessions' });
     expect(heading).toBeInTheDocument();
-    expect(heading).toHaveAttribute('inert');
+    expect(heading.closest('[inert]')).toBeInTheDocument();
+    expect(band!.closest('[inert]')).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.getByRole('button', { name: 'Search sessions' })).toBe(trigger);
-    expect(heading).not.toHaveAttribute('inert');
+    expect(heading.closest('[inert]')).toBeNull();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
+    expect(screen.queryByRole('dialog', { name: 'Search sessions' })).toBeNull();
     view.unmount();
   });
 

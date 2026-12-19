@@ -1546,17 +1546,25 @@ export function App({ launch = null }: AppProps = {}) {
     </div>
   );
   const railTop = isRailUp && (
-    <div className="shrink-0 bg-panel-2">
-      <div data-window-band data-window-top data-tauri-drag-region className="flex min-h-11 items-center gap-2 mouse:min-h-9 window-top:min-h-12 window-top:pl-20">
+    <div className="shrink-0 bg-panel-2 inert:invisible" inert={searching} aria-hidden={searching || undefined}>
+      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-2 pr-4 window-top:pl-20">
         {sidebarToggle}
         {arrows}
+        <Button
+          size="icon"
+          variant="ghost"
+          type="button"
+          className="ml-auto"
+          aria-label="Search sessions"
+          aria-keyshortcuts="/"
+          title="Search sessions"
+          disabled={!sessionsMounted}
+          onClick={openSearch}
+        >
+          <SearchIcon className="size-3.5" />
+        </Button>
       </div>
-      <AppNameRow
-        searching={searching}
-        onSettings={openSettings}
-        onMachines={() => setSettingsDestination({ machines: true })}
-        onSearch={sessionsMounted ? openSearch : null}
-      />
+      <AppNameRow onSettings={openSettings} onMachines={() => setSettingsDestination({ machines: true })} />
     </div>
   );
   const underSid = !canSplit && isScreenUp && parentSid !== openTarget?.sid ? parentSid : null;
@@ -1609,7 +1617,7 @@ export function App({ launch = null }: AppProps = {}) {
                 width — its scroll, scope and folds are the reader's frame either way. */}
             {sessionsMounted && (
               <div
-                className={railTop ? `${listBox.className} flex flex-col [--rail-heading:2.75rem] mouse:[--rail-heading:2.25rem]` : listBox.className}
+                className={railTop ? `${listBox.className} flex flex-col [--rail-heading:2.75rem] mouse:[--rail-heading:2.25rem] [--rail-band:var(--rail-heading)] window-top:[--rail-band:3rem] window-top:[--rail-leading:5.5rem]` : listBox.className}
                 aria-hidden={!sessionsVisible || undefined}
               >
                 {railTop}
@@ -1768,15 +1776,9 @@ interface HeaderProps {
   globalApps?: { apps: readonly LiveView[]; openId: string | null; onOpen: (view: LiveView) => void };
 }
 
-/**
- * The app's name at the top of the sidebar, as Codex names itself there. Its chevron opens
- * the app's own menu; the glass beside it opens the search.
- */
-function AppNameRow({ searching, onSettings, onMachines, onSearch }: {
-  searching: boolean;
+function AppNameRow({ onSettings, onMachines }: {
   onSettings: () => void;
   onMachines: () => void;
-  onSearch: (() => void) | null;
 }) {
   const name = useBrand().name ?? VIS_NAME;
   const [menu, setMenu] = useState<MenuPosition | null>(null);
@@ -1785,8 +1787,7 @@ function AppNameRow({ searching, onSettings, onMachines, onSearch }: {
     if (trigger.current) setMenu(menuPosition(trigger.current.getBoundingClientRect(), MENU_WIDTH));
   };
   return (
-    <div data-app-name inert={searching} aria-hidden={searching || undefined}
-      className="flex h-[var(--rail-heading)] items-center gap-2 pl-2 pr-4 inert:invisible">
+    <div data-app-name className="flex h-[var(--rail-heading)] items-center pl-2 pr-4">
       <Button variant="plain"
         ref={trigger}
         type="button"
@@ -1798,19 +1799,6 @@ function AppNameRow({ searching, onSettings, onMachines, onSearch }: {
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-3.5 shrink-0 text-dialog-hint" />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        type="button"
-        className="ml-auto"
-        aria-label="Search sessions"
-        aria-keyshortcuts="/"
-        title="Search sessions"
-        disabled={!onSearch}
-        onClick={() => onSearch?.()}
-      >
-        <SearchIcon className="size-3.5" />
       </Button>
       {menu && (
         <DropdownMenu open onOpenChange={() => setMenu(null)}>

@@ -83,21 +83,21 @@ export function SessionSearchDialog({
     onPick();
   };
   return (
-    // Cover the app name without taking its height away from the list.
+    // Cover both rail rows without moving the list underneath.
     // A non-modal dialog: the transcript beside it stays usable.
     <section
       role="dialog"
       aria-label="Search sessions"
       data-slot="sidebar-search"
-      className="absolute inset-x-0 bottom-0 top-[calc(0px-var(--rail-heading,0px))] z-30 flex min-h-0 flex-col overflow-hidden bg-panel font-mono"
+      className="absolute inset-x-0 bottom-0 top-[calc(0px-var(--rail-heading,0px)-var(--rail-band,0px))] z-30 flex min-h-0 flex-col overflow-hidden bg-panel font-mono"
     >
       <SearchInput
         ref={inputRef}
-        className="min-h-[var(--rail-heading,0px)] gap-1.5 pr-[3px] [&>button:first-child]:pl-[7px] pointer-fine:pl-2 pointer-fine:pr-[9px] pointer-fine:[&>svg]:size-3.5"
+        className="min-h-[var(--rail-band,0px)] gap-1.5 pl-[var(--rail-leading,0.5rem)] pr-[3px] pointer-fine:pr-[9px] [&>svg]:size-3.5"
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onClear={() => onQuery('')}
-        onBack={onClose}
+        onCloseSearch={onClose}
         onKeyDown={onFieldKey}
         placeholder="Search sessions…"
         aria-label="Search session titles and messages"

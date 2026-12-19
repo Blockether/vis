@@ -546,7 +546,7 @@ describe('the search dialog opens on the recent sessions', () => {
     view.openSearch();
     await settle();
     expect(screen.getByRole('searchbox').parentElement).toHaveClass('h-10', 'pointer-fine:h-7');
-    expect(screen.getByRole('button', { name: 'Close search' })).toHaveClass('pointer-fine:hidden');
+    expect(screen.getByRole('button', { name: 'Close search' })).not.toHaveClass('pointer-fine:hidden');
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
     expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
   });
@@ -830,7 +830,7 @@ it('moves across transcript and session results in one keyboard order', async ()
   expect(onOpen).toHaveBeenCalledWith(view.conns[0], 'current', false, expect.objectContaining({ turnId: 't1' }));
 });
 
-it('keeps touch back separate from clear and returns focus to the empty field', async () => {
+it('keeps close on the right when clearing or editing the query', async () => {
   const view = renderSessionsScreen({
     machines: [{ label: 'one' }], isSearchOpen: true, onQuery: value => view.setQuery(value),
   });
@@ -838,9 +838,11 @@ it('keeps touch back separate from clear and returns focus to the empty field', 
   await settle();
   await search(view, 'needle');
   const field = screen.getByRole('searchbox');
-  const back = screen.getByRole('button', { name: 'Close search' });
-  expect(back.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const close = screen.getByRole('button', { name: 'Close search' });
+  expect(field.parentElement?.lastElementChild).toBe(close);
+  expect(close.querySelector('svg.lucide-x')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Clear query' }));
   expect(field).toHaveValue('');
   expect(field).toHaveFocus();
+  expect(field.parentElement?.lastElementChild).toBe(close);
 });
