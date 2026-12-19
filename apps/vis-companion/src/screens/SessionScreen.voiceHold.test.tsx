@@ -399,7 +399,7 @@ describe('dictation acquisition ownership', () => {
     // Starting shows in the draft's placeholder, and the microphone turns yellow.
     expect(editor()).toHaveAttribute('aria-placeholder', 'Starting microphone…');
     expect(screen.queryByText('Starting microphone…')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Starting microphone' })).toHaveClass('text-accent-ink');
+    expect(screen.getByRole('button', { name: 'Starting microphone' })).toHaveClass('text-dialog-hint');
     fireEvent.click(screen.getByRole('button', { name: 'Start hands-free voice' }));
     await act(async () => {});
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();

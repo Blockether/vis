@@ -5024,6 +5024,7 @@ export function SessionScreen({
     };
     const acquire = async () => {
       recording = await startWavRecording({
+        waitForInput: true,
         onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
         onStream: (pcm, offset, signal) => {
           const pending = streamPreview(pcm, offset, signal);

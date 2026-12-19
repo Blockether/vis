@@ -257,6 +257,45 @@ fn stream_reading(
     Ok(stream.text().trim().to_owned())
 }
 
+// A fast repetition can collapse into one word at a particular frame boundary.
+// Only accept a single adjacent repeat confirmed at two different alignments.
+fn adds_repeat(original: &str, candidate: &str) -> bool {
+    let before: Vec<_> = words(original).collect();
+    let after: Vec<_> = words(candidate).collect();
+    after.len() == before.len() + 1
+        && after.windows(2).enumerate().any(|(i, pair)| {
+            pair[0] == pair[1]
+                && pair[0].chars().count() >= 3
+                && pair[0].chars().all(char::is_alphabetic)
+                && before.get(i.wrapping_sub(1)) != Some(&pair[0])
+                && before.get(i + 1) != Some(&pair[0])
+                && before[..i] == after[..i]
+                && before[i..] == after[i + 1..]
+        })
+}
+
+fn check_fast_phrase(
+    part: &[f32],
+    text: &str,
+    transcribe: &mut impl FnMut(&[f32]) -> Result<String, vis_inference_c::Error>,
+) -> Option<String> {
+    // Bound the extra work to short, fast finals. Never delay a stream update.
+    if !(1000 * MS..=6000 * MS).contains(&part.len()) || words(text).count() * 350 * MS < part.len()
+    {
+        return None;
+    }
+    let mut shifted = vec![0.; MARGIN];
+    shifted.extend_from_slice(part);
+    let candidate = transcribe(&shifted[MARGIN - 100 * MS..]).ok()?;
+    if !adds_repeat(text, &candidate) {
+        return None;
+    }
+    let confirmation = transcribe(&shifted).ok()?;
+    words(&candidate)
+        .eq(words(&confirmation))
+        .then_some(candidate)
+}
+
 fn decode_part(
     part: &[f32],
     split: bool,
@@ -294,6 +333,8 @@ fn decode_part(
         if text.trim().is_empty() && regions.voiced >= 500 * MS {
             text = stream(part).map_err(failed)?;
         }
+    } else if let Some(candidate) = check_fast_phrase(part, &text, transcribe) {
+        text = candidate;
     }
     Ok(text)
 }
@@ -771,6 +812,47 @@ mod tests {
     }
 
     /// Run with a local speech fixture that previously returned no words.
+    #[test]
+    fn only_a_confirmed_adjacent_repeat_can_change_a_phrase() {
+        let text = "To działa bardzo dobrze";
+        let repeat = "To działa bardzo, bardzo dobrze";
+        assert!(super::adds_repeat(text, repeat));
+        assert!(!super::adds_repeat(
+            text,
+            "To działa naprawdę bardzo dobrze"
+        ));
+        assert!(!super::adds_repeat(text, "To działa bardzo bardzo szybko"));
+        assert!(!super::adds_repeat(
+            repeat,
+            "To działa bardzo bardzo bardzo dobrze"
+        ));
+        let mut results = [repeat, text].into_iter();
+        assert!(
+            super::check_fast_phrase(&vec![0.; 16000], text, &mut |_| {
+                Ok(results.next().unwrap().to_owned())
+            })
+            .is_none()
+        );
+        assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn fast_repetition_survives_final_decode() {
+        let (Some(home), Some(path)) = (
+            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
+            std::env::var_os("VIS_INFER_REPEAT_WAV"),
+        ) else {
+            return;
+        };
+        let worker = crate::speech::Worker::new(Path::new(&home));
+        let wav = std::fs::read(path).unwrap();
+        let row = worker.transcribe(ENGINE, &wav, true, |_| {}).unwrap();
+        assert!(
+            row["text"].as_str().unwrap().contains("dużo, dużo"),
+            "{row}"
+        );
+    }
+
     #[test]
     fn voiced_recording_survives_blank_batch() {
         let (Some(home), Some(path)) = (

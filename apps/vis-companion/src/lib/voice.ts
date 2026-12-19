@@ -44,6 +44,8 @@ export interface WavRecording {
 }
 
 export interface WavRecordingOptions {
+  /** Keep the mic in its starting state until the first PCM frame is buffered. */
+  waitForInput?: boolean;
   /**
    * Fired ONCE when the OS really takes the microphone away mid-recording: a
    * call arrives, another app claims the audio session, or the recording hits
@@ -526,6 +528,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   let accCount = 0;
   let pending = 0;
   let sampleCount = 0;
+  let inputReady: (() => void) | undefined;
   let peak = 0;
   let closed = false;
   // Late-bound on purpose: frames start arriving during the `resume()` await
@@ -559,6 +562,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     if (dictation) dictation.push(pcm);
     else chunks.push(pcm);
     sampleCount += written;
+    inputReady?.();
     finishFrame?.();
     if ((dictation?.bufferedSamples ?? sampleCount) >= limitSamples) {
       onLimit?.('Audio buffer full — transcribing what was captured.');
@@ -621,6 +625,7 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
   const interrupt = (reason: string) => {
     if (interrupted || closed) return;
     interrupted = true;
+    inputReady?.();
     options.onInterrupted?.(reason);
   };
   context.onstatechange = () => {
@@ -644,6 +649,25 @@ export async function startWavRecording(options: WavRecordingOptions = {}): Prom
     context.onstatechange = null;
     await release();
   };
+
+  if (options.waitForInput) {
+    if (!sampleCount && !interrupted) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 3000);
+        inputReady = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      inputReady = undefined;
+    }
+    if (!sampleCount || interrupted || context.state !== 'running' ||
+        stream.getTracks().some(track => track.muted || track.readyState === 'ended' || track.enabled === false)) {
+      dictation?.cancel();
+      await close();
+      throw new Error('Microphone could not start — tap the mic again');
+    }
+  }
 
   return {
     stop: async () => {

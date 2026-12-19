@@ -530,3 +530,35 @@ it('retries a two-word final when a four-word preview covered the same audio', a
   const reading = { streamed: true, bytes: 44 + 2.9 * 32000, words: 'Dobro zrobić, co nie,' };
   expect(await completeReading(wav, 'Dobra sobi.', reading, retry)).toContain('co nie, tak');
 });
+
+it('waits for stored microphone samples even when the context is running', async () => {
+  const { processor } = fakeAudio();
+  const ready = vi.fn();
+  const pending = startWavRecording({ waitForInput: true }).then(recording => {
+    ready();
+    return recording;
+  });
+  await vi.waitFor(() => expect(processor.onaudioprocess).toBeTruthy());
+  const feed = (level: number) => processor.onaudioprocess?.({
+    inputBuffer: { getChannelData: () => new Float32Array(1600).fill(level) },
+  });
+  expect(ready).not.toHaveBeenCalled();
+  feed(0);
+  const recording = await pending;
+  feed(0.5);
+  expect((await recording.stop()).size).toBe(44 + 6400);
+});
+
+it('releases the microphone if a running context never delivers PCM', async () => {
+  vi.useFakeTimers();
+  try {
+    const { events } = fakeAudio();
+    const pending = startWavRecording({ waitForInput: true });
+    const failure = expect(pending).rejects.toThrow('Microphone could not start');
+    await vi.advanceTimersByTimeAsync(3100);
+    await failure;
+    expect(events).toContain('track:stop');
+  } finally {
+    vi.useRealTimers();
+  }
+});
