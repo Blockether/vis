@@ -3,4 +3,5 @@
 //! replays the seed corpus through the same code in normal CI.
 
 pub mod budget;
+pub mod crypto_targets;
 pub mod targets;

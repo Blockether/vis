@@ -1,6 +1,6 @@
-# vis-codec fuzz pilot
+# vis-codec and vis-crypto fuzz pilot
 
-Coverage-guided fuzzing of the `vis-codec` decoders with `cargo-fuzz` 0.13.2 on `libfuzzer-sys` 0.4.13 (FUZZ-01). `fuzz/` is its own workspace: it adds nothing to the product lockfile and no CI job runs it. The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. No product linkage, no redistribution of test binaries, notices preserved, upgrades need fresh approval. `deny.toml` is unchanged.
+Coverage-guided fuzzing of the `vis-codec` decoders (FUZZ-01) and the `vis-crypto` signed identity and pairing inputs (FUZZ-02) with `cargo-fuzz` 0.13.2 on `libfuzzer-sys` 0.4.13. `fuzz/` is its own workspace: it adds nothing to the product lockfile and no CI job runs it. The owner approved a scoped exception for the NCSA in `libfuzzer-sys` 0.4.13 only: development, tests and CI. No product linkage, no redistribution of test binaries, notices preserved, upgrades need fresh approval. `deny.toml` is unchanged.
 
 ## Targets
 
@@ -12,6 +12,10 @@ Coverage-guided fuzzing of the `vis-codec` decoders with `cargo-fuzz` 0.13.2 on 
 | `attachment_unpack` | `attachment::unpack` with codec and stored presence taken from the first byte |
 | `base64_text` | `base64_decode` and a round trip through `base64_encode` |
 | `space_id` | `is_uuid`, `SpaceId::parse` and a round trip over `to_bytes` |
+| `crypto_jws` | `canonicalize`, JWS sign and verify round trip, mutated envelopes against a pinned signer (FUZZ-02) |
+| `crypto_genesis` | `genesis::body`, `Genesis::verify` with mutated documents and proof envelopes (FUZZ-02) |
+| `crypto_delegation` | `Grant::verify` and `ChainPolicy::verify` on length-prefixed wire segments against pinned parties, a parent and a clock (FUZZ-02) |
+| `crypto_base64url` | canonical base64url decode and re-encode round trip (FUZZ-02) |
 
 ## Budgets
 
@@ -19,7 +23,7 @@ Coverage-guided fuzzing of the `vis-codec` decoders with `cargo-fuzz` 0.13.2 on 
 
 | Budget | Value | How it holds |
 | --- | --- | --- |
-| Length | 4096 bytes | `budget::run` returns early on a longer input |
+| Length | 96 KiB (98304 bytes), the JWS envelope limit | `budget::run` returns early on a longer input |
 | Allocation | 8 MiB of live Rust heap above the start of a run | a counting global allocator checks after each successful allocation and aborts the process. It is a threshold on Rust allocations, not a cap on the whole heap: the check runs after the allocation that crossed it, so one allocation may overshoot before the abort |
 | Recursion | 128 levels of JSON nesting | the target counts brackets outside strings and requires the parser to reject deeper text |
 | Decoded size | 1 MiB | passed as `max_size` to `decompress` and `unpack`; asserted on returned and re-encoded text |
@@ -37,6 +41,21 @@ RUSTUP_TOOLCHAIN=nightly-2026-10-27 cargo-fuzz run wire_json corpus/wire_json --
 ```
 
 ## Results
+
+### FUZZ-02 campaigns
+
+Final campaigns of 60 seconds per crypto target, `-seed=1 -max_len=8192`, Ubuntu 24.04 aarch64 under Lima. No target crashed, aborted or timed out. No artifact was written. Mutated bodies fail signature verification; the checks are no panic, no overflow and a uniform `Invalid`.
+
+| Target | Runs | Coverage | Features | Corpus (minimized) | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `crypto_jws` | 2,747 | 2976 | 3107 | 95 | 385 MB |
+| `crypto_genesis` | 1,686 | 2926 | 2998 | 48 | 385 MB |
+| `crypto_delegation` | 1,018 | 3026 | 3044 | 32 | 386 MB |
+| `crypto_base64url` | 9,924,205 | 72 | 92 | 22 | 36 MB |
+
+Corpus is the minimized campaign corpus plus the manual structural seeds (valid genesis document and proofs, a valid grant wire, canonical base64url). `crypto_jws` figures are from a rerun with `-print_final_stats=1` (95 corpus files before minimization).
+
+### FUZZ-01 campaigns
 
 Final campaigns of 120 seconds per target, on `ca54816297` plus the pilot files, Ubuntu 24.04 aarch64 under Lima. No target crashed, aborted or timed out. No artifact was written.
 
@@ -75,6 +94,6 @@ Two fresh runs per target from an empty corpus, with `-seed=7` and a fixed run c
 
 ## Seeds
 
-`crates/wire/vis-codec/tests/fuzz_seeds/<target>/` holds the manual seeds and the minimized campaign corpus. The corpus comes from `libFuzzer -set_cover_merge=1`. It kept the coverage of the full corpus and lost at most one feature per target, in 1,729 files. With the manual seeds the directory is 445 KB. `cargo test -p vis-codec --test fuzz_replay` replays every seed under the budgets wherever the workspace tests run. No CI run has included the pilot yet.
+`crates/wire/vis-codec/tests/fuzz_seeds/<target>/` holds the codec manual seeds and minimized campaign corpus. `crates/wire/vis-crypto/tests/fuzz_seeds/<target>/` holds the crypto seeds: manual structural seeds (valid genesis document and proofs, a valid grant wire bare and length-framed, canonical base64url) plus the minimized campaign corpus. `cargo test -p vis-codec --test fuzz_replay` and `cargo test -p vis-crypto --test fuzz_replay` replay every seed under the budgets wherever the workspace tests run. The corpus comes from `libFuzzer -set_cover_merge=1`. It kept the coverage of the full corpus and lost at most one feature per target, in 1,729 files. With the manual seeds the directory is 445 KB. `cargo test -p vis-codec --test fuzz_replay` replays every seed under the budgets wherever the workspace tests run. No CI run has included the pilot yet.
 
 To refresh the corpus, run a campaign into a scratch directory, then run `fuzz/target/<triple>/release/<target> -set_cover_merge=1 <new-dir> <scratch-dir>` and copy the files into the seed directory.

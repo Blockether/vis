@@ -5,12 +5,15 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Length budget: the largest input a target reads.
-pub const MAX_INPUT_BYTES: usize = 4096;
+pub const MAX_INPUT_BYTES: usize = 96 * 1024;
 /// Allocation budget: live heap bytes a target may hold above its starting point.
 pub const MAX_ALLOC_BYTES: usize = 8 * 1024 * 1024;
 /// Recursion budget: the deepest JSON nesting a target accepts. Deeper text is rejected.
+// Only the codec targets use this; crypto targets stay within the JWS limit.
+#[allow(dead_code)]
 pub const MAX_DEPTH: usize = 128;
 /// Expansion budget handed to the decoders that write into memory.
+#[allow(dead_code)]
 pub const MAX_DECODED_BYTES: usize = 1024 * 1024;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);

@@ -17,8 +17,10 @@ cargo-fuzz = true
 # The harness needs only vis-codec, so the seed replay in normal CI adds
 # nothing to the product lockfile. Cargo.lock pins every transitive crate,
 # including the `arbitrary` and `cc` that libfuzzer-sys brings.
+base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] }
 libfuzzer-sys = "=0.4.13"
 vis-codec = { path = "../crates/wire/vis-codec" }
+vis-crypto = { path = "../crates/wire/vis-crypto" }
 
 [[bin]]
 name = "wire_json"
@@ -58,6 +60,41 @@ bench = false
 [[bin]]
 name = "space_id"
 path = "fuzz_targets/space_id.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_jws"
+path = "fuzz_targets/crypto_jws.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_genesis"
+path = "fuzz_targets/crypto_genesis.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_delegation"
+path = "fuzz_targets/crypto_delegation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_base64url"
+path = "fuzz_targets/crypto_base64url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_profile"
+path = "fuzz_targets/crypto_profile.rs"
 test = false
 doc = false
 bench = false

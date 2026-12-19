@@ -1,12 +1,14 @@
 //! Replays the fuzz seed corpus through the same budgets as the `fuzz/` targets.
 
-#[path = "../../../../fuzz/src/lib.rs"]
-mod harness;
+// Only the budget and the codec targets are shared with the `fuzz/` pilot.
+// The crypto targets need `vis-crypto`, which this crate does not depend on.
+#[path = "../../../../fuzz/src/budget.rs"]
+mod budget;
+#[path = "../../../../fuzz/src/targets.rs"]
+mod targets;
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-
-use harness::{budget, targets};
 
 /// The nearest ancestor with a workspace manifest, found from the current directory.
 fn workspace_root() -> PathBuf {
