@@ -43,6 +43,7 @@ export function LiveVoicePanel({
   disabled,
   startRequest = 0,
   controlsTarget,
+  toolbar,
   onActive,
   onBegin,
 }: {
@@ -52,6 +53,7 @@ export function LiveVoicePanel({
   disabled: boolean;
   startRequest?: number;
   controlsTarget?: Element | null;
+  toolbar?: Element | null;
   onActive: (active: boolean) => void;
   onBegin: () => void;
 }) {
@@ -160,6 +162,7 @@ export function LiveVoicePanel({
       <LiveVoicePanelContent
         view={null}
         connecting
+        toolbar={controlsTarget ? null : toolbar}
         disabled={disabled}
         reason={null}
         onStart={() => undefined}
@@ -181,6 +184,7 @@ export function LiveVoicePanel({
   return renderControls(
     <LiveVoicePanelContent
       view={view}
+      toolbar={controlsTarget ? null : toolbar}
       disabled={disabled}
       mobile={needsConsent}
       allowMobileTest={consent}
@@ -210,6 +214,7 @@ export function LiveVoicePanel({
 export function LiveVoicePanelContent({
   view,
   connecting = false,
+  toolbar,
   disabled,
   reason,
   onStart,
@@ -226,6 +231,7 @@ export function LiveVoicePanelContent({
   view: LiveVoiceView | null;
   /** The gateway has no session yet. Only End is available. */
   connecting?: boolean;
+  toolbar?: Element | null;
   disabled: boolean;
   reason: string | null;
   onStart: () => void;
@@ -261,7 +267,7 @@ export function LiveVoicePanelContent({
     ? {
         connecting: { title: 'Connecting…', Icon: LoadingIcon, ink: 'text-muted' },
         listening: { title: 'Listening', Icon: MicIcon, ink: 'text-ok-ink' },
-        speaking: { title: 'Speaking', Icon: SpeakerIcon, ink: 'text-accent-ink' },
+        speaking: { title: 'Speaking', Icon: SpeakerIcon, ink: 'text-warn' },
         muted: { title: 'Microphone muted', Icon: MicOffIcon, ink: 'text-muted' },
         waiting: {
           title: 'Waiting for you',
@@ -287,6 +293,79 @@ export function LiveVoicePanelContent({
   const live = status !== null && status.state !== 'connecting';
   const stoppable =
     live && !view?.outputMuted && (output === 'playing' || output === 'committed' || output === 'synthesizing');
+  const actions = status && face && (
+    <div className="flex shrink-0 items-center gap-4">
+      {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
+      {live ? (
+        <Button
+          size="icon"
+          variant="ghost"
+          className={toolbar ? face.ink : undefined}
+          aria-label={status.muted ? 'Unmute microphone' : 'Mute microphone'}
+          aria-pressed={status.muted}
+          onClick={() => onMute(!status.muted)}
+        >
+          {toolbar ? <face.Icon /> : status.muted ? <MicIcon /> : <MicOffIcon />}
+        </Button>
+      ) : toolbar ? (
+        <LoadingIcon className="size-4 text-accent-ink" />
+      ) : null}
+      {stoppable && (
+        <Button size="icon" variant="ghost" aria-label="Stop speech" onClick={onStopSpeech}>
+          <StopIcon />
+        </Button>
+      )}
+      <Button size="icon" variant="ghost" className="text-err-ink" aria-label="End voice mode" onClick={onEnd}>
+        <CloseIcon />
+      </Button>
+      {live && (
+        <>
+          <Button
+            size="icon"
+            aria-label="More voice controls"
+            variant="ghost"
+            aria-haspopup="dialog"
+            aria-expanded={menu !== null}
+            onClick={(event) =>
+              setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
+            }
+          >
+            <MoreIcon className="size-3.5" />
+          </Button>
+          {menu && view && (
+            <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
+              <DropdownMenuItem
+                title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
+                icon={<SpeakerIcon className="size-3.5" />}
+                onSelect={() => {
+                  setMenu(null);
+                  onOutputMute(!view.outputMuted);
+                }}
+              />
+              <DropdownMenuItem
+                title="Cancel voice task"
+                icon={<CloseIcon className="size-3.5" />}
+                variant="destructive"
+                disabled={!cancelTarget}
+                onSelect={() => {
+                  setMenu(null);
+                  if (cancelTarget) onCancelTask(cancelTarget);
+                }}
+              />
+            </DropdownMenuContent></DropdownMenu>
+          )}
+        </>
+      )}
+    </div>
+  );
+  if (toolbar && status && face) {
+    return (
+      <>
+        {createPortal(actions, toolbar)}
+        {view?.message && <p role="status" className="text-ui">{view.message}</p>}
+      </>
+    );
+  }
   return (
     <section
       aria-label="Hands-free voice"
@@ -305,63 +384,7 @@ export function LiveVoicePanelContent({
               </p>
             )}
           </div>
-          {status && (
-            <div className="flex shrink-0 items-center gap-4">
-              {live && (
-                <Button size="icon" variant="ghost"
-                  aria-label={status.muted ? 'Unmute microphone' : 'Mute microphone'}
-                  aria-pressed={status.muted} onClick={() => onMute(!status.muted)}>
-                  {status.muted ? <MicIcon /> : <MicOffIcon />}
-                </Button>
-              )}
-              {stoppable && (
-                <Button size="icon" variant="ghost" aria-label="Stop speech" onClick={onStopSpeech}>
-                  <StopIcon />
-                </Button>
-              )}
-              <Button size="icon" variant="ghost" className="text-err-ink" aria-label="End voice mode" onClick={onEnd}>
-                <CloseIcon />
-              </Button>
-              {live && (
-                <>
-                  <Button
-                    size="icon"
-                    aria-label="More voice controls"
-                    variant="ghost"
-                    aria-haspopup="dialog"
-                    aria-expanded={menu !== null}
-                    onClick={(event) =>
-                      setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
-                    }
-                  >
-                    <MoreIcon className="size-3.5" />
-                  </Button>
-                  {menu && view && (
-                    <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
-                      <DropdownMenuItem
-                        title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
-                        icon={<SpeakerIcon className="size-3.5" />}
-                        onSelect={() => {
-                          setMenu(null);
-                          onOutputMute(!view.outputMuted);
-                        }}
-                      />
-                      <DropdownMenuItem
-                        title="Cancel voice task"
-                        icon={<CloseIcon className="size-3.5" />}
-                        variant="destructive"
-                        disabled={!cancelTarget}
-                        onSelect={() => {
-                          setMenu(null);
-                          if (cancelTarget) onCancelTask(cancelTarget);
-                        }}
-                      />
-                    </DropdownMenuContent></DropdownMenu>
-                  )}
-                </>
-              )}
-            </div>
-          )}
+          {actions}
           {stopped && onDismiss && (
             <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-1" onClick={onDismiss}>
               <CloseIcon className="size-3.5" />

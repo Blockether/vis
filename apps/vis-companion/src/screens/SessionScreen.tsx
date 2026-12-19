@@ -1723,6 +1723,7 @@ export function SessionScreen({
   );
   const [voicePhase, setVoicePhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
   const [liveVoiceActive, setLiveVoiceActive] = useState(false);
+  const [voiceToolbar, setVoiceToolbar] = useState<HTMLDivElement | null>(null);
   const [voiceControlsTarget, setVoiceControlsTarget] = useState<HTMLDivElement | null>(null);
   const [voiceStarting, setVoiceStarting] = useState(false);
   const voiceAcquisitionRef = useRef<{ cancelled: boolean } | null>(null);
@@ -3251,10 +3252,13 @@ export function SessionScreen({
   const [voiceTranscribed, setVoiceTranscribed] = useState(false);
 
   const readingRef = useRef<{ pending?: Promise<void>; words?: string; bytes?: number } | null>(null);
-  const [voicePreview, setVoicePreview] = useState('');
+  const [dictationPreview, setVoicePreview] = useState('');
+  const liveView = isVoiceHere && isLiveVoiceActive(deviceVoice) ? deviceVoice.view : null;
+  const inVoice = liveVoiceActive || !!liveView;
+  const voicePreview = liveView?.transcript ?? (voicePhase === 'idle' ? '' : dictationPreview);
   useLayoutEffect(() => {
     const editor = composerRef.current;
-    if (!editor || !voicePreview || voicePhase === 'idle') return;
+    if (!editor || !voicePreview) return;
     const draft = editor.value;
     const shown = withDictation(draft, voicePreview);
     provisional.current = { draft, shown };
@@ -3264,7 +3268,7 @@ export function SessionScreen({
       if (provisional.current && editor.value === shown) editor.value = draft;
       provisional.current = null;
     };
-  }, [voicePreview, voicePhase, prompt, revealComposerEnd]);
+  }, [voicePreview, prompt, revealComposerEnd, sid]);
   const dictatedRef = useRef(false);
   const appendDictation = useCallback((words: string) => {
     const text = words.trim();
@@ -5083,7 +5087,7 @@ export function SessionScreen({
       thread_id,
       ...(authoredRequest.includes(reference) ? { reference } : {}),
     }));
-    if ((!request && !comments.length) || voicePhase !== 'idle' || nativeBusy || isArchived) return;
+    if (inVoice || (!request && !comments.length) || voicePhase !== 'idle' || nativeBusy || isArchived) return;
     if (ownedAttachments.some((file) => file.native_input &&
       !currentRecorder?.inputs.has(isVideoMediaType(file.media_type) ? 'video' : 'audio'))) {
       setComposerNotice('Choose a model that supports the attached recording.');
@@ -6969,9 +6973,7 @@ export function SessionScreen({
           variant="composer"
           onMouseDown={keepKeyboard}
           onClick={() => void switchVoiceMode()}
-          disabled={liveVoiceActive || isArchived}
-          aria-pressed={liveVoiceActive}
-          className={liveVoiceActive ? 'disabled:text-accent-ink' : undefined}
+          disabled={isArchived}
           aria-label="Start hands-free voice"
           title="Hands-free voice"
         >
@@ -7129,7 +7131,7 @@ export function SessionScreen({
     />
   );
   const showPrediction = !!prediction && !prompt && !running && !queued.length && !attachments.length &&
-    voicePhase === 'idle' && !isArchived;
+    voicePhase === 'idle' && !inVoice && !isArchived;
   function acceptPrediction() {
     if (!showPrediction || composerRef.current?.value) return;
     setPrompt(prediction);
@@ -7415,6 +7417,7 @@ export function SessionScreen({
                     title={title}
                     startRequest={liveVoiceRequest.sid === sid ? liveVoiceRequest.count : 0}
                     controlsTarget={voiceControlsTarget}
+                    toolbar={voiceToolbar}
                     disabled={voiceStarting || voicePhase !== 'idle'}
                     onActive={setLiveVoiceActive}
                     onBegin={() => speechOutput.stop()}
@@ -7527,9 +7530,17 @@ export function SessionScreen({
                     marks={composerMarks}
                     slashCompleted={slashDismissed}
                     commands={markCommands}
-                    disabled={voicePhase === 'recording' || (voicePhase === 'transcribing' && !!voicePreview) || isArchived}
+                    disabled={inVoice || voicePhase === 'recording' || (voicePhase === 'transcribing' && !!voicePreview) || isArchived}
                     placeholder={
-                      showPrediction
+                      inVoice
+                        ? !liveView || liveView.phase === 'starting'
+                          ? 'Connecting…'
+                          : liveView.muted
+                            ? 'Microphone muted'
+                            : liveView.state?.output === 'playing' && !liveView.outputMuted
+                              ? 'Speaking…'
+                              : 'Listening…'
+                        : showPrediction
                         ? ''
                         : voicePhase === 'recording'
                         ? 'Listening…'
@@ -7763,7 +7774,8 @@ export function SessionScreen({
                     commands={attachmentCommands}
                   />
                   {/* The microphone dictates; live voice sits beside it. Recording is in the + menu. */}
-                  {renderVoiceControl()}
+                  {!inVoice && renderVoiceControl()}
+                  <div className="contents" ref={setVoiceToolbar} />
                   </div>
                   {isActive && (nativeAudio || videoRoute) && (
                     <NativeRecorder
@@ -7815,7 +7827,7 @@ export function SessionScreen({
                     // Native keyboard edits can precede React's change event. An
                     // empty React snapshot must not block the press that reads the
                     // live textarea; send() already rejects genuinely empty input.
-                    disabled={voicePhase !== 'idle' || nativeBusy || isArchived}
+                    disabled={inVoice || voicePhase !== 'idle' || nativeBusy || isArchived}
                     aria-label={running ? 'Queue message' : 'Send message'}
                     title={running ? 'Queue behind the running turn' : 'Send'}
                   >

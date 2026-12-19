@@ -163,7 +163,7 @@ describe('hands-free opt-in panel', () => {
           onEnd={action}
         />,
       );
-      const ink = muted ? 'text-muted' : headline === 'Listening' ? 'text-ok-ink' : 'text-accent-ink';
+      const ink = headline === 'Speaking' ? 'text-warn' : muted ? 'text-muted' : headline === 'Listening' ? 'text-ok-ink' : 'text-accent-ink';
       expect(screen.getByText(headline)).toHaveClass(ink);
       // One headline: the state that the person must know first.
       for (const other of ['Speaking', 'Waiting for you', 'Microphone muted', 'Listening']) {

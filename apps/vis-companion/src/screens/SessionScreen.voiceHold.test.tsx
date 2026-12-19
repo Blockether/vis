@@ -26,7 +26,9 @@ vi.mock('../lib/live-voice-audio', () => ({
   createLiveVoiceAudio: vi.fn(),
 }));
 
-import { renderSessionScreen } from './session-screen-harness';
+import { claimLiveVoice, updateLiveVoice } from '../lib/live-voice-owner';
+import type { LiveVoiceSession, LiveVoiceView } from '../lib/live-voice';
+import { sessionFixture, renderSessionScreen } from './session-screen-harness';
 import { readPendingVoice, savePendingVoice } from '../lib/pending-voice';
 import { startWavRecording } from '../lib/voice';
 import { clearDraftMessage, draftMessageKey } from '../lib/draft-messages';
@@ -432,6 +434,45 @@ describe('dictation acquisition ownership', () => {
 });
 
 // User report: hands-free voice hid behind a hold on the microphone. It has its own button.
+it('replaces live speech in the dictation preview and clears it on end', async () => {
+  const session = sessionFixture();
+  const voice = { stop: vi.fn() } as unknown as LiveVoiceSession;
+  const view: LiveVoiceView = {
+    phase: 'live', muted: false, outputMuted: false, transcript: 'One', final: false,
+    state: null, turnId: null, message: null, reconciled: false, receipts: [],
+  };
+  renderSessionScreen({ session, client: { base: 'https://live.example.com' } });
+  act(() => {
+    claimLiveVoice({ base: 'https://live.example.com', sid: session.id, title: 'Chat', session: voice, view });
+  });
+  const change = (patch: Partial<LiveVoiceView>) => act(() => {
+    updateLiveVoice(voice, { view: { ...view, ...patch } });
+  });
+  try {
+    await waitFor(() => expect(editor().value).toBe('One'));
+    expect(await screen.findByRole('button', { name: 'Mute microphone' })).toHaveClass('text-ok-ink');
+    expect(screen.queryByRole('region', { name: 'Hands-free voice' })).toBeNull();
+    change({ transcript: 'One two', final: true });
+    expect(editor().value).toBe('One two');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    change({
+      transcript: '',
+      state: {
+        voice_session_id: 'v', capture_generation: 1, output_epoch: 1,
+        capture: 'live', utterance: 'idle', agent: 'idle', output: 'playing',
+      },
+    });
+    expect(editor().value).toBe('');
+    expect(screen.getByRole('button', { name: 'Mute microphone' })).toHaveClass('text-warn');
+    expect(screen.getByRole('button', { name: 'Stop speech' })).toBeVisible();
+    change({ muted: true });
+    expect(screen.getByRole('button', { name: 'Unmute microphone' })).toHaveClass('text-muted');
+  } finally {
+    change({ phase: 'closed', reconciled: true });
+  }
+  expect(editor().value).toBe('');
+});
+
 describe('hands-free voice button', () => {
   it('starts hands-free voice without dictation', async () => {
     const liveVoiceCapabilities = vi.fn(async () => ({ enabled: false, available: false }));
