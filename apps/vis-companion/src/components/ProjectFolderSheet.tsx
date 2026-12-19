@@ -476,7 +476,7 @@ export function ProjectFolderSheet({
                       variant="plain"
                       nativeClick
                       // The current location stays in the path with stronger ink.
-                      className={cn(FOLDER_CRUMB_CLASS, isHere ? 'emphasis-strong text-white' : 'text-accent-ink mouse:hover:text-white')}
+                      className={cn(FOLDER_CRUMB_CLASS, isHere ? 'text-white' : 'text-accent-ink mouse:hover:text-white')}
                       type="button"
                       disabled={isHere}
                       aria-current={isHere ? 'location' : undefined}

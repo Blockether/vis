@@ -126,7 +126,7 @@ function TriggerFields({
                       AUTOMATION_TRIGGER_KIND_CLASS,
                       index > 0 && 'border-l border-field-edge',
                       isOn
-                        ? 'bg-accent emphasis-strong text-accent-foreground'
+                        ? 'bg-accent text-accent-foreground'
                         : 'text-dialog-hint enabled:hover:text-white',
                     )}
                   >
@@ -454,7 +454,7 @@ export function AutomationForm({
               onClick={() => go(index)}
               className={cn(
                 AUTOMATION_STEP_CLASS,
-                index === at ? 'emphasis-strong text-accent-ink' : 'text-dialog-hint enabled:hover:text-white',
+                index === at ? 'text-accent-ink' : 'text-dialog-hint enabled:hover:text-white',
               )}
             >
               {`${index + 1}. ${item.label}`}

@@ -761,13 +761,14 @@ export function MachineTab({
       // Keep the frame width when the tab gains a fill. Use error ink for the reconnect action and its outline.
       className={cn(
         MACHINE_TAB_CLASS,
+        'emphasis-label',
         // The status mark is a pseudo-element, so the name stays the tab's first child.
         "before:size-1.5 before:shrink-0 before:content-['']",
         isDown
           ? 'before:bg-err text-err-ink focus-visible:outline-err-ink'
           : isOn
-            ? 'before:bg-ok emphasis-strong text-white focus-visible:outline-white'
-            : 'before:bg-machine-tab-mark emphasis-label text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
+            ? 'before:bg-ok text-white focus-visible:outline-white'
+            : 'before:bg-machine-tab-mark text-muted hover:bg-machine-tab-hover hover:text-white focus-visible:outline-white',
       )}
       type="button"
       aria-pressed={isDown ? undefined : isOn}
@@ -785,8 +786,8 @@ export function MachineTab({
         <span
           aria-hidden="true"
           className={cn(
-            'inline-flex h-4 min-w-4 items-center justify-center px-(--layout-xs) type-navigation-caption',
-            isOn ? 'bg-accent emphasis-strong text-accent-foreground' : 'bg-machine-tab-news emphasis-heading text-white',
+            'inline-flex h-4 min-w-4 items-center justify-center px-(--layout-xs) type-navigation-caption emphasis-heading',
+            isOn ? 'bg-accent text-accent-foreground' : 'bg-machine-tab-news text-white',
           )}
         >
           {unread}

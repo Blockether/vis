@@ -113,7 +113,7 @@ function HeatRowView({
     <tr aria-current={current ? 'true' : undefined} className={current ? 'bg-accent/15' : undefined}>
       <th
         scope="row"
-        className={`max-w-40 truncate border border-edge px-(--layout-compact) py-(--layout-hairline) text-left ${current ? 'emphasis-strong' : 'emphasis-regular'}`}
+        className="max-w-40 truncate border border-edge px-(--layout-compact) py-(--layout-hairline) text-left emphasis-regular"
         title={row.session ?? row.title}
       >
         {row.title}

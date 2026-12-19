@@ -239,11 +239,11 @@ export function Calendar({
               const isToday = day === today;
               const isUnavailable = isBefore(day);
               const dayFace = isChosen
-                ? 'bg-accent emphasis-strong text-accent-foreground'
+                ? 'bg-accent text-accent-foreground'
                 : isUnavailable
                   ? 'text-muted opacity-50'
                   : isToday
-                    ? 'emphasis-strong text-accent-ink'
+                    ? 'text-accent-ink'
                     : 'text-white hover:text-accent-ink';
               return (
                 <span key={day} role="gridcell" aria-selected={isChosen} className="grid">

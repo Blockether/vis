@@ -41,3 +41,13 @@ it('keeps inline Markdown code on the surrounding face and scale', () => {
   expect(catalog).not.toContain('code.bg-result-path { font-size:');
   expect(catalog).toContain('pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }');
 });
+
+it('keeps label weight stable when controls change state', () => {
+  const violations: string[] = [];
+  const variant = /:emphasis-|\[aria-pressed[^\]]*\]\s*\{[^}]*font-weight/;
+  const conditional = /\b(?:(?:is)?(?:open|previewed|selected|chosen|on|here|active|pressed|focused|hovered)|current|index === (?:selectedAt|at))\b[^?\n]*\s*(?:\?|&&)\s*['"][^'"\n]*\bemphasis-/i;
+  for (const { file, source } of sources) {
+    if (variant.test(source) || conditional.test(source)) violations.push(file);
+  }
+  expect(violations).toEqual([]);
+});

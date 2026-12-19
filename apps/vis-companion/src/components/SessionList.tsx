@@ -952,7 +952,7 @@ export const SessionRow = memo(function SessionRow({
                 ) : (
                   <span
                     title={title}
-                    className={`min-w-0 truncate type-navigation-detail ${inProject && (isOpen || isPreviewed) ? 'emphasis-heading' : 'emphasis-label'} mouse:group-hover:text-accent-ink ${
+                    className={`min-w-0 truncate type-navigation-detail emphasis-label mouse:group-hover:text-accent-ink ${
                       session.title?.trim() ? 'text-white' : 'text-white/45'
                     }`}
                   >

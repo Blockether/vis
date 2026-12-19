@@ -327,7 +327,7 @@ export function FilePanel({
                   className={cn(
                     "group flex max-w-44 shrink-0 items-center border-r border-edge",
                     isSelected
-                      ? "bg-code emphasis-heading text-white shadow-[inset_0_3px_var(--color-accent)]"
+                      ? "bg-code text-white shadow-[inset_0_3px_var(--color-accent)]"
                       : "text-dialog-hint hover:text-white",
                   )}
                 >

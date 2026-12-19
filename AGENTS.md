@@ -20,6 +20,7 @@
 
 ## Companion UI
 - Keep corners square on phone and desktop. No rounded controls, pills, panels, menus or swatches.
+- Keep label weight fixed on hover, focus, press, preview and selection so text stays in place.
 - Icon buttons show only the glyph. No background, border, box, shadow or padding on the icon
   or its toolbar. Use ink colour for hover, pressed and selected states.
 - Space icons with the row's gap. Keep the hit area invisible with the shared icon button.

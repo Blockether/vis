@@ -75,7 +75,7 @@ section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-w
 [role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: var(--layout-md); font-weight: var(--preview-label); color: var(--dim); background: color-mix(in oklab, var(--fg) 5%, var(--surface)); }
 [role=group][aria-label=Machines] button:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 9%, var(--surface)); }
 [role=group][aria-label=Machines] button::before { border-radius: 0; }
-[role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--fg); font-weight: var(--preview-strong); background: color-mix(in oklab, var(--fg) 14%, var(--surface)); }
+[role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--fg); background: color-mix(in oklab, var(--fg) 14%, var(--surface)); }
 [role=group][aria-label=Machines] button[aria-pressed=false]::before { background: color-mix(in oklab, var(--fg) 30%, var(--surface)); }
 [role=group][aria-label=Machines] button .bg-accent { border-radius: 0; height: 1rem; min-width: 1rem; padding-inline: var(--layout-xs); font-size: var(--preview-detail); line-height: var(--preview-badge-line); }
 [role=group][aria-label=Machines] button[aria-pressed=false] .bg-accent { background: color-mix(in oklab, var(--primary) 28%, var(--surface)); color: var(--fg); font-weight: var(--preview-heading); }
