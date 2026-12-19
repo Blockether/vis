@@ -1,7 +1,7 @@
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
-import { homeifyPath } from '../../lib/path';
+import { projectName } from '../../lib/path';
 import { SwipeActions, type SwipeAction } from '../../components/SwipeActions';
 
 import {
@@ -29,6 +29,11 @@ import type {
   ToggleGroup,
 } from '../../lib/types';
 import {
+  AddressIcon,
+  AppIcon,
+  CloseIcon,
+  LoadingIcon,
+  SaveIcon,
   ArrowOutIcon,
   FastIcon,
   MemoryIcon,
@@ -1281,6 +1286,7 @@ export function McpServersPanel({
   }
 
   function closeForm() {
+    setError(null);
     setShowForm(false);
     setEditing(null);
     setName('');
@@ -1482,8 +1488,24 @@ export function McpServersPanel({
     openForm: (server: McpServer) => actionHandlers.current.openForm(server),
   }));
 
+  const saveLabel = isScoped ? 'Save here' : editing ? 'Validate & update' : 'Validate & save';
   const form = showForm && (
-    <div className="space-y-3 bg-panel-2 p-3">
+    <div className="@container min-w-0 space-y-2 px-3 pb-3 sm:px-4" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
+      <div className="flex h-9 items-center gap-2">
+        <TransportIcon transport={transport} />
+        <Text variant="label" className="min-w-0 flex-1 truncate">{editing?.name ?? 'New server'}</Text>
+        <div className="-mr-2 flex shrink-0">
+          <Button variant="plain" className="grid size-8 place-items-center text-dialog-hint hover:text-white"
+            aria-label="Cancel" title="Cancel" disabled={busy !== null} onClick={closeForm}>
+            <CloseIcon className="size-4" />
+          </Button>
+          <Button variant="plain" className="grid size-8 place-items-center text-accent-ink hover:text-white"
+            aria-label={saveLabel} title={saveLabel} aria-busy={busy === 'save'} disabled={busy !== null}
+            onClick={() => void validateAndSave()}>
+            {busy === 'save' ? <LoadingIcon className="size-4" /> : <SaveIcon className="size-4" />}
+          </Button>
+        </div>
+      </div>
       {!editing && (
         <div className="grid grid-cols-2 gap-1" role="group" aria-label="MCP transport">
           {(['stdio', 'streamable_http'] as const).map((kind) => (
@@ -1499,8 +1521,9 @@ export function McpServersPanel({
         </div>
       )}
       {!editing && (
-        <FormLabel label="Server name">
+        <FormLabel inline label="Server name">
           <Input
+            inputClassName={mcpInput}
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="filesystem"
@@ -1512,27 +1535,33 @@ export function McpServersPanel({
       {transport === 'stdio' ? (
         <>
           <FormLabel label="Executable">
-            <Input
+            <textarea
+              rows={1}
+              spellCheck={false}
+              className={mcpLines}
               value={command}
-              onChange={(event) => setCommand(event.target.value)}
+              onChange={(event) => setCommand(event.target.value.replace(/[\r\n]/g, ''))}
               placeholder="npx"
               autoCapitalize="none"
               autoCorrect="off"
             />
           </FormLabel>
           <FormLabel
-            label="Arguments — one per line"
-            hint="Arguments are passed directly, never through a shell."
+            inline label="Arguments"
+            hint="Enter one argument per line. Arguments go directly to the program without a shell."
           >
             <textarea
               value={args}
               onChange={(event) => setArgs(event.target.value)}
-              placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/path'}
-              className="min-h-24 w-full resize-y bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:outline-none mouse:text-ui"
+              placeholder="One per line"
+              rows={1}
+              spellCheck={false}
+              className={mcpLines}
             />
           </FormLabel>
-          <FormLabel label="Working directory (optional)">
+          <FormLabel inline label="Working directory" hint="Optional. Run the program from this directory.">
             <Input
+              inputClassName={mcpInput}
               value={cwd}
               onChange={(event) => setCwd(event.target.value)}
               placeholder="~/project"
@@ -1541,7 +1570,7 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Environment variables (optional)"
+            inline label="Environment variables"
             hint={
               editing?.env_names?.length
                 ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
@@ -1552,7 +1581,9 @@ export function McpServersPanel({
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
-              className="min-h-20 w-full resize-y bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:outline-none mouse:text-ui"
+              rows={1}
+              spellCheck={false}
+              className={mcpLines}
             />
           </FormLabel>
         </>
@@ -1560,6 +1591,7 @@ export function McpServersPanel({
         <>
           <FormLabel label="Streamable HTTP endpoint">
             <Input
+              inputClassName={mcpInput}
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://mcp.example.com/mcp"
@@ -1569,7 +1601,7 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Bearer token (optional)"
+            inline label="Bearer token"
             hint={
               editing && hasStaticAuth(editing)
                 ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
@@ -1577,6 +1609,7 @@ export function McpServersPanel({
             }
           >
             <Input
+              inputClassName={`${mcpInput} tracking-normal`}
               type="password"
               value={bearer}
               onChange={(event) => setBearer(event.target.value)}
@@ -1588,7 +1621,7 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            label="Other headers (optional)"
+            inline label="Other headers"
             hint={
               editing?.header_names?.length
                 ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
@@ -1599,7 +1632,9 @@ export function McpServersPanel({
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
-              className="min-h-20 w-full resize-y bg-input px-2.5 py-2 font-mono text-meta text-white placeholder:text-dialog-hint focus:outline-none mouse:text-ui"
+              rows={1}
+              spellCheck={false}
+              className={mcpLines}
             />
           </FormLabel>
         </>
@@ -1612,17 +1647,8 @@ export function McpServersPanel({
           Validated {test.name}: {test.tools.length} tools discovered.
         </Alert>
       )}
-      <div className="flex flex-wrap justify-end gap-2 pt-2">
-        <Button variant="outline" disabled={busy !== null} onClick={() => closeForm()}>
-          Cancel
-        </Button>
-        <Button disabled={busy !== null} onClick={() => void validateAndSave()}>
-          {busy === 'save' ? 'Saving…' : isScoped ? 'Save here' : editing ? 'Validate & update' : 'Validate & save'}
-        </Button>
-      </div>
     </div>
   );
-
 
   return (
     <SettingsPanel
@@ -1648,7 +1674,9 @@ export function McpServersPanel({
             <Alert variant="destructive">{error}</Alert>
           </div>
         )}
-        {servers?.map((server) => {
+        {form}
+        {!showForm && servers?.map((server) => {
+          const summary = serverSummary(server);
           const isSigningIn = authFlow?.server === server.name;
           const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
           const idle = busy === null;
@@ -1790,6 +1818,7 @@ export function McpServersPanel({
                   >
                     <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
                       <span className="flex min-w-0 max-w-[60%] shrink-0 items-center gap-2">
+                        <TransportIcon transport={server.transport} />
                         <Text variant="label" className="[overflow-wrap:anywhere]">
                           {server.name}
                         </Text>
@@ -1803,13 +1832,13 @@ export function McpServersPanel({
                           </Text>
                         )}
                       </span>
-                      <Text
-                        variant="meta"
-                        className="min-w-0 truncate"
-                        title={server.transport === 'stdio' ? server.command : maskedQuery(server.url ?? '')}
-                      >
-                        {server.transport === 'stdio' ? homeifyPath(server.command) : maskedQuery(server.url ?? '')}
-                      </Text>
+                      {server.is_managed ? (
+                        <Button variant="plain" className="flex min-w-0 items-center gap-2 text-dialog-hint hover:text-white"
+                          aria-label={`Configure ${server.name}`} disabled={!idle} onClick={() => openForm(server)}>
+                          <Text variant="meta" ink="inherit" className="truncate">{summary}</Text>
+                          <PencilIcon className="size-3.5 shrink-0 mouse:hidden" />
+                        </Button>
+                      ) : <Text variant="meta" className="min-w-0 truncate">{summary}</Text>}
                     </span>
                     {server.enabled && !needsSignIn && state.word && (
                       <span className={`shrink-0 ${state.tone}`} title={state.label}>
@@ -1836,11 +1865,10 @@ export function McpServersPanel({
                   />
                 </div>
               </SwipeActions>
-              {showForm && editing?.name === server.name && form}
             </div>
           );
         })}
-        {servers === null && (
+        {!showForm && servers === null && (
           <p className="py-4 text-center">
             <Text variant="description">Checking MCP servers…</Text>
           </p>
@@ -1850,7 +1878,6 @@ export function McpServersPanel({
             <Text variant="description">No MCP servers on this gateway.</Text>
           </p>
         )}
-        {showForm && !editing && form}
       </div>
     </SettingsPanel>
   );
@@ -1921,9 +1948,22 @@ function mcpServerState(
   };
 }
 
-/** `url` with each query value hidden: a key such as `?access=` is a credential. */
-function maskedQuery(url: string): string {
-  return url.replace(/([?&][^=&#]+=)[^&#]+/g, '$1••••');
+const mcpInput = 'h-8 rounded-none border-0 px-2 text-ui focus:ring-0 sm:px-2 mouse:h-8';
+const mcpLines = 'block min-h-8 max-h-40 w-full resize-none field-sizing-content bg-input px-2 py-2 font-mono text-ui text-white placeholder:text-dialog-hint focus:outline-none';
+
+function TransportIcon({ transport }: { transport: McpTransport }) {
+  const size = 'size-4 shrink-0 text-dialog-hint';
+  return transport === 'stdio' ? <AppIcon name="terminal" className={size} /> : <AddressIcon className={size} />;
+}
+
+function serverSummary(server: McpServer) {
+  if (server.transport === 'stdio') return projectName(server.command) || 'Local command';
+  // Never include credentials, URL paths or query strings in the list.
+  try {
+    return new URL(server.url ?? '').host || 'HTTP';
+  } catch {
+    return 'HTTP';
+  }
 }
 
 /**

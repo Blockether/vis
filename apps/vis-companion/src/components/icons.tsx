@@ -142,6 +142,7 @@ import {
   ClipboardPaste,
   Pause,
   Pencil,
+  Save,
   Pin,
   Play,
   ListFilter,
@@ -562,6 +563,10 @@ export function EraserToolIcon({ className }: { className?: string }) {
 /** Draw directly on a picture. */
 export function DrawIcon({ className }: { className?: string }) {
   return <Mark icon={Pencil} className={className} />;
+}
+
+export function SaveIcon({ className }: { className?: string }) {
+  return <Mark icon={Save} className={className} />;
 }
 
 /** Rename. */

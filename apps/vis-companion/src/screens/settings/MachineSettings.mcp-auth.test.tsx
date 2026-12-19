@@ -127,6 +127,31 @@ it('keeps the masked stored values by name and sends only the changed ones', asy
   expect(client.testMcpServer).toHaveBeenCalledExactlyOnceWith('work', spec, PROJECT, keep);
 });
 
+it.each([
+  ['/Applications/iMCP.app/Contents/MacOS/imcp-server', 'imcp-server'],
+  ['C:\\Tools\\MCP\\files.exe', 'files.exe'],
+  ['npx', 'npx'],
+])('shows only the program name until editing %s', async (command, short) => {
+  const client = gateway({ ...SERVER, transport: 'stdio', command, url: undefined });
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  expect(await screen.findByText(short)).toBeVisible();
+  if (short !== command) expect(document.body.innerHTML).not.toContain(command);
+  fireEvent.click(screen.getByText(short));
+  expect(screen.getByLabelText('Executable')).toHaveValue(command);
+  expect(screen.getByRole('button', { name: 'Save here' }).querySelector('svg')).toHaveClass('lucide-save');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByLabelText('Executable')).toBeNull();
+  expect(screen.getByText(short)).toBeVisible();
+});
+
+it('keeps the endpoint path and port intact when opening the host for editing', async () => {
+  const url = 'https://mcp.example.com:8443/tools/mcp';
+  const client = gateway({ ...SERVER, url });
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  fireEvent.click(await screen.findByText('mcp.example.com:8443'));
+  expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(url);
+});
+
 // Regression: a working server with its key in the URL said "Not signed in",
 // and the screen showed the key.
 it('shows no sign-in for a key-in-URL server and hides the key', async () => {

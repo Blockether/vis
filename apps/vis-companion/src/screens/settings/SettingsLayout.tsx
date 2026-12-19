@@ -8,18 +8,20 @@ import { Text } from '@/components/ui/text';
 
 export function FormLabel({
   label,
+  inline,
   hint,
   children,
 }: {
   label: string;
+  inline?: boolean;
   hint?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="grid min-w-0 grid-cols-[fit-content(90%)_1fr] items-center gap-y-1">
+    <div className={`grid min-w-0 grid-cols-[fit-content(90%)_1fr] items-center gap-y-1 ${inline ? '@sm:grid-cols-[fit-content(9rem)_1fr_minmax(0,calc(100%-10.5rem))]' : ''}`}>
       <label className="contents">
         <Text variant="label" className="break-words">{label}</Text>
-        <span className="col-span-2 row-start-2 min-w-0">{children}</span>
+        <span className={`col-span-2 row-start-2 min-w-0 ${inline ? '@sm:col-span-1 @sm:col-start-3 @sm:row-start-1' : ''}`}>{children}</span>
       </label>
       <SettingInfo label={label} hint={hint} />
     </div>
