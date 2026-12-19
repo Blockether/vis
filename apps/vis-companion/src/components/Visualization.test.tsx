@@ -34,10 +34,17 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   expect(post).toHaveBeenCalledWith({ visualEdit: { variant: 1 } }, '*');
   send({ ...controls, active: 1 }, source);
   await user.click(screen.getByRole('button', { name: 'Choose variant' }));
+  const current = screen.getByRole('menuitemradio', { name: 'Full', checked: true });
+  expect(current.querySelector('svg')).toBeNull();
+  expect(current).toHaveClass('aria-checked:text-accent-ink');
+  expect(screen.getByRole('button', { name: 'Choose variant' })).toHaveClass('p-0', 'leading-none');
   await user.click(screen.getByText('Compact'));
   expect(post).toHaveBeenLastCalledWith({ visualEdit: { variant: 0 } }, '*');
   await user.click(screen.getByRole('button', { name: 'Design settings' }));
   expect(screen.getByRole('button', { name: 'Design settings' }).className).toContain('text-accent-ink');
+  expect(screen.queryByText('Design settings')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Reset' })).toBeVisible();
+  expect(screen.getByRole('switch')).toHaveClass('h-4');
   await user.click(screen.getByRole('switch'));
   expect(post).toHaveBeenCalledWith({ visualEdit: { group: 0, field: 0, value: true } }, '*');
   await user.click(screen.getByRole('radio', { name: 'Right' }));

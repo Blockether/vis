@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { EDGE_MARGIN, type MenuPosition } from '../../lib/anchored-menu';
 import { useBackLayer } from '../../lib/edge-back';
-import { CheckIcon, ChevronIcon } from '../icons';
+import { ChevronIcon } from '../icons';
 import { Button, ButtonBase, CloseButton } from './button';
 import {
   dropdownMenuContentVariants,
@@ -152,7 +152,6 @@ function DropdownPanel({ id, label, items, branch, onSubmenu, onChoose, onBack, 
             onSubmenu(item, event.currentTarget);
           }}
         >
-          {item.checked !== undefined && <span aria-hidden="true" className="size-3 shrink-0">{item.checked && <CheckIcon className="size-3" />}</span>}
           {item.icon}
           <span className="min-w-0 flex-1 break-words">{item.label}</span>
           {item.children && <ChevronIcon className="size-3 shrink-0" />}

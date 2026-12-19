@@ -177,7 +177,7 @@ type DialogHeaderProps = Omit<ComponentPropsWithoutRef<'header'>, 'title' | 'onC
   isTitleTruncated?: boolean;
   /** BandButton cells put actions by the title, close to the content they affect. */
   actions?: ReactNode;
-  /** Put the safe-area inset above the row so the close target stays 48px tall. */
+  /** Keep the close button below the safe-area inset. */
   isUnderNotch?: boolean;
   /** Draw a thin line between this band and the band below it. */
   isStacked?: boolean;
@@ -216,8 +216,8 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
   className,
   ...props
 }, ref) {
-  const close = onClose && closeLabel
-    ? <CloseButton size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
+  const close = onClose
+    ? <CloseButton className="w-9" size={isCloseLeading ? 'band-leading' : 'band'} aria-label={closeLabel} onClick={onClose} />
     : null;
   return (
     <header
@@ -234,13 +234,13 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
     >
       {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1.5', LIST_EDGE, band && 'flex items-center')}>
+      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1', !isCloseLeading && LIST_EDGE, band && 'flex items-center')}>
         {/* File names use one row. Questions can wrap to three. */}
         <DialogTitle
           id={titleId}
           className={isTitleHidden || band
             ? 'sr-only'
-            : cn('font-mono text-title font-semibold tracking-normal', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
+            : cn('font-mono text-ui font-medium tracking-normal', isTitleTruncated ? 'truncate' : 'line-clamp-3')}
           title={typeof title === 'string' ? title : undefined}
         >
           {title}

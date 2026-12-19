@@ -4,7 +4,7 @@ export const dropdownMenuContentVariants = cva('', {
   variants: {
     size: {
       default: 'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [&>*:last-child]:border-b-0',
-      sm: 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-dialog-edge bg-panel p-1 font-mono text-ui text-white shadow-float',
+      sm: 'w-[min(14rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain border border-dialog-edge bg-panel font-mono text-ui text-white shadow-float',
     },
   },
   defaultVariants: { size: 'default' },
@@ -38,7 +38,7 @@ export const dropdownMenuItemVariants = cva('', {
     variant: { default: null, destructive: null, back: null },
     size: {
       default: 'group/menu-item flex min-h-8 items-center gap-1.5 pl-2 pt-1 text-left transition-colors duration-150 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none mouse:min-h-7',
-      sm: 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left outline-none focus-visible:bg-hover mouse:min-h-7',
+      sm: 'flex min-h-7 w-full items-center gap-2 px-2 text-left leading-tight outline-none focus-visible:bg-hover aria-checked:text-accent-ink',
     },
     hasAction: { true: null, false: null },
   },
@@ -48,7 +48,7 @@ export const dropdownMenuItemVariants = cva('', {
     // The border takes 1px of the bottom padding so a centered badge stays on a whole pixel.
     { size: 'default', hasAction: false, class: 'w-full border-b border-edge pb-[3px] pr-2' },
     { size: 'default', hasAction: true, class: 'min-w-0 flex-1 pb-1 pr-0.5' },
-    { size: 'sm', variant: ['default', 'destructive'], class: 'py-1 enabled:hover:bg-hover disabled:opacity-50' },
+    { size: 'sm', variant: ['default', 'destructive'], class: 'enabled:hover:bg-hover disabled:opacity-50' },
     { size: 'sm', variant: 'default', class: 'text-white' },
     { size: 'sm', variant: 'destructive', class: 'text-err-ink' },
     { size: 'sm', variant: 'back', class: 'text-dialog-hint hover:bg-hover' },

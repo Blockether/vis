@@ -380,7 +380,10 @@ describe('DocPreview', () => {
     expect(view.container.textContent).not.toContain(name);
     expect(view.container.textContent).not.toContain('HTML');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Expand visualization' }));
-    expect(screen.getByRole('heading', { name: 'Visualization' })).toBeTruthy();
+    const title = screen.getByRole('heading', { name: 'Visualization' });
+    expect(title.closest('header')).toHaveClass('min-h-8', 'border-b');
+    expect(title.closest('header')).not.toHaveClass('bg-dialog-title');
+    expect(title).toHaveClass('text-ui');
     expect(document.body.textContent).not.toContain(name);
     expect(document.body.textContent).not.toContain('HTML');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Close Visualization' }));

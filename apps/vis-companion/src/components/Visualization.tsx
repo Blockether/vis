@@ -27,7 +27,7 @@ export function VisualizationPreview({ url, failed, open, source }: {
       <Button
         variant="ghost"
         size="icon"
-        className="absolute right-0 top-0 flex size-11 items-center justify-center"
+        className="absolute right-0 top-0 flex size-8 items-center justify-center"
         aria-label="Expand visualization"
         title="Expand visualization"
         onClick={open}

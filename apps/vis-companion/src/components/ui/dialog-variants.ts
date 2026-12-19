@@ -24,12 +24,12 @@ export const dialogVariants = cva('flex w-full flex-col', {
 });
 
 export const dialogHeaderVariants = cva(
-  'flex min-h-12 shrink-0 items-stretch overflow-hidden bg-dialog-title text-dialog-title-foreground mouse:min-h-9',
+  'flex min-h-8 shrink-0 items-stretch overflow-hidden border-b border-edge bg-[color:light-dark(white,var(--surface))] text-foreground',
   {
     variants: {
       isUnderNotch: { true: 'box-content pt-[env(safe-area-inset-top)] sm:pt-0' },
       isWindowTop: { true: 'titlebar:min-h-12 titlebar:pl-20' },
-      isStacked: { true: 'border-t border-dialog-title-foreground/20' },
+      isStacked: { true: 'border-t' },
       wrapActions: { true: 'app-header-wrap' },
     },
   },
