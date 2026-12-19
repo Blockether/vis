@@ -1,0 +1,34 @@
+{
+  "challenge": {
+    "action": "authenticate",
+    "client": "$client",
+    "credential": {
+      "client_purpose": "interactive",
+      "epochs": [
+        0,
+        0,
+        0
+      ],
+      "generation": "$generation",
+      "human": "$human",
+      "refresh": "$refresh",
+      "surface": "native"
+    },
+    "epoch": 0,
+    "expires_at": "$expires_at",
+    "gateway": "$gateway",
+    "issued_at": "$issued_at",
+    "nonce": "$nonce"
+  },
+  "steps": [
+    "bad-proof",
+    "login",
+    "dispatch",
+    "expired",
+    "renew",
+    "stale",
+    "dispatch",
+    "logout",
+    "stale"
+  ]
+}

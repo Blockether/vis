@@ -2,6 +2,96 @@ use super::*;
 use crate::client_proof::authority::Authority;
 use ClientPurpose::{Automation, Interactive, Service};
 
+#[derive(serde::Deserialize)]
+struct NativeFixture {
+    challenge: serde_json::Value,
+    steps: Vec<String>,
+}
+
+#[test]
+fn native_sdk_lifecycle() {
+    let fixture: NativeFixture = serde_json::from_str(include_str!(
+        "../../../../../../vis-python-runtime/sdk/tests/native_auth.json"
+    ))
+    .unwrap();
+    let (_, dir) = crate::host::runtime::scratch::create("vis-sdk-").unwrap();
+    std::fs::write(dir.join("host-slot"), empty_seal()).unwrap();
+    let mut db = ledger(&dir).unwrap();
+    let gateway = history(Kind::Gateway, 1, 2);
+    let p = Parties {
+        gateway: &gateway,
+        human: &history(Kind::Human, 3, 4),
+        client: &history(Kind::Client, 5, 6),
+    };
+    let mut registry = host(&gateway);
+    let t = enroll(&mut db, &mut registry, &p, 5);
+    let authority = Authority::new(db, registry);
+    let mut active = None;
+    let mut stale = None;
+    let dispatch = |token: &Credential| authority.dispatch(token, t, &p, || Ok(|| Ok(())));
+    for step in fixture.steps {
+        match step.as_str() {
+            "login" | "bad-proof" | "renew" => {
+                let refresh = step == "renew";
+                assert_eq!(refresh, active.is_some());
+                let exchange = authority.issue(t, &p, active.as_ref()).unwrap();
+                let doc = exchange.document().unwrap();
+                let actual: serde_json::Value = serde_json::from_slice(doc).unwrap();
+                let mut expected = fixture.challenge.clone();
+                for name in ["issued_at", "expires_at", "nonce"] {
+                    expected[name] = actual[name].clone();
+                }
+                expected["client"] = serde_json::json!(t.client.as_bytes());
+                expected["gateway"] = serde_json::json!(t.gateway.as_bytes());
+                expected["credential"]["human"] = serde_json::json!(t.human.as_bytes());
+                expected["credential"]["generation"] = actual["credential"]["generation"].clone();
+                expected["credential"]["refresh"] = refresh.into();
+                assert_eq!(doc, serde_json::to_vec(&expected).unwrap());
+                let bad = step == "bad-proof";
+                let proof = pair(if bad { 7 } else { 5 })
+                    .sign(
+                        Context {
+                            signer: t.client,
+                            epoch: 0,
+                            purpose: Purpose::ClientProof,
+                        },
+                        doc,
+                    )
+                    .unwrap();
+                let result = authority.finish(exchange, t, &p, &proof);
+                if bad {
+                    assert!(result.is_err());
+                } else {
+                    stale = active.replace(result.unwrap());
+                }
+            }
+            "dispatch" => dispatch(active.as_ref().unwrap()).unwrap(),
+            "expired" => assert!(
+                authority
+                    .dispatch_with_clock(
+                        active.as_ref().unwrap(),
+                        t,
+                        &p,
+                        || Ok(|| Ok(())),
+                        || Ok((
+                            SystemTime::now() + Duration::from_secs(360),
+                            crate::client_proof::credentials::ticks()?
+                        ))
+                    )
+                    .is_err()
+            ),
+            "stale" => assert!(dispatch(stale.as_ref().unwrap()).is_err()),
+            "logout" => {
+                stale = active.take();
+                authority.logout(stale.as_ref().unwrap()).unwrap();
+            }
+            _ => panic!("unknown SDK fixture step"),
+        }
+    }
+    drop(authority);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn assert_terms(document: &[u8], phase: &str, expected: &str) {
     let body: serde_json::Value = serde_json::from_slice(document).unwrap();
     assert_eq!(body[phase]["client_purpose"], expected);
