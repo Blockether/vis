@@ -20,6 +20,7 @@ import {
 } from 'react';
 import {
   AssistantMessage,
+  TurnPhaseLine,
   ProviderSettingsContext,
   TraceGrowthContext,
   earlierStepsPendingInView,
@@ -2527,9 +2528,15 @@ export function SessionScreen({
   // A trace can grow in a child commit before the resize observer runs.
   const followTraceGrowth = useCallback(() => {
     const viewport = scrollRef.current;
-    if (!viewport || !followingRef.current || readerOwnsScroll() || submitScrollActiveRef.current ||
+    if (!viewport || submitScrollActiveRef.current || outlineGlidingRef.current ||
         isViewportRotating() || rotationRestorePendingRef.current) return;
-    if (followEnd(viewport)) correctedTopRef.current = viewport.scrollTop;
+    if (!followingRef.current) {
+      // The next animation frame can run before ResizeObserver. Account for
+      // the new steps in this commit, preserving any motion from the reader.
+      const before = viewport.scrollTop;
+      applyScrollAnchorGrowth(viewport, scrollAnchorRef.current, ballastRef.current);
+      if (viewport.scrollTop !== before) correctedTopRef.current = viewport.scrollTop;
+    } else if (!readerOwnsScroll() && followEnd(viewport)) correctedTopRef.current = viewport.scrollTop;
   }, []);
 
   // A reader who is following when a turn ENDS has to be carried across the whole
@@ -6364,20 +6371,7 @@ export function SessionScreen({
           turn={runningTurnAsTranscriptTurn(paintedRunningTurn ?? runningTurn)}
           streaming={runningTurn.status === 'running'}
           awaitingFooter={runningTurn.status === 'completed'}
-          progressLabel={runningTurnPhase(
-            paintedRunningTurn ?? runningTurn,
-            connected,
-            sessionRoots,
-            watching,
-            sessionAgentName ?? 'Vis',
-          )}
-          providerWait={connected && !runningTurn.cancelling ? runningTurn.progress?.wait : undefined}
-          blockBusy={connected && !runningTurn.cancelling ? runningTurn.progress?.busy : undefined}
-          startedAt={
-            (connected && !runningTurn.cancelling
-              ? runningTurn.progress?.extensionWaitStartedAt
-              : undefined) ?? runningTurn.startedAt
-          }
+          phaseInFooter
           client={client}
           sid={sid}
           onOpenAttachment={openLinkedArtifact}
@@ -6398,10 +6392,7 @@ export function SessionScreen({
     openedAt,
     client,
     sid,
-    connected,
     runningTurnAttachments,
-    sessionRoots,
-    watching,
     traceViews,
     openLinkedArtifact,
     sessionAgentName,
@@ -6811,16 +6802,16 @@ export function SessionScreen({
       setHydratedTurnCount((count) => Math.max(count, need));
       return;
     }
-    setJumpTarget(null);
     const viewport = scrollRef.current;
     const row = rowsOfColumn(transcriptRef.current).find((child) => child.dataset.turnId === jumpTarget);
     if (!viewport || !row) {
+      setJumpTarget(null);
       if (revealRef.current?.hit.turnId === jumpTarget) queueMicrotask(cancelSearchReveal);
       return;
     }
     if (restoring?.id === jumpTarget) {
       const seat = () => {
-        if (!row.isConnected || followingRef.current) return;
+        if (!row.isConnected || followingRef.current) return false;
         const { el, offset } = placeLine(row, restoring);
         const top = viewport.scrollTop + el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
         seatScroller(viewport, Math.max(0, Math.min(top, bottomOf(viewport))));
@@ -6828,17 +6819,26 @@ export function SessionScreen({
         seenBottomRef.current = bottomOf(viewport);
         scrollAnchorRef.current = { el, offset, top: viewport.scrollTop, below: [] };
         syncJump();
+        return Math.abs(viewport.scrollTop - top) < 1 && (!restoring.step || el !== row);
       };
       followingRef.current = false;
-      outlineLandingRef.current = { seat, expires: Date.now() + 2000 };
-      seat();
-      // A route change can reset the browser scroll after the mount commit.
-      window.requestAnimationFrame(() => {
-        if (outlineLandingRef.current?.seat === seat && !readerMayBeScrolling()) seat();
-      });
-      setReadingPlace(null);
-      return;
+      // The row may be present while its saved step is still outside the
+      // mounted tail. Keep the chunk pinned until the step can be placed.
+      let frame = 0;
+      const start = performance.now();
+      const place = () => {
+        if (!seat() && performance.now() - start < OPENING_RAMP_MAX_MS) {
+          frame = window.requestAnimationFrame(place);
+          return;
+        }
+        outlineLandingRef.current = { seat, expires: Date.now() + 2000 };
+        setJumpTarget(null);
+        setReadingPlace(null);
+      };
+      place();
+      return () => window.cancelAnimationFrame(frame);
     }
+    setJumpTarget(null);
     const pending = revealRef.current;
     if (pending?.hit.turnId === jumpTarget) {
       stopJumpGlideRef.current?.();
@@ -7455,6 +7455,28 @@ export function SessionScreen({
                 <ArrowDownIcon className="size-3" />
                 {remainingMessages} {remainingMessages === 1 ? 'message' : 'messages'}
               </Button>
+            )}
+
+            {runningTurn?.status === 'running' && (
+              <div data-live-phase className="w-full min-w-0 pb-(--layout-sm)">
+                <TurnPhaseLine
+                  docked
+                  phase={runningTurnPhase(
+                    paintedRunningTurn ?? runningTurn,
+                    connected,
+                    sessionRoots,
+                    watching,
+                    sessionAgentName ?? 'Vis',
+                  )}
+                  wait={connected && !runningTurn.cancelling ? runningTurn.progress?.wait : undefined}
+                  busy={connected && !runningTurn.cancelling ? runningTurn.progress?.busy : undefined}
+                  startedAt={
+                    (connected && !runningTurn.cancelling
+                      ? runningTurn.progress?.extensionWaitStartedAt
+                      : undefined) ?? runningTurn.startedAt
+                  }
+                />
+              </div>
             )}
 
             {/* The live team of this session, above the composer. */}

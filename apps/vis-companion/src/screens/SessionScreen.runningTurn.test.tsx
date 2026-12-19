@@ -424,7 +424,10 @@ describe('a running transcript row without canonical session state', () => {
           seq: 8,
         });
     });
-    expect((await screen.findAllByText(/Vis is running code \(iter 1\)/)).length).toBeGreaterThan(0);
+    const phase = /Vis is running code \(iter 1\)/;
+    const footer = screen.getByRole('contentinfo');
+    expect((await within(footer).findAllByText(phase)).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole('region', { name: 'Transcript' })).queryAllByText(phase)).toHaveLength(0);
 
     act(() => {
       for (const listener of listeners)

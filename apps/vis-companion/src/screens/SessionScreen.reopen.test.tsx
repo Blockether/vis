@@ -2,6 +2,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { writeParked } from '../lib/parked';
 import { noteReaderGesture } from '../lib/reader-gesture';
 import { renderSessionScreen, sessionFixture } from './session-screen-harness';
 
@@ -95,6 +96,27 @@ describe('opening an existing session', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('keeps the transcript covered until the saved step mounts inside its row', async () => {
+    const key = JSON.stringify(['transcript', 'http://gateway.example.com', 'step-restore']);
+    writeParked(key, { id: 't1', index: 0, offset: 0, step: 'late', stepOffset: 0 });
+    const paint = installFrames();
+    const view = renderSessionScreen({
+      session: sessionFixture({ id: 'step-restore' }),
+      client: { transcript: async () => transcript(1) },
+    });
+    await act(async () => {});
+    const row = view.container.querySelector('[data-turn-id="t1"]')!;
+    expect(row).toBeInTheDocument();
+    expect(screen.getByLabelText('Loading recent turns')).toBeInTheDocument();
+    const step = document.createElement('div');
+    step.dataset.searchParts = 'late';
+    row.append(step);
+    await paint();
+    expect(screen.queryByLabelText('Loading recent turns')).not.toBeInTheDocument();
+    writeParked(key, null);
+    view.unmount();
   });
 
   it('returns to the same pixel inside the turn and forgets it at the end', async () => {

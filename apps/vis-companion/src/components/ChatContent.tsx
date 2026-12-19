@@ -4462,7 +4462,8 @@ function waitDetail(now: number, wait?: ProviderWait, busy?: BlockBusy): string 
  * stop SAYING what it is. Silence there is what put a bare "Vis" — no phase, no
  * clock, no trace — under a message that had just been sent.
  */
-function TurnPhaseLine({
+export function TurnPhaseLine({
+  docked = false,
   phase,
   startedAt,
   wait,
@@ -4470,6 +4471,7 @@ function TurnPhaseLine({
   still = false,
   terminal = false,
 }: {
+  docked?: boolean;
   phase: string;
   /** When the work in `phase` began. Without it the slot carries NO clock. */
   startedAt?: number;
@@ -4493,7 +4495,7 @@ function TurnPhaseLine({
   return (
     <>
       <div
-        className="mt-(--layout-xl) select-none truncate whitespace-nowrap face-app type-trace-detail text-vis-message"
+        className={`${docked ? '' : 'mt-(--layout-xl)'} select-none truncate whitespace-nowrap face-app type-trace-detail text-vis-message`}
         aria-hidden="true"
       >
         {ticking ? <Spinner /> : null}
@@ -5550,6 +5552,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   agentName = 'Vis',
   streaming = false,
   awaitingFooter = false,
+  phaseInFooter = false,
   progressLabel,
   providerWait,
   blockBusy,
@@ -5571,6 +5574,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   streaming?: boolean;
   /** Keep the phase line’s space until the saved turn supplies its footer. */
   awaitingFooter?: boolean;
+  phaseInFooter?: boolean;
   progressLabel?: string;
   /** The silence of the model in the running provider attempt. */
   providerWait?: ProviderWait;
@@ -5709,7 +5713,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             {emptyStatus && <span>{emptyStatus}</span>}
           </div>
         )}
-        {streaming ? (
+        {streaming ? !phaseInFooter && (
           <TurnPhaseLine
             phase={progressLabel ?? `${agentName} is working`}
             startedAt={startedAt}
