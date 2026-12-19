@@ -552,6 +552,17 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
   });
 
+  it('uses the same compact session titles in projects and search', async () => {
+    const view = renderSessionsScreen({ machines: recents([newer, older]) });
+    restore = view.restore;
+    await settle();
+    expect(screen.getByText('Newer work')).toHaveClass('type-navigation-detail');
+    view.openSearch();
+    await settle();
+    const recent = screen.getByRole('region', { name: 'Recent sessions' });
+    expect(within(recent).getByText('Newer work')).toHaveClass('type-navigation-detail');
+  });
+
   it('shows loaded recents in order before the gateway replies on each open', async () => {
     const extra = listSession({ id: 'extra', title: 'Earlier', modified_at: '2023-01-01T10:00:00Z' });
     const view = renderSessionsScreen({ machines: recents([newer, older, extra]) });

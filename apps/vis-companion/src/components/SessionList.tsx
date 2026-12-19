@@ -909,7 +909,7 @@ export const SessionRow = memo(function SessionRow({
                     aria-label={`Rename ${title}`}
                     autoCapitalize="sentences"
                     autoCorrect="off"
-                    face="type-navigation-copy emphasis-label text-white placeholder:text-white/45"
+                    face="type-navigation-detail emphasis-label text-white placeholder:text-white/45"
                     fit="track"
                     placeholder="Untitled session"
                     value={renameDraft}
@@ -953,7 +953,7 @@ export const SessionRow = memo(function SessionRow({
                 ) : (
                   <span
                     title={title}
-                    className={`min-w-0 truncate type-navigation-copy ${inProject && (isOpen || isPreviewed) ? 'emphasis-heading' : 'emphasis-label'} mouse:group-hover:text-accent-ink ${
+                    className={`min-w-0 truncate type-navigation-detail ${inProject && (isOpen || isPreviewed) ? 'emphasis-heading' : 'emphasis-label'} mouse:group-hover:text-accent-ink ${
                       session.title?.trim() ? 'text-white' : 'text-white/45'
                     }`}
                   >

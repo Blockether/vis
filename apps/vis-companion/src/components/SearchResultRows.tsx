@@ -93,7 +93,7 @@ export function SearchResultRow({
       )}
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-(--layout-md)">
-          <span data-slot="result-title" className={`min-w-0 flex-1 text-dialog-foreground ${author ? 'line-clamp-2 wrap-anywhere' : 'truncate emphasis-label'}`}>
+          <span data-slot="result-title" className={`min-w-0 flex-1 text-dialog-foreground ${author ? 'line-clamp-2 wrap-anywhere' : 'truncate type-navigation-detail emphasis-label'}`}>
             {title}
           </span>
           {meta && <span className="max-w-[40%] shrink-0 truncate type-detail text-dialog-hint">{meta}</span>}
