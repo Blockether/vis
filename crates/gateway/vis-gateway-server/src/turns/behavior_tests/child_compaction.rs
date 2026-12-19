@@ -1,5 +1,5 @@
 //! Child requests use their own pressure and fold state, not the parent's.
-use super::{DelegationCheckpoint, Role, pressure_message, text_message};
+use super::{DelegationCheckpoint, MessageKind, Role, pressure_message, text_message};
 use crate::turns::behavior_tests::{Harness, Home, Script, Scripted, child_of, run, status};
 use serde_json::json;
 use std::rc::Rc;
@@ -63,8 +63,12 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
                 .hint
                 .unwrap(),
             )
+            .with_kind(MessageKind::PressureHint)
         };
-        let mut history = vec![text_message(Role::User, "Relevant parent work")];
+        let mut history = vec![
+            text_message(Role::User, "Relevant parent work").with_kind(MessageKind::UserRequest),
+            text_message(Role::User, "Saved parent fact").with_kind(MessageKind::FoldSummary),
+        ];
         history.extend((0..8).map(|_| parent_hint(9100, true)));
         history.push(parent_hint(9100, false));
         let checkpoint = serde_json::to_value(DelegationCheckpoint::from(history)).unwrap();
@@ -75,6 +79,8 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
         completed(&h, &child, "Start").await;
         let first = sent(&script, 0);
         assert!(first.contains("Relevant parent work"));
+        assert!(first.contains("Saved parent fact"));
+        assert!(first.contains("PARENT-MEMORY"));
         assert!(!first.contains("PARENT_SCOPE"));
         assert!(!first.contains("Keep tool output small."));
 
@@ -90,6 +96,7 @@ fn child_discards_parent_pressure_and_uses_its_own_warning_after_resume() {
             let prompt = sent(&script, index);
             assert!(prompt.contains("Child finding"));
             assert!(!prompt.contains("Relevant parent work"));
+            assert!(!prompt.contains("Saved parent fact"));
             assert!(!prompt.contains("PARENT_SCOPE"));
             let calls = script.calls.borrow();
             let hints: Vec<_> = calls[index]

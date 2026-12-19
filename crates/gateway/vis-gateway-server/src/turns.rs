@@ -3513,10 +3513,10 @@ mod tests {
         let text = compact.to_string();
         assert_eq!(compact["rules"].as_array().unwrap().len(), 2);
         assert!(!text.contains("Leader-private context."));
-        assert!(text.contains("parent line 4"));
+        assert!(text.contains("parent line 3"));
         assert!(text.contains("parent line 9"));
         assert!(text.contains("[Omitted: this text is too long for the tail.]"));
-        assert!(!text.contains("parent line 3"));
+        assert!(!text.contains("parent line 2"));
         assert!(!text.contains("Council ping"));
         assert!(text.len() < 1500);
     }

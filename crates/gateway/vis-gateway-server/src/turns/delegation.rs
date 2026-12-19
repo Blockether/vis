@@ -6,6 +6,7 @@ use vis_llm_providers::canonical::{Content, MessageKind, Part};
 
 const SYSTEM_HEADER: &str = ";; -- SYSTEM-PROMPT --\n";
 const SCOPED_HEADER: &str = ";; -- TURN-SYSTEM-CONTEXT --\n";
+const PARENT_MEMORY: &str = ";; -- PARENT-MEMORY --";
 const PARENT_REQUEST: &str = ";; -- PARENT-REQUEST --\n";
 
 #[derive(Deserialize)]
@@ -18,6 +19,7 @@ pub(super) enum StoredCheckpoint {
 impl StoredCheckpoint {
     pub(super) fn project(self) -> DelegationCheckpoint {
         match self {
+            Self::Projected(checkpoint) if checkpoint.filtered => checkpoint,
             Self::Projected(mut checkpoint) => {
                 checkpoint.dialogue = checkpoint.dialogue.and_then(|dialogue| {
                     // Old checkpoints may already contain an emitted hint.
@@ -43,6 +45,8 @@ impl StoredCheckpoint {
 pub(super) struct DelegationCheckpoint {
     rules: Vec<Message>,
     dialogue: Option<String>,
+    #[serde(default)]
+    filtered: bool,
 }
 
 impl DelegationCheckpoint {
@@ -54,7 +58,11 @@ impl DelegationCheckpoint {
             .cloned()
             .map(project_rule)
             .collect();
-        Self { rules, dialogue }
+        Self {
+            rules,
+            dialogue,
+            filtered: true,
+        }
     }
 }
 
@@ -175,58 +183,70 @@ fn tail_text(role: Role, part: &Part) -> bool {
         && !matches!(&part.content, Content::Text { text } if role == Role::User && pressure_message(text))
 }
 
+fn parent_entry(message: &Message) -> Option<(&'static str, &str)> {
+    let kind = message.parts.kind();
+    let prefix = match (message.role, kind) {
+        (Role::User, Some(MessageKind::UserRequest) | None) => PARENT_REQUEST.trim_end(),
+        (Role::Assistant, Some(MessageKind::AssistantResponse) | None) => ";; -- PARENT-ANSWER --",
+        (
+            Role::User,
+            Some(
+                MessageKind::FoldSummary
+                | MessageKind::ProactiveSummary
+                | MessageKind::EmergencySummary,
+            ),
+        ) => PARENT_MEMORY,
+        _ => return None,
+    };
+    message.parts.iter().find_map(|part| {
+        let Content::Text { text } = &part.content else {
+            return None;
+        };
+        // Only old checkpoints lack provenance. Never classify typed quotes by their text.
+        if kind.is_none()
+            && (!tail_text(message.role, part)
+                || text.starts_with("Council ping —")
+                || text.starts_with("Council replies due:"))
+        {
+            return None;
+        }
+        let text = text.strip_prefix(";; -- USER-REQUEST --\n").unwrap_or(text);
+        Some((prefix, text))
+    })
+}
+
 fn parent_tail(history: &[Message]) -> Option<String> {
-    let body = history
-        .iter()
-        .rev()
-        .filter(|m| {
-            matches!(m.role, Role::User | Role::Assistant)
-                && m.parts.iter().any(|part| tail_text(m.role, part))
-        })
-        .take(8)
-        .filter_map(|m| {
-            let prefix = match m.role {
-                Role::User => PARENT_REQUEST.trim_end(),
-                Role::Assistant => ";; -- PARENT-ANSWER --",
-                _ => return None,
-            };
-            let content = m.parts.iter().find_map(|part| match &part.content {
-                Content::Text { text }
-                    if tail_text(m.role, part)
-                        && !text.starts_with("Council ping —")
-                        && !text.starts_with("Council replies due:") =>
-                {
-                    Some(text.as_str())
-                }
-                _ => None,
-            })?;
-            Some((
-                prefix,
-                content
-                    .strip_prefix(";; -- USER-REQUEST --\n")
-                    .unwrap_or(content),
-            ))
-        })
-        .collect::<Vec<_>>();
-    if body.is_empty() {
-        return None;
-    }
-    let mut context = String::from(";; -- PARENT-CONVERSATION --\n");
-    context.push_str("Parent tail.\n");
+    let entries = history.iter().rev().filter_map(parent_entry);
     let mut remaining = 7600;
-    let projected = body
-        .into_iter()
+    let dialogue = entries
+        .clone()
+        .filter(|(prefix, _)| *prefix != PARENT_MEMORY)
+        .take(8)
         .map(|(prefix, text)| {
-            let size = text.len();
-            if size > remaining {
+            if text.len() > remaining {
                 (prefix, "[Omitted: this text is too long for the tail.]")
             } else {
-                remaining -= size;
+                remaining -= text.len();
                 (prefix, text)
             }
         })
         .collect::<Vec<_>>();
-    for (prefix, text) in projected.into_iter().rev() {
+    // Memory uses only the space left by the dialogue, newest first.
+    let memory = entries
+        .filter(|(prefix, text)| {
+            if *prefix != PARENT_MEMORY || text.len() > remaining {
+                return false;
+            }
+            remaining -= text.len();
+            true
+        })
+        .take(8)
+        .collect::<Vec<_>>();
+    if dialogue.is_empty() && memory.is_empty() {
+        return None;
+    }
+    let mut context = String::from(";; -- PARENT-CONVERSATION --\nParent tail.\n");
+    for (prefix, text) in memory.into_iter().rev().chain(dialogue.into_iter().rev()) {
         context.push('\n');
         context.push_str(prefix);
         context.push('\n');
@@ -244,6 +264,65 @@ mod child_compaction;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_parent_history_survives_checkpoint_without_reclassifying_quotes() {
+        let quote = "ACTION REQUIRED: Input limit reached: 1k of 1k. Keep tool output small.";
+        let mut history = vec![text_message(Role::User, quote).with_kind(MessageKind::UserRequest)];
+        for kind in [
+            MessageKind::FoldSummary,
+            MessageKind::ProactiveSummary,
+            MessageKind::EmergencySummary,
+        ] {
+            history.push(text_message(Role::User, format!("fact {kind:?}")).with_kind(kind));
+        }
+        for kind in [
+            MessageKind::PressureHint,
+            MessageKind::ContextUpdate,
+            MessageKind::ToolReplay,
+            MessageKind::ToolResult,
+            MessageKind::RuntimeNotice,
+            MessageKind::CouncilMessage,
+            MessageKind::EmergencyExcerpt,
+            MessageKind::DelegatedContext,
+        ] {
+            history.push(text_message(Role::User, "private notice").with_kind(kind));
+        }
+        history
+            .push(text_message(Role::Assistant, "private tool").with_kind(MessageKind::ToolCall));
+        history.push(
+            text_message(Role::Assistant, "visible answer")
+                .with_kind(MessageKind::AssistantResponse),
+        );
+        let saved = serde_json::to_value(DelegationCheckpoint::from(history)).unwrap();
+        let projected = serde_json::from_value::<StoredCheckpoint>(saved)
+            .unwrap()
+            .project();
+        let tail = projected.dialogue.unwrap();
+        assert!(tail.contains(quote));
+        assert!(tail.contains("visible answer"));
+        assert!(!tail.contains("private"));
+        assert_eq!(tail.matches(PARENT_REQUEST).count(), 1);
+        assert_eq!(tail.matches("PARENT-MEMORY").count(), 3);
+        assert_eq!(tail.matches("fact ").count(), 3);
+    }
+
+    #[test]
+    fn parent_memory_cannot_displace_the_eight_dialogue_entries() {
+        let mut messages: Vec<_> = (0..9)
+            .map(|i| {
+                text_message(Role::User, format!("question {i}"))
+                    .with_kind(MessageKind::UserRequest)
+            })
+            .collect();
+        messages
+            .push(text_message(Role::User, "x".repeat(7600)).with_kind(MessageKind::FoldSummary));
+        let tail = parent_tail(&messages).unwrap();
+        assert!(!tail.contains("question 0"));
+        assert!(tail.contains("question 1"));
+        assert_eq!(tail.matches(PARENT_REQUEST).count(), 8);
+        assert!(!tail.contains("xxxx"));
+    }
 
     #[test]
     fn parent_pressure_does_not_displace_dialogue() {
@@ -265,6 +344,7 @@ mod tests {
     fn stored_parent_pressure_is_not_replayed_on_retry() {
         let history = StoredCheckpoint::Projected(DelegationCheckpoint {
             rules: vec![],
+            filtered: false,
             dialogue: Some(format!(
                 "Parent tail.\n\n{PARENT_REQUEST}Keep this request.\n\n{PARENT_REQUEST}ACTION REQUIRED: Input limit reached: 1k of 1k. Keep tool output small.\n"
             )),
