@@ -1,4 +1,6 @@
 //! Deterministic gateway projections, not a model recall or cache billing test.
+mod continuation;
+
 use super::*;
 use std::sync::Arc;
 use vis_engine::request_health::estimate_input;
@@ -55,7 +57,7 @@ pub(super) fn score(request: &CanonicalRequest, facts: &[&str], mut row: Value) 
     );
 }
 
-fn seed_history(db: &vis_store_sqlite::SqliteStore, sid: &str, case: Case, release: &str) {
+fn seed_history(db: &vis_store_sqlite::SqliteStore, sid: &str, events: &[String]) {
     let turn = db
         .turn_create(&vis_store::NewTurn {
             session_id: sid.into(),
@@ -63,19 +65,7 @@ fn seed_history(db: &vis_store_sqlite::SqliteStore, sid: &str, case: Case, relea
             ..Default::default()
         })
         .unwrap();
-    for i in 1..=156 {
-        let output = match i {
-            1 => {
-                let lines = if matches!(case, Case::Large) { 700 } else { 1 };
-                format!(
-                    "{}Superseded: 5000. {PATH}: {DECISION}. {release}",
-                    "row checked\n".repeat(lines)
-                )
-            }
-            2 => ERROR.into(),
-            3 => NEXT.into(),
-            _ => format!("row {i}: checked"),
-        };
+    for (i, output) in events.iter().enumerate() {
         db.iteration_append(&vis_store::NewIteration {
             turn_id: turn.clone(),
             forms: vec![json!({"src":"inspect()", "stdout":output,
@@ -88,7 +78,7 @@ fn seed_history(db: &vis_store_sqlite::SqliteStore, sid: &str, case: Case, relea
         &turn,
         &vis_store::FinishTurn {
             status: Some(vis_store::TurnStatus::Done),
-            iteration_count: Some(156),
+            iteration_count: Some(events.len() as i64),
             ..Default::default()
         },
     )
@@ -119,9 +109,26 @@ fn actions(case: Case, release: &str, seed: usize) -> Vec<(String, String)> {
     }
 }
 
+fn invoice(case: Case, release: &str) -> Vec<String> {
+    (1..=156)
+        .map(|i| match i {
+            1 => {
+                let lines = if matches!(case, Case::Large) { 700 } else { 1 };
+                format!(
+                    "{}Superseded: 5000. {PATH}: {DECISION}. {release}",
+                    "row checked\n".repeat(lines)
+                )
+            }
+            2 => ERROR.into(),
+            3 => NEXT.into(),
+            _ => format!("row {i}: checked"),
+        })
+        .collect()
+}
+
 async fn replay(
-    case: Case,
-    release: &str,
+    events: &[String],
+    question: &str,
     folds: &[(String, String)],
 ) -> (Arc<CanonicalRequest>, Arc<CanonicalRequest>) {
     let home = Home::new();
@@ -142,7 +149,7 @@ async fn replay(
     .await;
     let sid = h.session(Some("Invoice audit")).await;
     let db = vis_store_sqlite::SqliteStore::open(home.0.join("paired.db")).unwrap();
-    seed_history(&db, &sid, case, release);
+    seed_history(&db, &sid, events);
     script.hold("Ready.");
     let receipt = h
         .submit(&sid, json!({"request":"Review the checks."}))
@@ -168,7 +175,7 @@ async fn replay(
     h.until(async || status(&h, &sid, tid).await == "completed")
         .await;
     script.reply("Done.");
-    complete(&h, &sid, FOLLOW_UP).await;
+    complete(&h, &sid, question).await;
     h.stop().await;
     let calls = script.calls.borrow();
     assert_eq!(calls.len(), 2);
@@ -188,8 +195,9 @@ fn paired_fold_scenarios() {
                 Case::Large,
             ] {
                 let folds = actions(case, &release, seed);
-                let (control, plain) = replay(case, &release, &[]).await;
-                let (initial, folded) = replay(case, &release, &folds).await;
+                let events = invoice(case, &release);
+                let (control, plain) = replay(&events, FOLLOW_UP, &[]).await;
+                let (initial, folded) = replay(&events, FOLLOW_UP, &folds).await;
                 assert_eq!(initial.messages, control.messages);
                 let (hidden, summaries) = match case {
                     Case::Concise | Case::Micro229 => (79, 79),
