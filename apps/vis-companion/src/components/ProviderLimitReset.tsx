@@ -91,11 +91,11 @@ export function ProviderLimitReset({
     <div
       ref={group}
       tabIndex={-1}
-      className="border-t border-edge-strong pt-3 face-app type-detail text-dialog-foreground"
+      className="border-t border-edge-strong pt-(--layout-md) face-app type-detail text-dialog-foreground"
       aria-label="Codex limit resets"
       role="group"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-(--layout-md)">
         <p role="status" className="min-w-0">
           {summary}
         </p>
@@ -121,7 +121,7 @@ export function ProviderLimitReset({
       {confirmAccount && (
         <Dialog variant="fit" onOpenChange={dismiss}>
           <DialogContent title="Reset limits" onClose={busy ? undefined : dismiss}>
-            <div className="space-y-3 p-3 face-app type-detail text-dialog-foreground">
+            <div className="space-y-(--layout-md) p-(--layout-md) face-app type-detail text-dialog-foreground">
               <p className="break-all">Account: {confirmAccount}</p>
               {notice ? (
                 <p
@@ -142,7 +142,7 @@ export function ProviderLimitReset({
                   The account changed. Cancel and check the selected account.
                 </p>
               )}
-              <div className="flex flex-wrap justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-(--layout-gap)">
                 <Button
                   ref={dismissButton}
                   size="sm"

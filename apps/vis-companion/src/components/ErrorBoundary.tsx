@@ -7,7 +7,7 @@ import { Text } from '@/components/ui/text';
 /** The deterministic recovery surface; the boundary only supplies the caught message. */
 export function ErrorFallback({ message, onReload }: { message: string; onReload: () => void }) {
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-2 bg-ink px-[max(1.25rem,env(safe-area-inset-left))] py-[max(1.25rem,env(safe-area-inset-top))] text-center text-white">
+    <div className="flex min-h-svh flex-col items-center justify-center gap-(--layout-gap) bg-ink px-(--layout-safe-left-xl) py-(--layout-safe-top-xl) text-center text-white">
       <Text as="h3" variant="section">Vis could not display this screen</Text>
       <Text as="p" variant="description" className="max-w-sm [overflow-wrap:anywhere]">{message}</Text>
       <Text as="p" variant="description" className="max-w-sm">

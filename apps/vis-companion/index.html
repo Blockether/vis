@@ -126,7 +126,7 @@
             surface.setAttribute('role', 'status');
             surface.style.cssText =
               'position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;' +
-              'align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;' +
+              'align-items:center;justify-content:center;gap:var(--layout-md, 12px);padding:var(--layout-xl, 20px);text-align:center;' +
               'background:Canvas;color:CanvasText';
             var title = document.createElement('p');
             title.style.cssText = 'margin:0';

@@ -31,14 +31,14 @@ export function StepsRows({ steps }: { steps: LiveStep[] }) {
               ? 'text-dialog-hint'
               : 'text-white';
         return (
-          <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5">
+          <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-(--layout-control)">
             <span className="flex flex-col items-center">
               <LineMark tone={step.tone} className="size-3.5" />
               {!isLast && (
                 <span aria-hidden="true" className="w-px flex-1 bg-edge-strong" />
               )}
             </span>
-            <span className={`min-w-0 ${isLast ? '' : 'pb-3'}`}>
+            <span className={`min-w-0 ${isLast ? '' : 'pb-(--layout-md)'}`}>
               <span
                 className={`block [overflow-wrap:anywhere] ${ink} ${isCurrent ? 'emphasis-strong' : ''}`}
               >
@@ -46,7 +46,7 @@ export function StepsRows({ steps }: { steps: LiveStep[] }) {
                 <span className="sr-only">, {TONE_WORD[step.tone]}</span>
               </span>
               {step.detail && (
-                <span className="mt-0.5 block type-caption text-dialog-hint [overflow-wrap:anywhere]">
+                <span className="mt-(--layout-hairline) block type-caption text-dialog-hint [overflow-wrap:anywhere]">
                   <InlineMarkdown>{step.detail}</InlineMarkdown>
                 </span>
               )}
@@ -63,12 +63,12 @@ export function StepsRows({ steps }: { steps: LiveStep[] }) {
 export function BadgeRow({ badges }: { badges: Array<Omit<LiveBadge, 'tone'> & { tone?: LiveTone }> }) {
   if (badges.length === 0) return <EmptyDetail>no badges yet</EmptyDetail>;
   return (
-    <ul data-view-badges className="flex min-w-0 flex-wrap gap-1.5 face-app type-caption">
+    <ul data-view-badges className="flex min-w-0 flex-wrap gap-(--layout-compact) face-app type-caption">
       {badges.map(({ tone = 'idle', ...badge }) => (
         <li
           key={badge.id}
           data-badge={badge.id}
-          className={`inline-flex min-w-0 items-start gap-1.5 border px-2 py-0.5 ${
+          className={`inline-flex min-w-0 items-start gap-(--layout-compact) border px-(--layout-sm) py-(--layout-hairline) ${
             tone === 'error' ? 'border-err text-err' : 'border-edge-strong text-white'
           }`}
         >
@@ -97,7 +97,7 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
     ...(remainder > 0 ? [`minmax(0px, ${remainder}fr)`] : []),
   ];
   return (
-    <div data-view-tally className="min-w-0 space-y-1.5 face-app">
+    <div data-view-tally className="min-w-0 space-y-(--layout-compact) face-app">
       <div
         data-tally-track
         aria-hidden="true"
@@ -110,7 +110,7 @@ export function TallyBar({ segments, total, isBare = false }: TallyDetail & { is
         {remainder > 0 && <span data-tally-remainder />}
       </div>
       {(!isBare || total !== undefined) && (
-        <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 type-caption text-dialog-hint figures-table">
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) type-caption text-dialog-hint figures-table">
           {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
           {!isBare &&
             counts.map(({ label, count, tone }, index) => (
@@ -135,10 +135,10 @@ export function CompareGrid({ rows }: { rows: CompareRow[] }) {
     <dl data-view-compare className="grid min-w-0 grid-cols-[fit-content(min(30%,6rem))_minmax(0,1fr)] overflow-hidden border border-edge bg-code face-app sm:grid-cols-[fit-content(30%)_minmax(0,1fr)]">
       {rows.map(({ label, text, tone = 'idle', language }, index) => (
         <div key={index} className="contents">
-          <dt className="min-w-0 border-r border-edge px-2.5 py-1 type-caption text-dialog-hint [overflow-wrap:anywhere]">
+          <dt className="min-w-0 border-r border-edge px-(--layout-control) py-(--layout-xs) type-caption text-dialog-hint [overflow-wrap:anywhere]">
             {label}
           </dt>
-          <dd className={`min-w-0 px-2.5 py-1 type-caption whitespace-pre-wrap text-code-foreground [overflow-wrap:anywhere] ${COMPARE_TINT[tone] ?? ''}`} data-compare-tone={tone}>
+          <dd className={`min-w-0 px-(--layout-control) py-(--layout-xs) type-caption whitespace-pre-wrap text-code-foreground [overflow-wrap:anywhere] ${COMPARE_TINT[tone] ?? ''}`} data-compare-tone={tone}>
             {language ? highlightSegments(text, language).map((token, part) =>
               token.className === CODE_DEFAULT_CLASS ? <Fragment key={part}>{token.text}</Fragment> :
                 <span key={part} className={token.className}>{token.text}</span>) : text}

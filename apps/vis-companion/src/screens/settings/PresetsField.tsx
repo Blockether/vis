@@ -1,3 +1,4 @@
+import { useEditorBoundary } from '@/components/ui/use-editor-boundary';
 import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { useContext, useState } from 'react';
@@ -81,19 +82,27 @@ export function PresetsField({
   onSave: (value: SettingValue) => Promise<boolean>;
 }) {
   const options: PresetsOptions = toggle.editor_options ?? { slots: [], builtin: [] };
-  const value = presetsValue(toggle.value, options);
+  const [optimistic, setOptimistic] = useState<PresetsValue | null>(null);
+  const value = optimistic ?? presetsValue(toggle.value, options);
   const machine = useContext(SettingMachine);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [isDeleteAsked, setDeleteAsked] = useState(false);
   const [preview, setPreview] = useState<{ key: string; note?: string } | null>(null);
-  const locked = disabled || busy;
+  const locked = disabled || busy || optimistic !== null;
   const builtin = options.builtin.find((preset) => preset.id === value.active);
   const custom = value.custom.find((preset) => preset.name === value.active);
   const isFull = options.max_custom !== undefined && value.custom.length >= options.max_custom;
   const canPreview = options.is_previewable === true && machine !== null;
   const exampleId = options.builtin[0]?.id;
 
-  const save = (next: PresetsValue) => onSave(next as unknown as SettingValue);
+  async function save(next: PresetsValue) {
+    setOptimistic(next);
+    try {
+      return await onSave(next as unknown as SettingValue);
+    } finally {
+      setOptimistic(null);
+    }
+  }
 
   /** What one slot value plays, in words. */
   const slotText = (text: string) => {
@@ -133,15 +142,21 @@ export function PresetsField({
       </Button>
     );
 
+  const problem = draft ? nameProblem(draft.name, value, options, draft.editing) : null;
+
   async function submit() {
-    if (!draft) return;
+    if (!draft || locked || problem) return;
     const name = draft.name.trim();
+    const original = presetSlots(value, options);
+    setDraft(null);
+    if (name === (draft.editing ?? freeName(value, options)) &&
+        options.slots.every(({ id }) => draft.slots[id] === original[id])) return;
     const preset: CustomPreset = { name, slots: draft.slots };
     const customs = draft.editing === undefined
       ? [...value.custom, preset]
       : value.custom.map((one) => (one.name === draft.editing ? preset : one));
     const active = draft.editing === undefined || value.active === draft.editing ? name : value.active;
-    if (await save({ active, custom: customs })) setDraft(null);
+    if (!await save({ active, custom: customs })) setDraft(draft);
   }
 
   async function remove(name: string) {
@@ -149,7 +164,11 @@ export function PresetsField({
     if (await save({ active, custom: value.custom.filter((one) => one.name !== name) })) setDeleteAsked(false);
   }
 
-  const problem = draft ? nameProblem(draft.name, value, options, draft.editing) : null;
+  const boundary = useEditorBoundary({
+    enabled: draft !== null,
+    onLeave: () => void submit(),
+    onCancel: () => setDraft(null),
+  });
   const choices = [
     ...options.builtin.map((preset) => ({ value: preset.id, label: `${preset.label} (built in)` })),
     ...value.custom.map((preset) => ({ value: preset.name, label: preset.name })),
@@ -159,13 +178,13 @@ export function PresetsField({
     choices.push({ value: value.active, label: `${value.active} (missing)` });
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 px-(--layout-gutter) py-2">
+    <div className="flex min-w-0 flex-col gap-(--layout-md) px-(--layout-gutter) py-(--layout-sm)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SettingInfo label={toggle.label} hint={toggle.description} />
       </div>
       {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
-      <div className="flex min-w-0 items-center gap-(--layout-gap) mouse:gap-1">
+      <div className="flex min-w-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
         <Select
           className="min-w-0 flex-1"
           aria-label={toggle.label}
@@ -177,7 +196,7 @@ export function PresetsField({
             if (active !== value.active) void save({ ...value, active });
           }}
         />
-        <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-(--layout-gap) mouse:gap-1">
+        <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
           <Button
             size="icon"
             type="button"
@@ -221,7 +240,7 @@ export function PresetsField({
         // One grid for all rows, so the slot names make one column and the values another.
         <ul
           aria-label={`Sounds of ${builtin?.label ?? value.active}`}
-          className={`grid min-w-0 gap-x-4 ${canPreview ? 'grid-cols-[auto_minmax(0,1fr)_auto]' : 'grid-cols-[auto_minmax(0,1fr)]'}`}
+          className={`grid min-w-0 gap-x-(--layout-lg) ${canPreview ? 'grid-cols-[auto_minmax(0,1fr)_auto]' : 'grid-cols-[auto_minmax(0,1fr)]'}`}
         >
           {options.slots.map((slot) => {
             const text = builtin ? builtin.id : (custom?.slots[slot.id] ?? '');
@@ -251,15 +270,17 @@ export function PresetsField({
       )}
       {draft && (
         <form
+          {...boundary}
           aria-label={draft.editing === undefined ? 'New preset' : `Edit ${draft.editing}`}
-          className="flex min-w-0 flex-col gap-3 pt-3"
+          className="flex min-w-0 flex-col gap-(--layout-md) pt-(--layout-md)"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!locked && !problem) void submit();
+            void submit();
           }}
         >
           <FormLabel label="Name">
             <Input
+              autoFocus
               value={draft.name}
               maxLength={60}
               disabled={locked}
@@ -267,7 +288,7 @@ export function PresetsField({
             />
           </FormLabel>
           {problem && (
-            <Text as="p" variant="description" className="-mt-2 text-err" role="alert">{problem}</Text>
+            <Text as="p" variant="description" className="-mt-(--layout-sm) text-err" role="alert">{problem}</Text>
           )}
           <div className="flex items-center">
             <Text variant="label">Sounds</Text>
@@ -277,7 +298,7 @@ export function PresetsField({
             const key = `draft:${slot.id}`;
             const text = draft.slots[slot.id] ?? '';
             return (
-              <div key={slot.id} className="flex min-w-0 flex-col gap-1">
+              <div key={slot.id} className="flex min-w-0 flex-col gap-(--layout-xs)">
                 <FormLabel label={slot.label} hint={slot.description}>
                   <Input
                     value={text}
@@ -292,14 +313,6 @@ export function PresetsField({
               </div>
             );
           })}
-          <div className="flex flex-wrap items-center gap-(--layout-gap)">
-            <Button type="submit" size="panel" disabled={locked || problem !== null} aria-busy={busy}>
-              {busy ? 'Saving…' : 'Save preset'}
-            </Button>
-            <Button type="button" variant="outline" size="panel" disabled={busy} onClick={() => setDraft(null)}>
-              Cancel
-            </Button>
-          </div>
         </form>
       )}
       {error && (

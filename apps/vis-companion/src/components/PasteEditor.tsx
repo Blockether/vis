@@ -29,7 +29,7 @@ export function PasteEditor({
   // the app shell without creating its own fixed WebKit layer.
   return (
     <div
-      className="absolute inset-0 z-50 flex h-full items-stretch justify-center p-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:p-5"
+      className="absolute inset-0 z-50 flex h-full items-stretch justify-center p-0 pl-(--layout-safe-left) pr-(--layout-safe-right) transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:p-(--layout-xl)"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onDismiss();
       }}
@@ -73,7 +73,7 @@ export function PasteEditor({
 
         <footer
           style={safeBottomStyle}
-          className="flex shrink-0 items-center justify-end gap-2 border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-2 pb-[max(0.5rem,var(--safe-bottom,env(safe-area-inset-bottom)))] face-app type-caption text-dialog-hint"
+          className="flex shrink-0 items-center justify-end gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) pb-layout-bottom-minimum face-app type-caption text-dialog-hint"
         >
           <span className="mr-auto hidden truncate sm:block">Esc cancels · ⌘↵ saves</span>
           <Button variant="outline" onMouseDown={keepKeyboard} onClick={onDismiss}>

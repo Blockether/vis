@@ -1518,10 +1518,10 @@ export function App({ launch = null }: AppProps = {}) {
     </>
   );
   const sidebarToggle = (
-    <SidebarToggle className="w-auto! pl-[7px] mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
+    <SidebarToggle className="w-auto! pl-(--layout-fixed-7) mouse:w-auto!" open={isSidebarShown} onOpenChange={toggleSidebar} />
   );
   const navigation = isRailUp ? undefined : (
-    <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-2 window-top:pl-20 ${canSplit ? '' : 'pl-3'}`}>
+    <div data-window-top data-tauri-drag-region className={`flex shrink-0 items-center gap-(--layout-gap) window-top:pl-(--layout-sheet) ${canSplit ? '' : 'pl-(--layout-md)'}`}>
       {canSplit ? (
         sidebarToggle
       ) : (
@@ -1547,7 +1547,7 @@ export function App({ launch = null }: AppProps = {}) {
   );
   const railTop = isRailUp && (
     <div className="shrink-0 bg-panel-2 inert:invisible" inert={searching} aria-hidden={searching || undefined}>
-      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-2 pr-4 window-top:pl-20">
+      <div data-window-band data-window-top data-tauri-drag-region className="flex h-[var(--rail-band)] items-center gap-(--layout-gap) pr-(--layout-lg) window-top:pl-(--layout-sheet)">
         {sidebarToggle}
         {arrows}
         <Button
@@ -1787,7 +1787,7 @@ function AppNameRow({ onSettings, onMachines }: {
     if (trigger.current) setMenu(menuPosition(trigger.current.getBoundingClientRect(), MENU_WIDTH));
   };
   return (
-    <div data-app-name className="flex h-[var(--rail-heading)] items-center pl-2 pr-4">
+    <div data-app-name className="flex h-[var(--rail-heading)] items-center pl-(--layout-sm) pr-(--layout-lg)">
       <Button variant="plain"
         ref={trigger}
         type="button"
@@ -1795,7 +1795,7 @@ function AppNameRow({ onSettings, onMachines }: {
         aria-haspopup="dialog"
         aria-expanded={menu !== null}
         onClick={openMenu}
-        className="flex min-w-0 items-center gap-1.5 type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="flex min-w-0 items-center gap-(--layout-compact) type-page emphasis-heading text-white outline-none focus-visible:ring-1 focus-visible:ring-accent"
       >
         <span className="truncate">{name}</span>
         <ChevronIcon open className="size-3.5 shrink-0 text-dialog-hint" />
@@ -1882,7 +1882,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
       )}
     </>
   );
-  const inset = `shrink-0 pt-[env(safe-area-inset-top)] ${nativeIos ? 'sm:pt-0' : ''}`;
+  const inset = `shrink-0 pt-(--layout-safe-top) ${nativeIos ? 'sm:pt-0' : ''}`;
   if (!mark && !globalApps?.apps.length && !brand.links?.length) {
     return <div aria-hidden="true" className={inset} />;
   }
@@ -1895,7 +1895,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
     >
       <div
         data-tauri-drag-region
-        className="flex w-full items-center gap-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] titlebar:pl-24"
+        className="flex w-full items-center gap-(--layout-md) pl-(--layout-safe-left-lg) pr-(--layout-safe-right-lg) titlebar:pl-(--layout-hero)"
       >
         {/* `data-wordmark` places the memory overlay's dot just after the wordmark. */}
         {mark && (brand.href ? (
@@ -1903,7 +1903,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
             href={brand.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex h-12 min-w-0 items-center gap-2.5"
+            className="flex h-12 min-w-0 items-center gap-(--layout-control)"
             aria-label={name}
             data-wordmark
           >
@@ -1911,7 +1911,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
           </a>
         ) : (
           <div
-            className="flex h-12 min-w-0 items-center gap-2.5 titlebar:*:pointer-events-none"
+            className="flex h-12 min-w-0 items-center gap-(--layout-control) titlebar:*:pointer-events-none"
             aria-label={name}
             data-wordmark
             data-tauri-drag-region
@@ -1922,10 +1922,10 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
         {/* Global destinations share the same labelled icon controls. The negative margin
             takes back the empty face beside the last 16px glyph, so it ends on the bar's
             inset exactly as the mark starts on it. */}
-        <div data-tauri-drag-region className="-mr-2 ml-auto flex h-12 items-center gap-2 mouse:-mr-1.5">
+        <div data-tauri-drag-region className="-mr-(--layout-sm) ml-auto flex h-12 items-center gap-(--layout-gap) mouse:-mr-(--layout-compact)">
           {/* The icon links of a white label. A phone has no room for them beside the mark. */}
           {brand.links && brand.links.length > 0 && (
-            <div className="hidden items-center gap-2 sm:flex">
+            <div className="hidden items-center gap-(--layout-gap) sm:flex">
               {brand.links.map((link) => (
                 <Button key={`${link.label} ${link.href}`} asChild variant="external-link">
                   <a href={link.href} target="_blank" rel="noopener noreferrer" aria-label={link.label} title={link.label}>

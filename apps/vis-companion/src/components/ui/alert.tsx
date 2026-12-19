@@ -21,13 +21,13 @@ export const Alert = forwardRef<HTMLDivElement, AlertProps>(function Alert({
   ...props
 }, ref) {
   const isTitled = title !== undefined;
-  const layout = isTitled ? 'flex min-h-12 items-stretch p-0' : dismiss ? 'flex items-center gap-2 py-1 pr-1 pl-3' : 'px-3 py-2';
+  const layout = isTitled ? 'flex min-h-12 items-stretch p-0' : dismiss ? 'flex items-center gap-(--layout-gap) py-(--layout-xs) pr-(--layout-xs) pl-(--layout-md)' : 'px-(--layout-md) py-(--layout-sm)';
 
   return (
     <div {...props} ref={ref} data-slot="alert" role={role} className={cn(alertVariants({ variant }), layout, className)}>
       {isTitled ? (
         <>
-          <div className="min-w-0 flex-1 px-3 py-1">
+          <div className="min-w-0 flex-1 px-(--layout-md) py-(--layout-xs)">
             <div className="block type-control-title emphasis-strong">{title}</div>
             <div className="block truncate type-control-copy text-footer-strong">{children}</div>
           </div>
@@ -35,7 +35,7 @@ export const Alert = forwardRef<HTMLDivElement, AlertProps>(function Alert({
         </>
       ) : dismiss ? (
         <>
-          <div className="min-w-0 flex-1 py-1">{children}</div>
+          <div className="min-w-0 flex-1 py-(--layout-xs)">{children}</div>
           <CloseButton aria-label={dismiss.label} onClick={dismiss.onClick} />
         </>
       ) : (

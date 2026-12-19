@@ -226,10 +226,10 @@ function SessionRowSurface({
 }) {
   // The project inset (8px) and row padding (20px) align titles with the folder name.
   const layout = cn(
-    'flex min-h-10 min-w-0 flex-1 items-center py-1 text-left mouse:py-0',
+    'flex min-h-10 min-w-0 flex-1 items-center py-(--layout-xs) text-left mouse:py-0',
     inProject
-      ? 'pl-[calc(20px-var(--row-rail,0px))] pr-1 mouse:min-h-[30px] mouse:pr-2 mouse:group-hover/session:pr-1 mouse:group-focus-within/session:pr-1'
-      : 'pl-[calc(0.75rem-var(--row-rail,0px))] pr-3.5 mouse:min-h-7 mouse:pr-4',
+      ? 'pl-layout-rail-wide pr-(--layout-xs) mouse:min-h-[30px] mouse:pr-(--layout-sm) mouse:group-hover/session:pr-(--layout-xs) mouse:group-focus-within/session:pr-(--layout-xs)'
+      : 'pl-layout-rail-regular pr-(--layout-wide) mouse:min-h-7 mouse:pr-(--layout-lg)',
   );
   const [isPressed, setIsPressed] = useState(false);
   useEffect(() => {
@@ -324,7 +324,7 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
   picture.setAttribute('aria-hidden', 'true');
   if (ids.length > 1) {
     const badge = document.createElement('span');
-    badge.className = 'absolute right-2 top-1 border border-field-edge bg-panel px-2 face-app type-navigation-caption emphasis-strong text-accent-ink';
+    badge.className = 'absolute right-2 top-1 border border-field-edge bg-panel px-(--layout-sm) face-app type-navigation-caption emphasis-strong text-accent-ink';
     badge.textContent = `${ids.length} sessions`;
     picture.append(badge);
   }
@@ -421,16 +421,16 @@ function SessionRowContent({
 }) {
   const statusMark = <SessionStatusMark status={status} inProject={inProject} renameBusy={renameBusy} />;
   return (
-    <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-1' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-[27px] gap-y-0.5'}>
+    <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-(--layout-xs)' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-(--layout-fixed-27) gap-y-(--layout-hairline)'}>
       <span className={cn(
-        'col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-2.5',
+        'col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-(--layout-control)',
         inProject && 'mr-auto max-w-[var(--project-title-width)]',
       )}>
         {!inProject && statusMark}
         {children}
       </span>
       {(!inProject || isStarred || renameBusy) && (
-        <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-2 justify-self-end">
+        <span className="col-start-2 row-start-1 inline-flex shrink-0 items-center gap-(--layout-gap) justify-self-end">
           <span
             data-session-favorite-slot
             className="grid size-3.5 shrink-0 place-items-center"
@@ -763,7 +763,7 @@ export const SessionRow = memo(function SessionRow({
             }
           : undefined
       }
-      className={`${inProject ? 'group/session mx-2' : ''} ${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
+      className={`${inProject ? 'group/session mx-(--layout-sm)' : ''} ${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
     >
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
           with a caret. Metadata, status, and disclosure do not blink out around it. */}
@@ -844,7 +844,7 @@ export const SessionRow = memo(function SessionRow({
           ]}
           trailing={
             onPick ? (
-              <span className={`flex shrink-0 items-center gap-2 mouse:gap-0.5 ${ICON_END}`}>
+              <span className={`flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-hairline) ${ICON_END}`}>
                 {disclosure}
                 <Checkbox
                   variant="icon"
@@ -854,7 +854,7 @@ export const SessionRow = memo(function SessionRow({
                 />
               </span>
             ) : inProject ? (
-              <span className={cn('flex items-center pr-2', !statsOpen && 'mouse:sr-only mouse:group-hover/session:not-sr-only mouse:group-focus-within/session:not-sr-only')}>
+              <span className={cn('flex items-center pr-(--layout-sm)', !statsOpen && 'mouse:sr-only mouse:group-hover/session:not-sr-only mouse:group-focus-within/session:not-sr-only')}>
                 {disclosure}
               </span>
             ) : <HeaderActions align="center">{disclosure}</HeaderActions>
@@ -966,7 +966,7 @@ export const SessionRow = memo(function SessionRow({
         </SwipeActions>
       )}
       {(renameError || forkError || copyError || archiveError || deletion?.error) && (
-        <div className="px-3 pb-2">
+        <div className="px-(--layout-md) pb-(--layout-sm)">
           <Alert
             variant="destructive"
             dismiss={{
@@ -1038,7 +1038,7 @@ export function SessionStatsPanel({
 
   return (
     <div
-      className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-edge-strong bg-panel-2 py-4 face-app ${LIST_EDGE} ${LIST_EDGE_END}`}
+      className={`${wide ? 'w-full' : 'max-w-2xl'} border-t border-edge-strong bg-panel-2 py-(--layout-lg) face-app ${LIST_EDGE} ${LIST_EDGE_END}`}
     >
       {phase === 'loading' && (
         <p role="status" className="type-navigation-detail text-dialog-hint">
@@ -1058,10 +1058,10 @@ export function SessionStatsPanel({
       {phase === 'ready' && usage && (
         <>
           <SessionHealth snapshot={usage.health} />
-          <h3 className="border-t border-edge-strong pt-4 type-navigation-title emphasis-strong text-white">
+          <h3 className="border-t border-edge-strong pt-(--layout-lg) type-navigation-title emphasis-strong text-white">
             Session totals
           </h3>
-          <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
+          <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
             <Stat label="Input" value={compactCount(usage.input_tokens)} />
             <Stat label="Output" value={compactCount(usage.output_tokens)} />
             <Stat
@@ -1075,12 +1075,12 @@ export function SessionStatsPanel({
             <Stat label="Failures" value={compactCount(usage.tool_failure_count)} />
           </dl>
           {usage.subagents && (
-            <section aria-label="Subagents" className="mt-4 border-t border-edge-strong pt-4">
+            <section aria-label="Subagents" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
               <h3 className="type-navigation-title emphasis-strong text-white">Subagents</h3>
-              <p className="mt-1 type-navigation-detail text-dialog-hint">
+              <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
                 Every subagent below this session, at any depth.
               </p>
-              <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
+              <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
                 <Stat
                   label="Subagents"
                   value={`${compactCount(usage.subagents.agent_count)} · ${compactCount(usage.subagents.active_count)} active`}
@@ -1093,12 +1093,12 @@ export function SessionStatsPanel({
             </section>
           )}
           {usage.extensions && (
-            <section aria-label="Extensions" className="mt-4 border-t border-edge-strong pt-4">
+            <section aria-label="Extensions" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
               <h3 className="type-navigation-title emphasis-strong text-white">Extensions</h3>
-              <p className="mt-1 type-navigation-detail text-dialog-hint">
+              <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
                 Every extension child session below this session, at any depth.
               </p>
-              <dl className="mt-3 grid grid-cols-4 gap-x-3 gap-y-3">
+              <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
                 <Stat label="Sessions" value={compactCount(usage.extensions.session_count)} />
                 <Stat label="Calls" value={compactCount(usage.extensions.iteration_count)} />
                 <Stat label="Total input" value={compactCount(usage.extensions.input_tokens)} />
@@ -1108,13 +1108,13 @@ export function SessionStatsPanel({
             </section>
           )}
           {(usage.subagents || usage.extensions) && (
-            <dl className="mt-4 border-t border-edge-strong pt-4">
+            <dl className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
               <Stat label="Total cost" value={formatUsd(usage.total_cost_usd)} />
             </dl>
           )}
           <dl
             aria-label="Prompt cache"
-            className="mt-2.5 grid grid-cols-2 gap-3 border-t border-edge pt-2"
+            className="mt-(--layout-control) grid grid-cols-2 gap-(--layout-md) border-t border-edge pt-(--layout-sm)"
           >
             <CacheStat
               label="Cached input"
@@ -1135,7 +1135,7 @@ export function SessionStatsPanel({
               }
             />
           </dl>
-          <dl className="mt-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-edge pt-2">
+          <dl className="mt-(--layout-control) flex flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) border-t border-edge pt-(--layout-sm)">
             {/* `/usage` names the model the session actually RAN on, but only
                 once a turn has finished stamping it — a live session's newest
                 turn has none. The pin (list row) and the state's root model are
@@ -1161,7 +1161,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="type-navigation-detail text-dialog-hint">{label}</dt>
-      <dd className="mt-1 type-navigation-copy emphasis-strong figures-table text-white">{value}</dd>
+      <dd className="mt-(--layout-xs) type-navigation-copy emphasis-strong figures-table text-white">{value}</dd>
     </div>
   );
 }
@@ -1178,8 +1178,8 @@ function CacheStat({
   return (
     <div className="min-w-0">
       <dt className="type-navigation-detail text-dialog-hint">{label}</dt>
-      <dd className="mt-1 type-navigation-copy emphasis-strong figures-table text-white">{value}</dd>
-      <dd className="mt-1 text-pretty type-navigation-detail text-dialog-hint">{explanation}</dd>
+      <dd className="mt-(--layout-xs) type-navigation-copy emphasis-strong figures-table text-white">{value}</dd>
+      <dd className="mt-(--layout-xs) text-pretty type-navigation-detail text-dialog-hint">{explanation}</dd>
     </div>
   );
 }
@@ -1189,7 +1189,7 @@ function CacheStat({
 // labelled data instead of one faint unlabelled sentence.
 function Meta({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-1.5" title={title}>
+    <div className="flex min-w-0 items-baseline gap-(--layout-compact)" title={title}>
       <dt className="shrink-0 type-navigation-detail text-dialog-hint">{label}</dt>
       <dd className="min-w-0 break-all type-navigation-detail emphasis-strong text-white">{value}</dd>
     </div>
@@ -1288,19 +1288,19 @@ export function NavigatorSkeleton() {
             {/* Mirrors `SessionRow` — the SAME grid, the same leading edge, the same
                 trailing column — because a skeleton that stands anywhere else is a
                 layout jump the user pays for on every cold open. It used to carry an
-                `invisible` chevron and `px-3`, indenting its bars 32px in a list whose
+                `invisible` chevron and `px-(--layout-md)`, indenting its bars 32px in a list whose
                 real rows started their titles at 8px. */}
             <div>
               {rows.map((width, row) => (
                 <div
                   key={row}
-                  className={`flex min-h-12 w-full items-center py-1.5 [&+&]:border-t [&+&]:border-edge mouse:min-h-8 mouse:py-1 ${LIST_EDGE}`}
+                  className={`flex min-h-12 w-full items-center py-(--layout-compact) [&+&]:border-t [&+&]:border-edge mouse:min-h-8 mouse:py-(--layout-xs) ${LIST_EDGE}`}
                 >
-                  <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1 mouse:@3xl:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4.5rem_7.25rem_6rem] mouse:@3xl:gap-y-0">
+                  <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-(--layout-md) gap-y-(--layout-xs) mouse:@3xl:grid-cols-[minmax(0,1fr)_5.5rem_4.5rem_4.5rem_7.25rem_6rem] mouse:@3xl:gap-y-0">
                     <span className="col-start-1 row-start-1 mouse:@3xl:col-start-auto mouse:@3xl:row-start-auto">
                       <SkeletonBar type="type-navigation-caption" width={width} baz="h-2.5" tone="bg-muted/30" />
                     </span>
-                    <span className="col-start-1 row-start-2 flex items-center gap-x-2 mouse:@3xl:contents">
+                    <span className="col-start-1 row-start-2 flex items-center gap-x-(--layout-gap) mouse:@3xl:contents">
                       <SkeletonBar type="type-navigation-badge" width="w-14" baz="h-1.5" tone="bg-muted/20" />
                       <SkeletonBar type="type-navigation-badge" width="w-10" baz="h-1.5" tone="bg-muted/20" />
                     </span>

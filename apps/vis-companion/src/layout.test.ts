@@ -1,8 +1,8 @@
 import { globSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 
-const sources = globSync(['src/**/*.{ts,tsx,css}'], {
-  exclude: ['**/*.test.*', 'src/prototypes/**', 'src/look/**', 'src/dev/story-data.ts'],
+const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
+  exclude: ['**/*.test.*', 'src/dev/story-data.ts'],
 }).map((file) => ({ file, source: readFileSync(file, 'utf8') }));
 
 it('defines shared layout values in layout.css', () => {
@@ -23,15 +23,16 @@ it('defines shared layout values in layout.css', () => {
   expect([...missing]).toEqual([]);
 });
 
-it('uses shared gutters for responsive edges and settings rows', () => {
+it('uses the layout catalog for spacing across Companion', () => {
   const local: string[] = [];
+  const spacing = /(?<![\w-])-?(?:[mp][xyltrbse]?|gap(?:-[xy])?|space-[xy])-(?:[1-9]\d*(?:\.\d+)?|0\.\d+|px|\[[^\]]+\]|\(--(?!layout-|text-)[^)]+\))(?![\w-])/;
+  const literal = /(?:^|[;{\s])(?:(?:margin|padding)(?:-[a-z-]+|[A-Z]\w*)?|(?:row-|column-)?gap|rowGap|columnGap)\s*:\s*['"]?(?:0\s+)*-?(?:[1-9]|0?\.\d)/;
   for (const { file, source } of sources) {
-    const settings = file.startsWith('src/screens/settings/') || file === 'src/screens/SettingsScreen.tsx';
+    if (file === 'src/layout.css') continue;
     source.split('\n').forEach((line, index) => {
       if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
-      const responsive = /(?<![\w-])([mp][xlr]?)-3\b.*\bsm:\1-4\b/;
-      const fixed = /(?<![\w-])[mp][xlr]?-[34]\b/;
-      if (responsive.test(line) || (settings && fixed.test(line))) local.push(`${file}:${index + 1}`);
+      const match = line.match(spacing) ?? line.match(literal);
+      if (match) local.push(`${file}:${index + 1} ${match[0]}`);
     });
   }
   expect(local).toEqual([]);

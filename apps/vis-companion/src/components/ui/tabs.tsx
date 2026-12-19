@@ -24,8 +24,8 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
   const list = (
     <div role="tablist" aria-label={label || 'Tabs'} className={cn(
       'flex min-w-0 overflow-x-auto',
-      bar ? 'flex-1' : 'gap-1 border-b border-edge-strong',
-      digest && 'gap-4 @lg:gap-5',
+      bar ? 'flex-1' : 'gap-(--layout-xs) border-b border-edge-strong',
+      digest && 'gap-(--layout-lg) @lg:gap-(--layout-xl)',
     )}>
       {choices.map((choice, index) => (
         <ButtonBase
@@ -42,16 +42,16 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
           title={choice.hint}
           className={cn(
             'app-focus-ring shrink-0 face-app type-control-detail',
-            !digest && 'px-3',
-            choice.icon && 'inline-flex items-center gap-1.5',
+            !digest && 'px-(--layout-md)',
+            choice.icon && 'inline-flex items-center gap-(--layout-compact)',
             choice.icon ? 'hover:[&_svg]:text-accent-ink' : 'hover:text-accent-ink',
             bar?.tabClassName,
             bar
               ? index === selectedAt
                 ? 'bg-accent emphasis-strong text-accent-foreground'
                 : 'text-dialog-hint'
-              : cn('border-b border-transparent text-dialog-hint', !digest && 'py-2', index === selectedAt && 'border-accent text-fg'),
-            digest && 'min-h-6 flex-none flex-row gap-1 whitespace-nowrap @lg:min-h-7 p-0 type-digest-tab rhythm-tab [&_svg]:size-3 @lg:[&_svg]:size-3.5',
+              : cn('border-b border-transparent text-dialog-hint', !digest && 'py-(--layout-sm)', index === selectedAt && 'border-accent text-fg'),
+            digest && 'min-h-6 flex-none flex-row gap-(--layout-xs) whitespace-nowrap @lg:min-h-7 p-0 type-digest-tab rhythm-tab [&_svg]:size-3 @lg:[&_svg]:size-3.5',
             digest && index === selectedAt && 'border-current emphasis-heading',
             digest && choice.id === 'failures' && 'text-err-ink',
             digest && index < choices.length - 1 &&
@@ -80,7 +80,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
     </div>
   );
   return (
-    <div data-slot="tabs" className={cn('min-w-0 space-y-3', digest && '@container', className)}>
+    <div data-slot="tabs" className={cn('min-w-0 space-y-(--layout-md)', digest && '@container', className)}>
       {plain ? null : bar ? <header className={bar.className}>{list}{bar.actions}</header> : list}
       {(plain || selectedAt >= 0) && (
         <div id={id} role={plain ? undefined : 'tabpanel'} className={cn('min-w-0', panelClassName)} aria-labelledby={plain ? undefined : `${id}-${selectedAt}`}>

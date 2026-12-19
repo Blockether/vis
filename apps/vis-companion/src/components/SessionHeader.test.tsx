@@ -16,7 +16,7 @@ describe('SessionHeader', () => {
   it('keeps the title compact above a composer-strength divider on touch and mouse', () => {
     render(<SessionHeader model={model} commands={{ toggleArtifacts: vi.fn() }} />);
     expect(screen.getByRole('banner')).toHaveClass('box-content', 'min-h-11', 'mouse:min-h-9', 'border-b', 'border-edge');
-    expect(screen.getByRole('heading').closest('[data-session-title]')?.parentElement).toHaveClass('py-1', 'mouse:py-0');
+    expect(screen.getByRole('heading').closest('[data-session-title]')?.parentElement).toHaveClass('py-(--layout-xs)', 'mouse:py-0');
   });
 
   // User request: like Codex, the session menu opens from a down chevron beside the title,

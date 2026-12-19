@@ -23,7 +23,7 @@ export const THINKING_LABEL = `face-app type-control-detail ${BAND_NAME} text-di
  * The back action and the sidebar toggle share this box. The glyph uses
  * the page ink so the navigation bar keeps the band's own fill.
  */
-export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent pl-[env(safe-area-inset-left)] text-white transition-[color,transform,translate,scale,rotate] duration-150 enabled:hover:text-accent-ink active:scale-[0.96] motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
+export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent pl-(--layout-safe-left) text-white transition-[color,transform,translate,scale,rotate] duration-150 enabled:hover:text-accent-ink active:scale-[0.96] motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
 
 // The frame and focus ring are the same for single-line and multiline fields.
-export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-2 face-app type-control-detail text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';
+export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-(--layout-sm) face-app type-control-detail text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';

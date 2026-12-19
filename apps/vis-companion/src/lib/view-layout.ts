@@ -2,7 +2,7 @@ import viewSchema from '../../../../contract/schema/view.json';
 import type { ViewFlexLayout, ViewGap, ViewSize } from './view';
 
 export const LAYOUT_GAP: Record<ViewGap, string> = {
-  none: '0px', xs: '0.25rem', sm: '0.5rem', md: '1rem', lg: '1.5rem',
+  none: '0px', xs: 'var(--layout-xs)', sm: 'var(--layout-sm)', md: 'var(--layout-lg)', lg: 'var(--layout-xxl)',
 };
 
 export const GRID_TRACK: Record<ViewSize, string> = { xs: '10rem', sm: '14rem', md: '18rem', lg: '24rem' };

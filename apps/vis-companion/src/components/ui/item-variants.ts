@@ -2,15 +2,15 @@ import { cva } from 'class-variance-authority';
 
 // ListRow: unframed uses default, framed uses outline. Regular uses default, compact uses sm.
 export const itemVariants = cva(
-  'flex w-full min-w-0 items-center gap-2 text-left transition-colors duration-150 enabled:hover:text-accent-ink enabled:active:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none',
+  'flex w-full min-w-0 items-center gap-(--layout-gap) text-left transition-colors duration-150 enabled:hover:text-accent-ink enabled:active:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none',
   {
     variants: {
       variant: { default: '', outline: 'border' },
       size: {
-        default: 'min-h-12 py-2',
-        sm: 'relative min-h-9 py-0.5 after:absolute after:inset-x-0 after:-inset-y-1 after:content-[""] mouse:min-h-8 mouse:py-0 mouse:after:content-none',
+        default: 'min-h-12 py-(--layout-sm)',
+        sm: 'relative min-h-9 py-(--layout-hairline) after:absolute after:inset-x-0 after:-inset-y-1 after:content-[""] mouse:min-h-8 mouse:py-0 mouse:after:content-none',
       },
-      inset: { regular: 'px-(--layout-gutter)', 'live-view': 'px-(--live-view-inset)' },
+      inset: { regular: 'px-(--layout-gutter)', 'live-view': 'px-(--layout-live-inset)' },
       selected: { true: 'bg-panel-2', false: '' },
     },
     compoundVariants: [
@@ -23,13 +23,13 @@ export const itemVariants = cva(
 
 // ChoiceRow keeps its row, card and bare variants.
 export const itemChoiceVariants = cva(
-  'relative flex min-h-11 min-w-0 items-center gap-2 border text-left face-app type-control-detail transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
+  'relative flex min-h-11 min-w-0 items-center gap-(--layout-gap) border text-left face-app type-control-detail transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
   {
     variants: {
       variant: {
-        row: 'w-full px-2.5 py-1',
-        card: 'w-full px-3 py-2.5',
-        bare: '-ml-px w-fit max-w-full border-transparent py-1 text-white enabled:hover:text-accent-ink',
+        row: 'w-full px-(--layout-control) py-(--layout-xs)',
+        card: 'w-full px-(--layout-md) py-(--layout-control)',
+        bare: '-ml-(--layout-pixel) w-fit max-w-full border-transparent py-(--layout-xs) text-white enabled:hover:text-accent-ink',
       },
       checked: { true: '', false: '' },
     },
@@ -43,7 +43,7 @@ export const itemChoiceVariants = cva(
 
 // OptionRow: a rounded row inset in its list; the keyboard option gets a quiet fill. A mouse gets a dense row; touch keeps 36px.
 export const itemOptionVariants = cva(
-  'grid min-h-9 w-full gap-3 rounded-md px-2.5 py-1.5 mouse:min-h-6 mouse:py-0.5 text-left transition-colors duration-150 motion-reduce:transition-none',
+  'grid min-h-9 w-full gap-(--layout-md) rounded-md px-(--layout-control) py-(--layout-compact) mouse:min-h-6 mouse:py-(--layout-hairline) text-left transition-colors duration-150 motion-reduce:transition-none',
   {
     variants: {
       selected: {

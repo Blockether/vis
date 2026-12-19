@@ -20,5 +20,5 @@ export const MENU_WIDTH = PANEL_SIZES.menu.width;
 export const COMPACT_MENU = {
   width: 216,
   item: '[&_svg]:size-3',
-  separator: 'mx-2 border-edge',
+  separator: 'mx-(--layout-sm) border-edge',
 } as const;

@@ -177,12 +177,12 @@ export function AutomationsBoard({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error && (
-        <div className="px-3 pt-3">
+        <div className="px-(--layout-md) pt-(--layout-md)">
           <Alert variant="destructive">{error}</Alert>
         </div>
       )}
       {notice && (
-        <div className="px-3 pt-3">
+        <div className="px-(--layout-md) pt-(--layout-md)">
           <Alert variant="success">{notice}</Alert>
         </div>
       )}
@@ -219,13 +219,13 @@ export function AutomationsBoard({
         // Rules only between rows: the band and the column draw the rules at its edges.
         <div className="min-h-0 flex-1 divide-y divide-edge overflow-y-auto" aria-busy={!list && !error}>
           {list?.automations.length === 0 && (
-            <p className="py-4 text-center">
+            <p className="py-(--layout-lg) text-center">
               <Text variant="description">No automations on this machine.</Text>
             </p>
           )}
           {list?.automations.map((automation) => (
             // The row opens the details. Edit opens the form at once.
-            <div key={automation.id} className="flex items-center pr-2">
+            <div key={automation.id} className="flex items-center pr-(--layout-sm)">
               <Item
                 className="min-w-0 flex-1"
                 disabled={busy}
@@ -257,7 +257,7 @@ export function AutomationsBoard({
             </div>
           ))}
           {!list && error && (
-            <div className="p-3">
+            <div className="p-(--layout-md)">
               <Button variant="meta-picker" disabled={busy} onClick={refresh}>
                 Retry
               </Button>
@@ -372,12 +372,12 @@ function AutomationDetail({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-        <div className="flex items-start gap-2">
+      <div className="min-h-0 flex-1 space-y-(--layout-lg) overflow-y-auto p-(--layout-md)">
+        <div className="flex items-start gap-(--layout-gap)">
           <Button size="icon" aria-label="Back to automations" variant="outline" disabled={busy} onClick={onBack}>
             <ChevronIcon back className="size-3.5" />
           </Button>
-          <div className="min-w-0 flex-1 space-y-1 pt-1.5 mouse:pt-1">
+          <div className="min-w-0 flex-1 space-y-(--layout-xs) pt-(--layout-compact) mouse:pt-(--layout-xs)">
             <p role="status" className="face-app type-detail text-dialog-hint">
               {pendingEnabled === null
                 ? (automation.enabled ? 'On' : 'Paused')
@@ -387,7 +387,7 @@ function AutomationDetail({
               {automation.name}
             </h2>
           </div>
-          <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center gap-2 mouse:gap-1">
+          <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
             <Button
               size="icon"
               aria-label="Run now"
@@ -421,11 +421,11 @@ function AutomationDetail({
           </div>
         </div>
         {replacing && (
-          <div className="space-y-3">
+          <div className="space-y-(--layout-md)">
             <Alert variant="warning">
               {`The current ${replacing} secret stops working at once. Update every ${replacing === 'webhook' ? 'sender' : 'receiver'} that uses it.`}
             </Alert>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-(--layout-md)">
               <Button variant="destructive" disabled={busy} onClick={() => createSecret(replacing)}>
                 Replace {replacing} secret now
               </Button>
@@ -436,11 +436,11 @@ function AutomationDetail({
           </div>
         )}
         {secret && (
-          <div className="space-y-3">
+          <div className="space-y-(--layout-md)">
             <Alert variant="warning" title={`New ${secret.kind} secret`}>
               Copy this secret now. Vis does not show it again.
             </Alert>
-            <div className="flex items-start gap-2">
+            <div className="flex items-start gap-(--layout-gap)">
               <code className="min-w-0 flex-1 select-all break-all face-app type-copy text-white">
                 {secret.secret}
               </code>
@@ -451,7 +451,7 @@ function AutomationDetail({
             </Button>
           </div>
         )}
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 face-app type-detail">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-(--layout-lg) gap-y-(--layout-gap) face-app type-detail">
           {owner && (
             <Fact label="Owner">
               From extension {owner.extension} · key {owner.key}
@@ -472,7 +472,7 @@ function AutomationDetail({
           <Fact label="Model">{modelLabel(automation)}</Fact>
           {webhookUrl && (
             <Fact label="Webhook">
-              <span className="flex items-start gap-2">
+              <span className="flex items-start gap-(--layout-gap)">
                 <span className="min-w-0 flex-1 break-all">{webhookUrl}</span>
                 <CopyButton value={webhookUrl} label="Copy webhook address" />
               </span>
@@ -485,7 +485,7 @@ function AutomationDetail({
           </p>
         )}
         {secretKinds.length > 0 && (
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-(--layout-md)">
             {secretKinds.map((kind) => (
               <Button
                 key={kind}
@@ -501,25 +501,25 @@ function AutomationDetail({
         {owner && (
           <Text as="p" variant="description">Edit the extension to change this automation.</Text>
         )}
-        <section className="space-y-2">
+        <section className="space-y-(--layout-sm)">
           <h3 className="face-app type-detail emphasis-strong text-white">{owner ? 'Task' : 'Prompt'}</h3>
           <pre className="whitespace-pre-wrap break-words face-app type-copy text-white">
             {automation.prompt}
           </pre>
         </section>
-        <section className="space-y-2">
+        <section className="space-y-(--layout-sm)">
           <h3 className="face-app type-detail emphasis-strong text-white">Recent runs</h3>
           {runsError && <Alert variant="destructive">{runsError}</Alert>}
           {!runs && !runsError && (
-            <Text as="p" variant="description" role="status" className="py-4 text-center">Loading runs…</Text>
+            <Text as="p" variant="description" role="status" className="py-(--layout-lg) text-center">Loading runs…</Text>
           )}
-          {runs?.length === 0 && <Text as="p" variant="description" className="py-4 text-center">No runs yet.</Text>}
+          {runs?.length === 0 && <Text as="p" variant="description" className="py-(--layout-lg) text-center">No runs yet.</Text>}
           {runs && runs.length > 0 && (
             <ul className="border-t border-edge-strong">
               {runs.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-start gap-2 border-b border-edge py-2 face-app type-detail"
+                  className="flex items-start gap-(--layout-gap) border-b border-edge py-(--layout-sm) face-app type-detail"
                 >
                   <RunStatusIcon status={item.status} />
                   <span className="min-w-0 flex-1">

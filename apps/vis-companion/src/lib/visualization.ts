@@ -4,8 +4,11 @@ import { VISUALIZATION_SETTINGS } from './visualization-settings';
 // Put the policy before every byte of the fragment, even a malformed head.
 // The isolated frame cannot inherit typography from the app document.
 export function visualizationPage(html: string): string {
-  const font = getComputedStyle(document.documentElement).getPropertyValue('--visualization-font');
-  return VISUALIZATION_SHELL.replace('var(--visualization-font)', () => font.replace(/[<>]/g, '')) + html;
+  const style = getComputedStyle(document.documentElement);
+  const font = style.getPropertyValue('--visualization-font');
+  return VISUALIZATION_SHELL
+    .replace('var(--visualization-font)', () => font.replace(/[<>]/g, ''))
+    .replace('var(--layout-visualization)', () => style.getPropertyValue('--layout-visualization').replace(/[<>]/g, '')) + html;
 }
 
 export const VISUALIZATION_SHELL = `<!doctype html>
@@ -14,7 +17,7 @@ export const VISUALIZATION_SHELL = `<!doctype html>
 <style>
   :root { color-scheme: light dark; font: var(--visualization-font); }
   :where(body, body *, body *::before, body *::after) { border-radius: 0px !important; }
-  body { margin: 0; padding: 8px; display: flow-root; }
+  body { margin: 0; padding: var(--layout-visualization); display: flow-root; }
   button, input, select { font: inherit; }
   body > section[data-variant] { min-width: 0; }
   img, svg, canvas { max-width: 100%; }

@@ -52,11 +52,11 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   return (
     <section
       aria-label="Subagents of this turn"
-      className="mb-1.5 border border-edge-strong bg-panel face-app type-team text-white"
+      className="mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
-      <div className="relative flex min-w-0 items-baseline gap-2 px-3 py-1">
+      <div className="relative flex min-w-0 items-baseline gap-(--layout-gap) px-(--layout-md) py-(--layout-xs)">
         <Button
           type="button"
           aria-expanded={open}
@@ -65,12 +65,12 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
           onClick={() => setOpen((value) => !value)}
           variant="team-fold"
         />
-        <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
           <ChevronIcon open={open} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
           <TeamLine agents={members} clock={clock} action={toggle} labelId={line} />
         </span>
       </div>
-      <CollapsibleContent id={body} open={open} className="max-h-[40dvh] space-y-2 overflow-y-auto border-t border-edge-strong px-3 sm:px-0">
+      <CollapsibleContent id={body} open={open} className="max-h-[40dvh] space-y-(--layout-sm) overflow-y-auto border-t border-edge-strong px-(--layout-md) sm:px-0">
         <TurnAgents agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
       </CollapsibleContent>
     </section>

@@ -755,7 +755,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
       </Button>
       {shapesOpen && (
         <DropdownMenuContent size="sm" label="Shapes" style={{ width: COMPACT_MENU.width }}
-          className="absolute bottom-full left-1/2 z-30 mb-6 max-w-[80cqw] -translate-x-1/2">
+          className="absolute bottom-full left-1/2 z-30 mb-(--layout-xxl) max-w-[80cqw] -translate-x-1/2">
           {figures.map((item) => (
             <DropdownMenuItem key={item.tool} size="sm" className={COMPACT_MENU.item}
               aria-label={item.label} aria-pressed={tool === item.tool} onSelect={() => onTool(item.tool)}>
@@ -774,7 +774,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
 export function ToolPicker(props: ToolPickerProps) {
   const { tool, onTool } = props;
   return (
-    <div role="group" aria-label="Drawing tools" className="flex items-center gap-[var(--tool-gap)]">
+    <div role="group" aria-label="Drawing tools" className="flex items-center gap-layout-tools">
       {TOOLS.map((item) => item.tool === 'shape' ? (
         <ShapePicker key={item.tool} {...props} />
       ) : (
@@ -809,7 +809,7 @@ export function HistoryButtons({
   onRedo: () => void;
 }) {
   return (
-    <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="History">
+    <div className="flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg)" role="group" aria-label="History">
       <Button
         type="button"
         size="icon"

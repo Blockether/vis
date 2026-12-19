@@ -69,10 +69,10 @@ function PictureFacts({ picture, alt, isBroken = false }: { picture: LivePicture
     <div
       role="img"
       aria-label={`${alt}, ${pictureFacts(picture)}, ${state}`}
-      className={`${PLATE} grid min-h-16 place-items-center p-3`}
+      className={`${PLATE} grid min-h-16 place-items-center p-(--layout-md)`}
       style={box}
     >
-      <span aria-hidden className="flex flex-col items-center gap-1 text-center face-app type-media-caption text-dialog-hint">
+      <span aria-hidden className="flex flex-col items-center gap-(--layout-xs) text-center face-app type-media-caption text-dialog-hint">
         <ImageIcon className="size-4" />
         <span>{pictureFacts(picture)}</span>
         <span className="text-white">{alt}</span>
@@ -85,12 +85,12 @@ function PictureFacts({ picture, alt, isBroken = false }: { picture: LivePicture
 /** The old and the new picture next to each other, each under its label. */
 function SideBySide({ node, before }: { node: LiveImageNode; before: LivePicture }) {
   return (
-    <div className="grid grid-cols-2 items-start gap-2">
-      <figure className="flex min-w-0 flex-col gap-1">
+    <div className="grid grid-cols-2 items-start gap-(--layout-gap)">
+      <figure className="flex min-w-0 flex-col gap-(--layout-xs)">
         <figcaption className={CAPTION}>Before</figcaption>
         <Picture picture={before} alt={`Before: ${node.alt}`} />
       </figure>
-      <figure className="flex min-w-0 flex-col gap-1">
+      <figure className="flex min-w-0 flex-col gap-(--layout-xs)">
         <figcaption className={CAPTION}>After</figcaption>
         <Picture picture={node} alt={`After: ${node.alt}`} />
       </figure>
@@ -128,10 +128,10 @@ function Swipe({ node, before }: { node: LiveImageNode; before: LivePicture }) {
         className="pointer-events-none absolute inset-0 h-full w-full object-contain"
         style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
       />
-      <span aria-hidden className={`pointer-events-none absolute left-2 top-2 bg-panel/85 px-1.5 py-0.5 ${CAPTION}`}>
+      <span aria-hidden className={`pointer-events-none absolute left-2 top-2 bg-panel/85 px-(--layout-compact) py-(--layout-hairline) ${CAPTION}`}>
         Before
       </span>
-      <span aria-hidden className={`pointer-events-none absolute right-2 top-2 bg-panel/85 px-1.5 py-0.5 ${CAPTION}`}>
+      <span aria-hidden className={`pointer-events-none absolute right-2 top-2 bg-panel/85 px-(--layout-compact) py-(--layout-hairline) ${CAPTION}`}>
         After
       </span>
       <input
@@ -172,7 +172,7 @@ function CompareModes({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex gap-1.5">
+    <div role="group" aria-label={label} className="flex gap-(--layout-compact)">
       {IMAGE_COMPARE_MODES.map((one) => (
         <Toggle key={one} pressed={one === mode} onClick={() => onMode(one)}>
           {one === 'side' ? <SideBySideIcon className="size-3.5" /> : <SwipeIcon className="size-3.5" />}
@@ -188,7 +188,7 @@ function PictureCompare({ node, before }: { node: LiveImageNode; before: LivePic
   const [mode, setMode] = useState<ImageCompareMode>('side');
   // The cell prints the label above; the modes stand at the start of the line under it.
   return (
-    <div className="flex flex-col gap-2" role="group" aria-label={`Compare ${node.alt}`}>
+    <div className="flex flex-col gap-(--layout-gap)" role="group" aria-label={`Compare ${node.alt}`}>
       <CompareModes mode={mode} onMode={setMode} label="Compare mode" />
       {mode === 'side' ? <SideBySide node={node} before={before} /> : <Swipe node={node} before={before} />}
     </div>

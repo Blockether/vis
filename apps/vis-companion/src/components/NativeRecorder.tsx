@@ -44,7 +44,7 @@ function Monitor({ capture, video }: { capture: Capture; video: boolean }) {
   return (
     <>
       {video && <video ref={player} autoPlay muted playsInline className="max-h-[50dvh] w-full" />}
-      <div className="flex items-center gap-3 text-accent">
+      <div className="flex items-center gap-(--layout-md) text-accent">
         <svg aria-hidden="true" viewBox="0 0 192 40" preserveAspectRatio="none" className="h-12 min-w-0 flex-1 fill-current">
           {levels.map((level, index) => (
             <rect key={index} x={index * 4} y={19 - level * 19} width={3} height={2 + level * 38} />
@@ -134,7 +134,7 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
         <Dialog variant="fit" paneClassName={source === 'audio' ? undefined : 'sm:max-w-2xl'} onOpenChange={cancel}>
           <DialogContent manageFocus title={preview ? 'Review recording' : `Recording ${source}`}
             onClose={cancel} closeLabel="Discard recording">
-            <div className="flex flex-col gap-3 p-4">
+            <div className="flex flex-col gap-(--layout-md) p-(--layout-lg)">
               {preview ? (
                 source === 'audio'
                   ? <audio controls src={preview.url} className="w-full" />
@@ -146,10 +146,10 @@ export function NativeRecorder({ audio, compactAudio, video, switchTo, maxAudioB
                 <p>Attaching this video switches the session to {switchTo}.</p>
               )}
               {failure && <p role="alert">{failure}</p>}
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-(--layout-gap)">
                 <Button type="button" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
                 {capture && (
-                  <Button type="button" className="inline-flex items-center justify-center gap-2 whitespace-nowrap" onClick={capture.stop}>
+                  <Button type="button" className="inline-flex items-center justify-center gap-(--layout-gap) whitespace-nowrap" onClick={capture.stop}>
                     <StopIcon className="size-3.5" /> Stop recording
                   </Button>
                 )}

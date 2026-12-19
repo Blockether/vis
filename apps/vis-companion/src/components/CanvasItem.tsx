@@ -37,7 +37,7 @@ const CANVAS_ADD_COMMENT_CLASS =
 
 // Keep the comment count visible.
 const CANVAS_COMMENTS_CLASS =
-  'h-5 min-w-5 gap-1 px-1 face-app type-media-caption emphasis-strong figures-table transition-colors duration-150 data-[canvas-talk=resolved]:aria-[expanded=false]:border-dashed';
+  'h-5 min-w-5 gap-(--layout-xs) px-(--layout-xs) face-app type-media-caption emphasis-strong figures-table transition-colors duration-150 data-[canvas-talk=resolved]:aria-[expanded=false]:border-dashed';
 
 // The selection surface follows the shape of the item.
 const CANVAS_SELECT_CLASS =
@@ -78,9 +78,9 @@ const TITLE_SIZE: Record<CanvasSize, string> = {
   large: 'type-media-title',
 };
 const PAD: Record<CanvasSize, string> = {
-  small: 'px-2.5 py-2',
-  medium: 'px-3 py-2.5',
-  large: 'px-4 py-3.5',
+  small: 'px-(--layout-control) py-(--layout-sm)',
+  medium: 'px-(--layout-md) py-(--layout-control)',
+  large: 'px-(--layout-lg) py-(--layout-wide)',
 };
 /** A `text` item is a heading: its size is the size of its words. */
 const HEADING_SIZE: Record<CanvasSize, string> = {
@@ -125,11 +125,11 @@ function ItemPicture({ picture, isLoose = false }: { picture: LiveCanvasPicture;
     picture.width && picture.height
       ? Math.min(2.4, Math.max(1, picture.width / picture.height))
       : 16 / 9;
-  const edge = isLoose ? 'mt-2 w-full border' : 'border-b';
+  const edge = isLoose ? 'mt-(--layout-sm) w-full border' : 'border-b';
   if (!src) {
     return (
       <span
-        className={`flex items-center gap-1.5 ${edge} border-[var(--cv-edge)] px-3 py-2 text-left type-media-caption ${HINT}`}
+        className={`flex items-center gap-(--layout-compact) ${edge} border-[var(--cv-edge)] px-(--layout-md) py-(--layout-sm) text-left type-media-caption ${HINT}`}
       >
         <ImageIcon className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{picture.alt}</span>
@@ -163,7 +163,7 @@ function ItemMedia({ media }: { media: LiveCanvasMedia }) {
 function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
   const [isStarted, setIsStarted] = useState(false);
   const isVideo = media.kind === 'video';
-  const frame = cn('pointer-events-auto mt-2 w-full border border-field-edge', isVideo ? 'aspect-video bg-black' : 'h-8');
+  const frame = cn('pointer-events-auto mt-(--layout-sm) w-full border border-field-edge', isVideo ? 'aspect-video bg-black' : 'h-8');
   if (isStarted) {
     return isVideo ? (
       <video
@@ -179,7 +179,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={cn('block', frame)} controls autoPlay />
     );
   }
-  const playFrame = cn(frame, isVideo ? 'justify-center text-media-overlay' : ['gap-2 px-2', TEXT]);
+  const playFrame = cn(frame, isVideo ? 'justify-center text-media-overlay' : ['gap-(--layout-gap) px-(--layout-sm)', TEXT]);
   return (
     <Button
       type="button"
@@ -203,7 +203,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       <span
         className={
           isVideo
-            ? 'absolute inset-x-0 bottom-0 truncate px-2 py-1 type-media-caption text-media-overlay/80'
+            ? 'absolute inset-x-0 bottom-0 truncate px-(--layout-sm) py-(--layout-xs) type-media-caption text-media-overlay/80'
             : 'min-w-0 flex-1 truncate type-media-caption'
         }
       >
@@ -313,11 +313,11 @@ function TalkMark({
 function Badges({ badges }: { badges: string[] }) {
   if (badges.length === 0) return null;
   return (
-    <span className="mt-2 flex flex-wrap gap-1">
+    <span className="mt-(--layout-sm) flex flex-wrap gap-(--layout-xs)">
       {badges.map((badge) => (
         <span
           key={badge}
-          className={`min-w-0 max-w-full border border-[var(--cv-edge)] px-1.5 face-app type-media-caption [overflow-wrap:anywhere] ${HINT}`}
+          className={`min-w-0 max-w-full border border-[var(--cv-edge)] px-(--layout-compact) face-app type-media-caption [overflow-wrap:anywhere] ${HINT}`}
         >
           {badge}
         </span>
@@ -333,7 +333,7 @@ function Badges({ badges }: { badges: string[] }) {
 function FarTitle({
   card,
   mark,
-  place = 'px-3',
+  place = 'px-(--layout-md)',
   titleClass = TITLE,
 }: {
   card: LiveCanvasCard;
@@ -346,7 +346,7 @@ function FarTitle({
   return (
     <span
       aria-hidden="true"
-      className={`absolute inset-0 hidden items-center overflow-hidden [[data-canvas][data-far=true]_&]:flex ${isTight ? 'gap-2' : 'gap-3'} ${place}`}
+      className={`absolute inset-0 hidden items-center overflow-hidden [[data-canvas][data-far=true]_&]:flex ${isTight ? 'gap-(--layout-gap)' : 'gap-(--layout-md)'} ${place}`}
     >
       {card.icon && <AppIcon name={card.icon} className={`shrink-0 ${isTight ? 'size-5' : 'size-6'} ${INK}`} />}
       {card.tone && mark(card.tone, isTight ? 'size-5' : 'size-6')}
@@ -374,11 +374,11 @@ function Heading({
   titleClass: string;
 }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className="flex min-w-0 items-center gap-(--layout-compact)">
       {card.icon && <AppIcon name={card.icon} className={`size-3.5 shrink-0 ${INK}`} />}
       {card.tone && mark(card.tone)}
       <span className={`min-w-0 truncate emphasis-heading ${titleClass}`}>{card.title}</span>
-      {card.meta && <ItemMeta meta={card.meta} className="ml-auto max-w-[45%] pl-2" />}
+      {card.meta && <ItemMeta meta={card.meta} className="ml-auto max-w-[45%] pl-(--layout-sm)" />}
     </span>
   );
 }
@@ -391,7 +391,7 @@ function ItemText({ text, className = TEXT }: { text: string; className?: string
   return (
     <div
       data-canvas-text=""
-      className={`mt-1 min-w-0 [overflow-wrap:anywhere] [&_a]:pointer-events-auto [&_button]:pointer-events-auto ${className}`}
+      className={`mt-(--layout-xs) min-w-0 [overflow-wrap:anywhere] [&_a]:pointer-events-auto [&_button]:pointer-events-auto ${className}`}
     >
       <Markdown compact nested>
         {text}
@@ -414,7 +414,7 @@ function CardFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }
           {card.media && <ItemMedia media={card.media} />}
           <span className={`block ${NEAR}`}><Badges badges={card.badges} /></span>
         </span>
-        <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-3 pt-2' : undefined} />
+        <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-(--layout-md) pt-(--layout-sm)' : undefined} />
       </span>
       {card.progress !== undefined && (
         <span className="absolute inset-x-0 bottom-0 block">
@@ -444,7 +444,7 @@ function NoteFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }
       />
       <span className="relative block">
         {card.picture && <span className={`block ${NEAR}`}><ItemPicture picture={card.picture} /></span>}
-        <span className={`block ${PAD[card.size]} pb-4 ${MOVES}`}>
+        <span className={`block ${PAD[card.size]} pb-(--layout-lg) ${MOVES}`}>
           <span className={`block ${NEAR}`}>
             <Heading card={card} mark={mark} titleClass={`${TITLE_SIZE[card.size]} ${TITLE}`} />
             {card.text && <ItemText text={card.text} />}
@@ -452,11 +452,11 @@ function NoteFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }
           {card.media && <ItemMedia media={card.media} />}
           <span className={`block ${NEAR}`}>
             <Badges badges={card.badges} />
-            {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-2 h-[3px]" />}
+            {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-(--layout-sm) h-[3px]" />}
           </span>
         </span>
       </span>
-      <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-3 pt-2' : undefined} />
+      <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-(--layout-md) pt-(--layout-sm)' : undefined} />
     </>
   );
 }
@@ -465,7 +465,7 @@ function NoteFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }
 function TextFace({ card }: { card: LiveCanvasCard }) {
   return (
     <span className={`block ${MOVES}`}>
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 items-center gap-(--layout-gap)">
         {card.icon && <AppIcon name={card.icon} className={`size-4 shrink-0 ${INK}`} />}
         <span
           className={`min-w-0 [overflow-wrap:anywhere] ${HEADING_SIZE[card.size]} ${card.color ? INK : TITLE}`}
@@ -480,7 +480,7 @@ function TextFace({ card }: { card: LiveCanvasCard }) {
       {(card.badges.length > 0 || card.progress !== undefined) && (
         <span className={`block ${NEAR}`}>
           <Badges badges={card.badges} />
-          {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-2 h-[3px]" />}
+          {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-(--layout-sm) h-[3px]" />}
         </span>
       )}
     </span>
@@ -491,7 +491,7 @@ function TextFace({ card }: { card: LiveCanvasCard }) {
 function ShapeFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark }) {
   return (
     <span className={`relative flex min-w-0 max-w-full flex-col items-center text-center ${MOVES}`}>
-      <span className={`flex min-w-0 max-w-full items-center gap-1.5 ${NEAR}`}>
+      <span className={`flex min-w-0 max-w-full items-center gap-(--layout-compact) ${NEAR}`}>
         {card.icon && <AppIcon name={card.icon} className={`size-3.5 shrink-0 ${INK}`} />}
         {card.tone && mark(card.tone)}
         <span className={`min-w-0 emphasis-heading [overflow-wrap:anywhere] ${TITLE_SIZE[card.size]} ${TITLE}`}>
@@ -505,7 +505,7 @@ function ShapeFace({ card, mark }: { card: LiveCanvasCard; mark: CanvasToneMark 
       {(card.badges.length > 0 || card.progress !== undefined) && (
         <span className={`flex max-w-full flex-col items-center ${NEAR}`}>
           <Badges badges={card.badges} />
-          {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-1.5 h-[3px] w-14 max-w-full" />}
+          {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-(--layout-compact) h-[3px] w-14 max-w-full" />}
         </span>
       )}
     </span>
@@ -661,7 +661,7 @@ function Item({
           <FarTitle
             card={card}
             mark={mark}
-            place="pointer-events-none justify-center px-2"
+            place="pointer-events-none justify-center px-(--layout-sm)"
           />
         )}
         {/* The camera sets the scale variables on the frame. The words do not use them,
@@ -673,11 +673,11 @@ function Item({
           {kind === 'text' && <TextFace card={card} />}
           {isShape && <ShapeFace card={card} mark={mark} />}
           {isFrame && (
-            <div data-canvas-head="" className="relative px-3 pb-2 pt-2.5">
+            <div data-canvas-head="" className="relative px-(--layout-md) pb-(--layout-sm) pt-(--layout-control)">
               <span className={`block ${NEAR} ${MOVES}`}>
                 <Heading card={card} mark={mark} titleClass={`${TITLE_SIZE[card.size]} ${TITLE}`} />
               </span>
-              <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-3 pt-2.5' : undefined} />
+              <FarTitle card={card} mark={mark} place={card.media ? 'items-start px-(--layout-md) pt-(--layout-control)' : undefined} />
               {card.text && <ItemText text={card.text} className={`${HINT} ${NEAR}`} />}
               {(card.picture || card.media) && (
                 <span className="block max-w-80">
@@ -688,7 +688,7 @@ function Item({
               {(card.badges.length > 0 || card.progress !== undefined) && (
                 <span className={`block ${NEAR} ${MOVES}`}>
                   <Badges badges={card.badges} />
-                  {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-2 h-[3px]" />}
+                  {card.progress !== undefined && <ItemProgress value={card.progress} className="mt-(--layout-sm) h-[3px]" />}
                 </span>
               )}
             </div>
@@ -709,7 +709,7 @@ function Item({
       {card.caption && (
         <div
           data-canvas-caption=""
-          className={`pt-1.5 text-center type-media-caption text-dialog-hint [overflow-wrap:anywhere] ${NEAR}`}
+          className={`pt-(--layout-compact) text-center type-media-caption text-dialog-hint [overflow-wrap:anywhere] ${NEAR}`}
         >
           {card.caption}
         </div>

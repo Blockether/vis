@@ -18,7 +18,7 @@ function MediaVersion({
     ? source.url
     : 'data' in source ? `data:${source.media_type};base64,${source.data}` : undefined;
   return (
-    <div role="group" aria-label={name} className="min-w-0 space-y-2 border border-code-edge bg-code p-2">
+    <div role="group" aria-label={name} className="min-w-0 space-y-(--layout-sm) border border-code-edge bg-code p-(--layout-sm)">
       {version && <p className="face-app type-media-caption text-dialog-hint">{version}</p>}
       {src ? (
         kind === 'audio' ? (
@@ -37,7 +37,7 @@ function MediaVersion({
 
 export function MediaNodeView({ node }: { node: LiveMediaNode }) {
   return node.before ? (
-    <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+    <div className="grid min-w-0 gap-(--layout-gap) sm:grid-cols-2">
       <MediaVersion source={node.before} kind={node.kind} alt={node.alt} version="Before" />
       <MediaVersion source={node} kind={node.kind} alt={node.alt} version="After" />
     </div>

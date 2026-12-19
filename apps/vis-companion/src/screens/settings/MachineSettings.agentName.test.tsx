@@ -50,23 +50,26 @@ it('hides the gateway agent name but keeps other text settings', async () => {
   await open();
   expect(screen.queryByText('Agent name')).not.toBeInTheDocument();
 });
-it('shows Save only after the display name changes', async () => {
+it('keeps a changed name local until leave and skips a reverted draft', async () => {
+  const save = vi.spyOn(GatewayClient.prototype, 'setSetting');
   const field = await open();
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-  fireEvent.focus(field);
+  field.focus();
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
 
   fireEvent.change(field, { target: { value: 'Grace' } });
-  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
 
   fireEvent.change(field, { target: { value: 'Ada' } });
+  fireEvent.blur(field);
+  expect(save).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
 });
 
-it('saves explicitly to this gateway and adopts its normalized response', async () => {
+it('saves on blur to this gateway and adopts its normalized response', async () => {
   let finish!: (value: typeof setting) => void;
   const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockImplementation(function (
     this: GatewayClient,
@@ -81,10 +84,10 @@ it('saves explicitly to this gateway and adopts its normalized response', async 
   expect(field).toHaveAttribute('maxlength', '80');
   fireEvent.change(field, { target: { value: '  Grace  ' } });
   expect(save).not.toHaveBeenCalled();
-  fireEvent.submit(field.closest('form')!);
+  fireEvent.blur(field);
   expect(save).toHaveBeenCalledExactlyOnceWith('display_name', 'value', '  Grace  ');
   expect(field).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  expect(field.closest('form')).toHaveAttribute('aria-busy', 'true');
   finish({ ...setting, value: 'Grace' });
   await waitFor(() =>
     expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue('Grace'),
@@ -98,18 +101,21 @@ it('cancels a draft, rejects a blank name locally and retries a failed write', a
     .mockResolvedValueOnce({ ...setting, value: 'Grace' });
   const field = await open();
   fireEvent.change(field, { target: { value: 'Other' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.keyDown(field, { key: 'Escape' });
   expect(field).toHaveValue('Ada');
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: '   ' } });
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.blur(field);
+  expect(save).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: 'Grace' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.blur(field);
   await screen.findByText('Gateway could not save the name; retry.');
   expect(field).toHaveValue('Grace');
   expect(field).not.toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.pointerDown(document.body);
+  expect(save).toHaveBeenCalledTimes(1);
+  fireEvent.submit(field.closest('form')!);
   await waitFor(() =>
     expect(screen.queryByText('Gateway could not save the name; retry.')).toBeNull(),
   );

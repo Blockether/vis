@@ -280,11 +280,11 @@ export function QrScannerView({
 
         {waiting && (
           <div
-            className="absolute inset-0 grid place-items-center bg-black/70 px-6"
+            className="absolute inset-0 grid place-items-center bg-black/70 px-(--layout-xxl)"
             role="status"
             aria-live="polite"
           >
-            <div className="flex flex-col items-center gap-2 text-center">
+            <div className="flex flex-col items-center gap-(--layout-gap) text-center">
               <span className="face-app type-display text-accent">
                 <Spinner />
               </span>
@@ -295,7 +295,7 @@ export function QrScannerView({
         )}
 
         {phase === 'live' && (
-          <p className="absolute inset-x-0 bottom-4 px-6 text-center face-app type-caption text-white/85">
+          <p className="absolute inset-x-0 bottom-4 px-(--layout-xxl) text-center face-app type-caption text-white/85">
             <span className="text-accent">
               <Spinner />
             </span>{' '}
@@ -306,16 +306,16 @@ export function QrScannerView({
         )}
       </div>
 
-      <div className="space-y-2 border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
+      <div className="space-y-(--layout-sm) border-t border-edge-strong bg-panel px-(--layout-safe-left-md) pb-(--layout-safe-bottom-md) pr-(--layout-safe-right-md) pt-(--layout-md)">
         {error && (
           <p
-            className="border border-err/50 bg-err/10 px-3 py-2 face-app type-caption text-err"
+            className="border border-err/50 bg-err/10 px-(--layout-md) py-(--layout-sm) face-app type-caption text-err"
             role="status"
           >
             {error}
           </p>
         )}
-        <div className="flex gap-2">
+        <div className="flex gap-(--layout-gap)">
           <Button variant="outline" className="flex-1" onClick={onCancel}>
             Cancel
           </Button>

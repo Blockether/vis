@@ -70,22 +70,22 @@ function Trend({ values, label }: { values: number[]; label: string }) {
 
 function Figure({ label, value, delta, warn = false }: { label: string; value: string; delta?: string; warn?: boolean }) {
   return (
-    <div className="min-w-0 border border-edge px-2 py-1">
+    <div className="min-w-0 border border-edge px-(--layout-sm) py-(--layout-xs)">
       <div className="truncate text-muted">{label}</div>
       <div className={`truncate emphasis-strong ${warn ? 'text-err' : ''}`}>
         {value}
-        {delta ? <span className="ml-1 emphasis-regular text-muted">{delta}</span> : null}
+        {delta ? <span className="ml-(--layout-xs) emphasis-regular text-muted">{delta}</span> : null}
       </div>
     </div>
   );
 }
 
 function HeatCell({ value, peak, metric }: { value: number; peak: number; metric: HeatMetric }) {
-  if (!value) return <td className="border border-edge px-1.5 py-0.5 text-right text-muted">·</td>;
+  if (!value) return <td className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right text-muted">·</td>;
   const heat = peak > 0 ? Math.log1p(value) / Math.log1p(peak) : 0;
   return (
     <td
-      className="border border-edge px-1.5 py-0.5 text-right"
+      className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right"
       // At most 28% of the red: at 80% the number on it measured 3.56:1 in the dark
       // theme and 1.6:1 in the high-contrast theme.
       style={{ background: `color-mix(in srgb, var(--color-err) ${Math.round(8 + heat * 20)}%, transparent)` }}
@@ -113,7 +113,7 @@ function HeatRowView({
     <tr aria-current={current ? 'true' : undefined} className={current ? 'bg-accent/15' : undefined}>
       <th
         scope="row"
-        className={`max-w-40 truncate border border-edge px-1.5 py-0.5 text-left ${current ? 'emphasis-strong' : 'emphasis-regular'}`}
+        className={`max-w-40 truncate border border-edge px-(--layout-compact) py-(--layout-hairline) text-left ${current ? 'emphasis-strong' : 'emphasis-regular'}`}
         title={row.session ?? row.title}
       >
         {row.title}
@@ -121,7 +121,7 @@ function HeatRowView({
       {columns.map((column) => (
         <HeatCell key={column} value={row.values[column] ?? 0} peak={peak} metric={metric} />
       ))}
-      <td className="border border-edge px-1.5 py-0.5 text-right emphasis-strong">
+      <td className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right emphasis-strong">
         {metric === 'bytes' ? formatBytes(row.total) : row.total.toLocaleString()}
       </td>
     </tr>
@@ -234,14 +234,14 @@ export function PerfOverlay({
       aria-label={open ? 'Memory overlay' : undefined}
       className={`pointer-events-auto face-app type-caption ${
         open
-          ? 'flex h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] w-[calc(100dvw-env(safe-area-inset-left)-env(safe-area-inset-right)-1rem)] flex-col gap-2 overflow-hidden border border-dialog-edge bg-panel p-2 shadow-float'
+          ? 'flex h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] w-[calc(100dvw-env(safe-area-inset-left)-env(safe-area-inset-right)-1rem)] flex-col gap-(--layout-gap) overflow-hidden border border-dialog-edge bg-panel p-(--layout-sm) shadow-float'
           : anchor
             ? 'fixed -translate-y-1/2'
             : ''
       }`}
       style={anchor ? { left: anchor.left, top: anchor.top } : undefined}
     >
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-3 mouse:gap-y-2">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-md) mouse:gap-y-(--layout-gap)">
         {open ? <h2 className="min-w-0 flex-1 emphasis-strong">Memory</h2> : null}
         {/* Keep the same button mounted so one tap cannot collapse and reopen it. */}
         <Button
@@ -258,7 +258,7 @@ export function PerfOverlay({
           onClick={() => setOpen(!open)}
         >
           {open ? (
-            <span className="inline-flex items-center gap-2">
+            <span className="inline-flex items-center gap-(--layout-gap)">
               <MinusIcon className="size-5 mouse:size-4" />
               <span>Minimize</span>
             </span>
@@ -268,7 +268,7 @@ export function PerfOverlay({
           )}
         </Button>
         {open ? (
-          <div className="flex w-full flex-wrap gap-3 mouse:w-auto mouse:gap-2">
+          <div className="flex w-full flex-wrap gap-(--layout-md) mouse:w-auto mouse:gap-(--layout-gap)">
             <Button type="button" variant="ghost" size="sm" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
               {metric === 'bytes' ? 'Show items' : 'Show bytes'}
             </Button>
@@ -312,8 +312,8 @@ export function PerfOverlay({
       </header>
 
       {open ? (
-        <div role="region" aria-label="Memory details" tabIndex={0} className="min-h-0 flex-1 space-y-2 overflow-auto overscroll-contain">
-          <div className="grid grid-cols-4 gap-1">
+        <div role="region" aria-label="Memory details" tabIndex={0} className="min-h-0 flex-1 space-y-(--layout-sm) overflow-auto overscroll-contain">
+          <div className="grid grid-cols-4 gap-(--layout-xs)">
             <Figure
               label="JS heap"
               value={heap === null ? 'Not reported' : formatBytes(heap)}
@@ -353,21 +353,21 @@ export function PerfOverlay({
 
           <div className="overflow-auto">
             <table className="w-full border-collapse" aria-label="Memory by session">
-              <caption className="pb-1 text-left text-muted">
+              <caption className="pb-(--layout-xs) text-left text-muted">
                 What each cache holds per session ({metric === 'bytes' ? 'approximate bytes' : 'items'})
                 {heatmap.hidden ? `, ${heatmap.hidden} lighter ${heatmap.hidden === 1 ? 'session' : 'sessions'} not shown` : ''}
               </caption>
               <thead>
                 <tr>
-                  <th scope="col" className="border border-edge px-1.5 py-0.5 text-left">
+                  <th scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-left">
                     Session
                   </th>
                   {heatmap.columns.map((column) => (
-                    <th key={column} scope="col" className="border border-edge px-1.5 py-0.5 text-right">
+                    <th key={column} scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right">
                       {column}
                     </th>
                   ))}
-                  <th scope="col" className="border border-edge px-1.5 py-0.5 text-right">
+                  <th scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right">
                     Total
                   </th>
                 </tr>
@@ -446,7 +446,7 @@ export function mountPerfOverlay(): void {
   const host = document.createElement('div');
   host.id = 'vis-perf';
   host.className =
-    'pointer-events-none fixed inset-0 z-[2147483000] flex items-center justify-end pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]';
+    'pointer-events-none fixed inset-0 z-[2147483000] flex items-center justify-end pb-(--layout-safe-bottom-plus-sm) pl-(--layout-safe-left-plus-sm) pr-(--layout-safe-right-plus-sm) pt-(--layout-safe-top-plus-sm)';
   document.body.append(host);
   createRoot(host).render(<PerfOverlay />);
 }

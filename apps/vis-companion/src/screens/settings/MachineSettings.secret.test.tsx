@@ -45,7 +45,7 @@ function open() {
   return screen.findByText('Knowledge base token');
 }
 
-it('sets a secret through a masked field and keeps no typed text after Save', async () => {
+it('sets a secret through a masked field and keeps no typed text after blur', async () => {
   const save = vi.spyOn(GatewayClient.prototype, 'setSetting').mockResolvedValue(saved);
   await open();
   expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
@@ -56,16 +56,16 @@ it('sets a secret through a masked field and keeps no typed text after Save', as
   expect(field).toHaveAttribute('spellcheck', 'false');
   expect(field).toHaveAttribute('maxlength', '4096');
   expect(field).toHaveValue('');
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   fireEvent.change(field, { target: { value: '   ' } });
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-  fireEvent.change(field, { target: { value: 'tok-123' } });
   fireEvent.submit(field.closest('form')!);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: 'tok-123' } });
+  fireEvent.blur(field);
   expect(save).toHaveBeenCalledExactlyOnceWith('graphify_kb_token', 'value', 'tok-123');
   await screen.findByRole('button', { name: 'Replace' });
   expect(screen.queryByLabelText('Knowledge base token')).toBeNull();
-  // Focus stays in the row, not on the page body.
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Replace' })).toHaveFocus());
+  expect(screen.getByRole('button', { name: 'Replace' })).not.toHaveFocus();
   expect(document.body.innerHTML).not.toContain('tok-123');
   fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
   expect(screen.getByLabelText('Knowledge base token')).toHaveValue('');
@@ -78,7 +78,7 @@ it('cancels a typed secret and shows a save error without the value', async () =
   await open();
   fireEvent.click(screen.getByRole('button', { name: 'Set' }));
   fireEvent.change(screen.getByLabelText('Knowledge base token'), { target: { value: 'draft' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.keyDown(screen.getByLabelText('Knowledge base token'), { key: 'Escape' });
   expect(screen.queryByLabelText('Knowledge base token')).toBeNull();
   expect(screen.getByRole('button', { name: 'Set' })).toHaveFocus();
   fireEvent.click(screen.getByRole('button', { name: 'Set' }));

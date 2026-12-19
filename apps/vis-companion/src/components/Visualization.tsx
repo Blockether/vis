@@ -21,7 +21,7 @@ export function VisualizationPreview({ url, failed, open, source }: {
   return (
     <div className="min-w-0">
       {failed || !url ? (
-        <Text as="p" variant="description" className="p-3">
+        <Text as="p" variant="description" className="p-(--layout-md)">
           {failed ? 'Cannot load visualization.' : 'Loading visualization…'}
         </Text>
       ) : (
@@ -120,7 +120,7 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
 
   if (page === '') return <p role="alert">Could not load preview.</p>;
   return page ? (
-    <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden pb-[env(safe-area-inset-bottom)]' : 'contents'}>
+    <div className={fill ? 'flex min-h-0 flex-1 flex-col items-center overflow-hidden pb-(--layout-safe-bottom)' : 'contents'}>
       <div className={fill ? 'flex min-h-0 w-full flex-1 flex-col overflow-auto overscroll-contain' : 'contents'}>
         <iframe
           ref={frame}

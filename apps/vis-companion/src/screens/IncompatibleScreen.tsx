@@ -39,11 +39,11 @@ export function IncompatibleScreen({ compat, conn }: Props) {
   const gatewayStale = compat.upgrade === 'gateway';
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(2rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-6 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none sm:gap-6 sm:px-6 sm:py-8">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-(--layout-xl) px-(--layout-safe-left-md) pb-(--layout-safe-bottom-action) pr-(--layout-safe-right-md) pt-(--layout-xxl) transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none sm:gap-(--layout-xxl) sm:px-(--layout-xxl) sm:py-(--layout-action)">
       <header>
         <h1 className="type-display emphasis-display text-white">{compat.title}</h1>
-        <p className="mt-2 type-copy text-footer-strong">{compat.summary}</p>
-        <p className="mt-3 truncate face-app type-badge text-footer-muted">
+        <p className="mt-(--layout-sm) type-copy text-footer-strong">{compat.summary}</p>
+        <p className="mt-(--layout-md) truncate face-app type-badge text-footer-muted">
           {machineLabel(conn)}
         </p>
       </header>
@@ -77,9 +77,9 @@ export function IncompatibleScreen({ compat, conn }: Props) {
       {compat.remedy.length > 0 && (
         <section>
           <Text variant="band-label">How to fix it</Text>
-          <ul className="mt-2 divide-y divide-edge border-y border-edge">
+          <ul className="mt-(--layout-sm) divide-y divide-edge border-y border-edge">
             {compat.remedy.map((step) => (
-              <li key={step} className="break-words px-1 py-2.5 type-copy text-white">
+              <li key={step} className="break-words px-(--layout-xs) py-(--layout-control) type-copy text-white">
                 {step}
               </li>
             ))}
@@ -124,11 +124,11 @@ function ProtocolHalf({
 }) {
   return (
     <div
-      className={`min-w-0 p-3 ${isTrailing ? 'border-l border-edge' : ''} ${
+      className={`min-w-0 p-(--layout-md) ${isTrailing ? 'border-l border-edge' : ''} ${
         isStale ? 'bg-warn-surface' : ''
       }`}
     >
-      <div className="flex min-h-4 items-baseline justify-between gap-2">
+      <div className="flex min-h-4 items-baseline justify-between gap-(--layout-gap)">
         <span className="truncate face-app type-badge emphasis-brand casing-heading spacing-band text-footer-muted">
           {role}
         </span>
@@ -140,17 +140,17 @@ function ProtocolHalf({
       </div>
 
       <p
-        className={`mt-1 face-app type-page emphasis-display figures-table ${
+        className={`mt-(--layout-xs) face-app type-page emphasis-display figures-table ${
           isStale ? 'text-warn' : 'text-white'
         }`}
       >
         {protocol != null ? protocol : '—'}
       </p>
 
-      <p className="mt-1 truncate type-copy text-white">{name}</p>
+      <p className="mt-(--layout-xs) truncate type-copy text-white">{name}</p>
       <p className="truncate face-app type-badge text-footer-muted">{version}</p>
       {requires != null && (
-        <p className="mt-2 face-app type-badge text-footer-muted">
+        <p className="mt-(--layout-sm) face-app type-badge text-footer-muted">
           needs {requiresOf} ≥ {requires}
         </p>
       )}

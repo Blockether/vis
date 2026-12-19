@@ -58,8 +58,8 @@ export function LiveViewList({
         const isOpen = !folded.has(view.id);
         const summary = isOpen ? '' : runSummary(view.nodes);
         return (
-          <li key={view.id} className="min-w-0 border-b border-edge px-3" data-live-view={view.id}>
-            <span className="flex min-w-0 items-center gap-2">
+          <li key={view.id} className="min-w-0 border-b border-edge px-(--layout-md)" data-live-view={view.id}>
+            <span className="flex min-w-0 items-center gap-(--layout-gap)">
               <ToneMark tone={runTone(view.nodes)} />
               <CollapsibleTrigger
                 className="min-w-0 flex-1"
@@ -77,8 +77,8 @@ export function LiveViewList({
                 <span className="min-w-0 truncate type-copy emphasis-heading text-white">{view.title}</span>
               </CollapsibleTrigger>
             </span>
-            <div className="-mx-3 min-w-0">
-              <CollapsibleContent open={isOpen} className="pb-2">
+            <div className="-mx-(--layout-md) min-w-0">
+              <CollapsibleContent open={isOpen} className="pb-(--layout-sm)">
                 <LiveView views={[view]} client={client} sid={sid} inPanel />
               </CollapsibleContent>
             </div>
@@ -125,12 +125,12 @@ export function LivePanel({
     <aside aria-label="Live views" className="flex h-full min-h-0 min-w-0 flex-col bg-panel">
       {/* The height of the session header beside it: its rule and its close button
           continue the header's line. */}
-      <div className="box-content flex min-h-13 shrink-0 items-center gap-2 border-b border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))]">
+      <div className="box-content flex min-h-13 shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong pl-(--layout-md) pr-(--layout-safe-right-md)">
         {owners.length > 1 ? (
           <div
             role="tablist"
             aria-label="Extensions"
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            className="flex min-w-0 flex-1 items-center gap-(--layout-xs) overflow-x-auto"
             onKeyDown={selectByKey}
           >
             {owners.map((owner) => {

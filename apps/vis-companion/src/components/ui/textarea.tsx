@@ -11,7 +11,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
         ref={ref}
         rows={autoGrow ? 1 : undefined}
         data-slot="textarea"
-        className={cn(fieldClass, 'py-2', autoGrow ? 'min-h-8 max-h-40 resize-none field-sizing-content' : 'min-h-20 resize-y', className)}
+        className={cn(fieldClass, 'py-(--layout-sm)', autoGrow ? 'min-h-8 max-h-40 resize-none field-sizing-content' : 'min-h-20 resize-y', className)}
         {...props}
       />
     );

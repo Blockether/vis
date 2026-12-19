@@ -160,13 +160,13 @@ export function FloatingWindow({
           className={floatingWindowBarVariants({ mode })}
           onPointerDown={move}
         >
-          <Text variant="section" ink="inherit" as="span" className="min-w-0 flex-1 truncate self-center pl-3">
+          <Text variant="section" ink="inherit" as="span" className="min-w-0 flex-1 truncate self-center pl-(--layout-md)">
             {title}
           </Text>
           {actions}
           <CloseButton
             aria-label={`Close ${title.toLowerCase()}`}
-            className="mr-1 self-center"
+            className="mr-(--layout-xs) self-center"
             onClick={onClose}
           />
         </header>
@@ -181,7 +181,7 @@ export function FloatingWindow({
             onPointerDown={size}
             onKeyDown={sizeByKey}
           >
-            <svg viewBox="0 0 16 16" aria-hidden className="size-full p-0.5" fill="none" stroke="currentColor">
+            <svg viewBox="0 0 16 16" aria-hidden className="size-full p-(--layout-hairline)" fill="none" stroke="currentColor">
               <path d="M15 6 6 15M15 10l-5 5M15 14l-1 1" strokeWidth="1.5" />
             </svg>
           </div>

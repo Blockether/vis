@@ -182,7 +182,7 @@ function diffLineMarker(kind: ActivityDiffEvidence['lines'][number]['kind']): st
 function ActivityDiff({ diff }: { diff: ActivityDiffEvidence }) {
   return (
     <div
-      className="max-w-full overflow-x-auto overscroll-x-contain bg-code py-1 face-app type-trace-caption"
+      className="max-w-full overflow-x-auto overscroll-x-contain bg-code py-(--layout-xs) face-app type-trace-caption"
       aria-label="Unified diff"
     >
       <div className="w-max min-w-full">
@@ -191,12 +191,12 @@ function ActivityDiff({ diff }: { diff: ActivityDiffEvidence }) {
           .map((line, index) => (
             <span
               key={`${index}-${line.kind}-${line.text}`}
-              className={`flex w-max min-w-full whitespace-pre px-2 py-px ${diffLineInk(line.kind)}`}
+              className={`flex w-max min-w-full whitespace-pre px-(--layout-sm) py-(--layout-pixel) ${diffLineInk(line.kind)}`}
             >
               <span className="w-3 shrink-0 select-none text-center" aria-hidden="true">
                 {diffLineMarker(line.kind)}
               </span>
-              <span className="pr-3">{line.text || ' '}</span>
+              <span className="pr-(--layout-md)">{line.text || ' '}</span>
             </span>
           ))}
       </div>
@@ -358,7 +358,7 @@ function ActivityFileRow({ id, diff }: { id: string; diff?: ActivityDiffEvidence
   const [open, setOpen] = useState(false);
   if (!diff)
     return (
-      <li className="flex min-w-0 items-center gap-1.5 py-0.5 pr-1 face-app type-trace-badge text-code-result">
+      <li className="flex min-w-0 items-center gap-(--layout-compact) py-(--layout-hairline) pr-(--layout-xs) face-app type-trace-badge text-code-result">
         <span aria-hidden="true" className="w-3 shrink-0 text-center text-code-duration">
           &rsaquo;
         </span>
@@ -404,7 +404,7 @@ function ActivityFiles({
   const shown = showAll ? rows : rows.slice(0, ACTIVITY_FILES_SHOWN);
   return (
     <div className="min-w-0">
-      <ul className="mt-1.5 grid min-w-0 gap-px">
+      <ul className="mt-(--layout-compact) grid min-w-0 gap-(--layout-pixel)">
         {shown.map((row) => (
           <ActivityFileRow key={row.key} id={row.id} diff={row.diff} />
         ))}
@@ -455,13 +455,13 @@ function ActivityChanges({
 function ActivityError({ evidence }: { evidence: ActivityTextEvidence }) {
   const lines = evidence.text.split('\n');
   return (
-    <div className="mt-1.5 min-w-0 border border-err-edge bg-err-surface">
+    <div className="mt-(--layout-compact) min-w-0 border border-err-edge bg-err-surface">
       {/* No head. The step above already said which operation failed, on what,
           and in which word; a card repeating all three is that row printed
           twice. What the reader came here for is the machine's own text, and a
           wrapped line hangs under its own first character so that one line of it
           still reads as one. */}
-      <div className="grid min-w-0 px-2 py-1">
+      <div className="grid min-w-0 px-(--layout-sm) py-(--layout-xs)">
         {/* Two inks, both measured on THIS tinted paper: the machine's first line
             wears the error's own red, the trace under it the message ink. --dialog-hint
             is a DIALOG ink and lands 4.4:1 here in both solarized palettes, under the
@@ -471,7 +471,7 @@ function ActivityError({ evidence }: { evidence: ActivityTextEvidence }) {
         {lines.map((line, index) => (
           <p
             key={`${index}-${line}`}
-            className={`-indent-4 whitespace-pre-wrap break-words pl-4 face-app type-trace-caption ${
+            className={`-indent-4 whitespace-pre-wrap break-words pl-(--layout-lg) face-app type-trace-caption ${
               index === 0 ? 'text-err-ink' : 'text-vis-message'
             }`}
           >
@@ -545,7 +545,7 @@ function activityContentRuns(content: ActivityContent[]): ActivityContent[][] {
  * Code rows set their words in by `px-3` inside their band. Every other block takes the
  * same inset, so all words of a body share one left edge. Table cells add `px-2` to `px-1`.
  */
-const ACTIVITY_TEXT_INSET = 'px-3';
+const ACTIVITY_TEXT_INSET = 'px-(--layout-md)';
 
 const TERMINAL_STAGE = /^(&&|\|\||\||;)\s*([\s\S]*)$/;
 /** Output lines that a closed, running Shell step shows under its head. */
@@ -592,7 +592,7 @@ function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
       <div
         key={`stage-${index}`}
         data-terminal-stage
-        className={`whitespace-pre-wrap [overflow-wrap:anywhere] text-code-foreground ${index > 0 ? 'pl-[2ch]' : ''}`}
+        className={`whitespace-pre-wrap [overflow-wrap:anywhere] text-code-foreground ${index > 0 ? 'pl-(--layout-marker)' : ''}`}
       >
         {index === 0 ? (
           <>
@@ -614,7 +614,7 @@ function TerminalCommand({ command }: Pick<ActivityTerminalBlock, 'command'>) {
   if (!command.length) return null;
   return (
     <div>
-      <div className="mb-1 emphasis-heading text-dialog-hint">Command</div>
+      <div className="mb-(--layout-xs) emphasis-heading text-dialog-hint">Command</div>
       {stages}
     </div>
   );
@@ -633,11 +633,11 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
       data-activity-terminal
       role="group"
       aria-label="Terminal"
-      className="max-w-full overflow-x-auto overscroll-x-contain py-0.5 face-app type-trace-caption rhythm-tab"
+      className="max-w-full overflow-x-auto overscroll-x-contain py-(--layout-hairline) face-app type-trace-caption rhythm-tab"
     >
       {tail === undefined && <TerminalCommand command={block.command} />}
       {tail === undefined && block.command.length > 0 && (lines.length > 0 || Boolean(block.omitted_lines)) && (
-        <div className="mb-1 mt-2 border-t border-edge-strong pt-2 emphasis-heading text-dialog-hint">Output</div>
+        <div className="mb-(--layout-xs) mt-(--layout-sm) border-t border-edge-strong pt-(--layout-sm) emphasis-heading text-dialog-hint">Output</div>
       )}
       {tail === undefined && Boolean(block.omitted_lines) && (
         <div className="text-dialog-hint">… {block.omitted_lines} earlier lines</div>
@@ -657,7 +657,7 @@ function ActivityTerminal({ block, tail }: { block: ActivityTerminalBlock; tail?
 function ActivityBody({ content, running, isRich = false }: { content: ActivityContent[]; running: boolean; isRich?: boolean }) {
   const attachment = useContext(ActivityAttachmentContext);
   return (
-    <div className={`grid min-w-0 ${isRich ? 'gap-2' : 'gap-1'}`} data-activity-content>
+    <div className={`grid min-w-0 ${isRich ? 'gap-(--layout-gap)' : 'gap-(--layout-xs)'}`} data-activity-content>
       {activityContentRuns(content).map((blocks, index) => {
         const block = blocks[0];
         switch (block.type) {
@@ -665,7 +665,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
             return (
               <h5
                 key={index}
-                className={`${ACTIVITY_TEXT_INSET} type-trace-caption emphasis-strong text-code-result ${index > 0 ? 'mt-3' : 'mt-[var(--text-meta--line-height)]'}`}
+                className={`${ACTIVITY_TEXT_INSET} type-trace-caption emphasis-strong text-code-result ${index > 0 ? 'mt-(--layout-md)' : 'mt-(--text-meta--line-height)'}`}
               >
                 {block.text}
               </h5>
@@ -722,7 +722,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
             return (
               <div
                 key={index}
-                className="min-w-0 overflow-x-auto px-1"
+                className="min-w-0 overflow-x-auto px-(--layout-xs)"
                 role="group"
                 aria-label="Activity table"
                 tabIndex={0}
@@ -737,7 +737,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
                               <th
                                 key={at}
                                 scope="col"
-                                className={`border-b border-edge px-2 pb-1 align-top emphasis-strong ${group > 0 ? 'pt-2' : 'pt-1'}`}
+                                className={`border-b border-edge px-(--layout-sm) pb-(--layout-xs) align-top emphasis-strong ${group > 0 ? 'pt-(--layout-sm)' : 'pt-(--layout-xs)'}`}
                               >
                                 {column}
                               </th>
@@ -748,7 +748,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
                               {row.map((cell, col) => (
                                 <td
                                   key={col}
-                                  className="px-2 py-1 align-top whitespace-pre-wrap [overflow-wrap:anywhere]"
+                                  className="px-(--layout-sm) py-(--layout-xs) align-top whitespace-pre-wrap [overflow-wrap:anywhere]"
                                 >
                                   {col === 0 && table.paths?.[at] ? (
                                     <ActivityPath id={table.paths[at]} label={cell} />
@@ -761,7 +761,7 @@ function ActivityBody({ content, running, isRich = false }: { content: ActivityC
                           ))}
                           {!table.rows.length && (
                             <tr>
-                              <td colSpan={table.columns.length} className="px-2 py-1 text-dialog-hint">
+                              <td colSpan={table.columns.length} className="px-(--layout-sm) py-(--layout-xs) text-dialog-hint">
                                 No rows
                               </td>
                             </tr>
@@ -860,22 +860,22 @@ function ActivitySectionView({ section, running, className, isRich }: {
     </span>
   );
   return (
-    <section data-activity-section className={`min-w-0 ${isRich ? '' : 'pl-4.5'} ${className}`}>
-      <h5 className={`min-w-0 type-trace-caption text-code-result ${isRich ? ACTIVITY_TEXT_INSET : ''} ${stacked ? 'grid grid-cols-[minmax(0,1fr)]' : separateSummary ? 'flex items-baseline gap-x-1.5' : ''}`}>
+    <section data-activity-section className={`min-w-0 ${isRich ? '' : 'pl-(--layout-control-wide)'} ${className}`}>
+      <h5 className={`min-w-0 type-trace-caption text-code-result ${isRich ? ACTIVITY_TEXT_INSET : ''} ${stacked ? 'grid grid-cols-[minmax(0,1fr)]' : separateSummary ? 'flex items-baseline gap-x-(--layout-compact)' : ''}`}>
         {hasContent ? (
           <CollapsibleTrigger
             open={open}
             variant="execution"
             size="sm"
             inlineChevron
-            className={stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-[1lh]' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
+            className={stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-(--layout-line)' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
             tally={separateSummary ? undefined : summary || undefined}
             onClick={() => setOpen(!open)}
           >
             {label}
           </CollapsibleTrigger>
         ) : (
-          <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 flex-auto items-start gap-x-2">
+          <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 flex-auto items-start gap-x-(--layout-gap)">
             {label}
             {!separateSummary && summary}
           </div>
@@ -883,7 +883,7 @@ function ActivitySectionView({ section, running, className, isRich }: {
         {separateSummary && summary}
       </h5>
       {hasContent && (
-        <CollapsibleContent open={open} className={isRich ? 'pt-2' : undefined}>
+        <CollapsibleContent open={open} className={isRich ? 'pt-(--layout-sm)' : undefined}>
           {() => <ActivityBody content={section.content} running={running} isRich={isRich} />}
         </CollapsibleContent>
       )}
@@ -927,7 +927,7 @@ function CommandError({ reason }: { reason: string }) {
     <p
       data-activity-summary
       data-activity-outcome
-      className="line-clamp-2 pb-1 pl-6 face-app type-trace-caption emphasis-regular text-dialog-hint [overflow-wrap:anywhere]"
+      className="line-clamp-2 pb-(--layout-xs) pl-(--layout-xxl) face-app type-trace-caption emphasis-regular text-dialog-hint [overflow-wrap:anywhere]"
       title={reason}
     >
       {reason}
@@ -1092,14 +1092,14 @@ function ActivityStep({
     <>
       {delta.additions + delta.deletions > 0 ? ' ' : null}
       {delta.additions + delta.deletions > 0 && (
-        <span className="ml-[5px] face-app emphasis-regular text-dialog-hint">
+        <span className="ml-(--layout-fixed-5) face-app emphasis-regular text-dialog-hint">
           +{delta.additions} &minus;{delta.deletions}
         </span>
       )}
       {aside && (
         <span
           data-activity-aside
-          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate face-app emphasis-regular text-dialog-hint [direction:rtl] sm:block ${rich ? 'border border-edge px-1.5' : ''}`}
+          className={`ml-auto hidden min-w-0 max-w-[24ch] shrink truncate face-app emphasis-regular text-dialog-hint [direction:rtl] sm:block ${rich ? 'border border-edge px-(--layout-compact)' : ''}`}
           title={aside}
         >
           {/* Cut the front, so the end state at the end stays. */}
@@ -1109,7 +1109,7 @@ function ActivityStep({
       {duration && (
         <time
           aria-label={`Duration ${duration}`}
-          className={`ml-auto inline-flex shrink-0 items-center gap-1 emphasis-regular figures-table text-code-duration ${aside ? 'sm:ml-0' : ''}`}
+          className={`ml-auto inline-flex shrink-0 items-center gap-(--layout-xs) emphasis-regular figures-table text-code-duration ${aside ? 'sm:ml-0' : ''}`}
         >
           <AppIcon name="clock" className="size-3" />
           {duration}
@@ -1141,14 +1141,14 @@ function ActivityStep({
   // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   const label = marked ? (
-    <span className="flex min-w-0 max-w-full items-center gap-2">
+    <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
     </span>
   ) : name;
   const detail = (
     <span
-      className={`flex min-w-0 flex-auto items-baseline gap-x-2 ${labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
+      className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
     >
       {object && (
         <>
@@ -1175,12 +1175,12 @@ function ActivityStep({
 
   return (
     <li data-activity-row={row.id} data-activity-depth={depth} data-activity-rich={rich || undefined}
-      className={`relative min-w-0 ${rich ? 'my-2 bg-panel outline -outline-offset-1 outline-edge' : ''}`}>
+      className={`relative min-w-0 ${rich ? 'my-(--layout-sm) bg-panel outline -outline-offset-1 outline-edge' : ''}`}>
       <div className={`min-w-0 ${rich ? ACTIVITY_TEXT_INSET : ''}`}>
         <Headline
-          className={`min-w-0 type-compact-control text-code-result ${rich ? 'py-2' : ''} ${
+          className={`min-w-0 type-compact-control text-code-result ${rich ? 'py-(--layout-sm)' : ''} ${
             nested ? 'emphasis-regular' : 'emphasis-label'
-          } ${linkedSummary && !rich ? 'flex items-baseline gap-x-2' : ''}`}
+          } ${linkedSummary && !rich ? 'flex items-baseline gap-x-(--layout-gap)' : ''}`}
         >
           {openable ? (
             <CollapsibleTrigger
@@ -1199,7 +1199,7 @@ function ActivityStep({
             </CollapsibleTrigger>
           ) : (
             <div
-              className={`flex min-h-6 items-center gap-x-2 ${linkedSummary && !rich ? 'min-w-0 max-w-[45%]' : ''}`}
+              className={`flex min-h-6 items-center gap-x-(--layout-gap) ${linkedSummary && !rich ? 'min-w-0 max-w-[45%]' : ''}`}
             >
               {!argumentOnly && label}
               {detail}
@@ -1210,7 +1210,7 @@ function ActivityStep({
         </Headline>
         {commandError && !open && <CommandError reason={caption} />}
         {rich && (caption || aside) && (
-          <div className={`flex min-w-0 flex-wrap items-baseline gap-x-2 pb-2 face-app type-trace-caption text-dialog-hint ${caption ? '' : 'sm:hidden'}`}>
+          <div className={`flex min-w-0 flex-wrap items-baseline gap-x-(--layout-gap) pb-(--layout-sm) face-app type-trace-caption text-dialog-hint ${caption ? '' : 'sm:hidden'}`}>
             {aside && <span className="sm:hidden">{aside}</span>}
             {caption && (
               <span data-activity-summary data-activity-outcome={captionIsOutcome || undefined}
@@ -1222,7 +1222,7 @@ function ActivityStep({
           </div>
         )}
         {firstTally && !testRun && (
-          <div className="pb-2">
+          <div className="pb-(--layout-sm)">
             <TallyBar {...firstTally} />
           </div>
         )}
@@ -1232,18 +1232,18 @@ function ActivityStep({
       )}
       <CollapsibleContent open={open}>
         {() => (
-          <div className={rich ? 'pb-3' : 'contents'}>
+          <div className={rich ? 'pb-(--layout-md)' : 'contents'}>
             {/* A phone has no room for the aside in the head line, so an open step shows it first. */}
             {!rich && aside && (
               <p
                 data-activity-aside-body
-                className="truncate px-3 pb-1 face-app type-trace-caption text-dialog-hint sm:hidden"
+                className="truncate px-(--layout-md) pb-(--layout-xs) face-app type-trace-caption text-dialog-hint sm:hidden"
               >
                 {aside}
               </p>
             )}
             {testRun && firstTally && (
-              <div className={`py-1 ${ACTIVITY_TEXT_INSET}`}>
+              <div className={`py-(--layout-xs) ${ACTIVITY_TEXT_INSET}`}>
                 {/* The head says the counts. A finished run has no remainder, so its sum / total says nothing. */}
                 <TallyBar {...firstTally} total={running ? firstTally.total : undefined} isBare />
               </div>
@@ -1258,8 +1258,8 @@ function ActivityStep({
                 isRich={rich}
                 running={running}
                 className={
-                  rich ? `${index > 0 || !content?.length ? '' : 'mt-3'} border-t border-edge pt-1.5` :
-                    index > 0 ? '' : content?.length ? 'mt-[var(--text-ui--line-height)]' : 'mt-1'
+                  rich ? `${index > 0 || !content?.length ? '' : 'mt-(--layout-md)'} border-t border-edge pt-(--layout-compact)` :
+                    index > 0 ? '' : content?.length ? 'mt-(--text-ui--line-height)' : 'mt-(--layout-xs)'
                 }
               />
             ))}
@@ -1275,7 +1275,7 @@ function ActivityStep({
             )}
             {error && <ActivityError evidence={error} />}
             {hasChildren && (
-              <ol data-activity-children={row.id} className="min-w-0 pl-4.5">
+              <ol data-activity-children={row.id} className="min-w-0 pl-(--layout-control-wide)">
                 {children.map((child) => (
                   <ActivityStep key={child.id} row={child} depth={depth + 1} />
                 ))}
@@ -1496,7 +1496,7 @@ function ActivityGroup({
   // Even live steps stay folded: the group's tally already reports running work.
   return (
     <li
-      className={repeated ? 'min-w-0' : 'relative min-w-0 py-0.5 pl-6'}
+      className={repeated ? 'min-w-0' : 'relative min-w-0 py-(--layout-hairline) pl-(--layout-xxl)'}
       data-activity-group={!singleton && !repeated ? group.id : undefined}
       data-activity-arguments={!singleton && repeated ? group.id : undefined}
     >
@@ -1693,16 +1693,16 @@ function ActivityHistoryThread({
     <div className="min-w-0" aria-busy={busy}>
       <ActivityThread activity={page} />
       {page.rows.length === 0 && !busy && (
-        <p className="pb-2 type-trace-detail text-dialog-hint">No operations available.</p>
+        <p className="pb-(--layout-sm) type-trace-detail text-dialog-hint">No operations available.</p>
       )}
       {busy && pending && (
-        <p role="status" className="pb-2 type-trace-detail text-dialog-hint">
+        <p role="status" className="pb-(--layout-sm) type-trace-detail text-dialog-hint">
           Loading operations…
         </p>
       )}
       {error && (
         <>
-          <p role="alert" className="pb-2 type-trace-detail text-err-ink">
+          <p role="alert" className="pb-(--layout-sm) type-trace-detail text-err-ink">
             {error}
           </p>
           <LoadMore aria-label="Reload operations" onClick={() => setAttempt((count) => count + 1)}>
@@ -1711,7 +1711,7 @@ function ActivityHistoryThread({
         </>
       )}
       {incomplete && !source && (
-        <p className="pb-2 type-trace-detail text-dialog-hint">Reconnect to load every operation.</p>
+        <p className="pb-(--layout-sm) type-trace-detail text-dialog-hint">Reconnect to load every operation.</p>
       )}
     </div>
   );
@@ -1774,7 +1774,7 @@ export function ActivityPanel({
       {inline ? (
         partial && <ActivityTally parts={tally} placement="trailing" />
       ) : (
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-(--layout-gap)">
           <CollapsibleTrigger
             className="min-w-0 flex-1"
             variant="execution"

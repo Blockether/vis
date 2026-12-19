@@ -116,7 +116,7 @@ export const ItemConfirm = forwardRef<HTMLDivElement, Omit<HTMLAttributes<HTMLDi
     >
       {cost !== undefined && (
         // Put the divider on the sentence to preserve the answers' 48px touch height.
-        <p className="border-b border-err-edge px-3 py-2 face-app type-control-badge text-dialog-hint">
+        <p className="border-b border-err-edge px-(--layout-md) py-(--layout-sm) face-app type-control-badge text-dialog-hint">
           {cost}
         </p>
       )}
@@ -162,7 +162,7 @@ export const ItemChoice = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
     </span>
   );
   const label = (content: ReactNode) => (
-    <span className="flex min-w-0 items-start gap-2">
+    <span className="flex min-w-0 items-start gap-(--layout-gap)">
       {glyph}
       <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{content}</span>
     </span>
@@ -191,7 +191,7 @@ export const ItemGroup = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElemen
     <Component
       ref={ref}
       data-slot="item-group"
-      className={cn('flex min-w-0 flex-col [&>*:not(:first-child)]:-mt-px', className)}
+      className={cn('flex min-w-0 flex-col [&>*:not(:first-child)]:-mt-(--layout-pixel)', className)}
       {...props}
     />
   );
@@ -256,7 +256,7 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
   const fill = itemChoiceCellFill({ variant, selected });
   const inset = leadingAction ? 'px-(--layout-gutter)'
     : isNested ? 'pl-(--layout-nested) pr-(--layout-gutter)'
-      : variant === 'list' ? 'px-(--layout-gutter)' : 'px-3';
+      : variant === 'list' ? 'px-(--layout-gutter)' : 'px-(--layout-md)';
   const choice = (
     <ButtonBase
       ref={ref}
@@ -264,9 +264,9 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
       data-slot="item-choice-cell"
       aria-pressed={selected}
       className={cn(
-        'flex min-h-11 min-w-0 items-center gap-3 text-left transition-[background-color,color,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent active:scale-[0.99] disabled:opacity-45 motion-reduce:transition-none',
+        'flex min-h-11 min-w-0 items-center gap-(--layout-md) text-left transition-[background-color,color,transform,translate,scale,rotate] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent active:scale-[0.99] disabled:opacity-45 motion-reduce:transition-none',
         inset,
-        isLeaf ? 'mouse:min-h-8' : 'justify-between py-2 mouse:min-h-9',
+        isLeaf ? 'mouse:min-h-8' : 'justify-between py-(--layout-sm) mouse:min-h-9',
         fill,
         className,
       )}

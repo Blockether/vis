@@ -88,7 +88,7 @@ export function OverlayScreen({
   const { position } = overlayLayer();
   return (
     <div
-      className={`${position} inset-0 z-50 flex h-full min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain bg-panel pt-[env(safe-area-inset-top)]`}
+      className={`${position} inset-0 z-50 flex h-full min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain bg-panel pt-(--layout-safe-top)`}
     >
       <DialogHeader
         isCloseLeading
@@ -413,7 +413,7 @@ export const DocFrame = memo(function DocFrame({
   return (
     <>
       {fault ? (
-        <p role="alert" className="break-words px-2 py-1 face-app type-document-badge text-footer-muted">
+        <p role="alert" className="break-words px-(--layout-sm) py-(--layout-xs) face-app type-document-badge text-footer-muted">
           This page reported an error: {fault}
         </p>
       ) : null}
@@ -448,7 +448,7 @@ function DocBody({
 }) {
   if (failed || !url)
     return (
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         {failed ? 'Cannot load this document.' : 'Loading…'}
       </Text>
     );
@@ -488,9 +488,9 @@ export const DocStack = memo(function DocStack({
   children: ReactNode;
 }) {
   return (
-    <div className="mt-2 min-w-0 border border-edge-strong bg-input">
+    <div className="mt-(--layout-sm) min-w-0 border border-edge-strong bg-input">
       {summary ? (
-        <p className="border-b border-edge-strong bg-panel px-3 py-1 face-app type-document-badge text-footer-muted">
+        <p className="border-b border-edge-strong bg-panel px-(--layout-md) py-(--layout-xs) face-app type-document-badge text-footer-muted">
           {summary}
         </p>
       ) : null}
@@ -615,7 +615,7 @@ export const DocOverlay = memo(function DocOverlay({
       body: (
         <ul
           aria-label={`Versions of ${name}`}
-          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-(--layout-gutter) py-(--layout-section)"
+          className="flex min-h-0 flex-1 flex-col gap-(--layout-gap) overflow-y-auto px-(--layout-gutter) py-(--layout-section)"
         >
           {cuts.map((cut, at) => (
             <li key={`${cut.iteration_id ?? 'iter'}-${cut.index}`}>
@@ -626,7 +626,7 @@ export const DocOverlay = memo(function DocOverlay({
                   setHistory(false);
                 }}
                 aria-label={`Read v${cut.version ?? 1} of ${name}`}
-                className="gap-3"
+                className="gap-(--layout-md)"
               >
                 <span className="face-app type-document-caption emphasis-strong text-white">
                   v{cut.version ?? 1}
@@ -754,7 +754,7 @@ export const DocPreview = memo(function DocPreview({
         <VisualizationPreview source={name} url={url} failed={failed} open={open} />
       ) : (
         <Item onClick={open} title={name} aria-label={`Open ${name}`}>
-          <span className="shrink-0 border border-edge-strong px-1.5 type-document-badge text-warn">
+          <span className="shrink-0 border border-edge-strong px-(--layout-compact) type-document-badge text-warn">
             {docKindLabel(mime, name)}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">

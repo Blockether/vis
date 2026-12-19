@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { renderOpenBands } from '../../test-settings';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -113,7 +113,7 @@ it('shows a rejected number in its session setting form', async () => {
   const form = within(field.closest('form')!);
   await user.clear(field);
   await user.type(field, '0');
-  await user.click(form.getByRole('button', { name: 'Save' }));
+  fireEvent.blur(field);
   expect(write).toHaveBeenCalledExactlyOnceWith('max_turns', 'value', 0, target);
   expect(await form.findByRole('alert')).toHaveTextContent(message);
 });

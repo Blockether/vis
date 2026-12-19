@@ -182,7 +182,7 @@ import { cn } from '@/lib/utils';
 // Move a short identifier to the next line before breaking inside it.
 // It never gets a hyphen that the author did not write.
 const INLINE_CODE_CLASS =
-  'mx-px box-decoration-clone hyphens-manual rounded-none bg-result-path px-0.5 py-px face-app emphasis-label text-result-path-foreground wrap-break-word';
+  'mx-(--layout-pixel) box-decoration-clone hyphens-manual rounded-none bg-result-path px-(--layout-hairline) py-(--layout-pixel) face-app emphasis-label text-result-path-foreground wrap-break-word';
 // Transcript nodes the stream appends rise + fade in instead of popping into
 // place. A keyframe animation (see `--animate-transcript-*` in index.css) plays
 // exactly once — on the element's first paint after insertion — so a re-render
@@ -285,19 +285,19 @@ function DiffLineView({
 
   return (
     <span
-      className={`flex w-max min-w-full whitespace-pre py-px ${diffLineClass(line.kind)} ${className}`}
+      className={`flex w-max min-w-full whitespace-pre py-(--layout-pixel) ${diffLineClass(line.kind)} ${className}`}
       aria-label={label}
     >
-      <span className="w-8 shrink-0 select-none pr-1 text-right text-code-duration">
+      <span className="w-8 shrink-0 select-none pr-(--layout-xs) text-right text-code-duration">
         {line.beforeLine ?? ''}
       </span>
-      <span className="w-8 shrink-0 select-none pr-1 text-right text-code-duration">
+      <span className="w-8 shrink-0 select-none pr-(--layout-xs) text-right text-code-duration">
         {line.afterLine ?? ''}
       </span>
       <span className="w-4 shrink-0 select-none text-center" aria-hidden="true">
         {line.marker}
       </span>
-      <span className="pr-3">{line.text || ' '}</span>
+      <span className="pr-(--layout-md)">{line.text || ' '}</span>
     </span>
   );
 }
@@ -314,27 +314,27 @@ const DiffBlock = memo(function DiffBlock({
   const rows = unifiedDiff(value);
   return (
     <div
-      className={`${compact ? 'my-2' : 'my-3'} relative overflow-hidden bg-code ${frameless ? '' : 'border border-edge-strong'}`}
+      className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} relative overflow-hidden bg-code ${frameless ? '' : 'border border-edge-strong'}`}
       aria-label="Unified diff"
     >
       {!frameless && (
         <div
-          className={`absolute right-0 z-10 bg-code pr-2 ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
+          className={`absolute right-0 z-10 bg-code pr-(--layout-sm) ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
         >
           <CopyButton value={value} label="Copy code" />
         </div>
       )}
       <div
-        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-2'} face-app`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-(--layout-sm)'} face-app`}
       >
         <div className="w-max min-w-full">
           {rows.map((row, index) => {
             // The copy chip floats over the top-right corner; only the first row keeps
             // its tail clear. Long lines remain available through this block's scroller.
-            const clearance = !frameless && index === 0 ? ' pr-16' : '';
+            const clearance = !frameless && index === 0 ? ' pr-(--layout-panel)' : '';
             return row.kind === 'meta' ? (
               <span
-                className={`flex w-max min-w-full whitespace-pre px-2 py-px text-code-syntax-keyword${clearance}`}
+                className={`flex w-max min-w-full whitespace-pre px-(--layout-sm) py-(--layout-pixel) text-code-syntax-keyword${clearance}`}
                 key={`${index}-${row.text}`}
               >
                 {row.text || ' '}
@@ -459,13 +459,13 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   return (
     <div
       data-view-code={hasLineDetail || undefined}
-      className={`relative overflow-hidden ${bare ? '' : `${compact ? 'my-2' : 'my-3'} ${frameless ? '' : 'border border-edge-strong bg-code'}`}`}
+      className={`relative overflow-hidden ${bare ? '' : `${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} ${frameless ? '' : 'border border-edge-strong bg-code'}`}`}
     >
       {/* An enclosing card (a tool result) owns ONE copy control for the whole
           body, so a frameless block does not add a second, third, … chip. */}
       {!frameless && (
         <div
-          className={`absolute right-0 z-10 bg-code pr-2 ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
+          className={`absolute right-0 z-10 bg-code pr-(--layout-sm) ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
         >
           <CopyButton value={copyValue ?? source} label="Copy code" />
         </div>
@@ -474,7 +474,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
           code blocks was slow and painted white boxes. Each sideways scroller is its own compositor
           layer, and WebKit draws it only once it enters the screen. */}
       <pre
-        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} ${padded ? (compact ? 'py-2' : 'py-2.5') : ''} m-0 max-w-full text-left face-app text-code-foreground`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} ${padded ? (compact ? 'py-(--layout-sm)' : 'py-(--layout-control)') : ''} m-0 max-w-full text-left face-app text-code-foreground`}
         role={frameless ? 'group' : 'region'}
         aria-label={language ? `${language} code` : 'Code'}
         tabIndex={0}
@@ -487,13 +487,13 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
               <div
                 key={index}
                 data-code-mark={isMarked ? number : undefined}
-                className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-3' : frameless ? 'px-3' : 'px-3 first:pr-16'}${isMarked ? ' bg-err-surface' : ''}`}
+                className={`flex whitespace-pre-wrap ${frameless && !padded ? 'pr-(--layout-md)' : frameless ? 'px-(--layout-md)' : 'px-(--layout-md) first:pr-(--layout-panel)'}${isMarked ? ' bg-err-surface' : ''}`}
               >
                 {startLine !== undefined && (
                   <span
                     data-code-number
                     aria-hidden="true"
-                    className={`mr-2 shrink-0 select-none border-r pr-2 text-right figures-table ${isMarked ? 'border-err-edge text-err' : 'border-edge text-code-duration'}`}
+                    className={`mr-(--layout-sm) shrink-0 select-none border-r pr-(--layout-sm) text-right figures-table ${isMarked ? 'border-err-edge text-err' : 'border-edge text-code-duration'}`}
                     style={{ width: `calc(${lineWidth}ch + 0.5rem + 1px)` }}
                   >
                     {number}
@@ -501,7 +501,7 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
                 )}
                 {gutter && (
                   <span
-                    className="mr-3 shrink-0 select-none text-right text-code-duration"
+                    className="mr-(--layout-md) shrink-0 select-none text-right text-code-duration"
                     aria-hidden="true"
                   >
                     {gutter.gutters[index] ?? ''}
@@ -619,7 +619,7 @@ const INLINE_LINK_MARKDOWN = markdownRenderer({
   unwrapDisallowed: true,
 });
 /** A figure keeps its proportions inside the column and at most a phone screen of height. */
-const FIGURE_IMAGE_CLASS = 'my-2 block h-auto max-h-80 w-auto max-w-full object-contain';
+const FIGURE_IMAGE_CLASS = 'my-(--layout-sm) block h-auto max-h-80 w-auto max-w-full object-contain';
 /** A picture in running text, such as an item sprite, keeps the line height of its text. */
 const INLINE_IMAGE_CLASS =
   'inline-block h-auto max-h-[1lh] w-auto max-w-full object-contain align-top';
@@ -768,7 +768,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     },
     blockquote: ({ children: quote }) => (
       <blockquote
-        className={`${compact ? 'my-2 pl-3' : 'my-3 pl-4'} border-l border-edge-strong text-dialog-hint`}
+        className={`${compact ? 'my-(--layout-sm) pl-(--layout-md)' : 'my-(--layout-md) pl-(--layout-lg)'} border-l border-edge-strong text-dialog-hint`}
       >
         {quote}
       </blockquote>
@@ -779,7 +779,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h1: ({ children: heading1 }) => (
       <h1
         aria-level={headingLevel}
-        className={`${heading('mb-1 mt-3 type-group', 'mb-1.5 mt-4 type-band', 'mb-2 mt-6 type-page')} border-b border-edge-strong pb-1 emphasis-heading spacing-headline text-heading-1`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-compact) mt-(--layout-lg) type-band', 'mb-(--layout-sm) mt-(--layout-xxl) type-page')} border-b border-edge-strong pb-(--layout-xs) emphasis-heading spacing-headline text-heading-1`}
       >
         {heading1}
       </h1>
@@ -787,7 +787,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h2: ({ children: heading2 }) => (
       <h2
         aria-level={headingLevel}
-        className={`${heading('mb-1 mt-3 type-group', 'mb-1 mt-3.5 type-heading', 'mb-1.5 mt-5 type-band')} border-b border-edge-strong pb-0.5 emphasis-heading spacing-heading text-heading-2`}
+        className={`${heading('mb-(--layout-xs) mt-(--layout-md) type-group', 'mb-(--layout-xs) mt-(--layout-wide) type-heading', 'mb-(--layout-compact) mt-(--layout-xl) type-band')} border-b border-edge-strong pb-(--layout-hairline) emphasis-heading spacing-heading text-heading-2`}
       >
         {heading2}
       </h2>
@@ -795,7 +795,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h3: ({ children: heading3 }) => (
       <h3
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2.5 type-description-compact', 'mb-1 mt-3 type-section', 'mb-1 mt-4 type-heading')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-section', 'mb-(--layout-xs) mt-(--layout-lg) type-heading')} emphasis-heading text-heading-3`}
       >
         {heading3}
       </h3>
@@ -803,7 +803,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h4: ({ children: heading4 }) => (
       <h4
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2 type-description-compact', 'mb-0.5 mt-2.5 type-section', 'mb-1 mt-3.5 type-section')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-description-compact', 'mb-(--layout-hairline) mt-(--layout-control) type-section', 'mb-(--layout-xs) mt-(--layout-wide) type-section')} emphasis-heading text-heading-3`}
       >
         {heading4}
       </h4>
@@ -811,7 +811,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h5: ({ children: heading5 }) => (
       <h5
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2 type-eyebrow casing-heading spacing-band', 'mb-0.5 mt-2.5 type-group', 'mb-1 mt-3 type-group')} emphasis-heading text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow casing-heading spacing-band', 'mb-(--layout-hairline) mt-(--layout-control) type-group', 'mb-(--layout-xs) mt-(--layout-md) type-group')} emphasis-heading text-heading-3`}
       >
         {heading5}
       </h5>
@@ -819,18 +819,18 @@ const MarkdownPiece = memo(function MarkdownPiece({
     h6: ({ children: heading6 }) => (
       <h6
         aria-level={headingLevel}
-        className={`${heading('mb-0.5 mt-2 type-eyebrow', 'mb-0.5 mt-2.5 type-description-compact', 'mb-1 mt-3 type-description-compact')} emphasis-heading casing-heading spacing-group text-heading-3`}
+        className={`${heading('mb-(--layout-hairline) mt-(--layout-sm) type-eyebrow', 'mb-(--layout-hairline) mt-(--layout-control) type-description-compact', 'mb-(--layout-xs) mt-(--layout-md) type-description-compact')} emphasis-heading casing-heading spacing-group text-heading-3`}
       >
         {heading6}
       </h6>
     ),
-    hr: () => <hr className={`${compact ? 'my-3' : 'my-5'} border-edge-strong`} />,
+    hr: () => <hr className={`${compact ? 'my-(--layout-md)' : 'my-(--layout-xl)'} border-edge-strong`} />,
     // A task item shows its box in the marker column, as the TUI shows `[✓]`.
     li: ({ children: item, className }) => (
       <JustifiedProse
         as="li"
         enabled={!nested}
-        className={`my-0.5 ${runningText} ${className?.includes('task-list-item') ? 'before:!content-none' : ''}`}
+        className={`my-(--layout-hairline) ${runningText} ${className?.includes('task-list-item') ? 'before:!content-none' : ''}`}
       >
         {item}
       </JustifiedProse>
@@ -859,14 +859,14 @@ const MarkdownPiece = memo(function MarkdownPiece({
           start={start}
           role="list"
           style={{ '--marker-column': `${String(last).length + 2}ch` } as CSSProperties}
-          className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 mouse:pl-[2ch]`}
+          className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-marker)`}
         >
           {list}
         </ol>
       );
     },
     p: ({ children: paragraph }) => {
-      const paragraphClass = `${compact ? 'my-2' : 'my-2.5'} ${runningText}`;
+      const paragraphClass = `${compact ? 'my-(--layout-sm)' : 'my-(--layout-control)'} ${runningText}`;
       if (justifyHardBreaks && hardBreaks && !nested) {
         const lines: ReactNode[][] = [[]];
         for (const part of Children.toArray(paragraph)) {
@@ -963,7 +963,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
           <div
             role="group"
             aria-label={picture.name}
-            className={`${compact ? 'my-2' : 'my-3'} border border-edge-strong bg-code px-3 py-2 face-app type-trace-caption text-code-foreground`}
+            className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-trace-caption text-code-foreground`}
           >
             <div className="emphasis-heading">
               {attachmentId
@@ -990,7 +990,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
         role="region"
         aria-label="Table"
         tabIndex={0}
-        className={`${compact ? 'my-2' : 'my-3'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
+        className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} max-w-full overflow-x-auto overscroll-x-contain border border-edge-strong`}
       >
         {/* The table sits on the SAME step as the surrounding prose — hardcoding
             `type-trace-detail` made a tool result's table one step BIGGER than the compact
@@ -1017,14 +1017,14 @@ const MarkdownPiece = memo(function MarkdownPiece({
     // when every cell starts on the first line.
     td: ({ children: cell }) => (
       <td
-        className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-t border-edge text-left align-top last:border-r-0`}
+        className={`${compact ? 'px-(--layout-compact) py-(--layout-xs)' : 'px-(--layout-sm) py-(--layout-compact)'} border-r border-t border-edge text-left align-top last:border-r-0`}
       >
         {cell}
       </td>
     ),
     th: ({ children: cell }) => (
       <th
-        className={`${compact ? 'px-1.5 py-1' : 'px-2 py-1.5'} border-r border-edge bg-code text-left align-top emphasis-heading last:border-r-0`}
+        className={`${compact ? 'px-(--layout-compact) py-(--layout-xs)' : 'px-(--layout-sm) py-(--layout-compact)'} border-r border-edge bg-code text-left align-top emphasis-heading last:border-r-0`}
       >
         {cell}
       </th>
@@ -1032,7 +1032,7 @@ const MarkdownPiece = memo(function MarkdownPiece({
     ul: ({ children: list }) => (
       <ul
         role="list"
-        className={`${compact ? 'my-2' : 'my-3'} markdown-list space-y-0.5 mouse:pl-[2ch]`}
+        className={`${compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'} markdown-list space-y-(--layout-hairline) mouse:pl-(--layout-marker)`}
       >
         {list}
       </ul>
@@ -1269,7 +1269,7 @@ function PhoneFooterStats({ meta }: { meta: string }) {
     if (anchor && width) setAt(menuPosition(anchor, width));
   }, [anchor]);
   return (
-    <div className="flex min-w-0 items-center justify-end gap-1 sm:hidden">
+    <div className="flex min-w-0 items-center justify-end gap-(--layout-xs) sm:hidden">
       <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{line}</span>
       {rest.length > 0 && <Button
         variant="ghost"
@@ -1288,7 +1288,7 @@ function PhoneFooterStats({ meta }: { meta: string }) {
       </Button>}
       {at && rest.length > 0 && (
         <Popover open onOpenChange={(open) => { if (!open) { setAt(null); setAnchor(null); } }}>
-          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-3 py-2 face-app type-trace-caption rhythm-note text-footer-muted">
+          <PopoverContent ref={panel} size="menu" label="Usage details" at={at} className="w-max max-w-[calc(100vw-1.5rem)] rounded-md px-(--layout-md) py-(--layout-sm) face-app type-trace-caption rhythm-note text-footer-muted">
             <div className="overflow-hidden text-ellipsis whitespace-nowrap">{rest.join(META_SEPARATOR)}</div>
           </PopoverContent>
         </Popover>
@@ -1518,7 +1518,7 @@ function ToolSummary({ children, className }: { children: string; className: str
  * it. That padding is exactly what left one program header 41px tall beside a 33px
  * one, while a chip in a third header stood rule-to-rule with no air at all.
  */
-const CARD_BAND = 'flex min-h-8 items-center gap-1.5';
+const CARD_BAND = 'flex min-h-8 items-center gap-(--layout-compact)';
 
 const ToolCard = memo(function ToolCard({
   form,
@@ -1558,9 +1558,9 @@ const ToolCard = memo(function ToolCard({
       <div
         data-search-parts={searchPart}
         data-code-result
-        className="min-w-0 bg-result px-3 pb-1 type-trace-caption text-code-error-result"
+        className="min-w-0 bg-result px-(--layout-md) pb-(--layout-xs) type-trace-caption text-code-error-result"
       >
-        <div className="flex min-h-7 items-center gap-2 mouse:min-h-6">
+        <div className="flex min-h-7 items-center gap-(--layout-gap) mouse:min-h-6">
           <CollapsibleTrigger
             open={resultOpen}
             variant="execution"
@@ -1583,7 +1583,7 @@ const ToolCard = memo(function ToolCard({
       </div>
     );
   const headline = (
-    <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+    <div className="flex min-w-0 flex-1 items-baseline gap-(--layout-compact)">
       {stateLabel ? (
         <ToolSummary className={stateClass}>{stateLabel}</ToolSummary>
       ) : (
@@ -1600,7 +1600,7 @@ const ToolCard = memo(function ToolCard({
   if (!body) {
     return (
       <div
-        className={`${CARD_BAND} ${isCopyable ? 'px-2' : 'pl-[33px] sm:pl-[35px] pr-0'} bg-result`}
+        className={`${CARD_BAND} ${isCopyable ? 'px-(--layout-sm)' : 'pl-(--layout-fixed-33) sm:pl-(--layout-fixed-35) pr-0'} bg-result`}
       >
         {headline}
       </div>
@@ -1616,7 +1616,7 @@ const ToolCard = memo(function ToolCard({
       }}
     >
       <summary
-        className={`${CARD_BAND} ${isCopyable ? 'px-2' : 'pl-[15px] sm:pl-[17px] pr-0'} list-none cursor-pointer select-none text-code-result mouse:hover:text-accent-ink [&::-webkit-details-marker]:hidden`}
+        className={`${CARD_BAND} ${isCopyable ? 'px-(--layout-sm)' : 'pl-(--layout-fixed-15) sm:pl-(--layout-fixed-17) pr-0'} list-none cursor-pointer select-none text-code-result mouse:hover:text-accent-ink [&::-webkit-details-marker]:hidden`}
       >
         <ChevronIcon
           className="size-3 shrink-0 group-open:rotate-90 text-accent-ink"
@@ -1627,7 +1627,7 @@ const ToolCard = memo(function ToolCard({
       {/* Tool payloads retain the compact code/diff scale, below message prose. */}
       {wasOpened && (
         <div
-          className="min-w-0 overflow-hidden border-t border-edge bg-result px-2.5 py-1.5 type-trace-caption text-code-result"
+          className="min-w-0 overflow-hidden border-t border-edge bg-result px-(--layout-control) py-(--layout-compact) type-trace-caption text-code-result"
         >
           <Markdown compact nested>
             {body}
@@ -1644,9 +1644,9 @@ function isFailure(form: TranscriptForm) {
 
 function FailureMessages({ failures }: { failures: TranscriptForm[] }) {
   return (
-    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-3 type-trace-caption text-code-error-result">
+    <div className="min-w-0 divide-y divide-edge border-l border-err-ink/50 px-(--layout-md) type-trace-caption text-code-error-result">
       {failures.map((form, index) => (
-        <pre key={index} className="m-0 py-1.5 face-app whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <pre key={index} className="m-0 py-(--layout-compact) face-app whitespace-pre-wrap [overflow-wrap:anywhere]">
           {resultBody(form) || 'Execution failed'}
         </pre>
       ))}
@@ -1696,13 +1696,13 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
   const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
     <section className="relative isolate min-w-0 [&_pre]:rhythm-trace" data-execution-code>
-      <header className="flex min-w-0 items-center gap-2 px-2">
+      <header className="flex min-w-0 items-center gap-(--layout-gap) px-(--layout-sm)">
         {value ? (
           <CollapsibleTrigger
             open={expanded}
             variant="execution"
             inlineChevron
-            className="min-h-6 min-w-0 flex-1 gap-1 rhythm-trace after:inset-y-0"
+            className="min-h-6 min-w-0 flex-1 gap-(--layout-xs) rhythm-trace after:inset-y-0"
             data-search-toggle
             aria-label={expanded ? 'Collapse code' : 'Expand code'}
             aria-description={title}
@@ -1716,7 +1716,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
         {action}
       </header>
       <CollapsibleContent open={expanded}>{() => (
-        <div data-code-body className="mb-1 border-b border-edge">
+        <div data-code-body className="mb-(--layout-xs) border-b border-edge">
           <SyntaxCodeBlock value={value} language={language} compact bare frameless />
         </div>
       )}</CollapsibleContent>
@@ -1771,7 +1771,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
       {stdout && (
         <pre
           data-code-result
-          className={`mx-2 mb-1 overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
+          className={`mx-(--layout-sm) mb-(--layout-xs) overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
         >
           <span ref={bodyRef} className="block">{full ? stdout : preview}</span>
         </pre>
@@ -1799,7 +1799,7 @@ const CardGrid = memo(function CardGrid({
   // joined, some are not" - one run of work, one frame.
   return (
     <div
-      className={`grid grid-cols-[minmax(0,1fr)] gap-px${bare ? '' : ' overflow-hidden border border-edge-strong bg-edge'}${rises ? ` ${transcriptRiseClass}` : ''}`}
+      className={`grid grid-cols-[minmax(0,1fr)] gap-(--layout-pixel)${bare ? '' : ' overflow-hidden border border-edge-strong bg-edge'}${rises ? ` ${transcriptRiseClass}` : ''}`}
       aria-label={`${cards.length} ${cards.length === 1 ? 'result' : 'results'}`}
     >
       {cards.map((card, cardIndex) => (
@@ -2029,12 +2029,12 @@ const FormTrace = memo(function FormTrace({
   return (
     <div className={rises ? `min-w-0 ${transcriptRiseClass}` : 'min-w-0'}>
       {forms[0].comment?.trim() && (
-        <div className="mb-1 border-l border-edge-strong px-3 py-1.5 type-progress text-vis-message">
+        <div className="mb-(--layout-xs) border-l border-edge-strong px-(--layout-md) py-(--layout-compact) type-progress text-vis-message">
           <Markdown compact>{forms[0].comment}</Markdown>
         </div>
       )}
       {panel === 'results' && (
-        <div className="grid min-w-0 gap-1.5">
+        <div className="grid min-w-0 gap-(--layout-compact)">
           {forms.map((member, index) => <ExecutionResult key={formKeys[index]} form={member} />)}
         </div>
       )}
@@ -2276,7 +2276,7 @@ export const ThinkingBand = memo(function ThinkingBand({
     <section
       data-search-side="thinking"
       data-search-parts={searchPart}
-      className={`min-w-0 border-l border-edge-strong px-3 py-0.5 type-thinking text-dialog-hint ${railed ? 'relative z-0' : 'my-2 first:mt-0'}`}
+      className={`min-w-0 border-l border-edge-strong px-(--layout-md) py-(--layout-hairline) type-thinking text-dialog-hint ${railed ? 'relative z-0' : 'my-(--layout-sm) first:mt-0'}`}
     >
       {/* The `+N more` tally rides AFTER the chevron, never inside the label span: at its
           own smaller step it stretched that span's line box, and the centred row then set
@@ -2303,7 +2303,7 @@ export const ThinkingBand = memo(function ThinkingBand({
       <div
         ref={bodyRef}
         data-search-peek={collapsible && !expanded ? '' : undefined}
-        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 slant-aside [&>div>p]:my-1`}
+        className={`${collapsible && !expanded ? 'max-h-[3rem] overflow-hidden' : ''} min-w-0 slant-aside [&>div>p]:my-(--layout-xs)`}
       >
         <Markdown compact hardBreaks justifyHardBreaks>
           {normalized}
@@ -2437,7 +2437,7 @@ const AttachmentTile = memo(function AttachmentTile({
   // and never revisited, so this branch cannot resize anything.
   if (!isPlayable || !iterationId) {
     return (
-      <div className="mt-2 flex min-w-0 items-center gap-1.5 face-app type-trace-badge text-footer-muted">
+      <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
         <ArrowOutIcon className="size-3" />
         <span className="min-w-0 truncate">{name}</span>
       </div>
@@ -2467,7 +2467,7 @@ const AttachmentTile = memo(function AttachmentTile({
         }
       >
         {failed ? (
-          <span className="flex min-w-0 items-center gap-1.5 face-app type-trace-badge text-footer-muted">
+          <span className="flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
             <AlertIcon className="size-3" />
             <span className="min-w-0 truncate">{name}</span>
           </span>
@@ -2493,8 +2493,8 @@ const AttachmentTile = memo(function AttachmentTile({
   const isTile = layout === 'grid';
   const body = failed ? (
     <div
-      className={`flex h-full w-full items-center gap-1.5 bg-thinking-surface face-app type-trace-badge text-footer-muted ${
-        isTile ? 'justify-center' : 'px-2'
+      className={`flex h-full w-full items-center gap-(--layout-compact) bg-thinking-surface face-app type-trace-badge text-footer-muted ${
+        isTile ? 'justify-center' : 'px-(--layout-sm)'
       }`}
     >
       <AlertIcon className="size-3" />
@@ -2864,7 +2864,7 @@ export const AttachmentRail = memo(function AttachmentRail({
         </LoadMore>
       )}
       {head && (
-        <div className="mt-2 min-w-0">
+        <div className="mt-(--layout-sm) min-w-0">
           <CollapsibleTrigger open={open} onClick={() => setOpen((current) => !current)}>
             <ArrowOutIcon className="size-3 shrink-0 opacity-70" />
             <span className="min-w-0 truncate">
@@ -2874,7 +2874,7 @@ export const AttachmentRail = memo(function AttachmentRail({
             {rest > 0 && <span className="shrink-0 opacity-70">+{rest} more</span>}
           </CollapsibleTrigger>
           <CollapsibleContent open={open}>
-            <ul className="grid min-w-0 gap-0.5 pl-4">
+            <ul className="grid min-w-0 gap-(--layout-hairline) pl-(--layout-lg)">
               {files.map((file) => {
                 const iterationId = file.attachment.iteration_id;
                 const attachmentId = file.attachment.attachment_id;
@@ -2891,7 +2891,7 @@ export const AttachmentRail = memo(function AttachmentRail({
                 return (
                   <li
                     key={file.key}
-                    className="flex min-w-0 items-center gap-2 face-app type-trace-badge text-footer-muted"
+                    className="flex min-w-0 items-center gap-(--layout-gap) face-app type-trace-badge text-footer-muted"
                   >
                     {opensArchive ? (
                       <Button
@@ -3232,12 +3232,12 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
       choices={tabbed ? tabs : []}
       selected={panel}
       onSelect={setSelected}
-      className={tabbed ? 'mt-1 grid gap-1 space-y-0' : 'space-y-0'}
+      className={tabbed ? 'mt-(--layout-xs) grid gap-(--layout-xs) space-y-0' : 'space-y-0'}
     >
-      <div className="grid min-w-0 gap-1">
+      <div className="grid min-w-0 gap-(--layout-xs)">
         {panel === 'failures' && <FailureMessages failures={failures} />}
         {panel === 'thinking' && (
-          <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-1 pl-3 type-thinking text-dialog-hint slant-aside">
+          <section data-search-side="thinking" className="min-w-0 border-l border-edge-strong py-(--layout-xs) pl-(--layout-md) type-thinking text-dialog-hint slant-aside">
             <Markdown compact hardBreaks justifyHardBreaks searchText>{normalizeReasoning(thinking)}</Markdown>
           </section>
         )}
@@ -3310,7 +3310,7 @@ function StepDigest({
   const duration = measured > 0 ? formatDuration(measured) : null;
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
-    <div className="isolate flex min-w-0 items-center gap-x-2 py-2 mouse:py-1.5" data-digest-row>
+    <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-sm) mouse:py-(--layout-compact)" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         size="lg"
@@ -3318,7 +3318,7 @@ function StepDigest({
         className={`relative flex-1 min-h-6 rhythm-trace after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
-          <span className="ml-auto max-w-[65%] shrink-0 pl-2 text-right [&>span>span]:whitespace-nowrap">
+          <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
             <ActivityTally parts={parts} />
           </span>
         )}
@@ -3339,7 +3339,7 @@ function StepDigest({
       {children}
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
-        <span className="ml-auto inline-flex shrink-0 items-center gap-1 border-l border-code-duration/40 pl-2 face-app type-digest-time figures-table text-code-duration">
+        <span className="ml-auto inline-flex shrink-0 items-center gap-(--layout-xs) border-l border-code-duration/40 pl-(--layout-sm) face-app type-digest-time figures-table text-code-duration">
           <AppIcon name="clock" className="size-3" />
           {duration}
         </span>
@@ -3532,7 +3532,7 @@ function DeliveredMessage({
   );
   return (
     <div
-      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-2 border-t border-edge pt-2' : ''}`}
+      className={`min-w-0 whitespace-pre-wrap break-words ${PROSE} ${index > 0 ? 'mt-(--layout-sm) border-t border-edge pt-(--layout-sm)' : ''}`}
     >
       {/* The person already saw these pictures: each is a chip in the line, like a paste. */}
       <UserMessageParts parts={parseUserMessage(deliveredText(message))} pictures={pictures} />
@@ -3549,8 +3549,8 @@ function DeliveredMessage({
   );
 }
 
-const requestBand = '-mx-2 min-w-0 rounded-none bg-code px-2 py-2 text-you-message-foreground';
-const requestArticle = `${requestBand} mt-6 mouse:mt-[2lh]`;
+const requestBand = '-mx-(--layout-sm) min-w-0 rounded-none bg-code px-(--layout-sm) py-(--layout-sm) text-you-message-foreground';
+const requestArticle = `${requestBand} mt-(--layout-xxl) mouse:mt-(--layout-double-line)`;
 const requestText = `block whitespace-pre-wrap break-words type-request ${PROSE}`;
 
 /**
@@ -3570,8 +3570,8 @@ function DeliveredUserInputBand({
   sid?: string;
 }) {
   return (
-    <div className={`${requestBand} mb-1`} data-search-side="request" data-transcript-user-input>
-      <div className="mb-0.5 flex min-h-6 items-center gap-2 face-app type-turn-meta emphasis-strong">
+    <div className={`${requestBand} mb-(--layout-xs)`} data-search-side="request" data-transcript-user-input>
+      <div className="mb-(--layout-hairline) flex min-h-6 items-center gap-(--layout-gap) face-app type-turn-meta emphasis-strong">
         <span className="text-code-syntax-number">You</span>
         <span className="text-accent-ink">Queued</span>
         <span className="emphasis-regular text-dialog-hint"> · sent now · iter {step}</span>
@@ -3721,7 +3721,7 @@ const TraceSegment = memo(function TraceSegment({
       // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
       // so the next note or queued message keeps the same one gap after either.
       // A run without a note starts at its digest row, whose inset already gives the gap.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-2.5 mouse:pb-3' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-0.5 mouse:not-first:-mt-1.5' : ''} ${enters ? transcriptEnterClass : ''}`}
+      className={`relative flow-root min-w-0 ${digest && open ? 'pb-(--layout-control) mouse:pb-(--layout-md)' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-hairline) mouse:not-first:-mt-(--layout-compact)' : ''} ${enters ? transcriptEnterClass : ''}`}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
@@ -3737,13 +3737,13 @@ const TraceSegment = memo(function TraceSegment({
         <p className="type-trace-detail text-vis-muted">Step data is incomplete.</p>
       )}
       {segment.head.presentation.map((block) => (
-        <div key={block.id} data-search-parts={block.id} className="py-1 type-progress text-vis-message first:pt-0 last:pb-0">
+        <div key={block.id} data-search-parts={block.id} className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0">
           <ContentBlockView block={block} />
         </div>
       ))}
       {segment.head.prose && (
         // The trace owns outer gaps; prose only separates bands within this segment.
-        <div className="py-1 type-progress text-vis-message first:pt-0 last:pb-0 [&+*]:mt-0">
+        <div className="py-(--layout-xs) type-progress text-vis-message first:pt-0 last:pb-0 [&+*]:mt-0">
           <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
@@ -4003,7 +4003,7 @@ export const IterationTrace = memo(function IterationTrace({
   }, [liveViews, segments]);
   if (!segments.length) return null;
   const list = (
-      <div ref={rail} className="mb-1 flex flex-col gap-1" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
+      <div ref={rail} className="mb-(--layout-xs) flex flex-col gap-(--layout-xs)" data-trace-ramping={hidden > 0 || undefined} data-before-card={beforeCard || undefined}>
         {shown.map((segment, index) => (
           <TraceSegment
             key={segment.key}
@@ -4144,7 +4144,7 @@ export function SpeechBlock({ text }: { text: string }) {
   const language = /[ąćęłńóśźż]/i.test(text) ? 'pl' : 'en';
 
   return (
-    <div className="my-2">
+    <div className="my-(--layout-sm)">
       {/* The name stands OUTSIDE the frame, over its top-left corner. Inside it, a
           word competed with the very thing it names: the block IS the transport —
           one row of wave and clock — and the reader opens it for the text, so the
@@ -4159,7 +4159,7 @@ export function SpeechBlock({ text }: { text: string }) {
             it produces ends the row. */}
         <div
           data-speech-header
-          className="flex min-h-12 items-center gap-2 pl-1 pr-2.5 mouse:min-h-9"
+          className="flex min-h-12 items-center gap-(--layout-gap) pl-(--layout-xs) pr-(--layout-control) mouse:min-h-9"
         >
           <Button
             size="icon"
@@ -4185,11 +4185,11 @@ export function SpeechBlock({ text }: { text: string }) {
           <div className="border-t border-edge">
             <p
               lang={language}
-              className={`${PROSE} px-2.5 py-2.5 type-transcript text-dialog-foreground`}
+              className={`${PROSE} px-(--layout-control) py-(--layout-control) type-transcript text-dialog-foreground`}
             >
               {text}
             </p>
-            {error && <p className="px-2.5 pb-2 face-app type-trace-caption text-err">{error}</p>}
+            {error && <p className="px-(--layout-control) pb-(--layout-sm) face-app type-trace-caption text-err">{error}</p>}
           </div>
         </CollapsibleContent>
       </section>
@@ -4249,10 +4249,10 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
     <section
       role="alert"
       aria-labelledby={headingId}
-      className="my-3 border-l border-warn-edge bg-warn-surface text-answer-foreground"
+      className="my-(--layout-md) border-l border-warn-edge bg-warn-surface text-answer-foreground"
     >
-      <div className="flex items-start gap-2.5 px-3 py-3">
-        <span aria-hidden="true" className="mt-0.5 shrink-0 text-err">
+      <div className="flex items-start gap-(--layout-control) px-(--layout-md) py-(--layout-md)">
+        <span aria-hidden="true" className="mt-(--layout-hairline) shrink-0 text-err">
           <AlertIcon />
         </span>
         <div className="min-w-0">
@@ -4260,19 +4260,19 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
             {title}
           </h3>
           {explanation && (
-            <p className={`${PROSE} mt-1 type-trace-copy text-answer-foreground`}>{explanation}</p>
+            <p className={`${PROSE} mt-(--layout-xs) type-trace-copy text-answer-foreground`}>{explanation}</p>
           )}
         </div>
       </div>
 
       {nextStep && (
-        <div className="border-t border-edge px-3 py-2.5">
+        <div className="border-t border-edge px-(--layout-md) py-(--layout-control)">
           <p className={`${PROSE} type-trace-copy emphasis-label text-answer-foreground`}>{nextStep}</p>
         </div>
       )}
 
       {block.kind === 'auth' && manageProviders && (
-        <div className="px-3 pb-3">
+        <div className="px-(--layout-md) pb-(--layout-md)">
           <Button variant="default" size="sm" onClick={() => manageProviders(provider)}>
             Sign in
           </Button>
@@ -4280,7 +4280,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
       )}
 
       {hasFacts && (
-        <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t border-edge px-3 py-2 face-app type-trace-caption">
+        <dl className="flex flex-wrap gap-x-(--layout-xl) gap-y-(--layout-xs) border-t border-edge px-(--layout-md) py-(--layout-sm) face-app type-trace-caption">
           {status && (
             <div>
               <dt className="inline text-dialog-hint">HTTP</dt>{' '}
@@ -4309,7 +4309,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
       )}
 
       {hasDiagnostics && (
-        <div className="border-t border-edge px-1">
+        <div className="border-t border-edge px-(--layout-xs)">
           <CollapsibleTrigger
             open={diagnosticsOpen}
             variant="caption"
@@ -4319,7 +4319,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
             Diagnostics
           </CollapsibleTrigger>
           <CollapsibleContent open={diagnosticsOpen}>
-            <div className="space-y-2 px-2 pb-3 face-app type-trace-caption text-dialog-hint">
+            <div className="space-y-(--layout-sm) px-(--layout-sm) pb-(--layout-md) face-app type-trace-caption text-dialog-hint">
               {code && (
                 <p>
                   Error code <span className="text-err">{code}</span>
@@ -4328,7 +4328,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
               {attempts.length > 0 && (
                 <div>
                   <p className="emphasis-heading casing-heading spacing-label">Providers tried</p>
-                  <ul className="mt-1 grid gap-0.5">
+                  <ul className="mt-(--layout-xs) grid gap-(--layout-hairline)">
                     {attempts.map((attempt, index) => (
                       <li
                         key={`${index}-${attempt}`}
@@ -4343,7 +4343,7 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
               {body && (
                 <div>
                   <p className="emphasis-heading casing-heading spacing-label">Provider response</p>
-                  <pre className="mt-1 whitespace-pre-wrap break-words text-answer-foreground">
+                  <pre className="mt-(--layout-xs) whitespace-pre-wrap break-words text-answer-foreground">
                     {body}
                   </pre>
                 </div>
@@ -4403,7 +4403,7 @@ export const ContentBlockView = memo(function ContentBlockView({
       return <ErrorBlockCard block={block} />;
     case 'attachment':
       return (
-        <div className="my-2 flex w-fit items-center gap-1.5 border border-field-edge bg-panel px-2.5 py-1.5 face-app type-trace-caption text-dialog-foreground">
+        <div className="my-(--layout-sm) flex w-fit items-center gap-(--layout-compact) border border-field-edge bg-panel px-(--layout-control) py-(--layout-compact) face-app type-trace-caption text-dialog-foreground">
           <ArrowOutIcon />
           <span className="min-w-0 truncate">{block.name ?? 'Attachment'}</span>
           <small className="text-dialog-hint">{block.media_type}</small>
@@ -4411,7 +4411,7 @@ export const ContentBlockView = memo(function ContentBlockView({
       );
     case 'notice':
       return (
-        <div className="my-2 border border-edge-strong bg-panel px-2.5 py-2 face-app type-trace-caption text-dialog-hint">
+        <div className="my-(--layout-sm) border border-edge-strong bg-panel px-(--layout-control) py-(--layout-sm) face-app type-trace-caption text-dialog-hint">
           {block.message}
         </div>
       );
@@ -4493,7 +4493,7 @@ function TurnPhaseLine({
   return (
     <>
       <div
-        className="mt-5 select-none truncate whitespace-nowrap face-app type-trace-detail text-vis-message"
+        className="mt-(--layout-xl) select-none truncate whitespace-nowrap face-app type-trace-detail text-vis-message"
         aria-hidden="true"
       >
         {ticking ? <Spinner /> : null}
@@ -4506,7 +4506,7 @@ function TurnPhaseLine({
       </div>
       {ticking && (wait || busy) ? (
         <div
-          className="mt-1 select-none truncate whitespace-nowrap pl-[3ch] face-app type-trace-detail text-footer-muted"
+          className="mt-(--layout-xs) select-none truncate whitespace-nowrap pl-(--layout-counter) face-app type-trace-detail text-footer-muted"
           aria-hidden="true"
         >
           {waitDetail(now, wait, busy)}
@@ -5351,7 +5351,7 @@ function TapTime({ date }: { date: Date }) {
       </Button>
       {at && (
         <Popover open onOpenChange={(open) => !open && setAt(null)}>
-          <PopoverContent size="menu" label="Turn time" at={at} className="p-3 text-center">
+          <PopoverContent size="menu" label="Turn time" at={at} className="p-(--layout-md) text-center">
             {turnStampFormat.format(date)}
           </PopoverContent>
         </Popover>
@@ -5373,7 +5373,7 @@ function MessageActions({ text, onFork, isForking = false }: {
 }) {
   if (!text && !onFork) return null;
   return (
-    <div className="flex shrink-0 items-center gap-4" data-message-actions>
+    <div className="flex shrink-0 items-center gap-(--layout-lg)" data-message-actions>
       {text && <CopyButton value={text} label="Copy message" size="sm" className={messageAction} />}
       {onFork && (
         <Button
@@ -5659,18 +5659,18 @@ export const AssistantMessage = memo(function AssistantMessage({
 
   return (
     <article
-      className={`flow-root mt-4 w-full ${turn.request_kind === 'council' ? 'max-sm:mt-1' : ''}`}
+      className={`flow-root mt-(--layout-lg) w-full ${turn.request_kind === 'council' ? 'max-sm:mt-(--layout-xs)' : ''}`}
       aria-busy={streaming}
       ref={paintSkip}
       data-transcript-message
       data-search-side="reply"
     >
       <div
-        className={`mb-0.5 ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-2 face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+        className={`mb-(--layout-hairline) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
       >
         {turn.request_kind !== 'council' && <span className="min-w-0 truncate">{agentName}</span>}
         {turn.request_kind === 'council' && (
-          <span className="flex min-w-0 max-sm:flex-1 items-center gap-[1ch]">
+          <span className="flex min-w-0 max-sm:flex-1 items-center gap-(--layout-character)">
             <CouncilReply turn={turn} client={client} compact={compact} />
           </span>
         )}
@@ -5695,7 +5695,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             Controls and tool payloads stay compact. */}
         {(shownBlocks.length > 0 || fallback || emptyStatus) && (
           <div
-            className={`space-y-2.5 bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
+            className={`space-y-(--layout-control) bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
             data-transcript-part
           >
             {shownBlocks.map((block) => (
@@ -5727,10 +5727,10 @@ export const AssistantMessage = memo(function AssistantMessage({
             still={settled}
           />
         ) : awaitingFooter && !meta ? (
-          <div className="mt-5 h-(--text-ui--line-height)" aria-hidden="true" />
+          <div className="mt-(--layout-xl) h-(--text-ui--line-height)" aria-hidden="true" />
         ) : null}
         {(meta || (!inFlight && (copyText || onFork))) && (
-          <div className="mt-2 flex min-w-0 items-center gap-3">
+          <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-md)">
             {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
             {meta && (
               <footer className="ml-auto min-w-0 text-right face-app type-turn-meta text-footer-muted">
@@ -5944,7 +5944,7 @@ function StoredBytesCue({
     return <div role="status" aria-label={`Loading ${noun}`} className="h-11 w-full animate-pulse bg-thinking-surface" />;
   }
   return (
-    <div className="flex min-h-11 w-full items-center px-2">
+    <div className="flex min-h-11 w-full items-center px-(--layout-sm)">
       <Button variant="link" onClick={() => void stored.load(attachment).catch(() => {})}>
         {state === 'failed' ? `Could not load the ${noun}. Try again` : `Load ${noun}`}
       </Button>
@@ -6065,7 +6065,7 @@ function UserFileAttachment({
         <span className="face-app type-trace-detail text-accent-ink">{busy ? 'Preparing…' : verb}</span>
       </Item>
       {(notice || (!url && !onLoad)) && (
-        <p role="status" className="px-3 pb-2 face-app type-trace-detail text-dialog-hint">
+        <p role="status" className="px-(--layout-md) pb-(--layout-sm) face-app type-trace-detail text-dialog-hint">
           {!url && !onLoad ? 'File bytes unavailable.' : notice}
         </p>
       )}
@@ -6087,15 +6087,15 @@ function CouncilPreview({ turn }: { turn: TranscriptTurn }) {
   const content = councilRequestContent(council) || turn.display_request || turn.request;
   const { answer } = outlineEntry(turn);
   return (
-    <div className="min-h-0 overflow-auto overscroll-contain px-3 py-2.5 emphasis-regular">
-      <p className="pr-7 type-trace-caption casing-heading spacing-group text-dialog-hint">
+    <div className="min-h-0 overflow-auto overscroll-contain px-(--layout-md) py-(--layout-control) emphasis-regular">
+      <p className="pr-(--layout-rail) type-trace-caption casing-heading spacing-group text-dialog-hint">
         {position != null && position > 0 && `T${position} · `}Council
       </p>
-      <div data-council-body className={`mt-1 type-request slant-aside text-dialog-foreground ${PROSE}`}>
+      <div data-council-body className={`mt-(--layout-xs) type-request slant-aside text-dialog-foreground ${PROSE}`}>
         <UserCouncilMessageBody council={council} content={content || 'Council message unavailable.'} />
       </div>
       {answer && (
-        <JustifiedProse className="mt-2 line-clamp-6 text-justify type-trace-detail text-dialog-hint">
+        <JustifiedProse className="mt-(--layout-sm) line-clamp-6 text-justify type-trace-detail text-dialog-hint">
           {answer}
         </JustifiedProse>
       )}
@@ -6122,7 +6122,7 @@ function CouncilReply({ turn, client, compact }: { turn: TranscriptTurn; client?
           <Button variant="plain" nativeClick
             type="button"
             title={sender.full}
-            className="ml-0.5 inline-flex min-w-0 items-center emphasis-regular slant-aside max-sm:max-w-[16ch] type-reply-sender text-accent-ink hover:underline focus-visible:outline-accent"
+            className="ml-(--layout-hairline) inline-flex min-w-0 items-center emphasis-regular slant-aside max-sm:max-w-[16ch] type-reply-sender text-accent-ink hover:underline focus-visible:outline-accent"
             onClick={() => openSession(sid)}
           >
             <span className="truncate">{compact ? sender.full : sender.short}</span>
@@ -6177,7 +6177,7 @@ function CouncilStatus({ client, sid }: { client: GatewayClient; sid: string }) 
   }, [client, hub, sid]);
   if (!status) return null;
   return (
-    <span className={`inline-flex h-[1em] shrink-0 items-center border-l border-field-edge pl-2 emphasis-regular ${councilStates[status]}`}>
+    <span className={`inline-flex h-[1em] shrink-0 items-center border-l border-field-edge pl-(--layout-sm) emphasis-regular ${councilStates[status]}`}>
       {status}
     </span>
   );
@@ -6467,7 +6467,7 @@ function InlineChip({
         }}
         className={kind === 'council'
           ? `whitespace-nowrap max-sm:max-w-full max-sm:truncate max-sm:min-h-11 hover:underline focus-visible:outline-accent ${muted ? 'emphasis-regular text-you-role' : 'emphasis-heading text-accent-ink'}`
-          : inlineChip({ className: `mr-0.5 hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent ${SELECTED_CHIP}` })}
+          : inlineChip({ className: `mr-(--layout-hairline) hover:underline aria-expanded:underline focus-visible:outline-2 focus-visible:outline-accent ${SELECTED_CHIP}` })}
       >
         {icon}
         {replyIcon ? <ReplyIcon className="size-3.5" /> : label}
@@ -6541,7 +6541,7 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
       {/* Only the first line leaves room for close; every other line keeps the full width. */}
       <div
         data-paste-body
-        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-3 py-2 type-request [&>:first-child]:pr-7 text-you-message-foreground ${PROSE}`}
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap break-words px-(--layout-md) py-(--layout-sm) type-request [&>:first-child]:pr-(--layout-rail) text-you-message-foreground ${PROSE}`}
       >
         <UserRequestText text={content.replace(/\r?\n$/, '')} openPath={openPath} />
       </div>
@@ -6574,7 +6574,7 @@ function ImageChip({
         icon={<ImageIcon className={CHIP_ICON} />}
         onOpen={src ? () => setOpen(true) : undefined}
       >
-        <div data-image-body className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-3 pb-3 pt-9">
+        <div data-image-body className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-(--layout-md) pb-(--layout-md) pt-(--layout-row)">
           {src ? (
             <img src={src} alt={alt} className="max-h-[60vh] max-w-full object-contain" />
           ) : (
@@ -6636,7 +6636,7 @@ function UserAttachments({
 function UserFileAttachments({ files, stored }: { files: TranscriptAttachment[]; stored: StoredBytes }) {
   if (!files.length) return null;
   return (
-    <div className="mt-2.5 min-w-0">
+    <div className="mt-(--layout-control) min-w-0">
       <DocStack>
         {files.map((attachment, index) => (
           <UserFileAttachment
@@ -6695,7 +6695,7 @@ function UserMediaAttachments({
     );
   };
   return (
-    <div className="mt-2.5 min-w-0">
+    <div className="mt-(--layout-control) min-w-0">
       {/* The clip the user sent replays from the SAME DB-owned bytes as a
           picture, so it survives a restart after the source file is gone. */}
       {/* A recording the user sent replays from those same bytes — it just
@@ -6759,7 +6759,7 @@ function UserMessageHeading({ position, createdAt, parts }: {
 }) {
   const compact = useMediaMatch(NARROW_SCREEN);
   return (
-    <div className="mb-0.5 flex min-h-6 flex-wrap items-center justify-start gap-2 face-app type-turn-meta emphasis-strong text-code-syntax-number">
+    <div className="mb-(--layout-hairline) flex min-h-6 flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong text-code-syntax-number">
       <span>You</span>
       <MessageActions text={userCopyText(parts)} />
       <div className="ml-auto">
@@ -6781,7 +6781,7 @@ function UserCouncilMessageBody({ council, content }: { council?: CouncilRequest
   return (
     <>
       {council.entries.map((entry, index) => (
-        <div key={entry.entry_id} className={index ? 'mt-2' : undefined}>
+        <div key={entry.entry_id} className={index ? 'mt-(--layout-sm)' : undefined}>
           <CouncilRequestBody>{entry.content}</CouncilRequestBody>
         </div>
       ))}

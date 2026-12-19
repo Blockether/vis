@@ -2,13 +2,13 @@ import { cva } from 'class-variance-authority';
 
 // The row and bare variants keep their names and frames.
 export const checkboxVariants = cva(
-  'relative flex min-h-11 min-w-0 items-center gap-2 border text-left face-app type-control-detail transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
+  'relative flex min-h-11 min-w-0 items-center gap-(--layout-gap) border text-left face-app type-control-detail transition-colors duration-150 focus-visible:z-[2] focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted motion-reduce:transition-none mouse:min-h-7',
   {
     variants: {
       variant: {
-        row: 'w-full px-2.5 py-1',
+        row: 'w-full px-(--layout-control) py-(--layout-xs)',
         icon: 'w-8 shrink-0 justify-center self-center border-transparent mouse:w-7',
-        bare: '-ml-px w-fit max-w-full border-transparent py-1 text-white enabled:hover:text-accent-ink',
+        bare: '-ml-(--layout-pixel) w-fit max-w-full border-transparent py-(--layout-xs) text-white enabled:hover:text-accent-ink',
       },
       checked: { true: '', false: '' },
     },

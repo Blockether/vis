@@ -17,7 +17,7 @@ export function SessionArchivedScene({ state, ready }: { state: string; ready: (
   useEffect(ready, [ready, state]);
   return (
     <div className="flex h-dvh flex-col">
-      <div className="mx-auto w-full max-w-3xl flex-1 overflow-hidden p-4">
+      <div className="mx-auto w-full max-w-3xl flex-1 overflow-hidden p-(--layout-lg)">
         <IterationTrace whole iterations={iterations} />
       </div>
       <SessionArchivedBar

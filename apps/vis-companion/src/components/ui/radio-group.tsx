@@ -13,9 +13,9 @@ export function RadioGroup({ id, label, options, value, disabled, describedBy, o
 }) {
   const selected = Array.isArray(value) ? new Set(value) : undefined;
   return (
-    <div role={selected ? 'group' : 'radiogroup'} aria-label={label} aria-describedby={describedBy} className="grid gap-1">
+    <div role={selected ? 'group' : 'radiogroup'} aria-label={label} aria-describedby={describedBy} className="grid gap-(--layout-xs)">
       {options.map((option, index) => (
-        <label key={option.value} className={cn('flex min-h-9 items-center gap-2 px-2 face-app type-control-detail hover:bg-hover', disabled && 'opacity-50')}>
+        <label key={option.value} className={cn('flex min-h-9 items-center gap-(--layout-gap) px-(--layout-sm) face-app type-control-detail hover:bg-hover', disabled && 'opacity-50')}>
           <input
             id={index === 0 ? id : undefined}
             type={selected ? 'checkbox' : 'radio'}

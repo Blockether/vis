@@ -128,7 +128,7 @@ export function ExpandableImage({
     src,
     name: alt,
   });
-  const imageFrame = cn(children ? 'flex min-w-0 items-center gap-1.5' : 'block', frameClassName);
+  const imageFrame = cn(children ? 'flex min-w-0 items-center gap-(--layout-compact)' : 'block', frameClassName);
 
   return (
     <>
@@ -493,7 +493,7 @@ export function ImageViewer({
         {error && (
           <div
             role="alert"
-            className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center face-app type-media-badge text-answer-foreground shadow-float"
+            className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-(--layout-md) py-(--layout-sm) text-center face-app type-media-badge text-answer-foreground shadow-float"
           >
             {error}
           </div>
@@ -578,7 +578,7 @@ export function ImageViewer({
         </div>
 
         {panel === 'sample' && (
-          <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-3 py-1 text-white"
+          <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
             onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
         )}
         {selection && panel !== 'sample' && (
@@ -599,7 +599,7 @@ export function ImageViewer({
           <>
             <div
               data-slot="viewer-bar"
-              className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center gap-5 mouse:gap-4 [&>*]:pointer-events-auto"
+              className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg) [&>*]:pointer-events-auto"
             >
               <Button size="icon" variant="ghost" aria-label={`Close ${shown.name}`} title="Close" onClick={onClose}>
                 <CloseIcon className="size-4" />
@@ -615,7 +615,7 @@ export function ImageViewer({
               <h2 className="sr-only">{shown.name}</h2>
               <div className="ml-auto" />
               {gallery && (
-                <div className="flex items-center gap-5 type-picture-count figures-table mouse:gap-4" role="group" aria-label="Pictures">
+                <div className="flex items-center gap-(--layout-xl) type-picture-count figures-table mouse:gap-(--layout-lg)" role="group" aria-label="Pictures">
                   <Button size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
                     <ChevronIcon back />
                   </Button>
@@ -633,8 +633,8 @@ export function ImageViewer({
                   {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
                 </Button>
               )}
-              <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-6">
-                <div data-slot="viewer-file-actions" className="flex items-center gap-6">
+              <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
+                <div data-slot="viewer-file-actions" className="flex items-center gap-(--layout-xxl)">
                   <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
                     onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
                     disabled={busy !== null}>
@@ -649,7 +649,7 @@ export function ImageViewer({
             </div>
 
             <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
-              <div className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2">
+              <div className="absolute bottom-full left-1/2 mb-(--layout-xxl) -translate-x-1/2">
                 <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
                   className={cn(PANEL_SIZES.menu.className, 'max-w-[calc(100cqw-1rem)] overflow-clip')}>
                   {!selectionOpen && widthSlider}
@@ -666,7 +666,7 @@ export function ImageViewer({
                   </DropdownMenuContent>
                 )}
               </div>
-              <div data-slot="viewer-island" className="flex items-center gap-[var(--tool-gap)] [--tool-gap:clamp(0.75rem,calc(14cqw-1.5rem),1.75rem)] mouse:[--tool-gap:1.25rem]">
+              <div data-slot="viewer-island" className="flex items-center gap-layout-tools">
                 {editable && (
                   <>
                     <ToolPicker

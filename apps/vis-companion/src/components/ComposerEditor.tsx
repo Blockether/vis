@@ -643,7 +643,7 @@ class Box {
         const stop = document.createElement('span');
         stop.dataset.caretStop = '';
         // Overlay the trailing space on the chip's reserved padding so they wrap together.
-        if (piece.text) stop.className = '-ml-[1ch]';
+        if (piece.text) stop.className = '-ml-(--layout-character)';
         stop.textContent = piece.text;
         children.push(stop);
         continue;
@@ -669,7 +669,7 @@ class Box {
   private syncChips() {
     // Leave one space for the caret without adding whitespace to the message.
     for (const host of this.hosts.values()) {
-      host.classList.toggle('pr-[1ch]', !/^[ \t.,!?;:…]/.test(host.nextSibling?.textContent ?? ''));
+      host.classList.toggle('pr-(--layout-character)', !/^[ \t.,!?;:…]/.test(host.nextSibling?.textContent ?? ''));
     }
     const keys = [...this.hosts.keys()].join('\n');
     if (keys === this.chipKeys) return;
@@ -733,7 +733,7 @@ function chipHost(document: Document, token: string, key: string): HTMLElement {
   // chip only drops its background, so that one band shows through, and paints the band itself
   // where iOS leaves it out (data-bare, styled in index.css).
   host.className = [
-    'select-none py-[max(0px,calc((1lh_-_1.32em)/2))] data-[selected]:**:bg-transparent',
+    'select-none py-(--layout-composer-line) data-[selected]:**:bg-transparent',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:bg-primary',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:text-primary-foreground',
     'not-supports-[-webkit-touch-callout:none]:data-[selected]:**:text-inherit',

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderOpenBands } from '../../test-settings';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -361,7 +361,7 @@ describe('typed settings', () => {
     return { field, form: within(field.closest('form')!) };
   };
 
-  it('sends a number only from Save and keeps text that is not a number in the form', async () => {
+  it('sends a number on leave and keeps text that is not a number in the form', async () => {
     const save = vi
       .spyOn(GatewayClient.prototype, 'setSetting')
       .mockResolvedValue({ ...turns, value: 45 });
@@ -370,12 +370,13 @@ describe('typed settings', () => {
 
     await userEvent.clear(field);
     expect(form.getByRole('alert')).toHaveTextContent('Enter a number.');
-    expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.blur(field);
+    expect(save).not.toHaveBeenCalled();
 
     await userEvent.type(field, '45');
     expect(form.queryByRole('alert')).toBeNull();
     expect(save).not.toHaveBeenCalled();
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    fireEvent.blur(field);
     expect(save).toHaveBeenCalledWith('max_turns', 'value', 45);
     await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Maximum turns' })).toHaveValue(45));
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -391,17 +392,17 @@ describe('typed settings', () => {
     await userEvent.clear(field);
     await userEvent.type(field, '0');
     expect(form.queryByRole('alert')).toBeNull();
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    fireEvent.blur(field);
     const saves = fetchGateway.mock.calls.filter(([url]) => url.endsWith('/v1/settings'));
     expect(saves).toHaveLength(1);
     expect(JSON.parse(String(saves[0]?.[1]?.body))).toMatchObject({ id: 'max_turns', action: 'value', value: 0 });
     expect(await screen.findAllByText(gatewayMessage)).toHaveLength(1);
     expect(form.getByRole('alert')).toHaveTextContent(gatewayMessage);
-    await userEvent.click(form.getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(field, { key: 'Escape' });
     expect(form.queryByRole('alert')).toBeNull();
   });
 
-  it('keeps guided object edits local, and Cancel restores the saved paths', async () => {
+  it('keeps guided object edits local, and Escape restores the saved paths', async () => {
     const save = vi.spyOn(GatewayClient.prototype, 'setSetting');
     const { field, form } = await renderTyped('Allowed paths 1', 'textbox');
     expect(screen.queryByText('Advanced JSON')).toBeNull();
@@ -409,10 +410,11 @@ describe('typed settings', () => {
     await userEvent.clear(field);
     await userEvent.type(field, '~/project');
     expect(field).toHaveValue('~/project');
-    expect(form.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await userEvent.click(form.getByRole('textbox', { name: 'Blocked read paths 1' }));
+    expect(form.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(save).not.toHaveBeenCalled();
 
-    await userEvent.click(form.getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(field, { key: 'Escape' });
     expect(field).toHaveValue('~/docs');
     expect(form.getByRole('textbox', { name: 'Blocked read paths 1' })).toHaveValue('~/private');
     expect(form.queryByRole('alert')).toBeNull();
@@ -430,7 +432,7 @@ describe('typed settings', () => {
     await userEvent.clear(field);
     await userEvent.type(field, '~/project');
     expect(save).not.toHaveBeenCalled();
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    fireEvent.blur(field);
     expect(save).toHaveBeenCalledWith('jail_filesystem', 'value', value);
     await waitFor(() => expect(field).toHaveValue('~/project'));
     expect(form.queryByRole('button', { name: 'Save' })).toBeNull();

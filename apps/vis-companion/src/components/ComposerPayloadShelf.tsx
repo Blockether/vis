@@ -15,9 +15,9 @@ export type ComposerPayloadCommands = {
 };
 
 const shelfRow =
-  'flex gap-1.5 overflow-x-auto overscroll-x-contain px-1.5 py-1 [scrollbar-width:thin]';
+  'flex gap-(--layout-compact) overflow-x-auto overscroll-x-contain px-(--layout-compact) py-(--layout-xs) [scrollbar-width:thin]';
 const shelfItem =
-  'flex min-h-8.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden bg-code px-0.5 py-px face-app type-composer-detail text-dialog-foreground';
+  'flex min-h-8.5 min-w-0 shrink-0 items-center gap-(--layout-compact) overflow-hidden bg-code px-(--layout-hairline) py-(--layout-pixel) face-app type-composer-detail text-dialog-foreground';
 
 /** Staged content that has no marker in the composer's text: files, clips, recordings and comments. */
 export function ComposerPayloadShelf({
@@ -40,7 +40,7 @@ export function ComposerPayloadShelf({
               title={comment.detail ? `${comment.label}: ${comment.detail}` : comment.label}
               className={`${shelfItem} max-w-[min(18rem,100%)]`}
             >
-              <span className="min-w-0 truncate pl-1">{comment.reference}</span>
+              <span className="min-w-0 truncate pl-(--layout-xs)">{comment.reference}</span>
               {comment.detail && (
                 <span className="min-w-0 flex-1 truncate text-dialog-hint">{comment.detail}</span>
               )}
@@ -68,7 +68,7 @@ export function ComposerPayloadShelf({
                   muted
                 />
               ) : !attachment.media_type.startsWith('image/') ? (
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 pl-1">
+                <span className="flex min-w-0 flex-1 items-center gap-(--layout-compact) pl-(--layout-xs)">
                   {isAudioMediaType(attachment.media_type) ? (
                     <MicIcon className="size-4 shrink-0" />
                   ) : (

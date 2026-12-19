@@ -191,8 +191,8 @@ describe('selecting a table row', () => {
     expect(folded[0]).toBe('');
     expect(folded).toHaveLength(hostsTable(view(slow)).columns.length);
     // A folded leg still counts, and one long cell stops at the cap.
-    expect(folded[1]).toBe(`w-[calc(${slow.length}ch+2*var(--live-view-inset))]`);
-    expect(folded[2]).toBe('w-[calc(28ch+2*var(--live-view-inset))]');
+    expect(folded[1]).toBe(`w-[calc(${slow.length}ch+2*var(--layout-live-inset))]`);
+    expect(folded[2]).toBe('w-[calc(28ch+2*var(--layout-live-inset))]');
     fireEvent.click(screen.getByRole('button', { name: 'Lint' }));
     expect(widths()).toEqual(folded);
 

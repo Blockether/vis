@@ -52,7 +52,7 @@ import { Text } from '@/components/ui/text';
 
 // A shortcut has a 44px touch target and a 20px pointer face.
 const SHORTCUT_CLASS =
-  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-1.5 face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-1 mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-1';
+  'inline-flex h-11 min-h-11 min-w-11 shrink-0 items-center justify-center gap-(--layout-compact) whitespace-nowrap px-(--layout-compact) face-app type-caption emphasis-strong casing-original spacing-default text-dialog-hint hover:text-white data-[lit]:text-accent-ink data-[lit]:hover:text-accent-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none mouse:-mx-(--layout-xs) mouse:h-5 mouse:min-h-5 mouse:min-w-0 mouse:px-(--layout-xs)';
 
 /** The open apps of the session, with their surfaces, for the rows of the transcript. */
 export const SessionAppViewsContext = createContext<readonly LiveViewModel[]>([]);
@@ -325,7 +325,7 @@ function KeyLegend({
     <div
       role="toolbar"
       aria-label="App keys"
-      className="-mx-4 -my-2 flex flex-nowrap gap-x-1 overflow-x-auto px-3 [scrollbar-width:none] sm:flex-wrap sm:overflow-x-visible mouse:gap-x-3 mouse:gap-y-2 mouse:px-4 mouse:py-2"
+      className="-mx-(--layout-lg) -my-(--layout-sm) flex flex-nowrap gap-x-(--layout-xs) overflow-x-auto px-(--layout-md) [scrollbar-width:none] sm:flex-wrap sm:overflow-x-visible mouse:gap-x-(--layout-md) mouse:gap-y-(--layout-gap) mouse:px-(--layout-lg) mouse:py-(--layout-sm)"
     >
       {shortcuts.map((shortcut) => {
         const label = shortcutLabel(shortcut, shortcut.node_id ? nodeLabel(nodes, shortcut.node_id) : undefined);
@@ -614,7 +614,7 @@ export function AppSurface({
   // The dot on the icon gives the state; the band names only an action result.
   const dotState = view ? state : undefined;
   const subtitle = view ? (
-    <span className="flex min-w-0 items-center gap-2">
+    <span className="flex min-w-0 items-center gap-(--layout-gap)">
       {/* A read-only app says why in its dot; an old refusal adds nothing. */}
       <ActionStatus status={isReadOnly ? 'idle' : formStatus} isOnBand />
     </span>
@@ -666,7 +666,7 @@ export function AppSurface({
               }
             />
           ) : (
-            <Text as="p" variant="description" role="status" className="px-3 py-4 text-center">
+            <Text as="p" variant="description" role="status" className="px-(--layout-md) py-(--layout-lg) text-center">
               {isMissing ? 'Cannot read this app.' : 'Loading…'}
             </Text>
           )}
@@ -714,7 +714,7 @@ export function AppSurface({
           <DialogPaneHeader
             title={title}
             subtitle={subtitle}
-            leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="mx-1 size-4 shrink-0" /></>}
+            leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="mx-(--layout-xs) size-4 shrink-0" /></>}
             actions={bandActions}
             wrapActions={wrapsHeader}
             {...closeWith(backLabel ? undefined : onClose, leave)}
@@ -741,7 +741,7 @@ export function AppSurface({
           {body}
         </div>
         {footer && (
-          <footer className="border-t border-edge-strong bg-panel-2 px-4 py-2 face-app type-caption text-dialog-hint">
+          <footer className="border-t border-edge-strong bg-panel-2 px-(--layout-lg) py-(--layout-sm) face-app type-caption text-dialog-hint">
             {footer}
           </footer>
         )}
@@ -929,7 +929,7 @@ export function AppsListDialog({
     <Dialog within={within} variant="fit" onOpenChange={onClose}>
       <DialogContent title={title} closeLabel={`Close ${title.toLowerCase()}`} onClose={onClose}>
         {apps.length === 0 ? (
-          <Text as="p" variant="description" role="status" className="px-3 py-4 text-center">
+          <Text as="p" variant="description" role="status" className="px-(--layout-md) py-(--layout-lg) text-center">
             {empty}
           </Text>
         ) : (

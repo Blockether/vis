@@ -48,7 +48,7 @@ export function LiveScene({ node }: { node: LiveSceneNode }) {
       style={{ aspectRatio: `${node.width} / ${node.height}`, background: node.background }}
     >
       {isUnavailable && (
-        <p className="p-2 face-app type-detail text-dialog-hint">{summary}. This device has no WebGL.</p>
+        <p className="p-(--layout-sm) face-app type-detail text-dialog-hint">{summary}. This device has no WebGL.</p>
       )}
     </div>
   );

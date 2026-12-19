@@ -83,7 +83,10 @@ describe('machine settings disclosures', () => {
     const add = within(machines).getByRole('button', { name: 'Add machine' });
     expect(add).toHaveTextContent('Add machine');
     expect(within(machines).getAllByRole('button').at(-1)).toBe(add);
-    expect(nav.parentElement).toHaveClass('pt-2');
+    expect(nav).toHaveClass('pt-(--layout-sm)');
+    const content = nav.parentElement!.querySelector('main');
+    expect(content).toHaveClass('pt-(--layout-sm)', 'sm:border-l', 'sm:border-edge-strong');
+    expect(content).not.toHaveClass('border-l');
   });
 
   it('toggles machine sections without leaving the current page', async () => {
@@ -92,7 +95,7 @@ describe('machine settings disclosures', () => {
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const machines = within(nav).getByRole('group', { name: 'Machines' });
-    expect(machines).not.toHaveClass('px-2');
+    expect(machines).not.toHaveClass('px-(--layout-sm)');
     expect(within(machines).getByRole('button', { name: 'Add machine' }))
       .toHaveClass('min-h-(--layout-row)', 'px-(--layout-gutter)');
     const tower = within(machines).getByRole('button', { name: 'tower', expanded: false });

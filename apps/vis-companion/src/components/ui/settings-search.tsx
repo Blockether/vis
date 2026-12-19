@@ -11,7 +11,7 @@ export function SettingsSearch({ inputRef, value, onChange, onClear, shortcut }:
   return (
     <SearchInput
       ref={inputRef}
-      className="h-9 px-0 pointer-fine:h-9 [&>button]:-mr-2.5 [&>button]:size-9 max-sm:[&>button]:after:-ml-0.5"
+      className="h-9 px-0 pointer-fine:h-9 [&>button]:-mr-(--layout-control) [&>button]:size-9 max-sm:[&>button]:after:-ml-(--layout-hairline)"
       aria-label="Search settings"
       aria-keyshortcuts={shortcut ? '/' : undefined}
       placeholder="Search settings"

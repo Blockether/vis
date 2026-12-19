@@ -294,7 +294,7 @@ import { cn } from '@/lib/utils';
 
 // The floating transcript action returns to the newest messages.
 const JUMP_TO_LATEST_CLASS =
-  'inline-flex min-h-6 items-center gap-1 rounded-none border border-edge bg-input px-2 face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:after:content-none';
+  'inline-flex min-h-6 items-center gap-(--layout-xs) rounded-none border border-edge bg-input px-(--layout-sm) face-app type-session-caption emphasis-strong text-dialog-foreground hover:bg-hover transition-[opacity,transform,translate,scale,rotate,background-color] duration-150 after:absolute after:inset-x-0 after:-top-2 after:-bottom-2 after:content-[""] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-[0.97] starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none mouse:after:content-none';
 
 const RUNNING_TURN_BODY_THROTTLE_MS = 150;
 /** The share of the transcript's height that Page Up or Page Down moves, as Chromium pages it. */
@@ -7283,9 +7283,9 @@ export function SessionScreen({
                       </p>
                     ) : null
                   ) : !turns.length && !runningTurn && !isArchived ? (
-                    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
+                    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-(--layout-md) text-center transition-[opacity,transform,translate,scale,rotate] duration-300 starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
                       <BrandLogo className="h-14 max-w-full object-contain sm:h-16" />
-                      <div className="mt-4 max-w-md">
+                      <div className="mt-(--layout-lg) max-w-md">
                         <h2 className="type-page emphasis-heading text-balance text-dialog-foreground">
                           {projectName(session?.root) ? (
                             <>
@@ -7302,7 +7302,7 @@ export function SessionScreen({
                             "What's next?"
                           )}
                         </h2>
-                        <p className="mt-1 type-session-copy text-balance text-dialog-hint">
+                        <p className="mt-(--layout-xs) type-session-copy text-balance text-dialog-hint">
                           Describe a change, ask about the code, or paste a screenshot.
                         </p>
                       </div>
@@ -7352,7 +7352,7 @@ export function SessionScreen({
             )}
           </div>
 
-          {/* `sm:pt-2`, never `sm:py-2`: the `sm` variant is emitted after the base
+          {/* `sm:pt-(--layout-sm)`, never `sm:py-(--layout-sm)`: the `sm` variant is emitted after the base
             rules, so a shorthand there would drop `--safe-bottom` — and `sm` is
             exactly where a phone lands when it is turned on its side, home
             indicator included.
@@ -7364,7 +7364,7 @@ export function SessionScreen({
             the caret and the queued turns survive a look at what the session made. */}
           <footer
             style={safeBottomStyle}
-            className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-[var(--safe-bottom,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : 'border-t border-edge pt-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+0.5rem)] pl-[calc(env(safe-area-inset-left)+0.5rem)] pr-[calc(env(safe-area-inset-right)+0.5rem)] sm:pl-[calc(env(safe-area-inset-left)+0.75rem)] sm:pr-[calc(env(safe-area-inset-right)+0.75rem)]'} ${artifactsOpen ? 'hidden' : ''}`}
+            className={`relative z-10 shrink-0 ${isArchived && !isSubagent ? 'bg-panel-2' : 'bg-ink'} ${isSubagent || isArchived ? 'pb-layout-bottom pl-(--layout-safe-left) pr-(--layout-safe-right)' : 'border-t border-edge pt-(--layout-sm) pb-layout-bottom-extra pl-(--layout-safe-left-plus-sm) pr-(--layout-safe-right-plus-sm) sm:pl-(--layout-safe-left-plus-md) sm:pr-(--layout-safe-right-plus-md)'} ${artifactsOpen ? 'hidden' : ''}`}
           >
             {/* The composer fills the footer edge to edge and top to bottom. The footer's
               top line is its one border; focus shows as an accent line inside it. It takes the
@@ -7376,7 +7376,7 @@ export function SessionScreen({
               <Button
                 variant="plain"
                 nativeClick
-                className={cn(JUMP_TO_LATEST_CLASS, 'absolute bottom-full left-1/2 z-20 mb-2 -translate-x-1/2')}
+                className={cn(JUMP_TO_LATEST_CLASS, 'absolute bottom-full left-1/2 z-20 mb-(--layout-sm) -translate-x-1/2')}
                 onClick={() => scrollToEnd('smooth')}
               >
                 <ArrowDownIcon className="size-3" />
@@ -7409,7 +7409,7 @@ export function SessionScreen({
               {/* Keep the draft mounted while the footer replaces the input controls. */}
               <div className={isArchived ? 'hidden' : 'contents'} hidden={isArchived}>
               {isVoicePanelShown && (
-                <div className="mb-1.5 empty:hidden">
+                <div className="mb-(--layout-compact) empty:hidden">
                   <LiveVoicePanel
                     key={`${client.base}:${sid}`}
                     client={client}
@@ -7487,7 +7487,7 @@ export function SessionScreen({
                 {(composerNotice ||
                   (securePage && voiceModel?.status === 'downloading') ||
                   (voiceRequested && voiceModel?.status !== 'ready')) && (
-                  <div className="pointer-events-none absolute bottom-full left-0 mb-2 flex max-w-full items-center gap-1 whitespace-pre-line rounded-md border border-dialog-edge bg-panel px-2 py-0.5 face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
+                  <div className="pointer-events-none absolute bottom-full left-0 mb-(--layout-sm) flex max-w-full items-center gap-(--layout-xs) whitespace-pre-line rounded-md border border-dialog-edge bg-panel px-(--layout-sm) py-(--layout-hairline) face-app type-session-badge text-dialog-hint transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none">
                     {composerNotice ? (
                       <>
                         <span className="min-w-0 break-words">{composerNotice}</span>
@@ -7521,7 +7521,7 @@ export function SessionScreen({
                 {/* The draft on top; attach and voice on the left under it, then the
                   model, stop and send on the right. 12px at the sides, 8px above and below.
                   A full-width rule parts the draft from the controls. */}
-                <div className="flex flex-col gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
+                <div className="flex flex-col gap-(--layout-compact) px-(--layout-control) py-(--layout-compact) sm:gap-(--layout-gap) sm:px-(--layout-md) sm:py-(--layout-sm)">
                   {/* A suggestion is ghost text in the empty box, as in Codex. Box and ghost
                     share one grid cell, so the box grows to the ghost's height. */}
                   <div className="grid min-w-0">
@@ -7565,7 +7565,7 @@ export function SessionScreen({
                     aria-haspopup="listbox"
                     // The box grows with its text up to 80px, then scrolls. Its own height is
                     // one line: 16px between 8px paddings, 28px with a mouse.
-                    className="col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-1 pl-0 py-2 type-composer text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-1.5"
+                    className="col-start-1 row-start-1 block max-h-[calc(4lh+1rem)] mouse:max-h-[calc(4lh+0.75rem)] min-h-8 w-full cursor-text overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words border-0 bg-transparent pr-(--layout-xs) pl-0 py-(--layout-sm) type-composer text-dialog-foreground outline-none empty:before:pointer-events-none empty:before:relative empty:before:-top-px mouse:empty:before:-top-[0.5px] empty:before:whitespace-nowrap empty:before:text-dialog-hint empty:before:content-[attr(data-placeholder)] aria-disabled:text-cancelled-foreground mouse:min-h-7 mouse:py-(--layout-compact)"
                     onPaste={handlePaste}
                     onCopy={handleComposerCopy}
                     onFocus={pinBeforeComposerGrowth}
@@ -7745,14 +7745,14 @@ export function SessionScreen({
                   {showPrediction && (
                     <span
                       data-suggestion
-                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-2 pr-1 type-composer text-dialog-hint mouse:py-1.5"
+                      className="pointer-events-none col-start-1 row-start-1 line-clamp-4 break-words py-(--layout-sm) pr-(--layout-xs) type-composer text-dialog-hint mouse:py-(--layout-compact)"
                     >
                       {prediction}{' '}
                       {/* One box: inline-block keeps it from breaking over two lines. Touch has no
                         Tab, so the pill itself accepts; a tap on the ghost only focuses the box. */}
                       <ButtonBase
                         type="button"
-                        className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-1.5 py-0.5 align-[1px] type-session-badge rhythm-badge text-dialog-hint hover:text-dialog-foreground"
+                        className="app-focus-ring pointer-events-auto inline-block whitespace-nowrap bg-hover px-(--layout-compact) py-(--layout-hairline) align-[1px] type-session-badge rhythm-badge text-dialog-hint hover:text-dialog-foreground"
                         aria-label={`Suggestion: ${prediction}`}
                         onMouseDown={keepKeyboard}
                         onClick={acceptPrediction}
@@ -7765,9 +7765,9 @@ export function SessionScreen({
                   </div>
 
                   {/* No control carries a box of its own: one gap spaces both groups. */}
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-(--layout-lg)">
                   {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-(--layout-lg)">
                   <ComposerAttachmentPicker
                     accept={attachmentIntake.accept}
                     disabled={attachmentIntake.disabled}

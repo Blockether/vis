@@ -14,7 +14,7 @@ import { SettingsPanel } from './SettingsLayout';
  * Each answer stays at the trailing edge of its cell. */
 function DiagnosticFact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-(--layout-gap) bg-panel px-(--layout-gutter) py-1.5">
+    <div className="flex min-w-0 items-baseline gap-(--layout-gap) bg-panel px-(--layout-gutter) py-(--layout-compact)">
       <dt className="min-w-0 flex-1 break-words">
         <Text variant="meta">{label}</Text>
       </dt>
@@ -85,7 +85,7 @@ export function DiagnosticsPanel({
       <>
         <dl
           aria-label="Application diagnostics"
-          className="grid grid-cols-2 gap-px bg-edge"
+          className="grid grid-cols-2 gap-(--layout-pixel) bg-edge"
         >
           <DiagnosticFact label="Version" value={APP_VERSION} />
           <DiagnosticFact label="Build" value={APP_BUILD_NUMBER} />
@@ -97,7 +97,7 @@ export function DiagnosticsPanel({
             value={`${RETAINED_LOG_POLICY.days} days · ${RETAINED_LOG_POLICY.megabytes} MB`}
           />
         </dl>
-        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
+        <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
           <Text as="p" variant="description">
             No credentials or request bodies are recorded.
           </Text>

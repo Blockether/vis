@@ -65,7 +65,7 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <li className="relative flex min-w-0 gap-2 pb-3 last:pb-0">
+    <li className="relative flex min-w-0 gap-(--layout-gap) pb-(--layout-md) last:pb-0">
       {!isLast && <span aria-hidden="true" className="absolute bottom-0 left-[9px] top-5 w-px bg-edge-strong" />}
       <span
         aria-hidden="true"
@@ -83,7 +83,7 @@ function Message({ message, isLast }: { message: LiveMessage; isLast: boolean })
   const name = message.author.name ?? kind;
   return (
     <Row face={KIND_FACE[message.author.kind]} letters={initials(name)} isLast={isLast}>
-      <div className="flex min-w-0 items-baseline gap-1.5" data-message-id={message.id}>
+      <div className="flex min-w-0 items-baseline gap-(--layout-compact)" data-message-id={message.id}>
         <span className="min-w-0 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{name}</span>
         <span className="shrink-0 face-app type-media-caption text-dialog-hint">
           {message.author.name ? `${kind.toLowerCase()} · ` : ''}
@@ -146,18 +146,18 @@ function Thread({
       className="min-w-0 border border-edge bg-panel-2"
     >
       {thread.is_resolved && (
-        <p className="flex items-center gap-1.5 border-b border-edge px-2.5 py-1 face-app type-media-caption emphasis-strong text-ok">
+        <p className="flex items-center gap-(--layout-compact) border-b border-edge px-(--layout-control) py-(--layout-xs) face-app type-media-caption emphasis-strong text-ok">
           <CheckIcon className="size-3" />
           Resolved
         </p>
       )}
-      <ol className={`px-2.5 py-2.5 ${thread.is_resolved ? 'opacity-70' : ''}`}>
+      <ol className={`px-(--layout-control) py-(--layout-control) ${thread.is_resolved ? 'opacity-70' : ''}`}>
         {thread.messages.map((message, at) => (
           <Message key={message.id} message={message} isLast={at === count - 1 && !hasDraft} />
         ))}
         {hasDraft && !isEditing && (
           <Row face="border border-dashed border-accent text-accent" letters="Y" isLast>
-            <div className="flex min-w-0 items-baseline gap-1.5">
+            <div className="flex min-w-0 items-baseline gap-(--layout-compact)">
               <span className="face-app type-media-detail emphasis-strong text-dialog-foreground">You</span>
               <span className="min-w-0 truncate face-app type-media-caption text-dialog-hint">
                 {draft === '' ? 'In the next message' : 'draft · in the next message'}
@@ -172,11 +172,11 @@ function Thread({
         )}
       </ol>
       {canEdit && (
-        <div className={`border-t border-edge ${isEditing ? 'px-2.5 py-2' : 'px-1 py-0.5'}`}>
+        <div className={`border-t border-edge ${isEditing ? 'px-(--layout-control) py-(--layout-sm)' : 'px-(--layout-xs) py-(--layout-hairline)'}`}>
           {isEditing ? (
             <>
               {draftChanged && (
-                <div role="status" className="mb-2 break-words face-app type-media-detail text-dialog-foreground">
+                <div role="status" className="mb-(--layout-sm) break-words face-app type-media-detail text-dialog-foreground">
                   <p>{draft === undefined ? 'The saved draft was removed.' : 'The saved draft changed:'}</p>
                   {draft !== undefined && <p className="whitespace-pre-wrap">{draft || 'No note'}</p>}
                 </div>
@@ -197,7 +197,7 @@ function Thread({
               </ReviewMemoryContext.Provider>
             </>
           ) : (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-(--layout-xs)">
               <Button
                 size="icon"
                 variant="outline"
@@ -249,7 +249,7 @@ function ItemThreads({
 }) {
   const canEdit = Boolean(actions) && !actions?.isReadOnly;
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0 space-y-(--layout-sm)">
       {threads.map((thread) => (
         <Thread key={thread.id} thread={thread} nodeId={node.id} actions={actions} />
       ))}
@@ -374,7 +374,7 @@ export function CanvasThreads({
         }
       }}
     >
-      <header className="flex min-w-0 shrink-0 items-center gap-2 border-b border-edge-strong py-1 pl-3 pr-1">
+      <header className="flex min-w-0 shrink-0 items-center gap-(--layout-gap) border-b border-edge-strong py-(--layout-xs) pl-(--layout-md) pr-(--layout-xs)">
         <AppIcon name="chat" className="size-3.5 shrink-0 text-dialog-hint" />
         <h3 className="min-w-0 flex-1 truncate face-app type-media-detail emphasis-strong text-dialog-foreground">{title}</h3>
         {item && node.threads.length > (byItem.get(item.id)?.length ?? 0) && (
@@ -384,7 +384,7 @@ export function CanvasThreads({
         )}
         <CloseButton aria-label="Close comments" size="sm" onClick={onClose} />
       </header>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-2.5">
+      <div className="min-h-0 flex-1 space-y-(--layout-md) overflow-y-auto overscroll-contain px-(--layout-md) py-(--layout-control)">
         {item ? (
           <ItemThreads
             node={node}
@@ -398,7 +398,7 @@ export function CanvasThreads({
           <p className="face-app type-media-detail text-dialog-hint">No comments on this board.</p>
         ) : (
           talked.map((card) => (
-            <div key={card.id} className="min-w-0 space-y-1.5">
+            <div key={card.id} className="min-w-0 space-y-(--layout-compact)">
               <Button variant="ghost" size="sm" className="max-w-full" onClick={() => onOpen(card.id)}>
                 <span className="truncate">{card.title}</span>
               </Button>

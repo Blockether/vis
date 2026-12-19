@@ -66,7 +66,7 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
       {expanded && (
         <SettingsItemList className="pl-(--layout-indent)">
           {catalog?.backends.length === 0 && (
-            <Text as="p" variant="description" className="px-(--layout-gutter) py-2">No generation backends detected.</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-sm)">No generation backends detected.</Text>
           )}
           {catalog?.backends.map((backend) => (
             <div key={backend.id} className="flex min-h-(--layout-row) items-center px-(--layout-gutter)">
@@ -82,7 +82,7 @@ export function GenerationModelsPanel({ defaultOpen = false, client }: { default
             </div>
           ))}
           {catalog?.models.length === 0 && (
-            <Text as="p" variant="description" className="px-(--layout-gutter) py-2">No generation models found.</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-sm)">No generation models found.</Text>
           )}
           {catalog?.models.map((model) => (
             <div key={`model:${model.id}`} className="flex min-h-(--layout-row) flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">

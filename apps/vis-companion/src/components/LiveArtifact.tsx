@@ -138,7 +138,7 @@ export function LiveArtifact({
 
   const body =
     record && shown ? (
-      <div className="min-h-0 flex-1 overflow-y-auto py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto py-(--layout-md)">
         <LiveViewPanel
           view={shown}
           isSettled
@@ -163,7 +163,7 @@ export function LiveArtifact({
         />
       </div>
     ) : (
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         {failed ? 'Cannot read the run record.' : 'Loading…'}
       </Text>
     );
@@ -234,7 +234,7 @@ export function LiveRunDialog({
     />
   ) : (
     <RunDialog title={name} onClose={onClose}>
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         {failed ? 'Cannot read the run record.' : 'Loading…'}
       </Text>
     </RunDialog>
@@ -297,7 +297,7 @@ export const LiveRunRow = memo(function LiveRunRow({
         </Button>
       ) : (
         <Item onClick={open} title={name} aria-label={`Open run ${name}`}>
-          <span className="shrink-0 border border-edge-strong px-1.5 type-document-badge text-accent-ink">
+          <span className="shrink-0 border border-edge-strong px-(--layout-compact) type-document-badge text-accent-ink">
             RUN
           </span>
           <span className="min-w-0 flex-1 truncate face-app type-document-badge text-muted">{name}</span>

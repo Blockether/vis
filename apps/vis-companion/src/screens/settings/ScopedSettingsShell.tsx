@@ -28,7 +28,7 @@ export function ScopedSettingsLoading({ target, onClose }: {
 }) {
   return (
     <ScopedSettingsShell target={target} onClose={onClose}>
-      <Text as="p" variant="description" role="status" className="px-(--layout-gutter) py-4 text-center">
+      <Text as="p" variant="description" role="status" className="px-(--layout-gutter) py-(--layout-lg) text-center">
         Loading settings…
       </Text>
     </ScopedSettingsShell>

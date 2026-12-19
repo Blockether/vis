@@ -8,7 +8,7 @@ export const Field = forwardRef<
   Omit<ComponentPropsWithoutRef<'label'>, 'children'> & { label: ReactNode; children: ReactNode }
 >(function Field({ label, children, className, ...props }, ref) {
   return (
-    <Label ref={ref} data-slot="field" className={cn('flex min-w-0 flex-col items-start gap-1', className)} {...props}>
+    <Label ref={ref} data-slot="field" className={cn('flex min-w-0 flex-col items-start gap-(--layout-xs)', className)} {...props}>
       <span>{label}</span>
       {children}
     </Label>

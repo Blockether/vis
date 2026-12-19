@@ -18,9 +18,9 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
   const id = useId();
   if (!snapshot)
     return (
-      <section aria-label="Session health" className="mb-4">
+      <section aria-label="Session health" className="mb-(--layout-lg)">
         <Text as="h3" variant="section">Session health</Text>
-        <Text as="p" variant="description" className="mt-1">Context measurement unavailable</Text>
+        <Text as="p" variant="description" className="mt-(--layout-xs)">Context measurement unavailable</Text>
       </section>
     );
 
@@ -55,20 +55,20 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
 
   return (
     <section aria-label="Session health" className="face-app">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-(--layout-md) gap-y-(--layout-xs)">
         <Text as="h3" variant="section">Session health</Text>
         <span className={`type-session-detail emphasis-strong ${ink}`}>{state}</span>
       </div>
       {stale && (
-        <Text as="p" variant="meta" className="mt-1">
+        <Text as="p" variant="meta" className="mt-(--layout-xs)">
           Earlier measurement · #{snapshot.call} · awaiting the next measurement
         </Text>
       )}
-      <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
+      <div className="mt-(--layout-lg) flex flex-wrap items-end justify-between gap-(--layout-gap)">
         <div>
           <Text as="p" variant="meta">Context / working budget</Text>
           <p
-            className="mt-1 type-page emphasis-strong figures-table text-white"
+            className="mt-(--layout-xs) type-page emphasis-strong figures-table text-white"
             title={`${input.toLocaleString('en-US')} / ${budget?.toLocaleString('en-US') ?? 'unreported budget'} tokens`}
           >
             {humanizeCount(input)}{' '}
@@ -89,17 +89,17 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
           max={1}
           value={ratio}
           optimum={0}
-          className={`mt-2 block h-2 w-full appearance-none bg-dialog-edge [&::-webkit-meter-bar]:h-2 [&::-webkit-meter-bar]:rounded-none [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-none [&::-webkit-meter-bar]:bg-dialog-edge [&::-webkit-meter-optimum-value]:bg-none [&::-webkit-meter-suboptimum-value]:bg-none [&::-webkit-meter-even-less-good-value]:bg-none ${overBudget ? '[&::-webkit-meter-optimum-value]:bg-err [&::-webkit-meter-suboptimum-value]:bg-err [&::-webkit-meter-even-less-good-value]:bg-err [&::-moz-meter-bar]:bg-err' : reminded ? '[&::-webkit-meter-optimum-value]:bg-warn [&::-webkit-meter-suboptimum-value]:bg-warn [&::-webkit-meter-even-less-good-value]:bg-warn [&::-moz-meter-bar]:bg-warn' : '[&::-webkit-meter-optimum-value]:bg-accent [&::-webkit-meter-suboptimum-value]:bg-accent [&::-webkit-meter-even-less-good-value]:bg-accent [&::-moz-meter-bar]:bg-accent'}`}
+          className={`mt-(--layout-sm) block h-2 w-full appearance-none bg-dialog-edge [&::-webkit-meter-bar]:h-2 [&::-webkit-meter-bar]:rounded-none [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-none [&::-webkit-meter-bar]:bg-dialog-edge [&::-webkit-meter-optimum-value]:bg-none [&::-webkit-meter-suboptimum-value]:bg-none [&::-webkit-meter-even-less-good-value]:bg-none ${overBudget ? '[&::-webkit-meter-optimum-value]:bg-err [&::-webkit-meter-suboptimum-value]:bg-err [&::-webkit-meter-even-less-good-value]:bg-err [&::-moz-meter-bar]:bg-err' : reminded ? '[&::-webkit-meter-optimum-value]:bg-warn [&::-webkit-meter-suboptimum-value]:bg-warn [&::-webkit-meter-even-less-good-value]:bg-warn [&::-moz-meter-bar]:bg-warn' : '[&::-webkit-meter-optimum-value]:bg-accent [&::-webkit-meter-suboptimum-value]:bg-accent [&::-webkit-meter-even-less-good-value]:bg-accent [&::-moz-meter-bar]:bg-accent'}`}
         />
       )}
       {projected !== undefined && projected > 0 && (
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 type-session-detail">
+        <div className="mt-(--layout-sm) flex flex-wrap items-baseline justify-between gap-x-(--layout-md) type-session-detail">
           <span className="text-dialog-hint">Projected after fold</span>
           <span className="figures-table text-white">≈{humanizeCount(projected)}</span>
         </div>
       )}
       {beforeFold !== undefined && beforeFold > 0 && !stale && (
-        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 type-session-detail">
+        <div className="mt-(--layout-xs) flex flex-wrap items-baseline justify-between gap-x-(--layout-md) type-session-detail">
           <span className="text-dialog-hint">Fold change</span>
           <span className="figures-table text-white">
             {humanizeCount(beforeFold)} → {humanizeCount(input)}{' '}
@@ -107,7 +107,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
           </span>
         </div>
       )}
-      <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 type-session-detail text-dialog-hint">
+      <div className="mt-(--layout-sm) flex flex-wrap justify-between gap-x-(--layout-md) gap-y-(--layout-xs) type-session-detail text-dialog-hint">
         <span>
           {reminder === undefined
             ? 'Reminder not reported'
@@ -122,13 +122,13 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
         </span>
       </div>
       {snapshot.model_input_limit !== undefined && (
-        <Text as="p" variant="meta" className="mt-2">
+        <Text as="p" variant="meta" className="mt-(--layout-sm)">
           Input limit {humanizeCount(snapshot.model_input_limit)} · percentages use the working
           budget
         </Text>
       )}
 
-      <div className="mt-4 border-t border-edge-strong py-1.5">
+      <div className="mt-(--layout-lg) border-t border-edge-strong py-(--layout-compact)">
         {breakdown?.length ? (
           <>
             <CollapsibleTrigger
@@ -137,39 +137,39 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
               aria-controls={`${id}-parts`}
               onClick={() => setPartsOpen(!partsOpen)}
             >
-              <span className="min-w-0 py-2.5">
+              <span className="min-w-0 py-(--layout-control)">
                 <span className="block">Context breakdown</span>
                 <span className="block type-session-detail emphasis-regular text-dialog-hint">
                   {isPrepared ? 'Prepared request' : 'Logical request'} · split of reported input
                 </span>
               </span>
             </CollapsibleTrigger>
-            <CollapsibleContent open={partsOpen} id={`${id}-parts`} className="pb-3 pl-4.5">
-              <dl className="mb-4 space-y-2 type-session-detail">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <CollapsibleContent open={partsOpen} id={`${id}-parts`} className="pb-(--layout-md) pl-(--layout-control-wide)">
+              <dl className="mb-(--layout-lg) space-y-(--layout-sm) type-session-detail">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-(--layout-md) gap-y-(--layout-xs)">
                   <dt className="text-dialog-hint">Provider-reported input</dt>
                   <dd className="figures-table text-white">
                     {input.toLocaleString('en-US')} tokens
                   </dd>
                 </div>
               </dl>
-              <dl className="space-y-3 type-session-detail">
+              <dl className="space-y-(--layout-md) type-session-detail">
                 {breakdown.map((part) => (
                   <div
                     key={`${part.label}:${part.path ?? ''}`}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3"
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-(--layout-md)"
                   >
                     <dt className="text-white">{part.label}</dt>
                     <dd className="figures-table text-white">≈{humanizeCount(part.tokens)}</dd>
                     {part.path && (
-                      <dd className="col-span-2 mt-0.5 break-all text-dialog-hint">
+                      <dd className="col-span-2 mt-(--layout-hairline) break-all text-dialog-hint">
                         {part.path}
                       </dd>
                     )}
                   </div>
                 ))}
               </dl>
-              <Text as="p" variant="description" className="mt-3">
+              <Text as="p" variant="description" className="mt-(--layout-md)">
                 {isPrepared
                   ? 'Splits the reported input of the prepared request.'
                   : 'Splits the reported input over messages and tools.'}
@@ -177,7 +177,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
             </CollapsibleContent>
           </>
         ) : (
-          <p className="py-3 type-session-detail text-dialog-hint">Prompt breakdown unavailable</p>
+          <p className="py-(--layout-md) type-session-detail text-dialog-hint">Prompt breakdown unavailable</p>
         )}
 
         {roots ? (
@@ -188,7 +188,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
               aria-controls={`${id}-roots`}
               onClick={() => setRootsOpen(!rootsOpen)}
             >
-              <span className="min-w-0 py-2.5">
+              <span className="min-w-0 py-(--layout-control)">
                 <span className="block">Linked filesystems</span>
                 <span className="block type-session-detail emphasis-regular text-dialog-hint">
                   {snapshot.root_count ?? '—'} available · {snapshot.estimated_root_count ?? '—'}{' '}
@@ -196,12 +196,12 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                 </span>
               </span>
             </CollapsibleTrigger>
-            <CollapsibleContent open={rootsOpen} id={`${id}-roots`} className="pb-3 pl-4.5">
-              <ul className="space-y-3 type-session-detail">
+            <CollapsibleContent open={rootsOpen} id={`${id}-roots`} className="pb-(--layout-md) pl-(--layout-control-wide)">
+              <ul className="space-y-(--layout-md) type-session-detail">
                 {roots.map((item) => (
                   <li key={item.path}>
                     <p className="break-all text-white">{item.path}</p>
-                    <p className="mt-0.5 text-dialog-hint">
+                    <p className="mt-(--layout-hairline) text-dialog-hint">
                       {item.guidance?.status === 'available'
                         ? `${item.guidance.path.split('/').pop()} · ≈${humanizeCount(item.guidance.tokens)} tokens on disk`
                         : item.guidance?.status === 'missing'
@@ -213,13 +213,13 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
                   </li>
                 ))}
               </ul>
-              <Text as="p" variant="description" className="mt-3">
+              <Text as="p" variant="description" className="mt-(--layout-md)">
                 Sizes on disk, not context usage.
               </Text>
             </CollapsibleContent>
           </>
         ) : (
-          <p className="py-3 type-session-detail text-dialog-hint">Linked filesystem details unavailable</p>
+          <p className="py-(--layout-md) type-session-detail text-dialog-hint">Linked filesystem details unavailable</p>
         )}
       </div>
     </section>

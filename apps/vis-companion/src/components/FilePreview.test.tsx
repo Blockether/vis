@@ -32,7 +32,7 @@ function show(client: GatewayClient, line?: number) {
 it('accounts for the inset of the close mark at the right edge', async () => {
   show(gateway());
   await screen.findByText('twelve');
-  expect(screen.getByLabelText('Close app.ts').parentElement).toHaveClass('pl-3', 'pr-0');
+  expect(screen.getByLabelText('Close app.ts').parentElement).toHaveClass('pl-(--layout-md)', 'pr-0');
 });
 
 it.each(['page.html', 'page.HTM'])('opens %s only on request in an isolated script frame', async (path) => {

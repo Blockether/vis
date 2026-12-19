@@ -82,7 +82,7 @@ export function SearchResultRow({
       data-result-key={resultKey}
       data-session-id={sessionId}
       aria-current={isActive || undefined}
-      className={`flex min-h-10 w-full items-center gap-1.5 rounded-none ${author ? 'pl-(--layout-gutter)' : 'pl-[calc(var(--layout-gutter)+1.25rem)]'} pr-(--layout-gutter) py-1 text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
+      className={`flex min-h-10 w-full items-center gap-(--layout-compact) rounded-none ${author ? 'pl-(--layout-gutter)' : 'pl-(--layout-branch)'} pr-(--layout-gutter) py-(--layout-xs) text-left face-app type-copy hover:bg-hover focus-visible:bg-hover focus-visible:outline-accent-ink pointer-fine:min-h-7 ${isActive ? 'bg-machine-tab-hover' : ''}`}
       onClick={onPress}
     >
       {author && (
@@ -92,14 +92,14 @@ export function SearchResultRow({
         />
       )}
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-3">
+        <span className="flex items-baseline gap-(--layout-md)">
           <span data-slot="result-title" className={`min-w-0 flex-1 text-dialog-foreground ${author ? 'line-clamp-2 wrap-anywhere' : 'truncate emphasis-label'}`}>
             {title}
           </span>
           {meta && <span className="max-w-[40%] shrink-0 truncate type-detail text-dialog-hint">{meta}</span>}
         </span>
         {author && <span className="sr-only">{author}</span>}
-        {snippet && <span className="mt-0.5 line-clamp-2 wrap-anywhere type-detail text-dialog-hint">{snippet}</span>}
+        {snippet && <span className="mt-(--layout-hairline) line-clamp-2 wrap-anywhere type-detail text-dialog-hint">{snippet}</span>}
       </span>
     </Button>
   );
@@ -108,7 +108,7 @@ export function SearchResultRow({
 /** A group's name over its rows, with quiet notes: a count, what it still waits for. */
 export function SearchHeading({ label, notes = [] }: { label: string; notes?: readonly string[] }) {
   return (
-    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-[calc(var(--layout-gutter)+1.25rem)] pr-(--layout-gutter) pointer-fine:min-h-7 face-app type-navigation-section emphasis-label text-dialog-hint">
+    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-(--layout-gap) pl-(--layout-branch) pr-(--layout-gutter) pointer-fine:min-h-7 face-app type-navigation-section emphasis-label text-dialog-hint">
       <span className="mr-auto">{label}</span>
       {notes.map((note) => (
         <span key={note} className="figures-table">

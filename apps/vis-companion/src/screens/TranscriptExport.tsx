@@ -70,9 +70,9 @@ export function TranscriptExport({ data, client }: { data: TranscriptExportData;
           >
             <ChevronIcon back className="size-4" aria-hidden />
           </Button>
-          <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 self-center py-1.5 pr-4 type-pane-heading emphasis-heading text-white">
+          <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-(--layout-gap) self-center py-(--layout-compact) pr-(--layout-lg) type-pane-heading emphasis-heading text-white">
             {[LEADER_STEP, ...steps].map((step, depth) => (
-              <li key={depth} className="flex min-w-0 items-center gap-x-2">
+              <li key={depth} className="flex min-w-0 items-center gap-x-(--layout-gap)">
                 {depth > 0 && <span aria-hidden="true">→</span>}
                 {depth < opened.length ? (
                   <Button
@@ -169,7 +169,7 @@ function SessionTranscript({ data, client, top, onOpen }: {
             ref={columnRef}
             className={transcriptColumnClass({ empty: turns.length === 0 })}
           >
-            <div className="mb-8">
+            <div className="mb-(--layout-action)">
               <section aria-label="Session metrics" className="border-b border-edge-strong">
                 <CollapsibleTrigger variant="step" open={showsMetrics} onClick={() => setShowsMetrics((open) => !open)}>
                   Metrics
@@ -189,12 +189,12 @@ function SessionTranscript({ data, client, top, onOpen }: {
                   <CollapsibleContent open={showsFailures}>
                     <ol className="divide-y divide-edge border-t border-edge-strong face-app type-document-detail">
                       {failures.map((failure, index) => (
-                        <li key={`${failure.scope}-${index}`} className="py-3">
+                        <li key={`${failure.scope}-${index}`} className="py-(--layout-md)">
                           <Button
                             variant="plain"
                             nativeClick
                             // A failed tool row jumps to its turn and keeps the scope next to the message.
-                            className="flex min-h-8 w-full min-w-0 items-baseline gap-2 text-left mouse:min-h-6 mouse:hover:text-accent-ink"
+                            className="flex min-h-8 w-full min-w-0 items-baseline gap-(--layout-gap) text-left mouse:min-h-6 mouse:hover:text-accent-ink"
                             title={failure.message}
                             onClick={() => jumpToTurn(failure.turnId)}
                           >
@@ -473,7 +473,7 @@ function FailureCode({ near, code, language }: { near: NearRows; code: string; l
     return near.observe(box, () => setNear(true), () => Promise.resolve());
   }, [isNear, near]);
   return (
-    <div ref={boxRef} className="mt-1 max-h-72 overflow-auto bg-code px-3 py-2">
+    <div ref={boxRef} className="mt-(--layout-xs) max-h-72 overflow-auto bg-code px-(--layout-md) py-(--layout-sm)">
       <SyntaxCodeBlock value={code} language={isNear ? language : ''} compact bare frameless padded={false} />
     </div>
   );
@@ -542,7 +542,7 @@ function ExportTurnRow({
     <div
       ref={boxRef}
       data-turn-id={turn.turn_id}
-      className="overflow-clip pt-[1lh]"
+      className="overflow-clip pt-(--layout-line)"
       style={{ height, contentVisibility: 'auto', containIntrinsicSize: `auto ${height}px` }}
     >
       <div className="whitespace-pre-wrap break-words type-document-copy text-dialog-hint">

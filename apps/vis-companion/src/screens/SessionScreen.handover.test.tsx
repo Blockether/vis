@@ -201,7 +201,7 @@ describe('a turn cancelled from this screen', () => {
 
     expect(await screen.findByText('stop this turn')).toBeInTheDocument();
     const liveRow = document.querySelector('[data-live="true"]') as HTMLElement;
-    const phaseSlot = liveRow.querySelector('[aria-hidden="true"].mt-5');
+    const phaseSlot = liveRow.querySelector('[aria-hidden="true"][class~="mt-(--layout-xl)"]');
     expect(phaseSlot).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
     events.emit({
@@ -215,7 +215,7 @@ describe('a turn cancelled from this screen', () => {
     expect(screen.queryByText('Loading latest changes')).toBeNull();
     const cancelledRow = document.querySelector('[data-live="true"]') as HTMLElement;
     expect(cancelledRow).toBeInTheDocument();
-    expect(cancelledRow.querySelector('[aria-hidden="true"].mt-5')).toBe(phaseSlot);
+    expect(cancelledRow.querySelector('[aria-hidden="true"][class~="mt-(--layout-xl)"]')).toBe(phaseSlot);
     // Cancelling before output arrives must not create an empty answer bubble.
     expect(cancelledRow.querySelector('.bg-answer')).toBeNull();
   });

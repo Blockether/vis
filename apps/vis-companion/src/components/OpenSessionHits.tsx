@@ -18,7 +18,7 @@ export function OpenSessionHits({
     <section aria-label="This session">
       <SearchHeading label="This session" notes={total > 0 ? [String(total)] : []} />
       {note ? (
-        <Text as="p" variant="description" aria-live="polite" className="px-4 pb-2">
+        <Text as="p" variant="description" aria-live="polite" className="px-(--layout-lg) pb-(--layout-sm)">
           {note}
         </Text>
       ) : (
@@ -37,7 +37,7 @@ export function OpenSessionHits({
         </ol>
       )}
       {remaining > 0 && (
-        <div className="px-4 pb-1">
+        <div className="px-(--layout-lg) pb-(--layout-xs)">
           <Button variant="plain" className="min-h-11 type-detail text-dialog-hint hover:text-dialog-foreground pointer-fine:min-h-7" onClick={showAll}>
             Show {remaining} more
           </Button>

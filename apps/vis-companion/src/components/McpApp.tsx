@@ -127,7 +127,7 @@ export function McpAppFrame({
         style={mode === 'inline' ? { height } : undefined}
       />
       {consent && (
-        <div role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-2 border-t border-edge-strong px-2 py-1.5">
+        <div role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-(--layout-gap) border-t border-edge-strong px-(--layout-sm) py-(--layout-compact)">
           <span className="min-w-0 flex-1 truncate face-app type-detail text-muted" title={consent.text}>
             Send “{consent.text}”?
           </span>
@@ -206,8 +206,8 @@ export const McpAppAttachment = memo(function McpAppAttachment({
           </OverlayScreen>
         </>
       ) : (
-        <div className="grid min-w-0 gap-1">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="grid min-w-0 gap-(--layout-xs)">
+          <div className="flex min-w-0 items-center gap-(--layout-gap)">
             <span className="min-w-0 flex-1 truncate face-app type-caption text-footer-muted">
               {name} · {subtitle}
             </span>

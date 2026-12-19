@@ -78,7 +78,7 @@ describe('opening settings for a machine that already answered', () => {
     fireEvent.click(add);
     expect(screen.getByLabelText('Server name')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Add an MCP server' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(screen.getByLabelText('Server name'), { key: 'Escape' });
     expect(screen.getByRole('button', { name: 'Add an MCP server' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Models' }));
     expect(screen.queryByRole('button', { name: 'Add an MCP server' })).toBeNull();

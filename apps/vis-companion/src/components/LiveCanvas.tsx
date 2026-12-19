@@ -731,7 +731,7 @@ export function LiveCanvas({
         <div
           ref={toolbar}
           data-canvas-bar=""
-          className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap justify-between gap-1"
+          className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap justify-between gap-(--layout-xs)"
         >
           {hasTalk && (
             <div
@@ -743,7 +743,7 @@ export function LiveCanvas({
                 variant="ghost"
                 size="sm"
                 pressEffect="none"
-                className="inline-flex min-w-11 items-center justify-center gap-1.5 figures-table"
+                className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact) figures-table"
                 aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
                 title="Comments"
                 ref={boardComments}
@@ -764,7 +764,7 @@ export function LiveCanvas({
                   variant="ghost"
                   size="sm"
                   pressEffect="none"
-                  className="inline-flex min-w-11 items-center justify-center gap-1.5"
+                  className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact)"
                   aria-label="Comment on items"
                   title="Show the comment control on each item"
                   aria-pressed={isCommenting}

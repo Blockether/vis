@@ -28,7 +28,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
   const live = state === 'live';
   const iterations = (live ? runCases.live : runCases.settled) as unknown as TranscriptIteration[];
   return (
-    <div className="mx-auto max-w-3xl p-4">
+    <div className="mx-auto max-w-3xl p-(--layout-lg)">
       <IterationTrace whole live={live} iterations={iterations} />
     </div>
   );

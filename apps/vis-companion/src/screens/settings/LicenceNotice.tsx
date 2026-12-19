@@ -29,7 +29,7 @@ export function LicenceNotice({ notice, licence, source, licenceUrl }: {
 }) {
   const { description, links, primaryLink } = licenceLinks(notice, source, licenceUrl);
   return (
-    <div className="space-y-1">
+    <div className="space-y-(--layout-xs)">
       {description && <Text as="p" variant="description">{description}</Text>}
       {links.length === 0 && licence && <Text as="p" variant="section">{licence}</Text>}
       {links.map((url) => (

@@ -8,7 +8,7 @@ import { Button } from './ui/button';
 import { SearchInput } from '@/components/ui/search-input';
 
 const toggleClass = 'aria-expanded:bg-accent aria-expanded:text-accent-foreground aria-expanded:enabled:hover:text-accent-foreground';
-const rowClass = 'flex min-h-8 w-full items-center gap-1.5 px-2 text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
+const rowClass = 'flex min-h-8 w-full items-center gap-(--layout-compact) px-(--layout-sm) text-left hover:bg-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent mouse:min-h-6';
 
 const badges = new Map([
   ['untracked', ['U', 'Untracked', 'text-ok']],
@@ -208,7 +208,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
                 <span className="truncate">{name}</span>
                 <GitBadge status={folder.folders.get(name)?.status} />
               </Button>
-              {open && <div className="ml-4 border-l border-edge pl-1">{branch(folder.folders.get(name)!, path)}</div>}
+              {open && <div className="ml-(--layout-lg) border-l border-edge pl-(--layout-xs)">{branch(folder.folders.get(name)!, path)}</div>}
             </div>
           );
         })}
@@ -217,15 +217,15 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
     );
   }
   function contents() {
-    if (result?.error) return <p role="alert" className="p-2 text-err">{result.error}</p>;
+    if (result?.error) return <p role="alert" className="p-(--layout-sm) text-err">{result.error}</p>;
     if (!result?.rows.length) {
-      return <p className="p-2 text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>;
+      return <p className="p-(--layout-sm) text-dialog-hint">{result ? 'No matching files.' : 'Loading files…'}</p>;
     }
     return query ? result.rows.map(fileRow) : branch(root, '');
   }
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1 px-2 py-2">
+      <div className="flex shrink-0 items-center gap-(--layout-xs) px-(--layout-sm) py-(--layout-sm)">
         <Button variant="ghost" size="icon" aria-label="Refresh files" onClick={() => {
           setVisible(true); setRevision((n) => n + 1);
         }}>
@@ -251,7 +251,7 @@ export function FileFinder({ client, sid, onOpen, hasFiles }: Props) {
         </Button>}
       </div>
       {show && <nav ref={tree}
-        aria-label="Project files" className={`sidebar-scroll min-h-0 px-2 pb-2 type-detail ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
+        aria-label="Project files" className={`sidebar-scroll min-h-0 px-(--layout-sm) pb-(--layout-sm) type-detail ${hasFiles ? 'max-h-[45%]' : 'flex-1'}`}>
         {contents()}
       </nav>}
     </>

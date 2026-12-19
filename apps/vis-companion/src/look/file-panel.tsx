@@ -104,7 +104,7 @@ export function FilePanelScene({
   if (state === "links")
     return (
       <OpenPathContext.Provider value={() => {}}>
-        <div className="mx-auto max-w-3xl p-4 type-copy">
+        <div className="mx-auto max-w-3xl p-(--layout-lg) type-copy">
           <Markdown>{LINKS}</Markdown>
         </div>
       </OpenPathContext.Provider>

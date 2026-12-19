@@ -45,7 +45,7 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
     >
       {isHeaded ? (
         <>
-          <div className="mb-1 flex items-center gap-1">
+          <div className="mb-(--layout-xs) flex items-center gap-(--layout-xs)">
             <div className="min-w-0 flex-1 truncate border-b border-edge-strong">
               {title ? <span className="emphasis-strong">{title}</span> : null}
               {title && source ? <span className="text-muted"> · </span> : null}
@@ -53,11 +53,11 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast({
             </div>
             {close}
           </div>
-          <div className="line-clamp-4 pr-2 whitespace-pre-wrap">{children}</div>
+          <div className="line-clamp-4 pr-(--layout-sm) whitespace-pre-wrap">{children}</div>
         </>
       ) : (
-        <div className="flex items-start gap-1">
-          <div className="line-clamp-4 min-w-0 flex-1 pt-1 whitespace-pre-wrap">{children}</div>
+        <div className="flex items-start gap-(--layout-xs)">
+          <div className="line-clamp-4 min-w-0 flex-1 pt-(--layout-xs) whitespace-pre-wrap">{children}</div>
           {close}
         </div>
       )}

@@ -64,12 +64,12 @@ export function UsageBar({ client, sessionId, onManage }: {
     onManage(id);
   };
   return (
-    <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-edge bg-panel-2 px-3 type-caption text-fg figures-table">
+    <footer className="flex h-7 shrink-0 items-center gap-(--layout-lg) border-t border-edge bg-panel-2 px-(--layout-md) type-caption text-fg figures-table">
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
-        className="app-focus-ring flex h-full min-w-0 items-center gap-3 overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
+        className="app-focus-ring flex h-full min-w-0 items-center gap-(--layout-md) overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
         onClick={() => setOpen(true)}>
         {rows.map(({ provider, lowest, stale }) => lowest && (
-          <span key={provider.id} title={`${provider.label}: ${lowest.left}% left`} className="inline-flex items-center gap-1">
+          <span key={provider.id} title={`${provider.label}: ${lowest.left}% left`} className="inline-flex items-center gap-(--layout-xs)">
             <ProviderMark provider={provider} />{lowest.left}%
             {!!stale && <AlertIcon className="size-3.5 text-warn" />}
           </span>
@@ -84,17 +84,17 @@ export function UsageBar({ client, sessionId, onManage }: {
           at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] type-detail text-fg outline-none">
           <div className="min-h-0 divide-y divide-edge overflow-y-auto overscroll-contain">
             {failed.map((provider) => (
-              <p key={provider.id} className="px-4 py-2 text-warn">{provider.label}: usage unavailable</p>
+              <p key={provider.id} className="px-(--layout-lg) py-(--layout-sm) text-warn">{provider.label}: usage unavailable</p>
             ))}
-            {err && <p role="alert" className="px-4 py-3 text-err">{err.text}</p>}
+            {err && <p role="alert" className="px-(--layout-lg) py-(--layout-md) text-err">{err.text}</p>}
             {!rows.length && !err ? (
-              <p className="px-4 py-3 text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
+              <p className="px-(--layout-lg) py-(--layout-md) text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
             ) : rows.map(({ provider, lowest, stale }) => {
               const reset = lowest?.row.window?.resets_at;
               const row = provider.limits?.dynamic?.limits?.[0];
               const value = !lowest && row && (row.presentation?.value ?? legacyQuotaValue(row));
               return (
-                <ButtonBase key={provider.id} type="button" className="app-focus-ring flex min-h-10 w-full items-center gap-2 px-4 text-left hover:bg-hover"
+                <ButtonBase key={provider.id} type="button" className="app-focus-ring flex min-h-10 w-full items-center gap-(--layout-gap) px-(--layout-lg) text-left hover:bg-hover"
                   aria-label={lowest ? `${provider.label}, ${lowest.left}% left` : value ? `${provider.label} (${value})` : provider.label}
                   onClick={() => manage(provider.id)}>
                   <ProviderMark provider={provider} />
@@ -105,12 +105,12 @@ export function UsageBar({ client, sessionId, onManage }: {
                       Last known{now - stale >= 60_000 && ` · ${resetIn(now - stale)} ago`}
                     </span>}
                   </span>
-                  {lowest && <span className="flex shrink-0 items-center gap-1">
+                  {lowest && <span className="flex shrink-0 items-center gap-(--layout-xs)">
                     <span className="h-1 w-9 bg-edge" aria-hidden="true">
                       <span className={`block h-full ${lowest.left <= 10 ? 'bg-warn' : 'bg-muted'}`} style={{ width: `${lowest.left}%` }} />
                     </span>
                     <span className="w-[4ch] figures-table" title={`${lowest.row.presentation?.label} left`}>{lowest.left}%</span>
-                    <span className="ml-2 flex w-[calc(7ch+1rem)] items-center gap-1 whitespace-nowrap type-caption text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
+                    <span className="ml-(--layout-sm) flex w-[calc(7ch+1rem)] items-center gap-(--layout-xs) whitespace-nowrap type-caption text-muted" title={reset && reset > now ? 'Resets in' : undefined}>
                       {reset && reset > now ? <>
                         <AppIcon name="clock" className="size-3 shrink-0" />
                         {resetIn(reset - now)}
@@ -121,7 +121,7 @@ export function UsageBar({ client, sessionId, onManage }: {
               );
             })}
           </div>
-          <ButtonBase type="button" className="app-focus-ring flex min-h-10 shrink-0 items-center justify-between border-t border-edge px-4 hover:bg-hover"
+          <ButtonBase type="button" className="app-focus-ring flex min-h-10 shrink-0 items-center justify-between border-t border-edge px-(--layout-lg) hover:bg-hover"
             onClick={() => manage()}>
             Manage Accounts…<ChevronIcon className="size-3 text-muted" />
           </ButtonBase>

@@ -116,7 +116,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
       {expanded && (
         <SettingsItemList className="pl-(--layout-indent)">
           {catalogError ? (
-            <div className="space-y-2 px-(--layout-gutter) py-2">
+            <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-sm)">
               <Alert variant="destructive" role="alert">{catalogError}</Alert>
               <Button size="panel" variant="outline" onClick={() => {
                 setCatalogError(null);
@@ -124,9 +124,9 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
               }}>Retry</Button>
             </div>
           ) : !models ? (
-            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-2">Checking decision models…</Text>
+            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-(--layout-sm)">Checking decision models…</Text>
           ) : matches?.length === 0 ? (
-            <Text as="p" variant="description" className="px-(--layout-gutter) py-2">No decision models on this machine.</Text>
+            <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-sm)">No decision models on this machine.</Text>
           ) : null}
           {matches?.map((model) => {
             const stage = activity[model.model_ref];
@@ -149,7 +149,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
                     {model.model_ref}
                   </Text>
                   {hasLicense && !isConfirming && <SettingInfo label={model.model_ref} hint={licence} />}
-                  <Text variant="meta" aria-live="polite" className="ml-auto pl-2 text-right">{status}</Text>
+                  <Text variant="meta" aria-live="polite" className="ml-auto pl-(--layout-sm) text-right">{status}</Text>
                   <div className="-mr-(--layout-action-inset) flex shrink-0">
                     {model.residency !== 'ready' && !isConfirming && (
                       <Button variant="plain" className="grid size-8 place-items-center hover:text-accent-ink"

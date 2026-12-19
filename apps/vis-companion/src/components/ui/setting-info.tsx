@@ -37,7 +37,7 @@ export function SettingInfo({ label, hint }: { label: string; hint?: ReactNode }
         <InfoIcon className="size-3.5" />
       </Button>
       {at && (
-        <PopoverContent id={id} role="note" size="menu" label={name} at={at} className="overflow-y-auto rounded-none border-0 bg-panel-2 p-3">
+        <PopoverContent id={id} role="note" size="menu" label={name} at={at} className="overflow-y-auto rounded-none border-0 bg-panel-2 p-(--layout-md)">
           <Text variant="description" className="break-words">{hint}</Text>
         </PopoverContent>
       )}

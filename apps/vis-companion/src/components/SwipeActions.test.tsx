@@ -30,7 +30,7 @@ it.each([1, 3, 6, 8])(
     expect(strip.style.width).toBe(`${count * 4.5}rem`);
     for (const button of strip.querySelectorAll('button')) {
       // Eight verbs share a 390pt phone: 7px caps keep 6px clear on each side of a label.
-      expect(button).toHaveClass('min-w-0', 'flex-1', 'px-1.5', 'type-swipe-action');
+      expect(button).toHaveClass('min-w-0', 'flex-1', 'px-(--layout-compact)', 'type-swipe-action');
       expect(button).not.toHaveClass('w-[4.5rem]');
       expect(button.lastElementChild).toHaveClass('max-w-full', 'truncate');
       // A phone row is barely taller than the verb: the label's line box must not pad its foot.

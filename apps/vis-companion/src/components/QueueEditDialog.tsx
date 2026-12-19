@@ -189,9 +189,9 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
 
   const cancel = () => void finish(false);
   const apply = () => void finish(true);
-  const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-4 pr-12 type-composer-copy rhythm-editor outline-none';
+  const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-(--layout-lg) pr-(--layout-touch) type-composer-copy rhythm-editor outline-none';
   return (
-    <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-black/55 px-3" paneClassName="max-w-2xl sm:max-w-2xl">
+    <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-black/55 px-(--layout-md)" paneClassName="max-w-2xl sm:max-w-2xl">
       <section ref={frame} tabIndex={-1} inert={saving} role="dialog" aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
         className="relative w-full border border-dialog-edge bg-panel face-app text-dialog-foreground shadow-float outline-none [@media(max-height:400px)]:overflow-y-auto"
         onDragOver={(event) => event.preventDefault()}
@@ -244,8 +244,8 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
         {!paste && files.filter((file) => !file.reference).map((file) => (
           <Button key={file.id} variant="ghost" onClick={() => removeFile(file.id)}>{file.filename} ×</Button>
         ))}
-        {error && <div role="alert" className="max-h-20 overflow-y-auto px-3 type-composer-caption text-warn">{error}</div>}
-        <footer className="flex items-center gap-2 border-t border-edge-strong bg-panel-2 px-2 py-1 text-dialog-hint type-composer-caption">
+        {error && <div role="alert" className="max-h-20 overflow-y-auto px-(--layout-md) type-composer-caption text-warn">{error}</div>}
+        <footer className="flex items-center gap-(--layout-gap) border-t border-edge-strong bg-panel-2 px-(--layout-sm) py-(--layout-xs) text-dialog-hint type-composer-caption">
           {!paste && <QueueEditTools client={client} sid={sid} onFiles={addFiles} onText={insert} onError={setError} onBusy={setVoice} />}
           <div className="flex-1" />
           <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}

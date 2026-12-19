@@ -50,7 +50,7 @@ function ColourEditor({ color, onColor, onPick }: {
   }
 
   return (
-    <div role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-1 bg-menu face-app type-control-detail text-white">
+    <div role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-(--layout-xs) bg-menu face-app type-control-detail text-white">
       <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round(hsv.saturation * 100)}
         aria-valuetext={preview} aria-description="Left and right adjust saturation. Up and down adjust brightness."
         className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent"
@@ -83,7 +83,7 @@ function ColourEditor({ color, onColor, onPick }: {
         }}
         onBlur={() => { draggingHue.current = false; }}
         onChange={(event) => update({ ...hsv, hue: event.currentTarget.valueAsNumber }, !draggingHue.current)} />
-      <div className="flex min-h-11 items-center gap-3 mouse:min-h-8">
+      <div className="flex min-h-11 items-center gap-(--layout-md) mouse:min-h-8">
         <span className="size-5 shrink-0 border border-edge-strong" style={{ backgroundColor: preview }} />
         <Input aria-label="Hex colour" value={draft ?? preview} aria-invalid={draft !== null} spellCheck={false}
           inputClassName="face-app casing-heading" onBlur={() => setDraft(null)}
@@ -109,14 +109,14 @@ export function ColorPicker({ color, onColor, label, presets, onPick }: {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className={cn('flex min-w-0 items-center gap-3', presets && 'min-h-(--layout-menu-row) flex-1')}>
+      <div className={cn('flex min-w-0 items-center gap-(--layout-md)', presets && 'min-h-(--layout-menu-row) flex-1')}>
         {!presets && <span className="face-app type-control-caption casing-heading">{color}</span>}
         <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="size-5 shrink-0 border border-edge-strong aria-expanded:outline aria-expanded:outline-1 aria-expanded:outline-offset-2 aria-expanded:outline-white"
           style={{ background: presets && presets.some(p => p.value === color) ? 'var(--hue-swatch)' : color }} />
         {presets && (
-          <div role="group" aria-label="Pen colours" className="flex min-w-0 flex-1 flex-wrap justify-between gap-2">
+          <div role="group" aria-label="Pen colours" className="flex min-w-0 flex-1 flex-wrap justify-between gap-(--layout-gap)">
             {presets.map((pen) => (
               <Button key={pen.value} variant="plain" nativeClick aria-label={pen.label + ' pen'} title={pen.label}
                 aria-pressed={color === pen.value} onClick={() => { setOpen(false); onColor(pen.value, true); }}

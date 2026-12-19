@@ -281,7 +281,7 @@ function DropdownMenuWithItems({
         variant={variant}
         size={variant === 'band' ? 'icon' : undefined}
         pressEffect="none"
-        className={cn('inline-flex min-w-0 max-w-full items-center gap-2 align-middle', variant === 'outline' && dropdownTrigger, className)}
+        className={cn('inline-flex min-w-0 max-w-full items-center gap-(--layout-gap) align-middle', variant === 'outline' && dropdownTrigger, className)}
         aria-haspopup="menu"
         aria-controls={isOpen ? menuId : undefined}
         aria-expanded={isOpen}
@@ -376,20 +376,20 @@ type DropdownMenuItemTextProps = {
 
 function DropdownMenuItemText({ title, meta, note, hint, badge, icon, isNavigation, variant }: DropdownMenuItemTextProps) {
   // Center a one-line row. Align the icon and badge with the title when a hint adds a line.
-  const titleLine = hint && 'self-start mt-0.5';
+  const titleLine = hint && 'self-start mt-(--layout-hairline)';
   return (
     <>
       {icon && <span className={cn(dropdownMenuItemIconVariants({ variant }), titleLine)}>{icon}</span>}
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-2">
+        <span className="flex min-w-0 items-baseline gap-(--layout-gap)">
           <span className={cn(dropdownMenuItemTitleVariants({ variant, hasNote: Boolean(note) }))}>{title}</span>
           {note && <span className="min-w-0 flex-1 truncate face-app type-control-caption slant-aside text-dialog-hint">{note}</span>}
           {meta && <span className="shrink-0 face-app type-control-caption text-dialog-hint">{meta}</span>}
         </span>
-        {hint && <span className="mt-0.5 block face-app type-control-caption text-dialog-hint">{hint}</span>}
+        {hint && <span className="mt-(--layout-hairline) block face-app type-control-caption text-dialog-hint">{hint}</span>}
       </span>
       {badge && (
-        <span className={cn('shrink-0 px-1 face-app type-control-badge casing-heading spacing-group text-dialog-hint', titleLine)}>
+        <span className={cn('shrink-0 px-(--layout-xs) face-app type-control-badge casing-heading spacing-group text-dialog-hint', titleLine)}>
           {badge}
         </span>
       )}
@@ -440,7 +440,7 @@ export const DropdownMenuItem = forwardRef<HTMLElement, DropdownMenuItemProps>(
     return (
       // Align the second action with the close control and keep its hit area inside the panel.
       <div data-slot="dropdown-menu-item-actions" aria-current={isCurrent || undefined}
-        className="flex items-center gap-2 pr-[3px] sm:pr-[7px] mouse:pr-[9px]">
+        className="flex items-center gap-(--layout-gap) pr-(--layout-fixed-3) sm:pr-(--layout-fixed-7) mouse:pr-(--layout-fixed-9)">
         {row}
         {action}
       </div>
@@ -451,7 +451,7 @@ DropdownMenuItem.displayName = 'DropdownMenuItem';
 
 export const DropdownMenuSeparator = forwardRef<HTMLHRElement, HTMLAttributes<HTMLHRElement>>(
   function DropdownMenuSeparator({ className, ...props }, ref) {
-    return <hr {...props} ref={ref} data-slot="dropdown-menu-separator" className={cn('my-1 border-0 border-t border-edge-strong', className)} />;
+    return <hr {...props} ref={ref} data-slot="dropdown-menu-separator" className={cn('my-(--layout-xs) border-0 border-t border-edge-strong', className)} />;
   },
 );
 DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';
@@ -460,7 +460,7 @@ DropdownMenuSeparator.displayName = 'DropdownMenuSeparator';
 export const DropdownMenuNote = forwardRef<HTMLParagraphElement, HTMLAttributes<HTMLParagraphElement> & { asChild?: boolean }>(
   function DropdownMenuNote({ asChild, className, ...props }, ref) {
     const Note = asChild ? Slot : 'p';
-    return <Note {...props} ref={ref} data-slot="dropdown-menu-note" className={cn('flex items-center gap-2 px-3 py-3 face-app type-control-caption text-dialog-hint', className)} />;
+    return <Note {...props} ref={ref} data-slot="dropdown-menu-note" className={cn('flex items-center gap-(--layout-gap) px-(--layout-md) py-(--layout-md) face-app type-control-caption text-dialog-hint', className)} />;
   },
 );
 DropdownMenuNote.displayName = 'DropdownMenuNote';

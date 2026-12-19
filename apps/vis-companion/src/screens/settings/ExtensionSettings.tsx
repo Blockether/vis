@@ -175,7 +175,7 @@ function ExtensionGroup({
       {engine ? (
         renderSetting(engine, { id: headingId, level: headingLevel, scope })
       ) : (
-        <div className="flex min-w-0 items-baseline gap-3 px-(--layout-gutter) py-2">
+        <div className="flex min-w-0 items-baseline gap-(--layout-md) px-(--layout-gutter) py-(--layout-sm)">
           <Text
             as={headingLevel === 4 ? 'h4' : headingLevel === 5 ? 'h5' : 'h6'}
             id={headingId}
@@ -190,7 +190,7 @@ function ExtensionGroup({
       <ExtensionNotice group={group} />
       {members.length > 0 && (
         <CompactText.Provider value>
-          <div className="ps-3 sm:ps-4">
+          <div className="ps-(--layout-md) sm:ps-(--layout-lg)">
             {members.map(memberRow)}
           </div>
         </CompactText.Provider>
@@ -285,7 +285,7 @@ export function ExtensionsPanel({
       {/* The reload report stands below the header as a left-aligned note (#373): a short
           summary, then its directories and names as folded details (#411). */}
       {hasActions && status && (
-        <div role="status" className="space-y-1 px-(--layout-gutter) py-2 text-left">
+        <div role="status" className="space-y-(--layout-xs) px-(--layout-gutter) py-(--layout-sm) text-left">
           <Text as="p" variant="description" className="break-words">{status.summary.join(' ')}</Text>
           {status.details.length > 0 && (
             <>
@@ -293,7 +293,7 @@ export function ExtensionsPanel({
                 Details
               </CollapsibleTrigger>
               <CollapsibleContent open={isDetailsOpen}>
-                <ul className="space-y-1">
+                <ul className="space-y-(--layout-xs)">
                   {status.details.map((line) => (
                     <li key={line}>
                       <Text as="span" variant="description" className="break-words">{line}</Text>
@@ -304,12 +304,12 @@ export function ExtensionsPanel({
             </>
           )}
           {isReported && openProject && (
-            <Button variant="outline" size="panel" className="mt-1" onClick={openProject}>Open Project settings</Button>
+            <Button variant="outline" size="panel" className="mt-(--layout-xs)" onClick={openProject}>Open Project settings</Button>
           )}
         </div>
       )}
       {hasActions && groups.length === 0 && (
-        <div className="px-(--layout-gutter) py-2 text-left">
+        <div className="px-(--layout-gutter) py-(--layout-sm) text-left">
           <Text as="p" variant="description">
             No extension settings for this {target && target.scope !== 'global' ? target.scope : 'machine'}.
           </Text>

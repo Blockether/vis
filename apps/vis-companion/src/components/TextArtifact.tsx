@@ -61,7 +61,7 @@ export const TextBody = memo(function TextBody({
   if (cues.length > 0) return <SubtitleBody cues={cues} name={name} />;
   if (!raw && isMarkdownMedia(mime, name)) {
     return (
-      <article className="min-w-0 bg-panel px-(--layout-gutter) py-3 face-interface type-document-copy text-foreground">
+      <article className="min-w-0 bg-panel px-(--layout-gutter) py-(--layout-md) face-interface type-document-copy text-foreground">
         <Markdown>{text}</Markdown>
       </article>
     );
@@ -71,7 +71,7 @@ export const TextBody = memo(function TextBody({
       role="region"
       tabIndex={0}
       aria-label={name ?? 'Artifact text'}
-      className="min-w-0 overflow-x-auto bg-code px-(--layout-gutter) py-3 face-app type-document-caption whitespace-pre-wrap text-foreground"
+      className="min-w-0 overflow-x-auto bg-code px-(--layout-gutter) py-(--layout-md) face-app type-document-caption whitespace-pre-wrap text-foreground"
     >
       {text}
     </pre>
@@ -92,16 +92,16 @@ export const SubtitleBody = memo(function SubtitleBody({
   return (
     <ol
       aria-label={name ?? 'Subtitles'}
-      className="min-w-0 list-none bg-panel px-(--layout-gutter) py-2 face-interface type-document-copy text-foreground"
+      className="min-w-0 list-none bg-panel px-(--layout-gutter) py-(--layout-sm) face-interface type-document-copy text-foreground"
     >
       {cues.map((cue, index) => {
         const isTurn = Boolean(cue.speaker) && cue.speaker !== cues[index - 1]?.speaker;
         return (
           <li
             key={`${cue.start}-${index}`}
-            className={`flex min-w-0 gap-3 ${isTurn && index > 0 ? 'mt-3' : 'mt-1'} first:mt-0`}
+            className={`flex min-w-0 gap-(--layout-md) ${isTurn && index > 0 ? 'mt-(--layout-md)' : 'mt-(--layout-xs)'} first:mt-0`}
           >
-            <span className="w-10 shrink-0 pt-0.5 face-app type-document-badge figures-table text-dialog-hint">
+            <span className="w-10 shrink-0 pt-(--layout-hairline) face-app type-document-badge figures-table text-dialog-hint">
               {clockTime(cue.start)}
             </span>
             <div className="min-w-0 flex-1">
@@ -159,7 +159,7 @@ export const TextFrame = memo(function TextFrame({
 
   if (failed || text === null) {
     return (
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         {failed ? 'Cannot read this artifact.' : 'Loading…'}
       </Text>
     );

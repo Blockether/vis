@@ -48,7 +48,7 @@ export function FilePreview({
         aria-modal="true"
         aria-label={name}
         data-slot="dialog-content"
-        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-edge-strong bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-edge-strong bg-panel pt-(--layout-safe-top) pb-(--layout-safe-bottom) sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float"
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.defaultPrevented) return;
           event.preventDefault();

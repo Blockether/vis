@@ -2291,7 +2291,7 @@ export function SessionsScreen({
       <div>
         <SearchHeading label={searching ? selection.heading : 'Recent sessions'} notes={searchNotes} />
         {foundRows.length === 0 ? (
-          <Text as="p" variant="description" aria-live="polite" className="px-4 py-6 text-center">
+          <Text as="p" variant="description" aria-live="polite" className="px-(--layout-lg) py-(--layout-xxl) text-center">
             {emptySearchStatus}
           </Text>
         ) : (
@@ -2313,7 +2313,7 @@ export function SessionsScreen({
         )}
         {/* A machine that never answered is not one that found nothing. */}
         {searchUnreached.size > 0 && (
-          <Text as="p" variant="description" className="px-4 py-2 text-err">
+          <Text as="p" variant="description" className="px-(--layout-lg) py-(--layout-sm) text-err">
             {searchUnreached.size} {searchUnreached.size === 1 ? 'machine' : 'machines'} did not answer
           </Text>
         )}
@@ -2327,11 +2327,11 @@ export function SessionsScreen({
   return (
     <section
       aria-label="Sessions"
-      className={`relative flex h-full min-h-0 w-full flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
+      className={`relative flex h-full min-h-0 w-full flex-col pl-(--layout-safe-left) pr-(--layout-safe-right) pt-0 transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none`}
     >
       {/* A pending share belongs to the whole fleet, not the selected machine. */}
       {share && (
-        <div className="shrink-0 px-3 pt-3">
+        <div className="shrink-0 px-(--layout-md) pt-(--layout-md)">
           <Alert
             variant="default"
             title="Sharing"
@@ -2344,7 +2344,7 @@ export function SessionsScreen({
         </div>
       )}
       {/* ON A PHONE THE CARD IS THE PAGE, AND IT DOES NOT BREATHE.
-            It used to be `mx-3` with a full box and a height that followed its content,
+            It used to be `mx-(--layout-md)` with a full box and a height that followed its content,
             so every page of the pager resized the frame under the finger (page 74 has 1
             row) and the whole screen jumped; its two side rules also stole 12px of a
             390px glass for nothing. Full bleed, no vertical rules, and `h-full` keep the
@@ -2391,7 +2391,7 @@ export function SessionsScreen({
         {/* A create that failed has no button left to speak from once the order's own
             popover is gone, so the word lands on the paper the list is about to fill. */}
         {createError && (
-          <div className="border-b border-edge bg-panel-2 px-(--layout-gutter) py-2">
+          <div className="border-b border-edge bg-panel-2 px-(--layout-gutter) py-(--layout-sm)">
             <Alert variant="destructive" dismiss={{ label: 'Dismiss message', onClick: () => setCreateError(null) }}>
               {createError.message}
             </Alert>
@@ -2400,7 +2400,7 @@ export function SessionsScreen({
 
         <div
           ref={listRef}
-          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-3' : 'pb-[calc(0.75rem+env(safe-area-inset-bottom))]'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
+          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
         >
           {/* The caption over every project, with the plus that adds one. Above it, the
               one verb a person opens this list for: start a session, no menu in the way. */}
@@ -2418,7 +2418,7 @@ export function SessionsScreen({
             <NavigatorSkeleton />
           ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
             // An empty project still renders its own header and New session action.
-            <Text as="p" variant="description" className="px-4 py-6 text-center">No projects yet</Text>
+            <Text as="p" variant="description" className="px-(--layout-lg) py-(--layout-xxl) text-center">No projects yet</Text>
           ) : (
             <MachineSections
               sections={sections}
@@ -2446,15 +2446,15 @@ export function SessionsScreen({
           <div className="shrink-0 border-t border-edge-strong">{newSessionRow}</div>
         )}
         {fleetState === 'reading' && (
-          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-2 face-app type-navigation-caption text-dialog-hint sm:flex sm:bg-page">
+          <footer className="hidden items-center justify-end border-t border-edge-strong bg-panel-2 px-(--layout-gutter) py-(--layout-sm) face-app type-navigation-caption text-dialog-hint sm:flex sm:bg-page">
             <span>Reading sessions...</span>
           </footer>
         )}
       </div>
       {showStrip && (
-        <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-t border-edge-strong bg-panel-2 pt-2.5 pr-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-4 mouse:pr-2.5">
+        <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 pt-(--layout-control) pr-(--layout-sm) pb-(--layout-safe-bottom-plus-control) pl-(--layout-lg) mouse:pr-(--layout-control)">
           {machineSwitch}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-(--layout-gap)">
             {/* Only when no button can speak for it: a create started from this row's
                 own menu belongs to no project header. Every header-started create
                 wears its word INSIDE the button that was pressed. */}
@@ -2557,7 +2557,7 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
     return () => observer.disconnect();
   }, [isArmed]);
   return (
-    <div className="px-(--layout-gutter) pb-3">
+    <div className="px-(--layout-gutter) pb-(--layout-md)">
       <div ref={markRef} aria-hidden="true" className="h-px" />
       {isPaging && <LoadMore aria-label="Loading more results">Loading more results…</LoadMore>}
       {hasFailed && (
@@ -2565,7 +2565,7 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
           <LoadMore aria-label="Try loading more results again" variant="destructive" onClick={onReach}>
             Try again
           </LoadMore>
-          <Text as="p" variant="description" ink="inherit" role="status" className="mt-1 text-center text-err">
+          <Text as="p" variant="description" ink="inherit" role="status" className="mt-(--layout-xs) text-center text-err">
             Could not load more results.
           </Text>
         </>
@@ -2648,7 +2648,7 @@ function MachineSections({
             {/* The active tab directly above the card already names this machine, so
               the list has no second selected/unselected presentation to maintain. */}
             {groups.length === 0 ? (
-              <Text as="p" variant="description" className="px-(--layout-gutter) py-4 text-center">{note(machine)}</Text>
+              <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-lg) text-center">{note(machine)}</Text>
             ) : (
               groups.map((group, groupIndex) => (
                 // Nothing separates two projects: the band that opens the next

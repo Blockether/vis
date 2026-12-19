@@ -1,6 +1,87 @@
 /* Lists, dialog headers and forms share the same left and right edges. */
 @layer base {
   :root {
+    /* Shared scale for control padding, list gaps and content margins. */
+    --layout-hairline: --spacing(0.5);
+    --layout-xs: --spacing(1);
+    --layout-compact: --spacing(1.5);
+    --layout-sm: --spacing(2);
+    --layout-tab: --spacing(2.25);
+    --layout-control: --spacing(2.5);
+    --layout-md: --spacing(3);
+    --layout-wide: --spacing(3.5);
+    --layout-lg: --spacing(4);
+    --layout-control-wide: --spacing(4.5);
+    --layout-xl: --spacing(5);
+    --layout-xxl: --spacing(6);
+    --layout-rail: --spacing(7);
+    --layout-action: --spacing(8);
+    --layout-button: --spacing(10);
+    --layout-touch: --spacing(12);
+    --layout-tray: --spacing(14);
+    --layout-panel: --spacing(16);
+    --layout-sheet: --spacing(20);
+    --layout-hero: --spacing(24);
+    --layout-pixel: 1px;
+    --layout-character: 1ch;
+    --layout-marker: 2ch;
+    --layout-counter: 3ch;
+    --layout-line: 1lh;
+    --layout-double-line: 2lh;
+    --layout-word: 0.3em;
+    --layout-inspector: 26rem;
+    --layout-branch: calc(var(--layout-gutter) + var(--layout-xl));
+    --layout-composer-line: max(0px, calc((1lh - 1.32em) / 2));
+    --layout-visualization: var(--layout-fixed-8);
+    --layout-live-inset: max(var(--layout-md), env(safe-area-inset-left), env(safe-area-inset-right));
+    --layout-fixed-2: 2px;
+    --layout-fixed-3: 3px;
+    --layout-fixed-4: 4px;
+    --layout-fixed-5: 5px;
+    --layout-fixed-6: 6px;
+    --layout-fixed-7: 7px;
+    --layout-fixed-8: 8px;
+    --layout-fixed-9: 9px;
+    --layout-fixed-12: 12px;
+    --layout-fixed-15: 15px;
+    --layout-fixed-16: 16px;
+    --layout-fixed-17: 17px;
+    --layout-fixed-18: 18px;
+    --layout-fixed-27: 27px;
+    --layout-fixed-33: 33px;
+    --layout-fixed-35: 35px;
+    --layout-trace-start: 15.65px;
+    --layout-trace-end: 15.66px;
+    --layout-trace-cell: 7.83px;
+    --layout-toolbar: 6.93px;
+    --layout-safe-left: env(safe-area-inset-left);
+    --layout-safe-left-plus-sm: calc(env(safe-area-inset-left) + 0.5rem);
+    --layout-safe-left-md: max(0.75rem, env(safe-area-inset-left));
+    --layout-safe-left-plus-md: calc(env(safe-area-inset-left) + 0.75rem);
+    --layout-safe-left-wide: max(0.875rem, env(safe-area-inset-left));
+    --layout-safe-left-lg: max(1rem, env(safe-area-inset-left));
+    --layout-safe-left-xl: max(1.25rem, env(safe-area-inset-left));
+    --layout-safe-left-xxl: max(1.5rem, env(safe-area-inset-left));
+    --layout-safe-right: env(safe-area-inset-right);
+    --layout-safe-right-xs: max(0.25rem, env(safe-area-inset-right));
+    --layout-safe-right-plus-sm: calc(env(safe-area-inset-right) + 0.5rem);
+    --layout-safe-right-md: max(0.75rem, env(safe-area-inset-right));
+    --layout-safe-right-plus-md: calc(env(safe-area-inset-right) + 0.75rem);
+    --layout-safe-right-wide: max(0.875rem, env(safe-area-inset-right));
+    --layout-safe-right-lg: max(1rem, env(safe-area-inset-right));
+    --layout-safe-right-xxl: max(1.5rem, env(safe-area-inset-right));
+    --layout-safe-bottom: env(safe-area-inset-bottom);
+    --layout-safe-bottom-plus-sm: calc(env(safe-area-inset-bottom) + 0.5rem);
+    --layout-safe-bottom-plus-control: calc(env(safe-area-inset-bottom) + 0.625rem);
+    --layout-safe-bottom-md: max(0.75rem, env(safe-area-inset-bottom));
+    --layout-safe-bottom-plus-md: calc(env(safe-area-inset-bottom) + 0.75rem);
+    --layout-safe-bottom-lg: max(1rem, env(safe-area-inset-bottom));
+    --layout-safe-bottom-action: max(2rem, env(safe-area-inset-bottom));
+    --layout-safe-top: env(safe-area-inset-top);
+    --layout-safe-top-plus-sm: calc(env(safe-area-inset-top) + 0.5rem);
+    --layout-safe-top-lg: max(1rem, env(safe-area-inset-top));
+    --layout-safe-top-xl: max(1.25rem, env(safe-area-inset-top));
+
     --layout-menu-row: --spacing(8);
     --layout-menu-gap: --spacing(1.5);
     --layout-menu-inset: --spacing(2);
@@ -14,18 +95,34 @@
 
     --layout-gutter: --spacing(2);
     --layout-section: --spacing(3);
-    --layout-gap: --spacing(2);
-    --layout-icon: --spacing(4);
+    --layout-gap: var(--layout-sm);
+    --layout-icon: var(--layout-lg);
     --layout-row: --spacing(9);
     --layout-indent: calc(var(--layout-icon) + var(--layout-gap));
     --layout-nested: calc(var(--layout-gutter) + var(--layout-indent));
     /* A 32px action centers a 16px icon. Align its ink with the other rows. */
-    --layout-action-inset: calc((--spacing(8) - var(--layout-icon)) / 2);
+    --layout-action-inset: calc((var(--layout-action) - var(--layout-icon)) / 2);
     --layout-action-gutter: max(0px, calc(var(--layout-gutter) - var(--layout-action-inset)));
 
     @variant sm {
       --layout-gutter: --spacing(3);
       --layout-section: --spacing(4);
     }
+  }
+}
+
+/* These calculations depend on the local rail or the device safe area. */
+@utility pl-layout-rail-wide { padding-left: calc(var(--layout-xl) - var(--row-rail, 0px)); }
+@utility pl-layout-rail-regular { padding-left: calc(var(--layout-md) - var(--row-rail, 0px)); }
+@utility pl-layout-rail-leading { padding-left: var(--rail-leading, var(--layout-gutter)); }
+@utility pb-layout-bottom { padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
+@utility pb-layout-bottom-extra { padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + var(--layout-sm)); }
+@utility pb-layout-bottom-minimum { padding-bottom: max(var(--layout-sm), var(--safe-bottom, env(safe-area-inset-bottom))); }
+
+@utility gap-layout-tools {
+  gap: clamp(var(--layout-md), calc(14cqw - var(--layout-xxl)), var(--layout-rail));
+
+  @variant mouse {
+    gap: var(--layout-xl);
   }
 }

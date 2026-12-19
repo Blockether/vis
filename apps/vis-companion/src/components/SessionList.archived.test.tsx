@@ -235,7 +235,7 @@ describe('the right edge of a session row', () => {
     );
     const age = container.querySelector<HTMLElement>('.figures-table[title]')!;
     expect(age.className).not.toMatch(/\bw-\[/);
-    expect(age.parentElement).toHaveClass('gap-x-[27px]');
-    expect(container.querySelector('[data-session-id]')).toHaveClass('pr-3.5', 'mouse:pr-4');
+    expect(age.parentElement).toHaveClass('gap-x-(--layout-fixed-27)');
+    expect(container.querySelector('[data-session-id]')).toHaveClass('pr-(--layout-wide)', 'mouse:pr-(--layout-lg)');
   });
 });

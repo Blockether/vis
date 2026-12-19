@@ -38,7 +38,7 @@ function Control({ field, change }: { field: VisualField; change: (value: Visual
       return <ColorPicker label={field.label} color={field.value} onColor={change} />;
     case 'range':
       return (
-        <div className="flex w-40 max-w-full items-center gap-2">
+        <div className="flex w-40 max-w-full items-center gap-(--layout-gap)">
           <RangeSlider aria-label={field.label} min={field.min} max={field.max} step={field.step}
             value={field.value} className="min-h-7! flex-1" onChange={event => change(event.currentTarget.valueAsNumber)} />
           <Text variant="meta" size="compact" className="figures-table">{field.value}{field.unit}</Text>
@@ -106,7 +106,7 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
             </Button>
             <DropdownMenu
               label="Choose variant"
-              className="min-w-0 gap-1 border-0 bg-transparent p-0 emphasis-regular type-media-caption rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
+              className="min-w-0 gap-(--layout-xs) border-0 bg-transparent p-0 emphasis-regular type-media-caption rhythm-icon text-white after:content-none sm:p-0 enabled:hover:bg-transparent enabled:hover:text-accent-ink"
               icon={<>
                 <span className="shrink-0 figures-table text-muted">{view.active + 1} / {count}</span>
                 <span className="truncate" aria-live="polite">{view.variants[view.active]}</span>
@@ -139,13 +139,13 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
       {open && view.groups.map(group => (
         <SettingsItemList key={group.id} className="border-t border-edge">
           {!single && (
-            <div className="flex items-center justify-between pl-3">
+            <div className="flex items-center justify-between pl-(--layout-md)">
               <Text variant="label" size="compact" className="min-w-0 truncate">{group.label || 'Design settings'}</Text>
               {reset(group.id)}
             </div>
           )}
           {group.fields.map(field => (
-            <div key={field.id} className="flex min-h-7 flex-wrap items-center justify-between gap-x-2 px-3">
+            <div key={field.id} className="flex min-h-7 flex-wrap items-center justify-between gap-x-(--layout-gap) px-(--layout-md)">
               <Text variant="meta" ink="inherit" size="compact" className="min-w-0 break-words">{field.label}</Text>
               <Control field={field} change={value => edit({ group: group.id, field: field.id, value })} />
             </div>

@@ -18,7 +18,7 @@ export function LiveVoiceDock({ voice, onOpen }: { voice: LiveVoiceOwner; onOpen
   return (
     <section
       aria-label="Hands-free voice in another session"
-      className="flex shrink-0 items-center gap-2 border-b border-field-edge px-3 py-1.5 face-app type-detail"
+      className="flex shrink-0 items-center gap-(--layout-gap) border-b border-field-edge px-(--layout-md) py-(--layout-compact) face-app type-detail"
     >
       <MicIcon className="size-3.5 shrink-0" />
       <p role="status" className="min-w-0 flex-1 truncate">

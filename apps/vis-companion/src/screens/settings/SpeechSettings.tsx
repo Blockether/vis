@@ -345,20 +345,20 @@ export function VoicesPanel({
     <SettingsChoiceGroup label="Voices" isNested>
       <div>
         {(err || note) && (
-          <div className="space-y-2 py-3 pl-(--layout-nested) pr-(--layout-gutter)">
+          <div className="space-y-(--layout-sm) py-(--layout-md) pl-(--layout-nested) pr-(--layout-gutter)">
             {err && <Alert variant="destructive">{err}</Alert>}
             {note && <Alert variant="default">{note}</Alert>}
           </div>
         )}
 
         {catalogue === null && !err && (
-          <p className="px-(--layout-gutter) py-5">
+          <p className="px-(--layout-gutter) py-(--layout-xl)">
             <Text variant="description">Reading this machine's voices…</Text>
           </p>
         )}
 
         {catalogue && voices.length === 0 && (
-          <p className="px-(--layout-gutter) py-3">
+          <p className="px-(--layout-gutter) py-(--layout-md)">
             <Text variant="description">
               {canImport ? 'No custom voices yet.' : 'This engine speaks in no named voice.'}
             </Text>
@@ -469,13 +469,13 @@ export function VoicesPanel({
                 />
               </SwipeActions>
               {model?.status === 'failed' && model.error && (
-                <div className="px-(--layout-gutter) py-3">
+                <div className="px-(--layout-gutter) py-(--layout-md)">
                   <Alert variant="destructive">{model.error}</Alert>
                 </div>
               )}
               {confirmingInstall === voice.id && (
                 <div>
-                  <div className="space-y-2 px-(--layout-gutter) pt-3">
+                  <div className="space-y-(--layout-sm) px-(--layout-gutter) pt-(--layout-md)">
                     <LicenceNotice
                       notice={voice.notice}
                       licence={voice.license}
@@ -507,13 +507,13 @@ export function VoicesPanel({
 
       {catalogue && (
         <form
-          className="space-y-3 px-(--layout-gutter) py-3"
+          className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)"
           onSubmit={(event) => {
             event.preventDefault();
             if (!isTesting) void playSample();
           }}
         >
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-(--layout-md)">
             <FormLabel label="Test">
               <Input
                 aria-label="Text to synthesize"
@@ -568,7 +568,7 @@ export function VoicesPanel({
             onChange={(event) => chooseClip(event.target.files?.[0] ?? null)}
           />
           {clip === null ? (
-            <div className="space-y-3 px-(--layout-gutter) py-3">
+            <div className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)">
               <Text as="p" variant="description">
                 Use 10–30 seconds of clear speech, without music or other voices.
               </Text>
@@ -581,7 +581,7 @@ export function VoicesPanel({
                         ? 'Preparing recording…'
                         : `Recording · ${Math.floor(recordingSeconds / 60)}:${String(recordingSeconds % 60).padStart(2, '0')}`}
                   </Text>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-5">
+                  <div className="flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xl)">
                     <Button
                       variant="outline"
                       size="panel"
@@ -599,7 +599,7 @@ export function VoicesPanel({
                   </div>
                 </>
               ) : (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-5">
+                <div className="flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xl)">
                   <Button variant="outline" size="panel" onClick={() => void recordClip()}>
                     <span className="flex items-center gap-(--layout-gap)">
                       <MicIcon className="size-3" />
@@ -613,7 +613,7 @@ export function VoicesPanel({
               )}
             </div>
           ) : (
-            <div className="space-y-3 px-(--layout-gutter) py-3">
+            <div className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)">
               <FormLabel label="Recording" hint="Ten to thirty seconds of clear speech is plenty.">
                 <Text as="p" variant="meta" className="break-words">
                   {clip.name}
@@ -646,7 +646,7 @@ export function VoicesPanel({
                   onChange={(event) => setSays(event.target.value)}
                 />
               </FormLabel>
-              <div className="flex flex-wrap gap-x-2 gap-y-5">
+              <div className="flex flex-wrap gap-x-(--layout-gap) gap-y-(--layout-xl)">
                 <Button
                   variant="default"
                   size="panel"
@@ -783,7 +783,7 @@ function EngineProblem({
   }
   const isDownload = state?.status === 'absent';
   return (
-    <div className="space-y-2 px-(--layout-gutter) py-3">
+    <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-md)">
       {reading?.absence && (
         <Text as="p" variant="description">
           {reading.absence.reasons?.length
@@ -1136,7 +1136,7 @@ export function SpeechEnginesPanel({
             </SettingsItemList>
           ) : (
             <>
-              <p className="px-(--layout-gutter) py-4">
+              <p className="px-(--layout-gutter) py-(--layout-lg)">
                 <Text variant="description">No ASR engine is registered on this machine.</Text>
               </p>
               <EngineProblem
@@ -1173,14 +1173,14 @@ export function SpeechEnginesPanel({
                 />
                 <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="grid">
                   {voices === null && (
-                    <div className="px-(--layout-gutter) py-4">
+                    <div className="px-(--layout-gutter) py-(--layout-lg)">
                       <Text as="p" variant="description">
                         Asking this device what it can speak in…
                       </Text>
                     </div>
                   )}
                   {voices !== null && voices.length === 0 && (
-                    <div className="px-(--layout-gutter) py-4">
+                    <div className="px-(--layout-gutter) py-(--layout-lg)">
                       <Text as="p" variant="description">
                         This device has no system TTS engine installed.
                       </Text>
@@ -1188,7 +1188,7 @@ export function SpeechEnginesPanel({
                   )}
                   {voices !== null && voices.length > 0 && (
                     <SettingsChoiceGroup label="Voices" isNested>
-                      <div className="grid grid-cols-1 gap-px bg-edge">
+                      <div className="grid grid-cols-1 gap-(--layout-pixel) bg-edge">
                         <ItemChoiceCell
                           title="System default"
                           sub="the voice this device prefers"
@@ -1256,7 +1256,7 @@ export function SpeechEnginesPanel({
                     </SettingsChoiceGroup>
                   )}
                   <SettingsChoiceGroup label="Speech rate" isNested>
-                    <div className="grid grid-cols-3 gap-px bg-edge">
+                    <div className="grid grid-cols-3 gap-(--layout-pixel) bg-edge">
                       {SPEECH_RATES.map((rate) => (
                         <ItemChoiceCell
                           key={rate}

@@ -40,7 +40,7 @@ import { cn } from '@/lib/utils';
 
 // The crumb has extra touch reach inside the path field.
 const FOLDER_CRUMB_CLASS =
-  'relative max-w-40 shrink-0 truncate px-0.5 transition-colors duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none mouse:after:content-none';
+  'relative max-w-40 shrink-0 truncate px-(--layout-hairline) transition-colors duration-150 after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[""] focus-visible:bg-hover focus-visible:outline-none motion-reduce:transition-none mouse:after:content-none';
 
 /** How many crumbs stay on screen. A path too long for 390px elides from the LEFT. */
 const CRUMB_TAIL = 3;
@@ -52,7 +52,7 @@ const PLACES_LIMIT = 4;
  * The sheet's own leading edge, shared by its bands, its rows and its footer, so a
  * path and the folder it lists start at the same x.
  */
-const SHEET_EDGE = 'px-3';
+const SHEET_EDGE = 'px-(--layout-md)';
 
 /** Text that starts like a path is a path; anything else filters the folder on screen. */
 export function isPathQuery(query: string): boolean {
@@ -449,7 +449,7 @@ export function ProjectFolderSheet({
       )}
 
       <div
-        className={`flex shrink-0 flex-col gap-2 border-b border-edge-strong bg-panel-2 py-2 ${SHEET_EDGE}`}
+        className={`flex shrink-0 flex-col gap-(--layout-gap) border-b border-edge-strong bg-panel-2 py-(--layout-sm) ${SHEET_EDGE}`}
         onMouseDown={holdField}
       >
         <SearchInput
@@ -502,7 +502,7 @@ export function ProjectFolderSheet({
             <Button
               size="inline"
               variant={isEnterCreate ? 'default' : 'outline'}
-              className="ml-1 shrink-0 gap-1"
+              className="ml-(--layout-xs) shrink-0 gap-(--layout-xs)"
               aria-label={`${words.create} ${createdPath}`}
               title={`${words.create} ${createdPath}`}
               disabled={saving}
@@ -513,7 +513,7 @@ export function ProjectFolderSheet({
             </Button>
           )}
         </SearchInput>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-(--layout-gap)">
           <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
             Git only
           </Toggle>
@@ -529,7 +529,7 @@ export function ProjectFolderSheet({
         onMouseDown={holdField}
       >
         {error ? (
-          <Text as="p" variant="description" ink="inherit" className={`py-3 text-err ${SHEET_EDGE}`}>{error}</Text>
+          <Text as="p" variant="description" ink="inherit" className={`py-(--layout-md) text-err ${SHEET_EDGE}`}>{error}</Text>
         ) : busy && !listing ? (
           <DropdownMenuNote>
             <Spinner variant="accent" />
@@ -583,9 +583,9 @@ export function ProjectFolderSheet({
 
       {/* The commit stands in the panel's own footer, outside the scrolling list, so it
           stays on screen while the rows scroll and above a raised keyboard. */}
-      <footer className={`shrink-0 border-t border-edge-strong bg-panel py-2 ${SHEET_EDGE}`}>
+      <footer className={`shrink-0 border-t border-edge-strong bg-panel py-(--layout-sm) ${SHEET_EDGE}`}>
         <Button
-          className="flex w-full min-w-0 items-center justify-center gap-1.5"
+          className="flex w-full min-w-0 items-center justify-center gap-(--layout-compact)"
           disabled={saving || !target || alreadyProject}
           onClick={commit}
         >

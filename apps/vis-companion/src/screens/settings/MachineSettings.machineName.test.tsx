@@ -49,7 +49,7 @@ it('saves a blank machine name, which removes the name', async () => {
   expect(field).toHaveValue('Studio');
   expect(field).not.toBeRequired();
   fireEvent.change(field, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.blur(field);
   expect(save).toHaveBeenCalledExactlyOnceWith('machine_name', 'value', '');
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument());
   expect(screen.getByRole('textbox', { name: 'Machine name' })).toHaveValue('');

@@ -146,7 +146,7 @@ export function DraftEditor({
           onFocus={() => setFocused(true)}
           rows={1}
           placeholder={placeholder}
-          className="field-sizing-content min-h-0 min-w-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-1 py-2 face-app type-detail transition-none focus:ring-0 disabled:text-muted"
+          className="field-sizing-content min-h-0 min-w-0 flex-1 max-h-40 resize-none rounded-none border-0 bg-transparent px-(--layout-xs) py-(--layout-sm) face-app type-detail transition-none focus:ring-0 disabled:text-muted"
           value={text}
           aria-invalid={isTooLong || Boolean(failureReason) || undefined}
           aria-label={label}

@@ -57,7 +57,7 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
       actions: null,
       note: '',
       body: (
-        <Text as="p" variant="description" className="px-3 py-4 text-center">
+        <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
           {failed === source ? 'Cannot read this artifact.' : 'Loading…'}
         </Text>
       ),
@@ -67,7 +67,7 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({
     actions: null,
     note: '',
     body: (
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-(--layout-gutter) py-3 type-document-copy text-foreground">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-panel px-(--layout-gutter) py-(--layout-md) type-document-copy text-foreground">
         {plain ? <PlainText text={text} /> : <Markdown onOpenAttachment={onOpenAttachment}>{text}</Markdown>}
       </div>
     ),

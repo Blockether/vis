@@ -196,14 +196,14 @@ export function ProviderLimitMeters({
     .filter((item): item is { row: ProviderLimitRow; label: string } => !!item.label);
   if (!shown.length) return null;
   return (
-    <ul aria-label={`${provider.label} limits`} className={`space-y-2.5 ${className}`}>
+    <ul aria-label={`${provider.label} limits`} className={`space-y-(--layout-control) ${className}`}>
       {shown.map(({ row, label }, index) => {
         const left = row.presentation?.percent_left;
         const resetAt = row.window?.resets_at;
         const reset = typeof resetAt === 'number' && resetAt > now ? humanMs(resetAt - now) : null;
         return (
           <li key={row.id ?? `${label}-${index}`} className="min-w-0">
-            <span className="flex min-w-0 items-baseline gap-3">
+            <span className="flex min-w-0 items-baseline gap-(--layout-md)">
               <Text variant="meta" className="min-w-0 flex-1 truncate text-white">
                 {label}
               </Text>
@@ -219,7 +219,7 @@ export function ProviderLimitMeters({
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={left}
-                className="meter-track mt-1 block h-1.5 w-full bg-edge"
+                className="meter-track mt-(--layout-xs) block h-1.5 w-full bg-edge"
               >
                 <span
                   className={`block h-full ${meterFill(left)}`}
@@ -260,7 +260,7 @@ export function ProviderSummary({
         {detail && (
           <Text
             variant="meta"
-            className={isAlarm ? `mt-0.5 block whitespace-normal ${alarm}` : 'mt-0.5 block truncate'}
+            className={isAlarm ? `mt-(--layout-hairline) block whitespace-normal ${alarm}` : 'mt-(--layout-hairline) block truncate'}
           >
             {detail}
           </Text>
@@ -1088,7 +1088,7 @@ function filledFields(values: Record<string, string>): Record<string, string> {
 /** Ask whether a sign-in with a known workspace id is the account `label` or a new one. */
 function SameAccountPanel({ auth, label }: { auth: ProviderAuth; label: string }) {
   return (
-    <div className="space-y-3 border border-edge-strong bg-panel-2 p-3">
+    <div className="space-y-(--layout-md) border border-edge-strong bg-panel-2 p-(--layout-md)">
       <Text as="p" variant="label">
         Is this the same account as {label}?
       </Text>
@@ -1126,7 +1126,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
   const apiKeyHint = flow.kind === 'api-key' ? apiKeyHintLine(flow.instructions) : null;
 
   return (
-    <div className="space-y-3 border border-edge-strong bg-panel-2 p-3">
+    <div className="space-y-(--layout-md) border border-edge-strong bg-panel-2 p-(--layout-md)">
       <Text as="p" variant="label">
         {flow.kind === 'api-key' || (flow.kind === 'pkce' && showManual)
           ? 'Finish sign-in'
@@ -1134,7 +1134,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       </Text>
 
       {flow.user_code && (
-        <p className="select-all break-all border border-field-edge bg-input px-3 py-2 text-center face-app type-display emphasis-strong spacing-display text-accent-ink">
+        <p className="select-all break-all border border-field-edge bg-input px-(--layout-md) py-(--layout-sm) text-center face-app type-display emphasis-strong spacing-display text-accent-ink">
           {flow.user_code}
         </p>
       )}
@@ -1144,7 +1144,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
           {apiKeyHint}
         </Text>
       ) : flow.kind !== 'api-key' && flow.instructions?.length ? (
-        <ol className="list-inside list-decimal space-y-1">
+        <ol className="list-inside list-decimal space-y-(--layout-xs)">
           {flow.instructions.map((line) => (
             <li key={line}>
               <InstructionLine line={line} />
@@ -1154,7 +1154,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       ) : null}
 
       {(flow.url || (flow.kind === 'pkce' && !showManual)) && (
-        <div className="flex flex-wrap gap-x-3 gap-y-2">
+        <div className="flex flex-wrap gap-x-(--layout-md) gap-y-(--layout-gap)">
           {flow.url && (
             <Button variant="meta-picker" onClick={auth.openSignInPage}>
               Open sign-in page
@@ -1168,7 +1168,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
         </div>
       )}
       {flow.kind === 'pkce' && showManual && (
-        <div className="space-y-2">
+        <div className="space-y-(--layout-sm)">
           <FormLabel label="Redirect URL">
             <Input
               id="provider-redirect-url"
@@ -1185,7 +1185,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       )}
 
       {flow.kind === 'api-key' && (
-        <div className="space-y-2">
+        <div className="space-y-(--layout-sm)">
           <FormLabel label="API key">
             <Input
               id="provider-api-key"
@@ -1199,7 +1199,7 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
             />
           </FormLabel>
           {flow.fields?.map((field) => (
-            <div key={field.id} className="space-y-2">
+            <div key={field.id} className="space-y-(--layout-sm)">
               <FormLabel label={field.optional ? `${field.label} (optional)` : field.label}>
                 <Input
                   id={`provider-field-${field.id}`}
@@ -1274,7 +1274,7 @@ export function ProviderNotice({
   if (!err && !note && !isFlowing) return null;
 
   return (
-    <div className="space-y-2 border-t border-edge-strong p-3">
+    <div className="space-y-(--layout-sm) border-t border-edge-strong p-(--layout-md)">
       {err && <Alert variant="destructive">{err.text}</Alert>}
       {note && <Alert variant="success">{note.text}</Alert>}
       {isFlowing && <ProviderFlowPanel key={auth.flow?.flow_id} auth={auth} />}
@@ -1368,8 +1368,8 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
   if (chosen)
     return (
       <AddProviderBand>
-        <div className="space-y-3 px-(--layout-gutter) pb-3">
-          <div className="space-y-2">
+        <div className="space-y-(--layout-md) px-(--layout-gutter) pb-(--layout-md)">
+          <div className="space-y-(--layout-sm)">
             <FormLabel label={`Where ${chosen.label} listens on that machine`}>
               <Input
                 id="add-provider-base-url"
@@ -1438,7 +1438,7 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
             >
               <ProviderMark provider={preset} />
               {/* The whole row is the press; a long provider name can wrap beside its hint. */}
-              <span className="flex min-w-0 flex-1 items-baseline gap-3">
+              <span className="flex min-w-0 flex-1 items-baseline gap-(--layout-md)">
                 <Text variant="label" className="min-w-0 flex-1 [overflow-wrap:anywhere]" title={preset.label}>
                   {preset.label}
                 </Text>
@@ -1691,7 +1691,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               // real button and the row carries no chevron.
               trailing={
                 !authed && (
-                  <span className="flex items-center pe-3 sm:pe-4">
+                  <span className="flex items-center pe-(--layout-md) sm:pe-(--layout-lg)">
                     <Button
                       variant="plain"
                       className="grid size-9 place-items-center"
@@ -1742,7 +1742,7 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
               <div
                 role="region"
                 aria-label={`${provider.label} limits`}
-                className="ml-(--layout-indent) space-y-2 px-(--layout-gutter) py-2"
+                className="ml-(--layout-indent) space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-sm)"
               >
                 <Text as="p" variant="section">
                   Limits

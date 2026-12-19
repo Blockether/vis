@@ -112,7 +112,7 @@ import { cn } from '@/lib/utils';
 
 // Put the focus ring inside the group band.
 const GROUP_DISCLOSURE_CLASS =
-  'flex min-w-0 items-center gap-0 py-1.5 pl-3 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
+  'flex min-w-0 items-center gap-0 py-(--layout-compact) pl-(--layout-md) text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
 
 // null names the loose Sessions set; group ids name their own bands.
 type SelectionSection = string | null;
@@ -276,7 +276,7 @@ function NameForm({
 }) {
   return (
     <form
-      className="flex items-center gap-2 border-b border-edge px-3 py-1.5 mouse:py-1"
+      className="flex items-center gap-(--layout-gap) border-b border-edge px-(--layout-md) py-(--layout-compact) mouse:py-(--layout-xs)"
       onSubmit={(event) => {
         event.preventDefault();
         if (value.trim() !== '') onCommit();
@@ -437,7 +437,7 @@ function SetHeader({
         event.preventDefault();
         action.open(event.currentTarget, { x: event.clientX, y: event.clientY });
       }}
-      className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0 bg-panel pl-10 mouse:static mouse:min-h-7"
+      className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-(--layout-gap) gap-y-0 bg-panel pl-(--layout-button) mouse:static mouse:min-h-7"
     >
       {/* Sessions is drawn as a group band without a colour: the loose rows are the set
           that belongs to no group. A 1px strong rule cuts it from the last group. */}
@@ -447,7 +447,7 @@ function SetHeader({
       </span>
       {isArchived && <span className="face-app type-caption text-dialog-hint">Archived</span>}
       {(action || navigation) && (
-        <span className={`ml-auto flex shrink-0 items-center gap-2 self-stretch mouse:gap-1 ${ICON_END}`}>
+        <span className={`ml-auto flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-xs) ${ICON_END}`}>
           {navigation}
           {action && (
             <Button
@@ -511,7 +511,7 @@ type SectionSelection = {
 };
 
 function SelectedCount({ count }: { count: number }) {
-  return <span className="ml-2 shrink-0 whitespace-nowrap face-app type-badge emphasis-regular text-dialog-hint">{count} selected</span>;
+  return <span className="ml-(--layout-sm) shrink-0 whitespace-nowrap face-app type-badge emphasis-regular text-dialog-hint">{count} selected</span>;
 }
 
 function SelectAll({ name, selection }: { name: string; selection: SectionSelection }) {
@@ -580,7 +580,7 @@ function NameField({
   };
   if (busy) return <span aria-busy="true" className={cn('min-w-0 truncate', face)}>{draft.trim()}</span>;
   return (
-    <span className="flex min-w-0 flex-1 flex-col justify-center py-1.5">
+    <span className="flex min-w-0 flex-1 flex-col justify-center py-(--layout-compact)">
       <EditableNameField
         ref={inputRef}
         autoFocus
@@ -713,11 +713,11 @@ function GroupBand({
         className={cn(GROUP_DISCLOSURE_CLASS, isRenaming ? undefined : 'flex-1')}
       >
         {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
-        <span className={`mr-2 ${LIST_MARK}`}>
+        <span className={`mr-(--layout-sm) ${LIST_MARK}`}>
           <ChevronIcon open={isOpen} className="size-3.5 justify-self-start text-dialog-hint" />
         </span>
         {!isRenaming && (
-          <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap)">
             <span className="flex min-w-0 flex-1 items-center">
               <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
               {selection && <SelectedCount count={selection.count} />}
@@ -728,7 +728,7 @@ function GroupBand({
                   {statuses.map((item) => item.description).join(' ')}
                 </span>
                 {statuses.map((item, index) => (
-                  <span key={item.label} aria-hidden="true" className="inline-flex items-center gap-1 whitespace-nowrap mouse:gap-2">
+                  <span key={item.label} aria-hidden="true" className="inline-flex items-center gap-(--layout-xs) whitespace-nowrap mouse:gap-(--layout-gap)">
                     {index > 0 && <span aria-hidden="true">·</span>}
                     <span className={`emphasis-heading ${sessionStatusTone(item.label)}`}>
                       {item.count} {item.label}
@@ -804,8 +804,8 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
     setIsOpen(!isOpen);
   };
   return (
-    <section aria-label="Pinned" className={isOpen ? 'pb-2' : undefined}>
-      <div className="group/header relative flex min-h-10 items-center bg-panel pr-4 pl-2 mouse:min-h-8 mouse:hover:bg-hover">
+    <section aria-label="Pinned" className={isOpen ? 'pb-(--layout-sm)' : undefined}>
+      <div className="group/header relative flex min-h-10 items-center bg-panel pr-(--layout-lg) pl-(--layout-sm) mouse:min-h-8 mouse:hover:bg-hover">
         <Button
           variant="plain"
           nativeClick
@@ -816,7 +816,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
           onClick={toggle}
         />
         <span className="pointer-events-none face-app type-navigation-section emphasis-label text-dialog-hint">Pinned</span>
-        <span className={`pointer-events-none ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
+        <span className={`pointer-events-none ml-(--layout-sm) ${LIST_MARK} ${HOVER_MARK}`}>
           <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
         </span>
         <span className="pointer-events-none ml-auto min-w-3.5 text-center face-app type-badge text-dialog-hint">{rows.length}</span>
@@ -2439,7 +2439,7 @@ export const ProjectGroup = memo(function ProjectGroup({
   // A subagent row steps in under its parent; the rule on its left edge joins the team.
   const nestedRow = ({ session, depth }: NestedSession) =>
     depth === 0 ? row(session) : (
-      <div key={session.id} style={{ paddingLeft: `${depth}rem` }} className="border-l border-edge" data-agent-depth={depth}>
+      <div key={session.id} style={{ paddingLeft: `calc(${depth} * var(--layout-lg))` }} className="border-l border-edge" data-agent-depth={depth}>
         {row(session)}
       </div>
     );
@@ -2487,7 +2487,7 @@ export const ProjectGroup = memo(function ProjectGroup({
       <section
         ref={sectionRef}
         // Project and session titles start at 28px. Keep 80px for status, age and actions.
-        className="@container bg-panel [--project-title-width:calc(100cqw-28px-80px)] mouse:mb-1.5"
+        className="@container bg-panel [--project-title-width:calc(100cqw-28px-80px)] mouse:mb-(--layout-compact)"
         aria-label={`${project} sessions${isPicked ? ', selected' : ''}`}
         data-selected={isPicked || undefined}
         data-machine={machineKey(conn)}
@@ -2505,8 +2505,8 @@ export const ProjectGroup = memo(function ProjectGroup({
           }}
         >
           {isRenamingProject && projectActions ? (
-            <span className="flex min-w-0 flex-1 items-center pl-2 pr-1">
-              <span aria-hidden className={`mr-1.5 ${LIST_MARK} [&_svg]:size-3.5`}>
+            <span className="flex min-w-0 flex-1 items-center pl-(--layout-sm) pr-(--layout-xs)">
+              <span aria-hidden className={`mr-(--layout-compact) ${LIST_MARK} [&_svg]:size-3.5`}>
                 <FolderIcon open={isShowing} />
               </span>
               <NameField
@@ -2530,7 +2530,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               }}
             />
           )}
-          <span className="flex shrink-0 items-center gap-4 pr-4">
+          <span className="flex shrink-0 items-center gap-(--layout-lg) pr-(--layout-lg)">
             <Button
               size="icon"
               variant="ghost"
@@ -2557,7 +2557,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           </span>
         </SectionHeader>
         {dropFailure && (
-          <p role="alert" className="border-b border-edge px-4 py-3 face-app type-caption text-danger">
+          <p role="alert" className="border-b border-edge px-(--layout-lg) py-(--layout-md) face-app type-caption text-danger">
             {dropFailure}
           </p>
         )}
@@ -2566,7 +2566,7 @@ export const ProjectGroup = memo(function ProjectGroup({
           <div
             ref={rowsRef}
             data-project-rows=""
-            className="bg-panel pb-2 mouse:pb-0"
+            className="bg-panel pb-(--layout-sm) mouse:pb-0"
           >
             {groupView.isPainted && (
               <div>
@@ -2581,7 +2581,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                   }}
                 />}
                 {emptyGroups && (
-                  <p className="bg-set-groups px-4 py-3 face-app type-caption text-dialog-hint">
+                  <p className="bg-set-groups px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
                     No archived groups in this project.
                   </p>
                 )}
@@ -2666,7 +2666,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                 <GrowOnReach key={depth} onReach={() => setSteps((held) => held + 1)} />
               )}
               {emptySessions && (
-                <p className="px-4 py-3 face-app type-caption text-dialog-hint">
+                <p className="px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
                   No archived sessions in this project.
                 </p>
               )}
@@ -2717,7 +2717,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                   onSelect={() => void moveSession(moveSource, null)}
                 />
               )}
-              {moveFailure && <p role="status" className="px-3 py-2 face-app type-caption text-err">{moveFailure}</p>}
+              {moveFailure && <p role="status" className="px-(--layout-md) py-(--layout-sm) face-app type-caption text-err">{moveFailure}</p>}
             </div>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -3063,7 +3063,7 @@ export const ProjectGroup = memo(function ProjectGroup({
                   <div
                     role="group"
                     aria-label={`Colour for ${band.name}`}
-                    className="grid grid-cols-4 justify-items-center gap-1 p-2"
+                    className="grid grid-cols-4 justify-items-center gap-(--layout-xs) p-(--layout-sm)"
                   >
                     {GROUP_COLORS.map((color) => (
                       <Button

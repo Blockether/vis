@@ -213,7 +213,7 @@ describe('ComposerEditor', () => {
     fireEvent.input(editor);
     expect(editor.value).toBe(`${mark.token}.`);
     expect(editor.selectionStart).toBe(mark.token.length + 1);
-    expect(chip.classList.contains('pr-[1ch]')).toBe(false);
+    expect(chip.classList.contains('pr-(--layout-character)')).toBe(false);
   });
 
   it('steps across a lone chip in either direction without changing the text', () => {
@@ -402,12 +402,12 @@ describe('ComposerEditor', () => {
   it('reserves one space after a chip unless the text already supplies it', () => {
     const { editor } = mount(image.token);
     const chip = editor.querySelector('[data-mark]')!;
-    expect(chip.classList.contains('pr-[1ch]')).toBe(true);
-    expect(chip.nextElementSibling?.classList.contains('-ml-[1ch]')).toBe(true);
+    expect(chip.classList.contains('pr-(--layout-character)')).toBe(true);
+    expect(chip.nextElementSibling?.classList.contains('-ml-(--layout-character)')).toBe(true);
     act(() => {
       editor.value = `${image.token} next`;
     });
-    expect(chip.classList.contains('pr-[1ch]')).toBe(false);
+    expect(chip.classList.contains('pr-(--layout-character)')).toBe(false);
   });
 
   it('keeps the caret off the middle of a marker', () => {

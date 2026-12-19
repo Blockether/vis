@@ -73,7 +73,7 @@ it('saves a bearer token as the Authorization header of a project server', async
   });
   fireEvent.change(screen.getByLabelText(/^Bearer token/), { target: { value: 'Bearer kb-test-token' } });
   fireEvent.change(screen.getByLabelText(/^Other headers/), { target: { value: 'X-Team: blue' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
+  fireEvent.pointerDown(document.body);
   const spec = {
     transport: 'streamable_http',
     url: 'https://api.example.com/mcp',
@@ -91,7 +91,7 @@ it('removes a stored token when its row is deleted', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Edit work', hidden: true }));
   expect(screen.getByLabelText(/^Other headers/)).toHaveValue('Authorization: •••');
   fireEvent.change(screen.getByLabelText(/^Other headers/), { target: { value: 'X-Team: red' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
+  fireEvent.pointerDown(document.body);
   await waitFor(() =>
     expect(client.saveMcpServer).toHaveBeenCalledWith(
       'work',
@@ -120,7 +120,7 @@ it('keeps the masked stored values by name and sends only the changed ones', asy
   expect(env).toHaveValue('API_KEY=•••\nREGION=•••\nOLD=•••');
   expect(document.body.innerHTML).not.toContain('kb-');
   fireEvent.change(env, { target: { value: 'API_KEY=•••\nREGION=eu-west-1' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
+  fireEvent.pointerDown(document.body);
   const spec = { enabled: true, transport: 'stdio', command: 'npx', args: ['server'], env: { REGION: 'eu-west-1' } };
   const keep = { keep_env: ['API_KEY'] };
   await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledExactlyOnceWith('work', spec, PROJECT, keep));
@@ -138,8 +138,11 @@ it.each([
   if (short !== command) expect(document.body.innerHTML).not.toContain(command);
   fireEvent.click(screen.getByText(short));
   expect(screen.getByLabelText('Executable')).toHaveValue(command);
-  expect(screen.getByRole('button', { name: 'Save here' }).querySelector('svg')).toHaveClass('lucide-save');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('button', { name: 'Save here' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Executable'), { target: { value: 'another' } });
+  fireEvent.keyDown(screen.getByLabelText('Executable'), { key: 'Escape' });
+  expect(client.testMcpServer).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Executable')).toBeNull();
   expect(screen.getByText(short)).toBeVisible();
 });
@@ -178,7 +181,8 @@ it('shows no sign-in for a key-in-URL server and hides the key', async () => {
   expect(screen.queryByText('Sign-in')).toBeNull();
   expect(document.body).not.toHaveTextContent('kb-url-key');
   expect(document.body.innerHTML).not.toContain('kb-url-key');
-  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
+  fireEvent.change(screen.getByLabelText(/^Other headers/), { target: { value: 'X-Team: red' } });
+  fireEvent.pointerDown(document.body);
   await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledWith('work', expect.objectContaining({ url }), PROJECT));
 });
 
@@ -188,6 +192,7 @@ it('scrolls the saved server into view without opening a details panel', async (
   const added: McpServer = { ...SERVER, name: 'api', url: 'https://api.example.com/mcp', is_connected: true, status: 'connected', tools: 3 };
   const client = gateway(SERVER);
   client.mcpServers.mockResolvedValueOnce([SERVER]).mockResolvedValue([SERVER, added]);
+  client.saveMcpServer.mockResolvedValue(added);
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   await waitFor(() => expect(client.mcpServers).toHaveBeenCalledOnce());
@@ -195,12 +200,52 @@ it('scrolls the saved server into view without opening a details panel', async (
   fireEvent.click(screen.getByRole('button', { name: 'Streamable HTTP' }));
   fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'api' } });
   fireEvent.change(screen.getByLabelText('Streamable HTTP endpoint'), { target: { value: added.url } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save here' }));
-  expect(await screen.findByText('api')).toBeVisible();
+  fireEvent.pointerDown(document.body);
+  expect(screen.getByText('api')).toBeVisible();
   expect(screen.queryByText('3 tools')).toBeNull();
   expect(screen.queryByRole('region', { name: 'api details' })).toBeNull();
   await waitFor(() =>
     expect(scroll.mock.contexts).toContainEqual(document.querySelector('[data-mcp-server="api"]')),
   );
   scroll.mockRestore();
+});
+
+it('saves once when focus leaves the editor and restores the draft on failure', async () => {
+  const client = gateway(SERVER);
+  client.testMcpServer.mockRejectedValueOnce(new Error('Host unavailable'));
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  fireEvent.click(await screen.findByText('work'));
+  const endpoint = screen.getByLabelText('Streamable HTTP endpoint');
+  const headers = screen.getByLabelText(/^Other headers/);
+  const url = 'https://updated.example.com/mcp';
+  fireEvent.change(endpoint, { target: { value: url } });
+  fireEvent.blur(endpoint, { relatedTarget: headers });
+  expect(client.testMcpServer).not.toHaveBeenCalled();
+  fireEvent.blur(headers, { relatedTarget: document.body });
+  expect(screen.getByText('updated.example.com')).toBeVisible();
+  expect(await screen.findByText('Host unavailable')).toBeVisible();
+  expect(screen.getByLabelText('Streamable HTTP endpoint')).toHaveValue(url);
+  expect(client.testMcpServer).toHaveBeenCalledTimes(1);
+  expect(client.saveMcpServer).not.toHaveBeenCalled();
+  fireEvent.pointerDown(document.body);
+  await waitFor(() => expect(client.saveMcpServer).toHaveBeenCalledTimes(1));
+});
+
+it('closes an unchanged server without probing it', async () => {
+  const client = gateway(SERVER);
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  fireEvent.click(await screen.findByText('work'));
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
+  expect(client.testMcpServer).not.toHaveBeenCalled();
+});
+
+it('rejects a malformed line even when another header is valid', async () => {
+  const client = gateway(SERVER);
+  renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
+  fireEvent.click(await screen.findByText('work'));
+  fireEvent.change(screen.getByLabelText(/^Other headers/), { target: { value: 'X-Team: blue\nBroken' } });
+  fireEvent.pointerDown(document.body);
+  expect(screen.getByText('Write each header as Name: value.')).toBeVisible();
+  expect(client.testMcpServer).not.toHaveBeenCalled();
 });

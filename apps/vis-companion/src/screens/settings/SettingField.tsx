@@ -171,7 +171,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
   const [isOpen, setOpen] = useState(useContext(SettingsBandsOpen));
   const bodyId = useId();
   return (
-    <fieldset className="min-w-0 space-y-3">
+    <fieldset className="min-w-0 space-y-(--layout-md)">
       <legend className="flex w-full items-center">
         <Button
           variant="plain"
@@ -193,7 +193,7 @@ function AccessGroup({ setting, children }: { setting: Toggle; children: ReactNo
         </Button>
         <SettingInfo label={setting.label} hint={setting.description} />
       </legend>
-      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-3 ps-3 sm:ps-4">
+      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-(--layout-md) ps-(--layout-md) sm:ps-(--layout-lg)">
         {children}
       </CollapsibleContent>
     </fieldset>
@@ -237,7 +237,7 @@ function Entry({ index, count, name, detail, isAdded, children }: {
         {count > 1 && ' '}
         {count > 1 && <span className="ms-auto shrink-0 figures-table">{index + 1} / {count}</span>}
       </CollapsibleTrigger>
-      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-2 px-(--layout-gutter) py-3">
+      <CollapsibleContent open={isOpen} id={bodyId} className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-md)">
         {children}
       </CollapsibleContent>
     </div>
@@ -273,7 +273,7 @@ function StringList({
   const rows = Array.isArray(value) ? value : [];
   const suggestionsId = useId();
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-2">
+    <fieldset disabled={disabled} className="min-w-0 space-y-(--layout-sm)">
       <ListHeader label={`Add ${name.toLowerCase()}`} hint={hint} onAdd={() => onChange([...rows, numbers ? 0 : ''])}>
         {label}{tag}
         {/* Hidden, so it goes in the legend: a sibling would keep the spacing margin under the legend. */}
@@ -382,7 +382,7 @@ function ToggleRow({
   onClick: () => void;
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-3">
+    <div className="flex min-w-0 items-center gap-(--layout-md)">
       <div className="flex min-w-0 flex-1 items-center">
         <Text variant="label">{label}</Text>
         <SettingInfo label={name} hint={hint} />
@@ -449,7 +449,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
     setPicking(null);
   };
   return (
-    <fieldset ref={frame} disabled={disabled} className="min-w-0 space-y-3">
+    <fieldset ref={frame} disabled={disabled} className="min-w-0 space-y-(--layout-md)">
       <ListHeader
         label="Add filesystem root"
         hint={setting.description}
@@ -586,7 +586,7 @@ function RequestRules({
       }),
     );
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-2">
+    <fieldset disabled={disabled} className="min-w-0 space-y-(--layout-sm)">
       <ListHeader label={`Add allowed request to rule ${rule}`}
         hint="Requests allowed beyond the access level, for example POST to /v1/issues/**."
         onAdd={() => onChange([...rows, { method: 'GET' }])}>
@@ -643,7 +643,7 @@ function NetworkRules({
       rows.map((entry, i) => (i === index ? { ...objectValue(entry), [key]: next } : entry)),
     );
   return (
-    <fieldset disabled={disabled} className="space-y-3">
+    <fieldset disabled={disabled} className="space-y-(--layout-md)">
       <ListHeader label="Add host rule" onAdd={() => onChange([...rows, { host: '', access: 'read-only' }])}>
         Host rules
       </ListHeader>

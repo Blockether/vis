@@ -86,7 +86,7 @@ export function AppBandMenu({
             <span
               aria-hidden
               data-log-errors
-              className="absolute -right-3 -top-2.5 grid h-4 min-w-4 place-items-center border border-err-edge bg-err-surface px-0.5 face-app type-caption emphasis-strong rhythm-icon figures-table text-err-ink"
+              className="absolute -right-3 -top-2.5 grid h-4 min-w-4 place-items-center border border-err-edge bg-err-surface px-(--layout-hairline) face-app type-caption emphasis-strong rhythm-icon figures-table text-err-ink"
             >
               {errors > 99 ? '99+' : errors}
             </span>
@@ -121,7 +121,7 @@ export function AppBandMenu({
  * touch row is 44px high, so the detail control of each row is a full touch target.
  */
 const ROW =
-  'flex min-h-11 w-full min-w-0 items-start gap-2 py-3 text-left face-app type-detail casing-original spacing-default mouse:min-h-6 mouse:py-1';
+  'flex min-h-11 w-full min-w-0 items-start gap-(--layout-gap) py-(--layout-md) text-left face-app type-detail casing-original spacing-default mouse:min-h-6 mouse:py-(--layout-xs)';
 
 /** One entry: chevron slot, time, level, source and message; a detail opens under it in mono. */
 function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
@@ -142,7 +142,7 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
   return (
     <li
       data-log-level={entry.level}
-      className={`border-l px-3 ${entry.level === 'error' ? 'border-err bg-err-surface' : entry.level === 'warn' ? 'border-warn' : 'border-transparent'}`}
+      className={`border-l px-(--layout-md) ${entry.level === 'error' ? 'border-err bg-err-surface' : entry.level === 'warn' ? 'border-warn' : 'border-transparent'}`}
     >
       {entry.detail ? (
         <>
@@ -162,11 +162,11 @@ function LogEntryRow({ entry }: { entry: LiveLogEntry }) {
             </span>
             {columns}
           </Button>
-          <CollapsibleContent open={isOpen} id={detailId} className="mb-1 ml-5">
+          <CollapsibleContent open={isOpen} id={detailId} className="mb-(--layout-xs) ml-(--layout-xl)">
             <pre
               tabIndex={0}
               aria-label={`Detail of ${entry.message}`}
-              className="max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-2 face-app type-detail text-code-result"
+              className="max-h-64 overflow-auto whitespace-pre border border-edge-strong bg-panel-2 p-(--layout-sm) face-app type-detail text-code-result"
             >
               {entry.detail}
             </pre>
@@ -204,8 +204,8 @@ export function AppLogPanel({
       data-app-log
       className={`flex min-h-0 flex-col border-b border-edge-strong bg-panel ${isPane ? 'max-h-[50%]' : ''}`}
     >
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
-        <div role="group" aria-label="Filter log by level" className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-(--layout-compact) px-(--layout-md) py-(--layout-sm)">
+        <div role="group" aria-label="Filter log by level" className="flex flex-wrap gap-(--layout-compact)">
           {APP_LOG_FILTERS.filter((one) => one === 'all' || counts[one] > 0).map((one) => (
             <Toggle key={one} pressed={one === active} onClick={() => setFilter(one)}>
               {FILTER_WORDS[one]}
@@ -217,7 +217,7 @@ export function AppLogPanel({
       </div>
       <ol
         aria-label="Log entries"
-        className={`m-0 list-none overflow-y-auto overscroll-contain border-t border-edge-strong p-0 py-1 ${isPane ? 'min-h-0 flex-1' : 'max-h-72'}`}
+        className={`m-0 list-none overflow-y-auto overscroll-contain border-t border-edge-strong p-0 py-(--layout-xs) ${isPane ? 'min-h-0 flex-1' : 'max-h-72'}`}
       >
         {shown.map((entry) => (
           <LogEntryRow key={entry.seq} entry={entry} />

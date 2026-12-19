@@ -176,7 +176,7 @@ describe('human input sheet', () => {
     // functions in the extension. So the sheet stays pressable and stays quiet
     // until the engine refuses something.
     const off = (html: string) => /<button[^>]*\sdisabled=""/.test(html);
-    const buttons = 'flex gap-2 sm:justify-end';
+    const buttons = 'flex gap-(--layout-gap) sm:justify-end';
     const pristine = markup('minimal');
     expect(off(element(pristine, buttons))).toBe(false);
     expect(pristine).not.toContain('is required');

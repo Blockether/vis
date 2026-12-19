@@ -126,6 +126,7 @@ it('adds a preset from the chosen one, edits it and deletes it back to the first
   await open();
   await actor.click(screen.getByRole('button', { name: /New preset/ }));
   const form = screen.getByRole('form', { name: 'New preset' });
+  expect(within(form).queryByRole('button', { name: 'Save preset' })).toBeNull();
   // A custom preset is copied slot by slot.
   expect(within(form).getByRole('textbox', { name: /Finish/ })).toHaveValue('~/Sounds/done.wav');
   expect(within(form).getByRole('textbox', { name: /Question/ })).toHaveValue('glass');
@@ -136,10 +137,12 @@ it('adds a preset from the chosen one, edits it and deletes it back to the first
   const name = within(form).getByRole('textbox', { name: 'Name' });
   await actor.clear(name);
   await actor.type(name, 'classic');
+  await actor.click(document.body);
+  expect(writes()).toHaveLength(0);
   expect(within(form).getByRole('alert')).toHaveTextContent('A built-in preset has this name.');
   await actor.clear(name);
   await actor.type(name, 'Night');
-  await actor.click(within(form).getByRole('button', { name: 'Save preset' }));
+  await actor.click(document.body);
   await waitFor(() => expect(writes()).toHaveLength(1));
   expect(writes()[0].body.value).toEqual({
     active: 'Night',
@@ -151,7 +154,9 @@ it('adds a preset from the chosen one, edits it and deletes it back to the first
   const edit = screen.getByRole('form', { name: 'Edit Night' });
   const error = within(edit).getByRole('textbox', { name: /Error/ });
   await actor.type(error, 'glass');
-  await actor.click(within(edit).getByRole('button', { name: 'Save preset' }));
+  await actor.click(within(edit).getByRole('textbox', { name: 'Name' }));
+  expect(writes()).toHaveLength(1);
+  await actor.click(document.body);
   await waitFor(() => expect(writes()).toHaveLength(2));
   expect(writes()[1].body.value).toEqual({
     active: 'Night',
@@ -165,6 +170,41 @@ it('adds a preset from the chosen one, edits it and deletes it back to the first
   expect(writes()[2].body.value).toEqual({ active: fixture.row.editor_options.builtin[0].id, custom: fixture.row.value.custom });
 });
 
+it('leaves untouched presets unchanged and cancels edits on Escape', async () => {
+  const actor = user();
+  await open();
+  for (const name of ['New preset', 'Edit My mix']) {
+    await actor.click(screen.getByRole('button', { name }));
+    await actor.click(screen.getByRole('textbox', { name: 'Name' }));
+    await actor.click(document.body);
+    expect(screen.queryByRole('form', { name })).toBeNull();
+  }
+  await actor.click(screen.getByRole('button', { name: 'Edit My mix' }));
+  await actor.type(screen.getByRole('textbox', { name: 'Name' }), ' edited');
+  await actor.keyboard('{Escape}');
+  expect(screen.queryByRole('form', { name: 'Edit My mix' })).toBeNull();
+  expect(writes()).toHaveLength(0);
+});
+
+it('shows the edited preset before the gateway confirms it', async () => {
+  let confirm!: (value: Toggle) => void;
+  vi.spyOn(GatewayClient.prototype, 'setSetting').mockImplementationOnce(
+    () => new Promise<Toggle>((resolve) => { confirm = resolve; }),
+  );
+  const actor = user();
+  const picker = await open();
+  await actor.click(screen.getByRole('button', { name: 'Edit My mix' }));
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await actor.clear(name);
+  await actor.type(name, 'Night');
+  await actor.click(document.body);
+  expect(picker).toHaveTextContent('Night');
+  expect(picker).toBeDisabled();
+  confirm({ ...row, value: { active: 'Night', custom: [{ ...fixture.row.value.custom[0], name: 'Night' }] } });
+  await waitFor(() => expect(picker).toBeEnabled());
+  expect(picker).toHaveTextContent('Night');
+});
+
 it('shows the gateway refusal at the presets editor and keeps the form open', async () => {
   const actor = user();
   refusal = `Not saved: ${fixture.invalid_values[4].reason}.`;
@@ -174,9 +214,10 @@ it('shows the gateway refusal at the presets editor and keeps the form open', as
   const finish = within(form).getByRole('textbox', { name: /Finish/ });
   await actor.clear(finish);
   await actor.type(finish, '~/no-such-file.wav');
-  await actor.click(within(form).getByRole('button', { name: 'Save preset' }));
+  await actor.click(document.body);
   expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
   expect(screen.getByRole('form', { name: 'New preset' })).toBeVisible();
+  expect(screen.getByRole('textbox', { name: /Finish/ })).toHaveValue('~/no-such-file.wav');
 });
 
 it('hides the presets while the parent switch is off', async () => {

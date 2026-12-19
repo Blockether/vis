@@ -138,7 +138,7 @@ export function CommandSurface() {
 /** One key and what it does, as a row of the band. The title reads larger than its caption. */
 function BandRow({ keyName, title, description }: { keyName: string; title: string; description: string }) {
   return (
-    <li className="flex min-w-0 items-baseline gap-2.5">
+    <li className="flex min-w-0 items-baseline gap-(--layout-control)">
       <Kbd keyName={keyName} size="text" />
       <span className="shrink-0 type-command slant-aside text-dialog-foreground">{title}</span>
       <span aria-hidden="true" className="shrink-0 text-dialog-hint">
@@ -183,11 +183,11 @@ export function ChordBand({ registry, group }: { registry: CommandRegistry; grou
       aria-label={`${pressed.join(' ')} keys`}
       data-chord-band
       style={place}
-      className={`pointer-events-none fixed z-50 flex justify-center ${place ? '' : 'inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] px-3'}`}
+      className={`pointer-events-none fixed z-50 flex justify-center ${place ? '' : 'inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] px-(--layout-md)'}`}
     >
-      <div className={`@container w-full border border-dialog-edge bg-panel px-4 py-3 face-app shadow-float ${place ? '' : 'max-w-4xl'}`}>
-        <div className="-mx-4 mb-3 flex min-w-0 items-center gap-2.5 border-b border-edge-strong px-4 pb-3 type-command">
-          <span className="flex shrink-0 gap-1">
+      <div className={`@container w-full border border-dialog-edge bg-panel px-(--layout-lg) py-(--layout-md) face-app shadow-float ${place ? '' : 'max-w-4xl'}`}>
+        <div className="-mx-(--layout-lg) mb-(--layout-md) flex min-w-0 items-center gap-(--layout-control) border-b border-edge-strong px-(--layout-lg) pb-(--layout-md) type-command">
+          <span className="flex shrink-0 gap-(--layout-xs)">
             {pressed.map((key) => (
               <Kbd key={key} keyName={key} size="text" />
             ))}
@@ -195,12 +195,12 @@ export function ChordBand({ registry, group }: { registry: CommandRegistry; grou
           <span className="min-w-0 truncate emphasis-strong text-dialog-foreground">
             {heading ? heading.title : 'Press a key'}
           </span>
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 type-secondary text-dialog-hint">
+          <span className="ml-auto flex shrink-0 items-center gap-(--layout-compact) type-secondary text-dialog-hint">
             <Kbd keyName="Escape" size="text" />
             cancels
           </span>
         </div>
-        <ul className="grid gap-x-8 gap-y-2 @min-[34rem]:grid-cols-2">
+        <ul className="grid gap-x-(--layout-action) gap-y-(--layout-gap) @min-[34rem]:grid-cols-2">
           {heading
             ? live
                 .filter((verb) => verb.group === heading.id && verb.key)
@@ -304,9 +304,9 @@ export function CommandPalette({
           id={listId}
           role="listbox"
           aria-label={mode === 'help' ? 'Keys' : 'Commands'}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-page pb-2 face-app type-command"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-page pb-(--layout-sm) face-app type-command"
         >
-          {rows.length === 0 && <li className="px-4 py-3 text-dialog-hint">No command matches.</li>}
+          {rows.length === 0 && <li className="px-(--layout-lg) py-(--layout-md) text-dialog-hint">No command matches.</li>}
           {rows.map((verb, index) => {
             const title = sectionTitle(verb);
             const heading = index === 0 || title !== sectionTitle(rows[index - 1]) ? title : null;
@@ -316,7 +316,7 @@ export function CommandPalette({
                 {heading && (
                   <div
                     role="presentation"
-                    className={`px-4 pb-2 pt-4 type-command-group emphasis-strong text-dialog-foreground ${index === 0 ? '' : 'mt-2 border-t border-edge-strong'}`}
+                    className={`px-(--layout-lg) pb-(--layout-sm) pt-(--layout-lg) type-command-group emphasis-strong text-dialog-foreground ${index === 0 ? '' : 'mt-(--layout-sm) border-t border-edge-strong'}`}
                   >
                     {heading}
                   </div>
@@ -326,7 +326,7 @@ export function CommandPalette({
                   role="option"
                   aria-selected={index === at}
                   aria-disabled={!isAvailable || undefined}
-                  className={`flex min-w-0 cursor-pointer items-baseline gap-3 px-4 py-1.5 ${index === at ? 'bg-dialog-title text-dialog-title-foreground' : 'text-dialog-foreground'} ${isAvailable ? '' : 'cursor-default opacity-60'}`}
+                  className={`flex min-w-0 cursor-pointer items-baseline gap-(--layout-md) px-(--layout-lg) py-(--layout-compact) ${index === at ? 'bg-dialog-title text-dialog-title-foreground' : 'text-dialog-foreground'} ${isAvailable ? '' : 'cursor-default opacity-60'}`}
                   onMouseMove={() => setActive(index)}
                   onClick={() => run(verb)}
                 >
@@ -337,7 +337,7 @@ export function CommandPalette({
                   <span className={`min-w-0 flex-1 truncate type-secondary ${index === at ? '' : 'text-dialog-hint'}`}>
                     {verb.description}
                   </span>
-                  <span className="flex shrink-0 gap-1 self-center type-secondary">
+                  <span className="flex shrink-0 gap-(--layout-xs) self-center type-secondary">
                     {chordKeys(verb).map((key, place) => (
                       <Kbd key={place} keyName={key} size="text" />
                     ))}

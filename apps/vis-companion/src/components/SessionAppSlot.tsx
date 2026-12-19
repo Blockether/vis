@@ -46,7 +46,7 @@ export function SessionAppSlot({
   return (
     <div
       className={`absolute inset-0 flex flex-col bg-panel ${
-        slot === 'sheet' ? 'z-30 pt-[env(safe-area-inset-top)]' : 'z-20'
+        slot === 'sheet' ? 'z-30 pt-(--layout-safe-top)' : 'z-20'
       }`}
     >
       {surface('Back to chat')}

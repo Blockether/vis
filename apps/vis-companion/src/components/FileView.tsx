@@ -56,11 +56,11 @@ function CommentNote({
 }) {
   return (
     // The same block as a thread in Review.
-    <div className="px-2 py-2">
+    <div className="px-(--layout-sm) py-(--layout-sm)">
       <section
         data-comment={comment.id}
         aria-label={`Comment on ${commentLines(comment)}`}
-        className="comment-panel space-y-2"
+        className="comment-panel space-y-(--layout-sm)"
       >
         <div className="min-w-0">
           <span className="block face-app type-document-detail text-dialog-hint">
@@ -94,7 +94,7 @@ function CommentForm({
   onCancel: () => void;
 }) {
   return (
-    <div className="comment-panel m-2">
+    <div className="comment-panel m-(--layout-sm)">
       <DraftEditor
         memoryId={`file:${lines}`}
         label={`Comment on ${lines}`}
@@ -170,7 +170,7 @@ export function FileLines({
         : { from: number, start: number, end: number },
     );
   const numberClass =
-    "mr-3 shrink-0 select-none border-r border-edge pr-2 pl-3 text-right figures-table";
+    "mr-(--layout-md) shrink-0 select-none border-r border-edge pr-(--layout-sm) pl-(--layout-md) text-right figures-table";
   return (
     <code className="block min-w-0 text-code-foreground [tab-size:2]">
       {rows.map((segments, at) => {
@@ -211,7 +211,7 @@ export function FileLines({
               data-line={number}
               data-anchor={isAnchor ? "true" : undefined}
               data-marked={isMarked ? "true" : undefined}
-              className={`group/line flex pr-3 ${notes ? "cursor-pointer hover:bg-accent/10" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
+              className={`group/line flex pr-(--layout-md) ${notes ? "cursor-pointer hover:bg-accent/10" : ""} ${isMarked ? "bg-accent/25" : isAnchor ? "bg-accent/15" : isCommented ? "bg-accent/8" : ""}`}
             >
               {notes ? (
                 <Button
@@ -347,19 +347,19 @@ export function FileBody({
   const name = fileName(path);
   if (failure)
     return (
-      <div className="p-3">
+      <div className="p-(--layout-md)">
         <Alert variant="destructive">{failure}</Alert>
       </div>
     );
   if (file === null)
     return (
-      <p className="flex items-center gap-2 p-3 text-dialog-hint">
+      <p className="flex items-center gap-(--layout-gap) p-(--layout-md) text-dialog-hint">
         <Spinner /> Reading {name}…
       </p>
     );
   if (picture)
     return (
-      <div className="grid place-items-center p-3">
+      <div className="grid place-items-center p-(--layout-md)">
         <img
           src={picture}
           alt={name}
@@ -369,7 +369,7 @@ export function FileBody({
     );
   if (file.kind === "media")
     return (
-      <div className="p-3 face-interface">
+      <div className="p-(--layout-md) face-interface">
         <MediaPreview
           key={file.content_url}
           file={file}
@@ -383,14 +383,14 @@ export function FileBody({
   // know. The answer has come, so the view must not keep reading.
   if (file.kind !== "text")
     return (
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         No preview for this file type. Open the file in the editor on the
         machine that ran the step.
       </Text>
     );
   if (file.lines.length === 0)
     return (
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         Empty file.
       </Text>
     );
@@ -403,15 +403,15 @@ export function FileBody({
         <HtmlPreview name={name} source={file.lines.join("\n")} />
       )}
       {preview === "Markdown" && (
-        <article className="w-full max-w-none px-4 py-6 type-file-reader text-foreground
-          [&_h1]:mb-5 [&_h1]:border-0 [&_h2]:mt-8 [&_h2]:pb-2 [&_h3]:mt-6
-          [&_p]:my-4 [&_p]:text-left [&_p]:hyphens-none [&_li]:my-1
-          [&_code.bg-result-path]:rounded-sm [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-1 [&_code.bg-result-path]:text-fg">
+        <article className="w-full max-w-none px-(--layout-lg) py-(--layout-xxl) type-file-reader text-foreground
+          [&_h1]:mb-(--layout-xl) [&_h1]:border-0 [&_h2]:mt-(--layout-action) [&_h2]:pb-(--layout-sm) [&_h3]:mt-(--layout-xxl)
+          [&_p]:my-(--layout-lg) [&_p]:text-left [&_p]:hyphens-none [&_li]:my-(--layout-xs)
+          [&_code.bg-result-path]:rounded-sm [&_code.bg-result-path]:bg-hover [&_code.bg-result-path]:px-(--layout-xs) [&_code.bg-result-path]:text-fg">
           <Markdown>{file.lines.join("\n")}</Markdown>
         </article>
       )}
       {file.is_truncated ? (
-        <Text as="p" variant="description" className="px-3 py-2">
+        <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-sm)">
           Partial preview of a long file. Open it on its machine to read the rest.
         </Text>
       ) : null}
@@ -460,7 +460,7 @@ export function MediaPreview({
           className="max-h-[70vh] w-full bg-code"
           onError={onError}
         />
-        <figcaption className="mt-1 face-app type-document-badge casing-heading spacing-caps text-footer-muted">
+        <figcaption className="mt-(--layout-xs) face-app type-document-badge casing-heading spacing-caps text-footer-muted">
           {meta}
         </figcaption>
       </figure>

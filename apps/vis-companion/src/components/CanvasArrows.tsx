@@ -166,7 +166,7 @@ export function CanvasArrowLabels({ layout }: { layout: CanvasLayout }) {
               className="[[data-canvas][data-far=true]_&]:hidden"
             >
               <div className="flex h-full items-center justify-center">
-                <span className={`max-w-full truncate bg-ink px-1 face-app type-media-caption ${
+                <span className={`max-w-full truncate bg-ink px-(--layout-xs) face-app type-media-caption ${
                   edge.color ? 'text-[color:var(--cv-ink)]' : 'text-dialog-hint'
                 }`}>
                   {edge.label}

@@ -249,7 +249,7 @@ function ReferenceStream({
   if (read.state === 'media') {
     const file = read.file;
     return (
-      <div className="mt-2 min-w-0" data-attachment-reference>
+      <div className="mt-(--layout-sm) min-w-0" data-attachment-reference>
         <MediaPreview
           key={file.content_url}
           file={file}
@@ -303,10 +303,10 @@ export function ReferenceCard({
   const openName = onOpen ?? (openPath && path ? () => openPath(path) : undefined);
   return (
     <div
-      className="mt-2 min-w-0 border border-code-edge bg-input px-3 py-2 face-app type-badge text-footer-muted"
+      className="mt-(--layout-sm) min-w-0 border border-code-edge bg-input px-(--layout-md) py-(--layout-sm) face-app type-badge text-footer-muted"
       data-attachment-reference
     >
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-(--layout-compact)">
         <ArrowOutIcon className="size-3 shrink-0 opacity-70" />
         {openName ? (
           <Button variant="link-token" aria-label={`Open ${name}`} className="flex-1" onClick={openName}>
@@ -316,7 +316,7 @@ export function ReferenceCard({
           <span className="min-w-0 flex-1 truncate text-dialog-foreground">{name}</span>
         )}
       </div>
-      <p className="mt-0.5 min-w-0 truncate">{meta}</p>
+      <p className="mt-(--layout-hairline) min-w-0 truncate">{meta}</p>
       {onOpen && openPath && path ? (
         <Button
           variant="link"
@@ -333,7 +333,7 @@ export function ReferenceCard({
         </p>
       )}
       {note ? (
-        <p className="mt-0.5 min-w-0 truncate" role="status">
+        <p className="mt-(--layout-hairline) min-w-0 truncate" role="status">
           {note}
         </p>
       ) : null}

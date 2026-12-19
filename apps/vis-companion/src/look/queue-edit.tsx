@@ -31,16 +31,16 @@ export function QueueEditScene({ ready, state }: { ready: () => void; state: str
     return () => clearTimeout(timer);
   }, [ready, state]);
   return (
-    <main className="mx-auto flex h-dvh max-w-5xl flex-col justify-end px-3 pb-3 face-app type-detail text-dialog-foreground sm:px-6">
-      <div className="mb-12 text-dialog-hint">∴　Vis is working (iter 13)...　 1m 51s</div>
+    <main className="mx-auto flex h-dvh max-w-5xl flex-col justify-end px-(--layout-md) pb-(--layout-md) face-app type-detail text-dialog-foreground sm:px-(--layout-xxl)">
+      <div className="mb-(--layout-touch) text-dialog-hint">∴　Vis is working (iter 13)...　 1m 51s</div>
       <QueuedTurnsTray client={client} sid="s" queued={[item]} running paused={null}
         onEdit={async () => {}} onMove={noop} onError={noop} />
-      <div className="flex items-center gap-1 border border-field-edge bg-input p-1">
+      <div className="flex items-center gap-(--layout-xs) border border-field-edge bg-input p-(--layout-xs)">
         <Button variant="ghost" size="icon"><PlusIcon className="size-4" /></Button>
         <Button variant="ghost" size="icon"><MicIcon className="size-4" /></Button>
-        A potem sprawdź wersję mobilną.<SendIcon className="ml-auto mr-2 size-4" />
+        A potem sprawdź wersję mobilną.<SendIcon className="ml-auto mr-(--layout-sm) size-4" />
       </div>
-      <div className="py-2 type-caption text-dialog-hint">OPENAI-CODEX/GPT-6.3-ASTRA　　 BALANCED</div>
+      <div className="py-(--layout-sm) type-caption text-dialog-hint">OPENAI-CODEX/GPT-6.3-ASTRA　　 BALANCED</div>
       <QueueEditDialog edit={{ sid: 's', item, token: 'look' }} client={client} limits={null} onSaved={noop} onClose={noop} />
     </main>
   );

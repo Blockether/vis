@@ -61,7 +61,7 @@ export function CouncilReplyScene({ state, ready }: { state: string; ready: () =
     })();
   }, [ready, state]);
   return (
-    <div className="mx-auto max-w-3xl p-4">
+    <div className="mx-auto max-w-3xl p-(--layout-lg)">
       <OpenSessionContext.Provider value={() => {}}>
         <SessionEventsContext.Provider value={hub}>
           <AssistantMessage turn={turn} client={client} whole settled />

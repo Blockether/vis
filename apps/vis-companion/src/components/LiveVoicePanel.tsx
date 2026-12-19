@@ -294,7 +294,7 @@ export function LiveVoicePanelContent({
   const stoppable =
     live && !view?.outputMuted && (output === 'playing' || output === 'committed' || output === 'synthesizing');
   const actions = status && face && (
-    <div className="flex shrink-0 items-center gap-4">
+    <div className="flex shrink-0 items-center gap-(--layout-lg)">
       {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
       {live ? (
         <Button
@@ -369,15 +369,15 @@ export function LiveVoicePanelContent({
   return (
     <section
       aria-label="Hands-free voice"
-      className="px-3 py-1 face-app"
+      className="px-(--layout-md) py-(--layout-xs) face-app"
     >
       {face && (
-        <div className="flex min-h-11 items-center gap-2 mouse:min-h-7">
+        <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
           <face.Icon className={`size-4 shrink-0 ${face.ink}`} />
           <div role="status" className="min-w-0 flex-1">
             <p className={`type-detail emphasis-strong ${face.ink}`}>{face.title}</p>
             {details.length > 0 && (
-              <p className="flex flex-wrap gap-x-3 type-detail text-muted">
+              <p className="flex flex-wrap gap-x-(--layout-md) type-detail text-muted">
                 {details.map((detail) => (
                   <span key={detail}>{detail}</span>
                 ))}
@@ -386,7 +386,7 @@ export function LiveVoicePanelContent({
           </div>
           {actions}
           {stopped && onDismiss && (
-            <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-1" onClick={onDismiss}>
+            <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-(--layout-xs)" onClick={onDismiss}>
               <CloseIcon className="size-3.5" />
             </Button>
           )}
@@ -395,29 +395,29 @@ export function LiveVoicePanelContent({
       {view?.transcript && (
         <p
           aria-label={view.final ? 'Final transcript' : 'Provisional transcript'}
-          className={`mt-1 truncate type-copy ${view.final ? '' : 'text-muted'}`}
+          className={`mt-(--layout-xs) truncate type-copy ${view.final ? '' : 'text-muted'}`}
         >
           {view.transcript}
         </p>
       )}
       {reason && (
-        <p role="status" className="mt-1 type-detail">
+        <p role="status" className="mt-(--layout-xs) type-detail">
           {reason}
         </p>
       )}
       {view?.message && (
-        <p role="status" className="mt-1 type-detail">
+        <p role="status" className="mt-(--layout-xs) type-detail">
           {view.message}
         </p>
       )}
       {view && !status && !view.reconciled && (
-        <p role="status" className="mt-1 type-detail text-muted">
+        <p role="status" className="mt-(--layout-xs) type-detail text-muted">
           Check the session before repeating a request. Its admission may be uncertain.
         </p>
       )}
       {!status && (
-        <div className={face ? 'mt-2' : ''}>
-          {!stopped && <p className="mb-1 type-detail">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
+        <div className={face ? 'mt-(--layout-sm)' : ''}>
+          {!stopped && <p className="mb-(--layout-xs) type-detail">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
           {mobile && (
             <>
               <p className="type-detail text-muted">

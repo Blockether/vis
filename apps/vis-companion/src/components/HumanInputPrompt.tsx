@@ -300,9 +300,9 @@ export function HumanInputSheet({
         footer={
           // Pinned: the banner that explains a refusal and the buttons that
           // answer it stay put while the form above them scrolls.
-          <div className="space-y-2">
+          <div className="space-y-(--layout-sm)">
             {error && <Alert variant="destructive">{error}</Alert>}
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center justify-between gap-(--layout-md)">
               <span className="min-w-0 truncate type-composer-badge">
                 {waiting > 0
                   ? `${waiting} more request${waiting > 1 ? 's' : ''} waiting`
@@ -312,7 +312,7 @@ export function HumanInputSheet({
                 ⌘↵ submit{request.is_cancellable && ' · Esc cancel'}
               </span>
             </div>
-            <div className="flex gap-2 sm:justify-end">
+            <div className="flex gap-(--layout-gap) sm:justify-end">
               {request.is_cancellable && (
                 <Button
                   variant="outline"
@@ -332,10 +332,10 @@ export function HumanInputSheet({
       >
         <div
           ref={bodyRef}
-          className="max-h-[55svh] space-y-3 overflow-y-auto overscroll-contain p-4 sm:max-h-[60vh]"
+          className="max-h-[55svh] space-y-(--layout-md) overflow-y-auto overscroll-contain p-(--layout-lg) sm:max-h-[60vh]"
         >
           {(request.description || request.source || origin) && (
-            <div className="space-y-1">
+            <div className="space-y-(--layout-xs)">
               {request.description && (
                 <div className="face-app type-composer-caption slant-aside text-dialog-hint">
                   <Markdown compact nested hardBreaks>
@@ -356,7 +356,7 @@ export function HumanInputSheet({
                 <p
                   data-testid="human-input-origin"
                   title={`Subagent ${origin.agent}, parent ${origin.parent}`}
-                  className="flex min-w-0 items-baseline gap-[1ch] whitespace-nowrap face-app type-composer-badge text-dialog-hint"
+                  className="flex min-w-0 items-baseline gap-(--layout-character) whitespace-nowrap face-app type-composer-badge text-dialog-hint"
                 >
                   <span className="shrink-0">Subagent</span>
                   <span className="min-w-0 truncate text-white">{origin.agent}</span>
@@ -395,7 +395,7 @@ function HumanInputFieldLabel({ field }: { field: HumanInputField }) {
           get the word. */}
       {field.is_required && (
         <>
-          <span aria-hidden="true" className="ml-1 text-err">
+          <span aria-hidden="true" className="ml-(--layout-xs) text-err">
             *
           </span>
           <span className="sr-only">, required</span>
@@ -445,7 +445,7 @@ function FieldShell({
 }) {
   const labelClass = isInline ? 'sr-only' : 'block face-app type-composer-detail emphasis-strong text-white [overflow-wrap:anywhere]';
   return (
-    <div className={`min-w-0 ${isInline ? '' : 'space-y-1'}`}>
+    <div className={`min-w-0 ${isInline ? '' : 'space-y-(--layout-xs)'}`}>
       {!labelInControl &&
         (controlId ? (
           <label className={labelClass} htmlFor={controlId}>
@@ -771,7 +771,7 @@ export function HumanInputFieldRow({
     const current = typeof value === 'number' ? value : min;
     return (
       <FieldShell field={field} {...(error ? { error } : {})}>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-md)">
           <RangeSlider
             disabled={disabled}
             min={min}
@@ -1042,7 +1042,7 @@ function OtpBoxes({
   const active = Math.min(digits.length, max - 1);
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-(--layout-xs)">
       {/* BEST-EFFORT JUSTIFY: the boxes stretch to fill the row, but only as far
           as a digit box goes — a square one, the touch target the thumb expects.
           Stretching six of them across the whole glass made a six-digit code
@@ -1058,7 +1058,7 @@ function OtpBoxes({
       <div
         ref={row}
         data-otp-row=""
-        className="relative flex max-w-md cursor-text flex-wrap justify-between gap-1.5 sm:max-w-sm"
+        className="relative flex max-w-md cursor-text flex-wrap justify-between gap-(--layout-compact) sm:max-w-sm"
         // A double tap still sends a mouse down, and that took the focus.
         onPointerDown={(event) => {
           isPressInFocus.current = isFocused && !pasteVerb.current?.contains(event.target as Node);
@@ -1153,7 +1153,7 @@ function OtpBoxes({
         {pasteAt && !disabled && (
           <div
             ref={pasteVerb}
-            className="absolute z-10 w-max -translate-x-1/2 -translate-y-full pb-1.5"
+            className="absolute z-10 w-max -translate-x-1/2 -translate-y-full pb-(--layout-compact)"
             style={{ left: pasteAt.left, top: pasteAt.top }}
           >
             <Button variant="overlay" size="inline" pressEffect="none" onClick={pasteClipboard}>

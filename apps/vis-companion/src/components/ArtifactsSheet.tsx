@@ -338,7 +338,7 @@ function useArtifactPreview(source: Blob | null, enabled: boolean): string {
 const PEEK_TONE: Record<PreviewLine['kind'], string> = {
   heading: 'emphasis-strong text-white',
   bullet: '',
-  quote: 'border-l border-edge-strong pl-1',
+  quote: 'border-l border-edge-strong pl-(--layout-xs)',
   code: 'face-app',
   text: '',
 };
@@ -378,9 +378,9 @@ function Peek({
         // The `⋯` is 32px in the same corner the first line starts filling, and a
         // truncated title running UNDER a button reads as a rendering bug. Only the
         // line the control actually covers gives up the width.
-        const clear = at === 0 && reserve ? 'pr-9' : '';
+        const clear = at === 0 && reserve ? 'pr-(--layout-row)' : '';
         return line.mark ? (
-          <span key={at} className={`flex gap-1 ${clear}`}>
+          <span key={at} className={`flex gap-(--layout-xs) ${clear}`}>
             <span className="shrink-0">{line.mark}</span>
             <span className="min-w-0 flex-1 truncate">{line.text}</span>
           </span>
@@ -478,7 +478,7 @@ function Thumb({
         return (
           <span
             aria-hidden="true"
-            className={`block overflow-hidden bg-panel-2 px-1.5 py-1.5 face-app type-document-badge text-dialog-hint [mask-image:linear-gradient(to_bottom,black_85%,transparent)] ${box}`}
+            className={`block overflow-hidden bg-panel-2 px-(--layout-compact) py-(--layout-compact) face-app type-document-badge text-dialog-hint [mask-image:linear-gradient(to_bottom,black_85%,transparent)] ${box}`}
           >
             {rows.map((row, rowAt) => (
               <span
@@ -490,7 +490,7 @@ function Thumb({
                 {Array.from({ length: columns }, (_, columnAt) => (
                   <span
                     key={columnAt}
-                    className="min-w-0 flex-1 truncate border-r border-edge px-1 py-0.5 last:border-r-0"
+                    className="min-w-0 flex-1 truncate border-r border-edge px-(--layout-xs) py-(--layout-hairline) last:border-r-0"
                   >
                     {row[columnAt] ?? ''}
                   </span>
@@ -515,7 +515,7 @@ function Thumb({
     if (preview.length) {
       return (
         <span
-          className={`block overflow-hidden bg-panel-2 px-2 py-1.5 [mask-image:linear-gradient(to_bottom,black_80%,transparent)] ${box}`}
+          className={`block overflow-hidden bg-panel-2 px-(--layout-sm) py-(--layout-compact) [mask-image:linear-gradient(to_bottom,black_80%,transparent)] ${box}`}
         >
           <Peek lines={preview} plain={plain} reserve={hasHistory} />
         </span>
@@ -526,7 +526,7 @@ function Thumb({
     // margin instead of one for pictures, one for plates and one for peeks.
     return (
       <span
-        className={`relative flex flex-col justify-center gap-1 overflow-hidden bg-panel-2 px-2 ${box}`}
+        className={`relative flex flex-col justify-center gap-(--layout-xs) overflow-hidden bg-panel-2 px-(--layout-sm) ${box}`}
       >
         <span className={`h-1 w-2/3 ${artifactHue(artifact.key)}`} />
         <span className="h-0.5 w-full bg-dialog-hint/50" />
@@ -534,7 +534,7 @@ function Thumb({
         <span className="h-0.5 w-4/5 bg-dialog-hint/50" />
         <span className="h-0.5 w-full bg-dialog-hint/50" />
         <span className="h-0.5 w-1/2 bg-dialog-hint/50" />
-        <span className="absolute right-1 bottom-1 bg-ink/80 px-1 face-app type-document-badge text-white">
+        <span className="absolute right-1 bottom-1 bg-ink/80 px-(--layout-xs) face-app type-document-badge text-white">
           {docKindLabel(artifact.mediaType, artifact.name)}
         </span>
       </span>
@@ -570,7 +570,7 @@ function Thumb({
               muted
               className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
-            <span className="absolute right-1 bottom-1 grid place-items-center bg-dialog-title p-0.5 text-dialog-title-foreground">
+            <span className="absolute right-1 bottom-1 grid place-items-center bg-dialog-title p-(--layout-hairline) text-dialog-title-foreground">
               <PlayIcon className="size-3" />
             </span>
           </>
@@ -587,13 +587,13 @@ function Thumb({
   // said nothing — the extension is the only part a human actually reads.
   return (
     <span
-      className={`relative flex flex-col justify-center gap-1 overflow-hidden bg-code px-2 ${box}`}
+      className={`relative flex flex-col justify-center gap-(--layout-xs) overflow-hidden bg-code px-(--layout-sm) ${box}`}
     >
       <span className="h-0.5 w-full bg-dialog-hint/25" />
       <span className="h-0.5 w-4/5 bg-dialog-hint/25" />
       <span className="h-0.5 w-full bg-dialog-hint/25" />
       <span className="h-0.5 w-1/2 bg-dialog-hint/25" />
-      <span className="absolute right-1 bottom-1 bg-dialog-title px-1 face-app type-document-badge text-dialog-title-foreground">
+      <span className="absolute right-1 bottom-1 bg-dialog-title px-(--layout-xs) face-app type-document-badge text-dialog-title-foreground">
         {artifact.media || 'FILE'}
       </span>
     </span>
@@ -618,7 +618,7 @@ function Tile({
   const body = (
     <>
       <Thumb client={client} sid={sid} artifact={artifact} hasHistory={versions.length > 1} />
-      <span className="min-w-0 px-2 py-1.5">
+      <span className="min-w-0 px-(--layout-sm) py-(--layout-compact)">
         <span className="block truncate face-app type-document-caption emphasis-strong text-white mouse:group-hover/artifact:text-accent-ink">
           {artifact.name}
         </span>
@@ -683,7 +683,7 @@ function FilterStrip({
         role="group"
         aria-label="Filter artifacts by kind"
         tabIndex={0}
-        className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5"
+        className="flex min-w-0 flex-1 items-center gap-(--layout-gap) overflow-x-auto py-(--layout-compact)"
       >
         {ARTIFACT_FILTERS.map((filter) => {
           const count = list.filter((entry) => filter.kinds.includes(entry.kind)).length;
@@ -826,7 +826,7 @@ function TableDetail({ url, artifact }: { url: string; artifact: SessionArtifact
 
   if (!body)
     return (
-      <Text as="p" variant="description" className="px-3 py-4 text-center">
+      <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
         {body === null ? 'Loading…' : 'Cannot read this table.'}
       </Text>
     );
@@ -878,7 +878,7 @@ function ArtifactDetail({
   if (reference) {
     return (
       <DetailOverlay name={artifact.name} onClose={onClose}>
-        <div className="p-3">
+        <div className="p-(--layout-md)">
           <ReferenceAttachment
             client={client}
             sid={sid}
@@ -904,7 +904,7 @@ function ArtifactDetail({
   if (failed || !url || !blob) {
     return (
       <DetailOverlay name={artifact.name} onClose={onClose}>
-        <Text as="p" variant="description" className="py-4 text-center">
+        <Text as="p" variant="description" className="py-(--layout-lg) text-center">
           {failed ? 'Cannot load this artifact.' : 'Loading…'}
         </Text>
       </DetailOverlay>
@@ -930,7 +930,7 @@ function ArtifactDetail({
   if (isXlsxMedia(artifact.mediaType, artifact.name)) {
     return (
       <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <Text as="p" variant="description" className="py-4 text-center">
+        <Text as="p" variant="description" className="py-(--layout-lg) text-center">
           {spreadsheetOpenVerb() === 'Download'
             ? 'Download the workbook. Open it in a spreadsheet app.'
             : 'Open the workbook in a spreadsheet app.'}
@@ -963,7 +963,7 @@ function ArtifactDetail({
   if (artifact.kind === 'audio') {
     return (
       <DetailOverlay name={artifact.name} share={share} onClose={onClose}>
-        <div className="p-3">
+        <div className="p-(--layout-md)">
           {/* The same row the transcript paints, so the words a memo carries are one
               press away here too rather than only in the message it arrived on. */}
           <MediaRecording
@@ -1004,7 +1004,7 @@ function ArtifactDetail({
         {url ? (
           <TextFrame url={url} mime={artifact.mediaType} name={artifact.name} fill />
         ) : (
-          <Text as="p" variant="description" className="px-3 py-4 text-center">Loading…</Text>
+          <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">Loading…</Text>
         )}
       </DetailOverlay>
     );
@@ -1148,14 +1148,14 @@ function ArtifactVersions({
   const versions = artifact.versions ?? [artifact];
   return (
     <DetailOverlay name={artifact.name} onClose={onClose}>
-      <ul aria-label={`Versions of ${artifact.name}`} className="flex flex-col gap-2 px-(--layout-gutter) py-(--layout-section)">
+      <ul aria-label={`Versions of ${artifact.name}`} className="flex flex-col gap-(--layout-gap) px-(--layout-gutter) py-(--layout-section)">
         {versions.map((version, position) => (
           <li key={version.key}>
             <Item
               variant="outline"
               onClick={() => onOpen(version)}
               aria-label={`Open ${describeArtifact(version)}`}
-              className="gap-3"
+              className="gap-(--layout-md)"
             >
               <span className="face-app type-document-caption emphasis-strong text-white">v{version.version}</span>
               <span className="min-w-0 flex-1">
@@ -1270,10 +1270,10 @@ export function ArtifactsSheet({
       />
       {/* The sheet is the whole box, composer included, so the bottom safe area is
           this scroller's own: the last row of tiles must clear the home indicator. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-(--layout-gutter) pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pt-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-(--layout-gutter) pt-(--layout-md) pb-(--layout-safe-bottom-md) sm:pt-(--layout-lg)">
         {shown.length ? (
           <>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 mouse:grid-cols-5">
+            <div className="grid grid-cols-2 gap-(--layout-gap) sm:grid-cols-3 sm:gap-(--layout-md) mouse:grid-cols-5">
               {page.shown.map((artifact) => (
                 <Tile
                   key={artifact.key}
@@ -1295,7 +1295,7 @@ export function ArtifactsSheet({
             )}
           </>
         ) : (
-          <Text as="p" variant="description" className="py-4 text-center">
+          <Text as="p" variant="description" className="py-(--layout-lg) text-center">
             No matching artifacts.
           </Text>
         )}

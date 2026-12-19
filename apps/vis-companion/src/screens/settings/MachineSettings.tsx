@@ -1,3 +1,4 @@
+import { useEditorBoundary } from '@/components/ui/use-editor-boundary';
 import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -19,7 +20,6 @@ import type {
   McpServer,
   McpKeep,
   McpServerInput,
-  McpTestResult,
   McpTransport,
   SettingDecidedIn,
   SettingValue,
@@ -32,9 +32,6 @@ import type {
 import {
   AddressIcon,
   AppIcon,
-  CloseIcon,
-  LoadingIcon,
-  SaveIcon,
   ArrowOutIcon,
   FastIcon,
   MemoryIcon,
@@ -103,7 +100,7 @@ export function EnumSetting({
   );
 }
 
-/** Gateway-backed text setting. Drafts remain local until explicit Save/Enter. */
+/** Leaving the field or pressing Enter saves the draft. */
 export function StringSetting({
   toggle,
   busy,
@@ -122,39 +119,26 @@ export function StringSetting({
   // A row that accepts a blank value saves it: that removes the saved value.
   const canSave = Boolean(toggle.is_optional) || Boolean(draft.trim());
   const multiline = toggle.multiline || toggle.editor === 'multiline';
-  const actions = (changed || busy) && (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)">
-      <Button
-        type="submit"
-        size="panel"
-        disabled={busy || !canSave}
-        aria-busy={busy}
-      >
-        {busy ? 'Saving…' : 'Save'}
-      </Button>
-      {changed && (
-        <Button
-          type="button"
-          variant="outline"
-          size="panel"
-          disabled={busy}
-          onClick={() => setDraft(saved)}
-        >
-          Cancel
-        </Button>
-      )}
-    </div>
-  );
+  const save = () => {
+    if (!busy && !disabled && changed && canSave) {
+      void onSave(draft).then((ok) => {
+        if (ok) setDraft(draft.trim());
+      });
+    }
+  };
+  const editor = useEditorBoundary({
+    enabled: changed && !disabled,
+    onLeave: save,
+    onCancel: () => setDraft(saved),
+  });
   return (
     <form
-      className="min-w-0 space-y-2 px-(--layout-gutter) py-1"
+      className="min-w-0 space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-xs)"
+      {...editor}
+      aria-busy={busy}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && !disabled && changed && canSave) {
-          void onSave(draft).then((saved) => {
-            if (saved) setDraft(draft.trim());
-          });
-        }
+        save();
       }}
     >
       <FormLabel label={toggle.label} hint={toggle.description} tag={<SettingTag />}>
@@ -172,7 +156,6 @@ export function StringSetting({
           />
         )}
       </FormLabel>
-      {actions}
     </form>
   );
 }
@@ -204,6 +187,7 @@ export function SecretSetting({
   const action = useRef<HTMLButtonElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const retryFocus = useRef(false);
   // A closed form or question gives focus back to the row, never to the page.
   const refocus = useRef<'action' | 'remove' | null>(null);
   const isSet = toggle.is_set === true;
@@ -214,16 +198,36 @@ export function SecretSetting({
     refocus.current = null;
     (target ?? action.current)?.focus();
   }, [isEditing, isRemoveAsked, busy]);
-  // The field is disabled while the request runs, so a failed save focuses it again after.
+  // Only an explicit submit returns focus. Tab and clicks keep their destination.
   useEffect(() => {
-    if (isFailed && !busy) field.current?.focus();
+    if (isFailed && !busy && retryFocus.current) field.current?.focus();
   }, [isFailed, busy]);
-  const close = () => {
+  const close = (restoreFocus: boolean) => {
     setDraft('');
     setIsFailed(false);
-    refocus.current = 'action';
+    refocus.current = restoreFocus ? 'action' : null;
     setIsEditing(false);
   };
+  const save = (restoreFocus: boolean) => {
+    if (busy || disabled) return;
+    if (!draft.trim()) {
+      if (!restoreFocus) close(false);
+      return;
+    }
+    // Never leave the typed secret in the editor while the request runs.
+    setDraft('');
+    setIsFailed(false);
+    retryFocus.current = restoreFocus;
+    void onSave(draft).then((ok) => {
+      if (ok) close(restoreFocus);
+      else setIsFailed(true);
+    });
+  };
+  const editor = useEditorBoundary({
+    enabled: isEditing && !disabled,
+    onLeave: () => save(false),
+    onCancel: () => close(true),
+  });
   if (isRemoveAsked && onRemove)
     return (
       <ItemConfirm
@@ -247,7 +251,7 @@ export function SecretSetting({
       />
     );
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-(--layout-gutter) py-0.5 min-h-(--layout-row)">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter) py-(--layout-hairline) min-h-(--layout-row)">
       <div className="flex min-w-0 items-center">
         <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
         <SettingInfo label={toggle.label} hint={toggle.description} />
@@ -282,19 +286,11 @@ export function SecretSetting({
       {isEditing && (
         <form
           className="col-span-2 flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)"
+          {...editor}
+          aria-busy={busy}
           onSubmit={(event) => {
             event.preventDefault();
-            if (busy || disabled || !draft.trim()) return;
-            const value = draft;
-            // The typed text leaves this state before the request settles.
-            setDraft('');
-            setIsFailed(false);
-            void onSave(value).then((saved) => {
-              if (saved) {
-                refocus.current = 'action';
-                setIsEditing(false);
-              } else setIsFailed(true);
-            });
+            save(true);
           }}
         >
           <div className="min-w-0 flex-1 basis-48">
@@ -314,14 +310,6 @@ export function SecretSetting({
               autoFocus
               onChange={(event) => setDraft(event.target.value)}
             />
-          </div>
-          <div className="flex items-center gap-(--layout-gap)">
-            <Button type="submit" size="panel" disabled={busy || disabled || !draft.trim()} aria-busy={busy}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-            <Button type="button" variant="outline" size="panel" disabled={busy} onClick={close}>
-              Cancel
-            </Button>
           </div>
           {isFailed && (
             <p role="alert" className="w-full face-app type-settings-detail text-err">
@@ -350,9 +338,8 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Gateway-backed number, list or object setting. Like `StringSetting`, the form
- * edits a local draft, and only Save sends it. Text that does not parse stays in
- * the form with its error and is never sent.
+ * A number, list or object is one edit. Moving between its fields keeps the
+ * draft local. Invalid text stays in the form with its error.
  */
 export function ValueSetting({
   toggle,
@@ -379,16 +366,26 @@ export function ValueSetting({
     setError(undefined);
     setSaveError(undefined);
   };
+  const save = () => {
+    if (!busy && !disabled && changed && error === undefined) {
+      setSaveError(undefined);
+      void onSave(draft).catch((cause: Error) => setSaveError(cause.message));
+    }
+  };
+  const editor = useEditorBoundary({
+    enabled: changed && !disabled,
+    onLeave: save,
+    onCancel: cancel,
+  });
   return (
     <form
-      className="flex min-h-(--layout-row) min-w-0 flex-col justify-center gap-(--layout-gap) px-(--layout-gutter) py-1"
+      className="flex min-h-(--layout-row) min-w-0 flex-col justify-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-xs)"
+      {...editor}
+      aria-busy={busy}
       noValidate={toggle.type === 'number'}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy && !disabled && changed && error === undefined) {
-          setSaveError(undefined);
-          void onSave(draft).catch((cause: Error) => setSaveError(cause.message));
-        }
+        save();
       }}
     >
       {/* A list's own legend holds the label, the description and its add action. */}
@@ -425,23 +422,6 @@ export function ValueSetting({
             {fieldError}
           </Text>
         </p>
-      )}
-      {(changed || busy) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-(--layout-gap)">
-          <Button
-            type="submit"
-            size="panel"
-            disabled={busy || error !== undefined}
-            aria-busy={busy}
-          >
-            {busy ? 'Saving…' : 'Save'}
-          </Button>
-          {changed && (
-            <Button type="button" variant="outline" size="panel" disabled={busy} onClick={cancel}>
-              Cancel
-            </Button>
-          )}
-        </div>
       )}
     </form>
   );
@@ -490,7 +470,7 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
     <Fragment key={toggle.id}>
       {render(toggle)}
       {children.length > 0 && (
-        <div className="ps-3 sm:ps-4">
+        <div className="ps-(--layout-md) sm:ps-(--layout-lg)">
           {children.map((child) => settingTree(child, render))}
         </div>
       )}
@@ -550,7 +530,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
         ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
           <ValueSetting key={`${toggle.id}:${JSON.stringify(toggle.value)}`} toggle={toggle} busy={busy} disabled={lock !== null} onSave={onPick} />
         ) : (
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-2 gap-y-1 px-(--layout-gutter)">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter)">
             <div className="min-w-0">
               <div className="flex items-center">
                 {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
@@ -558,7 +538,7 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
                 <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
                 {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
                 {toggle.is_experimental && (
-                  <span className="ml-2 bg-thinking-surface px-1 face-app type-settings-detail text-warn">Experimental</span>
+                  <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
                 )}
                 <SettingTag />
                 {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
@@ -569,14 +549,14 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
           </div>
         )}
         {toggle.decided_in && onOpenSettings && (
-          <div className="flex justify-end px-(--layout-gutter) pb-2">
+          <div className="flex justify-end px-(--layout-gutter) pb-(--layout-sm)">
             <Button variant="outline" size="panel" onClick={() => onOpenSettings(toggle.decided_in!)}>
               Open {scopeTitle(toggle.decided_in.scope)} settings
             </Button>
           </div>
         )}
         {onInherit && toggle.is_override && !toggle.decided_in && (
-          <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) pb-(--layout-sm)">
             <Text variant="description">Set here</Text>
             {/* A secret row removes its own value with a confirmed Remove instead. */}
             {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={onInherit}>Use inherited value</Button>}
@@ -912,7 +892,7 @@ export function MachineSettings({
       {isReady && (
         <>
           {isNoMatch && (
-            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-4 text-center [overflow-wrap:anywhere]">
+            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-(--layout-lg) text-center [overflow-wrap:anywhere]">
               No settings match “{search.trim()}”.
             </Text>
           )}
@@ -934,7 +914,7 @@ export function MachineSettings({
           )}
           {isEnginesShown && isPage('engines') && (
             <SettingsSection title="Engines">
-              <div className="space-y-3 py-2">
+              <div className="space-y-(--layout-md) py-(--layout-sm)">
                 {isSpeechShown && (
                   <SettingsGroup title="Speech">
                     <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
@@ -983,7 +963,7 @@ export function MachineSettings({
 
       {failure === 'incompatible' ? null : failure === 'unreachable' ? (
         <SettingsPanel title="Settings">
-          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-4 text-center">
+          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
             <Text as="p" variant="description">Machine unreachable</Text>
             <Button variant="meta-picker" onClick={() => void load()}>
               Retry
@@ -992,7 +972,7 @@ export function MachineSettings({
         </SettingsPanel>
       ) : failure === 'unauthorized' ? (
         <SettingsPanel title="Settings">
-          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-4 text-center">
+          <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
             <Text as="p" variant="description">Token missing or invalid.</Text>
             <Text as="p" variant="description" className="max-w-sm">
               Run <code className="text-accent-ink">vis-agent gateway pair</code> on this machine. Paste the new link.
@@ -1006,7 +986,7 @@ export function MachineSettings({
         <SettingsLoading />
       ) : groups.length === 0 ? (
         <SettingsPanel title="Settings">
-          <p className="px-(--layout-gutter) py-6 text-center">
+          <p className="px-(--layout-gutter) py-(--layout-xxl) text-center">
             <Text variant="description">No settings on this machine.</Text>
           </p>
         </SettingsPanel>
@@ -1060,15 +1040,31 @@ function storedRows(text: string, separator: RegExp, stored: string[] = [], repl
   const names = new Set(stored);
   const keep: string[] = [];
   const values: Record<string, string> = {};
+  let invalid = false;
   for (const line of text.split('\n')) {
     const index = line.search(separator);
     const key = index < 0 ? '' : line.slice(0, index).trim();
     const value = line.slice(index + 1).trim();
-    if (!key || key.toLowerCase() === replaced) continue;
+    if (!line.trim()) continue;
+    if (!key || (value === SAVED && !names.has(key))) {
+      invalid = true;
+      continue;
+    }
+    if (key.toLowerCase() === replaced) continue;
     if (value !== SAVED) values[key] = value;
     else if (names.has(key)) keep.push(key);
   }
-  return { keep, values };
+  return { keep, values, invalid };
+}
+
+function withServer(rows: McpServer[] | null, server: McpServer) {
+  return rows?.some((row) => row.name === server.name)
+    ? rows.map((row) => row.name === server.name ? server : row)
+    : [...(rows ?? []), server];
+}
+
+function maskedRows(names: string[] | undefined, separator: string) {
+  return (names ?? []).map((key) => key + separator + SAVED).join('\n');
 }
 
 export function McpServersPanel({
@@ -1106,7 +1102,7 @@ export function McpServersPanel({
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [actionError, setError] = useState<string | null>(null);
   const error = actionError ?? inventoryError;
-  const [test, setTest] = useState<McpTestResult | null>(null);
+  const [pendingServer, setPendingServer] = useState<McpServer | null>(null);
   const [auth, setAuth] = useState<{
     flow: McpAuthFlow;
     scope: GatewayClient | string;
@@ -1262,12 +1258,8 @@ export function McpServersPanel({
     };
   }, [auth, scope]);
 
-  // Editing loads the sanitized row back into the form. `env` and `headers` come
-  // back BLANK on purpose: the gateway never sends secret values, and a save that
-  // omits those keys keeps the ones it already stores.
   function openForm(server: McpServer | null) {
     setError(null);
-    setTest(null);
     setEditing(server);
     setTransport(server?.transport ?? 'stdio');
     setName(server?.name ?? '');
@@ -1276,8 +1268,8 @@ export function McpServersPanel({
     setCwd(server?.cwd ?? '');
     setUrl(server?.url ?? '');
     // The gateway never sends stored values. Each stored name shows as one masked row.
-    setEnv((server?.env_names ?? []).map((key) => `${key}=${SAVED}`).join('\n'));
-    setHeaders((server?.header_names ?? []).map((key) => `${key}: ${SAVED}`).join('\n'));
+    setEnv(maskedRows(server?.env_names, '='));
+    setHeaders(maskedRows(server?.header_names, ': '));
     setBearer('');
     setShowForm(true);
   }
@@ -1296,7 +1288,7 @@ export function McpServersPanel({
     setBearer('');
   }
 
-  const spec = (): McpServerWrite => {
+  const spec = (): McpServerWrite | string => {
     const token = bearer.trim().replace(/^Bearer\s+/i, '');
     const headerSplit = storedRows(headers, /[:=]/, editing?.header_names, token ? 'authorization' : null);
     const headerMap: Record<string, string> = {
@@ -1304,6 +1296,8 @@ export function McpServersPanel({
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
     const envSplit = storedRows(env, /=/, editing?.env_names, null);
+    if (transport === 'stdio' && envSplit.invalid) return 'Write each environment variable as NAME=value.';
+    if (transport !== 'stdio' && headerSplit.invalid) return 'Write each header as Name: value.';
     const envMap = envSplit.values;
     // Send the map when names are stored, so a deleted row removes its value.
     const hasEnv = Boolean(editing?.env_names?.length);
@@ -1336,44 +1330,51 @@ export function McpServersPanel({
     return { server, keep };
   };
 
-  const valid = () => {
-    if (!name.trim()) return 'Server name is required.';
-    if (transport === 'stdio' && !command.trim()) return 'An executable is required.';
-    if (transport !== 'stdio' && !url.trim()) return 'An MCP endpoint is required.';
-    if (
-      transport !== 'stdio' &&
-      headers.trim() &&
-      !Object.keys(spec().server.headers ?? {}).length &&
-      !spec().keep.keep_headers?.length
-    )
-      return 'Write each header as Name: value.';
-    return null;
-  };
-
   async function validateAndSave() {
-    const message = valid();
-    if (message) return setError(message);
-    // Keyed by the name the gateway already knows when editing.
+    if (busy !== null) return;
     const serverName = editing ? editing.name : name.trim();
-    const { server: candidate, keep } = spec();
+    const unchanged = serverName === (editing?.name ?? '') && (
+      transport === 'stdio'
+        ? command === (editing?.command ?? '') && args === (editing?.args ?? []).join('\n') &&
+          cwd === (editing?.cwd ?? '') && env === maskedRows(editing?.env_names, '=')
+        : url === (editing?.url ?? '') && !bearer && headers === maskedRows(editing?.header_names, ': ')
+    );
+    if (unchanged) return closeForm();
+    if (!serverName) return setError('Server name is required.');
+    if (!editing && servers?.some((row) => row.name === serverName)) return setError('This server already exists.');
+    if (transport === 'stdio' && !command.trim()) return setError('An executable is required.');
+    if (transport !== 'stdio' && !url.trim()) return setError('An MCP endpoint is required.');
+    const write = spec();
+    if (typeof write === 'string') return setError(write);
+    const { server: candidate, keep } = write;
     // Only an edit that keeps stored values sends the keep lists.
     const kept: [string, McpServerInput, typeof target, McpKeep?] =
       keep.keep_env?.length || keep.keep_headers?.length
         ? [serverName, candidate, target, keep]
         : [serverName, candidate, target];
+    // Paint the pending row without copying credentials into the server list.
+    setPendingServer({
+      name: serverName, transport, enabled: true, is_managed: true, is_connected: false,
+      is_killed: false, tools: 0, ...editing, command: candidate.command, url: candidate.url,
+    });
+    setShowForm(false);
+    setError(null);
     setBusy('save');
     try {
       const probe = await client.testMcpServer(...kept);
-      setTest(probe);
-      await client.saveMcpServer(...kept);
+      const saved = await client.saveMcpServer(...kept);
+      setServers((rows) => withServer(rows, saved));
       if (probe.needs_auth) setChallenged((current) => new Set(current).add(serverName));
       closeForm();
       await load();
       setRevealed(serverName);
     } catch (e) {
+      setShowForm(true);
       setError((e as Error).message);
+    } finally {
+      setPendingServer(null);
+      setBusy(null);
     }
-    setBusy(null);
   }
 
   async function toggle(server: McpServer) {
@@ -1486,26 +1487,25 @@ export function McpServersPanel({
 
   // Opening the row must not expose a stored URL credential in the input.
   const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
-  const saveLabel = isScoped ? 'Save here' : editing ? 'Validate & update' : 'Validate & save';
+  const boundary = useEditorBoundary({
+    enabled: showForm,
+    onCancel: closeForm,
+    onLeave: () => void validateAndSave(),
+  });
+  const rows = pendingServer ? withServer(servers, pendingServer) : servers;
+  useLayoutEffect(() => {
+    if (showForm) listRef.current?.querySelector<HTMLElement>('[data-mcp-editor]')?.focus({ preventScroll: true });
+  }, [showForm]);
   const form = showForm && (
-    <div className="min-w-0 space-y-2 px-(--layout-gutter) pb-3" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
+    <div {...boundary} data-mcp-editor tabIndex={-1}
+      className="min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none"
+      role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
       <div className="flex h-9 items-center gap-(--layout-gap)">
         <TransportIcon transport={transport} />
         <Text variant="label" className="min-w-0 flex-1 truncate">{editing?.name ?? 'New server'}</Text>
-        <div className="-mr-(--layout-action-inset) flex shrink-0">
-          <Button variant="plain" className="grid size-8 place-items-center text-dialog-hint hover:text-white"
-            aria-label="Cancel" title="Cancel" disabled={busy !== null} onClick={closeForm}>
-            <CloseIcon className="size-4" />
-          </Button>
-          <Button variant="plain" className="grid size-8 place-items-center text-accent-ink hover:text-white"
-            aria-label={saveLabel} title={saveLabel} aria-busy={busy === 'save'} disabled={busy !== null}
-            onClick={() => void validateAndSave()}>
-            {busy === 'save' ? <LoadingIcon className="size-4" /> : <SaveIcon className="size-4" />}
-          </Button>
-        </div>
       </div>
       {!editing && (
-        <div className="grid grid-cols-2 gap-1" role="group" aria-label="MCP transport">
+        <div className="grid grid-cols-2 gap-(--layout-xs)" role="group" aria-label="MCP transport">
           {(['stdio', 'streamable_http'] as const).map((kind) => (
             <ToggleControl
               key={kind}
@@ -1630,14 +1630,6 @@ export function McpServersPanel({
           </FormLabel>
         </>
       )}
-      {test?.needs_auth && (
-        <Alert variant="warning">{test.name} requires OAuth. Save it, then select Sign in.</Alert>
-      )}
-      {test && !test.needs_auth && (
-        <Alert variant="success">
-          Validated {test.name}: {test.tools.length} tools discovered.
-        </Alert>
-      )}
     </div>
   );
 
@@ -1648,12 +1640,12 @@ export function McpServersPanel({
     >
       <div ref={listRef}>
         {error && (
-          <div className="px-(--layout-gutter) py-3">
+          <div className="px-(--layout-gutter) py-(--layout-md)">
             <Alert variant="destructive">{error}</Alert>
           </div>
         )}
         {form}
-        {!showForm && servers?.map((server) => {
+        {!showForm && rows?.map((server) => {
           const summary = serverSummary(server);
           const isSigningIn = authFlow?.server === server.name;
           const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
@@ -1779,7 +1771,7 @@ export function McpServersPanel({
                 alignMenuWithHeader
                 trailing={
                   needsSignIn && (
-                    <span className="flex items-center pe-3 sm:pe-4">
+                    <span className="flex items-center pe-(--layout-md) sm:pe-(--layout-lg)">
                       <Button
                         variant="meta"
                         size="sm"
@@ -1815,7 +1807,7 @@ export function McpServersPanel({
                   <Switch
                     label={`${server.name} MCP server`}
                     checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
-                    isBusy={busy === server.name}
+                    isBusy={busy === server.name || server === pendingServer}
                     disabled={!server.is_managed || !idle}
                     title={
                       server.is_managed
@@ -1834,19 +1826,19 @@ export function McpServersPanel({
             </div>
           );
         })}
-        {!showForm && servers === null && (
-          <p className="py-4 text-center">
+        {!showForm && rows === null && (
+          <p className="py-(--layout-lg) text-center">
             <Text variant="description">Checking MCP servers…</Text>
           </p>
         )}
-        {servers?.length === 0 && !showForm && (
-          <p className="py-4 text-center">
+        {rows?.length === 0 && !showForm && (
+          <p className="py-(--layout-lg) text-center">
             <Text variant="description">No MCP servers on this gateway.</Text>
           </p>
         )}
         {!showForm && (
           <Button variant="plain" aria-label="Add an MCP server" disabled={busy !== null}
-            className="mt-1 flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
+            className="mt-(--layout-xs) flex min-h-(--layout-row) w-full items-center gap-(--layout-gap) px-(--layout-gutter) text-left type-settings-detail text-dialog-hint hover:text-accent-ink"
             onClick={() => openForm(null)}>
             <PlusIcon className="size-4 shrink-0" />
             Add server
@@ -1977,20 +1969,20 @@ function ModelsPanel({
   const accounts = (
     <div>
       {(fleetErr || fleetNote) && (
-        <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
+        <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
           {fleetErr && <Alert variant="destructive">{fleetErr.text}</Alert>}
           {fleetNote && <Alert variant="success">{fleetNote.text}</Alert>}
         </div>
       )}
 
       {providers === null && (
-        <p className="py-4 text-center">
+        <p className="py-(--layout-lg) text-center">
           <Text variant="description">Checking provider sign-in…</Text>
         </p>
       )}
 
       {providers?.length === 0 && (
-        <p className="py-4 text-center">
+        <p className="py-(--layout-lg) text-center">
           <Text variant="description">No providers configured on this machine.</Text>
         </p>
       )}
@@ -2003,7 +1995,7 @@ function ModelsPanel({
 
   return (
     <SettingsSection title={MODELS_TITLE} defaultOpen={defaultOpen}>
-      <div className="space-y-3 py-2">
+      <div className="space-y-(--layout-md) py-(--layout-sm)">
         {showAccounts && <SettingsGroup title="Providers">{accounts}</SettingsGroup>}
         {routing && <SettingsGroup title="Routing">{routing}</SettingsGroup>}
         {behavior && <SettingsGroup title="Behavior">{behavior}</SettingsGroup>}

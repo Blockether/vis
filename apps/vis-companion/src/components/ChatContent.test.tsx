@@ -133,19 +133,19 @@ it('puts copy in the request header and copy and fork icons under the answer', a
       expect(header).toHaveClass('face-app', 'type-turn-meta');
       if (footer) expect(footer).toHaveClass('face-app', 'type-turn-meta');
     }
-    expect(requestActions).toHaveClass('gap-4');
+    expect(requestActions).toHaveClass('gap-(--layout-lg)');
 
     const answerHeader = answer.firstElementChild as HTMLElement;
     expect(within(answerHeader).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);
     const actions = answer.querySelector('[data-message-actions]') as HTMLElement;
     expect(actions).toHaveTextContent(/^$/);
     // User request 2026-12-18 (variant E): the footer hugs its answer and the next request stands apart.
-    expect(actions.parentElement).toHaveClass('mt-2');
+    expect(actions.parentElement).toHaveClass('mt-(--layout-sm)');
     // User report: on a phone the headers, their gaps and the text were too big.
-    expect(request).toHaveClass('mt-6', 'mouse:mt-[2lh]');
+    expect(request).toHaveClass('mt-(--layout-xxl)', 'mouse:mt-(--layout-double-line)');
     // Follow-up: the gap between a header and its text was still too big, also with a mouse.
-    expect(requestHeader).toHaveClass('min-h-6', 'mb-0.5');
-    expect(answerHeader).toHaveClass('min-h-6', 'mb-0.5');
+    expect(requestHeader).toHaveClass('min-h-6', 'mb-(--layout-hairline)');
+    expect(answerHeader).toHaveClass('min-h-6', 'mb-(--layout-hairline)');
     expect(requestHeader).not.toHaveClass('mouse:min-h-7');
     expect(request.querySelector('[data-search-text]')).toHaveClass('type-request');
     expect(answer.querySelector('.bg-answer')).toHaveClass('type-answer');
@@ -238,7 +238,7 @@ describe('thinking band look', () => {
     expect(label).toHaveClass('emphasis-heading', 'text-dialog-hint');
     const body = band.querySelector('[data-search-peek], section > div:last-child') as HTMLElement;
     expect(body).toHaveClass('slant-aside');
-    expect(body).toHaveClass('[&>div>p]:my-1');
+    expect(body).toHaveClass('[&>div>p]:my-(--layout-xs)');
     // Thinking is an aside: quiet ink, quieter than the answer.
     expect(band).toHaveClass('text-dialog-hint');
     expect(band).not.toHaveClass('text-dialog-foreground');
@@ -2115,7 +2115,7 @@ describe('steps between progress notes', () => {
       expect(row).not.toHaveClass('min-h-11');
       expect(row.parentElement).toHaveClass('isolate');
       const section = row.closest('section')!;
-      expect(section.className).not.toMatch(/-mt-3\.5|pb-3\.5/);
+      expect(section.className).not.toMatch(/-mt-(--layout-md)\.5|pb-(--layout-md)\.5/);
     }
   });
 

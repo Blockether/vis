@@ -37,7 +37,7 @@ export function PasteChipScene({ state, ready }: { state: string; ready: () => v
     })();
   }, [ready, state]);
   return (
-    <div className="mx-auto max-w-3xl p-4">
+    <div className="mx-auto max-w-3xl p-(--layout-lg)">
       <IterationTrace whole iterations={iterations} />
     </div>
   );

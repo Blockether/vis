@@ -89,7 +89,7 @@ export function QueuedTurnsTray({
       {/* The queue joins the composer card's top edge, styled like the @file list: bold title, rounded rows, no rules. */}
       {queued.length > 0 && (
         <div data-chip-frame className="@container overflow-clip rounded-t-2xl border border-b-0 border-edge bg-panel">
-          <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
+          <div className="flex items-center gap-(--layout-compact) px-(--layout-md) pt-(--layout-sm) pb-(--layout-xs) face-app type-caption emphasis-strong casing-heading text-dialog-foreground">
             QUEUED
             {paused && (
               <Button
@@ -129,7 +129,7 @@ export function QueuedTurnsTray({
             tabIndex={0}
             className={`touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] ${canMove ? 'max-h-[calc(4*2.75rem+3px)]' : 'max-h-[calc(4*2.25rem+3px)] mouse:max-h-[calc(4*2rem+3px)]'}`}
           >
-            <ul role="list" className="m-0 list-none px-1.5 pb-1.5">
+            <ul role="list" className="m-0 list-none px-(--layout-compact) pb-(--layout-compact)">
               {queued.map((item, index) => {
                 const isBusy = busyIds.has(item.turnId);
                 const actionsDisabled = isBusy || moving || !!item.sending;
@@ -139,7 +139,7 @@ export function QueuedTurnsTray({
                   <li
                     key={item.turnId}
                     {...{ [MOTION_KEY]: item.turnId }}
-                    className={`flex min-h-9 items-center gap-3 rounded-md py-1.5 pr-2.5 hover:bg-hover/60 mouse:min-h-7 mouse:py-0.5 transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-0.5' : 'pl-2.5'}${isBusy ? ' opacity-50' : ''}`}
+                    className={`flex min-h-9 items-center gap-(--layout-md) rounded-md py-(--layout-compact) pr-(--layout-control) hover:bg-hover/60 mouse:min-h-7 mouse:py-(--layout-hairline) transition-[opacity,background-color] duration-150 motion-reduce:transition-none ${canMove ? 'pl-(--layout-hairline)' : 'pl-(--layout-control)'}${isBusy ? ' opacity-50' : ''}`}
                   >
                     {/* One narrow column at the row start: up above down. */}
                     {canMove && (
@@ -169,7 +169,7 @@ export function QueuedTurnsTray({
                       </div>
                     )}
                     {/* No row number: a person can move the rows, so the place is the order. */}
-                    <div className="flex min-w-0 flex-1 items-baseline gap-2 face-app">
+                    <div className="flex min-w-0 flex-1 items-baseline gap-(--layout-gap) face-app">
                       <span className="min-w-0 flex-1 truncate type-caption emphasis-heading text-accent-ink">
                         {hasPasteFence(item.preview) || (item.preview.includes('[IMAGE #') && item.attachments.length) ? (
                           <QueuedPreview item={item} client={client} sid={sid} />
@@ -181,7 +181,7 @@ export function QueuedTurnsTray({
                         <span className="shrink-0 type-caption text-accent-ink">next iter</span>
                       )}
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-4">
+                    <div className="ml-auto flex shrink-0 items-center gap-(--layout-lg)">
                       {/* No boxes: the row gap spaces the icons. The trash leads, far from Send: a slip must not remove a message. */}
                       <Button
                         size="icon"

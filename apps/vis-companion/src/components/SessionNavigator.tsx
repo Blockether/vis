@@ -41,7 +41,7 @@ const PROJECT_DISCLOSURE_CLASS =
 
 // The strip clips the tab, so put the focus outline inside its frame.
 const MACHINE_TAB_CLASS =
-  "relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-none px-2 first:pl-0 face-app type-navigation-caption transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
+  "relative inline-flex h-8 shrink-0 items-center gap-(--layout-compact) rounded-none px-(--layout-sm) first:pl-0 face-app type-navigation-caption transition-colors duration-150 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] focus-visible:outline-2 focus-visible:-outline-offset-1 motion-reduce:transition-none mouse:h-7 mouse:after:content-none";
 
 const HEADER_TYPE = 'type-navigation-title';
 
@@ -68,7 +68,7 @@ export function PullToSearchHint({ phase, ref }: { phase: PullPhase; ref?: Ref<H
     >
       <div
         ref={ref}
-        className={`flex h-full items-center justify-center gap-2 border-b border-edge-strong face-app type-navigation-caption transition-[translate] duration-150 motion-reduce:transition-none ${
+        className={`flex h-full items-center justify-center gap-(--layout-gap) border-b border-edge-strong face-app type-navigation-caption transition-[translate] duration-150 motion-reduce:transition-none ${
           isShown ? 'translate-y-0' : '-translate-y-full'
         } ${isArmed ? 'bg-accent-surface text-accent-ink' : 'bg-level-project text-dialog-hint'}`}
       >
@@ -101,7 +101,7 @@ export const LIST_EDGE_END = 'pr-(--layout-gutter)';
  * timestamp) that width, without moving the menu or shrinking either hit target.
  * Touch has no menu cell, so there the disclosure ends on the shared edge.
  */
-const LIST_TRAIL = 'flex shrink-0 items-stretch gap-2 self-stretch pr-[7px] mouse:gap-2.5 mouse:pr-0.5';
+const LIST_TRAIL = 'flex shrink-0 items-stretch gap-(--layout-gap) self-stretch pr-(--layout-fixed-7) mouse:gap-(--layout-control) mouse:pr-(--layout-hairline)';
 
 export const ICON_END = LIST_EDGE_END;
 
@@ -109,7 +109,7 @@ export const ICON_END = LIST_EDGE_END;
 export const CONTEXT_TRIGGER = 'mouse:not-focus-visible:sr-only mouse:not-focus-visible:pointer-events-none';
 
 /** Header menus sit centered in the band, with the glyph on the shared edge. */
-export const HEADER_TRAIL = `flex shrink-0 items-center gap-2 self-stretch mouse:gap-2.5 ${ICON_END}`;
+export const HEADER_TRAIL = `flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-control) ${ICON_END}`;
 
 /** Machine and project headers align their identity and disclosure marks. */
 export const LIST_MARK = 'grid size-3.5 shrink-0 place-items-center';
@@ -120,7 +120,7 @@ export const HOVER_MARK =
 
 /** Keep compact project and group counts on one line beside the name. */
 export const HEADER_COUNTS =
-  'flex shrink-0 items-center justify-end gap-1 whitespace-nowrap face-app type-navigation-badge text-dialog-hint mouse:gap-2';
+  'flex shrink-0 items-center justify-end gap-(--layout-xs) whitespace-nowrap face-app type-navigation-badge text-dialog-hint mouse:gap-(--layout-gap)';
 
 /**
  * One heading, standing in the band that carries the boundary (`HEADER_BAND`).
@@ -329,7 +329,7 @@ export function HeaderTitle({
     // The glyph centres against the STACK (`items-center`), which is the whole block
     // it marks — a fold owns both lines of the name it folds. Baseline-aligning the
     // mark alongside them drops a 10px block below the ink it belongs to.
-    <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pl-(--layout-gutter)">
+    <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap) overflow-hidden pl-(--layout-gutter)">
       {/* The column is RESERVED, marked or not: the machine header wears a hue
           block here and the project header below it wears nothing, and a column
           that only exists when it is filled put the machine's name at x=36 and
@@ -383,7 +383,7 @@ export function ProjectCrumb({
   } | null;
 }) {
   return (
-    <span className="relative flex min-w-0 flex-1 items-center py-1 pl-2 pr-1">
+    <span className="relative flex min-w-0 flex-1 items-center py-(--layout-xs) pl-(--layout-sm) pr-(--layout-xs)">
       {disclosure && (
         <Button
           variant="plain"
@@ -395,14 +395,14 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span aria-hidden className={`pointer-events-none mr-1.5 ${LIST_MARK} [&_svg]:size-3.5`}>
+      <span aria-hidden className={`pointer-events-none mr-(--layout-compact) ${LIST_MARK} [&_svg]:size-3.5`}>
         <FolderIcon open={disclosure?.isOpen ?? false} />
       </span>
       <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-copy emphasis-heading text-white" title={name}>
         {name}
       </span>
       {counts && (
-        <span className={`pointer-events-none relative ml-2 ${HEADER_COUNTS}`}>
+        <span className={`pointer-events-none relative ml-(--layout-sm) ${HEADER_COUNTS}`}>
           {counts}
         </span>
       )}
@@ -454,7 +454,7 @@ export function Pager({
     <nav
       aria-label={`Pages of ${label}`}
       aria-disabled={disabled || undefined}
-      className="flex shrink-0 items-center justify-end gap-2 whitespace-nowrap mouse:gap-1"
+      className="flex shrink-0 items-center justify-end gap-(--layout-gap) whitespace-nowrap mouse:gap-(--layout-xs)"
     >
       <span aria-live="polite" className="sr-only">
         Page {page} of {pageCount}
@@ -587,7 +587,7 @@ export function HeaderMeta({
 }) {
   return (
     <span
-      className={`flex items-center gap-2 face-app emphasis-strong ${variant === 'set' ? 'type-navigation-caption text-white' : 'type-navigation-badge text-dialog-hint'}`}
+      className={`flex items-center gap-(--layout-gap) face-app emphasis-strong ${variant === 'set' ? 'type-navigation-caption text-white' : 'type-navigation-badge text-dialog-hint'}`}
     >
       {/* Hidden from a reader who HEARS the line: the dot is punctuation between two runs of
           text, and "Groups dot 2 groups" is not what the eye is being told. */}
@@ -682,7 +682,7 @@ export function ProjectStatusCounts({
       </span>
     );
     return (
-      <span key={status.label} className="inline-flex items-center gap-1 whitespace-nowrap mouse:gap-2">
+      <span key={status.label} className="inline-flex items-center gap-(--layout-xs) whitespace-nowrap mouse:gap-(--layout-gap)">
         {(index > 0 || isAfterTotal) && (
           <span aria-hidden="true">·</span>
         )}
@@ -699,7 +699,7 @@ export function ProjectStatusCounts({
 export function MachineSwitcher({ children }: { children: ReactNode }) {
   return (
     // The strip scrolls, so it clips: its own 6px of room keeps the 44px hit area inside.
-    <div className="-my-1.5 flex min-w-0 shrink items-center gap-1.5 overflow-x-auto py-1.5">
+    <div className="-my-(--layout-compact) flex min-w-0 shrink items-center gap-(--layout-compact) overflow-x-auto py-(--layout-compact)">
       {children}
     </div>
   );
@@ -784,7 +784,7 @@ export function MachineTab({
         <span
           aria-hidden="true"
           className={cn(
-            'inline-flex h-4 min-w-4 items-center justify-center px-1 type-navigation-caption',
+            'inline-flex h-4 min-w-4 items-center justify-center px-(--layout-xs) type-navigation-caption',
             isOn ? 'bg-accent emphasis-strong text-accent-foreground' : 'bg-machine-tab-news emphasis-heading text-white',
           )}
         >
@@ -906,7 +906,7 @@ export function NewSessionRow({
       aria-busy={isBusy || undefined}
       title={where ? `New session in ${where}` : 'New session'}
       onClick={onPress}
-      className="flex min-h-11 w-full items-center gap-1.5 bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
+      className="flex min-h-11 w-full items-center gap-(--layout-compact) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover disabled:opacity-60 mouse:min-h-8 mouse:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         {isBusy ? <LoadingIcon className="size-3.5" /> : <NewSessionIcon className="size-3.5" />}
@@ -931,7 +931,7 @@ export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
       aria-keyshortcuts="/"
       title="Search sessions"
       onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-1.5 bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
+      className="flex min-h-10 w-full items-center gap-(--layout-compact) bg-panel px-(--layout-gutter) text-left type-navigation-copy emphasis-label text-white active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
     >
       <span className={LIST_MARK}>
         <SearchIcon className="size-3.5" />
@@ -958,15 +958,15 @@ export function ProjectsHeader({
     <div
       role="group"
       aria-label="Projects"
-      className="flex min-h-10 shrink-0 items-center gap-1 bg-panel pl-2 mouse:min-h-8"
+      className="flex min-h-10 shrink-0 items-center gap-(--layout-xs) bg-panel pl-(--layout-sm) mouse:min-h-8"
     >
       <span className="flex min-w-0 flex-1 items-center">
         <DropdownMenu
           label="Project list options"
           variant="band"
           align="start"
-          className="gap-1 face-app type-navigation-section emphasis-label text-dialog-hint"
-          icon={<span className="flex items-center gap-1">Projects<DropdownChevronIcon className="size-3" /></span>}
+          className="gap-(--layout-xs) face-app type-navigation-section emphasis-label text-dialog-hint"
+          icon={<span className="flex items-center gap-(--layout-xs)">Projects<DropdownChevronIcon className="size-3" /></span>}
           items={[
             { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-3.5" /> },
             { id: 'expand', label: 'Expand all projects', icon: <ExpandAllIcon className="size-3.5" /> },

@@ -57,7 +57,7 @@ export function SettingsChoiceDisclosure({
           <Text variant="meta" className="ml-auto min-w-0 truncate" aria-live="polite">{sub}</Text>
         </span>
         <span className={cn(SETTINGS_CHOICE_DISCLOSURE_CLASS, 'text-dialog-hint')}>
-          <ChevronIcon open={isOpen} className="mx-px size-3.5 shrink-0" />
+          <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-3.5 shrink-0" />
         </span>
       </Button>
     );
@@ -86,7 +86,7 @@ export function SettingsChoiceDisclosure({
           isSelected ? 'bg-accent text-accent-foreground' : 'text-dialog-hint enabled:hover:text-white',
         )}
       >
-        <ChevronIcon open={isOpen} className="mx-px size-3.5 shrink-0" />
+        <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-3.5 shrink-0" />
       </Button>
     </div>
   );
@@ -147,8 +147,8 @@ export function SettingsHeader({
       {/* The band's full height keeps a switch's cell tall. Switches and bare
           chevrons end on the gutter; icon actions move their glyphs onto the
           chevron rail while retaining the full touch box. */}
-      <span className="-my-1 flex shrink-0 items-center justify-end self-stretch empty:hidden">
-        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="mx-px size-3.5" /> : action}
+      <span className="-my-(--layout-xs) flex shrink-0 items-center justify-end self-stretch empty:hidden">
+        {disclosure ? <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-3.5" /> : action}
       </span>
     </>
   );
@@ -167,9 +167,9 @@ export function SettingsHeader({
         <span className="pointer-events-none flex min-w-0 flex-auto items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
           {children}
         </span>
-        <span className="relative -my-1 flex shrink-0 items-center justify-end self-stretch">{action}</span>
+        <span className="relative -my-(--layout-xs) flex shrink-0 items-center justify-end self-stretch">{action}</span>
         <span className="pointer-events-none flex shrink-0 items-center transition-colors duration-150 peer-hover:text-accent-ink motion-reduce:transition-none">
-          <ChevronIcon open={disclosure.isOpen} className="mx-px size-3.5" />
+          <ChevronIcon open={disclosure.isOpen} className="mx-(--layout-pixel) size-3.5" />
         </span>
       </div>
     );
@@ -212,7 +212,7 @@ export function SettingsDisclosure({
       aria-expanded={isOpen}
       {...props}
     >
-      <span className="mr-0.5 shrink-0 text-dialog-hint">{icon}</span>
+      <span className="mr-(--layout-hairline) shrink-0 text-dialog-hint">{icon}</span>
       <span className="flex min-w-0 flex-1 items-center justify-between gap-(--layout-gap)">
         <Text variant="label" ink="inherit" className="block">
           {label}
@@ -221,7 +221,7 @@ export function SettingsDisclosure({
           {value}
         </Text>
       </span>
-      <ChevronIcon open={isOpen} className="mx-px size-3.5 shrink-0 text-dialog-hint" />
+      <ChevronIcon open={isOpen} className="mx-(--layout-pixel) size-3.5 shrink-0 text-dialog-hint" />
     </Button>
   );
 }

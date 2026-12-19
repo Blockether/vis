@@ -127,13 +127,13 @@ export const MermaidBlock = memo(function MermaidBlock({
     <div
       ref={block}
       className={`relative overflow-hidden bg-code [--pele-accent:var(--color-accent)] [--pele-bg:var(--color-code)] [--pele-border:var(--color-code-edge)] [--pele-fg:var(--color-code-foreground)] [--pele-font-mono:var(--font-mono)] [--pele-font:var(--font-mono)] [--pele-line:var(--color-muted)] [--pele-muted:var(--color-muted)] [--pele-surface-alt:var(--color-code)] [--pele-surface:var(--color-code)] ${
-        compact ? 'my-2' : 'my-3'
+        compact ? 'my-(--layout-sm)' : 'my-(--layout-md)'
       } ${frameless ? '' : 'border border-code-edge'}`}
       data-mermaid-block=""
     >
       {!frameless && (
         <div
-          className={`absolute right-0 z-10 flex bg-code pr-2 ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
+          className={`absolute right-0 z-10 flex bg-code pr-(--layout-sm) ${compact ? 'top-0 mouse:top-0.5' : 'top-0.5 mouse:top-1'}`}
         >
           <CopyButton
             type="image/png"
@@ -147,8 +147,8 @@ export const MermaidBlock = memo(function MermaidBlock({
         </div>
       )}
       <div
-        className={`max-w-full overflow-x-auto overscroll-x-contain px-3 text-center ${
-          compact ? 'py-2' : 'py-2.5'
+        className={`max-w-full overflow-x-auto overscroll-x-contain px-(--layout-md) text-center ${
+          compact ? 'py-(--layout-sm)' : 'py-(--layout-control)'
         } [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full`}
         role="img"
         aria-label="Diagram"

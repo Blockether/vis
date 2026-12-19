@@ -48,7 +48,7 @@ export function AppearanceRows({ show, theme, value, busy, onTheme, onChange }: 
       )}
       {show.accent && (
         <GeneralRow label="Accent">
-          <div role="group" aria-label="Accent color" className="-mr-1 flex min-w-0 flex-wrap justify-end">
+          <div role="group" aria-label="Accent color" className="-mr-(--layout-xs) flex min-w-0 flex-wrap justify-end">
             {ACCENTS.map(({ label, value: color }) => (
               <Button key={color} variant="plain" aria-label={label} title={label}
                 aria-pressed={value.accent === color}

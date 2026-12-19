@@ -25,7 +25,7 @@ const CALENDAR_DAY_CLASS =
 
 // The date and time field keeps its frame marked while the panel is open.
 const DATE_TIME_TRIGGER_CLASS =
-  "relative flex h-8 w-full min-w-0 items-center gap-2 rounded-none border border-field-edge bg-input px-2.5 text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted data-[state=open]:border-accent sm:px-3 mouse:h-7 mouse:after:content-none";
+  "relative flex h-8 w-full min-w-0 items-center gap-(--layout-gap) rounded-none border border-field-edge bg-input px-(--layout-control) text-left face-app type-control-detail text-white after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] enabled:hover:text-accent-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/30 disabled:text-muted data-[state=open]:border-accent sm:px-(--layout-md) mouse:h-7 mouse:after:content-none";
 
 // Center two digits in a fixed box with no side padding.
 const TIME_SEGMENT_CLASS =
@@ -198,8 +198,8 @@ export function Calendar({
 
   return (
     <div className="flex select-none flex-col face-app text-white">
-      <div className="flex items-center gap-1 pb-1">
-        <span id={titleId} aria-live="polite" className="min-w-0 flex-1 truncate pl-1.5 type-control-title emphasis-strong">
+      <div className="flex items-center gap-(--layout-xs) pb-(--layout-xs)">
+        <span id={titleId} aria-live="polite" className="min-w-0 flex-1 truncate pl-(--layout-compact) type-control-title emphasis-strong">
           {monthTitle(month)}
         </span>
         {month !== monthOf(today) && (
@@ -380,7 +380,7 @@ export function TimeField({
 }) {
   const minuteRef = useRef<HTMLInputElement>(null);
   return (
-    <span role="group" aria-label="Time" className="inline-flex items-center gap-1 face-app type-control-copy text-dialog-hint">
+    <span role="group" aria-label="Time" className="inline-flex items-center gap-(--layout-xs) face-app type-control-copy text-dialog-hint">
       <TimeSegment
         label="Hours"
         value={hour}
@@ -513,7 +513,7 @@ export function DateTimeField({
           {day ? (
             <>
               {dayLabel(day)}
-              <span className="px-1.5 text-dialog-hint">·</span>
+              <span className="px-(--layout-compact) text-dialog-hint">·</span>
               <span className="figures-table">
                 {pad(hour)}:{pad(minute)}
               </span>
@@ -539,7 +539,7 @@ export function DateTimeField({
               id={panelId}
               role="dialog"
               aria-label={label ?? 'Choose a date and time'}
-              className="absolute w-[18.5rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-none border border-dialog-edge bg-panel p-2 shadow-float mouse:w-[16.5rem]"
+              className="absolute w-[18.5rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-none border border-dialog-edge bg-panel p-(--layout-sm) shadow-float mouse:w-[16.5rem]"
               onKeyDown={onPanelKeyDown}
             >
               <Calendar
@@ -548,8 +548,8 @@ export function DateTimeField({
                 min={isFutureOnly ? today : undefined}
                 onValueChange={(next) => commit(next, hour, minute)}
               />
-              <div className="mt-2 flex items-center gap-2 border-t border-edge pt-2">
-                <span className="pl-1.5 face-app type-control-caption emphasis-strong casing-heading text-dialog-hint">Time</span>
+              <div className="mt-(--layout-sm) flex items-center gap-(--layout-gap) border-t border-edge pt-(--layout-sm)">
+                <span className="pl-(--layout-compact) face-app type-control-caption emphasis-strong casing-heading text-dialog-hint">Time</span>
                 <TimeField
                   hour={hour}
                   minute={minute}

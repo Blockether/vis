@@ -33,14 +33,14 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-(--layout-md) gap-y-(--layout-gap)">
       {mark && <span className={`flex w-4 shrink-0 justify-center ${ink}`}>{mark}</span>}
       <span className="min-w-0 flex-1">
         <Text variant="label" className="block [overflow-wrap:anywhere]">
           {title}
         </Text>
         {note && (
-          <Text variant="meta" className="mt-0.5 block [overflow-wrap:anywhere]">
+          <Text variant="meta" className="mt-(--layout-hairline) block [overflow-wrap:anywhere]">
             {note}
           </Text>
         )}
@@ -114,7 +114,7 @@ export function ThisComputer({
     const retry = { install: onInstall, update: onUpdate, start: onStart }[engine.task];
     const tail = engine.log.slice(-LOG_TAIL);
     return (
-      <div className="space-y-3">
+      <div className="space-y-(--layout-md)">
         <Row
           mark={<CircleXIcon />}
           ink="text-err"
@@ -128,7 +128,7 @@ export function ThisComputer({
         {tail.length > 0 && (
           <pre
             aria-label="Log"
-            className="max-h-40 overflow-y-auto whitespace-pre-wrap border border-edge-strong bg-input px-3 py-2 face-app type-caption text-dialog-hint [overflow-wrap:anywhere]"
+            className="max-h-40 overflow-y-auto whitespace-pre-wrap border border-edge-strong bg-input px-(--layout-md) py-(--layout-sm) face-app type-caption text-dialog-hint [overflow-wrap:anywhere]"
           >
             {tail.join('\n')}
           </pre>

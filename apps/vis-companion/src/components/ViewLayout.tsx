@@ -48,10 +48,10 @@ export function ViewSection({ label, description, icon, children }: {
 }) {
   const heading = useId();
   return (
-    <section aria-labelledby={label ? heading : undefined} className="min-w-0 space-y-3 rounded-none border border-edge-strong bg-panel px-4 py-3">
+    <section aria-labelledby={label ? heading : undefined} className="min-w-0 space-y-(--layout-md) rounded-none border border-edge-strong bg-panel px-(--layout-lg) py-(--layout-md)">
       {(label || icon || description) && (
-        <header className="space-y-0.5">
-          {label ? <h3 id={heading} className="flex items-center gap-2 type-copy emphasis-heading text-white">{icon}{label}</h3> : icon}
+        <header className="space-y-(--layout-hairline)">
+          {label ? <h3 id={heading} className="flex items-center gap-(--layout-gap) type-copy emphasis-heading text-white">{icon}{label}</h3> : icon}
           {description && <p className="type-detail text-dialog-hint">{description}</p>}
         </header>
       )}
@@ -67,13 +67,13 @@ export function ViewCollapsible({ label, description, icon, isOpen, onToggle, ch
   const id = useId();
   return (
     <div className="min-w-0 rounded-none border border-edge-strong">
-      <CollapsibleTrigger aria-controls={id} open={isOpen} inlineChevron variant="branch" size="lg" className="justify-between px-4 py-3 [&>svg:last-child]:mt-0.5 [&>svg:last-child]:self-start" onClick={onToggle}>
+      <CollapsibleTrigger aria-controls={id} open={isOpen} inlineChevron variant="branch" size="lg" className="justify-between px-(--layout-lg) py-(--layout-md) [&>svg:last-child]:mt-(--layout-hairline) [&>svg:last-child]:self-start" onClick={onToggle}>
         <span className="min-w-0">
-          <span className="flex items-center gap-2">{icon}{label}</span>
+          <span className="flex items-center gap-(--layout-gap)">{icon}{label}</span>
           {description && <span className="block type-detail emphasis-regular text-dialog-hint">{description}</span>}
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent id={id} open={isOpen} className="border-t border-edge-strong px-4 py-3">{children}</CollapsibleContent>
+      <CollapsibleContent id={id} open={isOpen} className="border-t border-edge-strong px-(--layout-lg) py-(--layout-md)">{children}</CollapsibleContent>
     </div>
   );
 }

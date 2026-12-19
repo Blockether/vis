@@ -44,14 +44,14 @@ function GoalMark({ goal }: { goal: SessionGoal }) {
   const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${minutes}m ` : ''}${seconds % 60}s`;
   const label = `Goal: ${GOAL_STATUS[goal.status]} - ${duration}`;
   return (
-    <sup role="img" title={label} aria-label={label} className="relative -top-1.5 ml-[3px] shrink-0">
+    <sup role="img" title={label} aria-label={label} className="relative -top-1.5 ml-(--layout-fixed-3) shrink-0">
       <GoalIcon className={`size-2 ${goal.status === 'active' ? 'text-ok' : 'text-warn'}`} />
     </sup>
   );
 }
 
 export const PANE_BAR =
-  'flex shrink-0 items-stretch border-b border-edge bg-panel-2 box-content pt-[env(safe-area-inset-top)]';
+  'flex shrink-0 items-stretch border-b border-edge bg-panel-2 box-content pt-(--layout-safe-top)';
 
 export function sessionBarClass() {
   return `${PANE_BAR} ${isIosNativeApp() ? 'sm:pt-0' : 'mouse:pt-0'}`;
@@ -230,10 +230,10 @@ export function SessionHeader({
       className={`z-10 min-h-11 gap-0 mouse:min-h-9 window-top:min-h-12 ${sessionBarClass()}`}
     >
       {navigation}
-      <div className="flex min-w-0 flex-1 flex-col justify-center px-3 py-1 mouse:py-0">
+      <div className="flex min-w-0 flex-1 flex-col justify-center px-(--layout-md) py-(--layout-xs) mouse:py-0">
         {/* Like Codex, the session menu hangs from a down chevron beside the title, always
             shown. A press on the title opens it too; a path step keeps its own press. */}
-        <div ref={titleRow} className="flex min-w-0 items-center gap-1" data-session-title>
+        <div ref={titleRow} className="flex min-w-0 items-center gap-(--layout-xs)" data-session-title>
         <h1
           className="flex min-w-0 cursor-pointer items-center type-navigation-copy emphasis-heading text-white"
           onClick={(event) => {
@@ -291,13 +291,13 @@ export function SessionHeader({
           </div>
         )}
         {!model.connected && (
-          <div className="flex min-w-0 items-center gap-1.5 face-app type-compact-control text-dialog-hint">
+          <div className="flex min-w-0 items-center gap-(--layout-compact) face-app type-compact-control text-dialog-hint">
             <span className="size-1.5 shrink-0 animate-pulse bg-turn-edge motion-reduce:animate-none" />
             <span className="shrink-0">Reconnecting</span>
           </div>
         )}
       </div>
-      <div className="flex min-w-0 shrink items-center gap-2 self-center pl-1 pr-[max(1rem,env(safe-area-inset-right))]">
+      <div className="flex min-w-0 shrink items-center gap-(--layout-gap) self-center pl-(--layout-xs) pr-(--layout-safe-right-lg)">
         {panel && (
           <Button size="icon" variant="ghost"
             nativeClick aria-label="Right sidebar" title="Right sidebar" aria-expanded={panel.isOpen} onClick={panel.onToggle}>

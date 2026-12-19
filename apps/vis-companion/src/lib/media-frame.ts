@@ -61,7 +61,7 @@ export function plateFit(size: PictureSize | null | undefined): PlateFit | undef
  * part of the picture.
  */
 export const mediaCaptionClass =
-  'flex min-w-0 items-center gap-2 border border-t-0 border-code-edge bg-thinking-surface px-2 py-1 face-app type-badge text-footer-muted';
+  'flex min-w-0 items-center gap-(--layout-gap) border border-t-0 border-code-edge bg-thinking-surface px-(--layout-sm) py-(--layout-xs) face-app type-badge text-footer-muted';
 
 /**
  * ONE picture is a PLATE; several are a GALLERY.
@@ -89,7 +89,7 @@ export function mediaGroupLayout(count: number): MediaLayout {
  * box worth policing — and no `sm:` utility here shrinks one, because adding a
  * column is not the same as pinning a smaller box.
  */
-export const mediaGridClass = 'grid grid-cols-2 gap-2 sm:grid-cols-3 mouse:grid-cols-4';
+export const mediaGridClass = 'grid grid-cols-2 gap-(--layout-gap) sm:grid-cols-3 mouse:grid-cols-4';
 
 /** One gallery cell: square, reserved before its bytes land, same paper and
  *  same edge as the plate — a tile is the plate at gallery size, not a

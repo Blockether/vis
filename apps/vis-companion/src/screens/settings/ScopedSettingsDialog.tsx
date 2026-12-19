@@ -160,13 +160,13 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           <div className="sticky top-0 z-10 bg-panel-2 px-(--layout-gutter)">
             <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} />
             {data && needle && matches > 0 && (
-              <Text as="p" variant="meta" role="status" className="mt-2">
+              <Text as="p" variant="meta" role="status" className="mt-(--layout-sm)">
                 {matches} {matches === 1 ? 'match' : 'matches'}
               </Text>
             )}
           </div>
           {error && (
-            <div className="space-y-3 px-(--layout-gutter) py-3">
+            <div className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)">
               <Alert variant="destructive">{error}</Alert>
               {!data && <Button variant="meta-picker" onClick={() => void retry()}>Retry</Button>}
             </div>
@@ -174,7 +174,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           {/* Until the first catalog arrives, nothing below it stands half built. */}
           {!data && !error && <SettingsLoading />}
           {data && needle && groups.length === 0 && (
-            <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-4 text-center">
+            <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
               <Text as="p" role="status" variant="description" className="[overflow-wrap:anywhere]">
                 No settings match “{search.trim()}”
               </Text>
@@ -184,7 +184,7 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
           {data && (groups.length > 0 || !needle) && (
             // A search opens every band again, so a folded band cannot hide a match.
             <SettingsBandsOpen.Provider value={bandsOpen || Boolean(needle)}>
-            <div className="space-y-2">
+            <div className="space-y-(--layout-sm)">
               {groups.filter((group) => !isExtensionGroup(group) && !isSkillGroup(group)).map((group) => <SettingsPanel key={needle ? `${group.id}:search` : group.id} title={group.title} headingLevel={3}>
                 {rows(group)}
               </SettingsPanel>)}

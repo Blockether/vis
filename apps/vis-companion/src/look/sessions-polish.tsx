@@ -30,7 +30,7 @@ const TOWER: Session[] = ['Bench nightly', 'Index rebuild', 'Disk alert'].map((t
 
 const POLISH = `
 /* Machine strip: a name with a status dot, no frame, age without brackets. */
-[role=group][aria-label=Machines] button { border-color: transparent; background: transparent; padding-inline: 0.25rem; }
+[role=group][aria-label=Machines] button { border-color: transparent; background: transparent; padding-inline: var(--layout-xs); }
 [role=group][aria-label=Machines] button::before { content: ''; width: 6px; height: 6px; border-radius: 9999px; background: var(--color-ok, #16a34a); }
 [role=group][aria-label=Machines] button span::before, [role=group][aria-label=Machines] button span::after { content: none; }
 [role=group][aria-label=Machines] button span { font-style: var(--preview-upright); }
@@ -58,7 +58,7 @@ section[data-project-root] .truncate.figures-table { display: none; }
 const SEPARATE: Record<string, string> = {
   /* A strip of page paper cuts the groups from the loose sessions; the caption keeps its menu. */
   gap: `
-section[data-project-root] .bg-set-sessions.min-h-11 { margin-top: 0.75rem; min-height: 2rem; border-top: 1px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge); box-shadow: 0 -0.75rem 0 0 var(--color-page); }
+section[data-project-root] .bg-set-sessions.min-h-11 { margin-top: var(--layout-md); min-height: 2rem; border-top: 1px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge); box-shadow: 0 -0.75rem 0 0 var(--color-page); }
 section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-heading); color: var(--fg); }
 `,
   /* No gap: a band as tall as a group band, with a heavy top rule, in the project header's ink. */
@@ -70,14 +70,14 @@ section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-w
   /* Machine tab: square, solid paper, no frame. The chosen one is darker and bold; the others are
      a lighter paper, and their count is a pale yellow so only the chosen machine's news is loud. */
   chip: `
-[role=group][aria-label=Machines] { gap: 0.375rem; }
+[role=group][aria-label=Machines] { gap: var(--layout-compact); }
 [role=group][aria-label=Machines] button .slant-aside { display: none; }
-[role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: 0.75rem; font-weight: var(--preview-label); color: var(--dim); background: color-mix(in oklab, var(--fg) 5%, var(--surface)); }
+[role=group][aria-label=Machines] button { border-radius: 0; border: 0; padding-inline: var(--layout-md); font-weight: var(--preview-label); color: var(--dim); background: color-mix(in oklab, var(--fg) 5%, var(--surface)); }
 [role=group][aria-label=Machines] button:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 9%, var(--surface)); }
 [role=group][aria-label=Machines] button::before { border-radius: 0; }
 [role=group][aria-label=Machines] button[aria-pressed=true] { color: var(--fg); font-weight: var(--preview-strong); background: color-mix(in oklab, var(--fg) 14%, var(--surface)); }
 [role=group][aria-label=Machines] button[aria-pressed=false]::before { background: color-mix(in oklab, var(--fg) 30%, var(--surface)); }
-[role=group][aria-label=Machines] button .bg-accent { border-radius: 0; height: 1rem; min-width: 1rem; padding-inline: 0.25rem; font-size: var(--preview-detail); line-height: var(--preview-badge-line); }
+[role=group][aria-label=Machines] button .bg-accent { border-radius: 0; height: 1rem; min-width: 1rem; padding-inline: var(--layout-xs); font-size: var(--preview-detail); line-height: var(--preview-badge-line); }
 [role=group][aria-label=Machines] button[aria-pressed=false] .bg-accent { background: color-mix(in oklab, var(--primary) 28%, var(--surface)); color: var(--fg); font-weight: var(--preview-heading); }
 section[data-project-root] .bg-set-sessions.min-h-11 { min-height: 2.25rem; background: var(--color-project-header); border-top: 2px solid var(--color-edge-strong); border-bottom: 1px solid var(--color-edge-strong); }
 section[data-project-root] .bg-set-sessions.min-h-11 > span:first-child { font-weight: var(--preview-strong); color: var(--fg); }
@@ -93,7 +93,7 @@ section[data-project-root] .bg-set-groups.min-h-11 { display: none; }
 section[data-project-root] span.col-start-1.row-start-2 > span:nth-child(-n+3) { display: none; }
 
 section[data-project-root] span.col-start-1.row-start-2 { display: none; }
-section[data-project-root] span.col-start-2.col-end-4.row-start-2 { grid-row-start: 1; grid-column: 2 / 3; align-self: center; margin-right: 0.75rem; }
+section[data-project-root] span.col-start-2.col-end-4.row-start-2 { grid-row-start: 1; grid-column: 2 / 3; align-self: center; margin-right: var(--layout-md); }
 `,
   /* One line, like the thread lists of t3code or Zed: title, then a short age, muted, on the
      right. IDLE says nothing, so it is not drawn; a state that matters keeps its word. */
@@ -109,7 +109,7 @@ section[data-project-root] [data-idle] { display: none; }
 `,
   /* Tight: the one-line row at 40px under a finger and 28px under a mouse; bands follow. */
   tight: `
-section[data-project-root] .min-h-12 { min-height: 2.5rem; padding-block: 0.25rem; }
+section[data-project-root] .min-h-12 { min-height: 2.5rem; padding-block: var(--layout-xs); }
 @media (hover: hover) and (pointer: fine) { section[data-project-root] .min-h-12 { min-height: 1.75rem; padding-block: 0; } }
 section[data-project-root] .bg-set-groups.items-stretch { min-height: 2.5rem; }
 section[data-project-root] .bg-set-sessions.min-h-9 { min-height: 2rem; }

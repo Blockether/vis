@@ -116,7 +116,7 @@ function InputMarks({ inputs, className }: { inputs?: string[]; className: strin
   if (!inputs || inputs.length === 0) return null;
   const label = `Reads ${inputs.join(', ')}`;
   return (
-    <span role="img" aria-label={label} title={label} className={`flex shrink-0 items-center gap-2 ${className}`}>
+    <span role="img" aria-label={label} title={label} className={`flex shrink-0 items-center gap-(--layout-gap) ${className}`}>
       {inputs.map((kind) => <ModalityIcon key={kind} kind={kind} className="size-3.5" />)}
     </span>
   );
@@ -264,7 +264,7 @@ export function ProviderRouterDialog({
           setQuery('');
           setExpanded(id);
         }}
-        className="app-focus-ring mx-auto my-0.5 flex size-9 shrink-0 items-center justify-center text-fg hover:bg-hover/60 aria-pressed:bg-hover"
+        className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:bg-hover/60 aria-pressed:bg-hover"
       >
         {mark}
       </ButtonBase>
@@ -284,7 +284,7 @@ export function ProviderRouterDialog({
           className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
         >
           <div className="flex min-h-0 flex-1">
-            <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-1">
+            <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
               {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
             </nav>
 
@@ -305,13 +305,13 @@ export function ProviderRouterDialog({
                   onKeyDown={onSearchKey}
                 />
               </div>
-              {err && <Alert variant="destructive" className="m-3">{err.text}</Alert>}
+              {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
                 {providers === null ? (
-                  <p className="px-4 py-3 text-muted">Loading models…</p>
+                  <p className="px-(--layout-lg) py-(--layout-md) text-muted">Loading models…</p>
                 ) : words.length > 0 ? (
                   matches.length > 0 ? (
-                    <ul aria-label="Matching models" className="px-1.5 py-1">
+                    <ul aria-label="Matching models" className="px-(--layout-compact) py-(--layout-xs)">
                       {matches.map(({ provider, model }) => (
                         <li key={`${provider.id}:${model}`}>
                           <PanelRow
@@ -327,12 +327,12 @@ export function ProviderRouterDialog({
                       ))}
                     </ul>
                   ) : (
-                    <p className="px-4 py-3 text-muted">No model matches “{query.trim()}”.</p>
+                    <p className="px-(--layout-lg) py-(--layout-md) text-muted">No model matches “{query.trim()}”.</p>
                   )
                 ) : current ? (
                   <>
-                    {detail?.isAlarm && <p className="px-4 pt-2 pb-1 type-caption text-warn">{detail.text}</p>}
-                    <ul aria-label={`${current.label} models`} className="px-1.5 py-1">
+                    {detail?.isAlarm && <p className="px-(--layout-lg) pt-(--layout-sm) pb-(--layout-xs) type-caption text-warn">{detail.text}</p>}
+                    <ul aria-label={`${current.label} models`} className="px-(--layout-compact) py-(--layout-xs)">
                       {current.models.flatMap((model) => [
                         <li key={model}>
                           <PanelRow
@@ -356,21 +356,21 @@ export function ProviderRouterDialog({
                         )),
                       ])}
                     </ul>
-                    <ProviderLimitMeters provider={current} now={now} className="mt-auto border-t border-edge px-4 py-3" />
+                    <ProviderLimitMeters provider={current} now={now} className="mt-auto border-t border-edge px-(--layout-lg) py-(--layout-md)" />
                   </>
                 ) : (
-                  <p className="px-4 py-3 text-muted">No signed-in providers.</p>
+                  <p className="px-(--layout-lg) py-(--layout-md) text-muted">No signed-in providers.</p>
                 )}
               </div>
             </div>
           </div>
           {footKnobs.length > 0 && (
-            <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-t border-edge px-3 py-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-(--layout-xxl) gap-y-(--layout-xs) border-t border-edge px-(--layout-md) py-(--layout-sm)">
               {footKnobs.map(({ key, Icon, knob }) => (
-                <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-2">
+                <div key={key} role="group" aria-label={knob.label} className="flex shrink-0 items-center gap-(--layout-gap)">
                   <Icon className="size-3.5 text-muted" />
                   <span className="text-muted max-sm:sr-only">{knob.label}</span>
-                  <div className="flex gap-0.5">
+                  <div className="flex gap-(--layout-hairline)">
                     {knob.choices.map((choice) => (
                       <ButtonBase
                         key={choice}
@@ -378,7 +378,7 @@ export function ProviderRouterDialog({
                         disabled={knob.busy}
                         aria-pressed={choice === knob.value}
                         onClick={() => void knob.choose(choice)}
-                        className="app-focus-ring h-7 px-2.5 capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
+                        className="app-focus-ring h-7 px-(--layout-control) capitalize text-muted hover:bg-hover/60 aria-pressed:bg-hover aria-pressed:text-fg disabled:opacity-60"
                       >
                         {choice}
                       </ButtonBase>
@@ -430,20 +430,20 @@ export function ProviderRouterDialog({
         )}
 
         {(err || note) && (
-          <div className="space-y-2 px-(--layout-gutter) py-(--layout-section)">
+          <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
             {err && <Alert variant="destructive">{err.text}</Alert>}
             {note && <Alert variant="success">{note.text}</Alert>}
           </div>
         )}
 
         {providers === null && (
-          <p className="py-6 text-center">
+          <p className="py-(--layout-xxl) text-center">
             <Text variant="description">Loading models…</Text>
           </p>
         )}
 
         {providers !== null && rows.length === 0 && (
-          <p className="py-6 text-center">
+          <p className="py-(--layout-xxl) text-center">
             <Text variant="description">No signed-in providers.</Text>
           </p>
         )}
@@ -465,7 +465,7 @@ export function ProviderRouterDialog({
               ))}
             </ul>
           ) : (
-            <p className="py-6 text-center">
+            <p className="py-(--layout-xxl) text-center">
               <Text variant="description">No model matches “{query.trim()}”.</Text>
             </p>
           )
@@ -478,7 +478,7 @@ export function ProviderRouterDialog({
               return (
                 <div key={provider.id}>
                   <Item
-                    className="min-w-0 gap-3"
+                    className="min-w-0 gap-(--layout-md)"
                     onClick={() => setExpanded(open ? null : provider.id)}
                     aria-expanded={open}
                   >
@@ -495,7 +495,7 @@ export function ProviderRouterDialog({
                     <ProviderLimitMeters
                       provider={provider}
                       now={now}
-                      className="border-b border-edge px-(--layout-gutter) py-3 last:border-b-0"
+                      className="border-b border-edge px-(--layout-gutter) py-(--layout-md) last:border-b-0"
                     />
                     {canPick && provider.models.length > 0 && (
                       <ul aria-label={`${provider.label} models`} className="divide-y divide-edge">
@@ -563,7 +563,7 @@ function PanelRow({
       disabled={isBusy}
       aria-pressed={isActive}
       onClick={onPick}
-      className="app-focus-ring flex min-h-9 w-full items-center gap-3 px-2.5 text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8"
+      className="app-focus-ring flex min-h-9 w-full items-center gap-(--layout-md) px-(--layout-control) text-left hover:bg-hover/60 aria-pressed:bg-hover disabled:opacity-60 mouse:min-h-8"
     >
       {mark}
       <span className="min-w-0 truncate" title={model}>{model}</span>
@@ -597,7 +597,7 @@ function ModelRow({
   return (
     <Item
       size="sm"
-      className="min-w-0 gap-3"
+      className="min-w-0 gap-(--layout-md)"
       selected={isActive}
       disabled={isBusy}
       aria-pressed={isActive}

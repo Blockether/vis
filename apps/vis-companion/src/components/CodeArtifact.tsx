@@ -60,7 +60,7 @@ export const CodeArtifact = memo(function CodeArtifact({
       actions: null,
       note: '',
       body: (
-        <Text as="p" variant="description" className="px-3 py-4 text-center">
+        <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">
           {failed === source ? 'Cannot read this artifact.' : 'Loading…'}
         </Text>
       ),
@@ -75,11 +75,11 @@ export const CodeArtifact = memo(function CodeArtifact({
     note: '',
     body: (
       <>
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-code py-1 face-app type-document-badge">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-code py-(--layout-xs) face-app type-document-badge">
           <FileLines file={file} path={name} notes={notes} />
         </div>
         {shared && mine.length > 0 && (
-          <div className="flex min-h-9 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-8">
+          <div className="flex min-h-9 shrink-0 items-center gap-(--layout-md) border-t border-edge-strong pl-(--layout-md) pr-(--layout-safe-right-md) pb-(--layout-safe-bottom) mouse:min-h-8">
             <p className="min-w-0 flex-1 truncate face-app type-document-caption text-dialog-hint">
               {mine.length === 1 ? `1 comment · ${commentLines(mine[0])}` : `${mine.length} comments`}
             </p>

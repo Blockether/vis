@@ -40,7 +40,7 @@ import {
 
 // Trigger kinds share the space in the automation header.
 const AUTOMATION_TRIGGER_KIND_CLASS =
-  'min-h-8 min-w-0 flex-1 truncate px-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7';
+  'min-h-8 min-w-0 flex-1 truncate px-(--layout-xs) transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-7';
 
 // A wizard step keeps its box when it is unavailable.
 const AUTOMATION_STEP_CLASS =
@@ -73,7 +73,7 @@ function Choices({ label, children }: { label: string; children: ReactNode }) {
     <div
       role="group"
       aria-label={label}
-      className="grid grid-cols-1 gap-px border border-edge-strong bg-edge"
+      className="grid grid-cols-1 gap-(--layout-pixel) border border-edge-strong bg-edge"
     >
       {children}
     </div>
@@ -101,10 +101,10 @@ function TriggerFields({
   onRemove?: () => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="space-y-3 border border-edge-strong p-3">
+    <div role="group" aria-label={label} className="space-y-(--layout-md) border border-edge-strong p-(--layout-md)">
       {(isKindShown || onRemove) && (
         // The kind is the card's own head: one segmented strip across the full width.
-        <div className="-mx-3 -mt-3 flex items-stretch border-b border-edge-strong">
+        <div className="-mx-(--layout-md) -mt-(--layout-md) flex items-stretch border-b border-edge-strong">
           {isKindShown && (
             <div
               role="radiogroup"
@@ -152,7 +152,7 @@ function TriggerFields({
         </div>
       )}
       {trigger.kind === 'every' && (
-        <div className="flex items-center gap-2 face-app type-detail">
+        <div className="flex items-center gap-(--layout-gap) face-app type-detail">
           <span>Every</span>
           <span className="w-24 shrink-0">
             <Input
@@ -235,7 +235,7 @@ function TriggerFields({
               onChange={(event) => onChange({ events: event.target.value })}
             />
           </FormLabel>
-          <div role="group" aria-label={`${label} payload filters`} className="space-y-2">
+          <div role="group" aria-label={`${label} payload filters`} className="space-y-(--layout-sm)">
             <p className="face-app type-caption text-dialog-hint">
               Payload filters: a run starts only when each filter matches. The field is a dot path in
               the JSON payload. Type "12" with quotes to compare the number as text.
@@ -253,7 +253,7 @@ function TriggerFields({
                   key={index}
                   role="group"
                   aria-label={name}
-                  className="flex flex-wrap items-center gap-2 face-app type-detail"
+                  className="flex flex-wrap items-center gap-(--layout-gap) face-app type-detail"
                 >
                   <span className="min-w-0 flex-1 basis-32">
                     <Input
@@ -330,8 +330,8 @@ function ReviewRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-edge py-2 last:border-b-0">
-      <div className="min-w-0 space-y-1">
+    <div className="flex items-start justify-between gap-(--layout-md) border-b border-edge py-(--layout-sm) last:border-b-0">
+      <div className="min-w-0 space-y-(--layout-xs)">
         <dt className="face-app type-caption text-dialog-hint">{label}</dt>
         <dd className="whitespace-pre-wrap break-words face-app type-copy text-white">
           {children}
@@ -436,13 +436,13 @@ export function AutomationForm({
         else next();
       }}
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-edge-strong px-3 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-(--layout-md) border-b border-edge-strong px-(--layout-md) py-(--layout-sm)">
         <h2 className="min-w-0 break-words face-app type-copy emphasis-heading text-white">{title}</h2>
         <CloseButton aria-label="Cancel" disabled={busy} onClick={cancel} />
       </div>
       <ol
         aria-label="Steps"
-        className="flex shrink-0 justify-between gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-edge-strong px-3 face-app type-caption [scrollbar-width:none]"
+        className="flex shrink-0 justify-between gap-x-(--layout-control) overflow-x-auto whitespace-nowrap border-b border-edge-strong px-(--layout-md) face-app type-caption [scrollbar-width:none]"
       >
         {STEPS.map((item, index) => (
           <li key={item.id}>
@@ -462,7 +462,7 @@ export function AutomationForm({
           </li>
         ))}
       </ol>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-(--layout-lg) overflow-y-auto p-(--layout-md)">
         <h3 className="face-app type-detail emphasis-strong text-white">{question}</h3>
         {problem && <Alert variant="destructive">{problem}</Alert>}
         {step.id === 'start' && first && (
@@ -506,7 +506,7 @@ export function AutomationForm({
               // Several cards read as an ordered list: a small caption over each card's
               // top-left corner keeps both edges of the cards in line.
               return isMany ? (
-                <div key={index} className="space-y-1">
+                <div key={index} className="space-y-(--layout-xs)">
                   <p aria-hidden className="face-app type-caption emphasis-strong text-dialog-hint">
                     {index + 1} / {draft.triggers.length}
                   </p>
@@ -661,7 +661,7 @@ export function AutomationForm({
           </>
         )}
         {input && (
-          <dl aria-label="Review" className="border border-edge-strong px-3">
+          <dl aria-label="Review" className="border border-edge-strong px-(--layout-md)">
             <ReviewRow label="When it runs" busy={busy} onChange={() => goTo('when')}>
               {input.triggers.map((trigger) => triggerLabel(trigger)).join('\n')}
             </ReviewRow>
@@ -717,7 +717,7 @@ export function AutomationForm({
           <div
             role="group"
             aria-label="Step actions"
-            className="flex shrink-0 items-center gap-3 border-t border-edge-strong p-3"
+            className="flex shrink-0 items-center gap-(--layout-md) border-t border-edge-strong p-(--layout-md)"
           >
             {at > 0 && (
               <Button type="button" variant="outline" disabled={busy} onClick={() => go(at - 1)}>

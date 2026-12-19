@@ -57,7 +57,7 @@ import { cn } from '@/lib/utils';
 
 // The current transcript line uses the accent fill.
 const TRANSCRIPT_LINE_CLASS =
-  'block w-full min-w-0 whitespace-pre-wrap break-words border-0 bg-transparent py-0.5 text-left type-media-caption slant-aside text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
+  'block w-full min-w-0 whitespace-pre-wrap break-words border-0 bg-transparent py-(--layout-hairline) text-left type-media-caption slant-aside text-dialog-hint mouse:hover:text-accent aria-[current=true]:bg-accent aria-[current=true]:text-accent-foreground mouse:aria-[current=true]:hover:text-accent-foreground';
 
 /**
  * ONE picture on its own plate: the reserved frame from `lib/media-frame` with
@@ -94,7 +94,7 @@ export function MediaPlate({
     // or the whitespace above a gallery and the whitespace below it stop
     // matching.
     // A fitted plate is as wide as its picture, so the caption under it is too.
-    <figure className="mt-2.5 min-w-0 first:mt-0" style={fit ? { width: fit.width } : undefined}>
+    <figure className="mt-(--layout-control) min-w-0 first:mt-0" style={fit ? { width: fit.width } : undefined}>
       <div className={mediaFrameClass} style={fit ? { aspectRatio: fit.aspectRatio } : undefined}>
         {children}
       </div>
@@ -219,7 +219,7 @@ export function MediaShareButton({
         aria-label={`${verb} ${name}`}
         title={`${verb} ${name}`}
         disabled={busy}
-        className="-my-1 -mr-2 after:top-0"
+        className="-my-(--layout-xs) -mr-(--layout-sm) after:top-0"
         onClick={() => void share()}
       >
         {verb === 'Share' ? <ShareIcon /> : verb.startsWith('Show in') ? <ArrowOutIcon /> : <DownloadIcon />}
@@ -346,7 +346,7 @@ export function useFileActions(source: ArtifactShareSource | null, layout: 'band
         className={isFailed ? (layout === 'icon' ? 'text-err-ink' : 'bg-warn-surface') : undefined}
         onClick={() => run(verb)}
       >
-        <span className="flex items-center gap-2">
+        <span className="flex items-center gap-(--layout-gap)">
           {isFailed ? <CircleXIcon /> : verbIcon(verb)}
           <span className="sr-only">{text}</span>
         </span>
@@ -361,7 +361,7 @@ export function useFileActions(source: ArtifactShareSource | null, layout: 'band
       {error ? (
         <div
           role="alert"
-          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-3 py-2 text-center face-app type-media-badge text-answer-foreground shadow-float"
+          className="absolute inset-x-4 top-3 z-20 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-(--layout-md) py-(--layout-sm) text-center face-app type-media-badge text-answer-foreground shadow-float"
         >
           {error}
         </div>
@@ -665,7 +665,7 @@ export function RecordingPlayer({
 
   return (
     <>
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-(--layout-md)">
         <audio
           ref={audioRef}
           src={src}
@@ -791,14 +791,14 @@ export function MediaRecording({
   );
 
   return (
-    <figure className="mt-2.5 min-w-0 first:mt-0">
+    <figure className="mt-(--layout-control) min-w-0 first:mt-0">
       {/* ONE card: the player, and the name strip DOCKED under it on the same
           paper. `mediaCaptionClass` cuts its own top border away because a
           plate's caption sits straight on the picture frame — a recording has a
           transcription band between the two, so borrowing it left the name
           floating in a three-sided box under a second box. */}
       <div className="min-w-0 border border-edge-strong bg-code">
-        <div className="min-w-0 p-2">
+        <div className="min-w-0 p-(--layout-sm)">
           <RecordingTimelineContext.Provider
             value={{ position, playFromRef, onPosition: setPosition }}
           >
@@ -806,7 +806,7 @@ export function MediaRecording({
           </RecordingTimelineContext.Provider>
         </div>
         {name || meta || statusLabel || action ? (
-          <figcaption className="flex min-w-0 items-center gap-2 border-t border-edge bg-thinking-surface px-2 py-1 face-app type-media-badge text-footer-muted">
+          <figcaption className="flex min-w-0 items-center gap-(--layout-gap) border-t border-edge bg-thinking-surface px-(--layout-sm) py-(--layout-xs) face-app type-media-badge text-footer-muted">
             <span className="min-w-0 flex-1 truncate">{name}</span>
             {/* Its OWN word beside the format, never joined to it: what the
                 reader is waiting for is not a property of the container. */}
@@ -821,7 +821,7 @@ export function MediaRecording({
         ) : null}
       </div>
       {spoken ? (
-        <div className="mt-1.5 min-w-0">
+        <div className="mt-(--layout-compact) min-w-0">
           <CollapsibleTrigger
             open={isTranscriptOpen}
             variant="step"
@@ -832,7 +832,7 @@ export function MediaRecording({
           </CollapsibleTrigger>
           <CollapsibleContent open={isTranscriptOpen}>
             {lines.length > 0 ? (
-              <div className="min-w-0 border-l border-edge-strong bg-code px-3 py-2">
+              <div className="min-w-0 border-l border-edge-strong bg-code px-(--layout-md) py-(--layout-sm)">
                 {lines.map((line, index) => (
                   <Button
                     key={`${line.start}:${line.end}:${line.text}`}
@@ -849,7 +849,7 @@ export function MediaRecording({
               </div>
             ) : (
               <p
-                className={`min-w-0 whitespace-pre-wrap break-words border-l border-edge-strong bg-code px-3 py-2 type-media-caption slant-aside text-dialog-hint ${PROSE}`}
+                className={`min-w-0 whitespace-pre-wrap break-words border-l border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) type-media-caption slant-aside text-dialog-hint ${PROSE}`}
               >
                 {`“${transcript}”`}
               </p>
@@ -875,12 +875,12 @@ export function MediaRecording({
  */
 export function MediaGrid({ summary, children }: { summary?: string; children: ReactNode }) {
   return (
-    <div className="mt-2.5 min-w-0 first:mt-0">
+    <div className="mt-(--layout-control) min-w-0 first:mt-0">
       <div className={mediaGridClass}>
         <ImageGallery>{children}</ImageGallery>
       </div>
       {summary ? (
-        <p className="mt-1 min-w-0 truncate face-app type-media-badge text-footer-muted">{summary}</p>
+        <p className="mt-(--layout-xs) min-w-0 truncate face-app type-media-badge text-footer-muted">{summary}</p>
       ) : null}
     </div>
   );

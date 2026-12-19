@@ -82,7 +82,7 @@ export function SettingsColumn({
   const TitleContainer = fold ? 'span' : 'div';
   const TitleHeading = fold ? 'span' : 'h3';
   const titleBlock = (
-    <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-3 gap-y-1">
+    <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs)">
       <Text
         as={TitleHeading}
         variant="page"
@@ -240,7 +240,7 @@ export function SettingsPanel({
   const TitleHeading = fold && !isCard ? 'span' : level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5';
   const namedInHeader = isCard && title === page.title;
   const titleBlock = (
-    <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-3 gap-y-1">
+    <TitleContainer className="flex min-w-0 flex-auto flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs)">
       {!namedInHeader && <Text
         as={TitleHeading}
         variant={titleVariant ?? (isNested ? 'group' : 'band')}
@@ -263,7 +263,7 @@ export function SettingsPanel({
 
   if (isCard) {
     return (
-      <section ref={sectionRef} className="min-w-0 pt-2 first:pt-0">
+      <section ref={sectionRef} className="min-w-0 pt-(--layout-sm) first:pt-0">
         {namedInHeader && action && page.actions && createPortal(action, page.actions)}
         {(!namedInHeader || meta || note) && (
           <header className="flex min-h-(--layout-row) items-center gap-(--layout-gap) px-(--layout-gutter)">
@@ -350,7 +350,7 @@ export function SettingsLoading() {
   }, []);
   if (!isShown) return null;
   return (
-    <Text as="p" variant="description" role="status" aria-label="Loading settings" className="px-(--layout-gutter) py-4 text-center">
+    <Text as="p" variant="description" role="status" aria-label="Loading settings" className="px-(--layout-gutter) py-(--layout-lg) text-center">
       Loading settings…
     </Text>
   );

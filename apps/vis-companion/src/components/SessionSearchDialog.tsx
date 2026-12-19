@@ -93,7 +93,7 @@ export function SessionSearchDialog({
     >
       <SearchInput
         ref={inputRef}
-        className="min-h-[var(--rail-band,0px)] gap-1.5 pl-[var(--rail-leading,var(--layout-gutter))] pr-[3px] pointer-fine:pr-[9px] [&>svg]:size-3.5"
+        className="min-h-[var(--rail-band,0px)] gap-(--layout-compact) pl-layout-rail-leading pr-(--layout-fixed-3) pointer-fine:pr-(--layout-fixed-9) [&>svg]:size-3.5"
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onClear={() => onQuery('')}
@@ -108,7 +108,7 @@ export function SessionSearchDialog({
         role="region"
         onKeyDown={onListKey}
         aria-label={query.trim() ? 'Matching sessions' : 'Recent sessions'}
-        className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain pb-3"
+        className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain pb-(--layout-md)"
       >
         {results}
       </div>

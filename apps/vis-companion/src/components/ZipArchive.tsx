@@ -38,7 +38,7 @@ const IMAGE_MEDIA: Record<string, string> = {
 const TEXT_PREVIEW_BYTES = 200_000;
 
 /** The preview starts under the file name: the row gutter, the chevron and its gap. */
-const PREVIEW_EDGE = 'pb-3 pl-[calc(var(--layout-gutter)+1.25rem)] pr-(--layout-gutter)';
+const PREVIEW_EDGE = 'pb-(--layout-md) pl-(--layout-branch) pr-(--layout-gutter)';
 
 function extensionOf(name: string): string {
   const base = name.split('/').pop() ?? '';
@@ -115,7 +115,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
     };
   }, [buffer, entry]);
 
-  if (!preview) return <Text as="p" variant="description" className={`${PREVIEW_EDGE} pt-3 text-center`}>Loading…</Text>;
+  if (!preview) return <Text as="p" variant="description" className={`${PREVIEW_EDGE} pt-(--layout-md) text-center`}>Loading…</Text>;
   if (preview.kind === 'image') {
     return (
       <div className={PREVIEW_EDGE}>
@@ -132,7 +132,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
       media === 'text/csv' || media === 'text/tab-separated-values' ? (
         <DataTable body={tableBlock(entry, media, preview.text)} compact isNameShown={false} />
       ) : (
-        <div className="my-2 max-h-96 overflow-auto border border-edge-strong">
+        <div className="my-(--layout-sm) max-h-96 overflow-auto border border-edge-strong">
           <TextBody text={preview.text} mime={media} name={entry.name} />
         </div>
       );
@@ -140,7 +140,7 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
       <div className={PREVIEW_EDGE}>
         {body}
         {preview.truncated ? (
-          <Text as="p" variant="description" className="pt-1.5">Partial preview. Save the file to read the rest.</Text>
+          <Text as="p" variant="description" className="pt-(--layout-compact)">Partial preview. Save the file to read the rest.</Text>
         ) : null}
       </div>
     );
@@ -177,18 +177,18 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
       </p>
     );
   }
-  if (!archive) return <Text as="p" variant="description" className="py-4 text-center">Reading archive…</Text>;
+  if (!archive) return <Text as="p" variant="description" className="py-(--layout-lg) text-center">Reading archive…</Text>;
 
   const total = archive.entries.reduce((sum, entry) => sum + entry.size, 0);
   const count = archive.entries.length;
   return (
-    <div className="-mx-3 sm:-mx-4">
+    <div className="-mx-(--layout-md) sm:-mx-(--layout-lg)">
       {count > 0 ? (
-        <Text as="p" variant="meta" className="px-(--layout-gutter) pb-3">
+        <Text as="p" variant="meta" className="px-(--layout-gutter) pb-(--layout-md)">
           {`${count} ${count === 1 ? 'file' : 'files'}, ${attachmentBytes(total)} unpacked`}
         </Text>
       ) : (
-        <Text as="p" variant="description" className="px-3 py-4 text-center">Empty archive.</Text>
+        <Text as="p" variant="description" className="px-(--layout-md) py-(--layout-lg) text-center">Empty archive.</Text>
       )}
       <ul aria-label={`Files in ${name}`} className={count > 0 ? 'border-t border-edge-strong' : ''}>
         {archive.entries.map((entry) => {
@@ -196,7 +196,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
           const media = zipEntryMediaType(entry.name);
           return (
             <li key={`${entry.offset}:${entry.name}`} className="border-b border-edge">
-              <div className="flex items-center gap-2 pr-(--layout-gutter)">
+              <div className="flex items-center gap-(--layout-gap) pr-(--layout-gutter)">
                 <Item
                   size="sm"
                   selected={isOpen}
@@ -204,7 +204,7 @@ export function ZipArchive({ blob, name }: { blob: Blob; name: string }) {
                   className="min-w-0 flex-1"
                   onClick={() => setSelected(isOpen ? null : entry.name)}
                 >
-                  <span className="flex w-full min-w-0 items-center gap-2 face-app type-caption">
+                  <span className="flex w-full min-w-0 items-center gap-(--layout-gap) face-app type-caption">
                     <ChevronIcon className={`size-3 shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
                     <span className="min-w-0 flex-1 text-left whitespace-normal [overflow-wrap:anywhere]">{entry.name}</span>
                     <span className="shrink-0 figures-table text-dialog-hint">

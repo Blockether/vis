@@ -42,7 +42,7 @@ describe('goal usage footer', () => {
     fireEvent.click(button);
     const dialog = view.getByRole('dialog');
     // User request 2026-12-18: the details read at footer size, with room around their text.
-    expect(dialog).toHaveClass('type-trace-caption', 'rhythm-note', 'px-3', 'py-2');
+    expect(dialog).toHaveClass('type-trace-caption', 'rhythm-note', 'px-(--layout-md)', 'py-(--layout-sm)');
     // User request 2026-12-18: the details add only what the line leaves out.
     expect(dialog).toHaveTextContent(/^100→20 ↺ 70$/);
   });
@@ -108,7 +108,7 @@ describe('goal usage footer', () => {
     expect(groups[0].parentElement).toHaveClass('flex', 'items-center');
     expect(groups[0].parentElement).not.toHaveClass('flex-col');
     // User request 2026-12-18: no box around the icons; the row gap spaces them.
-    expect(groups[0]).toHaveClass('gap-4');
+    expect(groups[0]).toHaveClass('gap-(--layout-lg)');
     for (const button of groups[0].querySelectorAll('button')) {
       expect(button).toHaveClass('size-auto', 'hover:bg-transparent', 'after:-inset-x-2');
       expect(button).not.toHaveClass('size-6', 'hover:bg-hover');

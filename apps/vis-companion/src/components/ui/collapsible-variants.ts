@@ -21,8 +21,8 @@ export const collapsibleTriggerVariants = cva(
         sm: 'relative min-h-6 type-compact-control after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:-inset-y-0.5',
         lg: 'min-h-11 type-control-detail mouse:min-h-7',
       },
-      bleed: { true: '-ml-2 px-2', false: '' },
-      alignsWithMarks: { true: 'gap-2', false: 'gap-1.5' },
+      bleed: { true: '-ml-(--layout-sm) px-(--layout-sm)', false: '' },
+      alignsWithMarks: { true: 'gap-(--layout-gap)', false: 'gap-(--layout-compact)' },
     },
     compoundVariants: [
       { size: 'default', variant: ['step', 'branch', 'thinking'], className: 'min-h-8 mouse:min-h-6 type-control-detail' },

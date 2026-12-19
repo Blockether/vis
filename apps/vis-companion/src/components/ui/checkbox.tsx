@@ -19,7 +19,7 @@ export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(function Ch
   ref,
 ) {
   const content = (label: ReactNode) => (
-    <span className="flex min-w-0 items-start gap-2">
+    <span className="flex min-w-0 items-start gap-(--layout-gap)">
       <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
         <CheckboxPrimitive.Indicator
           forceMount

@@ -75,8 +75,8 @@ export function ProviderAccounts({
   }
 
   return (
-    <div className="space-y-2">
-      <span className="flex items-center gap-3">
+    <div className="space-y-(--layout-sm)">
+      <span className="flex items-center gap-(--layout-md)">
         <Text as="p" variant="section" className="flex-1">
           Accounts
         </Text>
@@ -85,7 +85,7 @@ export function ProviderAccounts({
         </Button>
       </span>
       {isAdding && (
-        <form className="flex items-center gap-2" onSubmit={(event) => void add(event)}>
+        <form className="flex items-center gap-(--layout-gap)" onSubmit={(event) => void add(event)}>
           <Input
             aria-label="Account label"
             placeholder="Label, such as work"
@@ -112,8 +112,8 @@ export function ProviderAccounts({
             const signedIn = account.status?.is_authenticated === true;
             const report = limits[key] ?? account.limits ?? undefined;
             return (
-              <li key={key} className="space-y-1.5 py-2">
-                <span className="flex min-w-0 items-center gap-2">
+              <li key={key} className="space-y-(--layout-compact) py-(--layout-sm)">
+                <span className="flex min-w-0 items-center gap-(--layout-gap)">
                   <Text variant="option" className="min-w-0 truncate">
                     {account.label}
                   </Text>

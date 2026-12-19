@@ -529,7 +529,7 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
           <PencilIcon className="size-3.5 text-dialog-hint" />
         </Button>
       ) : (
-        <div className="px-(--layout-gutter) py-1">
+        <div className="px-(--layout-gutter) py-(--layout-xs)">
           <FormLabel label="Name">
             <Input autoFocus value={draft} aria-label={`Rename ${name}`}
               placeholder={conn.name?.trim() || hostOf(conn.url)}
@@ -741,8 +741,8 @@ export function MachineRows({
                   }
                   className={
                     isStatic
-                      ? 'flex min-h-(--layout-row) min-w-0 items-center gap-3 px-(--layout-gutter)'
-                      : 'min-w-0 gap-3'
+                      ? 'flex min-h-(--layout-row) min-w-0 items-center gap-(--layout-md) px-(--layout-gutter)'
+                      : 'min-w-0 gap-(--layout-md)'
                   }
                   aria-label={
                     !isOnline
@@ -823,7 +823,7 @@ export function MachineRows({
 function ScannerOpening({ onCancel }: { onCancel: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black">
-      <div className="grid flex-1 place-items-center px-6" role="status" aria-live="polite">
+      <div className="grid flex-1 place-items-center px-(--layout-xxl)" role="status" aria-live="polite">
         <div className="flex flex-col items-center gap-(--layout-gap) text-center">
           <span className="face-app type-display text-accent">
             <Spinner />
@@ -831,7 +831,7 @@ function ScannerOpening({ onCancel }: { onCancel: () => void }) {
           <p className="face-app type-detail text-white">Opening the scanner…</p>
         </div>
       </div>
-      <div className="border-t border-edge-strong bg-panel px-[max(0.75rem,env(safe-area-inset-left))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-3">
+      <div className="border-t border-edge-strong bg-panel px-(--layout-safe-left-md) pb-(--layout-safe-bottom-md) pr-(--layout-safe-right-md) pt-(--layout-md)">
         <Button variant="outline" className="w-full" onClick={onCancel}>
           Cancel
         </Button>
@@ -1012,11 +1012,11 @@ function PairingProgress({
   const plural = run.candidates.length === 1 ? 'address' : 'addresses';
   return (
     <div
-      className="mt-3 overflow-hidden bg-panel"
+      className="mt-(--layout-md) overflow-hidden bg-panel"
       role="status"
       aria-live="polite"
     >
-      <header className="flex items-center gap-(--layout-gap) bg-panel-2 px-(--layout-gutter) py-2.5">
+      <header className="flex items-center gap-(--layout-gap) bg-panel-2 px-(--layout-gutter) py-(--layout-control)">
         <span className={PROBE_MARK}>
           <Spinner variant="accent" />
         </span>
@@ -1024,7 +1024,7 @@ function PairingProgress({
           <Text variant="label" className="block truncate">
             Pairing with {run.label}
           </Text>
-          <Text variant="meta" className="mt-0.5 block">
+          <Text variant="meta" className="mt-(--layout-hairline) block">
             Trying {run.candidates.length} {plural} · {settled} of {run.candidates.length} answered
             · up to {secondsLeft}s left
           </Text>
@@ -1037,7 +1037,7 @@ function PairingProgress({
         {run.candidates.map((probe) => {
           const view = candidateView(probe);
           return (
-            <li key={probe.url} className={`flex items-baseline gap-(--layout-gap) py-2 ${PROBE_ROW}`}>
+            <li key={probe.url} className={`flex items-baseline gap-(--layout-gap) py-(--layout-sm) ${PROBE_ROW}`}>
               <Text variant="meta" className="shrink-0">
                 {REACH_LABEL[reachOf(probe.url)]}
               </Text>
@@ -1061,7 +1061,7 @@ function PairHelp({ id, open }: { id: string; open: boolean }) {
   return (
     <CollapsibleContent id={id} open={open}>
       {() => (
-        <div className="space-y-2 pt-4">
+        <div className="space-y-(--layout-sm) pt-(--layout-lg)">
           <Text as="p" variant="description">On the other machine, run this in the terminal.</Text>
           <PairCommand value="vis-agent gateway pair" />
           <Text as="p" variant="description">If the gateway is stopped, start it with pairing enabled.</Text>
@@ -1077,7 +1077,7 @@ function PairHelp({ id, open }: { id: string; open: boolean }) {
 
 function PairCommand({ value }: { value: string }) {
   return (
-    <div className="flex items-center gap-3 bg-input px-3 py-2">
+    <div className="flex items-center gap-(--layout-md) bg-input px-(--layout-md) py-(--layout-sm)">
       {/* A narrow column wraps the command, and a browser will break a word at the
           hyphen inside `--require-token`; a flag torn in two is a different flag. Each
           word is one unbreakable box, so the line only ever wraps between words. */}
@@ -1278,7 +1278,7 @@ export function AddMachine({
         </Suspense>
       )}
 
-      <div className="flex items-center gap-3 bg-input px-3">
+      <div className="flex items-center gap-(--layout-md) bg-input px-(--layout-md)">
         {canScan ? (
           <Button
             variant="outline"
@@ -1305,7 +1305,7 @@ export function AddMachine({
           autoCapitalize="none"
           autoCorrect="off"
         />
-        <div className="flex items-center gap-7">
+        <div className="flex items-center gap-(--layout-rail)">
           <Button
             variant="ghost"
             size="icon"
@@ -1330,7 +1330,7 @@ export function AddMachine({
       </div>
       {asksToken && (
         <Input
-          className="mt-2"
+          className="mt-(--layout-sm)"
           aria-label="Bearer token"
           placeholder="Bearer token (optional on loopback)"
           value={token}
@@ -1352,7 +1352,7 @@ export function AddMachine({
       )}
 
       {msg && (
-        <div className="mt-3">
+        <div className="mt-(--layout-md)">
           <Alert variant={({ ok: 'success', warn: 'warning', err: 'destructive' } as const)[msg.kind]}>{msg.text}</Alert>
         </div>
       )}

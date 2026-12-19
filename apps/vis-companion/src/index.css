@@ -359,14 +359,14 @@
 
 /* The reading column owns its padding; a notch widens it through the safe-area insets. */
 .transcript-column {
-  padding-left: max(0.875rem, env(safe-area-inset-left));
-  padding-right: max(0.875rem, env(safe-area-inset-right));
+  padding-left: var(--layout-safe-left-wide);
+  padding-right: var(--layout-safe-right-wide);
 }
 
 @media (width >= 40rem) {
   .transcript-column {
-    padding-left: max(1.5rem, env(safe-area-inset-left));
-    padding-right: max(1.5rem, env(safe-area-inset-right));
+    padding-left: var(--layout-safe-left-xxl);
+    padding-right: var(--layout-safe-right-xxl);
   }
 }
 
@@ -387,7 +387,6 @@
 
 .live-view-panel {
   container: live-view / inline-size;
-  --live-view-inset: max(0.75rem, env(safe-area-inset-left), env(safe-area-inset-right));
 }
 
 /* Markdown list markers, painted instead of `list-style`. A native outside marker is
@@ -407,7 +406,7 @@
 
 .markdown-list > li {
   position: relative;
-  padding-left: 2ch;
+  padding-left: var(--layout-marker);
 }
 
 .markdown-list > li::before {
@@ -430,7 +429,7 @@ ol.markdown-list > li::before {
 /* A list inside an item continues that item: it keeps the item spacing, not the margins
    of a block. */
 .markdown-list > li > .markdown-list {
-  margin-block: 0.125rem 0;
+  margin-block: var(--layout-hairline) 0;
 }
 
 /* Chrome clips the scaled sandbox surface before painting it. The frame's
@@ -549,7 +548,7 @@ iframe[data-scaled-preview] {
   contain: paint;
   max-width: 100%;
   overflow-x: auto;
-  padding-bottom: 8px;
+  padding-bottom: var(--layout-fixed-8);
 }
 .diff-table {
   border-collapse: collapse;
@@ -565,17 +564,17 @@ iframe[data-scaled-preview] {
   left: 0;
   z-index: 1;
   min-width: 0;
-  padding-left: 15.65px;
+  padding-left: var(--layout-trace-start);
   /* Two characters: with the code inset, the seam holds the Add comment control. */
-  padding-right: 15.66px;
+  padding-right: var(--layout-trace-end);
   text-align: right;
   user-select: none;
   background: var(--diff-paper);
   color: var(--dialog-hint);
 }
 .diff-code {
-  padding-left: 8px;
-  padding-right: 16px;
+  padding-left: var(--layout-fixed-8);
+  padding-right: var(--layout-fixed-16);
   white-space: pre;
   color: var(--fg);
 }
@@ -586,7 +585,7 @@ iframe[data-scaled-preview] {
   align-items: flex-start;
   justify-content: flex-end;
   width: 100%;
-  padding: 0 15.66px 0 15.65px;
+  padding: 0 var(--layout-trace-end) 0 var(--layout-trace-start);
   text-align: right;
 }
 .diff-gutter[data-kind='add'],
@@ -621,7 +620,7 @@ iframe[data-scaled-preview] {
    Above a team card, its blank lower half widens the gap. The row gives it back, so the card
    stands as far from the step text as from the answer. */
 [data-before-card] > section:last-child > [data-digest-row]:last-child {
-  margin-bottom: calc((var(--text-ui--line-height) - 1.5rem) / 2);
+  margin-bottom: calc((var(--text-ui--line-height) - var(--layout-xxl)) / 2);
 }
 [data-kind='add'] .diff-word {
   --diff-word-tint: var(--color-diff-add-word);
@@ -688,8 +687,8 @@ iframe[data-scaled-preview] {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 4px;
-  padding: 0 8px;
+  gap: var(--layout-fixed-4);
+  padding: 0 var(--layout-fixed-8);
   min-height: 32px;
 }
 .diff-toolbar-summary {
@@ -698,7 +697,7 @@ iframe[data-scaled-preview] {
   flex: 1 1 auto;
   overflow: hidden;
   align-items: center;
-  gap: 8px;
+  gap: var(--layout-fixed-8);
   color: var(--dialog-hint);
 }
 .app-header-container {
@@ -707,7 +706,7 @@ iframe[data-scaled-preview] {
 .app-header-wrap {
   align-items: center;
   flex-wrap: wrap;
-  column-gap: 0.5rem;
+  column-gap: var(--layout-sm);
 }
 .app-header-wrap > h2 {
   height: auto;
@@ -721,8 +720,8 @@ iframe[data-scaled-preview] {
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  padding-block: 0.25rem;
+  gap: var(--layout-sm);
+  padding-block: var(--layout-xs);
 }
 @media (pointer: coarse) {
   .app-header-actions [data-app-header] :is(button, input) {
@@ -737,7 +736,7 @@ iframe[data-scaled-preview] {
   .app-header-actions {
     order: 1;
     flex: 1 1 100%;
-    padding: 0.25rem 0.5rem 0.5rem;
+    padding: var(--layout-xs) var(--layout-sm) var(--layout-sm);
   }
   .pane-header .app-header-actions {
     padding-inline: 0;
@@ -805,7 +804,7 @@ header .icon-control:focus-visible * {
   min-width: 0;
   flex: 0 1 auto;
   align-items: center;
-  gap: 2px;
+  gap: var(--layout-fixed-2);
 }
 /* The menus keep one row: each label gives up width, then truncates. */
 .diff-commands > [data-view-control] {
@@ -823,8 +822,8 @@ header .icon-control:focus-visible * {
   min-width: 2.5rem;
   flex-shrink: 1;
   align-items: center;
-  gap: 4px;
-  padding: 0 7px;
+  gap: var(--layout-fixed-4);
+  padding: 0 var(--layout-fixed-7);
   color: var(--fg);
   white-space: nowrap;
 }
@@ -864,7 +863,7 @@ header .icon-control:focus-visible * {
   }
   .diff-toolbar button.diff-command {
     height: 24px;
-    padding: 0 7px;
+    padding: 0 var(--layout-fixed-7);
   }
 }
 .diff-file-tree {
@@ -974,9 +973,9 @@ header .icon-control:focus-visible * {
 .diff-file-header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--layout-fixed-6);
   height: 44px;
-  padding: 0 12px 0 8px;
+  padding: 0 var(--layout-fixed-12) 0 var(--layout-fixed-8);
   position: sticky;
   top: var(--diff-toolbar-height, 0px);
   z-index: 5;
@@ -984,7 +983,7 @@ header .icon-control:focus-visible * {
 .diff-file-header .diff-fold {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--layout-fixed-8);
   min-width: 0;
   text-align: left;
   height: 100%;
@@ -992,7 +991,7 @@ header .icon-control:focus-visible * {
 .diff-file-path {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--layout-fixed-4);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1028,7 +1027,7 @@ header .icon-control:focus-visible * {
   display: flex;
   width: 100cqw;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--layout-fixed-8);
   background: var(--diff-paper);
 }
 .diff-context-marker {
@@ -1045,7 +1044,7 @@ header .icon-control:focus-visible * {
   min-width: 0;
   align-items: center;
   height: 24px;
-  padding: 0 6.93px;
+  padding: 0 var(--layout-toolbar);
   color: var(--color-diff-gutter);
   background: var(--color-diff-hunk);
   overflow: hidden;
@@ -1053,10 +1052,10 @@ header .icon-control:focus-visible * {
 }
 .diff-tree-header {
   display: flex;
-  gap: 6px;
+  gap: var(--layout-fixed-6);
   align-items: center;
   height: 32px;
-  padding: 0 8px;
+  padding: 0 var(--layout-fixed-8);
 }
 .diff-tree-header span {
   color: var(--dialog-hint);
@@ -1068,8 +1067,8 @@ header .icon-control:focus-visible * {
   align-items: center;
   width: 100%;
   height: 44px;
-  padding: 0 8px;
-  gap: 8px;
+  padding: 0 var(--layout-fixed-8);
+  gap: var(--layout-fixed-8);
   text-align: left;
 }
 .diff-tree-folder {
@@ -1105,7 +1104,7 @@ header .icon-control:focus-visible * {
   padding: 0;
 }
 .comment-panel {
-  @apply min-w-0 border border-edge-strong bg-panel-2 px-3 py-2;
+  @apply min-w-0 border border-edge-strong bg-panel-2 px-(--layout-md) py-(--layout-sm);
 }
 @media (pointer: fine) {
   .diff-file-header {
@@ -1148,10 +1147,10 @@ header .icon-control:focus-visible * {
   position: sticky;
   top: 0;
   z-index: 6;
-  padding-bottom: 8px;
+  padding-bottom: var(--layout-fixed-8);
   background: var(--diff-paper, var(--color-panel));
   flex-wrap: wrap;
-  row-gap: 4px;
+  row-gap: var(--layout-fixed-4);
   overflow-x: auto;
 }
 
@@ -1159,7 +1158,7 @@ header .icon-control:focus-visible * {
   display: flex;
   min-width: 0;
   flex-shrink: 0;
-  gap: 4px;
+  gap: var(--layout-fixed-4);
   align-items: center;
 }
 /* The app's menus are toolbar controls, not fields: no frame, the height of the row. */
@@ -1174,7 +1173,7 @@ header .icon-control:focus-visible * {
   }
 }
 .diff-commands > .diff-base {
-  margin-left: 6px;
+  margin-left: var(--layout-fixed-6);
 }
 /* In the app header the menus stand at the right end and give up width first. */
 [data-diff-band] {
@@ -1184,8 +1183,8 @@ header .icon-control:focus-visible * {
   flex-shrink: 0;
 }
 [data-diff-band] [data-view-control] > button[aria-haspopup='menu'] {
-  gap: 4px;
-  padding-inline: 6px;
+  gap: var(--layout-fixed-4);
+  padding-inline: var(--layout-fixed-6);
 }
 .diff-toolbar-controls > [data-view-control] {
   flex-shrink: 0;
@@ -1201,7 +1200,7 @@ header .icon-control:focus-visible * {
 }
 .diff-toolbar-controls > .diff-stat {
   margin-left: auto;
-  padding-inline: 4px;
+  padding-inline: var(--layout-fixed-4);
 }
 /* A narrow pane stacks the rows: an auto margin would stop the stretch to its width. */
 @variant narrow-pane {
@@ -1216,7 +1215,7 @@ header .icon-control:focus-visible * {
        the width of the pane. */
     flex-wrap: nowrap;
     align-items: stretch;
-    row-gap: 4px;
+    row-gap: var(--layout-fixed-4);
   }
   /* All controls keep one row, the app's menu too: on a small screen each button gives
      up width, down from its 44px, until the row fits the pane (user report: the "More"
@@ -1235,7 +1234,7 @@ header .icon-control:focus-visible * {
   }
   .diff-toolbar-summary > .diff-stat {
     margin-left: auto;
-    margin-right: 4px;
+    margin-right: var(--layout-fixed-4);
   }
   /* The scope menu names the range; the base does not fit beside it on a phone. */
   .diff-base {
@@ -1244,8 +1243,8 @@ header .icon-control:focus-visible * {
 }
 
 .diff-code {
-  padding-left: 7.83px;
-  padding-right: 7.83px;
+  padding-left: var(--layout-trace-cell);
+  padding-right: var(--layout-trace-cell);
 }
 
 .diff-search {
@@ -1254,15 +1253,15 @@ header .icon-control:focus-visible * {
   z-index: 8;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--layout-fixed-4);
   align-items: center;
-  padding: 4px 8px;
+  padding: var(--layout-fixed-4) var(--layout-fixed-8);
   background: var(--surface);
   border: 1px solid var(--line2);
 }
 .diff-search button {
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 var(--layout-fixed-8);
 }
 /* The current match keeps the row paper, so the code keeps its contrast. Amber rules mark it. */
 .diff-table tr[data-search-current] > td {
@@ -1279,7 +1278,7 @@ header .icon-control:focus-visible * {
 .diff-file-path {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--layout-fixed-8);
 }
 .diff-file-path > span {
   overflow: hidden;

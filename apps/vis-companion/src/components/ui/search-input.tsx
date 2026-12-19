@@ -27,7 +27,7 @@ export function SearchInput({
   };
   return (
     <div data-slot="search-input" className={cn(
-      'flex h-10 pointer-fine:h-7 min-w-0 shrink-0 items-center gap-2 rounded-none pl-4 pr-2 text-dialog-hint focus-within:text-accent-ink',
+      'flex h-10 pointer-fine:h-7 min-w-0 shrink-0 items-center gap-(--layout-gap) rounded-none pl-(--layout-lg) pr-(--layout-sm) text-dialog-hint focus-within:text-accent-ink',
       breadcrumbs && '[&_input]:min-w-16',
       className,
     )}>

@@ -242,9 +242,9 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
         const selected = task.id === currentId;
         return (
           <div key={task.id} aria-current={selected || undefined}
-            className={`flex min-h-12 shrink-0 items-center gap-2 border-b border-edge px-(--layout-gutter) ${choosing && selected ? 'bg-hover' : ''}`}>
+            className={`flex min-h-12 shrink-0 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter) ${choosing && selected ? 'bg-hover' : ''}`}>
             <Button variant="plain" nativeClick title={name} aria-expanded={!choosing}
-              className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left emphasis-strong hover:text-accent-ink"
+              className="flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left emphasis-strong hover:text-accent-ink"
               onClick={() => {
                 setSelectedId(task.id);
                 setDetail(choosing ? 'output' : 'list');
@@ -252,12 +252,12 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
               <ChevronIcon open={!choosing} className="size-3.5 shrink-0" />
               <span className="truncate">{name}</span>
             </Button>
-            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
+            <span className="inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
               <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
               {elapsed(task.started_at, endedAt ?? clock)}
             </span>
             {ended ? <span className="text-dialog-hint">ended</span> : (
-              <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-1.5 border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
+              <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-(--layout-compact) border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
                 aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
                 <StopIcon className="size-2" />{stopping ? 'Stopping…' : 'Stop'}
               </Button>
@@ -286,23 +286,23 @@ type FooterProps = {
 function ListFooter({ confirming, canStopAll, scope, onAsk, onYes, onNo }: FooterProps) {
   return (
     <>
-      <div className="-mt-px flex justify-center border-t border-edge-strong px-3 py-2 face-app type-trace-caption">
+      <div className="-mt-(--layout-pixel) flex justify-center border-t border-edge-strong px-(--layout-md) py-(--layout-sm) face-app type-trace-caption">
         {confirming
           ? <span role="alert" className="emphasis-strong text-err-ink">{scope}</span>
           : (
-            <Button variant="ghost" size="inline" className="gap-1.5" disabled={!canStopAll} onClick={onAsk}>
+            <Button variant="ghost" size="inline" className="gap-(--layout-compact)" disabled={!canStopAll} onClick={onAsk}>
               <span className={canStopAll ? 'emphasis-strong text-err-ink underline underline-offset-2' : 'emphasis-strong text-dialog-hint'}>stop all</span>
               <span className="hidden emphasis-regular text-dialog-hint mouse:inline">({stopAllChord})</span>
             </Button>
           )}
       </div>
       {confirming && (
-        <div className="flex items-center justify-center gap-4 border-t border-edge-strong px-3 py-2 face-app type-trace-caption">
-          <Button variant="ghost" size="inline" className="gap-1.5 emphasis-regular" disabled={!canStopAll} onClick={onYes}>
+        <div className="flex items-center justify-center gap-(--layout-lg) border-t border-edge-strong px-(--layout-md) py-(--layout-sm) face-app type-trace-caption">
+          <Button variant="ghost" size="inline" className="gap-(--layout-compact) emphasis-regular" disabled={!canStopAll} onClick={onYes}>
             <Kbd keyName="Enter" pointerOnly size="text" /><span className="text-err-ink underline underline-offset-2">yes</span>
           </Button>
           <span aria-hidden="true" className="hidden text-dialog-hint mouse:inline">·</span>
-          <Button variant="ghost" size="inline" className="gap-1.5 emphasis-regular" onClick={onNo}>
+          <Button variant="ghost" size="inline" className="gap-(--layout-compact) emphasis-regular" onClick={onNo}>
             <Kbd keyName="Escape" pointerOnly size="text" /><span className="underline underline-offset-2">no</span>
           </Button>
         </div>
@@ -376,11 +376,11 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
   const text = lines?.join('\n') ?? '';
   const output = (
     <div data-theme="blockether-dark" className="flex min-h-0 flex-1 flex-col bg-code face-app type-trace-detail text-code-foreground">
-      <div ref={viewport} className="min-h-0 flex-1 overflow-auto overscroll-contain px-4 pt-4 rhythm-note"
+      <div ref={viewport} className="min-h-0 flex-1 overflow-auto overscroll-contain px-(--layout-lg) pt-(--layout-lg) rhythm-note"
         onScroll={({ currentTarget: node }) => {
           follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 4;
         }}>
-        <div className="mb-4 break-all emphasis-strong"><span aria-hidden className="text-accent">{task.kind === 'shell' && !repl ? '$' : '›'} </span>{name}</div>
+        <div className="mb-(--layout-lg) break-all emphasis-strong"><span aria-hidden className="text-accent">{task.kind === 'shell' && !repl ? '$' : '›'} </span>{name}</div>
         {failed && <p role="alert" className="text-code-error">Could not read the output.</p>}
         <div className="text-code-duration">
           {lines === undefined && !failed && 'Reading the output…'}
@@ -389,7 +389,7 @@ function TaskOutput({ client, sid, task, ended, onOpenView }: OutputProps) {
         </div>
         {text && <pre aria-label={`Output of ${name}`} className="m-0 whitespace-pre-wrap break-all face-app">{text}</pre>}
       </div>
-      <div className="flex shrink-0 items-center justify-end gap-2 px-4 py-2 type-trace-caption text-dialog-hint">
+      <div className="flex shrink-0 items-center justify-end gap-(--layout-gap) px-(--layout-lg) py-(--layout-sm) type-trace-caption text-dialog-hint">
         {onOpenView && <Button variant="ghost" size="sm" onClick={onOpenView}>Open view</Button>}
         <CopyButton label="Copy output" value={text} disabled={!text} size="sm" />
         {!expanded && (

@@ -183,7 +183,7 @@ const FOLLOW_SLACK_PX = 4;
 function NodeLabel({ children }: { children: string }) {
   const [name, ...rest] = children.split(' · ');
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 face-app type-media-detail">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-(--layout-gap) face-app type-media-detail">
       <span className="emphasis-strong text-white [overflow-wrap:anywhere]">{name}</span>
       {rest.length > 0 && (
         <span className="text-dialog-hint [overflow-wrap:anywhere]">{rest.join(', ')}</span>
@@ -213,7 +213,7 @@ function canvasMark(tone: LiveTone, className?: string) {
  */
 function ToneWord({ tone, word = TONE_WORD[tone] }: { tone: LiveTone; word?: string }) {
   return (
-    <span className="inline-flex items-start gap-1.5 face-app type-media-caption text-dialog-hint">
+    <span className="inline-flex items-start gap-(--layout-compact) face-app type-media-caption text-dialog-hint">
       <LineMark tone={tone} />
       <span className={`self-baseline ${tone === 'error' ? 'text-err' : ''}`}>{word}</span>
     </span>
@@ -236,9 +236,9 @@ function rowInk(tone: LiveTone): string {
  */
 function StatusRow({ node, action }: { node: LiveStatusNode; action?: ReactNode }) {
   return (
-    <div className="min-w-0 space-y-1 face-app">
+    <div className="min-w-0 space-y-(--layout-xs) face-app">
       <p
-        className={`flex min-w-0 items-start gap-2 text-left type-band emphasis-strong ${
+        className={`flex min-w-0 items-start gap-(--layout-gap) text-left type-band emphasis-strong ${
           node.tone === 'error' ? 'text-err' : 'text-white'
         }`}
       >
@@ -253,7 +253,7 @@ function StatusRow({ node, action }: { node: LiveStatusNode; action?: ReactNode 
           <InlineMarkdown>{node.detail}</InlineMarkdown>
         </p>
       )}
-      {action && <div className="flex pt-4">{action}</div>}
+      {action && <div className="flex pt-(--layout-lg)">{action}</div>}
     </div>
   );
 }
@@ -322,8 +322,8 @@ function ProgressRow({ node }: { node: LiveProgressNode }) {
     );
   }
   return (
-    <div className="min-w-0 space-y-2 face-app">
-      <p className="flex flex-wrap items-baseline gap-x-3">
+    <div className="min-w-0 space-y-(--layout-sm) face-app">
+      <p className="flex flex-wrap items-baseline gap-x-(--layout-md)">
         <span className="type-page emphasis-strong figures-table text-white">
           {livePercent(fraction)}%
         </span>
@@ -339,7 +339,7 @@ function ProgressRow({ node }: { node: LiveProgressNode }) {
 // DURATION fits `59m 59s`, or the longest time when one is longer, so a ticking time
 // never moves the bars and a long time never pushes the mark out of the row.
 const LANE_ROW =
-  'grid min-w-0 grid-cols-[min(var(--lane-label),40%)_minmax(0,1fr)_var(--lane-time)_0.75rem] gap-x-3';
+  'grid min-w-0 grid-cols-[min(var(--lane-label),40%)_minmax(0,1fr)_var(--lane-time)_0.75rem] gap-x-(--layout-md)';
 
 /** The width of `59m 59s`, in characters. */
 const LANE_TIME = 7;
@@ -366,7 +366,7 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
       {geometry.marks.length > 1 && (
         // The ruler keeps the type of the lanes: its columns are in `ch`, so a smaller
         // type on the row moved each mark off the bars. Only its words step down.
-        <div aria-hidden="true" className={`pb-1 ${LANE_ROW}`}>
+        <div aria-hidden="true" className={`pb-(--layout-xs) ${LANE_ROW}`}>
           <span className="relative col-start-2 h-[calc(1lh+0.25rem)] border-b border-edge-strong type-media-caption text-dialog-hint">
             {geometry.marks.map((mark, index) => (
               <span key={mark.at} className="absolute inset-y-0" style={{ left: `${mark.left * 100}%` }}>
@@ -382,7 +382,7 @@ function TimelineRows({ node, isSettled }: { node: LiveTimelineNode; isSettled: 
           const bar = geometry.bars[index];
           const isLoud = lane.tone === 'running' || lane.tone === 'error';
           return (
-            <li key={lane.id} className={`py-1 ${LANE_ROW}`}>
+            <li key={lane.id} className={`py-(--layout-xs) ${LANE_ROW}`}>
               <span className="min-w-0">
                 <span
                   className={`block [overflow-wrap:anywhere] ${lane.tone === 'error' ? 'text-err' : 'text-white'} ${isLoud ? 'emphasis-strong' : ''}`}
@@ -427,12 +427,12 @@ function ListRows({ node }: { node: LiveListNode }) {
   if (node.items.length === 0) return <Empty>{EMPTY_LINE.list}</Empty>;
   const Tag = node.is_ordered ? 'ol' : 'ul';
   return (
-    <Tag className="min-w-0 space-y-1 face-app type-media-copy">
+    <Tag className="min-w-0 space-y-(--layout-xs) face-app type-media-copy">
       {node.items.map((item, index) => (
         <li
           key={item.id}
           data-list-item={item.id}
-          className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5"
+          className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-(--layout-control)"
         >
           <span aria-hidden="true" className="text-right figures-table text-dialog-hint">
             {node.is_ordered ? `${index + 1}.` : '•'}
@@ -442,7 +442,7 @@ function ListRows({ node }: { node: LiveListNode }) {
               <InlineMarkdown>{item.text}</InlineMarkdown>
             </span>
             {item.detail && (
-              <span className="mt-0.5 block type-media-caption text-dialog-hint [overflow-wrap:anywhere]">
+              <span className="mt-(--layout-hairline) block type-media-caption text-dialog-hint [overflow-wrap:anywhere]">
                 <InlineMarkdown>{item.detail}</InlineMarkdown>
               </span>
             )}
@@ -492,7 +492,7 @@ function seriesStroke(series: LiveChartSeries, index: number): string {
 
 // The columns of a bar chart: the CATEGORY, then the BAR with its VALUE. The category
 // fits the longest name, but takes at most two fifths of the row.
-const CHART_ROW = 'grid min-w-0 grid-cols-[min(var(--chart-label),40%)_minmax(0,1fr)] gap-x-3';
+const CHART_ROW = 'grid min-w-0 grid-cols-[min(var(--chart-label),40%)_minmax(0,1fr)] gap-x-(--layout-md)';
 
 /**
  * Bars on ONE scale that holds zero: the length of a bar is its value, and a
@@ -517,7 +517,7 @@ function BarChart({
       className="min-w-0 face-app type-media-copy"
       style={{ '--chart-label': `${widest + 1}ch`, '--chart-value': `${longest}ch` } as CSSProperties}
     >
-      <ol className="min-w-0 space-y-1">
+      <ol className="min-w-0 space-y-(--layout-xs)">
         {names.map((name, slot) => (
           <li key={name + slot} className={CHART_ROW}>
             <span className="min-w-0 text-white [overflow-wrap:anywhere]">{name}</span>
@@ -529,7 +529,7 @@ function BarChart({
                 return (
                   <span
                     key={one.id}
-                    className="grid h-[1lh] grid-cols-[minmax(0,1fr)_var(--chart-value)] items-center gap-x-3"
+                    className="grid h-[1lh] grid-cols-[minmax(0,1fr)_var(--chart-value)] items-center gap-x-(--layout-md)"
                   >
                     <span aria-hidden="true" className="meter-track relative h-2 bg-edge">
                       <span
@@ -584,7 +584,7 @@ function LineChart({
     .map((one) => `${one.label} ${one.values.map(chartNumber).join(', ')}`)
     .join('; ');
   return (
-    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 face-app type-media-caption text-dialog-hint">
+    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-(--layout-gap) face-app type-media-caption text-dialog-hint">
       <span aria-hidden="true" className="flex flex-col justify-between text-right figures-table">
         <span>{chartNumber(scale.high)}</span>
         <span>{chartNumber(scale.low)}</span>
@@ -615,7 +615,7 @@ function LineChart({
         ))}
       </svg>
       {shown.length > 0 && (
-        <span aria-hidden="true" className="col-start-2 flex justify-between gap-2 pt-1">
+        <span aria-hidden="true" className="col-start-2 flex justify-between gap-(--layout-gap) pt-(--layout-xs)">
           {shown.map((name, at) => (
             <span key={name + at} className="min-w-0 truncate">
               {name}
@@ -637,11 +637,11 @@ function ChartView({ node }: { node: LiveChartNode }) {
   const names = Array.from({ length: scale.slots }, (_, at) => node.categories?.[at] || String(at + 1));
   const isLine = node.kind === 'line';
   return (
-    <div className="min-w-0 space-y-2" data-chart-kind={node.kind}>
+    <div className="min-w-0 space-y-(--layout-sm)" data-chart-kind={node.kind}>
       {(isLine || node.series.length > 1) && (
-        <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 face-app type-media-caption text-dialog-hint">
+        <ul className="flex min-w-0 flex-wrap gap-x-(--layout-lg) gap-y-(--layout-xs) face-app type-media-caption text-dialog-hint">
           {node.series.map((one, index) => (
-            <li key={one.id} className="inline-flex min-w-0 items-center gap-1.5">
+            <li key={one.id} className="inline-flex min-w-0 items-center gap-(--layout-compact)">
               {isLine ? (
                 <svg aria-hidden="true" viewBox="0 0 16 2" className={`h-0.5 w-4 shrink-0 ${seriesStroke(one, index)}`}>
                   <line
@@ -864,9 +864,9 @@ function LogRows({
   }, [search, lineCount]);
 
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0 space-y-(--layout-sm)">
       <form
-        className="flex min-w-0 flex-wrap items-center gap-2"
+        className="flex min-w-0 flex-wrap items-center gap-(--layout-gap)"
         onSubmit={(event) => {
           event.preventDefault();
           void find(draft);
@@ -890,7 +890,7 @@ function LogRows({
         />
         {/* The actions wrap as ONE group at the right edge, also on their own line. */}
         {/* Copy wears the filled face, Search the outline. */}
-        <span className="ml-auto flex shrink-0 items-center gap-2">
+        <span className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
           <Button type="submit" variant="outline" size="panel">
             Search
           </Button>
@@ -914,7 +914,7 @@ function LogRows({
         </p>
       )}
       {search && (
-        <div className="space-y-2">
+        <div className="space-y-(--layout-sm)">
           <p role="status" className="break-words face-app type-media-detail text-dialog-hint">
             {`“${search}”: `}
             {isSearching
@@ -932,7 +932,7 @@ function LogRows({
               Could not read log. Try again.
             </p>
           )}
-          <div className="flex flex-wrap gap-x-2 gap-y-5">
+          <div className="flex flex-wrap gap-x-(--layout-gap) gap-y-(--layout-xl)">
             <Button variant="outline" onClick={() => void find(search)}>
               Refresh results
             </Button>
@@ -959,7 +959,7 @@ function LogRows({
         </p>
       )}
       {!search && readError && (
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-5">
+        <div className="flex flex-wrap items-baseline gap-x-(--layout-gap) gap-y-(--layout-xl)">
           <p role="alert" className="face-app type-media-detail text-err">
             Could not read the earlier lines.
           </p>
@@ -987,7 +987,7 @@ function LogRows({
           }
         }}
         // The frame shows that the pane scrolls: its paper alone is 1.0-1.15:1 on the page.
-        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-3 py-2 face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        className="max-h-64 overflow-auto overscroll-contain whitespace-pre-wrap break-all border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-media-detail text-dialog-hint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
       >
         {search ? (
           result && (
@@ -1024,7 +1024,7 @@ function LogErrors({ node, label }: { node: LiveLogNode; label: string }) {
   return (
     <pre
       aria-label={`Latest errors in ${label}`}
-      className="whitespace-pre-wrap break-all border border-edge-strong bg-code px-3 py-2 face-app type-media-detail"
+      className="whitespace-pre-wrap break-all border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm) face-app type-media-detail"
     >
       <LogLines
         lines={errors.map((error) => error.line)}
@@ -1067,13 +1067,13 @@ function tableShape(columns: LiveTableNode['columns']) {
  * to `10m 00s` moves nothing. The last step caps a long cell, which then wraps.
  */
 const COLUMN_WIDTH = [
-  'w-[calc(4ch+2*var(--live-view-inset))]',
-  'w-[calc(8ch+2*var(--live-view-inset))]',
-  'w-[calc(12ch+2*var(--live-view-inset))]',
-  'w-[calc(16ch+2*var(--live-view-inset))]',
-  'w-[calc(20ch+2*var(--live-view-inset))]',
-  'w-[calc(24ch+2*var(--live-view-inset))]',
-  'w-[calc(28ch+2*var(--live-view-inset))]',
+  'w-[calc(4ch+2*var(--layout-live-inset))]',
+  'w-[calc(8ch+2*var(--layout-live-inset))]',
+  'w-[calc(12ch+2*var(--layout-live-inset))]',
+  'w-[calc(16ch+2*var(--layout-live-inset))]',
+  'w-[calc(20ch+2*var(--layout-live-inset))]',
+  'w-[calc(24ch+2*var(--layout-live-inset))]',
+  'w-[calc(28ch+2*var(--layout-live-inset))]',
 ] as const;
 /** The longest state word, and two characters for the mark and the gap before it. */
 const STATE_CHARS = Math.max(...Object.values(TONE_WORD).map((word) => word.length)) + 2;
@@ -1084,7 +1084,7 @@ const STATE_CHARS = Math.max(...Object.values(TONE_WORD).map((word) => word.leng
  */
 function tableMinWidth(steps: number[]): string {
   const chars = steps.reduce((sum, step) => sum + 4 * (step + 1), 18);
-  return `calc(${chars}ch + ${2 * (steps.length + 1)}*var(--live-view-inset) + ${steps.length}px)`;
+  return `calc(${chars}ch + ${2 * (steps.length + 1)}*var(--layout-live-inset) + ${steps.length}px)`;
 }
 
 /** The `COLUMN_WIDTH` step that holds `chars` characters. */
@@ -1222,7 +1222,7 @@ const LiveTableRow = memo(function LiveTableRow({
   // A LEG moves one whole step in, mark and words together, so its mark stands
   // under its head's name. Indenting only the words left the mark on the outer
   // column, with a wider gap after it than any other row has.
-  const mark = row.parent ? 'ml-5' : '';
+  const mark = row.parent ? 'ml-(--layout-xl)' : '';
   // The State column shows the tone, so the row then draws no lead mark (user report:
   // two marks for one state in a row).
   const hasLead = !hasState;
@@ -1248,7 +1248,7 @@ const LiveTableRow = memo(function LiveTableRow({
             aria-pressed={isSelected}
             aria-label={`Select ${row.cells[0] || row.id}`}
           >
-            <span className={`flex min-w-[18ch] flex-1 items-start gap-2 face-app type-media-copy ${mark}`}>
+            <span className={`flex min-w-[18ch] flex-1 items-start gap-(--layout-gap) face-app type-media-copy ${mark}`}>
               {/* The row's tint and `aria-pressed` carry the selection; a ●/○ glyph beside
                   the tone mark read as a second status (user report). An idle row shows no
                   mark, but its slot stays, so the name keeps the column of the other rows
@@ -1263,8 +1263,8 @@ const LiveTableRow = memo(function LiveTableRow({
             </span>
           </Item>
         ) : (
-          <span className="flex min-w-[18ch] items-start gap-2 px-(--live-view-inset) py-1.5">
-            <span className={`flex min-w-0 flex-1 items-start gap-2 ${mark}`}>
+          <span className="flex min-w-[18ch] items-start gap-(--layout-gap) px-(--layout-live-inset) py-(--layout-compact)">
+            <span className={`flex min-w-0 flex-1 items-start gap-(--layout-gap) ${mark}`}>
               {hasLead && <LineMark tone={row.tone} />}
               <RowName row={row} />
             </span>
@@ -1274,18 +1274,18 @@ const LiveTableRow = memo(function LiveTableRow({
       {detailAt.map((index) => (
         <td
           key={columns[index]?.id ?? index}
-          className="border-l border-edge px-(--live-view-inset) py-2 align-baseline type-media-caption text-dialog-hint [overflow-wrap:anywhere]"
+          className="border-l border-edge px-(--layout-live-inset) py-(--layout-sm) align-baseline type-media-caption text-dialog-hint [overflow-wrap:anywhere]"
         >
           <InlineMarkdown>{row.cells[index] ?? ''}</InlineMarkdown>
         </td>
       ))}
       {valueAt >= 0 && (
-        <td className="border-l border-edge px-(--live-view-inset) py-2 text-right align-baseline figures-table type-media-detail text-white">
+        <td className="border-l border-edge px-(--layout-live-inset) py-(--layout-sm) text-right align-baseline figures-table type-media-detail text-white">
           <InlineMarkdown>{row.cells[valueAt] ?? ''}</InlineMarkdown>
         </td>
       )}
       {hasState && (
-        <td className="border-l border-edge px-(--live-view-inset) py-2 align-baseline whitespace-nowrap">
+        <td className="border-l border-edge px-(--layout-live-inset) py-(--layout-sm) align-baseline whitespace-nowrap">
           <ToneWord tone={row.tone} />
         </td>
       )}
@@ -1380,7 +1380,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
         const held = `${item.count} row${item.count === 1 ? '' : 's'}`;
         return (
           <tr key={`group:${item.id}`}>
-            <td className="px-(--live-view-inset) py-1" colSpan={span}>
+            <td className="px-(--layout-live-inset) py-(--layout-xs)" colSpan={span}>
               <CollapsibleTrigger
                 open={item.isOpen}
                 variant="branch"
@@ -1395,7 +1395,7 @@ const LiveTableChunk = memo(function LiveTableChunk({
                 {/* The count keeps a step of its own between it and the name, so a
                     head too long for the band trims the NAME and still reads as two
                     things instead of one run-on line. */}
-                <span className="ml-auto shrink-0 pl-2 emphasis-regular type-media-caption text-dialog-hint">
+                <span className="ml-auto shrink-0 pl-(--layout-sm) emphasis-regular type-media-caption text-dialog-hint">
                   {held}
                 </span>
               </CollapsibleTrigger>
@@ -1497,7 +1497,7 @@ function TableHeading({ column, index, minWidth, order, sort }: {
   ) : label;
   return (
     <th scope="col" aria-sort={direction ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}
-      className={`px-(--live-view-inset) py-1.5 emphasis-regular type-media-caption text-dialog-hint ${
+      className={`px-(--layout-live-inset) py-(--layout-compact) emphasis-regular type-media-caption text-dialog-hint ${
         index > 0 ? 'border-l border-edge' : ''
       } ${column.align === 'right' ? 'text-right' : 'text-left'}`}>
       {index > 0 ? <span className="block" style={{ minWidth: `${minWidth}ch` }}>{heading}</span> : heading}
@@ -1598,7 +1598,7 @@ function TableRows({
             {hasState && (
               <th
                 scope="col"
-                className="border-l border-edge px-(--live-view-inset) py-1.5 text-left emphasis-regular type-media-caption text-dialog-hint"
+                className="border-l border-edge px-(--layout-live-inset) py-(--layout-compact) text-left emphasis-regular type-media-caption text-dialog-hint"
               >
                 State
               </th>
@@ -1608,7 +1608,7 @@ function TableRows({
         <tbody className="divide-y divide-edge">
           {rows.length === 0 && (
             <tr>
-              <td className="px-(--live-view-inset) py-2" colSpan={span}>
+              <td className="px-(--layout-live-inset) py-(--layout-sm)" colSpan={span}>
                 <Empty>{EMPTY_LINE.table}</Empty>
               </td>
             </tr>
@@ -1645,7 +1645,7 @@ function LinkRows({ node }: { node: LiveLinkNode }) {
   return (
     <ul className="min-w-0 divide-y divide-edge face-app type-media-detail">
       {node.links.map((link) => (
-        <li key={link.id} className="flex min-w-0 items-start gap-2 py-1.5 first:pt-0 last:pb-0">
+        <li key={link.id} className="flex min-w-0 items-start gap-(--layout-gap) py-(--layout-compact) first:pt-0 last:pb-0">
           {link.tone && link.tone !== 'idle' && <LineMark tone={link.tone} />}
           <span className="min-w-0 flex-1">
             {link.target_kind === 'url' ? (
@@ -1710,7 +1710,7 @@ type NodePresentation = {
 /** The key cap of a bound node. A touch screen has no keys, so it shows only with a mouse. */
 function NodeKey({ shortcut }: { shortcut?: LiveShortcut }) {
   if (!shortcut) return null;
-  return <Kbd keyName={shortcut.key} pointerOnly className="ml-2 align-middle" />;
+  return <Kbd keyName={shortcut.key} pointerOnly className="ml-(--layout-sm) align-middle" />;
 }
 
 /** Wait this long after the last keystroke before a `change` goes out. */
@@ -1799,7 +1799,7 @@ function CardTile({
   const tone = node.tone ?? 'idle';
   const body = (
     <>
-      <span className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 items-center gap-(--layout-gap)">
         {node.tone && <ToneMark tone={tone} />}
         <span className="min-w-0 truncate type-media-copy emphasis-heading text-white">{node.title}</span>
         <NodeKey shortcut={shortcut} />
@@ -1817,7 +1817,7 @@ function CardTile({
     </>
   );
   // A card that takes a click uses the same frame and fill as other controls.
-  const frame = 'block w-full min-w-0 space-y-1 border border-edge-strong px-3 py-2.5 text-left';
+  const frame = 'block w-full min-w-0 space-y-(--layout-xs) border border-edge-strong px-(--layout-md) py-(--layout-control) text-left';
   if (!node.is_selectable) return <div className={frame}>{body}</div>;
   return (
     <ItemChoice
@@ -1838,7 +1838,7 @@ function CardTile({
         });
       }}
     >
-      <span className="block space-y-1">{body}</span>
+      <span className="block space-y-(--layout-xs)">{body}</span>
     </ItemChoice>
   );
 }
@@ -1937,7 +1937,7 @@ function ViewDialog({
   const close = () => void presentation.onActivate?.(node.id);
   const content = (
     <DialogContent title={node.label} subtitle={node.description} describeWithSubtitle onClose={close} manageFocus>
-      <div title={node.hint} className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+      <div title={node.hint} className="min-h-0 flex-1 overflow-auto p-(--layout-lg) sm:p-(--layout-xxl)">
         <ViewFlex>
           {node.children.map((child) => (
             <NodeCell key={child.id} node={child} load={load} onSelect={onSelect} presentation={presentation} />
@@ -2065,9 +2065,9 @@ function NodeBody({
         (node.start_line !== undefined || node.marks?.length ? (
           <NumberedCode {...node} />
         ) : (
-          <div className="min-w-0 border border-edge-strong bg-code px-3 py-2">
+          <div className="min-w-0 border border-edge-strong bg-code px-(--layout-md) py-(--layout-sm)">
             {node.language && (
-              <span className="block pb-1 face-app type-media-caption text-dialog-hint">
+              <span className="block pb-(--layout-xs) face-app type-media-caption text-dialog-hint">
                 {node.language}
               </span>
             )}
@@ -2081,7 +2081,7 @@ function NodeBody({
           </div>
         ))}
       {node.type === 'spinner' && (
-        <p className="flex items-center gap-2 face-app type-media-copy text-white">
+        <p className="flex items-center gap-(--layout-gap) face-app type-media-copy text-white">
           {node.is_active && !presentation.isSettled && (
             <Spinner pattern={node.variant} variant="accent" />
           )}
@@ -2108,7 +2108,7 @@ function NodeBody({
       {node.type === 'status' && <StatusRow node={node} action={statusAction} />}
       {node.type === 'progress' && <ProgressRow node={node} />}
       {node.type === 'progress' && statusAction && (
-        <div className="flex pt-4">{statusAction}</div>
+        <div className="flex pt-(--layout-lg)">{statusAction}</div>
       )}
       {node.type === 'tally' && <TallyBar {...node} />}
       {node.type === 'compare' && <CompareGrid rows={node.rows} />}
@@ -2161,7 +2161,7 @@ function NodeBody({
     </div>
   );
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0 space-y-(--layout-sm)">
       {isLiveInputNode(node) ? (
         <LiveInput node={node} presentation={presentation} isInline={compact} />
       ) : isDisclosure ? (
@@ -2461,10 +2461,10 @@ export function LiveViewPanel({
         <header
           className={
             embedded
-              ? 'flex min-h-9 min-w-0 items-center gap-2 mouse:min-h-7'
+              ? 'flex min-h-9 min-w-0 items-center gap-(--layout-gap) mouse:min-h-7'
               : inDialog
-                ? 'flex min-w-0 items-center gap-2 px-(--live-view-inset) pb-2'
-                : 'flex items-start gap-2 border-b border-edge-strong px-(--live-view-inset) py-2.5'
+                ? 'flex min-w-0 items-center gap-(--layout-gap) px-(--layout-live-inset) pb-(--layout-sm)'
+                : 'flex items-start gap-(--layout-gap) border-b border-edge-strong px-(--layout-live-inset) py-(--layout-control)'
           }
         >
           {embedded ? (
@@ -2494,7 +2494,7 @@ export function LiveViewPanel({
                   </span>
                 )}
                 {/* The stop follows the title and the description, never beside them. */}
-                {canInterrupt && <span className="flex pt-4">{stopButton}</span>}
+                {canInterrupt && <span className="flex pt-(--layout-lg)">{stopButton}</span>}
               </span>
             )
           )}
@@ -2540,8 +2540,8 @@ export function LiveViewPanel({
         )}
         {!isSettled && isArmed && onInterrupt && (
           <form
-            className={`flex flex-wrap items-center gap-x-2 gap-y-5 py-2 ${
-              embedded ? '' : 'px-(--live-view-inset)'
+            className={`flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xl) py-(--layout-sm) ${
+              embedded ? '' : 'px-(--layout-live-inset)'
             }`}
             onSubmit={(event) => {
               event.preventDefault();
@@ -2577,8 +2577,8 @@ export function LiveViewPanel({
         )}
         {error && (
           <p
-            className={`py-2 face-app type-media-detail text-err ${
-              embedded ? '' : 'px-(--live-view-inset)'
+            className={`py-(--layout-sm) face-app type-media-detail text-err ${
+              embedded ? '' : 'px-(--layout-live-inset)'
             }`}
           >
             {error}
@@ -2592,15 +2592,15 @@ export function LiveViewPanel({
             each pair fenced the run into a stack of boxes. Only the log, the secondary
             reading, keeps a rule above it. */}
         {!embedded && (
-          <ul className={`space-y-6 ${inDialog ? 'pt-2 pb-4' : 'py-4'}`}>
+          <ul className={`space-y-(--layout-xxl) ${inDialog ? 'pt-(--layout-sm) pb-(--layout-lg)' : 'py-(--layout-lg)'}`}>
             {nodes.map((node, index) => {
               if (inBand.has(node.id)) return null;
               return (
                 <li
                   key={node.id}
-                  className={`min-w-0 ${node.type === 'divider' || node.type === 'diff' ? '' : 'px-(--live-view-inset)'} ${
+                  className={`min-w-0 ${node.type === 'divider' || node.type === 'diff' ? '' : 'px-(--layout-live-inset)'} ${
                     node.type === 'log' && index > 0
-                      ? 'relative pt-4 before:absolute before:inset-x-(--live-view-inset) before:top-0 before:border-t before:border-edge-strong'
+                      ? 'relative pt-(--layout-lg) before:absolute before:inset-x-(--layout-live-inset) before:top-0 before:border-t before:border-edge-strong'
                       : ''
                   }`}
                 >
@@ -2664,7 +2664,7 @@ function OpenedRun({
       }
       onClose={onClose}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto py-(--layout-md)">
         <LiveViewPanel {...panel} inDialog />
       </div>
     </RunDialog>
@@ -2739,7 +2739,7 @@ export function RunDialog({
         closeLabel={closeLabel}
         onClose={onClose}
       >
-        {/* The run keeps the band's rail: each node brings its own `--live-view-inset`, so
+        {/* The run keeps the band's rail: each node brings its own `--layout-live-inset`, so
             a second gutter here doubled the side margin on a phone (user report). */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </DialogContent>

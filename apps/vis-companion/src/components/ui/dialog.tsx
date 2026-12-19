@@ -85,7 +85,7 @@ const DialogLayer = forwardRef<HTMLDivElement, DialogLayerProps>(function Dialog
       data-screen={variant === 'screen' || undefined}
       className={cn(
         position,
-        'inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pl-[max(1rem,env(safe-area-inset-left))] sm:pr-[max(1rem,env(safe-area-inset-right))] sm:pt-[max(1rem,env(safe-area-inset-top))]',
+        'inset-0 z-50 flex justify-center transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:pb-(--layout-safe-bottom-lg) sm:pl-(--layout-safe-left-lg) sm:pr-(--layout-safe-right-lg) sm:pt-(--layout-safe-top-lg)',
         stopsAtContent ? 'items-end' : 'items-stretch',
         variant === 'screen' && 'sm:p-0',
         className,
@@ -147,14 +147,14 @@ export const DialogPaneHeader = forwardRef<HTMLElement, DialogPaneHeaderProps>(f
       {...props}
       ref={ref}
       data-slot="dialog-pane-header"
-      className={cn('pane-header flex shrink-0 items-center gap-1 px-2 text-fg', wrapActions ? 'app-header-wrap min-h-13' : 'h-13', className)}
+      className={cn('pane-header flex shrink-0 items-center gap-(--layout-xs) px-(--layout-sm) text-fg', wrapActions ? 'app-header-wrap min-h-13' : 'h-13', className)}
     >
       {leading}
-      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-md bg-hover px-2 type-pane-title rhythm-row emphasis-label">
+      <DialogTitle className="pane-header-title flex h-6 min-w-0 shrink items-center rounded-md bg-hover px-(--layout-sm) type-pane-title rhythm-row emphasis-label">
         <span className={wrapActions ? '[overflow-wrap:anywhere]' : 'truncate'}>{title}</span>
       </DialogTitle>
       {subtitle && (
-        <div className="pane-header-title min-w-0 truncate px-1 type-pane-title rhythm-row text-dialog-hint">{subtitle}</div>
+        <div className="pane-header-title min-w-0 truncate px-(--layout-xs) type-pane-title rhythm-row text-dialog-hint">{subtitle}</div>
       )}
       <span className="flex-1" />
       {actions}
@@ -234,7 +234,7 @@ export const DialogHeader = forwardRef<HTMLElement, DialogHeaderProps>(function 
     >
       {isCloseLeading && close}
       {leading}
-      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-1', !isCloseLeading && LIST_EDGE, band && 'flex items-center text-foreground')}>
+      <div data-tauri-drag-region={isWindowTop || undefined} className={cn('min-w-0 flex-1 self-center py-(--layout-xs)', !isCloseLeading && LIST_EDGE, band && 'flex items-center text-foreground')}>
         {/* File names use one row. Questions can wrap to three. */}
         <DialogTitle
           id={titleId}
@@ -341,8 +341,8 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
       onKeyDown={manageFocus ? dialogKey : onKeyDown}
       className={cn(
         'flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-t border-accent bg-panel',
-        !isContentSheet && 'pt-[env(safe-area-inset-top)]',
-        'pb-[env(safe-area-inset-bottom)] transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2',
+        !isContentSheet && 'pt-(--layout-safe-top)',
+        'pb-(--layout-safe-bottom) transition-[opacity,transform,translate,scale,rotate] duration-300 ease-[cubic-bezier(0.22,0.61,0.36,1)] starting:translate-y-full starting:opacity-0 motion-reduce:transition-none sm:border sm:border-dialog-edge sm:pt-0 sm:pb-0 sm:shadow-float sm:duration-200 sm:starting:translate-y-2',
         isScreen && 'sm:border-0 sm:shadow-none',
         manageFocus && 'outline-none',
         wrapActions && 'app-header-container',
@@ -366,7 +366,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
         {children}
       </div>
       {footer && (
-        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-4 py-2 face-app type-control-caption text-dialog-hint">
+        <footer className="shrink-0 border-t border-edge-strong bg-panel-2 px-(--layout-lg) py-(--layout-sm) face-app type-control-caption text-dialog-hint">
           {footer}
         </footer>
       )}

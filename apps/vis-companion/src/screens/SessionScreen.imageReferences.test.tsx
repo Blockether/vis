@@ -110,7 +110,7 @@ it("anchors the caret in editable text after a pasted image and its visual space
   await pasteImage();
   const chip = field.querySelector("[data-mark]")!;
   const selection = document.getSelection()!;
-  expect(chip.classList.contains("pr-[1ch]")).toBe(true);
+  expect(chip.classList.contains("pr-(--layout-character)")).toBe(true);
   expect(selection.anchorNode).toBeInstanceOf(Text);
   expect(chip.nextSibling?.contains(selection.anchorNode)).toBe(true);
   expect(field.selectionStart).toBe("[IMAGE #1]".length);

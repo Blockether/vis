@@ -106,7 +106,7 @@ interface MessagesProps {
 function Messages({ messages }: MessagesProps) {
   if (messages.length === 0) return null;
   return (
-    <ol className="space-y-2">
+    <ol className="space-y-(--layout-sm)">
       {messages.map((message) => (
         <li key={message.id} className="min-w-0" data-message-id={message.id}>
           <span className="block face-app type-detail emphasis-strong text-dialog-foreground">
@@ -148,7 +148,7 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
   };
   return (
     <section
-      className="comment-panel space-y-2"
+      className="comment-panel space-y-(--layout-sm)"
       aria-label={title ?? 'Thread'}
       data-thread-id={thread.id}
     >
@@ -178,7 +178,7 @@ function ThreadBlock({ thread, nodeId, actions, title }: ThreadBlockProps) {
         />
       ) : (
         canEdit && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-(--layout-gap)">
             <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
               {!isAdded ? 'Add to message' : isFinding ? 'Edit note' : 'Edit'}
             </Button>
@@ -472,7 +472,7 @@ function LineThreads({ lines, model }: LineThreadsProps) {
   return (
     <tr>
       <td colSpan={model.split ? 4 : 2} className="p-0">
-        <div className="diff-threads space-y-2 px-2 py-2">
+        <div className="diff-threads space-y-(--layout-sm) px-(--layout-sm) py-(--layout-sm)">
           {threads.map((thread) => (
             <ThreadBlock
               key={thread.id}
@@ -619,7 +619,7 @@ interface DiffStatProps {
 function DiffStat({ additions, deletions, isFile = false }: DiffStatProps) {
   const both = !isFile || additions === deletions || (additions > 0 && deletions > 0);
   return (
-    <span className="diff-stat flex shrink-0 items-center gap-1 face-app figures-table">
+    <span className="diff-stat flex shrink-0 items-center gap-(--layout-xs) face-app figures-table">
       {(both || deletions > 0) && <span className="text-err-ink">-{deletions}</span>}
       {(both || additions > 0) && <span className="text-ok-ink">+{additions}</span>}
     </span>
@@ -1299,7 +1299,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
     <div
       ref={container}
       tabIndex={0}
-      className="app-diff min-w-0 space-y-3 app-focus-ring"
+      className="app-diff min-w-0 space-y-(--layout-md) app-focus-ring"
       data-wrap={wrap}
       data-split={split}
       data-dragging={isDragging || undefined}
@@ -1368,7 +1368,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                   nativeClick
                   // The tree stylesheet gives folder rows their mark.
                   className="diff-tree-folder app-focus-ring"
-                  style={{ paddingLeft: 8 + row.depth * 12 }}
+                  style={{ paddingLeft: `calc(var(--layout-sm) + ${row.depth} * var(--layout-md))` }}
                 >
                   <ChevronIcon open={!treeFolded.has(row.key)} className="size-3" />
                   {row.name}
@@ -1383,7 +1383,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
                   nativeClick
                   // The tree stylesheet marks the current file.
                   className={cn('diff-tree-file app-focus-ring', `diff-tree-${fileChange(row.file)}`)}
-                  style={{ paddingLeft: 8 + row.depth * 12 }}
+                  style={{ paddingLeft: `calc(var(--layout-sm) + ${row.depth} * var(--layout-md))` }}
                   onClick={() => {
                     setPickedFile(row.file.path);
                     setFolded((held) => {
@@ -1427,7 +1427,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
               <FileHeader file={file} canFold={canFold(file)} isOpen={!folded.has(file.path)} onToggle={() => toggle(file.path)} />
               <CollapsibleContent open={!folded.has(file.path)}>{() => (<>
               {previews.get(file.path)?.map((preview, at) => (
-                <div key={`${preview.id}:${at}`} className="p-2">
+                <div key={`${preview.id}:${at}`} className="p-(--layout-sm)">
                   {preview.type === 'image' ? <ImageNodeView node={preview} /> : <MediaNodeView node={preview} />}
                 </div>
               ))}
@@ -1502,7 +1502,7 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
         </div>
       </div>
       {elsewhere.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-(--layout-sm)">
           {elsewhere.map((thread) => (
             <ThreadBlock key={thread.id} thread={thread} nodeId={node.id} actions={actions} />
           ))}
@@ -1711,7 +1711,7 @@ function DiffToolbar({
           onClick={onFind}
         />
         {actionsSlot ? createPortal(
-          <div className="flex items-center gap-2 text-dialog-hint [&_button]:grid [&_button]:size-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:p-0 [&_button:enabled:hover]:bg-hover [&_button:enabled:hover]:text-white">
+          <div className="flex items-center gap-(--layout-gap) text-dialog-hint [&_button]:grid [&_button]:size-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:p-0 [&_button:enabled:hover]:bg-hover [&_button:enabled:hover]:text-white">
             {[...iconActions, ...iconMenus].map((node) => <DiffCommand key={node.id} node={node} commands={commands} />)}
           </div>, actionsSlot,
         ) : iconActions.map((node) => (

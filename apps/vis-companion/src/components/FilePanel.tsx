@@ -57,11 +57,11 @@ function FilePathBar({
   if (!onClose && !folder && line === undefined) return null;
   return (
     <div className={cn(
-      "flex min-h-8 shrink-0 items-center gap-2 border-b border-edge face-app type-badge mouse:min-h-7",
-      onClose && children ? "pl-0" : "pl-3",
-      onClose ? "pr-0" : "pr-2",
+      "flex min-h-8 shrink-0 items-center gap-(--layout-gap) border-b border-edge face-app type-badge mouse:min-h-7",
+      onClose && children ? "pl-0" : "pl-(--layout-md)",
+      onClose ? "pr-0" : "pr-(--layout-sm)",
     )}>
-      <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center gap-(--layout-xs)">
         {children}
         <p className="flex min-w-0 items-baseline" title={homeifyPath(path)}>
           <span className="min-w-0 truncate text-dialog-hint [direction:rtl]">
@@ -69,7 +69,7 @@ function FilePathBar({
           </span>
           {onClose && <span className="truncate emphasis-heading text-white">{name}</span>}
           {line !== undefined && (
-            <span className="ml-2 shrink-0 figures-table text-accent-ink">
+            <span className="ml-(--layout-sm) shrink-0 figures-table text-accent-ink">
               L{line}
             </span>
           )}
@@ -161,7 +161,7 @@ export function SessionFileView({
       >
         {onClose && toggle}
       </FilePathBar>
-      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-1 face-app type-badge")}>
+      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", preview ? "bg-panel" : "bg-code py-(--layout-xs) face-app type-badge")}>
         <FileBody
           client={client}
           path={file.path}
@@ -306,7 +306,7 @@ export function FilePanel({
       className="flex h-full min-h-0 min-w-0 flex-col border-t border-edge-strong bg-panel"
     >
       {/* A low bar: the file gets the room. */}
-      <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-[max(0.25rem,env(safe-area-inset-right))] mouse:min-h-8">
+      <div className="flex min-h-9 shrink-0 items-stretch border-b border-edge-strong pr-(--layout-safe-right-xs) mouse:min-h-8">
         {tabArrow(true)}
         <div className="relative min-w-0 flex-1">
           <div
@@ -338,7 +338,7 @@ export function FilePanel({
                     aria-selected={isSelected}
                     tabIndex={isSelected ? 0 : -1}
                     title={homeifyPath(file.path)}
-                    className="flex h-full min-w-0 items-center gap-1 pl-2 face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    className="flex h-full min-w-0 items-center gap-(--layout-xs) pl-(--layout-sm) face-app type-caption focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
                     onClick={() => onSelect(file.path)}
                   >
                     <FileTypeIcon path={file.path} className="size-3" />
@@ -420,7 +420,7 @@ export function FilePanel({
       )}
       {/* The comments wait at the foot, so the tabs keep the bar. */}
       {onPrompt && comments.length > 0 && (
-        <div className="flex min-h-9 shrink-0 items-center gap-3 border-t border-edge-strong pl-3 pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] mouse:min-h-8">
+        <div className="flex min-h-9 shrink-0 items-center gap-(--layout-md) border-t border-edge-strong pl-(--layout-md) pr-(--layout-safe-right-md) pb-(--layout-safe-bottom) mouse:min-h-8">
           <p className="min-w-0 flex-1 truncate face-app type-caption text-dialog-hint">
             {comments.length === 1
               ? "1 comment"

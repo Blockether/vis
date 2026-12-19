@@ -244,7 +244,7 @@ export const PdfReader = memo(function PdfReader({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-input">
         <div
           ref={viewportRef}
-          className={`relative grid min-h-0 flex-1 cursor-grab place-items-center p-2 pb-14 active:cursor-grabbing sm:p-4 sm:pb-16 ${ZOOM_FRAME_CLASS}`}
+          className={`relative grid min-h-0 flex-1 cursor-grab place-items-center p-(--layout-sm) pb-(--layout-tray) active:cursor-grabbing sm:p-(--layout-lg) sm:pb-(--layout-panel) ${ZOOM_FRAME_CLASS}`}
           {...handlers}
         >
           {rendered ? (
@@ -271,7 +271,7 @@ export const PdfReader = memo(function PdfReader({
         </span>
         <nav
           aria-label={`Pages of ${name}`}
-          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 border border-dialog-edge bg-panel p-0.5 face-app type-document-badge text-white shadow-float"
+          className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-(--layout-hairline) border border-dialog-edge bg-panel p-(--layout-hairline) face-app type-document-badge text-white shadow-float"
         >
           <span className="hidden mouse:contents">
             <Button variant="pdf-pager" aria-label="Previous page" title="Previous page" disabled={page <= 1} onClick={() => turn(-1)}>
@@ -279,7 +279,7 @@ export const PdfReader = memo(function PdfReader({
             </Button>
           </span>
           <span
-            className="box-content px-2 py-1.5 text-center figures-table mouse:px-1 mouse:py-0"
+            className="box-content px-(--layout-sm) py-(--layout-compact) text-center figures-table mouse:px-(--layout-xs) mouse:py-0"
             style={{ minWidth: positionWidth }}
           >
             {position}
