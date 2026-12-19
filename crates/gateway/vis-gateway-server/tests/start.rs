@@ -2108,14 +2108,24 @@ fn start_ready(root: &std::path::Path, root_dir: &std::path::Path) -> (Child, u1
 }
 
 fn start_command(
+    command: Command,
+    root: &std::path::Path,
+    root_dir: &std::path::Path,
+) -> (Child, u16) {
+    start_with_auth(command, root, root_dir, false)
+}
+
+fn start_with_auth(
     mut command: Command,
     root: &std::path::Path,
     root_dir: &std::path::Path,
+    require_token: bool,
 ) -> (Child, u16) {
     let mut daemon = command
         .current_dir(root_dir)
         .env("VIS_GATEWAY_RESOURCES", root)
         .args(["gateway", "start", "--host", "127.0.0.1", "--port", "0"])
+        .args(require_token.then_some("--require-token"))
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -2135,11 +2145,20 @@ fn start_command(
         .trim()
         .parse()
         .unwrap();
+    let auth = if require_token {
+        let Ok(token) = fs::read_to_string(root.join("vis-home/gateway.token")) else {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+            panic!("missing test token");
+        };
+        format!("Authorization: Bearer {}\r\n", token.trim())
+    } else {
+        String::new()
+    };
+    let probe =
+        format!("GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{auth}\r\n");
     for _ in 0..200 {
-        let wire = exchange(
-            port,
-            b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        );
+        let wire = exchange(port, probe.as_bytes());
         if wire.starts_with("HTTP/1.1 200 ") {
             return (daemon, port);
         }

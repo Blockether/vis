@@ -78,6 +78,63 @@ fn stop(test: &mut TestHome) {
     test.daemon = None;
 }
 
+// Run only while the installation is still uncommitted. Read the token
+// from the isolated home, never from the launcher or the user's environment.
+fn legacy_access(test: &mut TestHome, project: &Path, sid: &str) -> [u8; 32] {
+    let (daemon, port) = super::start_with_auth(super::cli(&test.root), &test.root, project, true);
+    test.daemon = Some(daemon);
+    let saved = fs::read_to_string(test.root.join("vis-home/gateway.token")).unwrap();
+    let token = saved.trim();
+    assert!(!token.is_empty());
+    let request = |header: &str| {
+        super::exchange(port, format!("GET /v1/sessions/{sid} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-Vis-Protocol: 25\r\n{header}\r\n").as_bytes())
+    };
+    assert!(request("").starts_with("HTTP/1.1 401 "));
+    assert!(request(&format!("Authorization: Bearer {token}\r\n")).starts_with("HTTP/1.1 200 "));
+    stop(test);
+    vis_codec::etag::sha256(token.as_bytes())
+}
+
+fn check_private_read(committed: &Activation, inventory: &Value, session: &Value) {
+    use std::collections::BTreeMap;
+    use vis_gateway_core::membership::{Action, Actor, Role, allows};
+    let gateway = json!(committed.installation.gateway.as_bytes()).to_string();
+    let owner = json!(committed.installation.owner.unwrap().as_bytes()).to_string();
+    let project = inventory["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == session["project"])
+        .unwrap();
+    assert!(
+        inventory["groups"]
+            .as_array()
+            .unwrap()
+            .contains(&json!([session["group"], project["id"]]))
+    );
+    for resource in [project, session] {
+        let subject = resource["owner"]["Installation"].to_string();
+        let read = Action::ReadPrivate {
+            gateway: &gateway,
+            owner: &subject,
+        };
+        for role in [Role::Member, Role::Guest, Role::Admin] {
+            let members = BTreeMap::from([(owner.as_str(), Role::Owner), ("new", role)]);
+            let permitted = |actor| allows(&gateway, &members, actor, read);
+            assert!(permitted(Actor::User {
+                audience: &gateway,
+                subject: &owner
+            }));
+            assert!(!permitted(Actor::User {
+                audience: &gateway,
+                subject: "new"
+            }));
+            assert!(!permitted(Actor::Unidentified));
+            assert!(!permitted(Actor::MachineOperator));
+        }
+    }
+}
+
 #[test]
 fn existing_project_survives_restart_and_interrupted_activation() {
     let root = std::env::temp_dir()
@@ -147,6 +204,7 @@ fn existing_project_survives_restart_and_interrupted_activation() {
     };
     check(port);
     stop(&mut test);
+    let token_digest = legacy_access(&mut test, &project, sid);
     let pending = home.join("activation.pending");
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
     let pins = home.join("installation.pins");
@@ -173,6 +231,7 @@ fn existing_project_survives_restart_and_interrupted_activation() {
             })
             .collect::<Vec<_>>()
     };
+    let token_path = home.join("gateway.token");
     for interrupted in [false, true] {
         assert!(!pending.exists() && !pins.exists() && keys.iter().all(|p| !p.exists()));
         if interrupted {
@@ -180,6 +239,17 @@ fn existing_project_survives_restart_and_interrupted_activation() {
             assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
             assert_eq!(staged().len(), 1);
             assert!(trial(&mut host, false).is_err());
+            // Rebuild from the same frozen database and slots, without the
+            // legacy token or a previous manifest available for reuse.
+            let path = staged().pop().unwrap();
+            let digest = vis_codec::etag::sha256(&fs::read(&path).unwrap());
+            let saved = test.root.join("saved-token");
+            fs::rename(&token_path, &saved).unwrap();
+            fs::remove_file(&path).unwrap();
+            assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
+            assert_eq!(staged(), [path.clone()]);
+            assert_eq!(vis_codec::etag::sha256(&fs::read(path).unwrap()), digest);
+            fs::rename(saved, &token_path).unwrap();
         }
         let snapshot = || {
             [&pending, &keys[0], &keys[1]].map(|p| vis_codec::etag::sha256(&fs::read(p).unwrap()))
@@ -191,6 +261,7 @@ fn existing_project_survives_restart_and_interrupted_activation() {
         stop(&mut test);
         assert!(!pins.exists());
         if let Some(before) = before {
+            assert_eq!(legacy_access(&mut test, &project, sid), token_digest);
             assert_eq!(snapshot(), before);
         }
     }
@@ -224,6 +295,14 @@ fn existing_project_survives_restart_and_interrupted_activation() {
         session["owner"]["Installation"],
         json!(committed.installation.gateway.as_bytes())
     );
+    check_private_read(&committed, inventory, session);
+    // The committed mapping must not depend on possession of the old token.
+    let legacy = fs::read_to_string(&token_path).unwrap();
+    let token = legacy.trim().as_bytes();
+    assert_eq!(vis_codec::etag::sha256(token), token_digest);
+    assert!(!data.windows(token.len()).any(|window| window == token));
+    fs::remove_file(token_path).unwrap();
+    assert_eq!(trial(&mut host, false), Ok(committed));
     let mut wrong = committed;
     wrong.installation.owner = Some(committed.installation.gateway);
     assert!(host.migration.verify(&wrong).is_err());
