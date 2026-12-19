@@ -169,6 +169,13 @@ fn protected_descriptors_are_closed_at_exec() {
     };
     let g = PathBuf::from(std::env::var_os("VIS_HOME").unwrap());
     let h = g.with_file_name("human");
+    if stage == "first" {
+        assert!(service(&g, Some(&h), true).start(|_| Ok(())).is_err());
+        for dir in [&g, &h] {
+            assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+        }
+        service(&g, Some(&h), true).provision().unwrap();
+    }
     let host = service(&g, Some(&h), stage == "first");
     let fds = [
         host.gateway.pipe.as_raw_fd(),

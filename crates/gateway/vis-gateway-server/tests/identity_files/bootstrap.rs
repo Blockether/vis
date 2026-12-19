@@ -293,6 +293,12 @@ fn startup_mode_never_overrides_the_host_or_pins() {
     assert!(run(true, Remote).is_err());
     assert!(run(false, Local).is_err());
     assert_eq!(fs::read_dir(&g.0).unwrap().count(), 0);
+    assert!(run(true, Auto).is_err());
+    assert!(run(true, Local).is_err());
+    assert!(run(false, Remote).is_err());
+    assert_eq!(fs::read_dir(&g.0).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&h.0).unwrap().count(), 0);
+    disk(&g, Some(&h), true).unwrap();
     assert!(run(true, Auto).unwrap().is_none());
     let first = disk(&g, Some(&h), false).unwrap();
     assert!(run(true, Local).unwrap().is_none());

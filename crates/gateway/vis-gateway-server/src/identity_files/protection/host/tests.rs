@@ -92,6 +92,15 @@ impl Host {
             .unwrap();
         file.write_all(&serde_json::to_vec(&data).unwrap()).unwrap();
     }
+    fn provision(&self) {
+        with_host(
+            &self.root,
+            &self.home,
+            |_| Ok(&self.vault),
+            |host| host.open(&self.home, KeyStore::Platform),
+        )
+        .unwrap();
+    }
     fn start(&self, mode: IdentityMode) -> Result<Lease, StoreError> {
         launch(&self.root, &self.home, mode, KeyStore::Auto, |group| {
             Platform::private_group(group)?;
@@ -101,7 +110,7 @@ impl Host {
 }
 
 #[test]
-fn first_start_and_local_upgrade_create_one_distinct_pair() {
+fn explicit_provisioning_creates_one_distinct_pair() {
     for upgrade in [false, true] {
         let host = Host::new(if upgrade { "upgrade" } else { "fresh" });
         let legacy = host.home.join("vis.mdb");
@@ -110,6 +119,7 @@ fn first_start_and_local_upgrade_create_one_distinct_pair() {
         }
         host.grant(true, true);
         assert!(host.start(IdentityMode::Remote).is_err());
+        host.provision();
         assert!(host.start(IdentityMode::Auto).unwrap().is_none());
         let snapshot = || {
             [
@@ -142,6 +152,7 @@ fn disabled_rejects_surviving_platform_items_after_disk_loss() {
         let host = Host::new(if local { "lost-local" } else { "lost-remote" });
         host.grant(local, true);
         assert!(host.start(IdentityMode::Disabled).unwrap().is_some());
+        host.provision();
         assert!(host.start(IdentityMode::Auto).unwrap().is_none());
         fs::remove_file(host.root.join("installation.pins")).unwrap();
         for path in [&host.root, &host.owner]
@@ -168,6 +179,7 @@ fn remote_never_uses_an_owner_or_becomes_local() {
     let host = Host::new("remote");
     host.grant(false, true);
     assert!(host.start(IdentityMode::Local).is_err());
+    host.provision();
     assert!(host.start(IdentityMode::Auto).unwrap().is_none());
     assert!(host.start(IdentityMode::Remote).unwrap().is_none());
     host.grant(true, true);

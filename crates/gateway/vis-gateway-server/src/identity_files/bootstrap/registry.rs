@@ -99,7 +99,8 @@ impl Startup<'_> {
         result
     }
 
-    /// The caller must retain the disabled-mode lease until shutdown.
+    /// Service startup only reopens pinned identities. A first-use grant is
+    /// not consent to enroll. Retain the disabled-mode lease until shutdown.
     #[must_use = "retain the lease for the lifetime of the server"]
     pub fn start(
         &self,
@@ -139,7 +140,7 @@ impl Startup<'_> {
             }
             IdentityMode::Local | IdentityMode::Remote | IdentityMode::Auto => {}
         }
-        self.open(home, store).map(|_| None)
+        self.open_with(home, store, false).map(|_| None)
     }
 
     fn lock_slots(&self) -> Result<(File, Option<File>), StoreError> {
@@ -169,12 +170,23 @@ impl Startup<'_> {
         })
     }
 
+    /// Trusted host operation. Only allow first use after explicit authorization
+    /// for the chosen store, never from service arguments or an upgrade.
     pub fn open(&self, home: &Path, store: KeyStore) -> Result<Installation, StoreError> {
+        self.open_with(home, store, self.allow_first_use)
+    }
+
+    fn open_with(
+        &self,
+        home: &Path,
+        store: KeyStore,
+        first: bool,
+    ) -> Result<Installation, StoreError> {
         if !home.is_absolute() || home != self.home {
             return Err(Conflict);
         }
         let (gateway, _owner) = self.lock_slots()?;
-        self.open_locked(&gateway, store, self.allow_first_use)
+        self.open_locked(&gateway, store, first)
     }
 
     // The headless host has already checked its home. Never retain delivered

@@ -37,13 +37,23 @@ fn snapshot(host: &Host) -> BTreeMap<PathBuf, Vec<u8>> {
         .collect()
 }
 
-fn denied(host: &Host, mode: IdentityMode, owner_only: bool, expected_reads: usize) {
+fn denied(host: &Host, mode: Option<IdentityMode>, owner_only: bool, expected_reads: usize) {
     let vault = Denied {
         reads: Cell::new(0),
         owner_only,
     };
     let before = snapshot(host);
-    let result = launch(&host.root, &host.home, mode, KeyStore::Auto, |_| Ok(&vault));
+    let result = match mode {
+        Some(mode) => {
+            launch(&host.root, &host.home, mode, KeyStore::Auto, |_| Ok(&vault)).map(drop)
+        }
+        None => with_host(
+            &host.root,
+            &host.home,
+            |_| Ok(&vault),
+            |startup| startup.open(&host.home, KeyStore::Platform).map(drop),
+        ),
+    };
     assert_eq!(vault.reads.get(), expected_reads);
     if expected_reads == 0 {
         assert!(matches!(result, Err(Conflict)));
@@ -116,6 +126,32 @@ fn disabled_only_checks_presence_before_enrollment() {
 }
 
 #[test]
+fn startup_cannot_provision_from_a_first_use_grant() {
+    for (local, mode) in [(true, Local), (false, Remote)] {
+        let host = Host::new("no-auto-enrollment");
+        host.grant(local, true);
+        for upgrade in [false, true] {
+            if upgrade {
+                fs::write(host.home.join("vis.mdb"), b"existing installation").unwrap();
+            }
+            for selected in [Auto, mode] {
+                for store in [KeyStore::Auto, KeyStore::Platform] {
+                    let before = snapshot(&host);
+                    let vault = Denied {
+                        reads: Cell::new(0),
+                        owner_only: false,
+                    };
+                    let result = launch(&host.root, &host.home, selected, store, |_| Ok(&vault));
+                    assert_eq!(vault.reads.get(), 0);
+                    assert!(result.is_err());
+                    assert_eq!(snapshot(&host), before);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn unattended_first_use_upgrade_and_restart() {
     for (local, mode, wrong) in [(true, Local, Remote), (false, Remote, Local)] {
         for upgrade in [false, true] {
@@ -126,17 +162,18 @@ fn unattended_first_use_upgrade_and_restart() {
                     fs::write(&legacy, b"existing installation").unwrap();
                 }
                 host.grant(local, true);
-                denied(&host, wrong, false, 0);
-                denied(&host, selected, false, 1);
+                denied(&host, Some(wrong), false, 0);
+                denied(&host, None, false, 1);
                 if local {
-                    denied(&host, selected, true, 2);
+                    denied(&host, None, true, 2);
                 }
+                host.provision();
                 assert!(host.start(selected).unwrap().is_none());
-                denied(&host, Disabled, false, 0);
+                denied(&host, Some(Disabled), false, 0);
                 host.grant(local, false);
                 let enrolled = snapshot(&host);
-                denied(&host, selected, false, 1);
-                denied(&host, Disabled, false, 0);
+                denied(&host, Some(selected), false, 1);
+                denied(&host, Some(Disabled), false, 0);
                 assert!(host.start(selected).unwrap().is_none());
                 assert_eq!(snapshot(&host), enrolled);
                 assert_eq!(host.vault.0.borrow().len(), if local { 2 } else { 1 });

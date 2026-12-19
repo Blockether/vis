@@ -3,10 +3,12 @@
 //! the pre-provisioned gateway slot (0700), outside the gateway data home.
 //! A trusted installer writes host.json (0600) only after checking for prior
 //! ownership and remote enrollment. The host protects this state from rollback.
+//! Configure the launcher only for a prepared host. A missing grant or pins
+//! cannot turn that host into a normal unconfigured installation.
 //! Example for a signed Mac host (use a unique installation ID and private group):
 //! ```json
 //! {"home":"/Users/example/.vis","installation":"example-installation",
-//!  "group":"A123456789.org.example.vis","allow_first_use":true,
+//!  "group":"A123456789.org.example.vis","allow_first_use":false,
 //!  "mode":"local","owner":"/Users/example/.vis-owner"}
 //! ```
 //! The owner slot must also be pre-provisioned. Remote uses mode remote with
@@ -120,6 +122,15 @@ fn launch<V: Vault>(
     store: KeyStore,
     platform: impl FnOnce(&str) -> Result<V, StoreError>,
 ) -> Result<Lease, StoreError> {
+    with_host(root, home, platform, |host| host.start(home, mode, store))
+}
+
+fn with_host<V: Vault, T>(
+    root: &Path,
+    home: &Path,
+    platform: impl FnOnce(&str) -> Result<V, StoreError>,
+    action: impl FnOnce(Startup<'_>) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
     let gateway = LocalFiles::open(root, Custodian::Gateway)?;
     let grant = Grant::read(&gateway)?;
     grant.check(root, home)?;
@@ -140,7 +151,7 @@ fn launch<V: Vault>(
             Ok::<_, StoreError>((files, bind(Custodian::Human)?))
         })
         .transpose()?;
-    Startup {
+    action(Startup {
         home: &grant.home,
         gateway: HostSlot {
             files: &gateway,
@@ -150,6 +161,5 @@ fn launch<V: Vault>(
             .as_ref()
             .map(|(files, secrets)| HostSlot { files, secrets }),
         allow_first_use: grant.allow_first_use,
-    }
-    .start(home, mode, store)
+    })
 }

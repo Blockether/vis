@@ -193,15 +193,24 @@ impl Headless<'_> {
         .try_open_external()
     }
 
+    /// Separate supervisor operation after explicit authorization for external
+    /// key storage. Supply fresh pipes to run the service after provisioning.
+    pub fn provision(self) -> Result<Installation, StoreError> {
+        self.protect()?;
+        let home = self.home;
+        self.open(home, IdentityMode::Auto, KeyStore::External)
+    }
+
     // Consume all input before CLI dispatch, including login environment probes.
     // Never hand the continuation a key, pipe or borrowed secret.
-    fn start(self, next: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    fn start(mut self, next: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let denied = || io::Error::other("identity startup failed");
         self.protect().map_err(|_| denied())?;
         let home = self.home;
         if std::env::var_os("VIS_HOME").as_deref() != Some(home.as_os_str()) {
             return Err(denied());
         }
+        self.allow_first_use = false;
         self.open(home, IdentityMode::Auto, KeyStore::External)
             .map_err(|_| denied())?;
         next(home)
