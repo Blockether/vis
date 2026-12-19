@@ -655,6 +655,24 @@ describe('a mouse while the pen is out', () => {
     expect(viewport).toHaveClass('bg-edge-strong/80');
   });
 
+  it('uses the viewer close button to cancel redraw before closing the picture', () => {
+    const close = vi.fn();
+    act(() => root.render(<ImageViewer src="blob:picture" name="chart.png" onApply={() => undefined} onClose={close} />));
+    drawStroke();
+    selectMark();
+    const button = control('Close chart.png');
+    act(() => control('Selection actions').click());
+    act(() => control('Edit stroke').click());
+    expect(control('Cancel redraw')).toBe(button);
+    expect(document.body).not.toHaveTextContent('Draw to replace stroke');
+    act(() => button.click());
+    expect(close).not.toHaveBeenCalled();
+    expect(control('Selection actions')).toBeVisible();
+    expect(control('Close chart.png')).toBe(button);
+    act(() => button.click());
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('redraws a selected stroke in its own colour and undoes the replacement in one step', () => {
     drawStroke();
     selectMark();

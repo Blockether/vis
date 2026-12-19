@@ -593,14 +593,6 @@ export function ImageViewer({
           <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
             onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
         )}
-        {redrawing && (
-          <div className="pointer-events-none absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-(--layout-sm) whitespace-nowrap bg-menu px-(--layout-md) py-(--layout-xs) type-control-detail">
-            <span role="status">Draw to replace stroke</span>
-            <Button nativeClick size="icon" variant="ghost" className="pointer-events-auto" aria-label="Cancel redraw" onClick={() => setPanel(null)}>
-              <CloseIcon className="size-4" />
-            </Button>
-          </div>
-        )}
         {selection && panel !== 'sample' && !redrawing && (
           <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
             isText={selection.fontSize !== undefined}
@@ -623,7 +615,10 @@ export function ImageViewer({
               data-slot="viewer-bar"
               className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg) [&>*]:pointer-events-auto"
             >
-              <Button size="icon" variant="ghost" aria-label={`Close ${shown.name}`} title="Close" onClick={onClose}>
+              <Button size="icon" variant="ghost"
+                aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
+                title={redrawing ? 'Cancel redraw' : 'Close'}
+                onClick={redrawing ? () => setPanel(null) : onClose}>
                 <CloseIcon className="size-4" />
               </Button>
               {editable && (
