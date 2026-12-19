@@ -119,7 +119,7 @@
 @utility type-picture-count { @apply text-body; }
 @utility type-reply-sender { @apply max-sm:text-[0.95em]; }
 @utility type-review-note { @apply text-body; }
-@utility type-search { @apply text-[16px] pointer-fine:text-body; }
+@utility type-search { @apply text-message pointer-fine:text-ui; }
 @utility type-secondary { @apply text-meta lg:text-ui; }
 @utility type-session-badge { @apply text-chip; }
 @utility type-session-caption { @apply text-meta; }

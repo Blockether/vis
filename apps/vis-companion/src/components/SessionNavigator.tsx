@@ -31,6 +31,7 @@ import {
   FolderPlusIcon,
 } from './icons';
 import { DropdownMenu } from '@/components/ui/dropdown-menu';
+import { SearchTrigger } from '@/components/ui/search-input';
 import { Button } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { cn } from '@/lib/utils';
@@ -921,24 +922,7 @@ export function NewSessionRow({
  * dialog, which lists the open session's hits first.
  */
 export function SearchRow({ onPress }: { onPress: (() => void) | null }) {
-  return (
-    <Button
-      variant="plain"
-      nativeClick
-      type="button"
-      disabled={!onPress}
-      aria-label="Search sessions"
-      aria-keyshortcuts="/"
-      title="Search sessions"
-      onClick={() => onPress?.()}
-      className="flex min-h-10 w-full items-center gap-(--layout-gap) bg-panel px-(--layout-gutter) text-left type-search text-dialog-hint active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover"
-    >
-      <span className={LIST_MARK}>
-        <SearchIcon className="size-(--layout-icon)" />
-      </span>
-      Search
-    </Button>
-  );
+  return <SearchTrigger label="Search sessions" onPress={onPress} />;
 }
 
 /**

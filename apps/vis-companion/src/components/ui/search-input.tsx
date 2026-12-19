@@ -3,6 +3,31 @@ import { cn } from '@/lib/utils';
 import { ClearIcon, SearchIcon } from '../icons';
 import { Button, CloseButton } from './button';
 
+const searchRow = 'flex min-w-0 shrink-0 items-center gap-(--layout-gap) rounded-none pl-(--layout-gutter) pr-(--layout-sm) text-dialog-hint';
+
+function SearchMark() {
+  return <SearchIcon className="pointer-events-none size-3.5 text-current" />;
+}
+
+export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null; label: string }) {
+  return (
+    <Button
+      variant="plain"
+      nativeClick
+      type="button"
+      disabled={!onPress}
+      aria-label={label}
+      aria-keyshortcuts="/"
+      title={label}
+      onClick={() => onPress?.()}
+      className={cn(searchRow, 'min-h-10 w-full bg-panel text-left face-app type-search active:bg-hover pointer-fine:min-h-7 pointer-fine:hover:bg-hover')}
+    >
+      <SearchMark />
+      Search
+    </Button>
+  );
+}
+
 type SearchInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'value'> & {
   value: string;
   onClear: () => void;
@@ -27,11 +52,11 @@ export function SearchInput({
   };
   return (
     <div data-slot="search-input" className={cn(
-      'flex h-10 pointer-fine:h-7 min-w-0 shrink-0 items-center gap-(--layout-gap) rounded-none pl-(--layout-lg) pr-(--layout-sm) text-dialog-hint focus-within:text-accent-ink',
+      searchRow, 'h-10 pointer-fine:h-7',
       breadcrumbs && '[&_input]:min-w-16',
       className,
     )}>
-      <SearchIcon className="pointer-events-none size-4 shrink-0 text-current" />
+      <SearchMark />
       {breadcrumbs}
       <input
         ref={field}
@@ -44,11 +69,11 @@ export function SearchInput({
         value={value}
         {...props}
       />
-      {value && (onCloseSearch ? (
+      {value && (
         <Button {...clearProps} variant="close" size="icon" title={clearLabel}>
           <ClearIcon />
         </Button>
-      ) : <CloseButton {...clearProps} />)}
+      )}
       {onCloseSearch && (
         <CloseButton
           aria-label="Close search"

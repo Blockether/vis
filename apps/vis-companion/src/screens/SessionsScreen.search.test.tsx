@@ -549,6 +549,10 @@ describe('the search dialog opens on the recent sessions', () => {
     const field = screen.getByRole('searchbox');
     expect(field.parentElement).toHaveClass('h-10', 'pointer-fine:h-7', 'gap-(--layout-gap)');
     expect(field).toHaveAttribute('placeholder', trigger.textContent);
+    expect(field).toHaveClass('type-search');
+    for (const row of [trigger, field.parentElement]) {
+      expect(row?.querySelector('svg')).toHaveClass('size-3.5');
+    }
     expect(screen.getByRole('button', { name: 'Close search' })).not.toHaveClass('pointer-fine:hidden');
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
     expect(within(recent).getByText('Recent sessions').parentElement).toHaveClass('type-navigation-section');
