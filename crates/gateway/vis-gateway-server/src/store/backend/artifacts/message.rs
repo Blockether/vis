@@ -4,6 +4,18 @@
 use super::*;
 use vis_store::NewCouncilEntry;
 
+/// Active host rows from the same authority snapshot as the grants. Never
+/// derive these from message fields. Renew incarnation on reassignment or rejoin.
+pub(in crate::store) struct Binding {
+    pub gateway: String,
+    pub scope: String,
+    pub id: String,
+    pub subject: String,
+    pub membership: NonZeroU64,
+    pub incarnation: NonZeroU64,
+    pub expires_at: u64,
+}
+
 pub(in crate::store) struct Session<'a> {
     pub id: &'a str,
     pub request: Request,
@@ -12,14 +24,16 @@ pub(in crate::store) struct Session<'a> {
 // Hash the message once, even when the recipient can fetch many revisions.
 fn message_hash(
     message: &NewCouncilEntry,
-    membership: NonZeroU64,
+    sender: &str,
+    receiver: NonZeroU64,
     recipient: &Session<'_>,
 ) -> Result<String> {
     hash(serde_json::json!([
         "council-artifact",
         message.group_id,
         message.author_session_id,
-        membership,
+        sender,
+        receiver,
         recipient.id,
         recipient.request.subject,
         recipient.request.membership,
@@ -37,11 +51,7 @@ fn hash(value: serde_json::Value) -> Result<String> {
     ))
 }
 
-fn fingerprint(
-    membership: NonZeroU64,
-    message_hash: &str,
-    descriptor: &Descriptor,
-) -> Result<String> {
+fn fingerprint(sender: &str, message_hash: &str, descriptor: &Descriptor) -> Result<String> {
     let digest = hash(serde_json::json!([
         message_hash,
         descriptor.publisher(),
@@ -51,18 +61,45 @@ fn fingerprint(
         descriptor.size(),
         descriptor.digest()
     ]))?;
-    Ok(format!("artifact:{membership}:{digest}"))
+    Ok(format!("artifact:{sender}:{digest}"))
 }
 
 impl Archive {
+    pub(in crate::store) fn replace_bound(&mut self, grants: Vec<Grant>, bindings: Vec<Binding>) {
+        self.replace(grants);
+        self.bindings = bindings;
+    }
+
+    fn bind(&self, session: &mut Session<'_>) -> Result<NonZeroU64> {
+        let request = &mut session.request;
+        let mut rows = self.bindings.iter().filter(|row| {
+            row.gateway == self.gateway && row.scope == request.scope && row.id == session.id
+        });
+        let row = rows.next().ok_or_else(denied)?;
+        if rows.next().is_some()
+            || row.subject != request.subject
+            || row.membership != request.membership
+            || !live(row.expires_at)
+            || session.id.is_empty()
+            || session.id.trim() != session.id
+            || session.id.chars().any(char::is_control)
+        {
+            return Err(denied());
+        }
+        request.expires_at = request.expires_at.min(row.expires_at);
+        Ok(row.incarnation)
+    }
+
     pub(in crate::store) fn attach(
         &self,
         council: &vis_store_sqlite::SqliteStore,
-        author: Session<'_>,
-        recipient: Session<'_>,
+        mut author: Session<'_>,
+        mut recipient: Session<'_>,
         mut message: NewCouncilEntry,
         descriptor: &Descriptor,
     ) -> Result<i64> {
+        let sender = self.bind(&mut author)?;
+        let receiver = self.bind(&mut recipient)?;
         let publish = self.deadline(&author.request, Action::Publish, descriptor)?;
         let fetch = self.deadline(&recipient.request, Action::Fetch, descriptor)?;
         let scope = &author.request.scope;
@@ -70,14 +107,9 @@ impl Archive {
             || message.group_id.as_ref() != Some(scope)
             || message.author_session_id != author.id
             || author.id == recipient.id
-            || [
-                author.id,
-                recipient.id,
-                &message.idempotency_key,
-                &message.activation_id,
-            ]
-            .iter()
-            .any(|id| id.is_empty() || id.trim() != *id)
+            || [&message.idempotency_key, &message.activation_id]
+                .iter()
+                .any(|id| id.is_empty() || id.trim() != *id)
             || message.source != "host"
             || message.source_ref.is_some()
             || message.thread_id.is_some()
@@ -86,9 +118,9 @@ impl Archive {
         {
             return Err(denied());
         }
-        let membership = author.request.membership;
-        let binding = message_hash(&message, membership, &recipient)?;
-        message.fingerprint = fingerprint(membership, &binding, descriptor)?;
+        let sender = format!("{}.{sender}", author.request.membership);
+        let binding = message_hash(&message, &sender, receiver, &recipient)?;
+        message.fingerprint = fingerprint(&sender, &binding, descriptor)?;
         let recipients = [recipient.id.to_owned()];
         if !live(publish.min(fetch)) {
             return Err(denied());
@@ -110,11 +142,12 @@ impl Archive {
     pub(in crate::store) fn read_attachment(
         &self,
         council: &vis_store_sqlite::SqliteStore,
-        reader: Session<'_>,
+        mut reader: Session<'_>,
         entry: i64,
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
-        let descriptor = self.resolve_attachment(council, &reader, entry)?;
+        let receiver = self.bind(&mut reader)?;
+        let descriptor = self.resolve_attachment(council, &reader, entry, receiver)?;
         self.fetch(reader.request, &descriptor, deliver)
     }
 
@@ -123,21 +156,22 @@ impl Archive {
         council: &vis_store_sqlite::SqliteStore,
         reader: &Session<'_>,
         entry: i64,
+        receiver: NonZeroU64,
     ) -> Result<Descriptor> {
         let mut grants = self.matching(&reader.request, Action::Fetch)?.peekable();
         grants.peek().ok_or_else(denied)?;
         let message = council
             .council_direct_root(entry, &reader.request.scope, reader.id)?
             .ok_or_else(denied)?;
-        let membership = message
+        let sender = message
             .fingerprint
             .strip_prefix("artifact:")
             .and_then(|suffix| suffix.split_once(':'))
-            .and_then(|(generation, _)| generation.parse().ok())
+            .map(|(sender, _)| sender)
             .ok_or_else(denied)?;
-        let binding = message_hash(&message, membership, reader)?;
+        let binding = message_hash(&message, sender, receiver, reader)?;
         for grant in grants {
-            if fingerprint(membership, &binding, &grant.descriptor)? == message.fingerprint {
+            if fingerprint(sender, &binding, &grant.descriptor)? == message.fingerprint {
                 return Ok(grant.descriptor.clone());
             }
         }

@@ -73,6 +73,7 @@ pub(in crate::store) struct Archive {
     gateway: String,
     generation: Arc<()>,
     grants: Vec<Grant>,
+    bindings: Vec<message::Binding>,
     handles: Arc<Mutex<bool>>,
 }
 
@@ -92,6 +93,7 @@ impl Archive {
             gateway: gateway.into(),
             generation: Arc::new(()),
             grants: Vec::new(),
+            bindings: Vec::new(),
             handles: Arc::new(Mutex::new(true)),
         })
     }
@@ -103,6 +105,7 @@ impl Archive {
         self.handles = Arc::new(Mutex::new(true));
         self.generation = Arc::new(());
         self.grants = grants;
+        self.bindings.clear();
     }
 
     pub(in crate::store) fn admit(&self, access: Access<'_>) -> Result<Request> {

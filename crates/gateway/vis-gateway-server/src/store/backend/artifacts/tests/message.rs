@@ -1,7 +1,31 @@
-use super::super::message::Session;
+use super::super::message::{Binding, Session};
 use super::*;
 use vis_store::{CouncilStore, NewCouncilEntry};
 use vis_store_sqlite::SqliteStore;
+
+fn bindings() -> Vec<Binding> {
+    [
+        ("sending", "owner"),
+        ("receiving", "reader"),
+        ("other-session", "reader"),
+        ("other", "reader"),
+    ]
+    .into_iter()
+    .map(|(id, subject)| Binding {
+        id: id.into(),
+        subject: subject.into(),
+        gateway: "gateway".into(),
+        scope: "space:a".into(),
+        membership: NonZeroU64::MIN,
+        incarnation: NonZeroU64::MIN,
+        expires_at: u64::MAX,
+    })
+    .collect()
+}
+
+fn replace(db: &mut Archive, grants: Vec<Grant>) {
+    db.replace_bound(grants, bindings());
+}
 
 fn entry() -> NewCouncilEntry {
     NewCouncilEntry {
@@ -32,7 +56,10 @@ fn restart_resolves_only_the_original_revision_from_current_grants() {
         let id = {
             let council = SqliteStore::open(dir).unwrap();
             publish(&mut db, &s);
-            db.replace(vec![grant("owner", Publish, d), grant("reader", Fetch, d)]);
+            replace(
+                &mut db,
+                vec![grant("owner", Publish, d), grant("reader", Fetch, d)],
+            );
             let id: i64 = db
                 .attach(
                     &council,
@@ -60,12 +87,15 @@ fn restart_resolves_only_the_original_revision_from_current_grants() {
             out
         };
         assert_eq!(read(&db, id), None);
-        db.replace(vec![grant("reader", Fetch, next.descriptor())]);
+        replace(&mut db, vec![grant("reader", Fetch, next.descriptor())]);
         assert_eq!(read(&db, id), None);
-        db.replace(vec![
-            grant("reader", Fetch, next.descriptor()),
-            grant("reader", Fetch, d),
-        ]);
+        replace(
+            &mut db,
+            vec![
+                grant("reader", Fetch, next.descriptor()),
+                grant("reader", Fetch, d),
+            ],
+        );
         assert_eq!(read(&db, id + 1), None);
         assert_eq!(read(&db, id), Some(s.bytes().to_vec()));
     });
@@ -87,17 +117,90 @@ fn expired_authority_rolls_back_both_message_and_ping() {
 }
 
 #[test]
+fn grants_alone_do_not_bind_sessions_to_users() {
+    archive(|_, mut db| {
+        let council = SqliteStore::memory().unwrap();
+        let s = snapshot();
+        let d = s.descriptor();
+        publish(&mut db, &s);
+        db.replace(vec![grant("owner", Publish, d), grant("reader", Fetch, d)]);
+        let send = |db: &Archive| {
+            db.attach(
+                &council,
+                session(db, "sending", "owner", Publish),
+                session(db, "receiving", "reader", Fetch),
+                entry(),
+                d,
+            )
+        };
+        assert!(send(&db).is_err());
+        assert!(council.council_replay("sending", "once").unwrap().is_none());
+        let grants = || {
+            vec![
+                grant("owner", Publish, d),
+                grant("reader", Fetch, d),
+                grant("other", Fetch, d),
+            ]
+        };
+        let second = NonZeroU64::new(2).unwrap();
+        for index in [0, 1] {
+            for change in 0..6 {
+                let mut rows = bindings();
+                match change {
+                    0 => rows[index].gateway = "elsewhere".into(),
+                    1 => rows[index].scope = "space:b".into(),
+                    2 => rows[index].membership = second,
+                    3 => rows[index].subject = "other".into(),
+                    4 => rows[index].expires_at = 0,
+                    _ => rows.push(bindings().remove(index)),
+                }
+                db.replace_bound(grants(), rows);
+                assert!(send(&db).is_err());
+            }
+        }
+        assert!(council.council_replay("sending", "once").unwrap().is_none());
+        replace(&mut db, grants());
+        let id = send(&db).unwrap();
+        let read = |db: &Archive, subject| {
+            db.read_attachment(
+                &council,
+                session(db, "receiving", subject, Fetch),
+                id,
+                |_| panic!("reassigned session"),
+            )
+        };
+        let mut rows = bindings();
+        rows[1].subject = "other".into();
+        db.replace_bound(grants(), rows);
+        assert!(read(&db, "reader").is_err());
+        assert!(read(&db, "other").is_err());
+        for index in [0, 1] {
+            let mut rows = bindings();
+            rows[index].incarnation = second;
+            db.replace_bound(grants(), rows);
+            assert!(send(&db).is_err());
+        }
+        assert!(read(&db, "reader").is_err());
+        db.replace(grants());
+        assert!(read(&db, "reader").is_err());
+    });
+}
+
+#[test]
 fn only_the_addressed_session_can_use_the_message_reference() {
     archive(|_, mut db| {
         let council = SqliteStore::memory().unwrap();
         let s = snapshot();
         let d = s.descriptor();
         publish(&mut db, &s);
-        db.replace(vec![
-            grant("owner", Publish, d),
-            grant("reader", Fetch, d),
-            grant("other", Fetch, d),
-        ]);
+        replace(
+            &mut db,
+            vec![
+                grant("owner", Publish, d),
+                grant("reader", Fetch, d),
+                grant("other", Fetch, d),
+            ],
+        );
         let receiver = |db: &Archive| session(db, "receiving", "reader", Fetch);
         let send = |db: &Archive| {
             db.attach(
@@ -144,16 +247,21 @@ fn only_the_addressed_session_can_use_the_message_reference() {
             .is_err()
         );
         let queued = receiver(&db);
-        db.replace(vec![]);
+        replace(&mut db, vec![]);
         assert!(
             db.read_attachment(&council, receiver(&db), reference, |_| panic!("revoked"))
                 .is_err()
         );
         let membership = NonZeroU64::new(2).unwrap();
-        db.replace(vec![Grant {
-            membership,
-            ..grant("reader", Fetch, d)
-        }]);
+        let mut rows = bindings();
+        rows[1].membership = membership;
+        db.replace_bound(
+            vec![Grant {
+                membership,
+                ..grant("reader", Fetch, d)
+            }],
+            rows,
+        );
         let rejoined = Session {
             id: "receiving",
             request: db
@@ -189,13 +297,13 @@ fn publication_requires_both_grants_and_cannot_rebind_an_existing_message() {
             )
         };
         let grants = |d: &Descriptor| vec![grant("owner", Publish, d), grant("reader", Fetch, d)];
-        db.replace(grants(d));
+        replace(&mut db, grants(d));
         assert!(send(&db, entry(), "receiving", d).is_err());
         publish(&mut db, &s);
         assert!(send(&db, entry(), "receiving", d).is_err());
-        db.replace(vec![grant("reader", Fetch, d)]);
+        replace(&mut db, vec![grant("reader", Fetch, d)]);
         assert!(send(&db, entry(), "receiving", d).is_err());
-        db.replace(grants(d));
+        replace(&mut db, grants(d));
         let wrong = NewCouncilEntry {
             group_id: Some("space:b".into()),
             ..entry()
@@ -205,9 +313,9 @@ fn publication_requires_both_grants_and_cannot_rebind_an_existing_message() {
         let original = send(&db, entry(), "receiving", d).unwrap();
         assert!(send(&db, entry(), "other", d).is_err());
         publish(&mut db, &next);
-        db.replace(grants(next.descriptor()));
+        replace(&mut db, grants(next.descriptor()));
         assert!(send(&db, entry(), "receiving", next.descriptor()).is_err());
-        db.replace(grants(d));
+        replace(&mut db, grants(d));
         db.read_attachment(
             &council,
             session(&db, "receiving", "reader", Fetch),
