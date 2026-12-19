@@ -2161,43 +2161,82 @@ fn existing_attachments_gain_private_state_that_follows_deletion() {
     let iid = store
         .iteration_append(&NewIteration {
             turn_id: tid,
-            attachments: vec![NewAttachment {
-                media_type: "text/html".into(),
-                filename: Some("demo.visualize.html".into()),
-                base64: Some("YWJj".into()),
-                ..Default::default()
-            }],
+            attachments: vec![
+                NewAttachment {
+                    media_type: "text/html".into(),
+                    filename: Some("demo.visualize.html".into()),
+                    base64: Some("YWJj".into()),
+                    ..Default::default()
+                },
+                NewAttachment {
+                    media_type: "application/pdf".into(),
+                    filename: Some("review.pdf".into()),
+                    base64: Some("YWJj".into()),
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         })
         .unwrap();
-    let aid = store.iteration_attachments_meta(&iid).unwrap()[0]
-        .info
-        .id
-        .clone();
+    let files = store.iteration_attachments_meta(&iid).unwrap();
+    let aid = files[0].info.id.clone();
+    let pdf = files[1].info.id.clone();
+    let state = serde_json::json!({"edits":[{"variant":1},{"variant":1,"path":"button","label":"Play","comment":"Green"}]});
     store
         .write(|db| {
-            db.execute_batch("DROP TABLE session_attachment_visualization")?;
+            db.execute_batch(
+                "DROP TABLE IF EXISTS session_attachment_meta;
+                CREATE TABLE IF NOT EXISTS session_attachment_visualization (
+                attachment_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
+            )?;
+            db.execute(
+                "INSERT INTO session_attachment_visualization VALUES (?1,?2)",
+                [&aid, &state.to_string()],
+            )?;
             Ok(())
         })
         .unwrap();
     drop(store);
     let store = SqliteStore::open(&temp.0).unwrap();
-    let state = serde_json::json!({"edits":[{"variant":1}]});
     store
-        .save_attachment_visualization(&sid, &aid, &state)
+        .read(|db| {
+            assert!(db.table_exists(None, "session_attachment_meta")?);
+            assert!(!db.table_exists(None, "session_attachment_visualization")?);
+            Ok(())
+        })
         .unwrap();
     assert_eq!(
-        store.attachment_visualization(&sid, &aid).unwrap(),
+        store.attachment_meta(&sid, &aid, "visualization").unwrap(),
         Some(state)
     );
+    let page = serde_json::json!({"page": 7});
+    let zoom = serde_json::json!(125);
+    store
+        .save_attachment_meta(&sid, &pdf, "position", &page)
+        .unwrap();
+    store
+        .save_attachment_meta(&sid, &pdf, "zoom", &zoom)
+        .unwrap();
+    store
+        .save_attachment_meta(&sid, &pdf, "position", &serde_json::json!({"page": 8}))
+        .unwrap();
+    assert_eq!(
+        store.attachment_meta(&sid, &pdf, "position").unwrap(),
+        Some(serde_json::json!({"page":8}))
+    );
+    assert_eq!(
+        store.attachment_meta(&sid, &pdf, "zoom").unwrap(),
+        Some(zoom)
+    );
+    assert_eq!(store.attachment_meta(&sid, &aid, "zoom").unwrap(), None);
     store.session_delete_tree(&sid).unwrap();
     let count = store
         .read(|db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM session_attachment_visualization",
-                [],
-                |r| r.get::<_, i64>(0),
-            )?)
+            Ok(
+                db.query_row("SELECT count(*) FROM session_attachment_meta", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+            )
         })
         .unwrap();
     assert_eq!(count, 0);

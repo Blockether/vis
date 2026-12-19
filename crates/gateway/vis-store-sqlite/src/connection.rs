@@ -526,13 +526,21 @@ fn install(conn: &mut Connection) -> Result<()> {
                 .unwrap_or(0)
         };
         upgrade(tx, stored)?;
-        if !tx.table_exists(None, "session_attachment_visualization")? {
+        if !tx.table_exists(None, "session_attachment_meta")? {
             let schema = schema()?;
             let (ddl, _) = schema
-                .split_once("-- Begin attachment visualization.")
-                .and_then(|(_, tail)| tail.split_once("-- End attachment visualization."))
-                .ok_or(Error::Invalid("Missing attachment visualization schema."))?;
+                .split_once("-- Begin attachment metadata.")
+                .and_then(|(_, tail)| tail.split_once("-- End attachment metadata."))
+                .ok_or(Error::Invalid("Missing attachment metadata schema."))?;
             tx.execute_batch(ddl)?;
+        }
+        if tx.table_exists(None, "session_attachment_visualization")? {
+            tx.execute_batch(
+                "INSERT INTO session_attachment_meta(attachment_id,key,value)
+                 SELECT attachment_id,'visualization',state FROM session_attachment_visualization
+                 WHERE true ON CONFLICT(attachment_id,key) DO NOTHING;
+                 DROP TABLE session_attachment_visualization;",
+            )?;
         }
         crate::request_data::install(tx)
     })

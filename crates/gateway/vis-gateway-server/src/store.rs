@@ -1271,10 +1271,10 @@ impl Store for NativeStore {
     ) -> StoreFuture<'_, Value> {
         self.call(move |w| {
             if let Some(state) = save {
-                w.db.save_attachment_visualization(&sid, &id, &state)?;
+                w.db.save_attachment_meta(&sid, &id, "visualization", &state)?;
                 return Ok(state);
             }
-            if let Some(state) = w.db.attachment_visualization(&sid, &id)? {
+            if let Some(state) = w.db.attachment_meta(&sid, &id, "visualization")? {
                 return Ok(state);
             }
             w.views.migrate_visualization(&*w.db, &sid, &id)

@@ -525,10 +525,9 @@ const THROUGH_CURRENT: &str = "JOIN chain c ON c.id=q.session_state_id
 const ELIGIBLE: &str = "(c.depth>head.depth OR (c.depth=head.depth AND q.position<=cur.position))
     AND (q.id=?2 OR ts.status!='running') AND coalesce(substr(q.user_request,1,1),'')!='/'";
 
-const VISUALIZATION_ATTACHMENT: &str = "SELECT a.id FROM session_attachment a
+const SESSION_ATTACHMENT: &str = "SELECT a.id FROM session_attachment a
     JOIN session_turn_soul q ON q.id=a.session_turn_soul_id
-    WHERE a.id=?2 AND q.session_state_id IN (SELECT id FROM chain)
-      AND a.filename GLOB '*.visualize.html'";
+    WHERE a.id=?2 AND q.session_state_id IN (SELECT id FROM chain)";
 
 impl AttachmentStore for SqliteStore {
     fn replay_image_meta(
@@ -627,38 +626,40 @@ impl AttachmentStore for SqliteStore {
         })
     }
 
-    fn attachment_visualization(
+    fn attachment_meta(
         &self,
         sid: &str,
         id: &str,
+        key: &str,
     ) -> vis_store::Result<Option<serde_json::Value>> {
         self.read(|db| {
             let sql = format!(
-                "{CHAIN} SELECT state FROM session_attachment_visualization
-                WHERE attachment_id=({VISUALIZATION_ATTACHMENT})"
+                "{CHAIN} SELECT value FROM session_attachment_meta
+                WHERE attachment_id=({SESSION_ATTACHMENT}) AND key=?3"
             );
-            one(db, &sql, params![sid, id], |r| r.get::<_, String>(0))?
+            one(db, &sql, params![sid, id, key], |r| r.get::<_, String>(0))?
                 .as_deref()
                 .map(payload::json)
                 .transpose()
         })
     }
 
-    fn save_attachment_visualization(
+    fn save_attachment_meta(
         &self,
         sid: &str,
         id: &str,
-        state: &serde_json::Value,
+        key: &str,
+        value: &serde_json::Value,
     ) -> vis_store::Result<()> {
-        let text = payload::pack(state)?;
+        let text = payload::pack(value)?;
         self.write_session_metadata(sid, |db| {
             let sql = format!(
-                "{CHAIN} INSERT INTO session_attachment_visualization(attachment_id,state)
-                SELECT id,?3 FROM ({VISUALIZATION_ATTACHMENT}) WHERE true
-                ON CONFLICT(attachment_id) DO UPDATE SET state=excluded.state"
+                "{CHAIN} INSERT INTO session_attachment_meta(attachment_id,key,value)
+                SELECT id,?3,?4 FROM ({SESSION_ATTACHMENT}) WHERE true
+                ON CONFLICT(attachment_id,key) DO UPDATE SET value=excluded.value"
             );
-            if db.execute(&sql, params![sid, id, text])? == 0 {
-                return Err(crate::Error::Invalid("Unknown visualization attachment."));
+            if db.execute(&sql, params![sid, id, key, text])? == 0 {
+                return Err(crate::Error::Invalid("Unknown session attachment."));
             }
             Ok(())
         })

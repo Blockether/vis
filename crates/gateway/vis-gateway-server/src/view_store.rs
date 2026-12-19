@@ -267,7 +267,7 @@ impl ViewStore {
             Err(err) => return Err(err.into()),
         };
         let state = serde_json::from_slice(&bytes)?;
-        store.save_attachment_visualization(sid, aid, &state)?;
+        store.save_attachment_meta(sid, aid, "visualization", &state)?;
         let _ = fs::remove_file(file);
         Ok(state)
     }
@@ -408,21 +408,24 @@ fn visualization_choices_survive_reopen_without_becoming_model_notes() {
     drop(store);
     let store = vis_store_sqlite::SqliteStore::open(&home).unwrap();
     assert_eq!(
-        store.attachment_visualization(sid, aid).unwrap(),
+        store.attachment_meta(sid, aid, "visualization").unwrap(),
         Some(choices.clone())
     );
-    assert_eq!(store.attachment_visualization(aid, aid).unwrap(), None);
+    assert_eq!(
+        store.attachment_meta(aid, aid, "visualization").unwrap(),
+        None
+    );
     assert!(
         store
-            .save_attachment_visualization(aid, aid, &choices)
+            .save_attachment_meta(aid, aid, "visualization", &choices)
             .is_err()
     );
     let cleared = serde_json::json!({"edits":[]});
     store
-        .save_attachment_visualization(sid, aid, &cleared)
+        .save_attachment_meta(sid, aid, "visualization", &cleared)
         .unwrap();
     assert_eq!(
-        store.attachment_visualization(sid, aid).unwrap(),
+        store.attachment_meta(sid, aid, "visualization").unwrap(),
         Some(cleared)
     );
     assert_eq!(
