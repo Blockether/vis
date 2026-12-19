@@ -136,6 +136,22 @@ impl Enrollment {
         parties: &Parties<'_>,
         registry: &impl Registry,
     ) -> Result<Self, Invalid> {
+        Self::issue_bound(
+            target,
+            client_nonce,
+            parties,
+            registry,
+            super::Terms::Enrollment,
+        )
+    }
+
+    pub(super) fn issue_bound(
+        target: Target,
+        client_nonce: [u8; 32],
+        parties: &Parties<'_>,
+        registry: &impl Registry,
+        bind: impl FnOnce(Terms) -> super::Terms,
+    ) -> Result<Self, Invalid> {
         let Registration {
             gateway_epoch,
             human_epoch,
@@ -153,7 +169,7 @@ impl Enrollment {
             target.audience(),
             parties.client,
             registry,
-            Some(super::Terms::Enrollment(terms)),
+            Some(bind(terms)),
         )?;
         Ok(Self {
             challenge,
@@ -170,13 +186,25 @@ impl Enrollment {
 
     /// Consume on every path. Serialize policy and journal changes through insert.
     pub fn finish(
-        mut self,
+        self,
         expected: Target,
         parties: &Parties<'_>,
         registry: &mut impl Registry,
         human_proof: &[u8],
         client_proof: &[u8],
     ) -> Result<(), Invalid> {
+        let record = self.verify(expected, parties, registry, human_proof, client_proof)?;
+        registry.insert(&record)
+    }
+
+    pub(super) fn verify(
+        mut self,
+        expected: Target,
+        parties: &Parties<'_>,
+        registry: &impl Registry,
+        human_proof: &[u8],
+        client_proof: &[u8],
+    ) -> Result<Registration, Invalid> {
         if expected != self.target {
             return Err(Invalid);
         }
@@ -193,6 +221,6 @@ impl Enrollment {
         keys.verify(context, self.document()?, human_proof)?;
         self.challenge
             .verify(expected.audience(), parties.client, registry, client_proof)?;
-        registry.insert(&record)
+        Ok(record)
     }
 }

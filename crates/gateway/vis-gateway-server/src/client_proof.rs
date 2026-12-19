@@ -4,6 +4,7 @@
 pub mod authority;
 pub mod credentials;
 pub mod enrollment;
+pub mod invitation;
 pub mod sse;
 use std::time::{Duration, Instant, SystemTime};
 use vis_crypto::{
@@ -53,6 +54,9 @@ impl std::fmt::Debug for Challenge {
 enum Terms {
     Credential(credentials::Terms),
     Enrollment(enrollment::Terms),
+    // Flattened between client and epoch in the signed document.
+    #[serde(rename = "client_invitation")]
+    Invitation(invitation::Terms),
 }
 
 impl Challenge {

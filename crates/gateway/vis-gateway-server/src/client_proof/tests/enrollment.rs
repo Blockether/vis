@@ -1,4 +1,5 @@
 mod credentials;
+mod invitation;
 use super::{Head, Record, pair, with_keys};
 use crate::client_proof::{
     enrollment::{ClientPurpose, Enrollment, Parties, Registration, Registry, Surface, Target},
@@ -13,6 +14,7 @@ struct Host {
     rotated: Option<(IdentityId, Head)>,
     offline: bool,
     fail_commit: bool,
+    member: Option<IdentityId>,
 }
 
 impl Journal for Host {
@@ -91,6 +93,7 @@ fn host(gateway: &History) -> Host {
         rotated: None,
         offline: false,
         fail_commit: false,
+        member: None,
     }
 }
 
