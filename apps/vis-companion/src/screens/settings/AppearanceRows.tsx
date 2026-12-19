@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
 import { MinusIcon } from '../../components/icons';
-import { ACCENTS, FONTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
+import { TEXT_FONTS, CODE_FONTS } from '../../lib/fonts';
+import { ACCENTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
 const palettes = [
@@ -32,11 +33,11 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
   show: ReturnType<typeof appearanceMatches>;
   theme: string;
   value: Appearance;
-  status: Record<'theme' | 'font' | 'accent', SaveStatus>;
+  status: Record<'theme' | 'font' | 'codeFont' | 'accent', SaveStatus>;
   onTheme: (theme: string) => void;
-  onChange: (value: Appearance) => void;
+  onChange: (key: keyof Appearance, value: string) => void;
 }) {
-  const busy = status.font === 'saving' || status.accent === 'saving';
+  const busy = status.font === 'saving' || status.codeFont === 'saving' || status.accent === 'saving';
   return (
     <div className="min-w-0">
       {show.theme && (
@@ -45,9 +46,15 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
         </GeneralRow>
       )}
       {show.font && (
-        <GeneralRow label="Font" status={status.font}>
-          <Select aria-label="Font" className={picker} disabled={busy} options={FONTS} value={value.font}
-            onValueChange={(font) => onChange({ ...value, font })} />
+        <GeneralRow label="Text font" hint="Inter and Source Sans 3 download from jsDelivr when selected." status={status.font}>
+          <Select aria-label="Text font" className={picker} disabled={busy} options={TEXT_FONTS} value={value.font}
+            onValueChange={(font) => onChange('font', font)} />
+        </GeneralRow>
+      )}
+      {show.codeFont && (
+        <GeneralRow label="Code font" hint="Source Code Pro and Roboto Mono download from jsDelivr when selected." status={status.codeFont}>
+          <Select aria-label="Code font" className={picker} disabled={busy} options={CODE_FONTS} value={value.codeFont}
+            onValueChange={(codeFont) => onChange('codeFont', codeFont)} />
         </GeneralRow>
       )}
       {show.accent && (
@@ -57,7 +64,7 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
               <Button key={color} disabled={busy} variant="plain" aria-label={label} title={label}
                 aria-pressed={value.accent === color}
                 className="group grid h-9 w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
-                onClick={() => onChange({ ...value, accent: color })}>
+                onClick={() => onChange('accent', color)}>
                 {color === 'default' ? (
                   <span className="grid size-4 place-items-center bg-dialog-hint/20 text-dialog-hint group-aria-pressed:bg-foreground group-aria-pressed:text-background">
                     <MinusIcon className="size-4 -rotate-45" />

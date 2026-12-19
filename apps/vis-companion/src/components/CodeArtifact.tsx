@@ -75,7 +75,7 @@ export const CodeArtifact = memo(function CodeArtifact({
     note: '',
     body: (
       <>
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-code py-(--layout-xs) face-app type-document-badge">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-code py-(--layout-xs) face-code type-document-badge">
           <FileLines file={file} path={name} notes={notes} />
         </div>
         {shared && mine.length > 0 && (

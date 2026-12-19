@@ -325,7 +325,7 @@ const DiffBlock = memo(function DiffBlock({
         </div>
       )}
       <div
-        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-(--layout-sm)'} face-app`}
+        className={`${compact ? 'type-trace-caption' : 'type-trace-detail'} max-w-full overflow-x-auto overscroll-x-contain ${frameless ? '' : 'py-(--layout-sm)'} face-code`}
       >
         <div className="w-max min-w-full">
           {rows.map((row, index) => {

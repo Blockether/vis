@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { SettingsSearch } from '@/components/ui/settings-search';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
+import { loadFont } from '../lib/fonts';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -134,6 +135,7 @@ export function SettingsDialog({
   const hasBrandTheme = useBrand().theme !== undefined;
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
   const themeSave = useSaveStatus();
+  const codeFontSave = useSaveStatus();
   const fontSave = useSaveStatus();
   const accentSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
@@ -364,7 +366,7 @@ export function SettingsDialog({
   ].filter((row) => hit(row.label, row.description ?? ''));
   const isEngineShown = hit('Vis on this computer', 'update');
   const shown = appearanceMatches(needle, hasBrandTheme);
-  const hasAppearance = shown.theme || shown.font || shown.accent;
+  const hasAppearance = Object.values(shown).some(Boolean);
   const isDiagnosticsShown = hit('Diagnostics');
   const isAppEmpty =
     Boolean(needle) &&
@@ -480,14 +482,18 @@ export function SettingsDialog({
         <AppearanceRows
           show={shown}
           theme={pref}
-          status={{ theme: themeSave.status, font: fontSave.status, accent: accentSave.status }}
+          status={{ theme: themeSave.status, font: fontSave.status, codeFont: codeFontSave.status, accent: accentSave.status }}
           value={appearance}
           onTheme={chooseTheme}
-          onChange={(next) => {
-            setAppearance(next);
-            paintAppearance(next);
-            const save = next.font !== appearance.font ? fontSave : accentSave;
-            void save.track(() => saveAppearance(next), (error) => {
+          onChange={(key, value) => {
+            const next = { ...appearance, [key]: value };
+            const save = { font: fontSave, codeFont: codeFontSave, accent: accentSave }[key];
+            void save.track(async () => {
+              if (key !== 'accent') await loadFont(next[key]);
+              setAppearance(next);
+              paintAppearance(next);
+              await saveAppearance(next);
+            }, (error) => {
               setAppearance(appearance);
               paintAppearance(appearance);
               setErr(error.message);

@@ -5,7 +5,7 @@
 @import '@fontsource-variable/jetbrains-mono';
 @import '@fontsource-variable/jetbrains-mono/wght-italic.css';
 @theme {
-  --font-sans: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
+  --font-sans: system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
 }
 
@@ -139,7 +139,7 @@
 @utility slant-aside { @apply italic; }
 @utility slant-upright { @apply not-italic; }
 
-@utility face-app { @apply font-mono; }
+@utility face-app { @apply font-sans; }
 @utility face-interface { @apply font-sans; }
 
 @utility emphasis-brand { @apply font-extrabold; }
@@ -206,10 +206,16 @@
   --preview-badge-line: 1;
 }
 
-:root[data-font='system'] { --font-mono: system-ui, sans-serif; }
-:root[data-font='mono'] { --font-mono: ui-monospace, Menlo, Consolas, monospace; }
-:root[data-font='serif'] { --font-mono: Georgia, ui-serif, serif; }
-:root[data-font] { --font-sans: var(--font-mono); }
+:root[data-font='jetbrains'] { --font-sans: 'JetBrains Mono Variable', monospace; }
+:root[data-font='mono'] { --font-sans: ui-monospace, Menlo, Consolas, monospace; }
+:root[data-font='serif'] { --font-sans: Georgia, ui-serif, serif; }
+:root[data-font='inter'] { --font-sans: 'Inter', system-ui, sans-serif; }
+:root[data-font='source-sans-3'] { --font-sans: 'Source Sans 3', system-ui, sans-serif; }
+:root[data-code-font='mono'] { --font-mono: ui-monospace, Menlo, Consolas, monospace; }
+:root[data-code-font='source-code-pro'] { --font-mono: 'Source Code Pro', 'JetBrains Mono Variable', monospace; }
+:root[data-code-font='roboto-mono'] { --font-mono: 'Roboto Mono', 'JetBrains Mono Variable', monospace; }
+
+pre, code, kbd, samp, .face-code { font-family: var(--font-mono); }
 
 .settings-view main [data-slot="text"]:is(.type-label, .type-section, .type-settings-copy) {
   font-size: var(--text-ui);
