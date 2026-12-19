@@ -31,8 +31,8 @@ import {
   ChevronIcon,
   CloseIcon,
   CopyIcon,
-  MinusIcon,
-  PlusIcon,
+  MoreIcon,
+  ViewOptionsIcon,
   TrimIcon,
 } from './icons';
 import { useFileActions } from './Media';
@@ -227,7 +227,10 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const compactFooter = !gallery && !trimmed;
+  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | null>(null);
+  function togglePanel(next: NonNullable<typeof panel>) {
+    setPanel((current) => current === next ? null : next);
+  }
   const drawing = editable && !crop && (tool !== 'select' || strokeCount > 0);
   const shown = trimmed ?? untrimmed;
   const hasEdits = strokeCount > 0 || trimmed !== null || crop !== null;
@@ -281,6 +284,11 @@ export function ImageViewer({
     const keyDown = (event: KeyboardEvent) => {
       // Text typed on the picture keeps its own keys: Escape, arrows, undo.
       if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
+      if (event.key === 'Escape' && panel) {
+        event.preventDefault();
+        setPanel(null);
+        return;
+      }
       if (crop) {
         if (event.key === 'Escape') setCrop(null);
         return;
@@ -296,12 +304,11 @@ export function ImageViewer({
         }
       }
       if (event.key === 'Escape') {
-        if (document.querySelector('[aria-label="Shapes"]')) return;
         event.preventDefault();
         onClose();
       }
       // The width slider owns its own arrows.
-      if (event.target instanceof Element && event.target.closest('[role="slider"]')) return;
+      if (event.target instanceof Element && event.target.closest('input[type="range"]')) return;
       if (event.key === 'ArrowLeft') stepTo(step - 1);
       if (event.key === 'ArrowRight') stepTo(step + 1);
     };
@@ -310,7 +317,7 @@ export function ImageViewer({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', keyDown, true);
     };
-  }, [crop, editable, onClose, stepTo, step]);
+  }, [crop, editable, onClose, stepTo, step, panel]);
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -379,8 +386,7 @@ export function ImageViewer({
    * Hand the edited picture back to whoever opened the viewer, and leave. The
    * caller owns the slot it came from, so an annotated attachment REPLACES itself
    * instead of arriving as a second copy, and the original bytes are never mutated
-   * here. The footer check calls this from the pencil's own slot: accepting a drawing
-   * changes the tool in place instead of adding a detached verb to the title band.
+   * here.
    */
   async function applyEdit() {
     if (!editable) return;
@@ -406,25 +412,24 @@ export function ImageViewer({
   const zoomShare = Math.log(scale / MIN_SCALE) / Math.log(MAX_SCALE / MIN_SCALE);
   const zoomTo = (share: number) => {
     const next = MIN_SCALE * (MAX_SCALE / MIN_SCALE) ** share;
-    zoomBy(next / transformRef.current.scale);
+    zoomBy((Math.round(next * 100) / 100) / transformRef.current.scale);
   };
 
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
+  const floatingPanel = 'rounded-full border border-dialog-edge bg-panel/95 shadow-float backdrop-blur-md';
+  const floatingButton = cn(floatingPanel, 'size-10 after:size-full');
+  const confirmButton = 'size-10 rounded-full bg-accent text-accent-foreground shadow-float after:size-full';
+  const islandButton = 'size-[var(--cell)] rounded-full after:size-full aria-expanded:bg-accent/15 aria-expanded:text-accent-ink';
   const viewer = (
     <div
       // The editor covers the session pane, not the window: the session list
       // stays in reach. The pane is the size container, so the picture's cap
       // reads the pane's size, not the screen's.
-      className={`${position} inset-0 z-[100] isolate bg-panel text-white [container-type:size] [--card-h:100cqh] [--card-w:100cqw]`}
+      className={`${position} inset-0 z-[100] isolate bg-panel text-white [container-type:size]`}
       role="dialog"
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
-      {/* THE VIEWER IS THE EDITOR. One card, no mode to enter: the way out and the
-          name top left, the tools in one strip top centre (Move is chosen, so the
-          picture pans until a pen is picked), file verbs, undo and redo top right, the nib on
-          the left edge, the inks along the bottom and the check that keeps the
-          edit bottom right. Every corner is square, like the rest of the app. */}
       <div className="absolute inset-0 overflow-hidden bg-panel">
         <div className="sr-only" aria-live="polite">
           {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
@@ -438,36 +443,24 @@ export function ImageViewer({
           </div>
         )}
 
-        {/* THE PICTURE CLEARS THE CHROME THAT CLEARS THE NOTCH.
-
-            The bars float over the picture, so the frame's pads keep it off them,
-            and under a notch the top bar is the safe-area inset taller. The
-            picture's cap is the screen less those pads (`--chrome` tall, `--side`
-            wide): a percentage does not work here, because the box around the
-            picture has no height of its own, and a tall picture then runs under
-            the bars at 100%. On a phone the inks take their own row.
-
-            HANDWRITING IS NOT A SELECTION.
-
-            Reported from an iPad: circles drew fine, but writing letters selected
-            the picture instead of marking it. Letters are many short, quick
-            strokes in one small patch — what WebKit's touch recogniser reads as
-            the tap-drag that SELECTS, which neither `touch-action` nor a cancelled
-            `pointerdown` speaks to. A stroke may start on the margin, so the
-            viewport declares itself unselectable too, not only the sheet over the
-            picture. */}
+        {/* Keep the image and ink on one transform. Only crop handles need
+            clearance from the floating buttons. */}
         <div
           data-slot="viewer-stage"
           className={cn(
-            // THE WORK AREA HAS AN EDGE. The picture pans, zooms and takes ink
-            // inside this box only; the bars and sliders sit outside it. The box
-            // is a sunken well, a step darker than the chrome in either theme.
-            'absolute inset-x-0 top-[calc(var(--bar)+env(safe-area-inset-top))] bottom-[calc(var(--footer)+env(safe-area-inset-bottom))] [--side:0.625rem] [--chrome:calc(var(--bar)+var(--footer)+0.625rem)] @xl:[--chrome:9rem] @xl:[--side:11.5rem] grid cursor-grab place-items-center border border-edge-strong bg-[color-mix(in_oklab,var(--fg)_9%,var(--surface))] p-1 @xl:p-3 shadow-[inset_0_1px_6px_color-mix(in_oklab,var(--fg)_12%,transparent)] active:cursor-grabbing @xl:inset-x-20 @xl:top-14 @xl:bottom-16',
-            editable && !crop ? '[--bar:6rem]' : '[--bar:3.5rem]',
-            crop ? '[--footer:1rem]' : editable && !compactFooter ? '[--footer:7rem]' : '[--footer:5rem]',
+            'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
+            crop && 'top-[calc(3.5rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
             ZOOM_FRAME_CLASS,
           )}
           {...(crop ? {} : handlers)}
+          onPointerDownCapture={crop ? undefined : (event) => {
+            if (panel) {
+              setPanel(null);
+              event.stopPropagation();
+              return;
+            }
+            handlers.onPointerDownCapture(event);
+          }}
           ref={viewportRef}
         >
           <div ref={transformedRef} className={`relative inline-block ${ZOOMED_CLASS}`}>
@@ -477,7 +470,10 @@ export function ImageViewer({
               alt={shown.name}
               draggable={false}
               onLoad={fitAnnotations}
-              className="block max-h-[calc(var(--card-h)-var(--chrome)-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-[calc(var(--card-w)-var(--side))] select-none object-contain @xl:max-h-[calc(var(--card-h)-var(--chrome))]"
+              className={cn(
+                'block max-h-[100cqh] max-w-[100cqw] select-none object-contain',
+                crop && 'max-h-[calc(100cqh-3.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))]',
+              )}
             />
             {editable ? (
               <AnnotationLayer
@@ -498,143 +494,90 @@ export function ImageViewer({
         </div>
 
         {crop ? (
-          <div className="absolute inset-x-0 top-[env(safe-area-inset-top)] flex h-14 items-center justify-between px-4">
-            <Button size="icon" variant="ghost" aria-label="Cancel crop" title="Cancel crop" disabled={busy !== null} onClick={() => setCrop(null)}>
+          <div className="absolute inset-x-3 top-[calc(0.5rem+env(safe-area-inset-top))] flex justify-between">
+            <Button size="icon" variant="ghost" className={floatingButton} aria-label="Cancel crop" title="Cancel crop" disabled={busy !== null} onClick={() => setCrop(null)}>
               <CloseIcon className="size-4" />
             </Button>
-            <Button size="icon" variant="default" aria-label="Apply crop" title="Apply crop" disabled={busy !== null} onClick={() => void applyCrop()}>
+            <Button size="icon" className={confirmButton} aria-label="Apply crop" title="Apply crop" disabled={busy !== null} onClick={() => void applyCrop()}>
               {busy === 'trim' ? <Spinner /> : <CheckIcon className="size-5" />}
             </Button>
           </div>
         ) : (
-        <>
-        <div
-          data-slot="viewer-bar"
-          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 px-3 pt-[env(safe-area-inset-top)] @xl:h-14 @xl:px-4 @xl:pt-0 [&>*]:pointer-events-auto"
-        >
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label={`Close ${shown.name}`}
-            title="Close"
-            onClick={onClose}
-          >
-            <CloseIcon className="size-4" />
-          </Button>
-          <div className="flex min-w-0 max-w-[min(30%,calc(50%-10rem))] items-baseline gap-2 font-mono text-meta text-dialog-hint @max-xl:sr-only">
-            <h2 className="truncate font-normal" title={shown.name}>
-              {shown.name}
-            </h2>
-            {gallery ? <span className="shrink-0 tabular-nums">{`${step + 1} of ${gallery.length}`}</span> : null}
-          </div>
-          {editable ? (
-            <div className="absolute left-1/2 top-full flex h-10 items-center gap-5 mouse:gap-4 -translate-x-1/2 @xl:top-auto">
-              <ToolPicker tool={tool} onTool={setTool} />
-              <Button type="button" size="icon" variant="ghost" aria-label="Crop" title="Crop" disabled={busy !== null}
-                onClick={() => {
-                  reset();
-                  setTool('select');
-                  setError('');
-                  setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
-                }}>
-                <TrimIcon className="size-4" />
-              </Button>
-            </div>
-          ) : null}
-          <div className="ml-auto flex items-center gap-5 mouse:gap-4">
-            {/* Copy and the file verbs share one row and one rhythm: the file cells are
-                band buttons, so their band box and padding are taken off here. */}
+          <>
             <div
-              data-slot="viewer-file-actions"
-              className="flex shrink-0 items-center gap-5 mouse:gap-4 [&>button]:w-auto [&>button]:self-center [&>button]:px-0"
+              data-slot="viewer-bar"
+              className="pointer-events-none absolute inset-x-3 top-[calc(0.5rem+env(safe-area-inset-top))] z-20 flex items-center gap-1 @md:gap-2 [&>*]:pointer-events-auto"
             >
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label="Copy image"
-                title="Copy image"
-                onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
-                disabled={busy !== null}
-              >
-                <CopyIcon />
+              <Button size="icon" variant="ghost" className={floatingButton} aria-label={`Close ${shown.name}`} title="Close" onClick={onClose}>
+                <CloseIcon className="size-4" />
               </Button>
-              {file.cells}
-            </div>
-            {editable ? (
-              <HistoryButtons
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={() => annotationRef.current?.undo()}
-                onRedo={() => annotationRef.current?.redo()}
-              />
-            ) : null}
-          </div>
-        </div>
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-20 @xl:top-14">
-          {file.notice}
-        </div>
-
-        {editable ? (
-          <div className="absolute right-[52%] bottom-[env(safe-area-inset-bottom)] left-4 z-20 @xl:bottom-auto @xl:right-auto @xl:left-4 @xl:top-1/2 @xl:-translate-y-1/2">
-            <WidthSlider size={penSize} onSize={setPenSize} />
-          </div>
-        ) : null}
-
-        <div className={cn('absolute right-4 bottom-[env(safe-area-inset-bottom)] z-20 @xl:left-auto @xl:top-1/2 @xl:bottom-auto @xl:-translate-y-1/2', editable ? 'left-[52%]' : 'left-4')} role="group" aria-label="Zoom controls">
-          <EditorSlider
-            label="Zoom"
-            share={zoomShare}
-            onShare={zoomTo}
-            valueText={`${Math.round(scale * 100)}%`}
-            top={
-              <Button type="button" size="icon" variant="ghost" onClick={() => zoomBy(1.35)} aria-label="Zoom in" title="Zoom in">
-                <PlusIcon className="size-3" />
-              </Button>
-            }
-            bottom={
-              <Button type="button" size="icon" variant="ghost" onClick={() => zoomBy(1 / 1.35)} aria-label="Zoom out" title="Zoom out">
-                <MinusIcon className="size-3" />
-              </Button>
-            }
-            value={
-              <Button
-                type="button"
-                variant="plain"
-                nativeClick
-                className="font-mono text-meta tabular-nums text-dialog-hint hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-                onClick={reset}
-                aria-label="Reset zoom"
-                title="Fit"
-              >
-                <span ref={labelRef}>{Math.round(scale * 100)}%</span>
-              </Button>
-            }
-          />
-        </div>
-
-        <div className={cn('absolute inset-x-0 bottom-[calc(2.5rem+env(safe-area-inset-bottom))] z-20 flex gap-1 px-3 @xl:bottom-0 @xl:flex-row @xl:items-center @xl:gap-3 @xl:px-4 @xl:pb-3', compactFooter ? 'items-center justify-between' : 'flex-col')}>
-          {editable ? (
-            <div className="flex min-w-0 justify-center @xl:order-2 @xl:flex-1">
-              <ColorPicker color={penColor} onColor={setPenColor} />
-            </div>
-          ) : null}
-          <div className="flex items-center justify-between gap-5 mouse:gap-4 @xl:contents">
-            <div className="flex items-center gap-5 mouse:gap-4 @xl:order-1 @xl:flex-1">
-              {gallery ? (
-                <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="Pictures">
-                  <Button type="button" size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+              {editable && (
+                <HistoryButtons
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onUndo={() => annotationRef.current?.undo()}
+                  onRedo={() => annotationRef.current?.redo()}
+                />
+              )}
+              <h2 className="sr-only">{shown.name}</h2>
+              <div className="ml-auto" />
+              {gallery && (
+                <div className={cn(floatingPanel, 'flex h-10 items-center text-xs tabular-nums')} role="group" aria-label="Pictures">
+                  <Button size="icon" className="size-9 after:size-full" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
                     <ChevronIcon back />
                   </Button>
-                  <Button type="button" size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+                  <span className="whitespace-nowrap @max-md:sr-only">{step + 1} of {gallery.length}</span>
+                  <Button size="icon" className="size-9 after:size-full" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
                     <ChevronIcon />
                   </Button>
                 </div>
-              ) : null}
-              {trimmed && (
-                <Button
-                  variant="outline"
+              )}
+              <Button size="icon" variant="ghost" className={floatingButton} aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
+                <MoreIcon className="size-5" />
+              </Button>
+              {editable && (
+                <Button size="icon" className={confirmButton} aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
+                  {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
+                </Button>
+              )}
+              <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-2">
+                <div data-slot="viewer-file-actions" className={cn(floatingPanel, 'flex items-center px-2 py-1 [&>button]:size-11 [&>button]:justify-center [&>button]:px-0')}>
+                  <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
+                    onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
+                    disabled={busy !== null}>
+                    <CopyIcon />
+                  </Button>
+                  {file.cells}
+                </div>
+              </div>
+            </div>
+            <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-30">
+              {file.notice}
+            </div>
+
+            <div className="absolute bottom-[calc(0.875rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2">
+              <div hidden={panel !== 'settings'} className="absolute bottom-full left-1/2 mb-2 w-[min(22rem,94cqw)] -translate-x-1/2">
+                <div className="border border-dialog-edge bg-panel/95 px-4 py-2 shadow-float backdrop-blur-md">
+                  {editable && <WidthSlider size={penSize} onSize={setPenSize} />}
+                  <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
+                    <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
+                      <span ref={labelRef}>{Math.round(scale * 100)}%</span>
+                    </Button>
+                  </EditorSlider>
+                </div>
+              </div>
+              {editable && (
+                <div hidden={panel !== 'colour'} className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2">
+                  <div className={cn(floatingPanel, 'px-2 py-1')}>
+                    <ColorPicker color={penColor} onColor={(colour) => {
+                      setPenColor(colour);
+                      setPanel(null);
+                    }} />
+                  </div>
+                </div>
+              )}
+              {trimmed && !panel && (
+                <Button variant="outline" className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 whitespace-nowrap bg-panel"
                   onClick={() => {
                     annotationRef.current?.undoCrop();
                     dropTrim();
@@ -642,31 +585,41 @@ export function ImageViewer({
                     setStatus('');
                     setError('');
                   }}
-                  disabled={busy !== null}
-                  aria-label="Undo trim"
-                >
+                  disabled={busy !== null} aria-label="Undo trim">
                   Undo trim
                 </Button>
               )}
+              <div data-slot="viewer-island" className={cn(floatingPanel, 'flex items-center p-1 [--cell:min(11.25cqw,2.75rem)]')}>
+                {editable && (
+                  <>
+                    <ToolPicker
+                      tool={tool}
+                      shapesOpen={panel === 'shapes'}
+                      onShapes={() => setPanel('shapes')}
+                      onTool={(next) => { setPanel(null); setTool(next); }}
+                    />
+                    <Button size="icon" variant="ghost" className={islandButton} aria-label="Crop" title="Crop" disabled={busy !== null}
+                      onClick={() => {
+                        setPanel(null);
+                        reset();
+                        setTool('select');
+                        setError('');
+                        setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
+                      }}>
+                      <TrimIcon className="size-4" />
+                    </Button>
+                    <span className="mx-1 h-5 w-px bg-edge-strong" />
+                    <Button size="icon" variant="ghost" className={islandButton} aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
+                      <span className="size-4 rounded-full border border-edge-strong" style={{ backgroundColor: penColor }} />
+                    </Button>
+                  </>
+                )}
+                <Button size="icon" variant="ghost" className={islandButton} aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
+                  <ViewOptionsIcon className="size-4" />
+                </Button>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center justify-end gap-5 mouse:gap-4 @xl:order-3 @xl:flex-1">
-            {editable ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="default"
-                aria-label={applyName}
-                title={applyName}
-                onClick={() => void applyEdit()}
-                disabled={busy !== null}
-              >
-                {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
-              </Button>
-            ) : null}
-            </div>
-          </div>
-        </div>
-        </>
+          </>
         )}
       </div>
     </div>

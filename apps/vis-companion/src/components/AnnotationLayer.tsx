@@ -27,7 +27,6 @@ import {
   EraserToolIcon,
   PenToolIcon,
   RedoIcon,
-  SearchIcon,
   SelectToolIcon,
   TextToolIcon,
   UndoIcon,
@@ -579,8 +578,7 @@ const TOOLS: { tool: Tool; label: string; icon: ReactNode }[] = [
   { tool: 'eraser', label: 'Eraser', icon: <EraserToolIcon className="size-4" /> },
 ];
 
-/** The chosen tool, like the chosen colour, is shown by ink, not by a box. */
-const CHOSEN = 'aria-pressed:text-accent-ink';
+const CHOSEN = 'size-[var(--cell)] rounded-full after:size-full aria-pressed:bg-accent/15 aria-pressed:text-accent-ink';
 
 const figures = [
   { tool: 'shape', label: 'Rectangle', path: 'M3 5H21V19H3Z' },
@@ -588,48 +586,36 @@ const figures = [
   { tool: 'triangle', label: 'Triangle', path: 'M12 3L22 20H2Z' },
 ] as const;
 
-function ShapePicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+type ToolPickerProps = {
+  tool: Tool;
+  onTool: (tool: Tool) => void;
+  shapesOpen: boolean;
+  onShapes: () => void;
+};
+
+function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
   const timer = useRef<number | undefined>(undefined);
   const current = figures.find((item) => item.tool === tool) ?? figures[0];
   const stop = () => window.clearTimeout(timer.current);
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (open && event.key === 'Escape') {
-        event.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', outside);
-    window.addEventListener('keydown', escape, true);
-    return () => {
-      window.clearTimeout(timer.current);
-      document.removeEventListener('pointerdown', outside);
-      window.removeEventListener('keydown', escape, true);
-    };
-  }, [open]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
-    <div ref={root} className="relative">
+    <div className="relative">
       <Button
         type="button" size="icon" variant="ghost" className={CHOSEN}
-        nativeClick aria-label={current.label} title="Choose shape" aria-expanded={open} aria-pressed={tool === current.tool}
-        onPointerDown={() => { stop(); timer.current = window.setTimeout(() => setOpen(true), 400); }}
+        nativeClick aria-label={current.label} title="Choose shape" aria-expanded={shapesOpen} aria-pressed={tool === current.tool}
+        onPointerDown={() => { stop(); timer.current = window.setTimeout(onShapes, 400); }}
         onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
-        onContextMenu={(event) => { event.preventDefault(); setOpen(true); }}
-        onClick={() => setOpen(true)}
+        onContextMenu={(event) => { event.preventDefault(); onShapes(); }}
+        onClick={onShapes}
       >
         <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={current.path} /></svg>
-        <span aria-hidden="true" className="pointer-events-none absolute top-full left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
+        <span aria-hidden="true" className="pointer-events-none absolute bottom-1 left-1/2 size-1.5 -translate-x-1/2 rotate-45 border-r border-b" />
       </Button>
-      {open && (
-        <div role="group" aria-label="Shapes" className="absolute top-full left-1/2 z-30 mt-3 grid w-36 -translate-x-1/2 border border-dialog-edge bg-panel p-1 shadow-float">
+      {shapesOpen && (
+        <div role="group" aria-label="Shapes" className="absolute bottom-full left-1/2 z-30 mb-3 grid w-36 -translate-x-1/2 border border-dialog-edge bg-panel p-1 shadow-float">
           {figures.map((item) => (
             <Button variant="plain" nativeClick type="button" key={item.tool} aria-label={item.label} className="flex h-11 items-center gap-2 px-2 text-sm hover:text-accent-ink"
-              onClick={() => { onTool(item.tool); setOpen(false); }}>
+              onClick={() => onTool(item.tool)}>
               <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2"><path d={item.path} /></svg>
               {item.label}
             </Button>
@@ -641,11 +627,12 @@ function ShapePicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => voi
 }
 
 /** The hand: one row of tools, the chosen one in the accent ink. */
-export function ToolPicker({ tool, onTool }: { tool: Tool; onTool: (tool: Tool) => void }) {
+export function ToolPicker(props: ToolPickerProps) {
+  const { tool, onTool } = props;
   return (
-    <div role="group" aria-label="Drawing tools" className="flex items-center gap-5 mouse:gap-4">
+    <div role="group" aria-label="Drawing tools" className="flex items-center">
       {TOOLS.map((item) => item.tool === 'shape' ? (
-        <ShapePicker key={item.tool} tool={tool} onTool={onTool} />
+        <ShapePicker key={item.tool} {...props} />
       ) : (
         <Button
           key={item.tool}
@@ -678,7 +665,7 @@ export function HistoryButtons({
   onRedo: () => void;
 }) {
   return (
-    <div className="flex items-center gap-5 mouse:gap-4" role="group" aria-label="History">
+    <div className="flex items-center rounded-full border border-dialog-edge bg-panel/95 shadow-float [&>button]:size-10 [&>button]:after:size-full" role="group" aria-label="History">
       <Button
         type="button"
         size="icon"
@@ -720,7 +707,7 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
       <label
         title="Custom colour"
         className={cn(
-          'relative size-6 shrink-0 cursor-pointer border border-edge-strong bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)] mouse:size-5',
+          'relative size-6 shrink-0 rounded-full cursor-pointer border border-edge-strong bg-[conic-gradient(#ef4444,#f59e0b,#eab308,#22c55e,#06b6d4,#3b82f6,#8b5cf6,#ec4899,#ef4444)] mouse:size-5',
           custom && ring,
         )}
       >
@@ -739,7 +726,7 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
           variant="plain"
           nativeClick
           className={cn(
-            'size-6 shrink-0 border border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:size-5',
+            'size-6 shrink-0 rounded-full border border-edge-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 mouse:size-5',
             color === pen.value && ring,
           )}
           style={{ backgroundColor: pen.value }}
@@ -753,119 +740,41 @@ export function ColorPicker({ color, onColor }: { color: string; onColor: (color
   );
 }
 
-/**
- * Phones use a horizontal range. Wide panes have room for a vertical track. `share` is where the thumb sits,
- * 0 at the bottom and 1 at the top; the owner maps it to its own value, so one
- * slider serves a linear nib and a logarithmic zoom. The name sits above the
- * track and the value below it; `top` and `bottom` take the end controls.
- */
 export function EditorSlider({
-  label,
-  share,
-  onShare,
-  valueText,
-  value,
-  top,
-  bottom,
+  label, amount, onChange, valueText, min = 0, max = 1, step = 0.001, children,
 }: {
   label: string;
-  share: number;
-  onShare: (share: number) => void;
-  /** What a screen reader hears, e.g. "135%". */
+  amount: number;
+  onChange: (value: number) => void;
   valueText: string;
-  /** What is shown under the track; the value text when not given. */
-  value?: ReactNode;
-  top?: ReactNode;
-  bottom?: ReactNode;
+  min?: number;
+  max?: number;
+  step?: number;
+  children?: ReactNode;
 }) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const at = Math.min(1, Math.max(0, share));
-  const set = (next: number) => onShare(Math.min(1, Math.max(0, next)));
-  const fromPointer = (clientY: number) => {
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (rect?.height) set(1 - (clientY - rect.top) / rect.height);
-  };
   return (
-    <div className="flex h-10 items-center gap-2 font-mono text-meta text-dialog-hint @xl:h-auto @xl:w-12 @xl:flex-col">
-      {top ? <SearchIcon className="size-4 shrink-0 @xl:hidden" /> : <PenToolIcon className="size-4 shrink-0 @xl:hidden" />}
+    <div className="flex h-11 min-w-0 flex-1 items-center gap-3 text-sm text-dialog-hint">
+      <span className="w-24 shrink-0">{label}</span>
       <input
         type="range"
         aria-label={label}
+        aria-orientation="horizontal"
         aria-valuetext={valueText}
-        className="h-10 min-w-0 flex-1 appearance-auto accent-accent @xl:hidden"
-        min={0}
-        max={1}
-        step={0.001}
-        value={at}
-        onChange={(event) => set(event.currentTarget.valueAsNumber)}
+        className="h-10 min-w-0 flex-1 appearance-auto accent-accent"
+        min={min}
+        max={max}
+        step={step}
+        value={amount}
+        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
       />
-      <span aria-hidden="true" className="text-center uppercase tracking-[0.06em] @max-xl:hidden">
-        {label}
-      </span>
-      <span className="hidden @xl:contents">{top}</span>
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-label={label}
-        title={label}
-        aria-orientation="vertical"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(at * 100)}
-        aria-valuetext={valueText}
-        className="group grid w-8 @max-xl:hidden cursor-ns-resize touch-none justify-items-center py-1.5 focus-visible:outline-none"
-        onKeyDown={(event) => {
-          const step = event.shiftKey ? 0.1 : 0.02;
-          const moves: Record<string, number> = {
-            ArrowUp: step,
-            ArrowRight: step,
-            ArrowDown: -step,
-            ArrowLeft: -step,
-          };
-          if (event.key in moves) {
-            event.preventDefault();
-            event.stopPropagation();
-            set(at + moves[event.key]);
-          } else if (event.key === 'Home' || event.key === 'End') {
-            event.preventDefault();
-            set(event.key === 'Home' ? 0 : 1);
-          }
-        }}
-        onPointerDown={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-          fromPointer(event.clientY);
-        }}
-        onPointerMove={(event) => {
-          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) fromPointer(event.clientY);
-        }}
-      >
-        <div ref={trackRef} className="relative h-36 w-px bg-edge-strong">
-          <div className="absolute inset-x-0 bottom-0 bg-white" style={{ height: `${at * 100}%` }} />
-          <div
-            className="absolute left-1/2 size-3 -translate-x-1/2 translate-y-1/2 border border-panel bg-white group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-accent"
-            style={{ bottom: `${at * 100}%` }}
-          />
-        </div>
-      </div>
-      <span className="hidden @xl:contents">{bottom}</span>
-      <span className="tabular-nums">{value ?? valueText}</span>
+      <span className="w-12 text-right font-mono text-xs tabular-nums text-white">{children ?? valueText}</span>
     </div>
   );
 }
 
-const MIN_SIZE = 0.4;
-const MAX_SIZE = 4;
-
-/** The nib: up is wider. */
 export function WidthSlider({ size, onSize }: { size: number; onSize: (size: number) => void }) {
   return (
-    <EditorSlider
-      label="Stroke width"
-      share={(size - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)}
-      onShare={(share) => onSize(Math.round((MIN_SIZE + share * (MAX_SIZE - MIN_SIZE)) * 10) / 10)}
-      valueText={`${size.toFixed(1)}×`}
-    />
+    <EditorSlider label="Stroke width" min={0.4} max={4} step={0.1}
+      amount={size} onChange={onSize} valueText={size.toFixed(1) + '×'} />
   );
 }

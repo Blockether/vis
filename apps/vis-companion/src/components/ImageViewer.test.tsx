@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MIN_SCALE, MAX_SCALE } from '../lib/zoom-pan';
 import { AttachImageContext } from '../lib/attach-image';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
 import { MediaGrid, MediaTile } from './Media';
@@ -44,6 +45,17 @@ function control(label: string): HTMLButtonElement {
   const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   if (!button) throw new Error(`no control labelled ${label}`);
   return button;
+}
+
+function setZoom(scale: number) {
+  act(() => control('Adjustments').click());
+  const range = document.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')!;
+  const share = Math.log(scale / MIN_SCALE) / Math.log(MAX_SCALE / MIN_SCALE);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, String(share));
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => control('Adjustments').click());
 }
 
 function named(text: string): HTMLButtonElement {
@@ -115,11 +127,11 @@ describe('ImageViewer', () => {
   // pinch that re-rendered React on every frame stutters on exactly the devices
   // that pinch — so this is the only proof the shared maths reached the screen.
   it('zooms through the shared geometry and resets back to fitted', () => {
-    act(() => control('Zoom in').click());
+    setZoom(1.35);
     expect(control('Reset zoom').textContent).toBe('135%');
-    act(() => control('Zoom out').click());
+    setZoom(1);
     expect(control('Reset zoom').textContent).toBe('100%');
-    act(() => control('Zoom in').click());
+    setZoom(1.35);
     act(() => control('Reset zoom').click());
     expect(control('Reset zoom').textContent).toBe('100%');
   });
@@ -143,31 +155,33 @@ describe('ImageViewer', () => {
     expect(control('Triangle').getAttribute('aria-pressed')).toBe('true');
   });
 
-  // User request: the viewer IS the editor. No pencil to press first: the tools
-  // are on screen from the start, Move is chosen, and every corner is square.
-  it('opens with the tools on screen, Move chosen and nothing rounded', () => {
-    expect(document.querySelector('[aria-label="Draw on image"]')).toBeNull();
-    for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser']) expect(control(tool)).toBeVisible();
-    expect(control('Move').getAttribute('aria-pressed')).toBe('true');
-    expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
-    // Five inks and the custom swatch, no more.
-    expect(document.querySelectorAll('[aria-label="Pen colours"] button')).toHaveLength(5);
-    expect(control('Crop')).toBeVisible();
-    expect(control('Save changes')).toBeVisible();
-    // The file verbs sit top right beside undo and redo, not in the bottom bar.
-    const files = document.querySelector('[data-slot="viewer-file-actions"]');
-    expect(files?.closest('[data-slot="viewer-bar"]')?.contains(control('Undo'))).toBe(true);
-    // Both sliders say what they set.
-    expect(document.querySelector('[role="slider"][aria-label="Stroke width"]')).not.toBeNull();
-    expect(document.querySelector('[role="slider"][aria-label="Zoom"]')).not.toBeNull();
-    // Icon controls are ink, not boxes: no border, no fill.
-    for (const tool of ['Move', 'Pen', 'Close chart.png', 'Undo']) {
-      expect(control(tool).className).not.toMatch(/\bborder\b(?!-0)|\bbg-white\/15\b/);
+  it('keeps drawing tools in one floating strip and reveals one panel at a time', () => {
+    const strip = document.querySelector('[data-slot="viewer-island"]');
+    for (const tool of ['Move', 'Pen', 'Text', 'Rectangle', 'Eraser', 'Crop', 'Pen colour', 'Adjustments']) {
+      expect(strip).toContainElement(control(tool));
+      expect(control(tool)).toBeVisible();
     }
-    const rounded = [...document.querySelectorAll('[role="dialog"] [class*="rounded"]')].filter((node) =>
-      /\brounded(?!-none)/.test(node.getAttribute('class') ?? ''),
-    );
-    expect(rounded).toEqual([]);
+    expect(control('Move').getAttribute('aria-pressed')).toBe('true');
+    expect(control('Save changes')).toBeVisible();
+    expect(control('Copy image')).not.toBeVisible();
+    expect(control('White pen')).not.toBeVisible();
+    act(() => control('Pen colour').click());
+    expect(control('White pen')).toBeVisible();
+    expect(control('White pen').getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelectorAll('[aria-label="Pen colours"] button')).toHaveLength(5);
+    act(() => control('Adjustments').click());
+    expect(control('White pen')).not.toBeVisible();
+    for (const name of ['Stroke width', 'Zoom']) {
+      const input = document.querySelector(`input[type="range"][aria-label="${name}"]`);
+      expect(input).toBeVisible();
+      expect(input).toHaveAttribute('aria-orientation', 'horizontal');
+    }
+    act(() => control('More actions').click());
+    expect(control('Copy image')).toBeVisible();
+    expect(control('Reset zoom')).not.toBeVisible();
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(control('Copy image')).not.toBeVisible();
+    expect(control('Undo')).toBeVisible();
   });
 
   // The footer has no text line: entering drawing mode leaves its hidden
@@ -330,7 +344,7 @@ it('suspends the snap transition while a pinch or pan is live, and restores it o
 // layer lets the second finger reach its move handler.
 it('still pinch-zooms with a second finger while a stroke is in progress', () => {
   Element.prototype.setPointerCapture = vi.fn();
-  act(() => control('Zoom in').click());
+  setZoom(1.35);
   act(() => control('Pen').click());
   const stage = document.querySelector<HTMLElement>('[role="dialog"] .transform-gpu');
   expect(stage?.style.transform).toMatch(/scale\(1\.35\)$/);
@@ -505,6 +519,24 @@ describe('a mouse while the pen is out', () => {
     expect(named('Undo').disabled).toBe(true);
   });
 
+  it('dismisses the floating settings without drawing under the tap', () => {
+    Element.prototype.setPointerCapture = vi.fn();
+    const { stage } = surface();
+    const canvas = document.querySelector('canvas')!;
+    canvas.getBoundingClientRect = stage.getBoundingClientRect;
+    act(() => control('Pen').click());
+    act(() => control('Adjustments').click());
+    const tap = () => {
+      mouse(canvas, 'pointerdown', 200, 200);
+      mouse(canvas, 'pointerup', 200, 200);
+    };
+    tap();
+    expect(control('Reset zoom')).not.toBeVisible();
+    expect(control('Undo').disabled).toBe(true);
+    tap();
+    expect(control('Undo').disabled).toBe(false);
+  });
+
   function drawStroke() {
     Element.prototype.setPointerCapture = vi.fn();
     act(() => control('Pen').click());
@@ -609,7 +641,7 @@ describe('a mouse while the pen is out', () => {
 
   // The view a person chose is the place they want to draw.
   it('keeps the zoom when the pen comes out', () => {
-    act(() => control('Zoom in').click());
+    setZoom(1.35);
     act(() => control('Pen').click());
     expect(surface().stage.style.transform).toMatch(/scale\(1\.35\)$/);
   });
@@ -832,7 +864,7 @@ describe('a gallery in the viewer', () => {
   // picture is moved, and only a fitted one walks the gallery.
   it('drags a zoomed-out picture from the margin instead of swiping', () => {
     open(1);
-    act(() => document.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')?.click());
+    setZoom(0.75);
     Element.prototype.setPointerCapture = vi.fn();
     finger('pointerdown', 200);
     finger('pointermove', 60, 360);
@@ -952,14 +984,16 @@ describe('the grid is the gallery', () => {
   });
 });
 
-it('keeps the phone and desktop stroke widths in sync when the pane changes size', () => {
+it('keeps the width when the adjustments panel reopens', () => {
+  act(() => control('Adjustments').click());
   const range = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Stroke width"]')!;
-  const slider = document.querySelector('[role="slider"][aria-label="Stroke width"]')!;
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '0.5');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(range, '2.2');
     range.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(slider.getAttribute('aria-valuetext')).toBe('2.2×');
-  act(() => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
-  expect(range.value).toBe('0');
+  act(() => control('Adjustments').click());
+  expect(range).not.toBeVisible();
+  act(() => control('Adjustments').click());
+  expect(range).toBeVisible();
+  expect(range.getAttribute('aria-valuetext')).toBe('2.2×');
 });
