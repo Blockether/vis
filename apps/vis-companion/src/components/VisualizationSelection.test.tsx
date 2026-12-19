@@ -102,8 +102,17 @@ it('intercepts a nested click only while picking and reopens distinct controls',
   const next = doc.querySelectorAll('button')[1];
   const action = vi.fn();
   play.addEventListener('click', action);
+  doc.elementFromPoint = vi.fn(() => play);
+  const tap = new MessageEvent('message', {data: {visualClick: {x: 251, y: 169}}});
+  frame.dispatchEvent(tap);
+  expect(action).not.toHaveBeenCalled();
+  Object.defineProperty(tap, 'source', {value: parent});
+  frame.dispatchEvent(tap);
+  expect(doc.elementFromPoint).toHaveBeenCalledWith(251, 169);
+  expect(action).toHaveBeenCalledOnce();
+  action.mockClear();
   mode(true);
-  play.click();
+  frame.dispatchEvent(tap);
   next.click();
   expect(action).not.toHaveBeenCalled();
   const picks = () => parent.postMessage.mock.calls.map(([data]) => data.visualPick);

@@ -2,11 +2,22 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import appHtml from '../../index.html?raw';
+import lookHtml from '../../look.html?raw';
 import { previewEdits, VisualizationPrompt } from '../lib/visualization-prompt';
 import { SessionEventsContext } from '../lib/session-events';
 import { Visualization, VisualizationPreview } from './Visualization';
 
 afterEach(() => vi.unstubAllGlobals());
+
+// Chrome clips isolated frames at device scale when the mobile viewport
+// forbids scaling, even when the frame reports the correct innerWidth.
+it.each([['app', appHtml], ['look', lookHtml]])('allows the %s viewport to paint the full sandbox', (_, html) => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const viewport = doc.querySelector<HTMLMetaElement>('meta[name="viewport"]')?.content;
+  expect(viewport).toContain('width=device-width');
+  expect(viewport).not.toMatch(/user-scalable\s*=\s*(no|0)/i);
+});
 
 it('uses Vis controls outside the frame and accepts settings only from its own preview', async () => {
   vi.stubGlobal('fetch', async () => new Response('<p>Preview</p>'));
@@ -201,6 +212,8 @@ it.each([false, true])('fills a 2x sandbox without doubling the space reserved f
   expect(frame.style.width).toBe('');
   const probe = document.querySelector<HTMLIFrameElement>('iframe[aria-hidden="true"]');
   expect(probe).not.toBeNull();
+  send(probe!.contentWindow, {previewWidth: 300});
+  expect(frame.style.width).toBe('');
   send(probe!.contentWindow, {previewWidth: 150});
   expect(frame).toHaveAttribute('data-scaled-visualization');
   expect(frame.parentElement).not.toHaveClass('my-auto');
@@ -208,6 +221,10 @@ it.each([false, true])('fills a 2x sandbox without doubling the space reserved f
   expect(frame.style.height).toBe('200%');
   expect(frame.style.clipPath).toBe('inset(0px 50% 50% 0px)');
   expect(frame.parentElement!.style.height).toBe('408px');
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+  vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(15, 55, 690, 816));
+  frame.dispatchEvent(new MouseEvent('click', {clientX: 266, clientY: 224, bubbles: true}));
+  expect(post).toHaveBeenCalledWith({visualClick: {x: 251, y: 169}}, '*');
   expect(screen.getByTitle('Panel')).toBe(frame);
   send(frame.contentWindow, {visualHeight: 305});
   expect(frame.parentElement!.style.height).toBe('305px');

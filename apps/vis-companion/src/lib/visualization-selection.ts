@@ -72,6 +72,14 @@ export const VISUALIZATION_SELECTION = `
   }
   window.addEventListener('message', event => {
     if (event.source !== parent) return;
+    const point = event.data?.visualClick;
+    if (Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
+      const node = document.elementFromPoint(point.x, point.y);
+      node?.dispatchEvent(new window.MouseEvent('click', {
+        clientX: point.x, clientY: point.y, bubbles: true, cancelable: true,
+      }));
+      return;
+    }
     if (typeof event.data?.visualPicking !== 'boolean') return;
     active = event.data.visualPicking;
     document.documentElement.style.setProperty('--vis-pick-color', event.data.accent || 'Highlight');

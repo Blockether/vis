@@ -17,10 +17,12 @@ function publish(scale: number) {
 function measure(event: MessageEvent) {
   if (!probe?.contentWindow || event.source !== probe.contentWindow) return;
   const width = event.data?.previewWidth;
-  if (!Number.isFinite(width) || width <= 0) return;
+  // During a reload Chrome can report 300 before applying device emulation.
+  // Keep observing until the scaled width arrives or the last preview closes.
+  if (!Number.isFinite(width) || Math.abs(width - 300 / ratio) >= 1) return;
   probe.remove();
   probe = undefined;
-  if (Math.abs(width - 300 / ratio) < 1) publish(ratio);
+  publish(ratio);
 }
 
 function check() {

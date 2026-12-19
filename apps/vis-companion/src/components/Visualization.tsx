@@ -105,6 +105,20 @@ export function Visualization({ name, url, source = name, fill = false, expand, 
     };
   }, [url, fill]);
 
+  // In Chrome emulation a tap can land on the scaled frame itself. Clicks
+  // handled inside its document never bubble to this element.
+  useEffect(() => {
+    const element = frame.current;
+    if (!viewport || !element) return;
+    const forward = (event: MouseEvent) => {
+      const {left, top} = element.getBoundingClientRect();
+      const visualClick = {x: event.clientX - left, y: event.clientY - top};
+      element.contentWindow?.postMessage({visualClick}, '*');
+    };
+    element.addEventListener('click', forward);
+    return () => element.removeEventListener('click', forward);
+  }, [viewport, page]);
+
   const ready = !!controls;
   useEffect(() => {
     const target = frame.current?.contentWindow;
