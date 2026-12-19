@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { overlayLayer, sessionLayer } from '@/components/ui/layers';
 import { AttachImageContext } from '../lib/attach-image';
-import { PEN_COLORS, flattenAnnotations, type Tool } from '../lib/annotate';
+import { PEN_COLORS, contrastingText, flattenAnnotations, type Tool } from '../lib/annotate';
 import { copyImage } from '../lib/image-share';
 import { editedFilename } from '../lib/image-file';
 import { isAppForeground, isKeyboardInputElement } from '../lib/viewport';
@@ -203,7 +203,8 @@ export function ImageViewer({
   const [tool, setTool] = useState<Tool>('select');
   const [penSize, setPenSize] = useState(1);
   const [selection, setSelection] = useState<MarkStyle | null>(null);
-  const activeColor = selection?.color ?? penColor;
+  const [textColor, setTextColor] = useState<string | null>(null);
+  const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
   const [strokeCount, setStrokeCount] = useState(0);
   const [busy, setBusy] = useState<'copy' | 'apply' | 'trim' | null>(null);
   const [status, setStatus] = useState('');
@@ -448,6 +449,7 @@ export function ImageViewer({
   );
   function changeColour(colour: string, preset = false) {
     if (selection) annotationRef.current?.styleSelection({ color: colour });
+    else if (tool === 'text') setTextColor(colour);
     else setPenColor(colour);
     if (preset && !selectionOpen) setPanel(null);
   }
@@ -524,6 +526,7 @@ export function ImageViewer({
               event.stopPropagation();
               return;
             }
+            if (event.target instanceof HTMLTextAreaElement) return;
             handlers.onPointerDownCapture(event);
           }}
           ref={viewportRef}
@@ -545,6 +548,11 @@ export function ImageViewer({
                 ref={annotationRef}
                 active={drawing}
                 color={penColor}
+                textColorAt={(x, y) => {
+                  if (textColor) return textColor;
+                  const image = imageRef.current;
+                  return contrastingText(image && imageColourAt(image, x, y));
+                }}
                 tool={tool}
                 zoom={scale}
                 size={penSize}
@@ -665,7 +673,7 @@ export function ImageViewer({
                       tool={tool}
                       shapesOpen={panel === 'shapes'}
                       onShapes={() => setPanel('shapes')}
-                      onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTool(next); }}
+                      onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTextColor(null); setTool(next); }}
                     />
                     <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
                       onClick={() => {

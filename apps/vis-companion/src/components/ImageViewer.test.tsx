@@ -667,6 +667,33 @@ describe('a mouse while the pen is out', () => {
     expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it.each([
+    [238, 'rgb(0, 0, 0)'],
+    [24, 'rgb(255, 255, 255)'],
+  ] as const)('contrasts text with the image at brightness %s and keeps the caret in the draft', (shade, expected) => {
+    Element.prototype.setPointerCapture = vi.fn();
+    const { viewport, stage } = surface();
+    const canvas = document.querySelector('canvas')!;
+    canvas.getBoundingClientRect = stage.getBoundingClientRect;
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray([shade, shade, shade, 255]) }),
+    } as unknown as CanvasRenderingContext2D);
+    act(() => control('Text').click());
+    mouse(viewport, 'pointerdown', 210, 230);
+    mouse(viewport, 'pointerup', 210, 230);
+    const field = document.querySelector('textarea')!;
+    expect(field).toHaveFocus();
+    expect(field.style.color).toBe(expected);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Test');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    mouse(field, 'pointerdown', 225, 230);
+    expect(field).toHaveValue('Test');
+    expect(control('Undo')).toBeDisabled();
+  });
+
   it('changes only the selected mark and groups a width drag into one undo step', () => {
     drawStroke();
     selectMark();

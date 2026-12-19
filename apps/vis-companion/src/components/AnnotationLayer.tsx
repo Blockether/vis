@@ -110,6 +110,7 @@ export function AnnotationLayer({
   size = 1,
   className = '',
   label = 'Drawing layer',
+  textColorAt,
   onCropRestore,
   onSelectionChange,
   onStrokesChange,
@@ -127,6 +128,7 @@ export function AnnotationLayer({
   size?: number;
   className?: string;
   label?: string;
+  textColorAt?: (x: number, y: number) => string;
   onCropRestore?: (source: string | null) => void;
   onSelectionChange?: (style: MarkStyle | null) => void;
   /** How many marks exist now — an owner enables Apply with it. */
@@ -149,12 +151,12 @@ export function AnnotationLayer({
   const erasingRef = useRef<{ erased: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
-  const callbacks = useRef({ onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange });
+  const callbacks = useRef({ textColorAt, onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange });
   // Read by the imperative surface, which is built once: a pointer that arrives
   // from an owner must use the pen this render holds, not the first one.
   const pen = useRef({ active, color, tool, size });
   useEffect(() => {
-    callbacks.current = { onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange };
+    callbacks.current = { textColorAt, onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange };
     pen.current = { active, color, tool, size };
   });
 
@@ -254,7 +256,7 @@ export function AnnotationLayer({
       at,
       left: `${(at.x / canvas.width) * 100}%`,
       top: `${(at.y / canvas.height) * 100}%`,
-      color: pen.current.color,
+      color: callbacks.current.textColorAt?.(at.x / canvas.width, at.y / canvas.height) ?? pen.current.color,
       width,
       screenSize: textSizeFor({ width }) * ratio,
       text: '',
@@ -526,7 +528,7 @@ export function AnnotationLayer({
 
   function begin(event: ReactPointerEvent<HTMLCanvasElement>): void {
     const canvas = canvasRef.current;
-    if (!event.isPrimary || !canvas) return;
+    if (event.defaultPrevented || !event.isPrimary || !canvas) return;
     // An owner may have started this very stroke in the capture phase; then the
     // sheet has nothing to add and must not steal the pointer capture either.
     if (!startStroke(event.clientX, event.clientY)) return;
@@ -548,6 +550,7 @@ export function AnnotationLayer({
   }
 
   function typed(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -600,11 +603,12 @@ export function AnnotationLayer({
           onKeyDown={typed}
           onBlur={commitDraft}
           onPointerDown={(event) => event.stopPropagation()}
-          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-white/60 bg-transparent p-0 rhythm-annotation outline-none [field-sizing:content]"
+          className="absolute z-10 m-0 min-w-24 resize-none overflow-hidden border border-dashed border-current select-text bg-transparent p-0 rhythm-annotation outline-none [field-sizing:content]"
           style={{
             left: draft.left,
             top: draft.top,
             color: draft.color,
+            caretColor: draft.color,
             font: textFont(draft.screenSize),
           }}
         />

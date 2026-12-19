@@ -39,6 +39,17 @@ export const PEN_COLORS = [
   { value: '#3b5ff0', label: 'Blue' },
 ] as const;
 
+// Pick the greater of the black and white contrast ratios in linear sRGB.
+export function contrastingText(background: string | null): string {
+  if (!background) return PEN_COLORS[0].value;
+  const [r, g, b] = [1, 3, 5].map(start => {
+    const channel = parseInt(background.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : PEN_COLORS[0].value;
+}
+
 /**
  * How wide the nib is on THIS picture. A stroke is a fraction of the picture's
  * own pixels, so the same gesture reads the same on a phone screenshot and on a
