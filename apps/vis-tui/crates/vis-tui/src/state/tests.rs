@@ -22,6 +22,35 @@ fn next_prompt_is_scoped_to_the_last_completed_turn() {
     assert!(session(&app).prediction.is_none());
 }
 
+#[test]
+fn clearing_a_draft_restores_the_next_prompt() {
+    for late in [false, true] {
+        let mut app = open();
+        push(&mut app, json!({"type":"turn.started","turn_id":"t"}), 10);
+        push(
+            &mut app,
+            json!({"type":"turn.completed","turn_id":"t","content":[]}),
+            11,
+        );
+        let hint = json!({"type":"session.prompt_suggested","turn_id":"t","text":"Test it"});
+        if !late {
+            push(&mut app, hint.clone(), 12);
+        }
+        scoped(
+            &mut app,
+            SessionMsg::SetDraft(Draft {
+                text: "x".into(),
+                ..Draft::default()
+            }),
+        );
+        if late {
+            push(&mut app, hint, 13);
+        }
+        scoped(&mut app, SessionMsg::ClearDraft);
+        assert_eq!(session(&app).prediction.as_deref(), Some("Test it"));
+    }
+}
+
 fn row(id: &str) -> Session {
     Session {
         id: id.into(),

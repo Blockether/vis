@@ -608,8 +608,6 @@ impl SessionState {
                 }
             }
             SessionMsg::SetDraft(draft) => {
-                self.prediction = None;
-                self.prediction_turn = None;
                 self.draft = draft;
                 self.history.finish_recall();
             }
@@ -1227,11 +1225,7 @@ impl SessionState {
                 self.terminal(Turn::from_wire(&data, status), now, out)
             }
             EventAction::PromptSuggested { turn_id, text } => {
-                if self.prediction_turn.as_ref() == Some(&turn_id)
-                    && self.draft.text.is_empty()
-                    && self.draft.attachments.is_empty()
-                    && self.queue.rows.is_empty()
-                {
+                if self.prediction_turn.as_ref() == Some(&turn_id) && self.queue.rows.is_empty() {
                     self.prediction = Some(text);
                 }
             }
