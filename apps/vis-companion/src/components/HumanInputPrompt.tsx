@@ -846,7 +846,7 @@ export function HumanInputFieldRow({
   if (field.type === 'multiline') {
     return (
       <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
-        <textarea
+        <Input multiline
           id={controlId}
           rows={4}
           disabled={disabled}
@@ -856,7 +856,6 @@ export function HumanInputFieldRow({
           aria-required={field.is_required}
           {...(field.max_length ? { maxLength: field.max_length } : {})}
           {...(field.placeholder ? { placeholder: field.placeholder } : {})}
-          className="block w-full resize-y border border-field-edge bg-input px-2.5 py-1.5 font-mono text-ui text-white placeholder:text-dialog-hint focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/30 disabled:text-muted sm:px-3"
           onChange={(event) => onChange(field.id, event.target.value)}
         />
       </FieldShell>

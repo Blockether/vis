@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import { useState, type ReactNode } from 'react';
 import { DateTimeField } from '../components/Calendar';
 import { Alert } from '@/components/ui/alert';
@@ -6,10 +7,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Select } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { TrashIcon } from '../components/icons';
-import { FormLabel } from './settings/SettingsLayout';
 import {
   ANSWER_OPTIONS,
   FILTER_TEST_OPTIONS,
@@ -547,12 +546,11 @@ export function AutomationForm({
               label="Prompt"
               hint="Vis gets this request at each run. With a webhook, {pull_request.title} inserts a value from the payload."
             >
-              <Textarea
+              <Input multiline
                 value={draft.prompt}
                 rows={6}
                 disabled={busy}
-                // Keep the prompt inline and use the same text size on touch and pointer.
-                className="inline-block min-h-32 p-3 text-body transition-none disabled:text-muted mouse:text-body"
+                className="min-h-32"
                 onChange={(event) => change({ prompt: event.target.value })}
               />
             </FormLabel>

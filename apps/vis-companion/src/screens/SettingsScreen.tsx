@@ -458,11 +458,10 @@ export function SettingsDialog({
       </>
     );
   };
-  const navGroup = (title: string, children: ReactNode, action?: ReactNode) => (
+  const navGroup = (title: string, children: ReactNode) => (
     <div role="group" aria-label={title} className="pb-2">
       <div className="flex min-h-9 items-center gap-2 px-3 sm:px-4">
         <Text as="h3" variant="group" className="min-w-0 flex-1 truncate text-dialog-hint">{title}</Text>
-        {action}
       </div>
       {children}
     </div>
@@ -544,6 +543,26 @@ export function SettingsDialog({
             onConnect={local.isGatewayOpen ? connectEngine : undefined} />
         </div>
       )}
+      <MachineRows
+        conns={gateways}
+        renderNavigation={machineNav}
+        health={health}
+        primaryUrl={primaryUrl}
+        onMakePrimary={onMakePrimary}
+        onForget={onRemove}
+      />
+      <Button
+        variant="plain"
+        className="mt-1 flex min-h-9 w-full items-center gap-2 px-3 text-left text-ui text-dialog-hint hover:text-accent-ink sm:px-4"
+        aria-expanded={isAdding}
+        onClick={() => {
+          setIsAdding((open) => !open);
+          clearSearchText();
+        }}
+      >
+        {isAdding ? <MinusIcon className="size-4 shrink-0" /> : <PlusIcon className="size-4 shrink-0" />}
+        {isAdding ? 'Cancel adding a machine' : 'Add machine'}
+      </Button>
       {isAdding && (
         <div ref={addRef} className="px-3 pb-2 sm:px-4">
           <AddMachine
@@ -554,31 +573,7 @@ export function SettingsDialog({
           />
         </div>
       )}
-      <MachineRows
-        conns={gateways}
-        renderNavigation={machineNav}
-        health={health}
-        primaryUrl={primaryUrl}
-        onMakePrimary={onMakePrimary}
-        onForget={onRemove}
-      />
     </>
-  );
-  const addMachineButton = (
-    <Button
-      size="icon"
-      variant="ghost"
-      // Keep the 44px touch target inside the 20px edge inset.
-      className="max-sm:after:-ml-0.5"
-      aria-label={isAdding ? 'Cancel adding a machine' : 'Add a machine'}
-      aria-expanded={isAdding}
-      onClick={() => {
-        setIsAdding((open) => !open);
-        clearSearchText();
-      }}
-    >
-      {isAdding ? <MinusIcon className="size-4" /> : <PlusIcon className="size-4" />}
-    </Button>
   );
 
   // A search shows every match at once: the machines with their open settings, then
@@ -679,7 +674,7 @@ export function SettingsDialog({
             </div>
             {!needle && (
               <>
-                {navGroup('Machines', machineList, addMachineButton)}
+                {navGroup('Machines', machineList)}
                 {navGroup('Application', (
                   <>
                     {navItem('app:general')}

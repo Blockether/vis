@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Regression, user report (a screenshot over the settings dialog): the machines
-// band's ＋ opened `Add a machine` as its own modal ON TOP of Settings — a dialog
+// band's ＋ opened `Add machine` as its own modal ON TOP of Settings — a dialog
 // inside a dialog, with two close marks, two Escape targets and the fleet greyed
 // out behind the form that joins it. Pairing is a band in the machines column.
 import { cleanup, screen } from '@testing-library/react';
@@ -46,7 +46,7 @@ describe('adding a machine from the settings dialog', () => {
   it('gives Escape to the form first and to Settings after it', async () => {
     const onClose = vi.fn();
     open(onClose);
-    await userEvent.click(screen.getByRole('button', { name: 'Add a machine' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add machine' }));
 
     expect(field()).toBeVisible();
     expect(screen.getByRole('navigation')).toContainElement(field());

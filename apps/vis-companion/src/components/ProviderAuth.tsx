@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { onRouterRefresh, type GatewayClient } from '../lib/gateway';
 import type {
@@ -1168,53 +1169,48 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
       )}
       {flow.kind === 'pkce' && showManual && (
         <div className="space-y-2">
-          <label className="block" htmlFor="provider-redirect-url">
-            <Text variant="label">Redirect URL</Text>
-          </label>
-          <Input
-            id="provider-redirect-url"
-            value={auth.redirectUrl}
-            inputMode="url"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="https://…?code=…"
-            onChange={(event) => auth.setRedirectUrl(event.target.value)}
-          />
+          <FormLabel label="Redirect URL">
+            <Input
+              id="provider-redirect-url"
+              value={auth.redirectUrl}
+              inputMode="url"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="https://…?code=…"
+              onChange={(event) => auth.setRedirectUrl(event.target.value)}
+            />
+          </FormLabel>
         </div>
       )}
 
       {flow.kind === 'api-key' && (
         <div className="space-y-2">
-          <label className="block" htmlFor="provider-api-key">
-            <Text variant="label">API key</Text>
-          </label>
-          <Input
-            id="provider-api-key"
-            type="password"
-            value={auth.apiKey}
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="sk-…"
-            onChange={(event) => auth.setApiKey(event.target.value)}
-          />
+          <FormLabel label="API key">
+            <Input
+              id="provider-api-key"
+              type="password"
+              value={auth.apiKey}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="sk-…"
+              onChange={(event) => auth.setApiKey(event.target.value)}
+            />
+          </FormLabel>
           {flow.fields?.map((field) => (
             <div key={field.id} className="space-y-2">
-              <label className="block" htmlFor={`provider-field-${field.id}`}>
-                <Text variant="label">
-                  {field.optional ? `${field.label} (optional)` : field.label}
-                </Text>
-              </label>
-              <Input
-                id={`provider-field-${field.id}`}
-                type={field.secret ? 'password' : 'text'}
-                value={auth.fieldValues[field.id] ?? ''}
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                onChange={(event) => auth.setFieldValue(field.id, event.target.value)}
-              />
+              <FormLabel label={field.optional ? `${field.label} (optional)` : field.label}>
+                <Input
+                  id={`provider-field-${field.id}`}
+                  type={field.secret ? 'password' : 'text'}
+                  value={auth.fieldValues[field.id] ?? ''}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  onChange={(event) => auth.setFieldValue(field.id, event.target.value)}
+                />
+              </FormLabel>
             </div>
           ))}
           {flow.fields?.length && flow.instructions?.[1] ? (
@@ -1374,19 +1370,18 @@ export function AddProviderPicker({ auth, onClose }: { auth: ProviderAuth; onClo
       <AddProviderBand>
         <div className="space-y-3 px-3 pb-3 sm:px-4">
           <div className="space-y-2">
-            <label className="block" htmlFor="add-provider-base-url">
-              <Text variant="label">Where {chosen.label} listens on that machine</Text>
-            </label>
-            <Input
-              id="add-provider-base-url"
-              value={baseUrl}
-              inputMode="url"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder={chosen.base_url ?? 'http://localhost:1234/v1'}
-              onChange={(event) => setBaseUrl(event.target.value)}
-            />
+            <FormLabel label={`Where ${chosen.label} listens on that machine`}>
+              <Input
+                id="add-provider-base-url"
+                value={baseUrl}
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={chosen.base_url ?? 'http://localhost:1234/v1'}
+                onChange={(event) => setBaseUrl(event.target.value)}
+              />
+            </FormLabel>
             <Text as="p" variant="description" className="break-words">
               Leave it blank for {chosen.base_url ?? 'the default'}. The gateway resolves this
               address, not this device.

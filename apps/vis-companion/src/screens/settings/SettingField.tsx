@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
@@ -6,7 +7,7 @@ import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { FormLabel, SettingsBandsOpen } from './SettingsLayout';
+import { SettingsBandsOpen } from './SettingsLayout';
 import { ChevronIcon, PlusIcon, ProjectsIcon, TrashIcon } from '../../components/icons';
 import { ProjectFolderSheet } from '../../components/ProjectFolderSheet';
 import { PANEL_SIZES } from '@/components/ui/menu-sizes';

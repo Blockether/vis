@@ -3,14 +3,15 @@ import { forwardRef, type TextareaHTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 import { fieldClass } from './classes';
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { asChild?: boolean }>(
-  function Textarea({ asChild, className, ...props }, ref) {
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { asChild?: boolean; autoGrow?: boolean }>(
+  function Textarea({ asChild, autoGrow, className, ...props }, ref) {
     const Component = asChild ? Slot : 'textarea';
     return (
       <Component
         ref={ref}
+        rows={autoGrow ? 1 : undefined}
         data-slot="textarea"
-        className={cn(fieldClass, 'min-h-20 resize-y p-2.5 text-base mouse:text-ui', className)}
+        className={cn(fieldClass, 'py-2', autoGrow ? 'min-h-8 max-h-40 resize-none field-sizing-content' : 'min-h-20 resize-y', className)}
         {...props}
       />
     );

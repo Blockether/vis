@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { GatewayClient, GatewayError } from '../../lib/gateway';
@@ -36,7 +37,6 @@ import { ItemChoiceCell, ItemConfirm } from '@/components/ui/item';
 import { Text } from '@/components/ui/text';
 import { SwipeActions } from '../../components/SwipeActions';
 import { LicenceNotice } from './LicenceNotice';
-import { FormLabel } from './SettingsLayout';
 
 function speechVoiceLabel(voice: SpeechVoice): string {
   return voice.label ?? voice.id;

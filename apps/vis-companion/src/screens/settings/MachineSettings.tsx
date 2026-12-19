@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { reserveAuthTab, watchAuth, type AuthTab, type AuthWatch } from '../../lib/oauth';
@@ -66,7 +67,7 @@ import { DecisionModelsPanel } from './DecisionModelsPanel';
 import { GenerationModelsPanel } from './GenerationModelsPanel';
 import { matchesEngineModel } from './engine-model-search';
 import { SettingsGroup, SettingsDisclosure, SettingsItemList } from './SettingsSection';
-import { FormLabel, SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
+import { SettingsLoading, SettingsPanel, SettingsSection } from './SettingsLayout';
 import { ExtensionsPanel, isExtensionGroup, isSkillGroup, SkillSources, splitExtensionSkills, type SettingHead } from './ExtensionSettings';
 import { ownsLegend, SettingField, SettingMachine, SettingState, SettingTag } from './SettingField';
 import { machineLabel } from '../../lib/fleet';
@@ -122,7 +123,7 @@ export function StringSetting({
   const canSave = Boolean(toggle.is_optional) || Boolean(draft.trim());
   const multiline = toggle.multiline || toggle.editor === 'multiline';
   const actions = (changed || busy) && (
-    <div className={`flex min-w-0 flex-wrap items-center gap-2 ${multiline ? '' : 'col-span-2 justify-end'}`}>
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
       <Button
         type="submit"
         size="panel"
@@ -146,10 +147,7 @@ export function StringSetting({
   );
   return (
     <form
-      // A one-line value sits on the right, like the switch and picker rows.
-      className={multiline
-        ? 'flex min-h-9 min-w-0 flex-col justify-center gap-2 px-3 py-1 sm:px-4'
-        : 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-0.5 min-h-9 sm:px-4'}
+      className="min-w-0 space-y-2 px-3 py-1 sm:px-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && !disabled && changed && canSave) {
@@ -159,22 +157,21 @@ export function StringSetting({
         }
       }}
     >
-      <div className="flex min-w-0 items-center">
-        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-        <SettingInfo label={toggle.label} hint={toggle.description} />
-      </div>
-      {multiline ? <textarea aria-label={toggle.label} value={draft} disabled={busy || disabled}
-        className="min-h-24 w-full bg-input p-2 font-mono text-meta"
-        onChange={(event) => setDraft(event.target.value)} /> : <div className="w-40 sm:w-56">
-        <Input
-          aria-label={toggle.label}
-          value={draft}
-          maxLength={toggle.max_length}
-          disabled={busy || disabled}
-          required={!toggle.is_optional}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-      </div>}
+      <FormLabel label={toggle.label} hint={toggle.description} tag={<SettingTag />}>
+        {multiline ? (
+          <Input multiline aria-label={toggle.label} value={draft} disabled={busy || disabled}
+            onChange={(event) => setDraft(event.target.value)} />
+        ) : (
+          <Input
+            aria-label={toggle.label}
+            value={draft}
+            maxLength={toggle.max_length}
+            disabled={busy || disabled}
+            required={!toggle.is_optional}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        )}
+      </FormLabel>
       {actions}
     </form>
   );
@@ -1491,7 +1488,7 @@ export function McpServersPanel({
   const keepEndpoint = url === editing?.url && /[?@#]/.test(url);
   const saveLabel = isScoped ? 'Save here' : editing ? 'Validate & update' : 'Validate & save';
   const form = showForm && (
-    <div className="@container min-w-0 space-y-2 px-3 pb-3 sm:px-4" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
+    <div className="min-w-0 space-y-2 px-3 pb-3 sm:px-4" role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
       <div className="flex h-9 items-center gap-2">
         <TransportIcon transport={transport} />
         <Text variant="label" className="min-w-0 flex-1 truncate">{editing?.name ?? 'New server'}</Text>
@@ -1522,9 +1519,8 @@ export function McpServersPanel({
         </div>
       )}
       {!editing && (
-        <FormLabel inline label="Server name">
+        <FormLabel label="Server name">
           <Input
-            inputClassName={mcpInput}
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="filesystem"
@@ -1536,10 +1532,9 @@ export function McpServersPanel({
       {transport === 'stdio' ? (
         <>
           <FormLabel label="Executable">
-            <textarea
-              rows={1}
+            <Input multiline
+              autoGrow
               spellCheck={false}
-              className={mcpLines}
               value={command}
               onChange={(event) => setCommand(event.target.value.replace(/[\r\n]/g, ''))}
               placeholder="npx"
@@ -1548,21 +1543,19 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            inline label="Arguments"
+            label="Arguments"
             hint="Enter one argument per line. Arguments go directly to the program without a shell."
           >
-            <textarea
+            <Input multiline
               value={args}
               onChange={(event) => setArgs(event.target.value)}
               placeholder="One per line"
-              rows={1}
+              autoGrow
               spellCheck={false}
-              className={mcpLines}
             />
           </FormLabel>
-          <FormLabel inline label="Working directory" hint="Optional. Run the program from this directory.">
+          <FormLabel label="Working directory" hint="Optional. Run the program from this directory.">
             <Input
-              inputClassName={mcpInput}
               value={cwd}
               onChange={(event) => setCwd(event.target.value)}
               placeholder="~/project"
@@ -1571,20 +1564,19 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            inline label="Environment variables"
+            label="Environment variables"
             hint={
               editing?.env_names?.length
                 ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One NAME=value per line. Values are write-only after saving.'
             }
           >
-            <textarea
+            <Input multiline
               value={env}
               onChange={(event) => setEnv(event.target.value)}
               placeholder="API_TOKEN=…"
-              rows={1}
+              autoGrow
               spellCheck={false}
-              className={mcpLines}
             />
           </FormLabel>
         </>
@@ -1592,7 +1584,6 @@ export function McpServersPanel({
         <>
           <FormLabel label="Streamable HTTP endpoint">
             <Input
-              inputClassName={mcpInput}
               value={keepEndpoint ? '' : url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder={keepEndpoint ? 'Saved endpoint · type to replace' : 'https://mcp.example.com/mcp'}
@@ -1602,7 +1593,7 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            inline label="Bearer token"
+            label="Bearer token"
             hint={
               editing && hasStaticAuth(editing)
                 ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
@@ -1610,7 +1601,7 @@ export function McpServersPanel({
             }
           >
             <Input
-              inputClassName={`${mcpInput} tracking-normal`}
+              inputClassName="tracking-normal"
               type="password"
               value={bearer}
               onChange={(event) => setBearer(event.target.value)}
@@ -1622,20 +1613,19 @@ export function McpServersPanel({
             />
           </FormLabel>
           <FormLabel
-            inline label="Other headers"
+            label="Other headers"
             hint={
               editing?.header_names?.length
                 ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
                 : 'One Name: value per line. Values are write-only after saving.'
             }
           >
-            <textarea
+            <Input multiline
               value={headers}
               onChange={(event) => setHeaders(event.target.value)}
               placeholder="X-Api-Key: …"
-              rows={1}
+              autoGrow
               spellCheck={false}
-              className={mcpLines}
             />
           </FormLabel>
         </>
@@ -1931,9 +1921,6 @@ function mcpServerState(
     isSettling: true,
   };
 }
-
-const mcpInput = 'h-8 rounded-none border-0 px-2 text-ui focus:ring-0 sm:px-2 mouse:h-8';
-const mcpLines = 'block min-h-8 max-h-40 w-full resize-none field-sizing-content bg-input px-2 py-2 font-mono text-ui text-white placeholder:text-dialog-hint focus:outline-none';
 
 function TransportIcon({ transport }: { transport: McpTransport }) {
   const size = 'size-4 shrink-0 text-dialog-hint';

@@ -1,6 +1,7 @@
-import { forwardRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { forwardRef, useState, type ComponentPropsWithRef, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
+import { Textarea } from './textarea';
 import { inputVariants } from './input-variants';
 
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
@@ -13,10 +14,16 @@ type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
 
 // The wrapper gives the 32px field a 44px touch target and holds the icon and action.
 // Placement classes apply to the wrapper. Use inputClassName to style the field.
-export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { className, inputClassName, icon, action, size, htmlSize, ...props },
-  ref,
-) {
+type FieldProps =
+  | (InputProps & { multiline?: false; ref?: ComponentPropsWithRef<'input'>['ref'] })
+  | (ComponentPropsWithRef<typeof Textarea> & { multiline: true });
+
+export function Input(field: FieldProps) {
+  if (field.multiline) {
+    const { multiline: _, ...props } = field;
+    return <Textarea {...props} />;
+  }
+  const { ref, className, inputClassName, icon, action, size, htmlSize, multiline: _, ...props } = field;
   return (
     <span
       data-slot="input-wrapper"
@@ -54,8 +61,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       )}
     </span>
   );
-});
-Input.displayName = 'Input';
+}
 
 type CommitInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onBlur' | 'onKeyDown'> & {
   value: string;

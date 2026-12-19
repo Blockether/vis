@@ -170,8 +170,7 @@ describe('the app bar', () => {
     expect(list).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Open preferences' }));
-    // The way in is the band's own + now, so the dialog is what to wait for.
-    await screen.findByRole('button', { name: 'Add a machine' });
+    await screen.findByRole('button', { name: 'Add machine' });
 
     // The very same node, still carrying the fleet — never rebuilt, never hidden.
     expect(main.contains(list)).toBe(true);
@@ -192,12 +191,7 @@ describe('the app bar', () => {
     await userEvent.click(nav.getByRole('button', { name: 'laptop' }));
     expect(screen.queryByRole('group', { name: 'laptop actions' })).toBeNull();
     expect(nav.queryByRole('button', { name: 'Manage machines' })).toBeNull();
-    await userEvent.click(nav.getByRole('button', { name: 'Manage laptop' }));
-    await userEvent.click(
-      within(screen.getByRole('group', { name: 'laptop actions' })).getByRole('button', {
-        name: 'Forget',
-      }),
-    );
+    await userEvent.click(nav.getByRole('button', { name: 'Forget laptop' }));
     expect(await screen.findByRole('group', { name: 'Forget laptop?' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Forget laptop?' })).toBeNull());

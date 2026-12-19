@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import { SettingInfo } from '@/components/ui/setting-info';
 import { useContext, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -9,7 +10,6 @@ import { PencilIcon, PlayIcon, PlusIcon, TrashIcon } from '../../components/icon
 import { homeifyPath } from '../../lib/path';
 import type { CustomPreset, PresetsOptions, PresetsValue, SettingValue, Toggle } from '../../lib/types';
 import { SettingMachine, SettingTag } from './SettingField';
-import { FormLabel } from './SettingsLayout';
 
 /** The value of a presets row, with a missing or broken part read as empty. */
 export function presetsValue(value: SettingValue | undefined, options: PresetsOptions): PresetsValue {

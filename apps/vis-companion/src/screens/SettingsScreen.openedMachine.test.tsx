@@ -79,7 +79,10 @@ describe('machine settings disclosures', () => {
   it('keeps the add target inside the narrow navigation and spaces both panes below the header', () => {
     open([{ url: URL_A, token: 't', label: 'tower' }]);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(within(nav).getByRole('button', { name: 'Add a machine' })).toHaveClass('max-sm:after:-ml-0.5');
+    const machines = within(nav).getByRole('group', { name: 'Machines' });
+    const add = within(machines).getByRole('button', { name: 'Add machine' });
+    expect(add).toHaveTextContent('Add machine');
+    expect(within(machines).getAllByRole('button').at(-1)).toBe(add);
     expect(nav.parentElement).toHaveClass('pt-2');
   });
 
@@ -90,7 +93,7 @@ describe('machine settings disclosures', () => {
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const machines = within(nav).getByRole('group', { name: 'Machines' });
     expect(machines).not.toHaveClass('px-2');
-    expect(within(machines).getByRole('button', { name: 'Add a machine' }).parentElement)
+    expect(within(machines).getByRole('button', { name: 'Add machine' }))
       .toHaveClass('min-h-9', 'px-3', 'sm:px-4');
     const tower = within(machines).getByRole('button', { name: 'tower', expanded: false });
     expect(within(machines).queryByText('Models')).toBeNull();

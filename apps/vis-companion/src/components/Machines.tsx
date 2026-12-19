@@ -1,3 +1,4 @@
+import { FormLabel } from '@/components/ui/form-label';
 import {
   Fragment,
   Suspense,
@@ -528,22 +529,22 @@ export function MachineIdentity({ conn, onRename, onSelectAddress }: {
           <PencilIcon className="size-3.5 text-dialog-hint" />
         </Button>
       ) : (
-        <div className={row}>
-          <Text variant="label">Name</Text>
-          <Input autoFocus value={draft} aria-label={`Rename ${name}`}
-            className="min-w-0 flex-1" inputClassName="text-right"
-            placeholder={conn.name?.trim() || hostOf(conn.url)}
-            autoCapitalize="none" autoCorrect="off"
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => {
-              const next = draft.trim() || undefined;
-              setDraft(null);
-              if (next !== typedLabel(conn)) void onRename(conn, next);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur();
-            }}
-          />
+        <div className="px-3 py-1 sm:px-4">
+          <FormLabel label="Name">
+            <Input autoFocus value={draft} aria-label={`Rename ${name}`}
+              placeholder={conn.name?.trim() || hostOf(conn.url)}
+              autoCapitalize="none" autoCorrect="off"
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={() => {
+                const next = draft.trim() || undefined;
+                setDraft(null);
+                if (next !== typedLabel(conn)) void onRename(conn, next);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+            />
+          </FormLabel>
         </div>
       ))}
       {onSelectAddress && (bindable ? (
@@ -1298,8 +1299,7 @@ export function AddMachine({
           <PairLinkIcon className="size-4 shrink-0 text-dialog-hint" />
         )}
         <Input
-          size="none"
-          inputClassName="h-9 w-full bg-transparent font-mono text-ui text-white placeholder:text-dialog-hint focus:outline-none"
+          inputClassName="bg-transparent px-0"
           aria-label="Pairing link or machine address"
           placeholder="Link or address"
           value={payload}
@@ -1336,8 +1336,6 @@ export function AddMachine({
       {asksToken && (
         <Input
           className="mt-2"
-          size="none"
-          inputClassName="h-12 w-full bg-input px-3 font-mono text-body text-white placeholder:text-dialog-hint focus:outline-none"
           aria-label="Bearer token"
           placeholder="Bearer token (optional on loopback)"
           value={token}

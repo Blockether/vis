@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { GOAL_STATUSES } from '../lib/gateway-vocabulary.generated';
 import type { SessionGoal } from '../lib/types';
@@ -250,11 +251,11 @@ export function SessionHeader({
               <PathStep step={path.self} />
             </span>
           ) : renaming && commands.rename ? (
-            <input
+            <Input
               autoFocus
               aria-label="Session title"
               defaultValue={model.title}
-              className="min-w-0 rounded-md border border-edge bg-input px-1.5 font-semibold text-white outline-none focus:border-dialog-hint"
+              className="min-w-0 flex-1"
               onFocus={(event) => event.currentTarget.select()}
               onBlur={() => setRenaming(false)}
               onKeyDown={(event) => {

@@ -18,7 +18,7 @@ describe('the app against a gateway that answers nothing', () => {
     });
     try {
       await waitFor(() => expect(screen.getByRole('dialog', { name: 'Settings' })).toBeVisible());
-      expect(screen.getByRole('button', { name: 'Add a machine' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add machine' })).toBeInTheDocument();
       expect(screen.getAllByText('tower').length).toBeGreaterThan(0);
     } finally {
       view.unmount();
