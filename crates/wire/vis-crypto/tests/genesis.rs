@@ -8,7 +8,7 @@ mod profile;
 use serde_json::{Value, json};
 use vis_crypto::{
     Algorithm, IdentityId, Material, PublicKey, SecretSeed, canonicalize,
-    genesis::{Genesis, Kind, body},
+    genesis::{Genesis, Kind, Participant, body},
     jws::{Context, Purpose, SigningPair},
 };
 
@@ -182,6 +182,7 @@ fn proofs_and_ids_cannot_move_between_kinds() {
         let (a, b) = proofs(&doc, &root, &recovery);
         let verified = Genesis::verify(kind, id, &doc, &a, &b).unwrap();
         assert_eq!(verified.kind(), kind);
+        assert_eq!(verified.human_id().is_ok(), kind == Kind::Human);
         assert_eq!(verified.session("same").is_ok(), kind == Kind::Gateway);
         for (other, _) in KINDS {
             if kind != other {
@@ -196,27 +197,20 @@ fn proofs_and_ids_cannot_move_between_kinds() {
 
 #[test]
 fn session_ids_are_local_to_the_verified_gateway() {
-    let gateway = |a, b| {
+    let principal = |kind, a, b| {
         let root = pair(a, b);
         let recovery = pair(3, 4);
         let doc = body(
-            Kind::Gateway,
+            kind,
             &root.public_keys().unwrap(),
             &recovery.public_keys().unwrap(),
         )
         .unwrap();
         let (p, q) = proofs(&doc, &root, &recovery);
-        Genesis::verify(
-            Kind::Gateway,
-            IdentityId::from_genesis(&doc).unwrap(),
-            &doc,
-            &p,
-            &q,
-        )
-        .unwrap()
+        Genesis::verify(kind, IdentityId::from_genesis(&doc).unwrap(), &doc, &p, &q).unwrap()
     };
-    let first = gateway(1, 2);
-    let second = gateway(5, 6);
+    let first = principal(Kind::Gateway, 1, 2);
+    let second = principal(Kind::Gateway, 5, 6);
     let session = first.session("same").unwrap();
     assert_eq!(session, first.session("same").unwrap());
     assert_ne!(session, first.session("other").unwrap());
@@ -224,4 +218,13 @@ fn session_ids_are_local_to_the_verified_gateway() {
     assert_eq!(session.local_id(&first).unwrap(), "same");
     assert!(session.local_id(&second).is_err());
     assert!(first.session("").is_err());
+
+    let human = principal(Kind::Human, 7, 8);
+    let person = human.human_id().unwrap();
+    assert_eq!(person.id(), human.id());
+    let mut selected = std::collections::HashSet::from([Participant::Person(person)]);
+    assert!(selected.insert(Participant::Session(session)));
+    assert!(selected.insert(Participant::Session(second.session("same").unwrap())));
+    assert!(!selected.insert(Participant::Session(first.session("same").unwrap())));
+    assert!(!selected.contains(&Participant::Session(first.session("other").unwrap())));
 }

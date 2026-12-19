@@ -156,6 +156,13 @@ impl Genesis {
         self.kind
     }
 
+    pub fn human_id(&self) -> Result<HumanId, Invalid> {
+        if self.kind != Kind::Human {
+            return Err(Invalid);
+        }
+        Ok(HumanId(self.id))
+    }
+
     /// Scope an opaque local ID. This neither opens a session nor grants access.
     pub fn session<'a>(&self, local: &'a str) -> Result<HostedSession<'a>, Invalid> {
         if self.kind != Kind::Gateway || local.is_empty() {
@@ -175,6 +182,24 @@ impl Genesis {
     }
     pub fn recovery(&self) -> &PublicPair {
         &self.recovery
+    }
+}
+
+/// A Council address, not proof of membership or current authority.
+/// Addressing a person never selects any of their sessions.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Participant<'a> {
+    Person(HumanId),
+    Session(HostedSession<'a>),
+}
+
+/// Only a verified human genesis can supply this address.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct HumanId(IdentityId);
+
+impl HumanId {
+    pub fn id(self) -> IdentityId {
+        self.0
     }
 }
 
