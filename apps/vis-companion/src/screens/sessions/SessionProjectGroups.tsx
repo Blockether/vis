@@ -815,7 +815,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
           aria-label={`${isOpen ? 'Collapse' : 'Expand'} pinned sessions`}
           onClick={toggle}
         />
-        <span className="pointer-events-none face-app type-caption emphasis-label text-dialog-hint">Pinned</span>
+        <span className="pointer-events-none face-app type-navigation-section emphasis-label text-dialog-hint">Pinned</span>
         <span className={`pointer-events-none ml-2 ${LIST_MARK} ${HOVER_MARK}`}>
           <ChevronIcon open={isOpen} className="size-3.5 text-dialog-hint" />
         </span>

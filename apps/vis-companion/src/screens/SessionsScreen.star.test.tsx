@@ -52,6 +52,8 @@ describe('starring a session', () => {
     // The row leaves its project for Pinned, which stands over the projects.
     await waitFor(() => expect(rowOrder()).toEqual([last, before[0]]));
     const pinned = screen.getByRole('region', { name: 'Pinned' });
+    expect(screen.getByText('Pinned', { selector: 'span.pointer-events-none' })).toHaveClass('type-navigation-section');
+    expect(screen.getByRole('button', { name: 'Project list options' })).toHaveClass('type-navigation-section');
     expect(pinned.querySelector(`[data-session-id="${last}"]`)).toBeInTheDocument();
   });
 

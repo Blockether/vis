@@ -965,7 +965,7 @@ export function ProjectsHeader({
           label="Project list options"
           variant="band"
           align="start"
-          className="gap-1 face-app type-navigation-detail emphasis-label text-dialog-hint"
+          className="gap-1 face-app type-navigation-section emphasis-label text-dialog-hint"
           icon={<span className="flex items-center gap-1">Projects<DropdownChevronIcon className="size-3" /></span>}
           items={[
             { id: 'collapse', label: 'Collapse all projects', icon: <CollapseAllIcon className="size-3.5" /> },

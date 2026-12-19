@@ -108,7 +108,7 @@ export function SearchResultRow({
 /** A group's name over its rows, with quiet notes: a count, what it still waits for. */
 export function SearchHeading({ label, notes = [] }: { label: string; notes?: readonly string[] }) {
   return (
-    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-[calc(var(--layout-gutter)+1.25rem)] pr-(--layout-gutter) pointer-fine:min-h-7 face-app type-caption emphasis-label text-dialog-hint">
+    <div aria-live="polite" className="flex min-h-10 flex-wrap items-center gap-x-2 pl-[calc(var(--layout-gutter)+1.25rem)] pr-(--layout-gutter) pointer-fine:min-h-7 face-app type-navigation-section emphasis-label text-dialog-hint">
       <span className="mr-auto">{label}</span>
       {notes.map((note) => (
         <span key={note} className="figures-table">

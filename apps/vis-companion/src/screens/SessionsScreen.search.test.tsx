@@ -548,6 +548,7 @@ describe('the search dialog opens on the recent sessions', () => {
     expect(screen.getByRole('searchbox').parentElement).toHaveClass('h-10', 'pointer-fine:h-7');
     expect(screen.getByRole('button', { name: 'Close search' })).not.toHaveClass('pointer-fine:hidden');
     const recent = screen.getByRole('region', { name: 'Recent sessions' });
+    expect(within(recent).getByText('Recent sessions').parentElement).toHaveClass('type-navigation-section');
     expect(within(recent).getByRole('button', { name: /Newer work/ })).toHaveClass('min-h-10', 'pointer-fine:min-h-7');
   });
 
