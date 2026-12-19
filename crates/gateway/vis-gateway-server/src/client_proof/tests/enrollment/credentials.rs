@@ -1,5 +1,7 @@
 use super::*;
-use crate::client_proof::credentials::{Approved, Credential, Exchange, client};
+use crate::client_proof::credentials::{
+    Approved, Credential, Exchange, client, provision, restore_approval,
+};
 use vis_store_sqlite::credentials::{Anchor, Credentials, empty_seal};
 
 // Serial workers simulate a separate host slot. Never use a sibling file
@@ -31,7 +33,7 @@ impl Approved for Host {
 
 fn enroll(db: &mut Credentials, registry: &mut Host, parties: &Parties<'_>, seed: u8) -> Target {
     let t = approve(registry, parties, seed);
-    db.provision(client(t).unwrap()).unwrap();
+    provision(db, registry.rows.last().unwrap()).unwrap();
     t
 }
 
@@ -143,7 +145,7 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     assert!(finish(pending, &mut db, &a, &registry, 9).is_err());
     drop(db);
     let mut db = open();
-    assert!(db.provision(client(t).unwrap()).is_err());
+    assert!(provision(&mut db, &registry.rows[0]).is_err());
     assert!(rotated.validate(&db, t, &a, &registry).is_err());
     assert!(Exchange::issue(&db, t, &a, &registry, None).is_err());
     unrelated.validate(&db, u, &b, &registry).unwrap();
@@ -161,52 +163,6 @@ fn refresh_logout_rotation_and_revocation_survive_reopen_per_client() {
     std::fs::write(file, backup).unwrap();
     assert!(ledger(&dir).is_err());
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-// Public test data only. Bind the stored approval to the pinned genesis keys.
-// This fixture has no rollback protection and is not a host authority.
-fn snapshot(row: &Registration) -> Vec<u8> {
-    let t = row.target;
-    let keys: Vec<_> = row
-        .components
-        .iter()
-        .map(|(key, owner)| (key, owner.as_bytes()))
-        .collect();
-    serde_json::to_vec(&(
-        t.gateway.as_bytes(),
-        t.human.as_bytes(),
-        t.client.as_bytes(),
-        t.surface,
-        row.gateway_epoch,
-        row.human_epoch,
-        row.client_epoch,
-        keys,
-    ))
-    .unwrap()
-}
-
-fn restore_approval(bytes: &[u8], p: &Parties<'_>, registry: &mut Host) -> Result<Target, Invalid> {
-    let target = target(p, Surface::Native);
-    let mut components = std::collections::BTreeMap::new();
-    for id in [p.gateway, p.human, p.client] {
-        for key in id.key_fingerprints() {
-            if components.insert(key, id.id()).is_some() {
-                return Err(Invalid);
-            }
-        }
-    }
-    let row = Registration {
-        target,
-        gateway_epoch: 0,
-        human_epoch: 0,
-        client_epoch: 0,
-        components,
-    };
-    if snapshot(&row) != bytes {
-        return Err(Invalid);
-    }
-    registry.insert(&row)?;
-    Ok(target)
 }
 
 fn rotation_record(bytes: &[u8]) -> Record {
@@ -250,10 +206,11 @@ fn worker(phase: &str, dir: &std::path::Path) {
         human: &human,
         client: &first,
     };
-    let saved = std::fs::read(dir.join("approval")).unwrap();
-    assert!(restore_approval(&saved[..saved.len() - 1], &a, &mut registry).is_err());
-    assert!(Exchange::issue(&db, target(&a, Surface::Native), &a, &registry, None).is_err());
-    let t = restore_approval(&saved, &a, &mut registry).unwrap();
+    let t = target(&a, Surface::Native);
+    assert!(Exchange::issue(&db, t, &a, &registry, None).is_err());
+    assert!(restore_approval(&db, target(&a, Surface::Browser), &a, &registry).is_err());
+    let row = restore_approval(&db, t, &a, &registry).unwrap();
+    registry.insert(&row).unwrap();
     let c = client(t).unwrap();
     let issue = || Exchange::issue(&db, t, &a, &registry, None);
     match phase {
@@ -301,7 +258,7 @@ fn worker(phase: &str, dir: &std::path::Path) {
             let pending = Exchange::issue(&db, t, &a, &registry, None);
             if phase == "denied" {
                 assert!(pending.is_err());
-                assert!(db.provision(c).is_err());
+                assert!(provision(&mut db, &row).is_err());
                 return;
             }
             assert!(finish(pending.unwrap(), &mut db, &a, &registry, 5).is_err());
@@ -370,9 +327,7 @@ fn credential_ledger_across_processes() {
     let mut db = worker_ledger(&dir, gateway.id());
     let t = enroll(&mut db, &mut registry, &a, 5);
     let u = enroll(&mut db, &mut registry, &b, 7);
-    let saved = snapshot(&registry.rows[0]);
-    assert!(restore_approval(&saved, &b, &mut host(&gateway)).is_err());
-    std::fs::write(dir.join("approval"), saved).unwrap();
+    assert!(restore_approval(&db, t, &b, &host(&gateway)).is_err());
     let login = Exchange::issue(&db, u, &b, &registry, None).unwrap();
     let unrelated = finish(login, &mut db, &b, &registry, 7).unwrap();
     drop(db);

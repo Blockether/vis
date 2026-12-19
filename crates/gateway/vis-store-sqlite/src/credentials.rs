@@ -4,7 +4,7 @@
 use crate::{Error, Result};
 use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 /// One trusted slot per ledger, outside the backup domain. Provision with
 /// `empty_seal` only at installation. Missing or uncertain state must deny.
@@ -13,6 +13,47 @@ use std::path::Path;
 pub trait Anchor {
     fn current(&self, expected: [u8; 32]) -> bool;
     fn advance(&mut self, expected: [u8; 32], next: [u8; 32]) -> bool;
+}
+
+const SCHEMA: &str = "CREATE TABLE credential (
+            gateway BLOB NOT NULL, client BLOB NOT NULL, approval BLOB NOT NULL,
+            generation INTEGER NOT NULL DEFAULT 1 CHECK(generation>0),
+            digest BLOB CHECK(length(digest)=32), revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)),
+            PRIMARY KEY(gateway,client)
+        ) STRICT;
+        CREATE TABLE credential_epoch (
+            gateway BLOB NOT NULL, client BLOB NOT NULL,
+            gateway_epoch INTEGER NOT NULL, human_epoch INTEGER NOT NULL, client_epoch INTEGER NOT NULL,
+            PRIMARY KEY(gateway,client), FOREIGN KEY(gateway,client) REFERENCES credential(gateway,client)
+        ) STRICT;
+        CREATE TABLE credential_key (
+            gateway BLOB NOT NULL, client BLOB NOT NULL, fingerprint BLOB NOT NULL, owner BLOB NOT NULL,
+            PRIMARY KEY(gateway,client,fingerprint), FOREIGN KEY(gateway,client) REFERENCES credential(gateway,client)
+        ) STRICT;
+        CREATE INDEX credential_reservation ON credential_key(gateway,fingerprint);";
+
+// Compare all objects, including implicit indexes, with a pristine database
+// built by the same SQLite library. Never learn the schema from the ledger.
+type Object = (String, String, String, Option<String>);
+fn schema(db: &Connection) -> Result<Vec<Object>> {
+    let mut query =
+        db.prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name")?;
+    Ok(query
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn check_schema(db: &Connection) -> Result<()> {
+    static EXPECTED: std::sync::OnceLock<Vec<Object>> = std::sync::OnceLock::new();
+    if EXPECTED.get().is_none() {
+        let reference = Connection::open_in_memory()?;
+        reference.execute_batch(SCHEMA)?;
+        let _ = EXPECTED.set(schema(&reference)?);
+    }
+    if EXPECTED.get() != Some(&schema(db)?) {
+        return Err(denied());
+    }
+    Ok(())
 }
 
 const DOMAIN: &[u8] = b"vis:client-credentials\0";
@@ -32,6 +73,7 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
     )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
+        hash.update([0]);
         for col in 0..3 {
             hash.update(row.get::<_, [u8; 32]>(col)?);
         }
@@ -40,10 +82,36 @@ fn seal(db: &Connection) -> Result<[u8; 32]> {
         hash.update([u8::from(digest.is_some()), row.get::<_, u8>(5)?]);
         hash.update(digest.unwrap_or_default());
     }
+    let mut query = db.prepare(
+        "SELECT gateway,client,gateway_epoch,human_epoch,client_epoch
+        FROM credential_epoch ORDER BY gateway,client",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        hash.update([1]);
+        for col in 0..2 {
+            hash.update(row.get::<_, [u8; 32]>(col)?);
+        }
+        for col in 2..5 {
+            hash.update(row.get::<_, u64>(col)?.to_be_bytes());
+        }
+    }
+    let mut query = db.prepare(
+        "SELECT gateway,client,fingerprint,owner
+        FROM credential_key ORDER BY gateway,client,fingerprint",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        hash.update([2]);
+        for col in 0..4 {
+            hash.update(row.get::<_, [u8; 32]>(col)?);
+        }
+    }
     Ok(hash.finalize().into())
 }
 
 fn verify(db: &Connection, anchor: &dyn Anchor) -> Result<[u8; 32]> {
+    check_schema(db)?;
     let head = seal(db)?;
     anchor.current(head).then_some(head).ok_or_else(denied)
 }
@@ -64,20 +132,25 @@ pub struct Client {
     pub approval: [u8; 32],
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Approval {
+    pub epochs: [u64; 3],
+    pub components: BTreeMap<[u8; 32], [u8; 32]>,
+}
+
 fn denied() -> Error {
     Error::Invalid("Credential unavailable")
 }
 
 impl Credentials {
     pub fn open(dir: &Path, anchor: impl Anchor + 'static) -> Result<Self> {
-        let db = crate::private::open(dir, "client-credentials.sqlite")?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS credential (
-            gateway BLOB NOT NULL, client BLOB NOT NULL, approval BLOB NOT NULL,
-            generation INTEGER NOT NULL DEFAULT 1 CHECK(generation>0),
-            digest BLOB CHECK(length(digest)=32), revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)),
-            PRIMARY KEY(gateway,client)
-        ) STRICT;")?;
-        verify(&db, &anchor)?;
+        let mut db = crate::private::open(dir, "client-credentials.sqlite")?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if schema(&tx)?.is_empty() {
+            tx.execute_batch(SCHEMA)?;
+        }
+        verify(&tx, &anchor)?;
+        tx.commit()?;
         Ok(Self(db, Box::new(anchor)))
     }
 
@@ -104,17 +177,53 @@ impl Credentials {
         fresh().then_some(()).ok_or_else(denied)
     }
 
-    /// Only after new enrollment. Never auto-provision on login or restart.
-    pub fn provision(&mut self, c: Client) -> Result<()> {
+    /// Only after new enrollment. Revocation never releases a reservation.
+    pub fn provision(&mut self, c: Client, record: &Approval) -> Result<()> {
+        if record.components.is_empty() {
+            return Err(denied());
+        }
         self.write(
             |tx| {
                 tx.execute(
                     "INSERT INTO credential(gateway,client,approval) VALUES(?,?,?)",
                     params![c.gateway, c.client, c.approval],
-                )
+                )?;
+                for (key, owner) in &record.components {
+                    if tx.execute("INSERT INTO credential_key(gateway,client,fingerprint,owner)
+                        SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (
+                            SELECT 1 FROM credential_key WHERE gateway=?1 AND fingerprint=?3 AND owner<>?4
+                        )", params![c.gateway, c.client, key, owner])? != 1 {
+                        return Ok(0);
+                    }
+                }
+                let [gateway,human,client] = record.epochs;
+                tx.execute("INSERT INTO credential_epoch VALUES(?,?,?,?,?)",
+                    params![c.gateway,c.client,gateway,human,client])
             },
             || true,
         )
+    }
+
+    /// Includes revoked clients. Never infer access from this snapshot.
+    pub fn approval(&self, c: Client) -> Result<Approval> {
+        let tx = self.0.unchecked_transaction()?;
+        verify(&tx, self.1.as_ref())?;
+        let epochs = tx.query_row(
+            "SELECT gateway_epoch,human_epoch,client_epoch
+            FROM credential_epoch JOIN credential USING(gateway,client)
+            WHERE gateway=? AND client=? AND approval=?",
+            params![c.gateway, c.client, c.approval],
+            |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
+        )?;
+        let mut query = tx
+            .prepare("SELECT fingerprint,owner FROM credential_key WHERE gateway=? AND client=?")?;
+        let components = query
+            .query_map(params![c.gateway, c.client], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+        if components.is_empty() {
+            return Err(denied());
+        }
+        Ok(Approval { epochs, components })
     }
 
     /// A missing digest selects the generation for a fresh proof, not access.
@@ -183,6 +292,71 @@ mod tests {
         }
     }
 
+    fn approval() -> Approval {
+        Approval {
+            epochs: [1, 2, 3],
+            components: BTreeMap::from([([5; 32], [2; 32])]),
+        }
+    }
+
+    #[test]
+    fn altered_schema_denies_reads_and_writes_without_advancing_anchor() {
+        let dir = Directory::new();
+        let slot = Rc::new(Cell::new(empty_seal()));
+        let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
+        let mut db = open().unwrap();
+        let client = Client {
+            gateway: [1; 32],
+            client: [2; 32],
+            approval: [3; 32],
+        };
+        db.provision(client, &approval()).unwrap();
+        let before = slot.get();
+        db.0.execute_batch("CREATE TABLE unexpected (extra INTEGER)")
+            .unwrap();
+        assert!(db.approval(client).is_err());
+        assert!(db.revoke(client).is_err());
+        assert_eq!(before, slot.get());
+        drop(db);
+        assert!(open().is_err());
+    }
+
+    #[test]
+    fn revoked_keys_stay_reserved_and_conflicts_roll_back_all_rows() {
+        let dir = Directory::new();
+        let slot = Rc::new(Cell::new(empty_seal()));
+        let open = || Credentials::open(&dir.0, TestSlot(slot.clone(), true));
+        let first = Client {
+            gateway: [1; 32],
+            client: [2; 32],
+            approval: [3; 32],
+        };
+        let other = Client {
+            client: [6; 32],
+            ..first
+        };
+        let mut db = open().unwrap();
+        db.provision(first, &approval()).unwrap();
+        db.revoke(first).unwrap();
+        drop(db);
+        let mut db = open().unwrap();
+        assert_eq!(db.approval(first).unwrap(), approval());
+        assert!(db.generation(first, None).is_err());
+        let mut conflict = approval();
+        conflict.components.insert([4; 32], other.client);
+        conflict.components.insert([5; 32], other.client);
+        assert!(db.provision(other, &conflict).is_err());
+        assert!(db.approval(other).is_err());
+        assert!(db.generation(other, None).is_err());
+        conflict.components.remove(&[5; 32]);
+        db.provision(other, &conflict).unwrap();
+        db.0.execute("UPDATE credential_key SET owner=zeroblob(32)", [])
+            .unwrap();
+        assert!(db.approval(first).is_err());
+        drop(db);
+        assert!(open().is_err());
+    }
+
     #[test]
     fn expiry_during_host_commit_fences_the_uncommitted_ledger() {
         let dir = Directory::new();
@@ -194,7 +368,7 @@ mod tests {
             client: [2; 32],
             approval: [3; 32],
         };
-        db.provision(client).unwrap();
+        db.provision(client, &approval()).unwrap();
         let before = slot.get();
         assert!(
             db.replace(client, 1, Some([4; 32]), || slot.get() == before)
@@ -218,9 +392,9 @@ mod tests {
             client: [2; 32],
             approval: [3; 32],
         };
-        assert!(db.provision(client).is_err());
+        assert!(db.provision(client, &approval()).is_err());
         assert_ne!(slot.get(), empty_seal());
-        assert!(db.provision(client).is_err());
+        assert!(db.provision(client, &approval()).is_err());
         drop(db);
         assert!(open().is_err());
     }

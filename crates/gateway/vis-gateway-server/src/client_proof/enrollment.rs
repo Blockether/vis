@@ -69,7 +69,7 @@ impl Target {
         }
     }
 
-    fn check(
+    pub(super) fn check(
         self,
         parties: &Parties<'_>,
         registry: &impl Registry,

@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use vis_codec::etag::sha256;
-use vis_store_sqlite::credentials::{Client, Credentials};
+use vis_store_sqlite::credentials::{Approval, Client, Credentials};
 use zeroize::Zeroizing;
 
 #[derive(serde::Serialize)]
@@ -23,6 +23,39 @@ const REFRESH_MS: u64 = 24 * 60 * 60 * 1000;
 /// Consult the live, rollback-protected enrollment record on every use.
 pub trait Approved: Registry {
     fn approved(&self, client: IdentityId) -> Result<Target, Invalid>;
+}
+
+fn approval(row: &enrollment::Registration) -> Approval {
+    Approval {
+        epochs: [row.gateway_epoch, row.human_epoch, row.client_epoch],
+        components: row
+            .components
+            .iter()
+            .map(|(key, owner)| (*key, *owner.as_bytes()))
+            .collect(),
+    }
+}
+
+/// Commit the verified enrollment under the host's authority lock.
+pub fn provision(db: &mut Credentials, row: &enrollment::Registration) -> Result<(), Invalid> {
+    db.provision(client(row.target)?, &approval(row))
+        .map_err(|_| Invalid)
+}
+
+/// Recover only the original approval against pinned enrollment histories.
+/// Replay rotations separately. Tombstones retain ownership, not access.
+pub fn restore_approval(
+    db: &Credentials,
+    target: Target,
+    parties: &Parties<'_>,
+    registry: &impl Registry,
+) -> Result<enrollment::Registration, Invalid> {
+    let saved = db.approval(client(target)?).map_err(|_| Invalid)?;
+    let row = target.check(parties, registry)?;
+    if approval(&row) != saved {
+        return Err(Invalid);
+    }
+    Ok(row)
 }
 
 pub fn client(target: Target) -> Result<Client, Invalid> {
