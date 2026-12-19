@@ -214,6 +214,16 @@ impl Credential {
         &self.secret
     }
 
+    #[cfg(test)]
+    pub(super) fn expire_access(&mut self, db: &mut Credentials) {
+        // Model elapsed wall time without sleeping or changing the host clock.
+        let generation = self.generation(db, self.pins, false).unwrap();
+        self.secret[32..40].copy_from_slice(&(self.issued_at - ACCESS_MS).to_be_bytes());
+        let saved = digest(&self.secret, self.pins).unwrap();
+        db.replace(self.pins.client, generation, Some(saved), || true)
+            .unwrap();
+    }
+
     /// Resume after a process restart on the same host boot. Every use still
     /// checks the live approval and digest. Refresh never resets either clock.
     pub(super) fn resume(

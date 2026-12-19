@@ -26,7 +26,7 @@ impl Drop for Gateway {
 const PHASE: &str = "VIS_TEST_PRIVATE_RESTART";
 type Ticket = Zeroizing<[u8; 64]>;
 
-fn login(
+pub(super) fn login(
     auth: &Authority<Host>,
     p: &Parties<'_>,
     seed: u8,

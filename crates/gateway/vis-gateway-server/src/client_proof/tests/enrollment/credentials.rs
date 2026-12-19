@@ -1,5 +1,6 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod restart;
+mod sse;
 use super::*;
 use crate::client_proof::credentials::{
     Approved, Credential, Exchange, client, provision, restore_approval,
