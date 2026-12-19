@@ -1667,23 +1667,65 @@ function showFormCode(form: TranscriptForm, code: string): boolean {
   return Boolean(code) && !hiddenForm(form);
 }
 
-function FormCode({ value, language, interrupted, standalone }: {
+const OUTPUT_PREVIEW_CHARS = 2048;
+const OUTPUT_PREVIEW_LINES = 5;
+
+// Bound the scan even when a tool prints a whole document on one line.
+function outputPreview(text: string) {
+  const head = text.slice(0, OUTPUT_PREVIEW_CHARS);
+  let start = 0;
+  for (let line = 0; line < OUTPUT_PREVIEW_LINES; line++) {
+    const end = head.indexOf('\n', start);
+    if (end < 0) break;
+    if (line === OUTPUT_PREVIEW_LINES - 1) return head.slice(0, end);
+    start = end + 1;
+  }
+  return head.endsWith('\r') || /[\uD800-\uDBFF]$/.test(head) ? head.slice(0, -1) : head;
+}
+
+const StepOutput = memo(function StepOutput({ text }: { text: string }) {
+  const [full, setFull] = useState(false);
+  useHoldChunk(full);
+  const preview = outputPreview(text);
+  return (
+    <div className="mx-3 min-w-0 py-1 font-mono text-meta">
+      <pre data-code-result className="whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">
+        {full ? text : preview}
+      </pre>
+      {preview.length < text.length && (
+        <Button variant="plain" nativeClick
+          className="min-h-11 text-accent-ink hover:underline mouse:min-h-7"
+          aria-expanded={full}
+          data-disclosure-toggle
+          data-search-toggle
+          onClick={() => setFull((open) => !open)}
+        >
+          {full ? 'Show less' : 'Show more'}
+        </Button>
+      )}
+    </div>
+  );
+});
+
+function FormCode({ value, language, interrupted, mode }: {
   value: string;
   language: string;
   interrupted: boolean;
-  standalone: boolean;
+  mode: 'single' | 'code' | 'results';
 }) {
   const [expanded, setExpanded] = useState(false);
-  useHoldChunk(standalone && expanded);
+  const paired = mode === 'results';
+  const collapsible = mode !== 'code';
+  useHoldChunk(collapsible && expanded);
   const stop = interrupted && <Text variant="tally"> (interrupted)</Text>;
   return (
     <section className="relative isolate min-w-0" data-execution-code>
-      {standalone ? (
+      {collapsible ? (
         <CollapsibleTrigger
           open={expanded}
           variant="execution"
           inlineChevron
-          className="min-h-11 w-full min-w-0 after:inset-y-0 mouse:min-h-8"
+          className={`min-h-11 w-full min-w-0 after:inset-y-0 mouse:min-h-8 ${paired ? 'px-3' : ''}`}
           data-search-toggle
           aria-label={expanded ? 'Collapse code' : 'Expand code'}
           onClick={() => setExpanded((open) => !open)}
@@ -1693,14 +1735,29 @@ function FormCode({ value, language, interrupted, standalone }: {
           {stop}
         </CollapsibleTrigger>
       ) : stop}
-      <CollapsibleContent open={!standalone || expanded}>{() => (
-        <div data-code-body className="mb-1 border-l border-edge-strong">
+      <CollapsibleContent open={!collapsible || expanded}>{() => (
+        <div data-code-body className={paired ? 'mb-1 border-b border-edge' : 'mb-1 border-l border-edge-strong'}>
           <SyntaxCodeBlock value={value} language={language} compact bare frameless />
         </div>
       )}</CollapsibleContent>
     </section>
   );
 }
+
+const ExecutionResult = memo(function ExecutionResult({ form }: { form: TranscriptForm }) {
+  const code = formCode(form);
+  const stdout = form.stdout?.trimEnd();
+  if (!code && !stdout) return null;
+  return (
+    <section className="min-w-0 border-l border-edge-strong" data-execution-result>
+      {code && (
+        <FormCode value={code} language={formCodeLanguage(form)} interrupted={interruptedPython(form)}
+          mode="results" />
+      )}
+      {stdout && <StepOutput text={stdout} />}
+    </section>
+  );
+});
 
 const CardGrid = memo(function CardGrid({
   cards,
@@ -1754,7 +1811,7 @@ function formExecutionState(
     activityState === 'cancelled' ||
     failed ||
     form.duration_ms != null ||
-    resultBody(form) !== '';
+    Boolean(form.stdout?.trimEnd());
   if (interrupted) return 'INTERRUPTED';
   if (failed) return 'FAILED';
   if (activityState === 'cancelled') return 'CANCELLED';
@@ -1867,7 +1924,6 @@ function executionGroup(forms: TranscriptForm[], live: boolean): TranscriptForm 
         : 'succeeded';
   return {
     block_kind: 'code',
-    source: forms.map(formCode).filter(Boolean).join('\n\n'),
     display_language: formCodeLanguage(forms[0]),
     // Total measured execution time, not wall time across concurrent calls.
     duration_ms: forms.every((form) => formatDuration(form.duration_ms) != null)
@@ -1925,6 +1981,7 @@ function OwnedRuns({
 
 const FormTrace = memo(function FormTrace({
   forms,
+  formKeys,
   live = false,
   rises = false,
   liveViews,
@@ -1934,6 +1991,7 @@ const FormTrace = memo(function FormTrace({
   panel,
 }: {
   forms: TranscriptForm[];
+  formKeys: string[];
   live?: boolean;
   panel: DigestPanel;
   /** Rise into place. Only a call streamed while the reader watches rises. */
@@ -1944,11 +2002,9 @@ const FormTrace = memo(function FormTrace({
   sid?: string;
 }) {
   const form = executionGroup(forms, live);
-  const code = panel === 'code' || panel === 'single' ? formCode(form) : '';
-  const showInterruptionInCode =
-    forms.some((member) => interruptedPython(member) && Boolean(formCode(member)));
-  // Failed calls can emit stdout before the error.
-  const stdout = panel === 'results' ? groupOutput(forms) : '';
+  const code = panel === 'code' || panel === 'single'
+    ? forms.map(formCode).filter(Boolean).join('\n\n')
+    : '';
   const { detected: detectedActivity, running, status } = formStep(form, live);
   const { views: ownedViews, runs: ownedAttachments } = formRuns(forms, liveViews, attachments);
   const hasActivity = detectedActivity || ownedViews.length > 0 || ownedAttachments.length > 0;
@@ -1961,10 +2017,13 @@ const FormTrace = memo(function FormTrace({
       )}
       {code && (
         <FormCode value={code} language={formCodeLanguage(form)}
-          interrupted={showInterruptionInCode} standalone={panel === 'single'} />
+          interrupted={forms.some((member) => interruptedPython(member) && Boolean(formCode(member)))}
+          mode={panel === 'single' ? 'single' : 'code'} />
       )}
-      {stdout && (
-        <pre data-code-result className="min-w-0 border-l border-edge-strong px-3 py-2 font-mono text-meta whitespace-pre-wrap text-code-result [overflow-wrap:anywhere]">{stdout}</pre>
+      {panel === 'results' && (
+        <div className="grid min-w-0 gap-3">
+          {forms.map((member, index) => <ExecutionResult key={formKeys[index]} form={member} />)}
+        </div>
       )}
       <div
         hidden={panel !== 'activity' && panel !== 'single'}
@@ -2970,6 +3029,7 @@ type Chunk =
       key: string;
       step: number;
       forms: TranscriptForm[];
+      formKeys: string[];
       isRuntimeCode: boolean;
     }
   | { kind: 'cards'; key: string; step: number; cards: TranscriptForm[] };
@@ -3108,13 +3168,9 @@ function sameTraceSegment(a: TraceSegmentProps, b: TraceSegmentProps): boolean {
   );
 }
 
-function groupOutput(forms: TranscriptForm[]) {
-  return forms.flatMap(toolCards).map((form) => form.stdout?.trimEnd()).filter(Boolean).join('\n');
-}
-
 type DigestPanel = 'activity' | 'thinking' | 'code' | 'results' | 'failures' | 'single';
 
-function digestContent(chunks: Chunk[], hasRun: boolean) {
+function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
   let activity = hasRun;
   let code = false;
   let results = false;
@@ -3128,7 +3184,18 @@ function digestContent(chunks: Chunk[], hasRun: boolean) {
       results ||= Boolean(form.stdout?.trimEnd()) && !hiddenForm(form);
     }
   }
-  return { activity, code, results, failures };
+  const choices = [
+    { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
+    { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
+    {
+      id: 'code', label: results ? 'Output' : 'Code', available: code || results,
+      icon: results ? <OutputIcon className="size-3.5" /> : <AppIcon name="code" className="size-3.5" />,
+    },
+    { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon className="size-3.5" /> },
+  ] as const;
+  const tabs = choices.filter((choice) => choice.available);
+  const tabbed = tabs.length > 1 || results || failures.length > 0;
+  return { tabs, tabbed, results, failures };
 }
 
 function DigestPanels({ chunks, hasRun, thinking, children }: {
@@ -3138,18 +3205,13 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
   children: (panel: DigestPanel) => ReactNode;
 }) {
   const [selected, setSelected] = useState<string>();
-  const { activity, code, results, failures } = digestContent(chunks, hasRun);
-  const choices = [
-    { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
-    { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
-    { id: 'code', label: 'Code', available: code, icon: <AppIcon name="code" className="size-3.5" /> },
-    { id: 'results', label: 'Output', available: results, icon: <OutputIcon className="size-3.5" /> },
-    { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon className="size-3.5" /> },
-  ] as const;
-  const tabs = choices.filter((choice) => choice.available);
-  const tabbed = tabs.length > 1 || failures.length > 0;
-  // Never select source implicitly, even before the first receipt arrives.
-  const current = tabs.find((choice) => choice.id === selected) ?? tabs.find((choice) => choice.id !== 'code');
+  const hasThinking = Boolean(thinking);
+  const { tabs, tabbed, results, failures } = useMemo(
+    () => digestContent(chunks, hasRun, hasThinking),
+    [chunks, hasRun, hasThinking],
+  );
+  // Keep the tab selected when stdout arrives. Source alone never opens by default.
+  const current = tabs.find((choice) => choice.id === selected) ?? tabs.find((choice) => results || choice.id !== 'code');
   const panel = tabbed && current ? current.id : 'single';
   return (
     <Tabs
@@ -3168,7 +3230,7 @@ function DigestPanels({ chunks, hasRun, thinking, children }: {
           </section>
         )}
         {thinking && panel === 'single' && <ThinkingBand railed>{thinking}</ThinkingBand>}
-        {children(panel)}
+        {children(panel === 'code' && results ? 'results' : panel)}
       </div>
     </Tabs>
   );
@@ -3537,15 +3599,14 @@ const TraceSegment = memo(function TraceSegment({
   const paintSkip = useMeasuredPaintSkip(!settled);
   // One memo for everything the segment derives from its steps: each hook is a fiber
   // slot and a dependency array, kept for every segment of every turn of the session.
-  // Summarized, a run's consecutive code blocks share one source and Activity; otherwise
-  // every form keeps its own.
+  // Consecutive runtime blocks share Activity. Each keeps its own output.
   const chunks = useMemo(() => {
     const built: Chunk[] = [];
     segment.items.forEach((entry) => {
       const step = stepOf(entry.iteration, entry.index);
       entry.forms.forEach((form, formIndex) => {
         if (hiddenForm(form)) return;
-        const key = `${entry.index}-${formIndex}-${form.scope ?? 'form'}`;
+        const key = `${traceEntryKey(entry)}-${formIndex}-${form.scope ?? 'form'}`;
         const isRuntimeCode = isRuntimeCodeBlock(form);
         // A failed call can have stdout and a diagnostic even without source.
         if (showFormCode(form, formCode(form)) || isFailure(form)) {
@@ -3555,9 +3616,10 @@ const TraceSegment = memo(function TraceSegment({
             !form.comment?.trim() &&
             pool?.kind === 'code' &&
             pool.isRuntimeCode
-          )
+          ) {
             pool.forms.push(form);
-          else built.push({ kind: 'code', key, step, forms: [form], isRuntimeCode });
+            pool.formKeys.push(key);
+          } else built.push({ kind: 'code', key, step, forms: [form], formKeys: [key], isRuntimeCode });
           return;
         }
         const cards = toolCards(form);
@@ -3696,6 +3758,7 @@ const TraceSegment = memo(function TraceSegment({
                 {chunk.kind === 'code' ? (
                   <FormTrace
                     forms={chunk.forms}
+                    formKeys={chunk.formKeys}
                     live={live}
                     rises={live && chunk.step > restoredThrough}
                     liveViews={liveViews}
