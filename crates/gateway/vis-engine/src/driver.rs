@@ -194,7 +194,8 @@ pub trait Events {
     fn emit<'a>(&'a self, run: &'a Run, event: Event) -> LocalFuture<'a, Result<(), RunError>>;
 }
 
-/// Step replay emits one assistant message followed by all its results.
+/// Complete tool work only. Older messages lack kinds, so still verify every ID.
+/// No other local kind may opt in through its transport role or text.
 pub fn settled_pairs(
     messages: &[Message],
 ) -> impl Iterator<Item = (std::ops::Range<usize>, usize)> {
@@ -204,6 +205,10 @@ pub fn settled_pairs(
         };
         if assistant.role != Role::Assistant
             || results.role != Role::User
+            || !matches!(assistant.parts.kind(), None | Some(MessageKind::ToolCall))
+            || !matches!(results.parts.kind(), None | Some(MessageKind::ToolResult))
+            || results.parts.protected_step()
+            || results.parts.is_tool_replay()
             || results.parts.is_empty()
         {
             return None;

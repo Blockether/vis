@@ -644,6 +644,73 @@ mod tests {
     }
 
     #[test]
+    fn manual_fold_after_rescue_replaces_gists_and_rejects_stale_work() {
+        let db = vis_store_sqlite::SqliteStore::memory().unwrap();
+        let sid = db
+            .session_create(&db::NewSession {
+                root: "/fold-fixture".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let turn = db
+            .turn_create(&db::NewTurn {
+                session_id: sid.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let run = Run {
+            session_id: sid.clone(),
+            run_id: db.turn_states(&turn).unwrap()[0].state_id.clone(),
+            turn_id: turn.clone(),
+        };
+        let mut views = FoldViews::default();
+        for i in 1..=2 {
+            db.iteration_append(&db::NewIteration {
+                turn_id: turn.clone(),
+                code: "settled".into(),
+                ..Default::default()
+            })
+            .unwrap();
+            super::fold_session(
+                &db,
+                &mut views,
+                &run,
+                i + 1,
+                json!(format!("t1/i{i}")),
+                Some(json!(format!("rescue {i}"))),
+                Some((db.fold_head(&sid).unwrap(), fold::TransportReason::Overflow)),
+            )
+            .unwrap()
+            .unwrap();
+        }
+        let stale = db.fold_head(&sid).unwrap();
+        let (_, merged) = fold_session(&db, &run, 3, json!("t1/i1-i2"), Some(json!("combined")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(merged.intents().len(), 1);
+        let intent = &merged.intents()[0];
+        assert_eq!(intent.compaction, None);
+        assert_eq!(intent.gist.as_deref(), Some("combined"));
+        assert_eq!(intent.scopes.len(), 2);
+        let rejected = super::fold_session(
+            &db,
+            &mut views,
+            &run,
+            3,
+            json!("t1/i1"),
+            Some(json!("late")),
+            Some((stale, fold::TransportReason::Overflow)),
+        )
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(rejected.code, "vis/fold-checkpoint-rejected");
+        assert_eq!(
+            db.fold_head(&sid).unwrap(),
+            merged.committed_head().unwrap()
+        );
+    }
+
+    #[test]
     fn identical_folds_do_not_revise_pressure_or_replace_the_receipt() {
         let db = vis_store_sqlite::SqliteStore::memory().unwrap();
         let sid = db

@@ -213,12 +213,7 @@ fn fold_key(
     for intent in ledger {
         whole.extend(intent.turns.iter().copied());
         blocked_steps.extend(intent.scopes.iter().filter_map(|s| Scope::parse(s)));
-        if let Some(iteration) = intent.issued_iteration {
-            blocked_steps.insert(Scope {
-                turn: intent.issued_turn,
-                iteration,
-            });
-        }
+        blocked_steps.extend(intent.receipt_scope());
     }
     blocked_turns.extend(whole.iter().copied());
     blocked_turns.extend(blocked_steps.iter().map(|scope| scope.turn));

@@ -210,9 +210,11 @@ impl Evidence {
         let per_step = 48000usize.checked_div(removed.len())?;
         let unique = unique_scopes(messages);
         for span in removed {
-            let [call, result] = messages.get(span.clone())? else {
+            let pair = messages.get(span.clone())?;
+            let [call, result] = pair else {
                 return None;
             };
+            driver::settled_pairs(pair).next()?;
             let (turn, iteration) = result.parts.result_scope()?;
             let scope = Scope { turn, iteration };
             if !unique.contains(&(turn, iteration)) || !scopes.insert(scope) {
@@ -568,6 +570,28 @@ mod tests {
             Message::new(Role::Assistant, vec![Content::ToolCall(call).into()]),
             result,
         ]
+    }
+
+    #[test]
+    fn a_result_shape_cannot_override_local_provenance() {
+        for kind in [
+            MessageKind::UserRequest,
+            MessageKind::PressureHint,
+            MessageKind::RuntimeNotice,
+            MessageKind::EmergencyExcerpt,
+            MessageKind::FoldSummary,
+            MessageKind::ProactiveSummary,
+            MessageKind::EmergencySummary,
+        ] {
+            let mut messages = pair(1);
+            messages[1].parts.mark_kind(kind);
+            assert!(candidates(&messages, 2).is_empty(), "{kind:?}");
+            let span = 0..2;
+            assert!(
+                Evidence::collect(&messages, std::slice::from_ref(&span), &Default::default())
+                    .is_none()
+            );
+        }
     }
 
     #[test]

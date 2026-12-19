@@ -561,6 +561,13 @@ pub(crate) fn finish_replay(
         let Some(scope) = message.parts.result_scope() else {
             continue;
         };
+        if visible.is_receipt(Scope {
+            turn: scope.0,
+            iteration: scope.1,
+        }) {
+            message.parts.mark_protected_step();
+            continue;
+        }
         match first.entry(scope) {
             Entry::Vacant(slot) => {
                 slot.insert(&mut message.parts);
@@ -939,6 +946,27 @@ mod tests {
             for retained in ["new_first", "new_second"] {
                 assert_eq!(wire.matches(retained).count(), 2, "{wire}");
             }
+        }
+    }
+
+    #[test]
+    fn only_a_manual_fold_issues_a_tool_receipt() {
+        let mut intent: Intent = serde_json::from_value(json!({
+            "issued_turn":3,"issued_iteration":2,"scopes":["t3/i1"],"gist":"done"
+        }))
+        .unwrap();
+        for reason in [
+            None,
+            Some(TransportReason::Overflow),
+            Some(TransportReason::OperatingBudget),
+        ] {
+            intent.compaction = reason;
+            let messages =
+                project_history(&[], &[tool_step()], 3, None, std::slice::from_ref(&intent));
+            assert_eq!(
+                crate::driver::settled_pairs(&messages).count(),
+                usize::from(reason.is_some())
+            );
         }
     }
 

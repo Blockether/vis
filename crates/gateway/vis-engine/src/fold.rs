@@ -73,7 +73,8 @@ impl FoldSnapshot {
                     .saturating_mul(size_of::<Intent>()),
             )
             .saturating_add(NODE.saturating_mul(index.turns.len()))
-            .saturating_add(NODE.saturating_mul(index.steps.len()));
+            .saturating_add(NODE.saturating_mul(index.steps.len()))
+            .saturating_add(NODE.saturating_mul(index.receipts.len()));
         for intent in self.intents() {
             // An emptied set can retain its root node.
             bytes = bytes
@@ -242,6 +243,19 @@ pub struct Intent {
     pub scopes: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub turns: BTreeSet<u64>,
+}
+
+impl Intent {
+    /// Automatic compaction happens before a send and issues no tool receipt.
+    pub fn receipt_scope(&self) -> Option<Scope> {
+        if self.compaction.is_some() {
+            return None;
+        }
+        Some(Scope {
+            turn: self.issued_turn,
+            iteration: self.issued_iteration?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -541,12 +555,14 @@ pub fn fold_owner(ledger: &[Intent], turn: u64, scope: Option<Scope>) -> Option<
 struct Index {
     turns: BTreeMap<u64, usize>,
     steps: BTreeMap<Scope, usize>,
+    receipts: BTreeSet<Scope>,
 }
 
 impl Index {
     fn new(ledger: &[Intent]) -> Self {
         let mut visible = Self::default();
         for (index, intent) in ledger.iter().enumerate() {
+            visible.receipts.extend(intent.receipt_scope());
             for turn in intent.turns.iter().filter(|t| **t != intent.issued_turn) {
                 visible.turns.insert(*turn, index);
             }
@@ -593,6 +609,10 @@ impl<'a> Visibility<'a> {
             (Some(a), Some(b)) => Some(a.max(b)),
             (whole, step) => whole.or(step),
         }
+    }
+
+    pub(crate) fn is_receipt(&self, scope: Scope) -> bool {
+        self.index.receipts.contains(&scope)
     }
 
     pub fn hidden(&self, turn: u64, scope: Option<Scope>) -> bool {
