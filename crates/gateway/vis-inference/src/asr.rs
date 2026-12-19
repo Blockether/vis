@@ -104,14 +104,16 @@ impl Model {
             |part| {
                 let primary = recognize(&self.0, part)?;
                 if std::mem::take(&mut opening)
-                    && hint == Some("pl")
+                    && let Some(language) = hint
                     && part.len() <= 6000 * MS
                     && onset_ms(part) >= CHUNK_MS as usize
-                    && crate::live_language::confident(&primary).is_none_or(|lang| lang == "pl")
-                    && let Ok(candidate) = polish_stream(&self.0, part, CHUNK_MS as usize / 2)
-                    && (prefer_polish_stream(&primary, &candidate, true)
+                    && crate::live_language::confident(&primary).is_none_or(|lang| lang == language)
+                    && let Ok(candidate) =
+                        aligned_stream(&self.0, part, language, CHUNK_MS as usize / 2)
+                    && crate::live_language::confident(&candidate).as_deref() == Some(language)
+                    && (prefer_aligned_reading(&primary, &candidate, true)
                         || confirmed_extension(&primary, &candidate, || {
-                            polish_stream(&self.0, part, CHUNK_MS as usize * 3 / 4).ok()
+                            aligned_stream(&self.0, part, language, CHUNK_MS as usize * 3 / 4).ok()
                         }))
                 {
                     return Ok(candidate);
@@ -133,12 +135,11 @@ impl Model {
             },
             |part| {
                 let auto = stream_reading(&self.0, part)?;
-                if hint == Some("pl")
+                if let Some(language) = hint
                     && part.len() <= 6000 * MS
-                    && (auto.is_empty()
-                        || auto.contains(['ą', 'ć', 'ę', 'ł', 'ń', 'ó', 'ś', 'ź', 'ż']))
-                    && let Ok(candidate) = polish_stream(&self.0, part, 80)
-                    && prefer_polish_stream(&auto, &candidate, false)
+                    && let Ok(candidate) = aligned_stream(&self.0, part, language, 80)
+                    && crate::live_language::confident(&candidate).as_deref() == Some(language)
+                    && prefer_aligned_reading(&auto, &candidate, false)
                 {
                     return Ok(candidate);
                 }
@@ -159,16 +160,17 @@ fn onset_ms(part: &[f32]) -> usize {
 // Shift only the decoder clock. Keep all samples, including soft consonants.
 // A long lead-in puts speech near the middle of a chunk. For tight cuts
 // leave the decoder more right context in the first chunk.
-fn polish_stream(
+fn aligned_stream(
     model: &vis_inference_c::Model,
     part: &[f32],
+    language: &str,
     offset: usize,
 ) -> Result<String, vis_inference_c::Error> {
     let chunk = CHUNK_MS as usize;
     let padding = (offset + chunk - onset_ms(part) % chunk) % chunk;
     let mut aligned = vec![0.; padding * MS];
     aligned.extend_from_slice(part);
-    model.set_language(Some("pl"))?;
+    model.set_language(Some(language))?;
     let result = stream_reading(model, &aligned);
     model.set_language(None)?;
     result
@@ -193,16 +195,12 @@ fn confirmed_extension(
         && !prefix
             .windows(2)
             .any(|w| w[0].to_lowercase() == w[1].to_lowercase())
-        && crate::live_language::confident(candidate).as_deref() == Some("pl")
         && retry().is_some_and(|text| words(&text).collect::<String>() == full.concat())
 }
 
 // Allow different word boundaries near the onset, but require agreement
 // on a run of words beyond it. Keep numbers, quotes and repetitions intact.
-fn prefer_polish_stream(primary: &str, candidate: &str, opening: bool) -> bool {
-    if crate::live_language::confident(candidate).as_deref() != Some("pl") {
-        return false;
-    }
+fn prefer_aligned_reading(primary: &str, candidate: &str, opening: bool) -> bool {
     let original = primary.to_lowercase();
     let reading = candidate.to_lowercase();
     let before: Vec<_> = words(&original).collect();
@@ -210,7 +208,7 @@ fn prefer_polish_stream(primary: &str, candidate: &str, opening: bool) -> bool {
     if primary.is_empty() {
         return after.len() >= 3;
     }
-    // The same sounds can be split differently ("tak że" / "także").
+    // The same sounds can have different word boundaries.
     let agreement = if opening {
         before.windows(4).skip(1).any(|run| {
             let phrase = run.concat();
@@ -358,8 +356,41 @@ pub(crate) fn recover_short_final(
     pcm: &[f32],
     retry: impl FnOnce(&[f32]) -> Option<String>,
 ) -> Option<String> {
-    let count = words(text).count();
-    let seen = words(preview).count();
+    // A preview can stop mid-word yet still contain a whole clause that
+    // precedes the final. Compare the overlap before applying the length gate.
+    let tokens = |s: &str| words(s).map(str::to_lowercase).collect::<Vec<_>>();
+    let live = tokens(preview);
+    let complete = tokens(text);
+    let count = complete.len();
+    let seen = live.len();
+    if count >= 4
+        && let Some(missing) = live.windows(4).position(|run| complete.starts_with(run))
+        && missing >= 2
+    {
+        // Keep a quiet margin and align the onset to the same phase of the
+        // decoder's frame cycle regardless of the capture start time.
+        let chunk = CHUNK_MS as usize;
+        let margin = chunk + 416 - onset_ms(pcm) % chunk;
+        let mut shifted = vec![0.; margin * MS];
+        shifted.extend_from_slice(pcm);
+        let alternative = retry(&shifted)?;
+        let candidate = tokens(&alternative);
+        return (candidate.len() == count + missing
+            && candidate.ends_with(&complete)
+            && candidate[..missing]
+                .iter()
+                .zip(&live)
+                .filter(|(a, b)| a == b)
+                .count()
+                >= 2
+            && candidate[..missing]
+                .iter()
+                .filter(|w| w.contains(char::is_numeric))
+                .eq(live[..missing]
+                    .iter()
+                    .filter(|w| w.contains(char::is_numeric))))
+        .then_some(alternative);
+    }
     if seen < count + 2 || seen * 2 < count * 3 {
         return None;
     }
@@ -1030,6 +1061,73 @@ mod tests {
     }
 
     #[test]
+    fn final_keeps_an_opening_before_a_long_shared_clause() {
+        let preview = "W tym razie, więc to nie jest tak, że to zwiększy jakość";
+        let text = "Więc to nie jest tak, że to zwiększy jakoś mocno.";
+        let full = "W tym raście, więc to nie jest tak, że to zwiększy jakoś mocno.";
+        let retry = |candidate: &str| {
+            recover_short_final(preview, text, &[0.2; 16000], |_| Some(candidate.into()))
+        };
+        assert_eq!(retry(full).as_deref(), Some(full));
+        assert!(
+            retry("Inny zupełnie tekst, więc to nie jest tak, że to zwiększy jakoś mocno.")
+                .is_none()
+        );
+        assert!(retry("W tym raście, więc to nie jest tak, że to zwiększy.").is_none());
+        assert!(retry(text).is_none());
+    }
+
+    #[test]
+    fn recover_browser_openings_on_recorded_pcm() {
+        let (Some(home), Some(dir)) = (
+            std::env::var_os("VIS_INFERENCE_TEST_HOME"),
+            std::env::var_os("VIS_PREFIX_DIR"),
+        ) else {
+            return;
+        };
+        let worker = crate::speech::Worker::new(Path::new(&home));
+        let session = vis_gateway_core::ports::DictationSession {
+            id: "prefix".into(),
+            title: Some("Panel domowej szklarni w Visie".into()),
+        };
+        for name in [
+            "webkitB3.wav",
+            "lost/webkitB23.wav",
+            "lost/chromiumB23.wav",
+            "before/webkitB3.wav",
+            "third/webkitB3.wav",
+            "chromiumB3.wav",
+        ] {
+            let wav = std::fs::read(Path::new(&dir).join(name)).unwrap();
+            let samples: Vec<_> = wav[44..]
+                .chunks_exact(2)
+                .map(|p| f32::from(i16::from_le_bytes([p[0], p[1]])) / 32768.)
+                .collect();
+            let decode = |audio: &[f32]| {
+                worker
+                    .transcribe_pcm(audio, true, Some(&session), &mut |_| {})
+                    .unwrap()["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            let text = decode(&samples);
+            let final_text = recover_short_final(
+                "W tym razie, więc to nie jest tak, że to zwiększy jakość",
+                &text,
+                &samples,
+                |pcm| Some(decode(pcm)),
+            )
+            .unwrap_or(text);
+            assert!(
+                final_text.to_lowercase().starts_with("w tym raście, więc")
+                    && final_text.ends_with("zwiększy jakoś mocno."),
+                "{name}: {final_text}"
+            );
+        }
+    }
+
+    #[test]
     fn recheck_a_short_final_once_on_the_original_samples() {
         let pcm = [0.2; 16000];
         let preview = "Dobro zrobić, co nie, tak";
@@ -1076,13 +1174,17 @@ mod tests {
 
     #[test]
     fn shifted_reading_keeps_quotes_numbers_and_repetitions() {
-        assert!(prefer_polish_stream(
+        let english = "Please check that the microphone is working before we start the meeting.";
+        assert!(confirmed_extension("Please check", english, || Some(
+            english.into()
+        )));
+        assert!(prefer_aligned_reading(
             "Dobra sobić, co nie, tak że da się zni.",
             "Dobra zrobić, co nie, także da się z tym",
             true
         ));
         let candidate = "Żeby działać trwał, że to po prostu działa tak wolno.";
-        assert!(prefer_polish_stream(
+        assert!(prefer_aligned_reading(
             "It should be jall fast and lislak, że to po prostu działa tak wolno.",
             candidate,
             false
@@ -1095,7 +1197,7 @@ mod tests {
             "Wszystko działa tak wolno.",
         ] {
             assert!(
-                !prefer_polish_stream(original, candidate, false),
+                !prefer_aligned_reading(original, candidate, false),
                 "{original}"
             );
         }

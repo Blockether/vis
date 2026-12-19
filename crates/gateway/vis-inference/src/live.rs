@@ -31,6 +31,9 @@ struct State {
 }
 
 struct Preview {
+    // Pause detection can cut behind the most recent preview. Keep a few
+    // text checkpoints so the next phrase never leaks into this final.
+    checkpoints: std::collections::VecDeque<(usize, String)>,
     stream: vis_inference_c::Stream,
     next: usize,
     used: Instant,
@@ -115,7 +118,12 @@ impl Decoder {
     pub(crate) fn take_preview(&self, id: &str, end: usize) -> Option<String> {
         let mut state = self.state.lock().ok()?;
         let preview = state.previews.remove(id)?;
-        (preview.next <= end).then(|| preview.stream.text().trim().to_owned())
+        preview
+            .checkpoints
+            .into_iter()
+            .rev()
+            .find(|(offset, _)| *offset <= end)
+            .map(|(_, text)| text)
     }
 
     // Only the socket owns the recording. The decoder holds a disposable cache.
@@ -149,6 +157,7 @@ impl Decoder {
             state.previews.insert(
                 id.clone(),
                 Preview {
+                    checkpoints: Default::default(),
                     stream,
                     next: 0,
                     used: Instant::now(),
@@ -170,6 +179,10 @@ impl Decoder {
         preview.next += pcm.len();
         preview.used = Instant::now();
         let text = preview.stream.text().trim().to_owned();
+        if preview.checkpoints.len() == 4 {
+            preview.checkpoints.pop_front();
+        }
+        preview.checkpoints.push_back((preview.next, text.clone()));
         state.used = Some(Instant::now());
         Ok(text)
     }
@@ -347,6 +360,10 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     assert!(decoder.take_preview("cut", 5000).is_none());
     assert!(feed("cut", 0).is_ok());
     assert!(decoder.take_preview("cut", 5120).is_some());
+    let earlier = feed("boundary", 0).unwrap();
+    feed("boundary", 5120).unwrap();
+    feed("boundary", 10240).unwrap();
+    assert_eq!(decoder.take_preview("boundary", 5400), Some(earlier));
     assert!(feed("first", 5120).is_err());
     assert_eq!(feed("first", 0).unwrap(), "");
     assert!(feed("first", 0).is_err());
