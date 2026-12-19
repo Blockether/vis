@@ -348,6 +348,7 @@ describe('dictation acquisition ownership', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
+    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -384,6 +385,7 @@ describe('dictation acquisition ownership', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
+    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -408,6 +410,7 @@ describe('dictation acquisition ownership', () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     expect(liveVoiceCapabilities).not.toHaveBeenCalled();
     await act(async () => cleanup.resolve());
+    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -438,6 +441,7 @@ describe('hands-free voice button', () => {
       liveVoiceCapabilities,
     } });
     fireEvent.click(await screen.findByRole('button', { name: 'Start hands-free voice' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     await waitFor(() => expect(liveVoiceCapabilities).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Finish dictation' })).not.toBeInTheDocument();
   });
@@ -468,6 +472,7 @@ describe('a session opened by a Talk link', () => {
       talk: '1500',
     });
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Start voice' }));
     expect(await screen.findByText('Hands-free voice is unavailable on this gateway.')).toBeInTheDocument();
   });
 

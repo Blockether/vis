@@ -67,7 +67,7 @@ export function LiveVoicePanel({
   const [reason, setReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [requested, setRequested] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const muted = useRef(false);
   const [mobile] = useState(liveVoiceNeedsVerification);
   const [needsConsent] = useState(
     () => liveVoiceNeedsVerification() && Capacitor.getPlatform() !== 'ios',
@@ -78,7 +78,7 @@ export function LiveVoicePanel({
     return isLiveVoiceOf(current, client.base, sid) ? current?.session ?? null : null;
   }, [client, sid]);
   const attempt = useRef(0);
-  const handledRequest = useRef(0);
+  const [handledRequest, setHandledRequest] = useState(0);
   const pending = useRef(false);
   // Only a pending start ends with the screen. A started voice belongs to the device.
   useEffect(() => {
@@ -92,21 +92,12 @@ export function LiveVoicePanel({
     if (!view) return;
     const active = view.phase === 'starting' || view.phase === 'live';
     // A lock-screen control can mute. A retry starts with the same microphone state.
-    if (active) setMuted(view.muted);
+    if (active) muted.current = view.muted;
     onActive(active);
     if (!active) setConsent(false);
   }, [view, onActive]);
   const start = useCallback(async () => {
     if (disabled || pending.current) return;
-    setRequested(true);
-    if (needsConsent && !consent) {
-      // Consent is absent only after the last session ended. Show the consent again,
-      // not that session: its closed view hides the panel.
-      const previous = ownSession();
-      void previous?.stop();
-      setDismissed(previous);
-      return;
-    }
     const other = currentLiveVoice();
     if (isLiveVoiceActive(other) && !isLiveVoiceOf(other, client.base, sid)) {
       setReason(VOICE_ELSEWHERE);
@@ -134,7 +125,7 @@ export function LiveVoicePanel({
         gateway: client,
         sid,
         audio: createLiveVoiceAudio(mobile),
-        muted,
+        muted: muted.current,
         changed: (state) => updateLiveVoice(next, { view: state }),
       });
       if (!claimLiveVoice({ base: client.base, sid, title, session: next, view: next.current() }))
@@ -151,12 +142,16 @@ export function LiveVoicePanel({
         setLoading(false);
       }
     });
-  }, [client, sid, title, disabled, needsConsent, consent, mobile, muted, onActive, onBegin, ownSession]);
-  useEffect(() => {
-    if (!startRequest || handledRequest.current === startRequest) return;
-    handledRequest.current = startRequest;
-    void start();
-  }, [startRequest, start]);
+  }, [client, sid, title, disabled, mobile, onActive, onBegin, ownSession]);
+  if (startRequest && handledRequest !== startRequest) {
+    setHandledRequest(startRequest);
+    if (!isLiveVoiceActive(mine)) {
+      setRequested(true);
+      setReason(null);
+      setConsent(false);
+      setDismissed(mineSession ?? null);
+    }
+  }
   const renderControls = (content: ReactNode) =>
     controlsTarget ? createPortal(content, controlsTarget) : content;
   if (!requested && !view) return null;
@@ -193,7 +188,7 @@ export function LiveVoicePanel({
       reason={reason}
       onStart={() => void start()}
       onMute={(next) => {
-        setMuted(next);
+        muted.current = next;
         ownSession()?.setMuted(next);
       }}
       onOutputMute={(next) => ownSession()?.setOutputMuted(next)}
@@ -264,20 +259,18 @@ export function LiveVoicePanelContent({
           : null;
   const face = status
     ? {
-        connecting: { title: 'Connecting…', Icon: LoadingIcon, edge: 'border-l-muted' },
-        listening: { title: 'Listening', Icon: MicIcon, edge: 'border-l-white' },
-        speaking: { title: 'Speaking', Icon: SpeakerIcon, edge: 'border-l-accent' },
-        muted: { title: 'Microphone muted', Icon: MicOffIcon, edge: 'border-l-muted' },
+        connecting: { title: 'Connecting…', Icon: LoadingIcon, ink: 'text-muted' },
+        listening: { title: 'Listening', Icon: MicIcon, ink: 'text-ok-ink' },
+        speaking: { title: 'Speaking', Icon: SpeakerIcon, ink: 'text-accent-ink' },
+        muted: { title: 'Microphone muted', Icon: MicOffIcon, ink: 'text-muted' },
         waiting: {
           title: 'Waiting for you',
           Icon: CircleAlertIcon,
-          edge: 'border-l-warn-edge',
-          // The controls stay on the usual surface: their colours are made for it.
-          head: '-mx-3 -mt-2 mb-2 bg-warn-surface px-3 py-2',
+          ink: 'text-accent-ink',
         },
       }[status.state]
     : stopped
-      ? { title: 'Voice stopped', Icon: CircleXIcon, edge: 'border-l-err' }
+      ? { title: 'Voice stopped', Icon: CircleXIcon, ink: 'text-err-ink' }
       : null;
   // The headline shows one state. The line below shows the task and the speech.
   const details = status
@@ -294,19 +287,16 @@ export function LiveVoicePanelContent({
   const live = status !== null && status.state !== 'connecting';
   const stoppable =
     live && !view?.outputMuted && (output === 'playing' || output === 'committed' || output === 'synthesizing');
-  // The labels stay on one line. A narrow panel drops the marks, not the words.
-  const cell = 'flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap';
-  const mark = 'shrink-0 @max-[21rem]:hidden';
   return (
     <section
       aria-label="Hands-free voice"
-      className={`@container border border-l-[3px] border-field-edge px-3 py-2 font-mono ${face?.edge ?? 'border-l-white'}`}
+      className="px-3 py-1 font-mono"
     >
       {face && (
-        <div role="status" className={`flex items-start gap-2 ${'head' in face ? face.head : ''}`}>
-          <face.Icon className="mt-0.5 size-[18px] shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p className="text-subhead font-bold">{face.title}</p>
+        <div className="flex min-h-11 items-center gap-2 mouse:min-h-7">
+          <face.Icon className={`size-4 shrink-0 ${face.ink}`} />
+          <div role="status" className="min-w-0 flex-1">
+            <p className={`text-ui font-bold ${face.ink}`}>{face.title}</p>
             {details.length > 0 && (
               <p className="flex flex-wrap gap-x-3 text-ui text-muted">
                 {details.map((detail) => (
@@ -315,6 +305,63 @@ export function LiveVoicePanelContent({
               </p>
             )}
           </div>
+          {status && (
+            <div className="flex shrink-0 items-center gap-4">
+              {live && (
+                <Button size="icon" variant="ghost"
+                  aria-label={status.muted ? 'Unmute microphone' : 'Mute microphone'}
+                  aria-pressed={status.muted} onClick={() => onMute(!status.muted)}>
+                  {status.muted ? <MicIcon /> : <MicOffIcon />}
+                </Button>
+              )}
+              {stoppable && (
+                <Button size="icon" variant="ghost" aria-label="Stop speech" onClick={onStopSpeech}>
+                  <StopIcon />
+                </Button>
+              )}
+              <Button size="icon" variant="ghost" className="text-err-ink" aria-label="End voice mode" onClick={onEnd}>
+                <CloseIcon />
+              </Button>
+              {live && (
+                <>
+                  <Button
+                    size="icon"
+                    aria-label="More voice controls"
+                    variant="ghost"
+                    aria-haspopup="dialog"
+                    aria-expanded={menu !== null}
+                    onClick={(event) =>
+                      setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
+                    }
+                  >
+                    <MoreIcon className="size-3.5" />
+                  </Button>
+                  {menu && view && (
+                    <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
+                      <DropdownMenuItem
+                        title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
+                        icon={<SpeakerIcon className="size-3.5" />}
+                        onSelect={() => {
+                          setMenu(null);
+                          onOutputMute(!view.outputMuted);
+                        }}
+                      />
+                      <DropdownMenuItem
+                        title="Cancel voice task"
+                        icon={<CloseIcon className="size-3.5" />}
+                        variant="destructive"
+                        disabled={!cancelTarget}
+                        onSelect={() => {
+                          setMenu(null);
+                          if (cancelTarget) onCancelTask(cancelTarget);
+                        }}
+                      />
+                    </DropdownMenuContent></DropdownMenu>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {stopped && onDismiss && (
             <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-1" onClick={onDismiss}>
               <CloseIcon className="size-3.5" />
@@ -345,71 +392,9 @@ export function LiveVoicePanelContent({
           Check the session before repeating a request. Its admission may be uncertain.
         </p>
       )}
-      {status ? (
-        <div className="mt-2 flex items-center gap-2">
-          <Button
-            variant={status.muted ? 'default' : 'outline'}
-            className={cell}
-            disabled={!live}
-            aria-label={status.muted ? 'Unmute microphone' : 'Mute microphone'}
-            aria-pressed={status.muted}
-            onClick={() => onMute(!status.muted)}
-          >
-            {status.muted ? (
-              <MicIcon className={`size-3.5 ${mark}`} />
-            ) : (
-              <MicOffIcon className={`size-3.5 ${mark}`} />
-            )}
-            {status.muted ? 'Unmute' : 'Mute'}
-          </Button>
-          {stoppable && (
-            <Button variant="outline" className={cell} onClick={onStopSpeech}>
-              <StopIcon className={`size-3 ${mark}`} />
-              Stop speech
-            </Button>
-          )}
-          <Button variant="destructive" className={cell} aria-label="End voice mode" onClick={onEnd}>
-            <CloseIcon className={`size-3.5 ${mark}`} />
-            End
-          </Button>
-          <Button
-            size="icon"
-            aria-label="More voice controls"
-            variant="ghost"
-            disabled={!live}
-            aria-haspopup="dialog"
-            aria-expanded={menu !== null}
-            onClick={(event) =>
-              setMenu(menuPosition(event.currentTarget.getBoundingClientRect(), MENU_WIDTH))
-            }
-          >
-            <MoreIcon className="size-3.5" />
-          </Button>
-          {menu && view && (
-            <DropdownMenu open onOpenChange={() => setMenu(null)}><DropdownMenuContent label="More voice controls" at={menu}>
-              <DropdownMenuItem
-                title={view.outputMuted ? 'Unmute speech' : 'Mute speech'}
-                icon={<SpeakerIcon className="size-3.5" />}
-                onSelect={() => {
-                  setMenu(null);
-                  onOutputMute(!view.outputMuted);
-                }}
-              />
-              <DropdownMenuItem
-                title="Cancel voice task"
-                icon={<CloseIcon className="size-3.5" />}
-                variant="destructive"
-                disabled={!cancelTarget}
-                onSelect={() => {
-                  setMenu(null);
-                  if (cancelTarget) onCancelTask(cancelTarget);
-                }}
-              />
-            </DropdownMenuContent></DropdownMenu>
-          )}
-        </div>
-      ) : (
+      {!status && (
         <div className={face ? 'mt-2' : ''}>
+          {!stopped && <p className="mb-1 text-ui">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
           {mobile && (
             <>
               <p className="text-ui text-muted">
@@ -424,6 +409,7 @@ export function LiveVoicePanelContent({
               </Checkbox>
             </>
           )}
+          {!stopped && <Button variant="ghost" onClick={onDismiss}>Cancel</Button>}
           <Button disabled={disabled || (mobile && !allowMobileTest)} onClick={onStart}>
             {stopped ? 'Retry voice' : 'Start voice'}
           </Button>

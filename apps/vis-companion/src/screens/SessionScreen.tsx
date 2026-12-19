@@ -6970,6 +6970,8 @@ export function SessionScreen({
           onMouseDown={keepKeyboard}
           onClick={() => void switchVoiceMode()}
           disabled={liveVoiceActive || isArchived}
+          aria-pressed={liveVoiceActive}
+          className={liveVoiceActive ? 'disabled:text-accent-ink' : undefined}
           aria-label="Start hands-free voice"
           title="Hands-free voice"
         >
@@ -7411,7 +7413,7 @@ export function SessionScreen({
                     client={client}
                     sid={sid}
                     title={title}
-                    startRequest={liveVoiceRequest.count}
+                    startRequest={liveVoiceRequest.sid === sid ? liveVoiceRequest.count : 0}
                     controlsTarget={voiceControlsTarget}
                     disabled={voiceStarting || voicePhase !== 'idle'}
                     onActive={setLiveVoiceActive}
