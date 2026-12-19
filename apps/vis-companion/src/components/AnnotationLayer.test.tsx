@@ -271,14 +271,33 @@ describe('the other tools', () => {
   it.each(['ellipse', 'triangle'] as const)('keeps a %s editable across crop and restore', (tool) => {
     const { ref, canvas, render } = sheet(tool);
     draw(canvas, [[40, 50], [160, 150]]);
-    act(() => surface(ref).crop(20, 30, 160, 140));
+    act(() => surface(ref).crop(20, 30, 160, 140, 'crop'));
     render('select');
     draw(canvas, [[80, 20], [90, 30]]);
     expect(host.querySelector('[aria-label="Selected annotation"]')).toBeVisible();
-    act(() => surface(ref).undoCrop());
+    act(() => surface(ref).undo());
+    expect(canvas.width).toBe(160);
+    act(() => surface(ref).undo());
     expect(canvas.width).toBe(200);
     draw(canvas, [[100, 50]]);
     expect(host.querySelector('[aria-label="Selected annotation"]')).toBeVisible();
+  });
+
+  it('steps through successive crops and strokes on the same timeline', () => {
+    const { ref, canvas } = sheet('pen');
+    draw(canvas, [[10, 10], [50, 50]]);
+    const layer = surface(ref);
+    act(() => layer.crop(10, 10, 160, 140, 'first'));
+    act(() => layer.crop(5, 5, 90, 80, 'second'));
+    act(() => layer.undo());
+    expect(canvas.width).toBe(160);
+    act(() => layer.undo());
+    expect(canvas.width).toBe(200);
+    act(() => layer.redo());
+    expect(canvas.width).toBe(160);
+    draw(canvas, [[10, 10], [20, 20]]);
+    act(() => layer.redo());
+    expect(canvas.width).toBe(160);
   });
 
   it('draws a rectangle from a drag, and drops a tap that made no box', () => {

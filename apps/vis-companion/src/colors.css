@@ -1,0 +1,457 @@
+/* Every theme and the session-group hues. The gateway serves no colours; this file
+   IS the app's colour catalog. */
+@import './lib/themes.generated.css';
+@import './lib/appearance.css';
+
+/* Monochrome pages keep their own two inks in a diff: the bar and the words tell
+   an addition from a removal, not a hue. */
+[data-theme='paper'],
+[data-theme='high-contrast-dark'] {
+  --color-diff-add: var(--ok);
+  --color-diff-del: var(--err);
+  --color-diff-add-ink: var(--fg);
+  --color-diff-del-ink: var(--fg);
+  --color-diff-add-row: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  --color-diff-del-row: color-mix(in srgb, var(--err) 10%, var(--surface));
+  --color-diff-add-word: color-mix(in srgb, var(--ok) 15%, transparent);
+  --color-diff-del-word: color-mix(in srgb, var(--err) 15%, transparent);
+}
+
+/* Tailwind utilities resolve directly to the shared TUI palette generated above. */
+@theme inline {
+  --color-ink: var(--bg);
+  --color-white: var(--fg);
+  --color-box: var(--box-bg);
+  --color-box-foreground: var(--box-fg);
+  --color-panel: var(--surface);
+  --color-panel-2: var(--panel2);
+  --color-edge: var(--line);
+  --color-edge-strong: var(--line2);
+  /* The edge of a form field. A field shows where it is by this edge alone, so it
+     reads at 3:1 on each ground of a field in each theme (WCAG 1.4.11). The hairline
+     `--line` measured 1.13:1 to 1.18:1 there. */
+  --color-field-edge: var(--field-edge);
+  --color-hover: var(--hover);
+  --color-muted: var(--dim);
+  --color-accent: var(--primary);
+  --color-accent-foreground: var(--primary-fg);
+  --color-accent-2: var(--accent);
+  /* The amber family is THREE tokens, because one amber cannot be paper, ink and
+     fill at once. --primary is a BUTTON FILL (light theme #ffc420 on #faf3eb =
+     1.45:1) and is unreadable as text at any size; --warning is the palette's
+     per-theme amber INK (light #7a4a00 = 6.8:1, dark #fde68a); --warning-bg is
+     the PAPER that ink is tuned against — accent-ink on accent-surface measures
+     5.6:1 at worst and 9.9:1 at best across the six shipped themes. So amber
+     text takes accent-ink, amber paper under it accent-surface, amber fills
+     accent; and since a fill's own foreground clears 4.5:1 at 10px in only
+     three of those six palettes, a band that must be LOUD takes the pair. */
+  --color-accent-ink: var(--user-accent-ink, var(--warning));
+  --color-accent-surface: var(--warning-bg);
+  /* The favorite is a FILLED accent mark on its own 15% tint, and a fill has no edge
+     of its own: #ffc420 on #fcf0d3 measures 1.37:1, so the star is carried by shape
+     alone, and seven of the twelve shipped palettes leave it under the 3:1 a non-text
+     mark owes. Bent toward the theme's own ink the way --color-err-ink is, the accent
+     keeps its hue and gains that edge — 3.6:1 at worst across the shipped themes and
+     15.1:1 at best. */
+  --color-accent-edge: color-mix(in oklab, var(--primary) 55%, var(--fg));
+  --color-ok: var(--ok);
+  /* Green INK and a green FILL are not the same green — the same split the amber
+     tokens above make. --ok is an ink: a mid green on paper (#16a34a) and a
+     bright green on ink (#4ade80), sized to be read as 12px text and as a 6px
+     dot. Poured into a badge it becomes a slab twice as dark as the amber block
+     beside it (L 0.27 vs 0.61) and carries its digit at only 5.0:1. --color-ok-
+     surface is that same hue lightened to the amber badge's weight, which
+     desaturates it in the process: light #8bca96, dark #a3edb5, both taking the
+     shared dark badge ink at 8.6:1 and 13.7:1. Green text keeps --color-ok. */
+  --color-ok-surface: var(--ok-surface, color-mix(in oklab, var(--ok) 58%, white));
+  /* Ink for a FILLED green block (the live badge): the SAME ink the amber badge
+     next to it uses, so the pair reads as one component in two colours. Every
+     shipped theme carries it (light #261e00, dark #0f1117). */
+  --color-ok-foreground: var(--primary-fg);
+  /* Green INK on a TINTED band, the same bend --color-err-ink makes. The project band
+     stands one step off the page (`bg-level-project`), and --ok as 10px bold text
+     measured 4.48:1 on it in vis-light and 4.22:1 in solarized-dark — under the 4.5 the
+     count owes. Bent toward the theme's own ink it stays unmistakably green and reads,
+     on the band and on the page alike, because --fg flips with the palette. */
+  --color-ok-ink: color-mix(in oklab, var(--ok) 68%, var(--fg));
+  --color-warn: var(--warning);
+  --color-warn-strong: var(--warning-border);
+  --color-warn-surface: var(--warning-bg);
+  --color-warn-edge: var(--warning-border);
+  /* BROWN, the unsent-composer mark. It stands where LIVE and IDLE stand, so it
+     cannot wear a colour already spoken for: green is running, amber is waiting
+     on a human, red is cut off. No shipped palette carries a brown, so the hue
+     is fixed here and then bent toward the theme's own ink the way
+     --color-err-ink is — brown on a light page, tan on a dark one, and a 10px
+     bold label that clears 4.5:1 in every shipped theme. */
+  /* Session status dots: each state its own hue in every theme, taken from the theme's
+     syntax palette (blue, orange, violet) so none repeats ok, warning or err. */
+  --color-status-new: var(--code-syntax-number);
+  --color-status-input: var(--code-syntax-string);
+  --color-status-draft: var(--code-syntax-special);
+  --color-err: var(--err);
+  /* A destructive answer that lives INSIDE the list cannot wear raw --err.
+     Poured full-bleed across half a row, that slab is the heaviest mass on the
+     screen and outweighs the live badge, the accent buttons and the title it is
+     asking about — the list reads as an alarm, not as a question. So red is
+     split the way amber and green already are: a SURFACE tinted into the row's
+     own paper, an EDGE that separates the two answers, and --color-err kept as
+     the INK on top of it. Full-strength --err is then spent only on press,
+     where the destructive commit actually happens. */
+  --color-err-surface: var(--err-surface, color-mix(in oklab, var(--err) 14%, var(--surface)));
+  --color-err-edge: var(--err-edge, color-mix(in oklab, var(--err) 42%, var(--surface)));
+  /* --err is a BADGE fill, not ink: #dc2626 on that 14% surface measures
+     3.68:1, under the 4.5 a 10px bold label owes. Bent toward the theme's own
+     ink it stays unmistakably red and reads: light 5.9:1, dark on the dark
+     surface the same way, because --fg flips with the palette. */
+  --color-err-ink: color-mix(in oklab, var(--err) 68%, var(--fg));
+  /* Diff colours are the theme's own code tokens, the same tokens that the TUI uses for
+     a patch in the transcript: a green and a red row paper and a green and a red change
+     ink, on the code paper. Each change ink and the code ink measure 4.5:1 or more on
+     each row paper in every shipped theme. */
+  --color-diff-paper: var(--code-bg);
+  --color-diff-code: var(--code-fg);
+  --color-diff-gutter: var(--dialog-hint);
+  --color-diff-add: var(--code-success);
+  --color-diff-del: var(--code-error);
+  --color-diff-add-ink: var(--code-success);
+  --color-diff-del-ink: var(--code-error);
+  --color-diff-add-row: var(--code-ok-bg);
+  --color-diff-del-row: var(--code-err-bg);
+  --color-diff-add-word: color-mix(in srgb, var(--code-success) 20%, transparent);
+  --color-diff-del-word: color-mix(in srgb, var(--code-error) 20%, transparent);
+  --color-diff-hunk: color-mix(in srgb, var(--fg) 6%, var(--color-diff-paper));
+  --color-diff-filler: color-mix(in srgb, var(--fg) 9%, var(--color-diff-paper));
+  --color-dialog-title: var(--dialog-title-bg);
+  --color-dialog-title-foreground: var(--dialog-title-fg);
+  /* Floating layers take the same light rule as cards (user decision: no strong frames). */
+  --color-dialog-edge: var(--line);
+  --color-dialog-foreground: var(--dialog-fg);
+  --color-dialog-hint: var(--dialog-hint);
+  --color-dialog-hint-key: var(--dialog-hint-key);
+  --color-input: var(--input-field-bg);
+  --color-button: var(--button-bg);
+  --color-button-foreground: var(--button-fg);
+  /* A step (thinking, code, result, Activity) sits on the page itself; a thin left rule
+     groups it. Quiet fills such as media placeholders keep their own ground. */
+  --color-trace: transparent;
+  --color-thinking-surface: color-mix(in oklab, var(--code-bg) 50%, var(--answer-bg));
+  --color-you-message: var(--user-bubble-bg);
+  --color-you-message-foreground: var(--user-bubble-fg);
+  --color-you-role: var(--user-role-fg);
+  --color-vis-surface: var(--ai-bubble-bg);
+  --color-vis-message: var(--ai-bubble-fg);
+  --color-vis-role: var(--ai-role-fg);
+  --color-turn-surface: var(--turn-separator-bg);
+  --color-turn-edge: var(--turn-separator-fg);
+  --color-answer: var(--answer-bg);
+  --color-answer-foreground: var(--answer-fg);
+  --color-answer-edge: var(--answer-sep-fg);
+  --color-heading-1: var(--md-h1-fg);
+  --color-heading-2: var(--md-h2-fg);
+  --color-heading-3: var(--md-h3-fg);
+  --color-code: var(--code-bg);
+  --color-code-foreground: var(--code-fg);
+  --color-code-ok: var(--code-ok-bg);
+  --color-code-err: var(--code-err-bg);
+  --color-code-success: var(--code-success);
+  --color-code-error: var(--code-error);
+  --color-code-syntax-special: var(--code-syntax-special);
+  --color-code-syntax-keyword: var(--code-syntax-keyword);
+  --color-code-syntax-string: var(--code-syntax-string);
+  --color-code-syntax-number: var(--code-syntax-number);
+  --color-code-syntax-comment: var(--code-syntax-comment);
+  --color-code-edge: var(--code-border);
+  --color-code-duration: var(--code-duration);
+  --color-code-result: var(--code-result);
+  --color-code-error-result: var(--code-error-result);
+  --color-result: var(--result-bg);
+  --color-result-path: var(--result-path-bg);
+  --color-result-path-foreground: var(--result-path-fg);
+  --color-link: var(--link-fg);
+  --color-link-hover: var(--link-hover-fg);
+  --color-footer: var(--footer-fg);
+  --color-footer-muted: var(--footer-muted);
+  --color-footer-strong: var(--footer-strong);
+  --color-footer-spinner: var(--footer-spinner);
+  --color-footer-warning: var(--footer-warning);
+  --color-footer-error: var(--footer-error);
+  --color-cancelled: var(--cancelled-bg);
+  --color-cancelled-foreground: var(--cancelled-fg);
+  /* The roles of agents.json. Each role reads in its own ink in the team table. */
+  /* The leader is the Vis agent of the main session, so it wears the ink of Vis in the transcript. */
+  --color-role-leader: var(--ai-role-fg);
+  --color-role-research: var(--code-syntax-number);
+  --color-role-implement: var(--code-syntax-string);
+  --color-role-verify: var(--code-syntax-keyword);
+  /* Other palettes derive machine and project depth by mixing their own ink into paper.
+     Default light gives the machine switcher a flatter surface below. */
+  --color-level-machine: var(--level-machine, color-mix(in oklab, var(--fg) 9%, var(--surface)));
+  --color-level-project: var(--level-project, color-mix(in oklab, var(--fg) 4%, var(--surface)));
+  --color-machine-tab-hover: color-mix(in oklab, var(--fg) 9%, var(--surface));
+  --color-machine-tab-mark: color-mix(in oklab, var(--fg) 30%, var(--surface));
+  --color-machine-tab-news: color-mix(in oklab, var(--primary) 28%, var(--surface));
+  /* THE ROW YOU ARE STANDING IN: the session the pane beside the list is showing.
+     Mixed from the ACCENT rather than the ink, so the row reads as a place you are
+     rather than one more depth step — and so the leading edge stays the GROUP's, which
+     already owns a colour rail there. Opaque, because the touch drawer's own slab has
+     to be able to wear it. */
+  --color-standing: var(--standing, color-mix(in oklab, var(--primary) 14%, var(--surface)));
+  /* Both set surfaces stay opaque when their headers stick over scrolling rows.
+     Tinted upper rules distinguish the sets; a shared neutral lower rule closes them. */
+  --color-set-groups: var(--set-groups, color-mix(in oklab, var(--primary) 8%, var(--surface)));
+  --color-set-sessions: var(--set-sessions, color-mix(in oklab, var(--fg) 6%, var(--surface)));
+  --color-set-groups-border: color-mix(in oklab, var(--primary) 32%, var(--line2));
+  --color-set-sessions-border: color-mix(in oklab, var(--fg) 24%, var(--line2));
+  --color-project-live: color-mix(in oklab, var(--ok) 50%, var(--fg));
+  /* THE PAGE UNDER THE SHEETS, derived the same way and for the same reason. A desk
+     window stands one sheet per project, and a sheet is only an object while the
+     paper behind it is a different paper — but `--bg` and `--surface` are the SAME
+     value in the light palette (#faf3eb), so the page cannot be a named token any
+     more than the two header levels above could be. Mixing the page's own ink into
+     its own ground puts it one step UNDER the sheet in both directions: #f3ece4
+     behind a #faf3eb sheet in light, #14161c behind a #161820 one in dark. */
+  --color-page: var(--page, color-mix(in oklab, var(--fg) 3%, var(--bg)));
+  /* Floating layers stand on their border alone. The solid offset shadow read as
+     clutter (user decision), so every menu, dialog and tooltip drops it. */
+  --shadow-float: none;
+}
+
+/* The shadcn/ui names of the palette, for `src/components/ui`. Each name maps to a
+   variable of the theme catalog, so each of the twelve themes paints them. Three
+   shadcn names already have a meaning in this app and keep it:
+   - `accent` is the amber fill, the same as `primary`. A hover wash is `bg-white/5`.
+   - `muted` is the quiet ink. The quiet ink in shadcn terms is `muted-foreground`.
+   - `input` is the ground of a field. The edge of a field is `field-edge`.
+   Corners: `rounded-md` on controls, `rounded-lg` on cards and floating layers. */
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--fg);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-fg);
+  --color-secondary: var(--panel2);
+  --color-secondary-foreground: var(--fg);
+  --color-muted-foreground: var(--dim);
+  --color-destructive: var(--err);
+  --color-destructive-foreground: color-mix(in oklab, var(--err) 68%, var(--fg));
+  --color-border: var(--line);
+  --color-ring: var(--primary);
+}
+
+/* Project headers are used again as the ground of their own focus/hover tint, so
+   these tokens remain CSS variables rather than inline Tailwind substitutions. */
+@theme {
+  --color-project-header: var(--project-header, color-mix(in oklab, var(--fg) 14%, var(--surface)));
+  --color-project-header-active: var(
+    --project-header-active,
+    color-mix(in oklab, var(--warning) 25%, var(--surface))
+  );
+  --color-project-header-border: var(--project-header-border, var(--fg));
+}
+
+/* Light project headers stay on paper; Groups carry a faint accent wash, and
+   Sessions carry a slightly deeper neutral wash. Other themes keep their depth. */
+:root:not([data-theme]),
+[data-theme='blockether-light'] {
+  --level-machine: var(--surface);
+  --set-groups: color-mix(in oklab, var(--primary) 5%, var(--surface));
+  --set-sessions: color-mix(in oklab, var(--fg) 3%, var(--surface));
+  --project-header: var(--surface);
+  --project-header-active: var(--surface);
+  --project-header-border: var(--line2);
+}
+
+/* Amber mixed into the dark paper reads as brown. Dark marks the open project, the
+   open session and the chosen machine with a cool blue wash instead; set headers take
+   a neutral wash. */
+[data-theme='blockether-dark'] {
+  --project-header-active: color-mix(in oklab, var(--code-syntax-number) 12%, var(--surface));
+  --standing: color-mix(in oklab, var(--code-syntax-number) 10%, var(--surface));
+  --set-groups: color-mix(in oklab, var(--fg) 6%, var(--surface));
+}
+
+/* Stable categorical hues still used by artifact chips (`src/components/ArtifactsSheet.tsx`).
+   Keep these distinct on light and dark pages; a chip's assigned hue is not a theme
+   accent. Green remains reserved for live status in the sessions list. */
+@theme {
+  --color-machine-teal: #019d7e;
+  --color-machine-aqua: #0a9a96;
+  --color-machine-cyan: #1196aa;
+  --color-machine-azure: #0292c3;
+  --color-machine-blue: #1b88e8;
+  --color-machine-indigo: #617beb;
+  --color-machine-violet: #886fe3;
+  --color-machine-purple: #a663d1;
+  --color-machine-orchid: #bd5ab6;
+  --color-machine-magenta: #cd5395;
+  --color-machine-rose: #d7506f;
+  --color-machine-coral: #d95445;
+  --color-machine-orange: #d26004;
+  --color-machine-bronze: #ba7402;
+  --color-machine-brass: #a58108;
+  --color-machine-olive: #8e8b10;
+}
+
+/* The colours of a live canvas. An item or an arrow names one hue (`--cv`) with
+   `data-canvas-color`, or takes the hue of its tone. Each paint comes from that hue
+   and the palette of the theme, so one name reads on a light page and on a dark one:
+   the ink bends toward the text colour, and a fill bends toward the surface.
+   An item with no hue and no tone keeps the plain paints of the board. */
+[data-canvas] {
+  --cv-ink: var(--fg);
+  --cv-edge: color-mix(in oklab, var(--fg) 26%, var(--surface));
+  --cv-soft: var(--surface);
+  --cv-faint: color-mix(in oklab, var(--fg) 4%, transparent);
+  --cv-tint: color-mix(in oklab, var(--fg) 7%, var(--surface));
+  --cv-solid: var(--fg);
+  --cv-on: var(--bg);
+  --cv-glow: color-mix(in oklab, var(--fg) 55%, transparent);
+}
+[data-canvas-tone='running'] {
+  --cv: var(--warning);
+}
+[data-canvas-tone='ok'] {
+  --cv: var(--ok);
+}
+[data-canvas-tone='warn'] {
+  --cv: var(--warning-border);
+}
+[data-canvas-tone='error'] {
+  --cv: var(--err);
+}
+[data-canvas-color='gray'] {
+  --cv: #8b93a1;
+}
+[data-canvas-color='red'] {
+  --cv: #ef4444;
+}
+[data-canvas-color='orange'] {
+  --cv: #f97316;
+}
+[data-canvas-color='yellow'] {
+  --cv: #eab308;
+}
+[data-canvas-color='green'] {
+  --cv: #22c55e;
+}
+[data-canvas-color='teal'] {
+  --cv: #14b8a6;
+}
+[data-canvas-color='blue'] {
+  --cv: #3b82f6;
+}
+[data-canvas-color='purple'] {
+  --cv: #a855f7;
+}
+[data-canvas-color='pink'] {
+  --cv: #ec4899;
+}
+/* A page with one ink has no hues: a colour is the ink, and a solid fill is the ink
+   with the words in the colour of the page. */
+:where([data-theme='paper'], [data-theme='high-contrast-dark']) :is([data-canvas-color], [data-canvas-tone]) {
+  --cv: var(--fg);
+}
+:is(
+    [data-canvas-color],
+    [data-canvas-tone='running'],
+    [data-canvas-tone='ok'],
+    [data-canvas-tone='warn'],
+    [data-canvas-tone='error']
+  ) {
+  --cv-ink: color-mix(in oklab, var(--cv) 68%, var(--fg));
+  --cv-edge: color-mix(in oklab, var(--cv) 62%, var(--surface));
+  --cv-soft: color-mix(in oklab, var(--cv) 11%, var(--surface));
+  --cv-faint: color-mix(in oklab, var(--cv) 10%, transparent);
+  --cv-tint: color-mix(in oklab, var(--cv) 24%, var(--surface));
+  --cv-solid: var(--cv);
+  --cv-on: #12141a;
+  --cv-glow: color-mix(in oklab, var(--cv) 70%, transparent);
+}
+:where([data-theme='paper'], [data-theme='high-contrast-dark']) :is([data-canvas-color], [data-canvas-tone]) {
+  --cv-on: var(--bg);
+}
+/* A card that waits stands back: the paper of the page and a quiet edge. */
+[data-canvas-tone='idle']:not([data-canvas-color]) {
+  --cv-edge: var(--field-edge);
+  --cv-soft: var(--bg);
+}
+/* How much of the colour fills an item. A solid item has its words, its icon and its
+   bar in the ink that reads on the colour. A sticky note is a sheet of the colour,
+   and a frame stays faint so that its items stand out. */
+[data-canvas] {
+  --cv-title: var(--fg);
+  --cv-text: var(--dialog-fg);
+  --cv-hint: var(--dialog-hint);
+}
+[data-canvas-fill='none'] {
+  --cv-fill: transparent;
+}
+[data-canvas-fill='soft'] {
+  --cv-fill: var(--cv-soft);
+}
+[data-canvas-fill='solid'] {
+  --cv-fill: var(--cv-solid);
+}
+[data-canvas-kind='note'][data-canvas-fill='soft'] {
+  --cv-fill: var(--cv-tint);
+}
+[data-canvas-kind='frame'][data-canvas-fill='soft'] {
+  --cv-fill: var(--cv-faint);
+}
+[data-canvas-kind='frame'][data-canvas-fill='solid'] {
+  --cv-fill: var(--cv-soft);
+}
+[data-canvas-kind][data-canvas-fill='solid']:not([data-canvas-kind='frame']) {
+  --cv-title: var(--cv-on);
+  --cv-text: var(--cv-on);
+  --cv-hint: color-mix(in oklab, var(--cv-on) 74%, var(--cv-solid));
+  --cv-ink: var(--cv-on);
+  --cv-edge: color-mix(in oklab, var(--cv-solid) 78%, var(--fg));
+  --cv-tint: color-mix(in oklab, var(--cv-on) 22%, var(--cv-solid));
+}
+
+/* Find in transcript: every match in the found part, and the one the counter names. */
+::highlight(transcript-hit) {
+  background-color: #f6e39a;
+  color: #201900;
+}
+
+::highlight(transcript-hit-active) {
+  background-color: #ff9632;
+  color: #1a0d00;
+}
+
+.app-diff {
+  --color-diff-hunk: var(--hover);
+}
+
+:root {
+  --absolute-white: #fff;
+  --absolute-black: #000;
+  --brand-yellow: #ffda00;
+  --hue-stops: #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00;
+  --hue-track: linear-gradient(to right, var(--hue-stops));
+  --hue-swatch: conic-gradient(var(--hue-stops));
+}
+
+@theme inline {
+  --color-menu: var(--menu-paper, var(--input-field-bg));
+  --color-brand-yellow: var(--brand-yellow);
+  --color-media-overlay: #f5f6f8;
+  --color-fg: var(--fg);
+  --color-link-fg: var(--link-fg);
+  --color-vis-muted: var(--dim);
+  --color-danger: var(--color-err-ink);
+  --color-error: var(--color-err-ink);
+  --color-surface: var(--surface);
+}
+
+/* The light menu is white against the warm paper. Other themes supply their own field colour. */
+:root:not([data-theme]),
+[data-theme='blockether-light'] {
+  --menu-paper: var(--absolute-white);
+}

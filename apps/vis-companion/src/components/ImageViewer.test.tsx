@@ -138,14 +138,14 @@ describe('ImageViewer', () => {
 
   it('uses the same compact menu for pen colours, stroke width and zoom', () => {
     act(() => control('Pen colour').click());
-    expect(control('Red pen').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-input');
+    expect(control('Red pen').closest('[data-slot="dropdown-menu-content"]')).toHaveClass('bg-menu');
     act(() => control('Adjustments').click());
     const menu = control('Reset zoom').closest('[data-slot="dropdown-menu-content"]');
-    expect(menu).toHaveClass('bg-input');
+    expect(menu).toHaveClass('bg-menu');
     const rows = menu!.querySelectorAll('[data-slot="dropdown-menu-item"]');
     expect(rows).toHaveLength(2);
     for (const row of rows) {
-      expect(row).toHaveClass('min-h-8', 'mouse:min-h-6');
+      expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
       expect(row.querySelector('input[type="range"]')).toBeVisible();
     }
   });
@@ -180,10 +180,39 @@ describe('ImageViewer', () => {
     expect(document.querySelector('[aria-label="Undo trim"]')).toBeNull();
   });
 
+  it('undoes and redoes a crop with the regular history controls', async () => {
+    const image = document.querySelector<HTMLImageElement>('[role="dialog"] img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
+    act(() => image.dispatchEvent(new Event('load')));
+    const original = image.src;
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(done => done(new Blob()));
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:cropped'; }
+      static revokeObjectURL() {}
+    });
+    try {
+      act(() => control('Crop').click());
+      await act(async () => control('Apply crop').click());
+      expect(image.src).toBe('blob:cropped');
+      expect(document.querySelector('[aria-label="Undo trim"]')).toBeNull();
+      expect(control('Undo')).toBeEnabled();
+      act(() => control('Undo').click());
+      expect(image.src).toBe(original);
+      act(() => control('Redo').click());
+      expect(image.src).toBe('blob:cropped');
+      act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true })));
+      expect(image.src).toBe(original);
+    } finally {
+      encode.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('offers alternate shapes from the toolbar', () => {
     act(() => control('Rectangle').click());
     const shapes = control('Ellipse').closest('[data-slot="dropdown-menu-content"]');
-    expect(shapes).toHaveClass('bg-input');
+    expect(shapes).toHaveClass('bg-menu');
     expect(shapes!.querySelectorAll('[data-slot="dropdown-menu-item"] svg')).toHaveLength(3);
     expect(control('Ellipse')).toBeVisible();
     act(() => control('Triangle').click());
@@ -650,7 +679,7 @@ describe('a mouse while the pen is out', () => {
     expect(tools).toBeVisible();
     const rows = tools!.querySelectorAll('[data-slot="dropdown-menu-item"]');
     expect(rows).toHaveLength(3);
-    for (const row of rows) expect(row).toHaveClass('min-h-8', 'mouse:min-h-6');
+    for (const row of rows) expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
     expect(tools).toHaveClass('overflow-clip');
     expect(control('Delete selection')).toHaveClass('text-err-ink');
     expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull();

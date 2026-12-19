@@ -92,7 +92,7 @@ async function diagramPng(svg: string, block: Element): Promise<Blob> {
   canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Could not prepare the picture.');
-  context.fillStyle = getComputedStyle(block).getPropertyValue('--pele-bg').trim() || '#ffffff';
+  context.fillStyle = getComputedStyle(block).getPropertyValue('--pele-bg').trim() || getComputedStyle(block).getPropertyValue('--absolute-white').trim();
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvasPngBlob(canvas);

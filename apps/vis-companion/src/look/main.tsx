@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SCENES, type SceneView } from './registry';
+import { DEFAULT_THEME } from '../lib/themes.generated';
 import '../index.css';
 
 // `look.html?scene=<name>&state=<state>&theme=<theme>` paints one scene state, then marks
@@ -13,6 +14,8 @@ type LookWindow = Window & {
 };
 const look = window as LookWindow;
 const params = new URLSearchParams(location.search);
+const theme = params.get('theme') || DEFAULT_THEME.id;
+document.documentElement.dataset.theme = theme;
 const scene = SCENES[params.get('scene') ?? ''];
 const host = document.getElementById('root')!;
 look.__lookScenes = Object.keys(SCENES);
@@ -73,5 +76,5 @@ if (!scene) {
     );
   };
   const state = params.get('state') ?? scene.states[0];
-  if (state !== '__list') await look.__lookShow(state, document.documentElement.dataset.theme ?? 'blockether-dark');
+  if (state !== '__list') await look.__lookShow(state, theme);
 }

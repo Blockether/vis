@@ -1,6 +1,17 @@
 /* Lists, dialog headers and forms share the same left and right edges. */
 @layer base {
   :root {
+    --layout-menu-row: --spacing(8);
+    --layout-menu-gap: --spacing(1.5);
+    --layout-menu-inset: --spacing(2);
+    --layout-menu-padding: --spacing(1);
+    --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
+
+    @variant mouse {
+      --layout-menu-row: --spacing(6);
+      --layout-menu-padding: --spacing(0.5);
+    }
+
     --layout-gutter: --spacing(2);
     --layout-section: --spacing(3);
     --layout-gap: --spacing(2);

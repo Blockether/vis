@@ -2,8 +2,8 @@ import { cva } from 'class-variance-authority';
 
 // Select lists, command menus and submenus share one surface and row size.
 export const dropdownTrigger = 'rounded-none border-0 bg-transparent face-app type-control-detail emphasis-regular text-white enabled:hover:bg-transparent enabled:hover:text-accent-ink focus-visible:underline';
-export const dropdownSurface = 'rounded-none border-0 bg-input face-app type-control-detail text-white shadow-float';
-export const dropdownRow = 'flex min-h-8 select-none items-center gap-1.5 px-2 py-1 text-left outline-none focus-visible:underline mouse:min-h-6 mouse:py-0.5';
+export const dropdownSurface = 'rounded-none border-0 bg-menu face-app type-control-detail text-white shadow-float';
+export const dropdownRow = 'flex min-h-(--layout-menu-row) select-none items-center gap-(--layout-menu-gap) px-(--layout-menu-inset) py-(--layout-menu-padding) text-left outline-none focus-visible:underline';
 
 export const dropdownMenuContentVariants = cva('', {
   variants: {

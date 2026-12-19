@@ -100,7 +100,7 @@ it('names the project in the new-session prompt', async () => {
   const heading = await screen.findByRole('heading', { name: "What's next in vis?" });
   // User report: the project name is marked in the brand yellow.
   expect(heading.querySelector('[data-project-name]')).toHaveTextContent('vis');
-  expect(heading.querySelector('[data-project-name]')).toHaveClass('decoration-[#ffda00]');
+  expect(heading.querySelector('[data-project-name]')).toHaveClass('decoration-brand-yellow');
 });
 
 describe('composer response controls', () => {

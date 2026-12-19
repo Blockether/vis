@@ -36,8 +36,8 @@ it('uses Vis controls outside the frame and accepts settings only from its own p
   await user.click(screen.getByRole('button', { name: 'Choose variant' }));
   const current = screen.getByRole('menuitemradio', { name: 'Full', checked: true });
   expect(current.querySelector('svg')).toBeNull();
-  expect(screen.getByRole('menu', { name: 'Choose variant' })).toHaveClass('bg-input', 'border-0', 'rounded-none');
-  expect(current).toHaveClass('aria-checked:bg-accent', 'aria-checked:text-accent-foreground', 'min-h-8', 'mouse:min-h-6');
+  expect(screen.getByRole('menu', { name: 'Choose variant' })).toHaveClass('bg-menu', 'border-0', 'rounded-none');
+  expect(current).toHaveClass('aria-checked:bg-accent', 'aria-checked:text-accent-foreground', 'min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
   expect(screen.getByRole('button', { name: 'Choose variant' })).toHaveClass('p-0', 'rhythm-icon');
   await user.click(screen.getByText('Compact'));
   expect(post).toHaveBeenLastCalledWith({ visualEdit: { variant: 0 } }, '*');

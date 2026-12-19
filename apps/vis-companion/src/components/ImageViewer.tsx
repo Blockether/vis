@@ -362,7 +362,7 @@ export function ImageViewer({
       const size = partPixels(part, image.naturalWidth, image.naturalHeight);
       const layer = annotationRef.current;
       if (layer) layer.crop(
-        part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height,
+        part.x * image.naturalWidth, part.y * image.naturalHeight, size.width, size.height, url,
       );
       reset();
       setCrop(null);
@@ -466,7 +466,7 @@ export function ImageViewer({
   }
 
   const colours = (
-    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0 mouse:py-0')}>
+    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
       <PaletteIcon className="size-3 text-dialog-hint" />
       <span className="w-20 shrink-0">Colour</span>
       <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
@@ -548,6 +548,12 @@ export function ImageViewer({
                 tool={tool}
                 zoom={scale}
                 size={penSize}
+                onCropRestore={(url) => {
+                  setTrimmed(url ? { src: url, name: untrimmed.name } : null);
+                  reset();
+                  setStatus('');
+                  setError('');
+                }}
                 onSelectionChange={(style) => {
                   setSelection(style);
                   if (!style && selectionOpen) setPanel(null);
@@ -652,19 +658,6 @@ export function ImageViewer({
                   </DropdownMenuContent>
                 )}
               </div>
-              {trimmed && !panel && (
-                <Button variant="plain" className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2 whitespace-nowrap type-picture-action"
-                  onClick={() => {
-                    annotationRef.current?.undoCrop();
-                    dropTrim();
-                    reset();
-                    setStatus('');
-                    setError('');
-                  }}
-                  disabled={busy !== null} aria-label="Undo trim">
-                  Undo trim
-                </Button>
-              )}
               <div data-slot="viewer-island" className="flex items-center gap-[var(--tool-gap)] [--tool-gap:clamp(0.75rem,calc(14cqw-1.5rem),1.75rem)] mouse:[--tool-gap:1.25rem]">
                 {editable && (
                   <>

@@ -7292,7 +7292,7 @@ export function SessionScreen({
                               What's next in{' '}
                               <span
                                 data-project-name=""
-                                className="underline decoration-[#ffda00] decoration-4 underline-offset-4 [text-decoration-skip-ink:none]"
+                                className="underline decoration-brand-yellow decoration-4 underline-offset-4 [text-decoration-skip-ink:none]"
                               >
                                 {projectName(session?.root)}
                               </span>

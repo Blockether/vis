@@ -179,7 +179,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={cn('block', frame)} controls autoPlay />
     );
   }
-  const playFrame = cn(frame, isVideo ? 'justify-center text-[#f5f6f8]' : ['gap-2 px-2', TEXT]);
+  const playFrame = cn(frame, isVideo ? 'justify-center text-media-overlay' : ['gap-2 px-2', TEXT]);
   return (
     <Button
       type="button"
@@ -203,7 +203,7 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
       <span
         className={
           isVideo
-            ? 'absolute inset-x-0 bottom-0 truncate px-2 py-1 type-media-caption text-[#f5f6f8]/80'
+            ? 'absolute inset-x-0 bottom-0 truncate px-2 py-1 type-media-caption text-media-overlay/80'
             : 'min-w-0 flex-1 truncate type-media-caption'
         }
       >

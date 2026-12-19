@@ -54,6 +54,8 @@ import { Button } from '@/components/ui/button';
  * and undo must put them back as surely as it takes a stroke away.
  */
 
+type Sheet = { width: number; height: number; strokes: Stroke[]; source: string | null };
+
 export type MarkStyle = { color: string; size: number };
 
 /** What an owner may ask of the layer it mounted. */
@@ -63,8 +65,7 @@ export interface AnnotationSurface {
   styleSelection(change: Partial<MarkStyle>, continuing?: boolean): void;
   /** Match a picture's own pixel grid. Resizing a canvas erases it, so this clears. */
   fit(width: number, height: number): void;
-  crop(x: number, y: number, width: number, height: number): void;
-  undoCrop(): void;
+  crop(x: number, y: number, width: number, height: number, source: string): void;
   /** Step back one change. */
   undo(): void;
   redo(): void;
@@ -109,6 +110,7 @@ export function AnnotationLayer({
   size = 1,
   className = '',
   label = 'Drawing layer',
+  onCropRestore,
   onSelectionChange,
   onStrokesChange,
   onUndoChange,
@@ -125,6 +127,7 @@ export function AnnotationLayer({
   size?: number;
   className?: string;
   label?: string;
+  onCropRestore?: (source: string | null) => void;
   onSelectionChange?: (style: MarkStyle | null) => void;
   /** How many marks exist now — an owner enables Apply with it. */
   onStrokesChange?: (count: number) => void;
@@ -132,26 +135,26 @@ export function AnnotationLayer({
   onRedoChange?: (available: boolean) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const original = useRef<{ width: number; height: number; strokes: Stroke[] } | null>(null);
+  const source = useRef<string | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const moving = useRef<{
     index: number; origin: Point; stroke: Stroke; changed: boolean; resize?: Resize;
   } | null>(null);
   const selection = useRef<Stroke | null>(null);
   const [selected, setSelected] = useState<{ stroke: Stroke; width: number; height: number } | null>(null);
-  const past = useRef<Stroke[][]>([]);
-  const future = useRef<Stroke[][]>([]);
+  const past = useRef<Sheet[]>([]);
+  const future = useRef<Sheet[]>([]);
   // The gesture in flight: a pen or shape mark, or an eraser pass.
   const drawingRef = useRef<Stroke | null>(null);
   const erasingRef = useRef<{ erased: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
-  const callbacks = useRef({ onSelectionChange, onStrokesChange, onUndoChange, onRedoChange });
+  const callbacks = useRef({ onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange });
   // Read by the imperative surface, which is built once: a pointer that arrives
   // from an owner must use the pen this render holds, not the first one.
   const pen = useRef({ active, color, tool, size });
   useEffect(() => {
-    callbacks.current = { onSelectionChange, onStrokesChange, onUndoChange, onRedoChange };
+    callbacks.current = { onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange };
     pen.current = { active, color, tool, size };
   });
 
@@ -194,9 +197,31 @@ export function AnnotationLayer({
     announce();
   }
 
+  function snapshot(): Sheet {
+    const canvas = canvasRef.current;
+    return {
+      width: canvas?.width ?? 0, height: canvas?.height ?? 0,
+      strokes: strokesRef.current, source: source.current,
+    };
+  }
+
+  function restore(sheet: Sheet, destination: Sheet[]) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    destination.push(snapshot());
+    if (source.current !== sheet.source) {
+      source.current = sheet.source;
+      canvas.width = sheet.width;
+      canvas.height = sheet.height;
+      callbacks.current.onCropRestore?.(sheet.source);
+    }
+    strokesRef.current = sheet.strokes;
+    repaint();
+  }
+
   /** Keep the sheet as it is now, so the next change can be undone. */
   function remember(): void {
-    past.current.push(strokesRef.current);
+    past.current.push(snapshot());
     strokesRef.current = [...strokesRef.current];
   }
 
@@ -364,7 +389,7 @@ export function AnnotationLayer({
       erasingRef.current = null;
       // A pass that touched nothing changed nothing, so it leaves no step to undo.
       if (pass.erased) future.current = [];
-      else strokesRef.current = past.current.pop() ?? strokesRef.current;
+      else strokesRef.current = past.current.pop()?.strokes ?? strokesRef.current;
       announce();
       return true;
     }
@@ -373,7 +398,7 @@ export function AnnotationLayer({
     drawingRef.current = null;
     const [from, to] = stroke.points;
     if (stroke.kind === 'shape' && to && Math.abs(to.x - from.x) < 2 && Math.abs(to.y - from.y) < 2) {
-      strokesRef.current = past.current.pop() ?? [];
+      strokesRef.current = past.current.pop()?.strokes ?? [];
     } else {
       future.current = [];
     }
@@ -416,6 +441,7 @@ export function AnnotationLayer({
         if (canvas.width === width && canvas.height === height) return;
         canvas.width = width;
         canvas.height = height;
+        source.current = null;
         strokesRef.current = [];
         past.current = [];
         future.current = [];
@@ -425,10 +451,11 @@ export function AnnotationLayer({
         setDraft(null);
         announce();
       },
-      crop(x, y, width, height) {
+      crop(x, y, width, height, url) {
         const canvas = canvasRef.current;
         if (!canvas) return;
-        if (!original.current) original.current = { width: canvas.width, height: canvas.height, strokes: strokesRef.current };
+        past.current.push(snapshot());
+        source.current = url;
         // Keep the marks editable in the new picture's pixel coordinates.
         strokesRef.current = strokesRef.current.map((stroke) => ({
           ...stroke,
@@ -436,20 +463,6 @@ export function AnnotationLayer({
         }));
         canvas.width = width;
         canvas.height = height;
-        past.current = [];
-        future.current = [];
-        select(null);
-        repaint();
-      },
-      undoCrop() {
-        const canvas = canvasRef.current;
-        const saved = original.current;
-        if (!canvas || !saved) return;
-        original.current = null;
-        canvas.width = saved.width;
-        canvas.height = saved.height;
-        strokesRef.current = saved.strokes;
-        past.current = [];
         future.current = [];
         select(null);
         repaint();
@@ -459,22 +472,16 @@ export function AnnotationLayer({
         if (busy()) return;
         commitDraft();
         const previous = past.current.pop();
-        if (!previous) return;
-        future.current.push(strokesRef.current);
-        strokesRef.current = previous;
-        repaint();
+        if (previous) restore(previous, future.current);
       },
       redo() {
         select(null);
         if (busy()) return;
         const next = future.current.pop();
-        if (!next) return;
-        past.current.push(strokesRef.current);
-        strokesRef.current = next;
-        repaint();
+        if (next) restore(next, past.current);
       },
       clear() {
-        original.current = null;
+        source.current = null;
         select(null);
         moving.current = null;
         past.current = [];
@@ -494,7 +501,7 @@ export function AnnotationLayer({
         if (drag && !drag.changed) return;
         drawingRef.current = null;
         erasingRef.current = null;
-        strokesRef.current = past.current.pop() ?? [];
+        strokesRef.current = past.current.pop()?.strokes ?? [];
         repaint();
       },
       beginAt(clientX, clientY) {
@@ -846,7 +853,7 @@ export function EditorSlider({
       {label === 'Zoom' ? <SearchIcon className="size-3 text-dialog-hint" /> : <EditorAdjustmentsIcon className="size-3 text-dialog-hint" />}
       <span className="w-20 shrink-0">{label}</span>
       <RangeSlider
-        className="min-h-6 flex-1 mouse:min-h-5"
+        className="min-h-(--layout-menu-control) flex-1 mouse:min-h-(--layout-menu-control)"
         aria-label={label}
         aria-orientation="horizontal"
         aria-valuetext={valueText}

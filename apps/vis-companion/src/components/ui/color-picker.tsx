@@ -5,7 +5,6 @@ import { Input } from './input';
 import { RangeSlider } from './range-slider';
 import { cn } from '@/lib/utils';
 
-const rainbow = 'linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)';
 type HSV = { hue: number; saturation: number; value: number };
 
 function fromHex(hex: string, lastHue = 0): HSV {
@@ -51,7 +50,7 @@ function ColourEditor({ color, onColor, onPick }: {
   }
 
   return (
-    <div role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-1 bg-input face-app type-control-detail text-white">
+    <div role="group" aria-label="Custom colour settings" className="grid min-w-0 basis-full gap-1 bg-menu face-app type-control-detail text-white">
       <div role="slider" aria-label="Colour spectrum" tabIndex={0} aria-valuenow={Math.round(hsv.saturation * 100)}
         aria-valuetext={preview} aria-description="Left and right adjust saturation. Up and down adjust brightness."
         className="relative h-[clamp(3rem,15dvh,7rem)] touch-none cursor-crosshair overflow-clip focus-visible:outline focus-visible:outline-accent"
@@ -75,7 +74,7 @@ function ColourEditor({ color, onColor, onPick }: {
           style={{ left: `clamp(6px,${100 * hsv.saturation}%,100% - 6px)`, top: `clamp(6px,${100 * (1 - hsv.value)}%,100% - 6px)` }} />
       </div>
       <RangeSlider aria-label="Hue" min={0} max={360} value={Math.round(hsv.hue)}
-        className="min-h-6 mouse:min-h-5" style={{ '--range-gradient': rainbow } as CSSProperties}
+        className="min-h-6 mouse:min-h-5" style={{ '--range-gradient': 'var(--hue-track)' } as CSSProperties}
         onPointerDown={() => { draggingHue.current = true; }}
         onPointerCancel={() => { draggingHue.current = false; setHsv(fromHex(color)); }}
         onPointerUp={(event) => {
@@ -110,12 +109,12 @@ export function ColorPicker({ color, onColor, label, presets, onPick }: {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className={cn('flex min-w-0 items-center gap-3', presets && 'min-h-8 flex-1 mouse:min-h-6')}>
+      <div className={cn('flex min-w-0 items-center gap-3', presets && 'min-h-(--layout-menu-row) flex-1')}>
         {!presets && <span className="face-app type-control-caption casing-heading">{color}</span>}
         <Button nativeClick variant="plain" aria-label={label} title={label} aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="size-5 shrink-0 border border-edge-strong aria-expanded:outline aria-expanded:outline-1 aria-expanded:outline-offset-2 aria-expanded:outline-white"
-          style={{ background: presets && presets.some(p => p.value === color) ? 'conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)' : color }} />
+          style={{ background: presets && presets.some(p => p.value === color) ? 'var(--hue-swatch)' : color }} />
         {presets && (
           <div role="group" aria-label="Pen colours" className="flex min-w-0 flex-1 flex-wrap justify-between gap-2">
             {presets.map((pen) => (
