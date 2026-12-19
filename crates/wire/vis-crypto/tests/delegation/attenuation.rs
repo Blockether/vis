@@ -90,3 +90,42 @@ fn exact_pairs_intersect_with_the_local_ceiling() {
         }
     }
 }
+
+#[test]
+fn maximum_depth_and_last_exact_timestamp_do_not_wrap() {
+    let (a, keys) = party(1, Kind::Human);
+    let (b, _) = party(5, Kind::Device);
+    let (g, _) = party(9, Kind::Gateway);
+    let end = 9_007_199_254_740_991;
+    let root = Grant {
+        issued_at: end - 1,
+        expires_at: end,
+        depth: u8::MAX,
+        ..grant(&a, &b, &g)
+    };
+    let policy = ChainPolicy {
+        root: &a,
+        gateway: &g,
+        max_depth: u8::MAX,
+    };
+    let wire = root.issue(&keys, end - 1, None).unwrap();
+    let path = [(root, wire.as_slice())];
+    let chain = policy.verify(&b, end - 1, &path).unwrap();
+    let right = slot(0, true);
+    assert!(chain.covers(end - 1, right, &[right]));
+    assert!(!chain.covers(end - 1, right, &[]));
+    assert!(!chain.covers(end - 1, right, &[slot(0, false)]));
+    for now in [0, end - 2, end, u64::MAX] {
+        assert!(!chain.covers(now, right, &[right]));
+    }
+    let shallow = ChainPolicy {
+        max_depth: 254,
+        ..policy
+    };
+    assert!(shallow.verify(&b, end - 1, &path).is_err());
+    let too_late = Grant {
+        expires_at: end + 1,
+        ..root
+    };
+    assert!(too_late.issue(&keys, end - 1, None).is_err());
+}

@@ -1,6 +1,8 @@
 //! One signed grant at the genesis key epoch. The caller pins the parties and
 //! exact terms independently. A checked link is not an authorization decision:
 //! trust the root, check the full chain and refresh revocation and key state.
+mod policy;
+
 use crate::IdentityId;
 use crate::genesis::{Genesis, Kind};
 use crate::jws::{Context, Invalid, Purpose, SigningPair};
@@ -106,7 +108,7 @@ impl Checked<'_> {
                 challenge,
                 observed_at,
             } => {
-                if !(self.grant.issued_at..self.grant.expires_at).contains(&observed_at) {
+                if !policy::active(self.grant.issued_at, self.grant.expires_at, observed_at) {
                     return Err(Invalid);
                 }
                 (
@@ -185,9 +187,7 @@ impl<'a> Grant<'a> {
         validate_rights(self.rights)?;
         if self.audience.kind() != Kind::Gateway
             || self.issuer.id() == self.subject.id()
-            || self.issued_at > now
-            || now >= self.expires_at
-            || self.expires_at > 9_007_199_254_740_991
+            || !policy::active(self.issued_at, self.expires_at, now)
             || (self.depth > 0) != self.rights.iter().any(|r| r.delegable)
         {
             return Err(Invalid);
@@ -198,14 +198,19 @@ impl<'a> Grant<'a> {
     fn narrows(&self, parent: &Grant<'_>) -> bool {
         self.issuer.id() == parent.subject.id()
             && self.audience.id() == parent.audience.id()
-            && self.depth < parent.depth
-            && self.issued_at >= parent.issued_at
-            && self.expires_at <= parent.expires_at
+            && policy::narrows(
+                self.depth,
+                self.issued_at,
+                self.expires_at,
+                parent.depth,
+                parent.issued_at,
+                parent.expires_at,
+            )
             && self.rights.iter().all(|right| {
                 parent
                     .rights
                     .iter()
-                    .any(|p| p.delegable && p.key() == right.key())
+                    .any(|p| policy::permits(p.key() == right.key(), p.delegable, true))
             })
     }
 
@@ -296,7 +301,7 @@ impl<'a> Chain<'a> {
             && self
                 .links
                 .iter()
-                .all(|link| (link.grant.issued_at..link.grant.expires_at).contains(&now))
+                .all(|link| policy::active(link.grant.issued_at, link.grant.expires_at, now))
     }
 
     /// Intersect the verified path with a trusted local ceiling in the same
@@ -306,7 +311,7 @@ impl<'a> Chain<'a> {
         let allows = |rights: &[Right<'_>], delegate: bool| {
             rights
                 .iter()
-                .any(|r| r.key() == request.key() && (!delegate || r.delegable))
+                .any(|r| policy::permits(r.key() == request.key(), r.delegable, delegate))
         };
         self.valid_at(now)
             && validate_rights(local).is_ok()
@@ -318,8 +323,7 @@ impl<'a> Chain<'a> {
                 .enumerate()
                 .all(|(remaining, link)| {
                     let grant = link.grant;
-                    usize::from(grant.depth) >= remaining
-                        && (!request.delegable || usize::from(grant.depth) > remaining)
+                    policy::sufficient(usize::from(grant.depth), remaining, request.delegable)
                         && allows(grant.rights, remaining > 0 || request.delegable)
                 })
     }
@@ -338,12 +342,15 @@ impl ChainPolicy<'_> {
         now: u64,
         path: &[(Grant<'a>, &[u8])],
     ) -> Result<Chain<'a>, Invalid> {
-        let (first, _) = path.first().ok_or(Invalid)?;
+        let ((first, _), rest) = path.split_first().ok_or(Invalid)?;
         let (last, _) = path.last().ok_or(Invalid)?;
         if first.issuer.id() != self.root.id()
             || last.subject.id() != subject.id()
-            || first.depth > self.max_depth
-            || path.len() > usize::from(first.depth) + 1
+            || !policy::fits(
+                usize::from(first.depth),
+                usize::from(self.max_depth),
+                rest.len(),
+            )
             || self.gateway.kind() != Kind::Gateway
         {
             return Err(Invalid);
