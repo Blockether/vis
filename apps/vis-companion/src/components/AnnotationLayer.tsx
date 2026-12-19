@@ -109,6 +109,7 @@ export function AnnotationLayer({
   active,
   color,
   tool = 'pen',
+  redraw = false,
   zoom = 1,
   size = 1,
   className = '',
@@ -126,6 +127,7 @@ export function AnnotationLayer({
   /** A CSS colour. */
   color: string;
   tool?: Tool;
+  redraw?: boolean;
   zoom?: number;
   /** The width slider: 1 is the nib the picture's size gives. */
   size?: number;
@@ -150,17 +152,17 @@ export function AnnotationLayer({
   const past = useRef<Sheet[]>([]);
   const future = useRef<Sheet[]>([]);
   // The gesture in flight: a pen or shape mark, or an eraser pass.
-  const drawingRef = useRef<Stroke | null>(null);
+  const drawingRef = useRef<{ stroke: Stroke; replacing: boolean } | null>(null);
   const erasingRef = useRef<{ erased: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const callbacks = useRef({ textColorAt, onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange });
   // Read by the imperative surface, which is built once: a pointer that arrives
   // from an owner must use the pen this render holds, not the first one.
-  const pen = useRef({ active, color, tool, size });
+  const pen = useRef({ active, color, tool, size, redraw });
   useEffect(() => {
     callbacks.current = { textColorAt, onCropRestore, onSelectionChange, onStrokesChange, onUndoChange, onRedoChange };
-    pen.current = { active, color, tool, size };
+    pen.current = { active, color, tool, size, redraw };
   });
 
   function select(stroke: Stroke | null) {
@@ -314,6 +316,18 @@ export function AnnotationLayer({
     const point = canvasPoint(canvas, clientX, clientY);
     if (!point) return false;
     commitDraft();
+    const original = pen.current.redraw && selection.current;
+    if (original && original.kind !== 'text') {
+      const index = strokesRef.current.indexOf(original);
+      if (index < 0) return false;
+      remember();
+      const stroke = { ...original, points: original.kind === 'shape' ? [point, point] : [point] };
+      strokesRef.current[index] = stroke;
+      drawingRef.current = { stroke, replacing: true };
+      select(null);
+      paint();
+      return true;
+    }
     const pixel = canvas.width / canvas.getBoundingClientRect().width;
     let index = -1;
     if (hand === 'select' || hand === 'text') {
@@ -361,7 +375,7 @@ export function AnnotationLayer({
       points: hand === 'pen' ? [point] : [point, point],
     };
     strokesRef.current.push(stroke);
-    drawingRef.current = stroke;
+    drawingRef.current = { stroke, replacing: false };
     const context = canvas.getContext('2d');
     if (context && hand === 'pen') paintStroke(context, stroke);
     announce();
@@ -394,7 +408,7 @@ export function AnnotationLayer({
       erase(point, canvas);
       return true;
     }
-    const stroke = drawingRef.current;
+    const stroke = drawingRef.current?.stroke;
     if (!stroke) return false;
     if (stroke.kind === 'shape') {
       stroke.points[1] = point;
@@ -423,11 +437,12 @@ export function AnnotationLayer({
       announce();
       return true;
     }
-    const stroke = drawingRef.current;
-    if (!stroke) return false;
+    if (!drawingRef.current) return false;
+    const { stroke, replacing } = drawingRef.current;
     drawingRef.current = null;
     const [from, to] = stroke.points;
-    if (stroke.kind === 'shape' && to && Math.abs(to.x - from.x) < 2 && Math.abs(to.y - from.y) < 2) {
+    const emptyShape = stroke.kind === 'shape' && to && Math.abs(to.x - from.x) < 2 && Math.abs(to.y - from.y) < 2;
+    if (emptyShape || (replacing && !to)) {
       strokesRef.current = past.current.pop()?.strokes ?? [];
     } else {
       future.current = [];

@@ -35,6 +35,7 @@ import {
   DotsIcon,
   MoveMenuIcon,
   TextToolIcon,
+  PenToolIcon,
   PaletteIcon,
   EditorAdjustmentsIcon,
   TrashIcon,
@@ -238,8 +239,9 @@ export function ImageViewer({
   const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | 'sample' | null>(null);
+  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
   const selectionOpen = panel === 'selection';
+  const redrawing = panel === 'redraw';
   const deleteSelection = useCallback(() => {
     annotationRef.current?.deleteSelection();
     setPanel(null);
@@ -477,7 +479,7 @@ export function ImageViewer({
   const colours = (
     <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
       <PaletteIcon className="size-3 text-dialog-hint" />
-      <span className={selectionOpen && selection?.fontSize === undefined ? 'shrink-0' : 'w-20 shrink-0'}>Colour</span>
+      <span className="w-20 shrink-0">Colour</span>
       <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
         color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
     </DropdownMenuItem>
@@ -512,7 +514,8 @@ export function ImageViewer({
           data-slot="viewer-stage"
           className={cn(
             'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
-            panel === 'sample' && 'cursor-crosshair [&_*]:cursor-crosshair',
+            editable && 'bg-edge-strong/80',
+            (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
             crop && 'top-[calc(3.5rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
             ZOOM_FRAME_CLASS,
           )}
@@ -528,7 +531,7 @@ export function ImageViewer({
               event.stopPropagation();
               return;
             }
-            if (panel) {
+            if (panel && !redrawing) {
               setPanel(null);
               event.stopPropagation();
               return;
@@ -538,7 +541,8 @@ export function ImageViewer({
           }}
           ref={viewportRef}
         >
-          <div ref={transformedRef} className={`relative inline-block ${ZOOMED_CLASS}`}>
+          <div ref={transformedRef} className={cn('relative inline-block', ZOOMED_CLASS, editable && 'outline outline-muted')}
+            style={editable ? { outlineWidth: 1 / scale } : undefined}>
             <img
               ref={imageRef}
               src={shown.src}
@@ -554,6 +558,7 @@ export function ImageViewer({
               <AnnotationLayer
                 ref={annotationRef}
                 active={drawing}
+                redraw={redrawing}
                 color={penColor}
                 textColorAt={(x, y) => {
                   if (textColor) return textColor;
@@ -571,7 +576,7 @@ export function ImageViewer({
                 }}
                 onSelectionChange={(style) => {
                   setSelection(style);
-                  if (!style && selectionOpen) setPanel(null);
+                  if (!style && (selectionOpen || redrawing)) setPanel(null);
                 }}
                 onStrokesChange={setStrokeCount}
                 onUndoChange={setCanUndo}
@@ -588,9 +593,18 @@ export function ImageViewer({
           <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
             onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
         )}
-        {selection && panel !== 'sample' && (
+        {redrawing && (
+          <div className="pointer-events-none absolute top-16 left-1/2 flex -translate-x-1/2 items-center gap-(--layout-sm) whitespace-nowrap bg-menu px-(--layout-md) py-(--layout-xs) type-control-detail">
+            <span role="status">Draw to replace stroke</span>
+            <Button nativeClick size="icon" variant="ghost" className="pointer-events-auto" aria-label="Cancel redraw" onClick={() => setPanel(null)}>
+              <CloseIcon className="size-4" />
+            </Button>
+          </div>
+        )}
+        {selection && panel !== 'sample' && !redrawing && (
           <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
-            onEdit={selection.fontSize === undefined ? undefined : () => annotationRef.current?.editText()}
+            isText={selection.fontSize !== undefined}
+            onEdit={() => selection.fontSize === undefined ? setPanel('redraw') : annotationRef.current?.editText()}
             colours={colours} widthSlider={widthSlider} />
         )}
 
@@ -742,14 +756,17 @@ function placeMenu(list: HTMLElement, frame: DOMRect, left: number, top: number)
   return { x, y };
 }
 
-function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider }: {
+function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours, widthSlider }: {
   open: boolean;
   onToggle: () => void;
-  onEdit?: () => void;
+  isText: boolean;
+  onEdit: () => void;
   onDelete: () => void;
   colours: ReactNode;
   widthSlider: ReactNode;
 }) {
+  const editLabel = isText ? 'Edit text' : 'Edit stroke';
+  const EditIcon = isText ? TextToolIcon : PenToolIcon;
   const trigger = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -860,13 +877,11 @@ function SelectionTools({ open, onToggle, onEdit, onDelete, colours, widthSlider
         <DropdownMenuContent ref={menu} size="sm" label="Selection tools"
           className={cn(settingsClass, 'absolute z-10')}>
           <div className="flex items-start pr-(--layout-menu-inset)">
-            {onEdit ? (
-              <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title="Edit text" aria-label="Edit text"
-                icon={<TextToolIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
-            ) : colours}
+            <DropdownMenuItem size="sm" className={cn(COMPACT_MENU.item, 'flex-1')} title={editLabel} aria-label={editLabel}
+              icon={<EditIcon className="size-3 text-dialog-hint" />} onSelect={onEdit} />
             <div className="flex min-h-(--layout-menu-row) items-center">{handle}</div>
           </div>
-          {onEdit && colours}
+          {colours}
           {widthSlider}
           <DropdownMenuItem size="sm" className={COMPACT_MENU.item} title="Delete" aria-label="Delete selection"
             icon={<TrashIcon className="size-4" />} variant="destructive" aria-keyshortcuts="Delete Backspace" onSelect={onDelete} />

@@ -572,7 +572,7 @@ it('draws a stroke that starts beside the picture and crosses onto it', () => {
 // has a second finger for that, a mouse has the margin and the wheel.
 describe('a mouse while the pen is out', () => {
   const surface = () => {
-    const viewport = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+    const viewport = document.querySelector<HTMLDivElement>('[data-slot="viewer-stage"]');
     const stage = document.querySelector<HTMLDivElement>('[role="dialog"] .transform-gpu');
     if (!viewport || !stage) throw new Error('viewer surface not found');
     // The picture is at 100..500 x 100..400; all around it is margin.
@@ -648,6 +648,37 @@ describe('a mouse while the pen is out', () => {
     mouse(viewport, 'pointerdown', 230, 220);
     mouse(viewport, 'pointerup', 230, 220);
   }
+
+  it('outlines the editable picture independently of the ink', () => {
+    const { stage, viewport } = surface();
+    expect(stage).toHaveClass('outline', 'outline-muted');
+    expect(viewport).toHaveClass('bg-edge-strong/80');
+  });
+
+  it('redraws a selected stroke in its own colour and undoes the replacement in one step', () => {
+    drawStroke();
+    selectMark();
+    act(() => control('Selection actions').click());
+    act(() => control('Red pen').click());
+    expect(control('Move menu').parentElement!.parentElement).toContainElement(control('Edit stroke'));
+    act(() => control('Edit stroke').click());
+    act(() => control('Cancel redraw').click());
+    act(() => control('Selection actions').click());
+    act(() => control('Edit stroke').click());
+    const { viewport } = surface();
+    mouse(viewport, 'pointerdown', 320, 300);
+    mouse(viewport, 'pointermove', 380, 300);
+    mouse(viewport, 'pointerup', 380, 300);
+    selectMark();
+    expect(document.querySelector('[aria-label="Selection actions"]')).toBeNull();
+    mouse(viewport, 'pointerdown', 350, 300);
+    mouse(viewport, 'pointerup', 350, 300);
+    act(() => control('Selection actions').click());
+    expect(control('Red pen')).toHaveAttribute('aria-pressed', 'true');
+    act(() => control('Undo').click());
+    selectMark();
+    expect(control('Selection actions')).toBeVisible();
+  });
 
   it('waits for the sampling click before putting Delete back under the pointer', () => {
     const stage = drawStroke();
@@ -821,7 +852,7 @@ describe('a mouse while the pen is out', () => {
     const tools = trigger.parentElement!.querySelector('[data-slot="dropdown-menu-content"]');
     expect(tools).toBeVisible();
     const rows = tools!.querySelectorAll('[data-slot="dropdown-menu-item"]');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     for (const row of rows) expect(row).toHaveClass('min-h-(--layout-menu-row)', 'px-(--layout-menu-inset)');
     expect(tools).toHaveClass('overflow-clip');
     expect(control('Delete selection')).toHaveClass('text-err-ink');
