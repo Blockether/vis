@@ -310,6 +310,99 @@ fn direct_handles_require_both_fetch_grants_and_die_on_replacement_or_restart() 
     });
 }
 
+// The host supplies the membership generation. A fresh membership starts
+// with no history, even if a grant from the old membership is still stored.
+#[test]
+fn rejoining_separates_old_gap_and_current_revisions() {
+    for restart in [false, true] {
+        archive(|dir, mut db| {
+            let old = snapshot();
+            let gap = old.next(actor("owner"), "text/plain", b"gap").unwrap();
+            let new = gap.next(actor("owner"), "text/plain", b"current").unwrap();
+            publish(&mut db, &old);
+            let previous = || {
+                vec![
+                    grant("reader", List, old.descriptor()),
+                    grant("reader", Fetch, old.descriptor()),
+                ]
+            };
+            db.replace(previous());
+            let admit = |action| access("reader", action);
+            let pending = db.admit(admit(Fetch)).unwrap();
+            let page = db.admit(admit(List)).unwrap();
+            assert_eq!(
+                fetch(&db, db.admit(admit(Fetch)).unwrap(), old.descriptor()).unwrap(),
+                old.bytes()
+            );
+            db.replace(vec![]);
+            publish(&mut db, &gap);
+            for action in [List, Fetch] {
+                assert!(
+                    db.admit(Access {
+                        membership: None,
+                        ..admit(action)
+                    })
+                    .is_err()
+                );
+            }
+            if restart {
+                drop(db);
+                db = Archive::open(dir, "gateway").unwrap();
+            }
+            publish(&mut db, &new);
+            db.replace(previous());
+            assert!(fetch(&db, pending, old.descriptor()).is_none());
+            assert!(db.list(page, |_| panic!("stale page")).is_err());
+
+            let membership = NonZeroU64::new(2).unwrap();
+            let fresh = |action| Access {
+                membership: Some(membership),
+                ..admit(action)
+            };
+            // Independent choices for historical metadata and bytes. Current
+            // content is always shared, so an empty result cannot pass.
+            for mask in 0_u8..16 {
+                let mut grants = previous();
+                for (bit, action, revision) in [
+                    (1, List, &old),
+                    (2, Fetch, &old),
+                    (4, List, &gap),
+                    (8, Fetch, &gap),
+                    (16, List, &new),
+                    (16, Fetch, &new),
+                ] {
+                    if (mask | 16) & bit != 0 {
+                        grants.push(Grant {
+                            membership,
+                            ..grant("reader", action, revision.descriptor())
+                        });
+                    }
+                }
+                db.replace(grants);
+                let rows = list(&db, db.admit(fresh(List)).unwrap());
+                let case = format!("restart={restart} grants={mask:04b}");
+                let listed = [mask & 1 != 0, mask & 4 != 0, true];
+                let readable = [mask & 2 != 0, mask & 8 != 0, true];
+                assert_eq!(
+                    rows.len(),
+                    listed.iter().filter(|&&yes| yes).count(),
+                    "{case}"
+                );
+                for (index, revision) in [&old, &gap, &new].into_iter().enumerate() {
+                    let d = revision.descriptor();
+                    assert_eq!(rows.contains(d), listed[index], "{case} list {index}");
+                    let bytes = fetch(&db, db.admit(fresh(Fetch)).unwrap(), d);
+                    assert_eq!(
+                        bytes.as_deref(),
+                        readable[index].then_some(revision.bytes()),
+                        "{case} fetch {index}"
+                    );
+                }
+            }
+        });
+    }
+}
+
 #[test]
 fn removal_and_rejoin_fence_pending_work() {
     archive(|_, mut db| {
