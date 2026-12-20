@@ -4,8 +4,11 @@ use fasttext_pure_rs::FastText;
 use std::sync::{Arc, LazyLock, Mutex};
 use vis_gateway_core::ports::DictationSession;
 
-static MODEL: LazyLock<Option<FastText>> =
-    LazyLock::new(|| FastText::load_from_reader(&include_bytes!("lid.176.ftz")[..]).ok());
+static MODEL: LazyLock<Option<FastText>> = LazyLock::new(|| {
+    let bytes =
+        vis_codec::compression::decompress(include_bytes!("lid.176.ftz.zst"), 938_013).ok()?;
+    FastText::load_from_reader(&bytes[..]).ok()
+});
 
 pub(crate) fn detect(text: &str) -> Option<String> {
     prediction(text).map(|(code, _)| code)

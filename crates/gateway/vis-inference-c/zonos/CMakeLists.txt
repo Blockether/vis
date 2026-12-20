@@ -48,6 +48,10 @@ add_library(vis-zonos STATIC
     src/zonos3-laci.cpp src/zonos3-span-follow.cpp src/zonos3-short-text.cpp src/zonos3-accent.cpp src/zonos3-edit.cpp
     src/zac.cpp src/zac-encoder.cpp src/ssl-encoder.cpp src/spk-encoder.cpp src/audio-decode.cpp src/wav.cpp
     src/vis-zonos.cpp)
+# Keep the tensor kernels in ggml at full speed.
+if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(vis-zonos PRIVATE $<$<CONFIG:Release>:-Os>)
+endif()
 target_include_directories(vis-zonos PUBLIC src ggml/include PRIVATE vendor ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(vis-zonos PUBLIC ggml zonos3-lmdb ${CMAKE_DL_LIBS})
 if (APPLE)
