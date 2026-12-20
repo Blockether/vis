@@ -38,7 +38,6 @@ import { Button } from '@/components/ui/button';
 import { SettingsSearch } from '@/components/ui/settings-search';
 import { cn } from '@/lib/utils';
 import { AppearanceRows, GeneralRow } from './settings/AppearanceRows';
-import { loadFont } from '../lib/fonts';
 import { appearanceMatches } from '../lib/appearance';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -286,7 +285,6 @@ function useSettingsDialog({
   const hasBrandTheme = useBrand().theme !== undefined;
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
   const themeSave = useSaveStatus();
-  const codeFontSave = useSaveStatus();
   const fontSave = useSaveStatus();
   const accentSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
@@ -444,7 +442,7 @@ function useSettingsDialog({
   return {
     gateways, primaryUrl, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
     onAddMachine, onMakePrimary, onRename, onRemove, onSelectAddress, onClose, contextSession,
-    local, appearance, setAppearance, pref, speechPrefs, themeSave, codeFontSave, fontSave,
+    local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
     accentSave, err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
     page, isPageShown, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
@@ -592,7 +590,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
 
 function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
   const {
-    gateways, local, appearance, setAppearance, pref, themeSave, codeFontSave, fontSave, accentSave,
+    gateways, local, appearance, setAppearance, pref, themeSave, fontSave, accentSave,
     err, setErr, search, chooseTheme, thinkingSave, appRows, isEngineShown, shown, hasAppearance,
     isAppEmpty,
   } = model;
@@ -612,14 +610,13 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
         <AppearanceRows
           show={shown}
           theme={pref}
-          status={{ theme: themeSave.status, font: fontSave.status, codeFont: codeFontSave.status, accent: accentSave.status }}
+          status={{ theme: themeSave.status, font: fontSave.status, accent: accentSave.status }}
           value={appearance}
           onTheme={chooseTheme}
           onChange={(key, value) => {
             const next = { ...appearance, [key]: value };
-            const save = { font: fontSave, codeFont: codeFontSave, accent: accentSave }[key];
+            const save = { font: fontSave, accent: accentSave }[key];
             void save.track(async () => {
-              if (key !== 'accent') await loadFont(next[key]);
               setAppearance(next);
               paintAppearance(next);
               await saveAppearance(next);

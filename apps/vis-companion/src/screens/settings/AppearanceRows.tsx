@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Text } from '@/components/ui/text';
 import { MinusIcon } from '../../components/icons';
-import { TEXT_FONTS, CODE_FONTS } from '../../lib/fonts';
+import { FONT_PAIRS } from '../../lib/fonts';
 import { ACCENTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
@@ -15,7 +15,7 @@ const palettes = [
   ...THEMES.map(({ id, label }) => ({ value: id, label })),
 ];
 
-const picker = 'w-44 max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
+const picker = 'max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
 export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
@@ -33,28 +33,22 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
   show: ReturnType<typeof appearanceMatches>;
   theme: string;
   value: Appearance;
-  status: Record<'theme' | 'font' | 'codeFont' | 'accent', SaveStatus>;
+  status: Record<'theme' | 'font' | 'accent', SaveStatus>;
   onTheme: (theme: string) => void;
   onChange: (key: keyof Appearance, value: string) => void;
 }) {
-  const busy = status.font === 'saving' || status.codeFont === 'saving' || status.accent === 'saving';
+  const busy = status.font === 'saving' || status.accent === 'saving';
   return (
     <div className="min-w-0">
       {show.theme && (
         <GeneralRow label="Theme" status={status.theme}>
-          <Select aria-label="Theme" className={picker} options={palettes} value={theme} disabled={status.theme === 'saving'} onValueChange={onTheme} />
+          <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme} disabled={status.theme === 'saving'} onValueChange={onTheme} />
         </GeneralRow>
       )}
       {show.font && (
-        <GeneralRow label="Text font" hint="Inter is included. Geist and Source Sans 3 download from jsDelivr when selected." status={status.font}>
-          <Select aria-label="Text font" className={picker} disabled={busy} options={TEXT_FONTS} value={value.font}
+        <GeneralRow label="Font pair" hint="Text + code. All five pairs work offline." status={status.font}>
+          <Select aria-label="Font pair" className={`w-72 ${picker}`} disabled={busy} options={FONT_PAIRS} value={value.font}
             onValueChange={(font) => onChange('font', font)} />
-        </GeneralRow>
-      )}
-      {show.codeFont && (
-        <GeneralRow label="Code font" hint="JetBrains Mono is included. Source Code Pro and Roboto Mono download from jsDelivr when selected." status={status.codeFont}>
-          <Select aria-label="Code font" className={picker} disabled={busy} options={CODE_FONTS} value={value.codeFont}
-            onValueChange={(codeFont) => onChange('codeFont', codeFont)} />
         </GeneralRow>
       )}
       {show.accent && (

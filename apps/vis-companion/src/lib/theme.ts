@@ -1,5 +1,4 @@
 import { currentBrand } from './brand';
-import { loadFont } from './fonts';
 import type { Appearance } from './appearance';
 import { loadAppearance, loadThemePrefSync } from './storage';
 import {
@@ -101,14 +100,9 @@ export function paintStoredTheme(): ThemeChoice {
 }
 
 
-export function paintAppearance({ font, codeFont, accent }: Appearance): void {
+export function paintAppearance({ font, accent }: Appearance): void {
   const { dataset } = document.documentElement;
-  // Keep the local fallback if a saved family is unavailable offline.
-  for (const id of [font, codeFont]) void loadFont(id)?.catch(() => {});
-  if (codeFont === 'jetbrains') delete dataset.codeFont;
-  else dataset.codeFont = codeFont;
-  if (font === 'inter') delete dataset.font;
-  else dataset.font = font;
+  dataset.font = font;
   if (accent === 'default' || currentBrand().theme) delete dataset.accent;
   else dataset.accent = accent;
 }

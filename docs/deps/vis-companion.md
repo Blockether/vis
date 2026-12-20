@@ -29,16 +29,13 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 
 | Package | Reason | Size cost |
 | --- | --- | --- |
-| `@fontsource-variable/inter@5.3.2` | Default text font, available offline | 453 KB of WOFF2 files |
-
-## Optional fonts
-
-Companion loads Latin and Latin Extended in regular and italic from jsDelivr
-when selected. The files add no bytes to the app bundle.
-
-| Fontsource package | Reason | Download |
-| --- | --- | --- |
-| `@fontsource-variable/geist@5.3.1` | Sans serif for text | 95 KB |
-| `@fontsource-variable/source-sans-3@5.3.2` | Text pair for Source Code Pro | 177 KB |
-| `@fontsource-variable/source-code-pro@5.3.2` | Code pair for Source Sans 3 | 112 KB |
-| `@fontsource-variable/roboto-mono@5.3.1` | Monospaced alternative for code | 115 KB |
+| `@fontsource-variable/inter@5.3.2` | Fallback for missing glyphs | 453 KB of WOFF2 files |
+| `@fontsource-variable/dm-sans@5.3.1` | Offline text face for the DM Sans preset | 116 KB of font files |
+| `@fontsource-variable/fira-code@5.3.1` | Offline code face for the Fira Code preset | 110 KB of font files |
+| `@fontsource-variable/geist-mono@5.3.1` | Offline code face for the Geist Mono preset | 148 KB of font files |
+| `@fontsource-variable/manrope@5.3.2` | Offline text face for the Manrope preset | 74 KB of font files |
+| `@fontsource-variable/nunito@5.3.1` | Offline text face for the Nunito preset | 288 KB of font files |
+| `@fontsource-variable/rubik@5.3.1` | Offline text face for the Rubik preset | 254 KB of font files |
+| `@fontsource-variable/schibsted-grotesk@5.3.1` | Offline text face for the Schibsted Grotesk preset | 140 KB of font files |
+| `@fontsource/dm-mono@5.3.1` | Offline code face for the DM Mono preset | 133 KB of font files |
+| `@fontsource/ibm-plex-mono@5.3.2` | Offline code face for the IBM Plex Mono preset | 326 KB of font files |
