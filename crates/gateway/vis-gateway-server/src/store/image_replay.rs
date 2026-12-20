@@ -67,36 +67,63 @@ impl ImageReplay {
     /// Sizing probes visit borrowed parts instead of copying megabytes of base64.
     pub(crate) fn extra(&self, messages: &[Message]) -> u64 {
         let mut tokens = 0u64;
-        self.visit(messages, |part| {
+        let mut groups = BTreeSet::new();
+        self.visit(messages, |at, part| {
+            groups.insert(at);
             tokens = tokens.saturating_add(vis_engine::request_health::replay_tokens(part));
         });
-        if tokens == 0 {
-            0
-        } else {
-            tokens.saturating_add(4)
-        }
+        tokens.saturating_add(4 * groups.len() as u64)
     }
 
     pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {
-        let mut parts = Vec::new();
-        self.visit(&request.request.messages, |part| parts.push(part.clone()));
-        if parts.is_empty() {
+        let mut groups = BTreeMap::<usize, Vec<Part>>::new();
+        self.visit(&request.request.messages, |at, part| {
+            groups.entry(at).or_default().push(part.clone());
+        });
+        if groups.is_empty() {
             return;
         }
-        request
-            .request_mut()
-            .messages
-            .push(Message::new(Role::User, parts).with_kind(MessageKind::ContextUpdate));
+        // Insert from the end so each position still names the original message.
+        let messages = &mut request.request_mut().messages;
+        for (at, mut parts) in groups.into_iter().rev() {
+            // Keep the existing breakpoint count and include the pixels in its prefix.
+            if let Some(anchor) = at.checked_sub(1).and_then(|i| messages.get_mut(i))
+                && anchor.role == Role::User
+                && let Some(last) = parts.last_mut()
+            {
+                last.cache = anchor
+                    .parts
+                    .iter_mut()
+                    .rev()
+                    .find_map(|part| part.cache.take());
+            }
+            messages.insert(
+                at,
+                Message::new(Role::User, parts).with_kind(MessageKind::ContextUpdate),
+            );
+        }
+        // Inserting into settled history invalidates its precomputed spans.
+        request.history = None;
         request.cache = None;
     }
 
-    /// The message this host appends to a projection: omitted pictures, then the visible ones.
-    fn visit(&self, messages: &[Message], mut add: impl FnMut(&Part)) {
+    fn visit(&self, messages: &[Message], mut add: impl FnMut(usize, &Part)) {
         if self.images.is_empty() && self.omitted.is_empty() {
             return;
         }
-        let present = result_scopes(messages);
-        let visible = |s: &Scope| !self.paired.contains(s) || present.contains(s);
+        let positions: BTreeMap<_, _> = messages
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| {
+                let (turn, iteration) = m.parts.result_scope()?;
+                Some((Scope { turn, iteration }, i + 1))
+            })
+            .collect();
+        let visible = |s: &Scope| !self.paired.contains(s) || positions.contains_key(s);
+        let upload = messages
+            .iter()
+            .rposition(|m| m.parts.kind() == Some(MessageKind::UserRequest))
+            .map_or(messages.len(), |i| i + 1);
         let rows = self
             .omitted
             .iter()
@@ -117,11 +144,20 @@ impl ImageReplay {
                 "Images omitted: {}. Do not infer pixels. Use show_attachment or read_attachment by ID.",
                 rows.join("; ")
             );
-            add(&Content::Text { text }.into());
+            add(messages.len(), &Content::Text { text }.into());
         }
         for (scope, _, pair) in &self.images {
             if visible(scope) {
-                pair.iter().for_each(&mut add);
+                // Keep each image after its own result as more tool steps arrive.
+                let fallback = if scope.iteration == 0 {
+                    upload
+                } else {
+                    messages.len()
+                };
+                let at = positions.get(scope).copied().unwrap_or(fallback);
+                for part in pair {
+                    add(at, part);
+                }
             }
         }
     }
@@ -688,6 +724,52 @@ mod tests {
             let replay = plan(&db, &run, 1, &[fold]);
             assert!(replay.images.is_empty());
             assert!(replay.omitted.is_empty());
+        }
+    }
+
+    #[test]
+    fn replay_images_stay_with_their_results_as_the_turn_grows() {
+        use vis_engine::driver::CallRequest;
+        let (db, run) = setup();
+        append(&db, &run, vec![image("first")]);
+        append(&db, &run, vec![image("second")]);
+        let mut request = CallRequest {
+            run: run.clone(),
+            iteration: 3,
+            route: None,
+            attempt: 0,
+            request: Default::default(),
+            reasoning_default: Value::Null,
+            standing_context: None,
+            extra_body: None,
+            turn_features: None,
+            cache: None,
+            history: None,
+        };
+        let ttl = vis_llm_providers::canonical::CacheTtl::FiveMinutes;
+        let mut prefix = Vec::new();
+        for iteration in 1..=3 {
+            let mut result =
+                Message::new(Role::User, vec![Content::Text { text: "ok".into() }.into()]);
+            result.parts.mark_result_scope(1, iteration);
+            result.parts.last_mut().unwrap().cache = Some(ttl);
+            request.request_mut().messages.push(result);
+            let mut wire = request.clone();
+            plan(&db, &run, iteration + 1, &[])
+                .freeze(&request.request.messages)
+                .project(&mut wire);
+            assert!(wire.request.messages.starts_with(&prefix));
+            prefix = wire.request.messages.clone();
+            let parts = prefix.iter().flat_map(|m| &m.parts);
+            assert_eq!(
+                parts.clone().filter(|p| p.cache.is_some()).count() as u64,
+                iteration
+            );
+            let images = parts
+                .filter(|p| matches!(p.content, Content::Image { .. }))
+                .collect::<Vec<_>>();
+            assert_eq!(images.len() as u64, iteration.min(2));
+            assert!(images.iter().all(|p| p.cache == Some(ttl)));
         }
     }
 
