@@ -266,7 +266,14 @@ class DictationBuffer {
     if (this.preview) return;
     if (this.stream) {
       const length = Math.min(this.samples - this.sent, 2 * this.rate);
-      if (length < 0.32 * this.rate) return;
+      // Open the decoder early. A 320 ms window needs 10 ms of overlap
+      // for its last mel frame. Count from the phrase start so surplus
+      // samples from microphone frames never delay the next window.
+      const windowSamples = Math.round(0.32 * this.rate);
+      const overlap = Math.round(0.01 * this.rate);
+      const windows = Math.max(0, Math.floor((this.sent - overlap) / windowSamples));
+      const next = this.sent === 0 ? windowSamples / 2 : (windows + 1) * windowSamples + overlap;
+      if (this.sent + length < next) return;
       const pcm = new Int16Array(length);
       let written = 0;
       for (const frame of afterSamples(this.frames, this.sent)) {

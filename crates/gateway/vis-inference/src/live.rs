@@ -94,7 +94,9 @@ impl Worker {
 impl Decoder {
     pub(crate) fn prepare(&self, assets: &Assets) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
-        state.model(assets)?;
+        if state.model.is_none() {
+            state.model(assets)?.warm_dictation()?;
+        }
         state.used = Some(Instant::now());
         Ok(())
     }

@@ -61,6 +61,16 @@ impl Model {
         Ok(Self(model))
     }
 
+    /// Touch the mapped weights on a disposable stream. The last mel frame
+    /// spans 20 ms at a 10 ms hop, so one window needs 10 ms extra.
+    pub(crate) fn warm_dictation(&self) -> Result<(), String> {
+        let mut stream = self.0.stream(LIVE_CHUNK_MS, threads()).map_err(failed)?;
+        stream
+            .feed(&[0.0; (LIVE_CHUNK_MS as usize + 10) * MS])
+            .map_err(failed)?;
+        Ok(())
+    }
+
     pub(crate) fn dictation(
         &mut self,
         hint: Option<&str>,
@@ -1094,8 +1104,10 @@ mod tests {
             .collect();
         let text = recognize(&model.0, &pcm).unwrap();
         assert!(text.to_lowercase().starts_with("w tym raście"), "{text}");
-        let mut live = model.dictation(Some("pl")).unwrap();
+        model.0.set_language(Some("pl")).unwrap();
         let mut reference = model.0.stream(320, threads()).unwrap();
+        model.warm_dictation().unwrap();
+        let mut live = model.dictation(Some("pl")).unwrap();
         for frame in pcm.chunks(20 * MS) {
             live.feed(frame).unwrap();
             reference.feed(frame).unwrap();

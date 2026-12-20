@@ -451,6 +451,24 @@ it('drains queued microphone frames before closing a worklet recording', async (
   expect(port.close).toHaveBeenCalledOnce();
 });
 
+it('starts the stream early and sends the next complete window without another full batch', async () => {
+  const feed = dictationAudio();
+  const ends: number[] = [];
+  const recording = await startWavRecording({
+    onSegment: async () => {},
+    onStream: async (pcm, offset) => { ends.push(offset + pcm.length); },
+  });
+  feed(0.17);
+  await vi.waitFor(() => expect(ends).toEqual([2720]));
+  feed(0.17);
+  await vi.waitFor(() => expect(ends).toEqual([2720, 5440]));
+  feed(0.31);
+  await vi.waitFor(() => expect(ends).toEqual([2720, 5440, 10400]));
+  const tail = recording.stop();
+  feed(0.5);
+  await tail;
+});
+
 it('streams each microphone sample once while a slow preview is pending', async () => {
   const feed = dictationAudio();
   const offsets: number[] = [];
