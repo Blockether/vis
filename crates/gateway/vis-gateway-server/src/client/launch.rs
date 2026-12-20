@@ -6,7 +6,20 @@ pub(crate) fn advertise(args: &Arguments) -> Option<String> {
     args.value("advertise")
         .map(str::to_owned)
         .or_else(|| nonblank("VIS_GATEWAY_ADVERTISE"))
-        .filter(|s| !s.trim().is_empty())
+}
+
+// A checkout must never select the recipient of a pairing link.
+pub(crate) fn host_address(home: &Path) -> io::Result<Option<String>> {
+    let (_, config) = super::set::read_at(home, None)?;
+    let Some(value) = config.layer(vis_config::Tier::GlobalYaml)["gateway"].get("advertise") else {
+        return Ok(None);
+    };
+    let address = value
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| argument("Set gateway.advertise to a non-empty gateway address."))?;
+    Ok(Some(address.to_owned()))
 }
 
 fn loopback(host: &str) -> bool {
@@ -14,6 +27,10 @@ fn loopback(host: &str) -> bool {
         || crate::server::host_name(host)
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn valid_port(authority: &hyper::http::uri::Authority) -> bool {
+    authority.as_str() == authority.host() || authority.port_u16().is_some_and(|port| port != 0)
 }
 
 pub(crate) fn advertised_url(text: &str, port: u16) -> io::Result<String> {
@@ -28,6 +45,9 @@ pub(crate) fn advertised_url(text: &str, port: u16) -> io::Result<String> {
             text.to_owned()
         };
         let host: hyper::http::uri::Authority = authority.parse().map_err(|_| bad())?;
+        if !valid_port(&host) {
+            return Err(bad());
+        }
         if host.port().is_some() {
             format!("http://{host}")
         } else {
@@ -37,9 +57,11 @@ pub(crate) fn advertised_url(text: &str, port: u16) -> io::Result<String> {
     url.truncate(url.trim_end_matches('/').len());
     let uri: Uri = url.parse().map_err(|_| bad())?;
     if !matches!(uri.scheme_str(), Some("http" | "https"))
-        || uri
-            .authority()
-            .is_none_or(|a| a.as_str().contains('@') || a.host().is_empty())
+        || uri.authority().is_none_or(|a| {
+            a.as_str().contains('@')
+                || a.host().is_empty()
+                || (text.contains("://") && !valid_port(a))
+        })
         || uri.query().is_some()
         || url.contains('#')
     {
@@ -57,7 +79,6 @@ pub(crate) fn pairing(
 ) -> io::Result<String> {
     let loopback = target.is_none() && loopback(host);
     let pinned = override_address
-        .filter(|s| !s.trim().is_empty())
         .map(|s| advertised_url(s, port))
         .transpose()?;
     let hosts = if target.is_some() || loopback {
@@ -121,20 +142,21 @@ fn pair_endpoint(
 }
 
 pub(super) fn pair(globals: &Globals, args: &Arguments) -> io::Result<Output> {
-    let endpoint = if let Some(endpoint) = Endpoint::remote(globals)? {
+    let (endpoint, address) = if let Some(endpoint) = Endpoint::remote(globals)? {
         endpoint.health()?;
-        endpoint
+        (endpoint, advertise(args))
     } else {
-        let opt = Options::new(globals, args)?;
+        let mut opt = Options::new(globals, args)?;
+        opt.use_host_address()?;
         let target = Target::new(&opt)?;
         let Some((endpoint, _)) = target.discover()? else {
             return Err(io::Error::other(pairing::not_running_error()));
         };
-        endpoint
+        (endpoint, opt.advertise)
     };
     Ok(Output::stdout(pair_endpoint(
         &endpoint,
-        advertise(args).as_deref(),
+        address.as_deref(),
         true,
     )?))
 }
@@ -159,19 +181,31 @@ fn has_web(endpoint: &Endpoint) -> io::Result<bool> {
     })
 }
 
+fn local_web(
+    opt: &mut Options,
+    start: impl FnOnce(&Options) -> io::Result<Endpoint>,
+) -> io::Result<Endpoint> {
+    if opt.pair {
+        opt.use_host_address()?;
+    }
+    start(opt)
+}
+
 pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
     let missing = || {
         io::Error::other(
             "The Vis web app is not installed with this runtime. Install the Companion web bundle and set VIS_WEB_DIR to its directory.",
         )
     };
-    let endpoint = if let Some(endpoint) = Endpoint::remote(globals)? {
+    let (endpoint, address) = if let Some(endpoint) = Endpoint::remote(globals)? {
         endpoint.health()?;
-        endpoint
+        (endpoint, advertise(args))
     } else {
-        let opt = Options::new(globals, args)?;
-        let target = Target::new(&opt)?;
-        if let Some((endpoint, _)) = target.discover()? {
+        let mut opt = Options::new(globals, args)?;
+        let endpoint = if let Some((endpoint, _)) = Target::new(&opt)?.discover()? {
+            if opt.pair {
+                opt.use_host_address()?;
+            }
             endpoint
         } else if let Some(host) = args
             .value("host")
@@ -189,8 +223,9 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
             if crate::site::web_root().is_none() {
                 return Err(missing());
             }
-            target.start(globals)?.0
-        }
+            local_web(&mut opt, |opt| Ok(Target::new(opt)?.start(globals)?.0))?
+        };
+        (endpoint, opt.advertise)
     };
     if !has_web(&endpoint)? {
         return Err(missing());
@@ -206,7 +241,7 @@ pub(super) fn web(globals: &Globals, args: &Arguments) -> io::Result<Output> {
         history::escaped(id)
     );
     let mut output = if args.flag("pair") {
-        pair_endpoint(&endpoint, advertise(args).as_deref(), false)?
+        pair_endpoint(&endpoint, address.as_deref(), false)?
     } else {
         String::new()
     };
@@ -313,6 +348,97 @@ pub(super) fn doctor(globals: &Globals, args: &Arguments) -> io::Result<Output> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pairing_address_uses_only_the_host_config() {
+        const CHILD: &str = "VIS_TEST_PAIR_ADDRESS";
+        if let Ok(expected) = env::var(CHILD) {
+            let mut args = Arguments::default();
+            args.values.insert("pair", Some("true".into()));
+            if expected == "invalid" {
+                let mut opt = Options::new(&Globals::default(), &args).unwrap();
+                assert!(local_web(&mut opt, |_| panic!("started before validation")).is_err());
+                assert!(Options::for_start(&Globals::default(), &args).is_err());
+                return;
+            }
+            let read = |args: &Arguments| {
+                Options::for_start(&Globals::default(), args)
+                    .unwrap()
+                    .advertise
+            };
+            assert_eq!(read(&args).unwrap_or_default(), expected);
+            args.values.insert("advertise", Some(" ".into()));
+            assert!(Options::for_start(&Globals::default(), &args).is_err());
+            args.values.insert("advertise", Some("cli.test".into()));
+            assert_eq!(read(&args).as_deref(), Some("cli.test"));
+            return;
+        }
+        let root = env::temp_dir().join(format!("vis-pair-address-{}", process::id()));
+        fs::create_dir(&root).unwrap();
+        let home = root.join("home");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(root.join(".vis")).unwrap();
+        for path in ["vis.yml", ".vis/config.yml"] {
+            fs::write(root.join(path), "gateway: {advertise: project.test}\n").unwrap();
+        }
+        let run = |expected: &str, address: &str| {
+            let result = Command::new(env::current_exe().unwrap())
+                .arg("client::launch::tests::pairing_address_uses_only_the_host_config")
+                .arg("--exact")
+                .current_dir(&root)
+                .env_clear()
+                .env("VIS_HOME", &home)
+                .env("VIS_GATEWAY_ADVERTISE", address)
+                .env(CHILD, expected)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+        };
+        run("", "");
+        fs::write(home.join("config.yml"), "gateway: {advertise: host.test}\n").unwrap();
+        run("env.test", "env.test");
+        run("host.test", "");
+        fs::write(
+            home.join("config.yml"),
+            "gateway: {advertise: 'ftp://invalid.test'}\n",
+        )
+        .unwrap();
+        run("invalid", "");
+        for value in [
+            "false",
+            "' '",
+            "null",
+            "'https://host.test:65536'",
+            "'host.test:0'",
+        ] {
+            fs::write(
+                home.join("config.yml"),
+                format!("gateway: {{advertise: {value}}}\n"),
+            )
+            .unwrap();
+            run("invalid", "");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn remote_pairing_rejects_blank_address() {
+        assert!(
+            pairing(
+                "localhost",
+                7890,
+                Some("https://remote.test"),
+                Some(" "),
+                Some("fixture")
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn pairing_uses_explicit_base_and_rejects_embedded_user_info() {
         assert_eq!(

@@ -20,6 +20,13 @@ fn checked(id: &str) -> io::Result<&str> {
 /// The configuration of the current folder.
 fn read_config(home: &std::path::Path) -> io::Result<(tokio::runtime::Runtime, Config)> {
     let root = std::env::current_dir()?.canonicalize()?;
+    read_at(home, Some(&root))
+}
+
+pub(super) fn read_at(
+    home: &std::path::Path,
+    root: Option<&std::path::Path>,
+) -> io::Result<(tokio::runtime::Runtime, Config)> {
     let text = |path: &std::path::Path| {
         path.to_str()
             .map(str::to_owned)
@@ -27,7 +34,7 @@ fn read_config(home: &std::path::Path) -> io::Result<(tokio::runtime::Runtime, C
     };
     let paths = ConfigPaths {
         home: text(home)?,
-        root: Some(text(&root)?),
+        root: root.map(text).transpose()?,
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

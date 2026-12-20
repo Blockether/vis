@@ -160,6 +160,11 @@ fn owned_loopback(raw: &Value) -> Option<vis_config::ProviderConfig> {
                 })
             })
     });
+    // Headers for native providers are host configuration, not overlay input.
+    for entry in &mut file.providers {
+        entry.options.remove("llm_headers");
+        entry.options.remove("headers");
+    }
     (!file.providers.is_empty()).then_some(file)
 }
 
@@ -213,6 +218,10 @@ fn set_app_client(
 }
 
 fn convert(entry: vis_config::ConfiguredProvider) -> ConfiguredProvider {
+    let mut options = entry.options;
+    if let Some(headers) = options.remove("llm_headers") {
+        options.insert("headers".into(), headers);
+    }
     ConfiguredProvider {
         id: entry.id,
         base_url: entry.base_url,
@@ -238,7 +247,7 @@ fn convert(entry: vis_config::ConfiguredProvider) -> ConfiguredProvider {
             .collect(),
         reasoning_level: entry.reasoning_level,
         reasoning_effort: entry.reasoning_effort,
-        options: entry.options,
+        options,
     }
 }
 
@@ -700,6 +709,36 @@ mod tests {
         assert_eq!(options.oauth_clients["antigravity"].id, "app");
         assert!(options.oauth_clients["antigravity"].secret.is_none());
         assert!(options.app_callbacks.contains("antigravity"));
+    }
+
+    #[test]
+    fn host_provider_yaml_headers_reach_the_native_definition() {
+        let raw = vis_config::yaml::read(
+            "providers:\n  - id: test\n    llm_headers:\n      X-Test-Header: test-value\n",
+        )
+        .unwrap();
+        vis_config::validate(&raw).unwrap();
+        let entry = vis_config::ProviderConfig::read(&raw).providers.remove(0);
+        assert_eq!(
+            convert(entry).definition().extra_headers,
+            [("x-test-header".into(), "test-value".into())].into()
+        );
+    }
+
+    #[test]
+    fn owned_provider_overlay_cannot_set_native_headers() {
+        for key in ["llm_headers", "headers"] {
+            let mut raw = json!({"providers": [{
+                "id": "test",
+                "base_url": "http://127.0.0.1:1234"
+            }]});
+            raw["providers"][0][key] = json!({"X-Test-Header": "test-value"});
+            let entry = owned_loopback(&raw).unwrap().providers.remove(0);
+            assert!(
+                convert(entry).definition().extra_headers.is_empty(),
+                "{key}"
+            );
+        }
     }
 
     #[test]

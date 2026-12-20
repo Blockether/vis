@@ -89,6 +89,24 @@ fn nonblank(name: &str) -> Option<String> {
 }
 
 impl Options {
+    fn for_start(globals: &vis_cli::Globals, args: &vis_cli::Arguments) -> io::Result<Self> {
+        let mut options = Self::new(globals, args)?;
+        if options.pair {
+            options.use_host_address()?;
+        }
+        Ok(options)
+    }
+
+    fn use_host_address(&mut self) -> io::Result<()> {
+        if self.advertise.is_none() {
+            self.advertise = client::launch::host_address(&self.home)?;
+            if let Some(address) = &self.advertise {
+                client::launch::advertised_url(address, self.port)?;
+            }
+        }
+        Ok(())
+    }
+
     fn new(globals: &vis_cli::Globals, args: &vis_cli::Arguments) -> io::Result<Self> {
         let user_home = globals
             .user_home
@@ -588,7 +606,7 @@ impl<F: FnMut(&std::path::Path, IdentityMode, KeyStore) -> io::Result<()>> vis_c
         if command != vis_cli::LocalCommand::Start {
             return vis_cli::Output::unimplemented();
         }
-        let options = match Options::new(globals, &args) {
+        let options = match Options::for_start(globals, &args) {
             Ok(options) => options,
             Err(err) => return vis_cli::Output::user_error(err),
         };
