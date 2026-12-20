@@ -55,6 +55,7 @@ fn publication_requires_source_and_scope_even_for_privileged_roles() {
                     .unwrap();
             }
         });
+        eprintln!("policy-case: {id}");
     }
 }
 
@@ -143,5 +144,6 @@ fn content_rights_are_independent_and_old_requests_stay_closed() {
                 "{stale}"
             );
         });
+        eprintln!("policy-case: {content}\npolicy-case: {stale}");
     }
 }

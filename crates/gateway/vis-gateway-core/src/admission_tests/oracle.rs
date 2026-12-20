@@ -310,6 +310,7 @@ fn revocation_discards_queued_events_only_for_the_scoped_reader() {
             for seq in 1..=3 {
                 assert_eq!(next_event(&mut unaffected)["seq"], seq, "owner: {id}");
             }
+            eprintln!("policy-case: {id}");
         }
     }
 }
@@ -366,6 +367,7 @@ fn a_resume_cursor_does_not_transfer_private_access() {
                 json!([]),
                 "{id}"
             );
+            eprintln!("policy-case: {id}");
         }
     }
 }
@@ -420,6 +422,7 @@ fn claimed_role_never_transfers_a_private_session() {
                 );
                 assert_eq!(source.reads.get(), before + usize::from(allow), "{id}");
             }
+            eprintln!("policy-case: {id}");
         }
     }
 }
@@ -490,6 +493,9 @@ fn private_session_oracle_at_policy_and_http() {
                         before + usize::from(expected),
                         "effect: {id} {path}"
                     );
+                }
+                if probe != "control" {
+                    eprintln!("policy-case: {id}");
                 }
             }
         }

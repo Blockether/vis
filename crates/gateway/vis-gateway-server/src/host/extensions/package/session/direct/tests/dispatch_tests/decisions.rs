@@ -91,6 +91,7 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
         assert!(old.dispatch().await.is_err(), "{}", id("queue"));
         drained(&cache, 0).await;
         assert!(!run.exists(), "{}", id("queue"));
+        eprintln!("policy-case: {}", id("queue"));
 
         // Keep both results alive until the race is decided.
         let winner = {
@@ -114,8 +115,11 @@ pub(super) async fn exercise(resources: &Path, probe: &Path, pid: u32) {
             "{}",
             id("arguments")
         );
+        eprintln!("policy-case: {}", id("arguments"));
         assert!(run.join("called").is_file(), "{}", id("export"));
+        eprintln!("policy-case: {}", id("export"));
         drained(&cache, 1).await;
         assert!(queue(&cache).is_err(), "{}", id("quota"));
+        eprintln!("policy-case: {}", id("quota"));
     }
 }
