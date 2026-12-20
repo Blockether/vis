@@ -150,6 +150,10 @@ it('sizes the result columns for single, double and triple digit counts', () => 
   paint([run('rs', 'rs.run_tests', 1, 0, 2), row]);
   fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   const counts = document.querySelectorAll('[data-activity-row="0:clj"] [data-count-digits]');
+  // Spare column width belongs after the number, away from its icon.
+  for (const count of document.querySelectorAll('[data-count-digits]')) {
+    expect(count).toHaveClass('text-left');
+  }
   expect([...counts].map((node) => [node.textContent, node.getAttribute('data-count-digits')]))
     .toEqual([['123', '3'], ['12', '2'], ['3', '1']]);
 });

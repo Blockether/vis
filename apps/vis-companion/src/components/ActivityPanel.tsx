@@ -81,7 +81,7 @@ const tallyMarks = { observation: 'files', verification: 'checklist', command: '
 // Activity and test counts share the same right-aligned columns.
 const countPair = 'inline-flex items-center gap-(--layout-hairline) type-compact-control emphasis-regular spacing-default figures-table';
 function CountNumber({ value }: { value: string }) {
-  return <span data-count-digits={value.length} className="text-right">{value}</span>;
+  return <span data-count-digits={value.length} className="text-left">{value}</span>;
 }
 
 export function ActivityTally({
