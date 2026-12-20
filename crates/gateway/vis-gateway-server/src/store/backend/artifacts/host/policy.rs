@@ -112,10 +112,17 @@ impl Policy {
         &self,
         reader: &message::Session<'_>,
         incarnation: NonZeroU64,
+        author: &str,
+        sender: &str,
     ) -> impl Iterator<Item = Grant> {
+        // Match the original publisher, not their current right to publish again.
         self.0
             .iter()
-            .filter(move |s| s.fetch.matches(reader, incarnation))
+            .filter(move |s| {
+                s.fetch.matches(reader, incarnation)
+                    && s.publish.session == author
+                    && format!("{}.{}", s.publish.grant.membership, s.publish.incarnation) == sender
+            })
             .map(|s| s.fetch.grant.clone())
     }
 }

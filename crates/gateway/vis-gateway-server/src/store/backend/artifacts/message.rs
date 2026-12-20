@@ -52,6 +52,15 @@ fn hash(value: serde_json::Value) -> Result<String> {
     ))
 }
 
+pub(super) fn sender_tag(message: &NewCouncilEntry) -> Result<&str> {
+    message
+        .fingerprint
+        .strip_prefix("artifact:")
+        .and_then(|suffix| suffix.split_once(':'))
+        .map(|(sender, _)| sender)
+        .ok_or_else(denied)
+}
+
 fn fingerprint(sender: &str, message_hash: &str, descriptor: &Descriptor) -> Result<String> {
     let digest = hash(serde_json::json!([
         message_hash,
@@ -177,7 +186,8 @@ impl Archive {
 
     /// The entry ID is a locator, not a capability. Rebuild the binding only
     /// from current fetch grants and check authority again at delivery.
-    pub(in crate::store) fn read_attachment(
+    #[cfg(test)]
+    pub(super) fn read_attachment(
         &self,
         council: &vis_store_sqlite::SqliteStore,
         mut reader: Session<'_>,
@@ -185,7 +195,20 @@ impl Archive {
         deliver: impl FnOnce(Vec<u8>),
     ) -> Result<()> {
         let receiver = self.bind(&mut reader)?;
-        let descriptor = self.resolve_attachment(council, &reader, entry, receiver)?;
+        let message = council
+            .council_direct_root(entry, &reader.request.scope, reader.id)?
+            .ok_or_else(denied)?;
+        self.deliver_attachment(reader, receiver, &message, deliver)
+    }
+
+    pub(super) fn deliver_attachment(
+        &self,
+        reader: Session<'_>,
+        receiver: NonZeroU64,
+        message: &NewCouncilEntry,
+        deliver: impl FnOnce(Vec<u8>),
+    ) -> Result<()> {
+        let descriptor = self.resolve_attachment(message, &reader, receiver)?;
         let mut result = Err(denied());
         self.fetch(reader.request, &descriptor, |bytes| {
             if (reader.current)() {
@@ -198,23 +221,13 @@ impl Archive {
 
     fn resolve_attachment(
         &self,
-        council: &vis_store_sqlite::SqliteStore,
+        message: &NewCouncilEntry,
         reader: &Session<'_>,
-        entry: i64,
         receiver: NonZeroU64,
     ) -> Result<Descriptor> {
-        let mut grants = self.matching(&reader.request, Action::Fetch)?.peekable();
-        grants.peek().ok_or_else(denied)?;
-        let message = council
-            .council_direct_root(entry, &reader.request.scope, reader.id)?
-            .ok_or_else(denied)?;
-        let sender = message
-            .fingerprint
-            .strip_prefix("artifact:")
-            .and_then(|suffix| suffix.split_once(':'))
-            .map(|(sender, _)| sender)
-            .ok_or_else(denied)?;
-        let binding = message_hash(&message, sender, receiver, reader)?;
+        let grants = self.matching(&reader.request, Action::Fetch)?;
+        let sender = sender_tag(message)?;
+        let binding = message_hash(message, sender, receiver, reader)?;
         for grant in grants {
             if fingerprint(sender, &binding, &grant.descriptor)? == message.fingerprint {
                 return Ok(grant.descriptor.clone());

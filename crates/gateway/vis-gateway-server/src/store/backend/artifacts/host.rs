@@ -172,8 +172,16 @@ impl Attachments<'_> {
         Self::caller(client, &reader.1)?;
         let current = || client.current();
         let (reader, incarnation) = self.admit(&current, reader)?;
-        self.0.grants.extend(self.1.reads(&reader, incarnation));
-        self.0.read_attachment(council, reader, entry, deliver)
+        let root = council
+            .council_direct_root(entry, &reader.request.scope, reader.id)?
+            .ok_or_else(denied)?;
+        let sender = message::sender_tag(&root)?;
+        self.0.grants.extend(
+            self.1
+                .reads(&reader, incarnation, &root.author_session_id, sender),
+        );
+        self.0
+            .deliver_attachment(reader, incarnation, &root, deliver)
     }
 }
 

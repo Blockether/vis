@@ -278,6 +278,7 @@ fn check_clients(
             )
         };
         let mut out = None;
+        assert!(read(1, &to, &crossed, &mut out).is_err());
         assert!(read(1, &from, &policy, &mut out).is_err());
         assert!(read(0, &to, &policy, &mut out).is_err());
         assert!(out.is_none());
