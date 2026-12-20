@@ -525,6 +525,15 @@ router:
     max_cost: 5.0
 ```
 
+For rate limits, `router.rate_limit.same_provider_delays_ms` lists the base delays between
+attempts with the same provider. Vis shortens a delay to fit the time left in `fallback_after_ms`.
+With `is_respect_retry_after: true`, the provider's `Retry-After` takes precedence. If that
+wait exceeds the remaining budget, Vis skips the retry.
+
+Use `router.network` for request timeouts.
+Don't use `initial_delay_ms`, `max_delay_ms`, `max_retries` or `multiplier` under
+`router.network` to set the rate-limit retry schedule.
+
 ## Turn limits
 
 Omit `turn_limits` to use these defaults per turn.
@@ -540,7 +549,8 @@ turn_limits:
 | `0` | Disables that limit. |
 | `router.budget` | Counts all turns in the gateway process. |
 
-Older configurations may contain `turn_limits.max_tokens`. Vis ignores that key.
+Vis accepts `turn_limits.max_tokens` in older configurations but ignores it. Don't replace it
+with `router.budget.max_tokens` unless you want one budget for all turns in the gateway process.
 
 ## Jail, filesystem and network
 
@@ -562,7 +572,7 @@ Vis file tools always honor them. Enable the jail to cover child processes.
 | `id` | Name in the allow list and the UI |
 | `path` | Absolute or `~`-relative directory |
 | `description` | Optional description for the model |
-| `runtime_settings` | Optional map of settings by runtime ID |
+| `runtime_settings` | Optional settings for this root, by runtime ID. |
 | `access` | `read-write` or `read-only` |
 | `search` | Whether default searches include the directory |
 | `when`, `optional` | Mount only on some hosts or when the path exists |
@@ -570,7 +580,11 @@ Vis file tools always honor them. Enable the jail to cover child processes.
 In the example below, `ctx["filesystem"]["datasets"]["path"]` gives the normalized absolute
 path even with `search: false`. Use that path to search the root explicitly. Roots and grants
 in `ctx["access"]["filesystem"]` share stable IDs. The project ID is `project`.
-No runtime alias is required. The alias `reference_path` leaves the ID `reference` unchanged.
+The optional `root_alias` below leaves the ID `reference` unchanged.
+
+To choose an interpreter, set [Python](#python-interpreter) or [Babashka](#babashka-interpreter)
+under the top-level `runtime_settings` in `~/.vis/config.yml`. The gateway does not select
+an interpreter from `filesystem.roots[].runtime_settings`.
 
 ```yaml
 # vis.yml
@@ -1016,9 +1030,13 @@ Run `/reload` after editing `toggles`.
 ```yaml
 toggles:
   bash: false           # default true; removes bash(...) from the sandbox
-  council: true         # default true; classified project messages, replies and explicit pings
-  automations: true     # default false; lets schedules and webhooks start turns (see automations.md)
 ```
+
+`toggles.council: false` and `toggles.subagents: false` do not disable
+[Council](council.md) or subagent tools in the gateway sandbox. Don't use them to restrict access.
+`toggles.introspection` no longer controls reads of saved sessions.
+
+For schedules and webhooks, see [Automations](automations.md).
 
 ## Machine settings
 
@@ -1054,6 +1072,12 @@ rows controlled by a narrower scope and names it. For example, `toggles.bash: fa
 | Project | Saves to `.vis/config.yml` over `vis.yml`. Stays within global access policy. |
 | Private Space or session | Saves to the gateway database. May expand access, for example by turning off the jail for one session. |
 | Device | Themes and other preferences stay in Companion or the terminal. |
+
+Companion saves its theme on the device. It does not use `tui_settings.theme_name`
+or `tui_settings.contributors_disabled`.
+
+The gateway saves the machine order for the devices API in `machine-order.json` in the
+Vis home directory. The API uses that file, not the `machine_order` list in YAML.
 
 A moved session keeps overrides and inherits its new project and Private Space. New sessions and
 forks inherit only from their project and Private Space.

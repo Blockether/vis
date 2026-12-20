@@ -5,6 +5,5 @@
 
 # ── Feature toggles ──────────────────────────────────────────────────────────
 toggles:
-  # Default false. ON here because this repo IS Vis: the agent needs to read its
-  # own gateway event journals and session transcripts to debug them.
+  # Legacy setting. It no longer controls access to saved sessions.
   introspection: true
