@@ -6,9 +6,16 @@
 //! [`results`]. All workers return the same keys, so a model reads a lint or a
 //! test run the same way in every language.
 
+#[cfg(feature = "assets")]
+mod assets;
 mod changes;
 mod coordination;
 pub mod fs;
+#[cfg(feature = "assets")]
+#[doc(hidden)]
+pub use assets::unpack;
+#[cfg(feature = "junit")]
+pub mod junit;
 mod present;
 mod project;
 pub mod results;

@@ -1,0 +1,37 @@
+"""Count named code in LLD's ELF map. Inlining and shared data need separate A/B builds."""
+
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+names = re.compile(r"vis_lang_(python|javascript|clojure|rust)|evcxr|ra_ap_")
+counts = Counter()
+seen = set()
+in_text = False
+with Path(sys.argv[1]).open(errors="replace") as link_map:
+    header = next(link_map).split()
+    if header[:4] != ["VMA", "LMA", "Size", "Align"]:
+        sys.exit("Expected an LLD ELF link map")
+    for line in link_map:
+        row = line.split(None, 4)
+        if len(row) != 5:
+            continue
+        address, _, size, _, name = row
+        if name.startswith(".") and " " not in name:
+            in_text = name.strip() == ".text"
+        if not in_text or ":(" in name or address in seen:
+            continue
+        match = names.search(name)
+        if match and int(size, 16):
+            seen.add(address)
+            group = match[1] or "evcxr + ra_ap"
+            counts[group] += int(size, 16)
+
+if not counts:
+    sys.exit("No language symbols in .text")
+print("### Language code in Vis\n")
+print("First matching crate per linked address. Excludes data and unnamed code.\n")
+print("| Crate group | Code bytes |\n|---|---:|")
+for group, size in counts.most_common():
+    print(f"| {group} | {size:,} |")

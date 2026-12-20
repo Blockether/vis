@@ -311,9 +311,21 @@ async fn launch(
         seq: 0,
         outstanding: None,
     };
-    macro_rules! copy_driver {($($file:literal),*)=>{$(vis_lang::fs::write(live.dir.join($file),include_bytes!(concat!("driver/",$file)))?;)*}}
-    copy_driver!("core.mjs", "resolve.mjs", "cancel.cjs", "nest.cjs");
-    vis_lang::fs::write(live.dir.join("driver.mjs"), include_bytes!("driver.mjs"))?;
+    for (name, text) in [
+        ("core.mjs", vis_lang::language_text!("src/driver/core.mjs")),
+        (
+            "resolve.mjs",
+            vis_lang::language_text!("src/driver/resolve.mjs"),
+        ),
+        (
+            "cancel.cjs",
+            vis_lang::language_text!("src/driver/cancel.cjs"),
+        ),
+        ("nest.cjs", vis_lang::language_text!("src/driver/nest.cjs")),
+        ("driver.mjs", vis_lang::language_text!("src/driver.mjs")),
+    ] {
+        vis_lang::fs::write(live.dir.join(name), text)?;
+    }
     vis_lang::fs::write(live.dir.join("profile.json"), live.profile.to_string())?;
     #[cfg(not(windows))]
     let shell = cx.bash("exec");

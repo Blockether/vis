@@ -20,56 +20,58 @@ use vis_lang::run;
 use crate::wire::split_command;
 
 const DEPS: &str = include_str!("../jvm/deps.edn");
-const SOURCES: &[(&str, &str)] = &[
-    (
-        "com/blockether/vis/lang/clojure/api.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/api.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/cli.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/cli.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/coverage.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/coverage.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/format.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/format.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/host.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/host.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/lint.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/lint.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/nrepl_client.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/nrepl_client.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/reflection.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/reflection.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/repl_manager.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/repl_manager.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/shadow_cljs.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/shadow_cljs.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/shadow_repl.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/shadow_repl.clj"),
-    ),
-    (
-        "com/blockether/vis/lang/clojure/test_runner.clj",
-        include_str!("../jvm/src/com/blockether/vis/lang/clojure/test_runner.clj"),
-    ),
-];
+fn sources() -> [(&'static str, &'static str); 12] {
+    [
+        (
+            "com/blockether/vis/lang/clojure/api.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/api.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/cli.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/cli.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/coverage.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/coverage.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/format.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/format.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/host.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/host.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/lint.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/lint.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/nrepl_client.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/nrepl_client.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/reflection.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/reflection.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/repl_manager.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/repl_manager.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/shadow_cljs.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/shadow_cljs.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/shadow_repl.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/shadow_repl.clj"),
+        ),
+        (
+            "com/blockether/vis/lang/clojure/test_runner.clj",
+            vis_lang::language_text!("jvm/src/com/blockether/vis/lang/clojure/test_runner.clj"),
+        ),
+    ]
+}
 /// Minutes without a request after which a kept JVM ends itself.
 pub const IDLE_MINUTES: u64 = 30;
 
@@ -153,12 +155,12 @@ fn java_launch(
     classpath: String,
 ) -> Result<Launch> {
     let source = boot.join("src");
-    for (name, content) in SOURCES {
+    for (name, content) in sources() {
         let path = source.join(name);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| io_fault(&error))?;
         }
-        if fs::read_to_string(&path).ok().as_deref() != Some(*content) {
+        if fs::read_to_string(&path).ok().as_deref() != Some(content) {
             fs::write(path, content).map_err(|error| io_fault(&error))?;
         }
     }
@@ -456,10 +458,10 @@ fn write_assets(boot: &Path) -> Result<String> {
 /// One file the worker ships with it.
 fn asset(name: &str) -> Result<String> {
     let text = match name {
-        READER => include_str!("../assets/repl_reader.clj"),
-        PREAMBLE => include_str!("../assets/jvm-preamble.sh"),
-        LAUNCHER => include_str!("../assets/java-launcher"),
-        TRUST => include_str!("../assets/VisTrust.java"),
+        READER => vis_lang::language_text!("assets/repl_reader.clj"),
+        PREAMBLE => vis_lang::language_text!("assets/jvm-preamble.sh"),
+        LAUNCHER => vis_lang::language_text!("assets/java-launcher"),
+        TRUST => vis_lang::language_text!("assets/VisTrust.java"),
         other => {
             return Err(Error::Declaration(format!(
                 "The worker ships no asset named {other}."
@@ -525,6 +527,9 @@ mod tests {
 
     #[test]
     fn every_shipped_asset_is_embedded() {
+        for (name, source) in sources() {
+            assert!(!source.trim().is_empty(), "{name}");
+        }
         for name in [READER, PREAMBLE, LAUNCHER, TRUST] {
             assert!(!asset(name).unwrap().trim().is_empty(), "{name}");
         }

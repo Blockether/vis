@@ -9,10 +9,12 @@ description = "Python tools for Vis: Ruff formatting and checks, pytest runs and
 
 [dependencies]
 vis-extension = { path = "../../sdk/vis-extension" }
-vis-lang = { path = "../../sdk/vis-lang", features = ["manifest"] }
+vis-lang = { path = "../../sdk/vis-lang", features = ["assets", "junit", "manifest"] }
 serde.workspace = true
 serde_json.workspace = true
-quick-xml = "=0.41.0"
+
+[build-dependencies]
+miniz_oxide = "=0.8.9"
 
 [lints]
 workspace = true

@@ -7,3 +7,4 @@
 | serde | Typed payloads | Already in the workspace |
 | serde_json | JSON requests and results | Already in the workspace |
 | tokio | Worker tasks and deadlines | Already in the workspace |
+| miniz_oxide | Compress worker files during the build | Build only. The gateway already links the decoder. |

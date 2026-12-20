@@ -520,7 +520,7 @@ fn junit_result(
     duration_ms: u64,
     unloaded: Vec<TestFailure>,
 ) -> Result<TestResult> {
-    let document = roxmltree::Document::parse(xml)
+    let document = vis_lang::junit::Document::parse(xml)
         .map_err(|error| fault(format!("The JUnit report does not parse: {error}")))?;
     let mut counted = JUnit {
         root,
@@ -556,7 +556,7 @@ struct JUnit<'a> {
 }
 
 impl JUnit<'_> {
-    fn walk(&mut self, parent: roxmltree::Node, titles: &[String]) {
+    fn walk(&mut self, parent: vis_lang::junit::Node, titles: &[String]) {
         for child in parent.children().filter(|child| child.is_element()) {
             match child.tag_name().name() {
                 // bun test wraps each file in a suite named after the file.
@@ -576,12 +576,10 @@ impl JUnit<'_> {
         }
     }
 
-    fn case(&mut self, case: roxmltree::Node, titles: &[String]) {
+    fn case(&mut self, case: vis_lang::junit::Node, titles: &[String]) {
         self.total = self.total.saturating_add(1);
-        let problem = ["failure", "error"].iter().find_map(|tag| {
-            case.children()
-                .find(|child| child.is_element() && child.tag_name().name() == *tag)
-        });
+        let problem =
+            vis_lang::junit::problems(case).min_by_key(|child| child.has_tag_name("error"));
         if case
             .children()
             .any(|child| child.is_element() && child.tag_name().name() == "skipped")
@@ -594,7 +592,7 @@ impl JUnit<'_> {
             return;
         };
         self.failed = self.failed.saturating_add(1);
-        let body = strip_ansi(problem.text().unwrap_or_default())
+        let body = strip_ansi(&vis_lang::junit::body(problem))
             .trim()
             .to_owned();
         let mut reason = strip_ansi(problem.attribute("message").unwrap_or_default())

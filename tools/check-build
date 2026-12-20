@@ -44,6 +44,11 @@ tools/build "$@"
 printf '%s\n' cargo build -j2 --locked "$@" > "$TMP/expected"
 diff -u "$TMP/expected" "$TRACE"
 : > "$TRACE"
+step='an ELF map goes to the final link only'
+tools/build --elf-map "$TMP/vis.map" "$@"
+printf '%s\n' cargo rustc -j2 --locked "$@" -- "-Clink-arg=-Wl,-Map=$TMP/vis.map" > "$TMP/expected"
+diff -u "$TMP/expected" "$TRACE"
+: > "$TRACE"
 step='small std refuses a host build without --target'
 status=0
 VIS_RELEASE_STD=small tools/build "$@" || status=$?

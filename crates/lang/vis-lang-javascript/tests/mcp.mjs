@@ -37,6 +37,7 @@ assert (await js.repl_status(cwd='unrecognized'))['state']=='stopped'`);
  mkdirSync(tools,{recursive:true});
  writeFileSync(join(project,'package.json'),'{}');
  writeFileSync(join(project,'tsconfig.json'),'{}');
+ writeFileSync(join(project,'eslint.config.mjs'),'export default [];');
  writeFileSync(join(tools,'eslint'),`#!/usr/bin/env node
 if (process.argv.slice(2).join(' ') !== '--format json .') process.exit(2);
 console.log(JSON.stringify([{filePath:process.cwd()+'/a.js',messages:[{severity:1,line:1,column:2,ruleId:'no-unused-vars',message:'unused'}]}]));

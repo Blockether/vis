@@ -3,7 +3,8 @@
 //! Counts and failures come from the report pytest writes, never from its
 //! printed output. `junit_family=xunit1` keeps the file and line of each case.
 
-use quick_xml::{Reader, XmlVersion, events::BytesStart, events::Event};
+use std::path::Path;
+use vis_lang::junit::{self, Node};
 use vis_lang::{TestFailure, TestResult};
 
 /// Why a report could not be read.
@@ -23,51 +24,22 @@ impl std::error::Error for Report {}
 /// # Errors
 /// The report is not JUnit XML.
 pub fn result_of(report: &str, output: &str, duration_ms: u64) -> Result<TestResult, Report> {
-    let mut reader = Reader::from_str(report);
-    reader.config_mut().trim_text(false);
+    let document = junit::Document::parse(report)
+        .map_err(|_| Report("pytest did not write a JUnit report".into()))?;
     let mut totals = Totals::default();
-    let mut current: Option<Case> = None;
-    let mut problem: Option<Problem> = None;
-    loop {
-        let event = reader
-            .read_event()
-            .map_err(|_| Report("pytest did not write a JUnit report".into()))?;
-        match event {
-            Event::Eof => break,
-            Event::Start(start) => match name_of(&start).as_slice() {
-                b"testsuite" => totals.add(&start),
-                b"testcase" => current = Some(Case::of(&start)),
-                b"failure" | b"error" => problem = Some(Problem::of(&start)),
-                _ => {}
-            },
-            Event::Empty(start) => match name_of(&start).as_slice() {
-                b"testsuite" => totals.add(&start),
-                b"failure" | b"error" => {
-                    if let Some(case) = current.as_ref() {
-                        totals.record(case, &Problem::of(&start));
+    for node in document.descendants().filter(Node::is_element) {
+        match node.tag_name().name() {
+            "testsuite" => totals.add(node),
+            "testcase" => {
+                let mut problems = junit::problems(node);
+                if let Some(first) = problems.next() {
+                    let case = Case::of(node);
+                    totals.record(&case, first);
+                    for problem in problems {
+                        totals.record(&case, problem);
                     }
                 }
-                _ => {}
-            },
-            Event::Text(text) => {
-                if let Some(problem) = problem.as_mut() {
-                    problem.text.push_str(&String::from_utf8_lossy(&text));
-                }
             }
-            Event::CData(data) => {
-                if let Some(problem) = problem.as_mut() {
-                    problem.text.push_str(&String::from_utf8_lossy(&data));
-                }
-            }
-            Event::End(end) => match end.name().as_ref() {
-                b"failure" | b"error" => {
-                    if let (Some(case), Some(problem)) = (current.as_ref(), problem.take()) {
-                        totals.record(case, &problem);
-                    }
-                }
-                b"testcase" => current = None,
-                _ => {}
-            },
             _ => {}
         }
     }
@@ -98,16 +70,19 @@ struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, suite: &BytesStart<'_>) {
-        self.total += count(suite, "tests");
-        self.failed += count(suite, "failures") + count(suite, "errors");
-        self.skipped += count(suite, "skipped");
+    fn add(&mut self, suite: Node<'_, '_>) {
+        self.total = self.total.saturating_add(count(suite, "tests"));
+        self.failed = self
+            .failed
+            .saturating_add(count(suite, "failures"))
+            .saturating_add(count(suite, "errors"));
+        self.skipped = self.skipped.saturating_add(count(suite, "skipped"));
     }
 
     // pytest emits another testcase for a failed teardown, but counts one test.
-    fn record(&mut self, case: &Case, problem: &Problem) {
+    fn record(&mut self, case: &Case, problem: Node<'_, '_>) {
         let failure = case.failure(problem);
-        if problem.error
+        if problem.has_tag_name("error")
             && let Some(index) = self.failed_cases.remove(case)
         {
             self.failures[index]
@@ -115,7 +90,7 @@ impl Totals {
                 .push_str(&format!("\n{}", failure.message));
             self.failed = self.failed.saturating_sub(1);
         } else {
-            if !problem.error {
+            if !problem.has_tag_name("error") {
                 self.failed_cases.insert(case.clone(), self.failures.len());
             }
             self.failures.push(failure);
@@ -132,10 +107,11 @@ struct Case {
 }
 
 impl Case {
-    fn of(start: &BytesStart<'_>) -> Self {
-        let line = attr(start, "line")
+    fn of(start: Node<'_, '_>) -> Self {
+        let line = start
+            .attribute("line")
             .and_then(|line| line.trim().parse::<u32>().ok())
-            .map_or(0, |line| line + 1);
+            .map_or(0, |line| line.saturating_add(1));
         Self {
             name: attr(start, "name").unwrap_or_default(),
             classname: attr(start, "classname").unwrap_or_default(),
@@ -163,12 +139,11 @@ impl Case {
         self.name.clone()
     }
 
-    fn failure(&self, problem: &Problem) -> TestFailure {
-        let said = if problem.message.trim().is_empty() {
-            problem.text.clone()
-        } else {
-            problem.message.clone()
-        };
+    fn failure(&self, problem: Node<'_, '_>) -> TestFailure {
+        let said = problem
+            .attribute("message")
+            .filter(|s| !s.trim().is_empty())
+            .map_or_else(|| junit::body(problem), str::to_owned);
         TestFailure {
             test: self.test_name(),
             path: self.file.clone(),
@@ -178,46 +153,27 @@ impl Case {
     }
 }
 
-struct Problem {
-    error: bool,
-    message: String,
-    text: String,
-}
-
-impl Problem {
-    fn of(start: &BytesStart<'_>) -> Self {
-        Self {
-            error: name_of(start) == b"error",
-            message: attr(start, "message").unwrap_or_default(),
-            text: String::new(),
-        }
-    }
-}
-
-use std::path::Path;
-
-fn name_of(start: &BytesStart<'_>) -> Vec<u8> {
-    start.name().as_ref().to_vec()
-}
-
-fn count(start: &BytesStart<'_>, key: &str) -> u32 {
-    attr(start, key)
+fn count(start: Node<'_, '_>, key: &str) -> u32 {
+    start
+        .attribute(key)
         .and_then(|value| value.trim().parse::<u32>().ok())
         .unwrap_or(0)
 }
 
-fn attr(start: &BytesStart<'_>, key: &str) -> Option<String> {
-    start
-        .attributes()
-        .flatten()
-        .find(|attribute| attribute.key.as_ref() == key.as_bytes())
-        .and_then(|attribute| attribute.normalized_value(XmlVersion::Implicit1_0).ok())
-        .map(|value| value.into_owned())
+fn attr(start: Node<'_, '_>, key: &str) -> Option<String> {
+    start.attribute(key).map(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_text_keeps_entities_and_cdata() {
+        let xml = r#"<testsuite tests="1" failures="1"><testcase name="cmp"><failure>a &lt; b <![CDATA[&& c]]></failure></testcase></testsuite>"#;
+        let result = result_of(xml, "", 1).unwrap();
+        assert_eq!(result.failures[0].message, "a < b && c");
+    }
 
     const REPORT: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <testsuites>

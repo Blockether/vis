@@ -307,8 +307,9 @@ jobs:
           gateway_test real_session_context_replaces_roots_and_grants_together
       - name: Build Vis
         run: |
-          tools/build --release -p vis-gateway-server --bin vis
+          tools/build --elf-map "$RUNNER_TEMP/vis.map" --release -p vis-gateway-server --bin vis
           wc -c target/release/vis
+          python3 tools/bench/language-size "$RUNNER_TEMP/vis.map" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Time the gateway against the regression limits
         run: |
           jail="$RUNNER_TEMP/vis-linux-jail"

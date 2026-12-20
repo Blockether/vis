@@ -27,7 +27,9 @@ use vis_lang::{ReplResult, ReplSession};
 use crate::{errors, interpreter};
 
 /// The eval server the child runs.
-const DRIVER: &str = include_str!("repl_driver.py");
+fn driver_source() -> &'static str {
+    vis_lang::language_text!("src/repl_driver.py")
+}
 /// Runs the driver from the runtime's rendezvous, so the command line stays the
 /// same for every start in one directory.
 const LOADER: &str = "import os, sys; p = os.path.join(os.environ['VIS_LANG_RENDEZVOUS'], 'driver.py'); sys.argv = [p]; exec(compile(open(p, encoding='utf-8').read(), p, 'exec'), {'__name__': '__main__', '__file__': p})";
@@ -198,8 +200,8 @@ async fn rendezvous(cx: &CallContext, dir: &Path) -> Result<PathBuf, Error> {
     let place = scratch.join(format!("{}-{}-{nonce}", id_of(dir), std::process::id()));
     vis_lang::fs::create_dir(&place)?;
     let driver = place.join("driver.py");
-    if !vis_lang::fs::read_to_string(&driver).is_ok_and(|text| text == DRIVER) {
-        vis_lang::fs::write(&driver, DRIVER)
+    if !vis_lang::fs::read_to_string(&driver).is_ok_and(|text| text == driver_source()) {
+        vis_lang::fs::write(&driver, driver_source())
             .map_err(|error| errors::failed(format!("the driver cannot be written: {error}")))?;
     }
     Ok(place)
@@ -860,7 +862,7 @@ mod tests {
         std::fs::create_dir_all(&place).unwrap();
         let log = place.join("stderr.log");
         let driver = place.join("driver.py");
-        std::fs::write(&driver, DRIVER).unwrap();
+        std::fs::write(&driver, driver_source()).unwrap();
         let mut child = Command::new(python)
             .current_dir(&place)
             .args(["-c", LOADER])

@@ -8,10 +8,13 @@ rust-version.workspace = true
 
 [dependencies]
 vis-extension = { path = "../../sdk/vis-extension" }
-vis-lang = { path = "../../sdk/vis-lang", features = ["manifest"] }
+vis-lang = { path = "../../sdk/vis-lang", features = ["assets", "manifest"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[build-dependencies]
+miniz_oxide = "=0.8.9"
 
 [lints]
 workspace = true
