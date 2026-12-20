@@ -163,3 +163,20 @@ export function runoffRanking(cards) {
     }))
     .sort((a, b) => b.minimum - a.minimum || b.mean - a.mean || b.wins - a.wins);
 }
+
+export function placeEntry(places, slot, rank) {
+  if (
+    !Number.isInteger(slot) ||
+    slot < 0 ||
+    slot >= places.length ||
+    !Number.isInteger(rank) ||
+    rank < 1 ||
+    rank > places.length
+  )
+    return null;
+  const next = [...places];
+  const previous = next.indexOf(rank);
+  if (previous !== -1) next[previous] = next[slot];
+  next[slot] = rank;
+  return next;
+}

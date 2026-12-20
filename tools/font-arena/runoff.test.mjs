@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runoffSchedule, runoffRanking } from './tournament.mjs';
+import { placeEntry, runoffSchedule, runoffRanking } from './tournament.mjs';
 
 test('runoff covers every matchup with balanced sides and no consecutive repeats', () => {
   for (let n = 0; n < 50; n++) {
@@ -44,4 +44,11 @@ test('minimum rating beats mean, then mean beats wins', () => {
   );
   cards[0].answers.pop();
   assert.deepEqual(runoffRanking(cards), []);
+});
+
+test('places are unique and can be reassigned before and after completion', () => {
+  assert.deepEqual(placeEntry([1, 0, 0, 0, 0], 2, 1), [0, 0, 1, 0, 0]);
+  assert.deepEqual(placeEntry([1, 2, 3, 4, 5], 4, 1), [5, 2, 3, 4, 1]);
+  assert.equal(placeEntry([1, 2, 3, 4, 5], 5, 1), null);
+  assert.equal(placeEntry([1, 2, 3, 4, 5], 0, 6), null);
 });

@@ -286,6 +286,50 @@ function finalView() {
     };
   if (starting || (!closed && invite)) refreshTimer = setTimeout(() => load(), starting ? 1500 : 10000);
 }
+function placementView() {
+  const labels = 'ABCDE';
+  app.innerHTML = `<div class="places"><div class="placebar"><strong id="summary" aria-live="polite"></strong><small>1 = najlepsza · zajęte miejsca się zamieniają</small></div>
+ <div id="saved">Ładowanie…</div>
+ <div class="sheets">${state.pairs.map((_, slot) => `<article><div class="seat"><strong>${labels[slot]}</strong><div class="scale">${[1, 2, 3, 4, 5].map((rank) => `<button disabled data-vote="${slot}" data-rank="${rank}" aria-label="${labels[slot]} · miejsce ${rank}">${rank}</button>`).join('')}</div></div>${sample(slot)}</article>`).join('')}</div></div>`;
+  const buttons = document.querySelectorAll('[data-rank]');
+  function paint() {
+    const order = [1, 2, 3, 4, 5].map((rank) => labels[state.places.indexOf(rank)] || '–');
+    $('#summary').textContent =
+      (state.places.includes(0) ? 'Miejsca 1–5' : 'Zapisano') + '　' + order.join(' · ');
+    buttons.forEach((b) =>
+      b.setAttribute('aria-pressed', String(state.places[+b.dataset.vote] === +b.dataset.rank)),
+    );
+  }
+  paint();
+  buttons.forEach(
+    (b) =>
+      (b.onclick = async () => {
+        if (busy || !ready) return;
+        busy = true;
+        buttons.forEach((x) => (x.disabled = true));
+        $('#summary').textContent = 'Zapisywanie…';
+        try {
+          state = await request('place', {
+            places: state.places,
+            slot: +b.dataset.vote,
+            rank: +b.dataset.rank,
+          });
+        } catch {
+          message('Sprawdź zapis po odświeżeniu strony.');
+          try {
+            state = await request();
+          } catch {
+            location.reload();
+          }
+        } finally {
+          paint();
+          buttons.forEach((x) => (x.disabled = false));
+          busy = false;
+        }
+      }),
+  );
+  waitForFonts([0, 1, 2, 3, 4], generation);
+}
 function render() {
   ready = false;
   generation++;
@@ -301,6 +345,7 @@ function render() {
   $('#back').hidden = !state.match;
   $('#progress').innerHTML = state.match ? `<b>${state.done}</b> / ${state.total}` : '';
 
+  if (state.phase === 'places') return placementView();
   $('#track div').style.width = state.login ? '0%' : (100 * state.done) / state.total + '%';
   if (state.phase === 'runoff') {
     if (state.done === 15) {

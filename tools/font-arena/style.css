@@ -568,3 +568,37 @@ dialog p {
 .rating .quiet {
   font-size: 12px;
 }
+.placebar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg);
+  padding: 14px 0;
+  display: grid;
+  gap: 5px;
+}
+.sheets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
+  gap: 20px;
+  padding-bottom: 40px;
+}
+.sheets article {
+  background: var(--panel);
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.seat .scale {
+  flex: 1;
+}
+.seat button[aria-pressed='true'] {
+  background: var(--mint);
+  color: var(--bg);
+}

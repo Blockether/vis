@@ -12,6 +12,7 @@ import {
   selection,
   ballot,
   ranking,
+  placeEntry,
   runoffSchedule,
   runoffRanking,
 } from './tournament.mjs';
@@ -226,6 +227,17 @@ function state(admin, id, phone) {
 
 const runoff = process.env.ARENA_RUNOFF === '1';
 const runoffCard = (token) => sql('SELECT * FROM runoff WHERE token=?').get(token);
+const placement = (token) => sql('SELECT * FROM placements WHERE token=?').get(token);
+function placementState(card) {
+  const { note, activity, thinking, code } = sample;
+  return {
+    phase: 'places',
+    sample: { note, activity, thinking, code },
+    pairs: JSON.parse(card.entries).map((id) => anonymous[id]),
+    places: JSON.parse(card.places),
+  };
+}
+
 function runoffState(card) {
   const answers = JSON.parse(card.answers);
   const done = answers.length;
@@ -282,10 +294,11 @@ function handler(key, phone = false, reserved = false) {
       if (phone && req.headers.host !== process.env.ARENA_LAN + ':' + port) return error('Host', 403);
       if (!req.url.startsWith(prefix)) return error('Brak strony', 404);
       let path = req.url.slice(prefix.length);
-      let token;
+      let token, sheet;
       if (reserved) {
         token = path.match(/^([a-f0-9-]{36})\//)?.[1];
-        if (!token || !(runoff ? runoffCard(token) : voter(token))) return error('Brak strony', 404);
+        if (token && runoff) sheet = placement(token);
+        if (!token || !(runoff ? sheet || runoffCard(token) : voter(token))) return error('Brak strony', 404);
         path = path.slice(token.length + 1);
       }
       const asset = assets.get(path);
@@ -302,7 +315,10 @@ function handler(key, phone = false, reserved = false) {
           ? 'owner'
           : token || req.headers.cookie?.match(/(?:^|; )arena=([a-f0-9-]{36})(?:;|$)/)?.[1] || '';
       if (req.method === 'GET' && path === 'state')
-        return send(200, runoff ? runoffState(runoffCard(token)) : state(admin, id, phone));
+        return send(
+          200,
+          sheet ? placementState(sheet) : runoff ? runoffState(runoffCard(token)) : state(admin, id, phone),
+        );
       if (
         req.method !== 'POST' ||
         req.headers['content-type'] !== 'application/json' ||
@@ -315,6 +331,21 @@ function handler(key, phone = false, reserved = false) {
         if (raw.length > 1024) return error('Za długie dane');
       }
       const data = JSON.parse(raw);
+      if (sheet) {
+        const next = placeEntry(JSON.parse(sheet.places), data.slot, data.rank);
+        if (
+          path !== 'place' ||
+          !next ||
+          JSON.stringify(data.places) !== sheet.places ||
+          !sql('UPDATE placements SET places=? WHERE token=? AND places=?').run(
+            JSON.stringify(next),
+            token,
+            sheet.places,
+          ).changes
+        )
+          return error('Karta zmieniła się. Odśwież stronę.', 409);
+        return send(200, placementState(placement(token)));
+      }
       if (runoff) {
         if (!recordRunoff(token, path, data)) return error('Nieaktualna karta', 409);
         return send(200, runoffState(runoffCard(token)));
@@ -395,6 +426,18 @@ if (runoff) {
   const ids = results()
     .slice(0, 5)
     .map((r) => r.id);
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS placements(token TEXT PRIMARY KEY,entries TEXT,places TEXT DEFAULT '[0,0,0,0,0]')`,
+  );
+  if (process.argv.includes('--places')) {
+    const token = randomUUID();
+    sql('INSERT INTO placements(token,entries) VALUES(?,?)').run(
+      token,
+      JSON.stringify(runoffSchedule(ids).slice(10).flat()),
+    );
+    console.log(token);
+    process.exit(0);
+  }
   for (const { id } of invitations())
     sql('INSERT OR IGNORE INTO runoff(voter,token,schedule) VALUES(?,?,?)').run(
       id,
