@@ -1,5 +1,7 @@
 # GigaAM first speech experiment
 
+[Experiment backlog, native benchmarks and upstream review](EXPERIMENTS.md)
+
 Can a change in RNN-T training move the first correct word to 300–500 ms
 after speech starts while preserving transcription quality?
 
