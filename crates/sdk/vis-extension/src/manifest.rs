@@ -198,6 +198,8 @@ fn collect_definitions(
     result: &mut Value,
     definitions: &mut serde_json::Map<String, Value>,
 ) -> Result<()> {
+    // Give each result type the same key with or without serde_json/preserve_order.
+    result.sort_all_objects();
     let Some(Value::Object(local)) = result.as_object_mut().and_then(|row| row.remove("$defs"))
     else {
         return Ok(());

@@ -592,7 +592,9 @@ fn vis_starts_on_its_assigned_port_and_cleans_up_on_term() {
         let (hex, suffix) = revision
             .strip_suffix("-dirty")
             .map_or((revision, ""), |hex| (hex, "-dirty"));
-        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if revision.is_empty() {
+            assert!(data["protocol"]["build"].is_null());
+        } else if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             assert_eq!(
                 data["protocol"]["build"],
                 format!("{}{suffix}", &hex[..hex.len().min(12)])

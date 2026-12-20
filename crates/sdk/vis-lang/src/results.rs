@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+pub use vis_contract::language::Freshness;
 use vis_contract::language::grouped;
 
 macro_rules! shape {
@@ -279,8 +280,9 @@ pub struct TestResult {
     #[serde(default)]
     pub output: String,
     /// Whether the run finished with no failure.
-    #[serde(default)]
     pub is_passed: bool,
+    /// Checkout state during this run, independent of the test verdict.
+    pub freshness: Freshness,
     /// Coverage of the run; absent unless it was asked for.
     #[serde(default)]
     pub coverage: Option<CoverageResult>,
@@ -297,6 +299,7 @@ impl Serialize for TestResult {
             skipped: u32,
             duration_ms: u64,
             is_passed: bool,
+            freshness: Freshness,
             #[serde(serialize_with = "grouped::serialize")]
             failures: &'a [TestFailure],
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -321,6 +324,7 @@ impl Serialize for TestResult {
             skipped: self.skipped,
             duration_ms: self.duration_ms,
             is_passed: self.is_passed,
+            freshness: self.freshness,
             failures: &self.failures,
             output,
             coverage: self.coverage.as_ref(),
@@ -501,6 +505,7 @@ mod tests {
         let wire = serde_json::to_value(&run).unwrap();
         assert!(wire.get("output").is_none());
         assert_eq!(wire["passed"], 3);
+        assert_eq!(wire["freshness"], "unknown");
         assert_eq!(wire["duration_ms"], 50);
         run.output.push_str("\nNo coverage: missing plugin");
         assert!(

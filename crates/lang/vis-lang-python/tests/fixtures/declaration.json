@@ -233,11 +233,20 @@
       "type": "object"
     },
     "sdk_9_3": {
+      "description": "Whether the checkout stayed unchanged for the duration of a test run.",
+      "enum": [
+        "stable",
+        "changed",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "sdk_9_4": {
       "description": "One failing test.",
       "properties": {
         "also": {
           "items": {
-            "$ref": "#/$defs/sdk_9_4"
+            "$ref": "#/$defs/sdk_9_5"
           },
           "type": "array"
         },
@@ -276,7 +285,7 @@
       ],
       "type": "object"
     },
-    "sdk_9_4": {
+    "sdk_9_5": {
       "properties": {
         "line": {
           "format": "uint32",
@@ -1000,7 +1009,7 @@
             "label": "Run Python tests",
             "presenter": "tests"
           },
-          "doc": "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery, nonzero exit and detected changes during the run do not pass. With affected=true, follow local Python imports back to tests. The summary reports full project discovery when dependencies are uncertain.",
+          "doc": "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass. Check freshness separately for checkout changes. With affected=true, follow local Python imports back to tests. The summary reports full project discovery when dependencies are uncertain.",
           "id": "run_tests",
           "parameters": [
             {
@@ -1091,12 +1100,15 @@
               },
               "failures": {
                 "items": {
-                  "$ref": "#/$defs/sdk_9_3"
+                  "$ref": "#/$defs/sdk_9_4"
                 },
                 "type": "array"
               },
+              "freshness": {
+                "$ref": "#/$defs/sdk_9_3",
+                "description": "Checkout state during this run, independent of the test verdict."
+              },
               "is_passed": {
-                "default": false,
                 "description": "Whether the run finished with no failure.",
                 "type": "boolean"
               },
@@ -1135,6 +1147,7 @@
               "failures",
               "output",
               "is_passed",
+              "freshness",
               "coverage"
             ],
             "type": "object"

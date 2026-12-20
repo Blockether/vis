@@ -137,12 +137,13 @@ async fn check(cx: &CallContext, args: &Value) -> Result<Value> {
 async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
     let (root, mut ask) = rooted_ask(cx, "run_tests", args).await?;
     let affected = request::flag(args, "affected");
-    let before = vis_lang::affected(cx).await?;
-    if affected
-        && before.complete
-        && let Some(base) = cx.session_root().await?
-    {
-        request::changed_tests(&mut ask, &base, &before.paths);
+    let base = cx.session_root().await?;
+    let before = vis_lang::affected(cx)
+        .await
+        .ok()
+        .filter(|s| s.token().is_some() && base.as_ref().is_some_and(|dir| root.starts_with(dir)));
+    if affected && let (Some(snapshot), Some(base)) = (&before, &base) {
+        request::changed_tests(&mut ask, base, &snapshot.paths);
     }
     let started = Instant::now();
     let answer = send(
@@ -161,7 +162,7 @@ async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
             json!(names)
         ))
     } else if affected {
-        let reason = if before.complete {
+        let reason = if before.is_some() {
             "namespace dependencies (including test helpers) may be loaded dynamically"
         } else {
             "the change list was incomplete"
@@ -170,23 +171,8 @@ async fn run_tests(cx: &CallContext, args: &Value) -> Result<Value> {
     } else {
         None
     };
-    let stable = vis_lang::affected_since(cx, &before.revision)
-        .await
-        .is_ok_and(|after| {
-            verified(
-                before.complete,
-                &before.revision,
-                after.complete,
-                &after.revision,
-            ) && after.paths.is_empty()
-        });
-    if !stable {
-        mapped.is_passed = false;
-        mapped.output = format!(
-            "Test inputs changed or could not be verified. Rerun on a stable checkout.\n{}",
-            mapped.output
-        );
-    }
+    mapped.freshness =
+        vis_lang::freshness(cx, before.as_ref().and_then(vis_lang::Affected::token)).await;
     // The shared serializer omits runner logs for clean runs. Scope is not a log.
     let mut report = encode(mapped)?;
     if let Some(scope) = scope {

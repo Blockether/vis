@@ -273,20 +273,9 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
 pub fn relevant(code: &str) -> bool {
     code.match_indices("rs.").any(|(i, _)| {
         !code[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')
-            && [
-                "workspace",
-                "check",
-                "format",
-                "run_tests",
-                "build",
-                "repl_eval",
-            ]
-            .iter()
-            .any(|name| {
-                code[i + 3..]
-                    .strip_prefix(name)
-                    .is_some_and(|s| s.trim_start().starts_with('('))
-            })
+            && code[i + 3..]
+                .strip_prefix("repl_eval")
+                .is_some_and(|s| s.trim_start().starts_with('('))
     })
 }
 
@@ -853,7 +842,17 @@ mod tests {
 
     #[test]
     fn automatic_start_is_only_for_rust_work() {
-        assert!(relevant("print(await rs.check())"));
+        assert!(relevant("print(await rs.repl_eval('1'))"));
+        for tool in [
+            "check",
+            "format",
+            "workspace",
+            "run_tests",
+            "build",
+            "affected",
+        ] {
+            assert!(!relevant(&format!("print(await rs.{tool}())")));
+        }
         assert!(!relevant("await rs.repl_status()"));
         assert!(!relevant("await others.check()"));
     }

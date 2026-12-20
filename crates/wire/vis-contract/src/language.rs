@@ -117,6 +117,17 @@ pub struct CoverageResult {
     pub branches_total: u64,
 }
 
+/// Whether the checkout stayed unchanged for the duration of a test run.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Freshness {
+    Stable,
+    Changed,
+    #[default]
+    Unknown,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TestResult {
     pub language: String,
@@ -129,8 +140,8 @@ pub struct TestResult {
     pub failures: Vec<TestFailure>,
     #[serde(default)]
     pub output: String,
-    #[serde(default)]
     pub is_passed: bool,
+    pub freshness: Freshness,
     pub coverage: Option<CoverageResult>,
 }
 
@@ -335,9 +346,10 @@ impl TestResult {
             failed: counts.failed,
             skipped: counts.skipped,
             duration_ms,
-            failures,
             output: output.into(),
-            is_passed: counts.failed == 0,
+            is_passed: counts.total > 0 && counts.failed == 0 && failures.is_empty(),
+            freshness: Freshness::Unknown,
+            failures,
             coverage,
         }
     }

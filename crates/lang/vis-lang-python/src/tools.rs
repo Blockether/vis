@@ -22,7 +22,7 @@ use crate::{errors, project, pytest, repl, ruff};
 /// Method descriptions included in the manifest.
 const FORMAT_DOC: &str = "Format Python with Ruff from the project or PATH.\n\nPass explicit paths to write files, or use dry=true to preview changes. Pass source instead of paths to format text in memory, even when it is empty.";
 const CHECK_DOC: &str = "Check Python with Ruff and an installed project type checker.\n\nFindings keep ruff's own rule codes. Syntax errors and undefined names are reported as errors, and every other rule as a warning. With source, that text is linted under the project's settings, and its findings are reported against `<stdin>`. Source is not type-checked; use paths to check types. This tool does not write fixes.";
-const TEST_DOC: &str = "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery, nonzero exit and detected changes during the run do not pass. With affected=true, follow local Python imports back to tests. The summary reports full project discovery when dependencies are uncertain.";
+const TEST_DOC: &str = "Run pytest under the project's interpreter or system Python 3.12 or newer.\n\nCounts and failures come from the JUnit report pytest writes. With coverage, pytest runs under the project's coverage.py with branches. The result's coverage gives each file's covered lines and branches, and its gaps: the lines and branches that never ran. Read the original JSON with py.read_coverage(report=result['coverage']['report']). Empty discovery and nonzero exit do not pass. Check freshness separately for checkout changes. With affected=true, follow local Python imports back to tests. The summary reports full project discovery when dependencies are uncertain.";
 const AFFECTED_DOC: &str = "Report the gateway's snapshot of changes against HEAD, including untracked files, deletions and both sides of renames. Paths are relative to the session root. An incomplete snapshot must not be used to narrow work.";
 const REFRESH_DOC: &str = "Reload Python source modules in the live interpreter without restarting it. With no modules, find a single loaded module changed since the first eval or last successful refresh. Pass modules in dependency order to reload several explicitly. Existing imports made with `from ... import ...` and existing instances can still point to old code. Refresh never discards REPL globals or restarts the interpreter.";
 const START_DOC: &str = "Start a persistent interpreter for this directory, or keep the live one.\n\nIts globals live between calls. A live REPL is never replaced, because its globals are the work.\n\nWith sync_dependencies enabled, uv or Poetry installs dependencies when project files change. An upgrade installs the newest versions those files allow: a pinned version stays. A live REPL refuses upgrade; stop it first.";
@@ -406,9 +406,9 @@ impl Tool for WatchTool {
 }
 
 fn affected_test_scope(args: &TestArgs) -> Result<(), Error> {
-    if args.affected && (!args.paths.0.is_empty() || !args.keyword.is_empty()) {
+    if args.affected && !args.paths.0.is_empty() {
         return Err(errors::arguments(
-            "affected=true uses project discovery; omit paths and keyword",
+            "affected=true uses project discovery; omit paths",
         ));
     }
     Ok(())
@@ -431,7 +431,10 @@ impl Tool for RunTestsTool {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
             affected_test_scope(&args)?;
-            let before = vis_lang::affected(cx).await.ok().filter(|s| s.complete);
+            let before = vis_lang::affected(cx)
+                .await
+                .ok()
+                .filter(|s| s.token().is_some());
             let workspace = workspace(cx).await?;
             let mut paths = args.paths.0;
             let root = root_of(&workspace, &args.cwd, &paths);
@@ -457,33 +460,11 @@ impl Tool for RunTestsTool {
                 max_failures: args.max_failures,
             };
             let mut result = pytest::run(cx, &options, args.coverage).await?;
-            if let Some(before) = before.filter(|_| root.starts_with(&workspace)) {
-                match vis_lang::affected_since(cx, &before.revision).await {
-                    Ok(after)
-                        if after.complete
-                            && after.paths.is_empty()
-                            && after.revision == before.revision => {}
-                    Ok(after) if after.complete => {
-                        result.is_passed = false;
-                        notes.push("Stale result: files changed during the test run.");
-                    }
-                    Ok(_) => {
-                        result.is_passed = false;
-                        notes.push("Cannot verify the test result: change history was lost during the run.");
-                    }
-                    Err(_) => {
-                        result.is_passed = false;
-                        notes.push(
-                            "Cannot verify the test result: gateway change history is unavailable.",
-                        );
-                    }
-                }
-            } else {
-                notes.push("Unverified: no complete gateway snapshot covers this project.");
-                if args.affected {
-                    result.is_passed = false;
-                }
-            }
+            let token = before
+                .as_ref()
+                .filter(|_| root.starts_with(&workspace))
+                .and_then(vis_lang::Affected::token);
+            result.freshness = vis_lang::freshness(cx, token).await;
             let hint;
             if let Some(coverage) = &result.coverage {
                 hint = if coverage.report.is_empty() {
@@ -753,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn affected_tests_cannot_be_narrowed_by_path_or_keyword() {
+    fn affected_tests_accept_a_keyword_but_not_paths() {
         for (options, allowed) in [
             (json!({"affected": true}), true),
             (
@@ -761,7 +742,7 @@ mod tests {
                 true,
             ),
             (json!({"affected": true, "paths": "test_one.py"}), false),
-            (json!({"affected": true, "k": "one"}), false),
+            (json!({"affected": true, "k": "one"}), true),
             (json!({"paths": "test_one.py", "k": "one"}), true),
         ] {
             let args = vis_extension::decode_args(options).unwrap();

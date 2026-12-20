@@ -357,6 +357,16 @@ fn long_test_logs_keep_the_cause_and_summary_within_budget() {
 }
 
 #[test]
+fn keyword_selects_one_var_in_a_fresh_runner() {
+    let args = json!({"affected":true,"keyword":"x-test/adds"});
+    let ask = request::ask("run_tests", &args, &Plan::default()).unwrap();
+    assert_eq!(ask.arg["vars"], json!(["x-test/adds"]));
+    assert_eq!(ask.arg["fresh"], true);
+    let args = json!({"vars":["one"],"keyword":"two"});
+    assert!(request::ask("run_tests", &args, &Plan::default()).is_err());
+}
+
+#[test]
 fn changed_tests_keep_all_paths_for_the_jvm_to_decide() {
     let mut ask = request::ask("run_tests", &json!({"affected": true}), &Plan::default()).unwrap();
     let root = std::path::Path::new("/repo");

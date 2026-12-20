@@ -155,6 +155,11 @@ fn summary(value: &Value) -> Option<(&'static str, String)> {
         } else if failed && count(value, "failed") == 0 {
             line.push_str("\nTest run did not pass.");
         }
+        match text(value, "freshness").as_str() {
+            "changed" => line.push_str("\nCheckout changed during the test run."),
+            "unknown" => line.push_str("\nCheckout freshness unknown."),
+            _ => {}
+        }
     }
     for row in rows.iter().take(10) {
         append_row(&mut line, row);
@@ -200,6 +205,20 @@ pub fn present(mut value: Value) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn checkout_warnings_leave_the_verdict_alone() {
+        for state in ["stable", "changed", "unknown"] {
+            for passed in [true, false] {
+                let shown = present(
+                    json!({"total":1,"passed":1,"failed":0,"is_passed":passed,"freshness":state}),
+                );
+                assert_eq!(shown["is_passed"], passed);
+                assert_eq!(text(&shown, "text").contains("Checkout"), state != "stable");
+                assert_eq!(text(&shown, "text").contains("did not pass"), !passed);
+            }
+        }
+    }
+
     #[test]
     fn failure_summary_names_the_hidden_field_and_the_failed_stage() {
         for field in ["diagnostics", "failures"] {

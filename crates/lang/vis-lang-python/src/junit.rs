@@ -54,6 +54,7 @@ pub fn result_of(report: &str, output: &str, duration_ms: u64) -> Result<TestRes
         skipped: totals.skipped,
         duration_ms,
         output: output.trim().to_owned(),
+        freshness: vis_lang::Freshness::Unknown,
         is_passed: totals.total > 0 && totals.failed == 0 && totals.failures.is_empty(),
         failures: totals.failures,
         coverage: None,

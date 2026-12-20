@@ -101,7 +101,7 @@
       "label": "Run Clojure tests",
       "presenter": "tests"
     },
-    "doc": "Run the project's own tests, Lazytest or clojure.test, JVM or ClojureScript.\n\nThe project's test command runs in a clean JVM, unless this session already has a REPL for the project, which is reused. The command can use the Cognitect test-runner, Kaocha or Lazytest. Selecting a source file runs its test namespace. A selection that spans both runtimes is refused rather than silently trimmed. Counts are tests, not assertions.\n\nWith `coverage=True`, the tests run once in a clean JVM under the ClojureStorm compiler and Clofidence, never in a live REPL. This needs a deps.edn Lazytest runner and JVM tests. The result's `coverage` gives each file's covered expressions and branches, and its gaps: the code and the branches that never ran. The run also writes `target/coverage/clofidence.json`.\n\nThe tests get the environment variables added by a before hook, when Vis provides hook variables. A live REPL is reused only when it was started with the same variables; otherwise the tests run in a clean JVM.\n\nAffected mode uses a fresh runner so edits to dependencies are visible. If the dependency graph is not known to be complete, the full selected suite runs.",
+    "doc": "Run the project's own tests, Lazytest or clojure.test, JVM or ClojureScript.\n\nThe project's test command runs in a clean JVM, unless this session already has a REPL for the project, which is reused. The command can use the Cognitect test-runner, Kaocha or Lazytest. Selecting a source file runs its test namespace. A selection that spans both runtimes is refused rather than silently trimmed. Counts are tests, not assertions.\n\nWith `coverage=True`, the tests run once in a clean JVM under the ClojureStorm compiler and Clofidence, never in a live REPL. This needs a deps.edn Lazytest runner and JVM tests. The result's `coverage` gives each file's covered expressions and branches, and its gaps: the code and the branches that never ran. The run also writes `target/coverage/clofidence.json`.\n\nThe tests get the environment variables added by a before hook, when Vis provides hook variables. A live REPL is reused only when it was started with the same variables; otherwise the tests run in a clean JVM.\n\nAffected mode uses a fresh runner so edits to dependencies are visible. If the dependency graph is not known to be complete, the full selected suite runs. Check freshness separately from is_passed.",
     "id": "run_tests",
     "parameters": [
       {
@@ -124,6 +124,13 @@
         "default": "",
         "doc": "Project directory; inferred from paths when empty.",
         "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": "",
+        "doc": "Select one exact test name, bare or namespace-qualified. Omit vars.",
+        "name": "keyword",
         "required": false,
         "type": "string"
       },

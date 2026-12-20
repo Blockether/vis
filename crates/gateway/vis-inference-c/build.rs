@@ -50,41 +50,6 @@ fn kernel(name: &str, source: &str, flags: &[&str], defines: &[&str]) {
     build.compile(&format!("tstt_kernels_{name}"));
 }
 
-/// The headers and kernel sources the C files include: a change in any of them rebuilds the library.
-const HEADERS: [&str; 20] = [
-    "d1.h",
-    "d1_tokens.h",
-    "generate.h",
-    "gigaam.inc",
-    "d1_api.h",
-    "llama_pin.h",
-    "d3.h",
-    "d3_tokens.h",
-    "d3_api.h",
-    "kernels.h",
-    "simd.h",
-    "internal.h",
-    "tstt.h",
-    "bert.h",
-    "spm.h",
-    "bpe.h",
-    "kernels.c",
-    "kernels_x86_vnni.c",
-    "kernels_arm64_sdot.c",
-    "kernels_arm64_fp16.c",
-];
-
-/// One line per file: a directory's own mtime does not change when a file inside it is edited.
-fn rerun_lines() {
-    for source in SOURCES {
-        println!("cargo:rerun-if-changed=c/src/{source}");
-    }
-    for source in HEADERS {
-        println!("cargo:rerun-if-changed=c/src/{source}");
-    }
-    println!("cargo:rerun-if-changed=build.rs");
-}
-
 /// The kernel tables for this target, each compiled with its own instruction set flags.
 fn kernel_tables(arch: &str) {
     match arch {
@@ -128,7 +93,9 @@ fn kernel_tables(arch: &str) {
 }
 
 fn main() {
-    rerun_lines();
+    // Cargo scans the directory recursively. A stale file entry forces a rebuild on every run.
+    println!("cargo:rerun-if-changed=c/src");
+    println!("cargo:rerun-if-changed=build.rs");
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let mut lib = base();
     lib.std("c11").include("c/d3-headers");

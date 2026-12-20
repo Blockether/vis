@@ -27,23 +27,49 @@ const NODE_ONLY: &str = "uses Node; runtime='bun' is not supported";
 /// Seconds a run may take unless the caller sets `timeout`.
 const TIMEOUT: f64 = 900.0;
 
-/// Run the project's own test runner in `root` and count its report.
-///
-/// `runtime` is already resolved to `node` or `bun`; `args` are the canonical
-/// tool arguments, whose `runtime` key still tells `auto` from a request.
-///
-/// The Node that the project pins runs the tests, and its directory comes first
-/// on `PATH`, so that Jest and Vitest use it too.
-pub async fn run(cx: &CallContext, root: &Path, args: &Value, runtime: &str) -> Result<TestResult> {
-    let options = Options::parse(args)?;
+/// Snapshot before selecting files and keep a runner failure even if history expires.
+pub async fn tests(
+    cx: &CallContext,
+    base: &Path,
+    root: &Path,
+    args: &Value,
+    runtime: &str,
+) -> Result<Value> {
+    let mut options = Options::parse(args)?;
     let name = plan(root, &options, runtime)?;
+    let before = vis_lang::affected(cx)
+        .await
+        .ok()
+        .filter(|s| s.token().is_some() && root.starts_with(base));
+    let note = if args["affected"] == true {
+        Some(options.select(base, root, name, before.as_ref()))
+    } else {
+        None
+    };
+    let mut result = run(cx, root, &options, runtime, name).await?;
+    result.freshness =
+        vis_lang::freshness(cx, before.as_ref().and_then(vis_lang::Affected::token)).await;
+    let mut shown = vis_lang::present(vis_extension::encode_result(result)?);
+    if let Some(note) = note {
+        shown["text"] = format!("{}\n{note}", text(&shown, "text")).into();
+    }
+    Ok(shown)
+}
+
+async fn run(
+    cx: &CallContext,
+    root: &Path,
+    options: &Options,
+    runtime: &str,
+    name: &str,
+) -> Result<TestResult> {
     crate::repl::warm(cx, root).await;
     let scratch = Scratch::new(cx, "tests").await?;
     let junit = matches!(name, "node" | "bun");
     let report = scratch
         .path()
         .join(if junit { "report.xml" } else { "report.json" });
-    let mut argv = argv(root, name, &options, &report)?;
+    let mut argv = argv(root, name, options, &report)?;
     // Jest and Vitest run Node themselves, so the selected one goes first on PATH.
     let launch = runtime::launch(cx, root, runtime).await?;
     if name == "node" {
@@ -97,6 +123,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value, runtime: &str) -> 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
     paths: Vec<String>,
+    related: bool,
     keyword: String,
     max_failures: i64,
     timeout: Duration,
@@ -105,6 +132,58 @@ struct Options {
 }
 
 impl Options {
+    fn select(
+        &mut self,
+        base: &Path,
+        root: &Path,
+        name: &str,
+        before: Option<&vis_lang::Affected>,
+    ) -> &'static str {
+        let Some(snapshot) = before else {
+            return "Full discovery (incomplete checkout snapshot).";
+        };
+        let mut files = Vec::new();
+        let mut tests_only = true;
+        for path in &snapshot.paths {
+            let file = base.join(path);
+            let Ok(relative) = file.strip_prefix(root) else {
+                return "Full discovery (changes outside the project).";
+            };
+            let stem = relative
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let test = stem.ends_with(".test") || stem.ends_with(".spec");
+            if !matches!(
+                file.extension().and_then(|s| s.to_str()),
+                Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts")
+            ) || !file.file_exists()
+                || (!test
+                    && (!relative.starts_with("src")
+                        || stem.ends_with(".config")
+                        || stem.ends_with(".d")
+                        || stem.to_ascii_lowercase().contains("setup")))
+            {
+                return "Full discovery (deleted file, configuration or shared input).";
+            }
+            tests_only &= test;
+            files.push(format!("./{}", relative.to_string_lossy()));
+        }
+        if files.is_empty() {
+            return "Full discovery (no changed paths).";
+        }
+        if matches!(name, "vitest" | "jest") {
+            self.related = true;
+            self.paths = files;
+            "Selected related tests using the runner's import graph."
+        } else if tests_only {
+            self.paths = files;
+            "Selected changed test files."
+        } else {
+            "Full discovery (the runner has no import graph)."
+        }
+    }
+
     fn parse(args: &Value) -> Result<Self> {
         let max_failures = match args.get("max_failures") {
             None | Some(Value::Null) => 0,
@@ -115,8 +194,13 @@ impl Options {
         if max_failures < 0 {
             return Err(fault("max_failures must be a nonnegative integer"));
         }
+        let paths = paths(args);
+        if args["affected"] == true && !paths.is_empty() {
+            return Err(fault("affected=true selects test files; omit paths"));
+        }
         Ok(Self {
-            paths: paths(args),
+            paths,
+            related: false,
             keyword: text(args, "keyword").to_owned(),
             max_failures,
             timeout: crate::timeout(args, TIMEOUT)?,
@@ -245,6 +329,9 @@ fn jest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<String
     if !options.keyword.is_empty() {
         argv.extend(["-t".to_owned(), options.keyword.clone()]);
     }
+    if options.related {
+        argv.push("--findRelatedTests".into());
+    }
     argv.extend(options.paths.iter().cloned());
     Ok(argv)
 }
@@ -262,6 +349,10 @@ fn vitest_argv(root: &Path, options: &Options, report: &Path) -> Result<Vec<Stri
     }
     if !options.keyword.is_empty() {
         argv.extend(["-t".to_owned(), options.keyword.clone()]);
+    }
+    if options.related {
+        argv[1] = "related".into();
+        argv.push("--run".into());
     }
     argv.extend(options.paths.iter().cloned());
     Ok(argv)
@@ -753,6 +844,7 @@ fn result(
         failed,
         skipped,
         duration_ms,
+        freshness: vis_lang::Freshness::Unknown,
         is_passed: total > 0 && failed == 0 && failures.is_empty(),
         failures,
         output,
@@ -1162,6 +1254,58 @@ Error [ERR_TEST_FAILURE]: 2 == 3
         );
         let refused = message(chosen(declared.path(), "bun", "bun").expect_err("a refusal"));
         assert!(refused.contains("vitest uses Node; runtime='bun' is not supported"));
+    }
+
+    #[test]
+    fn affected_uses_the_runner_graph_or_widens_and_keeps_the_keyword() {
+        let project = Project::new("{}");
+        let root = project.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        let mut before = vis_lang::Affected {
+            revision: "start".into(),
+            sequence: 1,
+            complete: true,
+            paths: vec!["src/a.ts".into()],
+        };
+        std::fs::write(root.join("src/a.ts"), "").unwrap();
+        assert!(options(json!({"paths": "x", "affected": true})).is_err());
+        for name in ["vitest", "jest", "node", "bun"] {
+            let mut selected = options(json!({"affected":true,"keyword":"works"})).unwrap();
+            selected.select(root, root, name, Some(&before));
+            assert_eq!(selected.keyword, "works");
+            let graph = matches!(name, "vitest" | "jest");
+            assert_eq!(selected.related, graph);
+            assert_eq!(!selected.paths.is_empty(), graph);
+            if graph {
+                let bin = root.join("node_modules/.bin");
+                std::fs::create_dir_all(&bin).unwrap();
+                std::fs::write(bin.join(name), "").unwrap();
+                let args = argv(root, name, &selected, &root.join("report")).unwrap();
+                assert!(args.contains(&"works".into()));
+                assert!(
+                    args.contains(
+                        &if name == "vitest" {
+                            "related"
+                        } else {
+                            "--findRelatedTests"
+                        }
+                        .into()
+                    )
+                );
+                assert!(args.contains(&"./src/a.ts".into()));
+            }
+        }
+        std::fs::write(root.join("one.test.js"), "").unwrap();
+        before.paths = vec!["one.test.js".into()];
+        let mut selected = Options::default();
+        selected.select(root, root, "node", Some(&before));
+        assert_eq!(selected.paths, ["./one.test.js"]);
+        for path in ["package.json", "src/deleted.ts"] {
+            before.paths = vec![path.into()];
+            let mut selected = Options::default();
+            selected.select(root, root, "vitest", Some(&before));
+            assert!(selected.paths.is_empty());
+        }
     }
 
     #[test]

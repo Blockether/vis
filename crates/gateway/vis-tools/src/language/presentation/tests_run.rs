@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
-use vis_contract::language::{CoverageResult, FileCoverage, GapKind, TestFailure, TestResult};
+use vis_contract::language::{
+    CoverageResult, FileCoverage, Freshness, GapKind, TestFailure, TestResult,
+};
 
 use super::{
     MAX_FINDINGS, MAX_ROWS, MAX_SECTIONS, basename, checks, clip, code, count, flat, line,
@@ -329,6 +331,22 @@ fn run_failure(result: &TestResult) -> Option<&TestFailure> {
 }
 
 pub fn test_presentation(label: &str, result: &TestResult) -> Value {
+    let mut card = test_card(label, result);
+    let note = match result.freshness {
+        Freshness::Stable => return card,
+        Freshness::Changed => "Checkout changed",
+        Freshness::Unknown => "Checkout freshness unknown",
+    };
+    put(&mut card, "aside", json!(note));
+    if result.is_passed
+        && let Some(fields) = card.as_object_mut()
+    {
+        fields.remove("verdict");
+    }
+    card
+}
+
+fn test_card(label: &str, result: &TestResult) -> Value {
     // The run itself failed: its name joins the head line and its reason is the body.
     if let Some(failure) = run_failure(result) {
         let name = line(&failure.test, 128);

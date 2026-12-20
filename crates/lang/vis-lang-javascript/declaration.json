@@ -2,7 +2,7 @@
   "contract_version": 2,
   "name": "vis-lang-javascript",
   "description": "JavaScript and TypeScript formatting, checks, tests and a managed REPL for Node.js and Bun.",
-  "prompt": "JavaScript and TypeScript tools, not shell (signatures: doc(name)):\n- Format -> js.format (paths write; dry=True previews; source stays in memory)\n- Lint and check types -> js.check (ESLint, Biome, tsc; never fixes)\n- Test -> js.run_tests (declared Vitest or Jest, else bun test or node:test)\n- Evaluate -> js.repl_eval; js.repl_start first when the project is not recognized\n- REPL persists between calls -> js.repl_status to check, js.repl_stop to end",
+  "prompt": "JavaScript and TypeScript tools, not shell (signatures: doc(name)):\n- Format -> js.format (paths write; dry=True previews; source stays in memory)\n- Lint and check types -> js.check (ESLint, Biome, tsc; never fixes)\n- Test -> js.run_tests (Vitest, Jest, bun test or node:test). Use js.affected for changed paths, affected=True for related tests and keyword for test names. Check freshness separately from is_passed.\n- Evaluate -> js.repl_eval; js.repl_start first when the project is not recognized\n- REPL persists between calls -> js.repl_status to check, js.repl_stop to end",
   "category": "tools",
   "alias": "js",
   "permissions": {
@@ -101,6 +101,51 @@
         },
         {
           "activity": {
+            "label": "Find JavaScript changes",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Snapshot changes against HEAD, including untracked files, deletions and both sides of renames. Paths are session-relative; cwd filters by project. The revision covers the entire session root.",
+          "id": "affected",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Only include paths under this project. Empty includes the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "type": "object",
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "revision": {
+                "type": "string"
+              },
+              "sequence": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "complete",
+              "paths",
+              "revision",
+              "sequence"
+            ]
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
             "label": "Run JavaScript tests",
             "presenter": "tests"
           },
@@ -130,6 +175,13 @@
               "name": "keyword",
               "required": false,
               "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Select related tests from checkout changes. Vitest and Jest use their import graphs. Bun and Node narrow only changed test files. Uncertain changes use full discovery. Omit paths. The keyword filter still applies.",
+              "name": "affected",
+              "required": false,
+              "type": "boolean"
             },
             {
               "default": 0,

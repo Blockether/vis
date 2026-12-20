@@ -106,6 +106,16 @@ describe('canonical Activity admission across SDK, engine and surfaces', () => {
 
 describe("one form's Activity read off the wire", () => {
 
+  it('keeps the checkout warning separate from a passing test count', () => {
+    const run = activityProjection('succeeded');
+    const presentation = {
+      headline: 'Rust', summary: '1 passed', aside: 'Checkout changed',
+      content: [{ type: 'tally', segments: [{ label: 'passed', count: 1, tone: 'ok' }], total: 1 }],
+    };
+    const receipt = { ...run, rows: [{ ...run.rows[0], presentation }] };
+    expect(activityProjectionFromWire(receipt)?.rows[0].presentation).toEqual(presentation);
+  });
+
   it('reads a generic handle receipt without replacing its invocation identities', () => {
     const projection = activityProjection('succeeded');
     const row = { ...projection.rows[0], handle_id: 'compare-7' };

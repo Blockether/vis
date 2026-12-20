@@ -74,7 +74,7 @@ def test_aba():
 ''')
 before = await py.affected()
 r = await py.run_tests(paths=[str(aba)])
-assert r['passed'] == 1 and not r['is_passed'] and 'changed during' in r['text'], r
+assert r['passed'] == 1 and r.is_passed and r.freshness == 'changed' and 'changed during' in r['text'], r
 changes = await py.watch_changes(revision=before['revision'], timeout=0.5)
 assert changes['complete'] and 'refresh_sample.py' in changes['paths'], changes
 assert changes['sequence'] > before['sequence'] and changes['revision'] != before['revision'], changes
@@ -170,7 +170,7 @@ plugin.unlink()
 mutator = Path('test_mutator.py')
 mutator.write_text("def test_change(): open('changed.py', 'w').write('x = 1')")
 r = await py.run_tests(paths=[str(mutator)])
-assert not r['is_passed'] and 'changed during' in r['text'], r
+assert r.is_passed and r.freshness == 'changed' and 'changed during' in r['text'], r
 mutator.unlink()
 Path('changed.py').unlink()
 other = Path('test_other.py')

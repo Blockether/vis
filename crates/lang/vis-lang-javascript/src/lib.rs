@@ -26,6 +26,17 @@ impl Tool for Method {
                 return encode_result(format::run(cx, &base, &args).await?).map(vis_lang::present);
             }
             let cwd = text(&args, "cwd");
+            if self.0 == "affected" {
+                let mut snapshot = vis_lang::affected(cx).await?;
+                if !cwd.is_empty() {
+                    let root = base.join(cwd).real()?;
+                    if !root.starts_with(&base) || !root.dir_exists() {
+                        return Err(fault("cwd must be a directory in the session"));
+                    }
+                    snapshot.paths.retain(|p| base.join(p).starts_with(&root));
+                }
+                return encode_result(snapshot);
+            }
             if matches!(self.0, "check" | "run_tests") {
                 let first = args["paths"]
                     .as_str()
@@ -51,8 +62,7 @@ impl Tool for Method {
                         .map(vis_lang::present);
                 }
                 let selected = runtime::select(&root, text(&args, "runtime"))?;
-                return encode_result(runner::run(cx, &root, &args, selected).await?)
-                    .map(vis_lang::present);
+                return runner::tests(cx, &base, &root, &args, selected).await;
             }
             let root = base.join(cwd).real()?;
             if self.0 == "repl_eval" && args["code"].is_string() {
@@ -114,6 +124,7 @@ pub fn extension() -> Extension {
     [
         "check",
         "format",
+        "affected",
         "run_tests",
         "repl_start",
         "repl_status",

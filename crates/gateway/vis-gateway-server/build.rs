@@ -27,6 +27,13 @@ fn main() {
     if env::var_os("VIS_BUILD_ID").is_some() {
         return;
     }
+    println!("cargo:rerun-if-env-changed=CI");
+    // Local checks share a checkout whose HEAD moves between builds.
+    // Installed dev binaries use the release profile.
+    if env::var("PROFILE").as_deref() == Ok("debug") && env::var_os("CI").is_none() {
+        println!("cargo:rustc-env=VIS_BUILD_ID=");
+        return;
+    }
     // Watch HEAD and its ref, including the linked-worktree layout.
     watch_git_path("HEAD");
     watch_git_path("packed-refs");

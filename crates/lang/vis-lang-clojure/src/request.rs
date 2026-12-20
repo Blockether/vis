@@ -45,7 +45,7 @@ pub fn ask(id: &str, args: &Value, plan: &Plan<'_>) -> Result<Ask> {
     match id {
         "format" => format(args, plan),
         "check" => Ok(check(args)),
-        "run_tests" => Ok(run_tests(args)),
+        "run_tests" => run_tests(args),
         "repl_start" => Ok(repl_start(args)),
         "repl_refresh" => Ok(Ask::repl(
             "refresh",
@@ -130,7 +130,7 @@ pub fn changed_tests(ask: &mut Ask, base: &std::path::Path, paths: &[String]) {
 }
 
 /// The project's tests, keeping a margin of its own limit to answer in.
-fn run_tests(args: &Value) -> Ask {
+fn run_tests(args: &Value) -> Result<Ask> {
     let paths = list(args, "paths");
     let mut arg = Map::new();
     if flag(args, "affected") {
@@ -145,6 +145,12 @@ fn run_tests(args: &Value) -> Ask {
             arg.insert(key.into(), json!(values));
         }
     }
+    if let Some(keyword) = text(args, "keyword").filter(|name| !name.is_empty()) {
+        if arg.contains_key("vars") || keyword.trim().is_empty() {
+            return invalid("Give a test name as keyword or supply vars");
+        }
+        arg.insert("vars".into(), json!([keyword]));
+    }
     if let Some(build) = text(args, "build").filter(|text| !text.is_empty()) {
         arg.insert("build".into(), json!(build));
     }
@@ -155,7 +161,7 @@ fn run_tests(args: &Value) -> Ask {
         );
     }
     arg.insert("timeout_ms".into(), json!(answer_ms(timeout_s(args))));
-    Ask::new("test", Value::Object(arg))
+    Ok(Ask::new("test", Value::Object(arg)))
 }
 
 /// Milliseconds a test call runs for, given its own limit.

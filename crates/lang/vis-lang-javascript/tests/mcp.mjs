@@ -96,7 +96,10 @@ assert report['changed']==['input.ts'] and report['is_written'],report`);
  const sample = runtime==='bun' ? `require('bun:test').test` : `require('node:test')`;
  const fixture = n=>writeFileSync(join(project,'one.test.js'),`${sample}('two',()=>require('node:assert').equal(1+1,${n}));`);
  fixture(2);
- await run(`report=await js.run_tests(cwd='${runtime}',runtime='${runtime}')
+ await run(`snapshot=await js.affected(cwd='${runtime}')
+assert 'complete' in snapshot,snapshot
+report=await js.run_tests(cwd='${runtime}',runtime='${runtime}',affected=True,keyword='two')
+assert report.freshness in ('stable','changed','unknown'),report
 assert report['is_passed'] and report['passed']==1,report
 assert isinstance(report['text'],str) and report['text'].strip(),report
 print('${runtime} test ms',report['duration_ms'])`);

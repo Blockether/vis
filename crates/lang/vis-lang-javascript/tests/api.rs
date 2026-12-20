@@ -23,6 +23,7 @@ fn declaration_names_the_js_tools_without_implementations() {
         [
             "check",
             "format",
+            "affected",
             "run_tests",
             "repl_start",
             "repl_status",

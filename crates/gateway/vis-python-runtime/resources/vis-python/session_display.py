@@ -319,6 +319,8 @@ def tests(value):
     clock = duration(value.get("duration_ms"))
     if clock:
         parts.append(clock)
+    if value.get("freshness") in ("changed", "unknown"):
+        parts.append(f"checkout {value['freshness']}")
     lines = [SEPARATOR.join(parts)]
     failures = value.get("failures")
     if isinstance(failures, list) and failures:

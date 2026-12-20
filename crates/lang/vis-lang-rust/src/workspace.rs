@@ -30,6 +30,8 @@ struct Member {
     manifest: String,
     edition: String,
     libraries: Vec<String>,
+    /// Test target roots relative to the workspace root.
+    test_paths: Vec<String>,
     features: Vec<String>,
     dependencies: Vec<String>,
 }
@@ -63,6 +65,23 @@ fn libraries(pkg: &Value) -> impl Iterator<Item = &str> {
         })
         .filter_map(|t| t["name"].as_str())
 }
+/// Only target roots identify a test binary. Modules can be shared.
+pub(crate) fn test_targets(pkg: &Value) -> impl Iterator<Item = (&Path, String)> {
+    items(&pkg["targets"]).filter_map(|target| {
+        if target["test"] != true {
+            return None;
+        }
+        let name = target["name"].as_str()?;
+        let flag = match target["kind"][0].as_str()? {
+            "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" => "--lib".into(),
+            "bin" => format!("--bin={name}"),
+            "test" => format!("--test={name}"),
+            _ => return None,
+        };
+        Some((Path::new(target["src_path"].as_str()?), flag))
+    })
+}
+
 fn alias(dep: &Value) -> Option<&str> {
     dep["rename"].as_str().or_else(|| dep["name"].as_str())
 }
@@ -81,7 +100,7 @@ impl Tool for WorkspaceTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<WorkspaceArgs, Workspace>(
             self.id(),
-            "List Cargo members, library names, editions, dependencies, features and active compiler.",
+            "List Cargo members, test target paths relative to the workspace root, library names, editions, dependencies, features and active compiler.",
             json!({"label":"Inspect Rust workspace","presenter":"generic"}),
             "verification",
         )
@@ -101,6 +120,12 @@ impl Tool for WorkspaceTool {
                     manifest: text(&pkg["manifest_path"]),
                     edition: text(&pkg["edition"]),
                     libraries: libraries(pkg).map(str::to_owned).collect(),
+                    test_paths: test_targets(pkg)
+                        .filter_map(|(path, _)| {
+                            let root = meta["workspace_root"].as_str()?;
+                            Some(path.strip_prefix(root).ok()?.to_string_lossy().into_owned())
+                        })
+                        .collect(),
                     features: pkg["features"]
                         .as_object()
                         .into_iter()

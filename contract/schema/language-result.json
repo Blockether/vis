@@ -484,6 +484,10 @@
         "is_passed": {
           "type": "boolean"
         },
+        "freshness": {
+          "type": "string",
+          "enum": ["stable", "changed", "unknown"]
+        },
         "coverage": {
           "anyOf": [
             {
@@ -502,7 +506,9 @@
         "failed",
         "skipped",
         "duration_ms",
-        "failures"
+        "failures",
+        "is_passed",
+        "freshness"
       ]
     },
     "build_artifact": {

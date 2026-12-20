@@ -45,7 +45,7 @@ pub(crate) async fn plan(cx: &CallContext, cwd: &Path) -> Result<Plan, Error> {
         sequence,
         paths,
         complete,
-    } = vis_lang::affected(cx).await?;
+    } = vis_lang::affected(cx).await.unwrap_or_default();
     let mut plan = Plan {
         revision,
         sequence,
@@ -55,7 +55,8 @@ pub(crate) async fn plan(cx: &CallContext, cwd: &Path) -> Result<Plan, Error> {
         packages: Vec::new(),
         reason: "",
     };
-    if !plan.complete {
+    if !plan.complete || plan.revision.is_empty() {
+        plan.complete = false;
         plan.widen("The checkout snapshot is incomplete.");
         return Ok(plan);
     }
@@ -76,7 +77,7 @@ pub(crate) async fn plan(cx: &CallContext, cwd: &Path) -> Result<Plan, Error> {
     Ok(plan)
 }
 
-async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Option<Value>, Error> {
+pub(crate) async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Option<Value>, Error> {
     let result = run(cx, METADATA).cwd(cwd).await?;
     Ok(result
         .is_ok()
@@ -97,7 +98,7 @@ pub(crate) async fn covers_project(cx: &CallContext, cwd: &Path) -> Result<bool,
         .is_some_and(|meta| covered(&meta, &root)))
 }
 
-fn covered(meta: &Value, root: &Path) -> bool {
+pub(crate) fn covered(meta: &Value, root: &Path) -> bool {
     let inside = |v: &Value| v.as_str().is_some_and(|s| Path::new(s).starts_with(root));
     inside(&meta["workspace_root"])
         && meta["packages"].as_array().is_some_and(|pkgs| {
@@ -142,15 +143,40 @@ fn conventional(pkg: &Value, dir: &Path, budget: &mut u64) -> Option<()> {
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             *budget = budget.checked_sub(attr.len())?;
             let code = std::fs::read_to_string(path).ok()?;
-            if ["include", "path", "../", "..\\"]
-                .iter()
-                .any(|pattern| code.contains(pattern))
-            {
+            if external_input(&code) {
                 return None;
             }
         }
     }
     Some(())
+}
+
+// Ignore prose and ordinary identifiers. Keep macro aliases, path attributes
+// and literals pointing outside the source tree conservative.
+fn external_input(code: &str) -> bool {
+    use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
+    let mut pos = 0;
+    let mut path = false;
+    for token in tokenize(code, FrontmatterAllowed::No) {
+        let start = pos;
+        pos += token.len as usize;
+        if matches!(
+            token.kind,
+            TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
+        ) {
+            continue;
+        }
+        let word = code[start..pos].trim_start_matches("r#");
+        if matches!(word, "include" | "include_bytes" | "include_str")
+            || (path && word == "=")
+            || word.contains("../")
+            || word.contains("..\\")
+        {
+            return true;
+        }
+        path = word == "path";
+    }
+    false
 }
 
 impl Plan {
@@ -219,14 +245,18 @@ fn packages(meta: &Value, root: &Path, paths: &[String]) -> Option<Vec<String>> 
             }
         }
     }
-    let mut budget = 32 * 1024 * 1024;
-    for pkg in meta["packages"].as_array()? {
-        if pkg["source"].is_null() && !marked.contains(pkg["id"].as_str()?) {
-            conventional(
-                pkg,
-                Path::new(pkg["manifest_path"].as_str()?).parent()?,
-                &mut budget,
-            )?;
+    // Only a workspace that declares all cross-crate Rust inputs as Cargo
+    // dependencies can skip inspecting the packages it omits.
+    if meta["metadata"]["vis"]["cargo-source-graph"] != true {
+        let mut budget = 32 * 1024 * 1024;
+        for pkg in meta["packages"].as_array()? {
+            if pkg["source"].is_null() && !marked.contains(pkg["id"].as_str()?) {
+                conventional(
+                    pkg,
+                    Path::new(pkg["manifest_path"].as_str()?).parent()?,
+                    &mut budget,
+                )?;
+            }
         }
     }
     Some(
@@ -319,7 +349,6 @@ impl Tool for ToolImpl {
         Box::pin(async move {
             let args: Args = vis_extension::decode_args(given)?;
             let cwd = directory(cx, &args.cwd).await?;
-            vis_lang::acquire_build(cx, false).await?;
             crate::encoded(plan(cx, &cwd).await?)
         })
     }
@@ -387,6 +416,12 @@ mod tests {
         assert_eq!(scope().unwrap(), ["a"]);
         fs::write(
             root.join("b/src/lib.rs"),
+            "// include! path ../\npub fn path() {}",
+        )
+        .unwrap();
+        assert_eq!(scope().unwrap(), ["a"]);
+        fs::write(
+            root.join("b/src/lib.rs"),
             r#"include!("../../a/src/lib.rs");"#,
         )
         .unwrap();
@@ -417,6 +452,19 @@ mod tests {
                 {"id":"c","dependencies":["b"]},{"id":"independent","dependencies":[]}
             ]}
         })
+    }
+
+    #[test]
+    fn explicit_source_graph_only_covers_conventional_rust_sources() {
+        let mut meta = graph();
+        meta["packages"][3]["targets"] =
+            json!([{"src_path":"/r/other/build.rs","kind":["custom-build"]}]);
+        let select = |meta: &Value, path: &str| packages(meta, Path::new("/r"), &[path.into()]);
+        assert_eq!(select(&meta, "a/src/lib.rs"), None);
+        meta["metadata"] = json!({"vis":{"cargo-source-graph":true}});
+        assert_eq!(select(&meta, "a/src/lib.rs").unwrap(), ["a", "c"]);
+        assert_eq!(select(&meta, "a/build.rs"), None);
+        assert_eq!(select(&meta, "Cargo.toml"), None);
     }
 
     #[test]
