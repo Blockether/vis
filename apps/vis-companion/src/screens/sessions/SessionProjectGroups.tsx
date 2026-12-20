@@ -315,7 +315,7 @@ function getProjectLayout(
         page={shownGroupPage}
         pageCount={groupPageCount}
         onPage={setGroupPage}
-        label={`${project} groups`}
+        label={`${project} Private Spaces`}
       />
     ) : null;
   // A HEADER SAYS ONLY THAT SOMETHING IS NEW. Work running is the normal state and

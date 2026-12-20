@@ -55,7 +55,7 @@ export function useGroupMenu(
   }: ReturnType<typeof useSelectionScope>,
   { selectedIds, selecting, clearPicks, exitSelectMode }: ReturnType<typeof getRowSelection>,
 ) {
-  // Group names edit in their bands; the sheet holds only actions that need a choice.
+  // Private Space names edit in their bands; the sheet holds only actions that need a choice.
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
   const [menu, setMenu] = useState<ReturnType<typeof placeMenu>>(null);
@@ -120,9 +120,9 @@ export function useGroupMenu(
           : null;
       setFailure(
         errorType === 'session-busy'
-          ? 'A session in this group is still active. Archive it once its turn is done.'
+          ? 'A session in this Space is still active. Archive it once its turn is done.'
           : failed instanceof GatewayError && failed.status === 409
-            ? 'This project already has a group with that name.'
+            ? 'This project already has a Space with that name.'
             : 'That did not reach the machine. Try again.',
       );
     }

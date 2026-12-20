@@ -7,7 +7,8 @@ operation names and result types.
   and annotations from `main`, sometimes ahead of PyPI)
 - [OpenAPI for other languages](index.md#build-in-any-language)
 
-Import response types from `blockether.vis.types`.
+Import response types from `blockether.vis.types`. For Private Spaces, use the
+[local `Group` API](sessions-api.md#organize-sessions-into-private-spaces).
 
 ## Install the SDK
 

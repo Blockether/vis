@@ -75,12 +75,12 @@ The `/` list shows skills when you search by name.
 
 ## Control availability
 
-Under **Skills** in global, project, group, or session settings, switch off a skill to hide
+Under **Skills** in global, project, Private Space, or session settings, switch off a skill to hide
 it from lists, prompts, and `doc()` and stop its slash command from expanding.
 
 | Setting | Effect |
 |---|---|
-| **Use inherited value** | Restores the parent setting. Global applies without a more specific [override](configuration.md#project-group-and-session-settings). |
+| **Use inherited value** | Restores the parent setting. Global applies without a more specific [override](configuration.md#project-private-space-and-session-settings). |
 | Bundled skill | Follows the extension's Auto, On, or Off setting. Switch off the extension to disable it. |
 
 Existing conversation text stays. Use the [process jail](jail.md) to limit file access.

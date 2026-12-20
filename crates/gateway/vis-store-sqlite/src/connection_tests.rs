@@ -297,6 +297,7 @@ fn upgrades_old_iteration_layout_without_rewriting_rows() {
 
 #[test]
 fn upgrade_preserves_local_and_explicit_ownership_and_history() {
+    use vis_store::NavigationStore as _;
     let temp = Temp::new();
     let db = legacy_turn_store(&temp);
     let root = temp.0.join("project");
@@ -312,7 +313,7 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
          UPDATE session_soul SET owner_id='local',project_id='original',group_id='group'
              WHERE id='session';
          INSERT INTO session_soul(id,owner_id,project_id,created_at)
-             VALUES('other','explicit','separate',2);",
+             VALUES('other','explicit','separate',2),('loose','explicit',NULL,3);",
     )
     .unwrap();
     db.execute("UPDATE project SET root=?1", [path]).unwrap();
@@ -340,11 +341,94 @@ fn upgrade_preserves_local_and_explicit_ownership_and_history() {
     for _ in 0..2 {
         let store = SqliteStore::open(&temp.0).unwrap();
         assert_eq!(store.read(snapshot).unwrap(), before);
+        assert!(store.session_set_group("other", Some("group")).is_err());
+        assert!(
+            store
+                .session_set_project("session", Some("separate"))
+                .is_err()
+        );
+        assert!(
+            store
+                .project_reorder_sessions("missing", &["loose".into()], true)
+                .is_err()
+        );
+        store
+            .project_reorder_sessions("original", &["other".into(), "loose".into()], true)
+            .unwrap();
+        assert_eq!(store.project_session_ids("original").unwrap(), ["session"]);
+        assert_eq!(store.read(snapshot).unwrap(), before);
         assert_eq!(
             store.session_reinspections("session").unwrap()["photo"],
             serde_json::json!({"turn_id":"a","iteration":1})
         );
     }
+}
+
+#[test]
+fn private_space_history_stays_with_its_original_space_after_restart() {
+    use vis_store::{CouncilPage, CouncilStore as _, NavigationStore as _, NewCouncilEntry};
+
+    let temp = Temp::new();
+    let db = legacy_turn_store(&temp);
+    db.execute_batch(
+        "INSERT INTO project(id,owner_id,name,created_at) VALUES('p','local','Project',1);
+         INSERT INTO session_group(id,project_id,name,color,created_at,archived_at) VALUES
+             ('a','p','Original','blue',1,NULL),('b','p','Empty','amber',2,NULL),
+             ('c','p','Archive','blue',3,4);
+         UPDATE session_soul SET project_id='p',group_id='a' WHERE id='session';
+         INSERT INTO council_entry(id,group_id,author_sid,activation_id,title,content,created_at,idempotency_key,fingerprint)
+             VALUES(7,'a','session','active','Topic','Question',1,'root','root');",
+    )
+    .unwrap();
+    drop(db);
+    let open = || {
+        let store = SqliteStore::open(&temp.0).unwrap();
+        let root = store.council_get(7).unwrap().unwrap();
+        assert_eq!(root.content, "Question");
+        assert_eq!(root.thread_id, 7);
+        assert_eq!(root.group_id.as_deref(), Some("a"));
+        (store, root)
+    };
+    let (store, root) = std::thread::scope(|s| {
+        let other = s.spawn(open);
+        let opened = open();
+        assert_eq!(other.join().unwrap().1, opened.1);
+        opened
+    });
+    let entry = NewCouncilEntry {
+        group_id: Some("a".into()),
+        author_session_id: "session".into(),
+        activation_id: "active".into(),
+        source: "host".into(),
+        thread_id: Some(root.entry_id),
+        content: "Answer".into(),
+        idempotency_key: "reply".into(),
+        fingerprint: "reply".into(),
+        ..Default::default()
+    };
+    let reply = store.council_insert(&entry, &[], false).unwrap().entry;
+    store.session_set_group("session", Some("b")).unwrap();
+    drop(store);
+    let verify = || {
+        use vis_store::ArchiveFilter;
+        let store = SqliteStore::open(&temp.0).unwrap();
+        let groups = |filter| store.group_list(Some("p"), filter).unwrap();
+        let live = groups(ArchiveFilter::Exclude);
+        assert_eq!(live.len(), 2);
+        assert!(live.iter().any(|g| g.id == "a" && g.session_count == 0));
+        assert!(live.iter().any(|g| g.id == "b" && g.session_count == 1));
+        let archived = groups(ArchiveFilter::Only);
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].id, "c");
+        let page = |gid| store.council_page(gid, None, false, 0, 10).unwrap();
+        assert_eq!(
+            page("a"),
+            CouncilPage::Entries(vec![root.clone(), reply.clone()])
+        );
+        assert_eq!(page("b"), CouncilPage::Entries(vec![]));
+    };
+    verify();
+    verify();
 }
 
 #[test]

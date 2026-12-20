@@ -1,4 +1,4 @@
-"""Council operations for a group of Vis sessions."""
+"""Council operations within the selected session scope."""
 
 from __future__ import annotations
 
@@ -117,11 +117,11 @@ def _timeline(raw: Any, maker: Maker) -> AgentsTimeline:
 
 
 class Council(Entity):
-    """A group in which sessions can exchange messages and work."""
+    """A Council scope in which sessions can exchange messages and work."""
 
     @property
     def group_id(self) -> str | None:
-        """Return the id of the council group, if it has one."""
+        """Return the local Council scope ID, if it has one."""
         if (failure := self._data.get("_binding_error")) is not None:
             raise errors.GatewayError(*failure)
         return self._data.get("group_id", self._data.get("default_group_id"))
@@ -143,7 +143,7 @@ class Council(Entity):
         *,
         session: _vis.Session | None = None,
     ) -> None:
-        """Get a council for this group or for the selected session."""
+        """Get Council for a Private Space or the selected session’s scope."""
         ...
 
     def _async_await(self) -> Generator[Any, None, Council]:

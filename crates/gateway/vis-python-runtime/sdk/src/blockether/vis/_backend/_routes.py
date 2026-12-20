@@ -1421,6 +1421,22 @@ class RouteBackend:
                 except StopIteration as done:
                     return done.value
 
+    @staticmethod
+    def _session_group_read(raw: Any) -> tuple[str, str] | None:
+        if isinstance(raw, Mapping) and raw.get("group_id") is None:
+            return None
+        return _field(raw, "project_id", str), _field(raw, "group_id", str)
+
+    def _session_group_lookup(self, project_id: str, binding: Binding) -> RouteRequest:
+        return self._group_lookup({"root": None, "project_id": project_id}, binding)
+
+    @staticmethod
+    def _session_group_row(raw: Any, group_id: str) -> Any:
+        return next(
+            (row for row in _field(raw, "groups", list) if row.get("id") == group_id),
+            None,
+        )
+
     def _group_lookup(self, args: Args, binding: Binding) -> RouteRequest:
         return self._dispatch.require(
             "Group.list", {**args, "archived": "include"}, binding
@@ -1515,6 +1531,16 @@ class RouteBackend:
             return self._request(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return self._request(*self._history_text_route(args), None)
+        if op == "Session.group" and binding.flavor != "host":
+            # The Council scope can be a project or root, not a local session group.
+            read = self._dispatch.require("Session.read", args, binding)
+            if (member := self._session_group_read(self._request(*read, None))) is None:
+                return None
+            project_id, group_id = member
+            groups = self._request(
+                *self._session_group_lookup(project_id, binding), None
+            )
+            return self._session_group_row(groups, group_id)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return self._local(op, args, binding)
@@ -1610,6 +1636,17 @@ class RouteBackend:
             return await self._arequest(*self._view_verdict_route(args), None)
         if op == "Session._history_text":
             return await self._arequest(*self._history_text_route(args), None)
+        if op == "Session.group" and binding.flavor != "host":
+            read = self._dispatch.require("Session.read", args, binding)
+            if (
+                member := self._session_group_read(await self._arequest(*read, None))
+            ) is None:
+                return None
+            project_id, group_id = member
+            groups = await self._arequest(
+                *self._session_group_lookup(project_id, binding), None
+            )
+            return self._session_group_row(groups, group_id)
         route = self._dispatch.resolve(op, args, binding)
         if route is None:
             return await self._alocal(op, args, binding)

@@ -4,8 +4,8 @@ Send questions to Vis sessions and read replies in the same [Council threads](co
 
 ## Before you start
 
-[Connect as `client` with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task)
-and [enable Council](council.md#groups-and-settings). For HTTP, use [OpenAPI](index.md#build-in-any-language).
+[Connect as `client` with `Client.gateway()`](python-sdk.md#connect-to-a-gateway-and-run-a-task).
+See [local Council scope and history](council.md#local-council-scope-and-history). For HTTP, use [OpenAPI](index.md#build-in-any-language).
 
 ## Operations
 
@@ -13,7 +13,7 @@ Typed calls validate responses and return records.
 
 | Task | Call |
 |---|---|
-| Bind to a group | `Council(session=session)` |
+| Bind to the session’s Council scope | `Council(session=session)` |
 | List active sessions | `council.members()` |
 | Find who changed paths | `council.owners(paths, revision=None)` |
 | Publish | `council.publish(...)` |
@@ -22,7 +22,7 @@ Typed calls validate responses and return records.
 | Read one message and replies | `client.routes.get_session_council_entry(session_id, entry_id)` |
 | Wake | `client.routes.post_session_council_wake(session_id, body=...)` |
 
-## Bind to a group
+## Bind to a local Council scope
 
 ```python
 from blockether.vis import Council, Session
@@ -32,7 +32,8 @@ council = Council(session=session)
 print(council.group_id)
 ```
 
-The handle binds to the session's default group and run. `Client.local()` uses the same handle.
+The handle binds to the session’s default Council scope and run. `Client.local()` uses the
+same handle. The SDK and HTTP API still use `group_id` for this scope. It is not a shared space ID.
 
 | Case | Rule |
 |---|---|

@@ -189,6 +189,8 @@ function mount(
   const view = render(project(rows));
   return {
     client,
+    container: view.container,
+    unmount: view.unmount,
     creation: started,
     open,
     requestDelete,
@@ -266,6 +268,30 @@ describe('ProjectGroup groups', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows each existing Private Space once on repeat and concurrent opens without provisioning', async () => {
+    const empty = { ...WALLET_GROUP, id: 'group-empty', name: 'Notes', session_count: 0 };
+    const client = machine({ listSessionGroups: vi.fn(async () => wall([WALLET_GROUP, empty])) });
+    const fetch = vi.fn().mockRejectedValue(new Error('Offline'));
+    vi.stubGlobal('fetch', fetch);
+    const check = async () => {
+      const view = mount(client);
+      const project = within(view.container);
+      const spaces = await project.findByRole('group', { name: 'Private Spaces' });
+      for (const space of [WALLET_GROUP, empty]) {
+        expect(within(spaces).getByRole('button', { name: `Expand ${space.name}` })).toBeVisible();
+      }
+      return view;
+    };
+    for (let launch = 0; launch < 2; launch++) (await check()).unmount();
+    const views = await Promise.all([check(), check()]);
+    views.forEach((view) => view.unmount());
+    expect(fetch).not.toHaveBeenCalled();
+    expect(client.createSessionGroup).not.toHaveBeenCalled();
+    expect(client.updateSessionGroup).not.toHaveBeenCalled();
+    expect(client.deleteSessionGroup).not.toHaveBeenCalled();
+    expect(client.assignSessionGroup).not.toHaveBeenCalled();
+  });
+
   // Reported in this Vis session: opening a project also opened its groups, so the
   // filed rows filled the screen. A group starts folded, and the reader opens it.
   it('opens a project with its groups folded', async () => {
@@ -292,8 +318,8 @@ describe('ProjectGroup groups', () => {
       await band('Wallet work');
       // The Groups header paints only over the archive or a paged wall.
       await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
-      await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
-      const header = (await screen.findByText('Groups')).parentElement!;
+      await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived Private Spaces'));
+      const header = (await screen.findByText('Private Spaces')).parentElement!;
       const set = header.parentElement!;
       const observer = observed.get(header)!;
       expect(set.style.getPropertyValue('--groups-header-height')).toBe('44px');
@@ -359,10 +385,10 @@ describe('ProjectGroup groups', () => {
     const list = wallet.closest('[data-project-root]') as HTMLElement;
 
     // A live wall on one page needs no Groups header: the coloured bands name themselves.
-    expect(within(list).queryByText('Groups')).toBeNull();
+    expect(within(list).queryByText('Private Spaces')).toBeNull();
     // The loose rows wear no caption, and no header counts sessions.
     expect(within(list).queryByText('Sessions')).toBeNull();
-    const ungrouped = within(list).getByRole('group', { name: 'Ungrouped sessions' });
+    const ungrouped = within(list).getByRole('group', { name: 'Sessions outside Private Spaces' });
     const sessionPaper = wallet.closest('[data-project-rows]') as HTMLElement;
     expect(sessionPaper).not.toHaveClass('pb-(--layout-sm)');
     expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
@@ -380,9 +406,9 @@ describe('ProjectGroup groups', () => {
   it('answers a query with one set that still holds the filed sessions', async () => {
     mount(machine(), undefined, 'session');
 
-    expect(await screen.findByRole('group', { name: 'Ungrouped sessions' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Sessions outside Private Spaces' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Collapse Wallet work' })).toBeNull();
-    expect(screen.queryByText('Groups')).toBeNull();
+    expect(screen.queryByText('Private Spaces')).toBeNull();
     expect(
       [...document.querySelectorAll('[data-session-id]')].map((row) =>
         row.getAttribute('data-session-id'),
@@ -469,7 +495,7 @@ describe('ProjectGroup groups', () => {
       importSnapshot: vi.fn(),
     });
     await user.click(await screen.findByRole('button', { name: 'Actions for Wallet work' }));
-    expect(within(sheet(`Groups in ${ROOT}`)).getByText('New session').closest('button')).toBeDisabled();
+    expect(within(sheet(`Private Spaces in ${ROOT}`)).getByText('New session').closest('button')).toBeDisabled();
     await user.click(document.body);
     expect(screen.getByRole('button', { name: `New session in ${STORY_NEWER_PROJECT.name}` })).toBeEnabled();
   });
@@ -478,7 +504,7 @@ describe('ProjectGroup groups', () => {
     const importSnapshot = vi.fn();
     const { user } = mount(machine(), { state: null, start: vi.fn(async () => {}), importSnapshot });
     await user.click(await screen.findByRole('button', { name: 'Actions for Wallet work' }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByRole('button', { name: /^Import snapshot/ }));
+    await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByRole('button', { name: /^Import snapshot/ }));
     expect(importSnapshot).toHaveBeenLastCalledWith(conn, ROOT, WALLET);
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: /^Import snapshot/ }));
@@ -512,15 +538,15 @@ describe('ProjectGroup groups', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Close Project settings' }));
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-    const group = within(sheet(`Groups in ${ROOT}`)).getByRole('button', { name: 'Settings' });
+    const group = within(sheet(`Private Spaces in ${ROOT}`)).getByRole('button', { name: 'Settings' });
     expect(group.querySelector('svg.lucide-settings')).toBeInTheDocument();
-    const groupMenu = sheet(`Groups in ${ROOT}`);
+    const groupMenu = sheet(`Private Spaces in ${ROOT}`);
     expect(within(groupMenu).getAllByRole('button').slice(-2)).toEqual([
       group,
-      within(groupMenu).getByRole('button', { name: 'Delete group' }),
+      within(groupMenu).getByRole('button', { name: 'Delete Space' }),
     ]);
     await user.click(group);
-    expect(await screen.findByRole('dialog', { name: 'Group settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Private Space settings' })).toBeInTheDocument();
     await waitFor(() =>
       expect(read).toHaveBeenCalledWith(expect.any(AbortSignal), { scope: 'group', target_id: WALLET }),
     );
@@ -589,7 +615,7 @@ describe('ProjectGroup groups', () => {
 
   it.each([
     { dots: `Actions for ${STORY_NEWER_PROJECT.name}`, label: STORY_NEWER_PROJECT.name },
-    { dots: 'Actions for Wallet work', label: `Groups in ${ROOT}` },
+    { dots: 'Actions for Wallet work', label: `Private Spaces in ${ROOT}` },
   ])('closes the menu of "$dots" with Escape', async ({ dots, label }) => {
     const { user } = mount();
     await band('Wallet work');
@@ -647,7 +673,7 @@ describe('ProjectGroup groups', () => {
       'Select sessions',
       'Import snapshot',
       'Show archived sessions',
-      'Show archived groups',
+      'Show archived Private Spaces',
       'Delete project',
     ]);
     expect(sheet(name).style.getPropertyValue('--menu-width')).toBe('216px');
@@ -656,7 +682,7 @@ describe('ProjectGroup groups', () => {
     // A group is not a folder: the two verbs must not share the project's folder mark.
     const icon = (title: string) => within(sheet(name)).getByText(title).closest('button')!.querySelector('svg');
     expect(icon('Change folder')).toHaveClass('lucide-folder');
-    expect(icon('New group')).toHaveClass('lucide-layout-list');
+    expect(icon('New Private Space')).toHaveClass('lucide-layout-list');
     await user.click(within(sheet(name)).getByText('Change folder'));
     expect(actions.move).toHaveBeenCalledWith(conn, expect.objectContaining({ root: ROOT }), expect.anything());
 
@@ -677,7 +703,7 @@ describe('ProjectGroup groups', () => {
   });
 
   // User report: a project without groups painted an empty Groups row only to hold
-  // "New group". The project's own menu holds it instead.
+  // "New Private Space". The project's own menu holds it instead.
   it('hides the Groups set in a project without groups and creates one from the project menu', async () => {
     const empty = { rows: [], total: 0, awaiting: [], grouped: [], nextCursor: '' };
     const { client, user } = mount(
@@ -691,18 +717,18 @@ describe('ProjectGroup groups', () => {
       [],
     );
     const name = STORY_NEWER_PROJECT.name;
-    expect(await screen.findByRole('group', { name: 'Ungrouped sessions' })).toBeInTheDocument();
-    expect(screen.queryByText('Groups')).toBeNull();
-    expect(screen.queryByRole('button', { name: `Actions for groups in ${ROOT}` })).toBeNull();
+    expect(await screen.findByRole('group', { name: 'Sessions outside Private Spaces' })).toBeInTheDocument();
+    expect(screen.queryByText('Private Spaces')).toBeNull();
+    expect(screen.queryByRole('button', { name: `Actions for Private Spaces in ${ROOT}` })).toBeNull();
     await user.click(screen.getByRole('button', { name: `Collapse ${name}` }));
     await user.click(screen.getByRole('button', { name: `Expand ${name}` }));
-    expect(screen.getByRole('group', { name: 'Ungrouped sessions' })).toBeInTheDocument();
-    expect(screen.queryByText('Groups')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Sessions outside Private Spaces' })).toBeInTheDocument();
+    expect(screen.queryByText('Private Spaces')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: `Actions for ${name}` }));
     await user.click(within(sheet(name)).getByText('Manage project'));
-    await user.click(within(sheet(name)).getByText('New group'));
-    await user.type(screen.getByLabelText('Group name'), 'Receipts');
+    await user.click(within(sheet(name)).getByText('New Private Space'));
+    await user.type(screen.getByLabelText('Private Space name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(client.createSessionGroup).toHaveBeenCalledWith(ROOT, 'Receipts'));
   });
@@ -724,8 +750,8 @@ describe('ProjectGroup groups', () => {
     await band('Wallet work');
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Manage project'));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New group'));
-    await user.type(screen.getByLabelText('Group name'), 'Receipts');
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('New Private Space'));
+    await user.type(screen.getByLabelText('Private Space name'), 'Receipts');
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(client.createSessionGroup).toHaveBeenCalledWith(ROOT, 'Receipts'));
   });
@@ -744,9 +770,9 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(client);
     const wallet = await band('Wallet work');
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Rename group'));
+    await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Rename Space'));
 
-    expect(screen.queryByRole('dialog', { name: `Groups in ${ROOT}` })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Private Spaces in ${ROOT}` })).toBeNull();
     const field = within(wallet).getByRole('textbox', { name: 'Rename Wallet work' });
     expect(field).toHaveValue('Wallet work');
     expect(field).toHaveFocus();
@@ -771,7 +797,7 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(client);
     await band('Wallet work');
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Rename group'));
+    await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Rename Space'));
     const field = screen.getByRole('textbox', { name: 'Rename Wallet work' });
     await user.clear(field);
     await user.type(field, 'Invoices');
@@ -795,7 +821,7 @@ describe('ProjectGroup groups', () => {
     await band('Wallet work');
     const start = async () => {
       await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-      await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Rename group'));
+      await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Rename Space'));
       return screen.getByRole('textbox', { name: 'Rename Wallet work' });
     };
     let field = await start();
@@ -815,7 +841,7 @@ describe('ProjectGroup groups', () => {
     expect(screen.getByText('Existing')).toBeVisible();
     await act(async () => finish());
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'This project already has a group with that name.',
+      'This project already has a Space with that name.',
     );
     expect(field).toHaveValue('Existing');
   });
@@ -830,15 +856,15 @@ describe('ProjectGroup groups', () => {
         const fold = screen.getByRole('button', { name: 'Collapse Wallet work' });
         const actions = screen.getByRole('button', { name: 'Actions for Wallet work' });
         await user.click(actions);
-        const verbs = within(sheet(`Groups in ${ROOT}`)).getAllByRole('button').map((button) => button.textContent);
-        await user.click(sheet(`Groups in ${ROOT}`).parentElement!);
+        const verbs = within(sheet(`Private Spaces in ${ROOT}`)).getAllByRole('button').map((button) => button.textContent);
+        await user.click(sheet(`Private Spaces in ${ROOT}`).parentElement!);
         expect(screen.queryByRole('dialog')).toBeNull();
 
         const target = part === 'header' ? fold.parentElement!
           : part === 'name' ? within(fold).getByText('Wallet work')
           : part === 'actions' ? actions : fold;
         expect(fireEvent.contextMenu(target, { clientX: 40, clientY: 40 })).toBe(false);
-        const menu = sheet(`Groups in ${ROOT}`);
+        const menu = sheet(`Private Spaces in ${ROOT}`);
         expect(within(menu).getAllByRole('button').map((button) => button.textContent)).toEqual(verbs);
         expect(menu.style.getPropertyValue('--menu-left')).toBe('40px');
         expect(menu.style.getPropertyValue('--menu-top')).toBe('46px');
@@ -857,7 +883,7 @@ describe('ProjectGroup groups', () => {
       expect(fireEvent.contextMenu(fold, {
         ctrlKey: true, clientX: window.innerWidth - 20, clientY: window.innerHeight - 20,
       })).toBe(false);
-      const menu = sheet(`Groups in ${ROOT}`);
+      const menu = sheet(`Private Spaces in ${ROOT}`);
       expect(menu.style.getPropertyValue('--menu-left')).toBe(`${window.innerWidth - 20 - MENU_WIDTH}px`);
       expect(menu.style.getPropertyValue('--menu-bottom')).toBe('26px');
       expect(fold).toHaveAttribute('aria-expanded', 'false');
@@ -880,7 +906,7 @@ describe('ProjectGroup groups', () => {
       const { client, user } = mount();
       await band('Wallet work');
       await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-      await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Rename group'));
+      await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Rename Space'));
       const field = screen.getByRole('textbox', { name: 'Rename Wallet work' });
       expect(fireEvent.contextMenu(field, { clientX: 40, clientY: 40 })).toBe(true);
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -892,12 +918,12 @@ describe('ProjectGroup groups', () => {
     const { client, user } = mount();
     await band('Wallet work');
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Delete group'));
+    await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Delete Space'));
     // BOTH answers are offered, each behind its own mark and nothing else: no band
     // repeating the name the reader just pressed, and no sentence under either title.
     // Nothing has reached the machine yet.
     expect(
-      within(sheet(`Groups in ${ROOT}`)).queryByText(`Delete ${WALLET_GROUP.name}`),
+      within(sheet(`Private Spaces in ${ROOT}`)).queryByText(`Delete ${WALLET_GROUP.name}`),
     ).toBeNull();
     const keep = screen.getByText('Keep its sessions').closest('button') as HTMLElement;
     expect(client.deleteSessionGroup).not.toHaveBeenCalled();
@@ -918,7 +944,7 @@ describe('ProjectGroup groups', () => {
     );
     await band('Wallet work');
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Delete group'));
+    await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Delete Space'));
     await user.click(screen.getByText('Delete its sessions too'));
     await waitFor(() =>
       expect(client.deleteSessionGroup).toHaveBeenCalledWith(WALLET, 'with-sessions'),
@@ -938,7 +964,7 @@ describe('ProjectGroup groups', () => {
     );
     await band('Notes');
     await user.click(screen.getByRole('button', { name: 'Actions for Notes' }));
-    await user.click(within(sheet(`Groups in ${ROOT}`)).getByText('Delete group'));
+    await user.click(within(sheet(`Private Spaces in ${ROOT}`)).getByText('Delete Space'));
     await waitFor(() =>
       expect(client.deleteSessionGroup).toHaveBeenCalledWith('group-notes', 'detach'),
     );
@@ -948,16 +974,16 @@ describe('ProjectGroup groups', () => {
   // ONE GROUP, AND THIS ROW IS FILED UNDER IT: `Move...` opened a sheet whose only
   // choice was the band the row already sits in. Reported from the app with a screenshot
   // of the row's menu — the strip now names the one filing left and runs it in that press.
-  it("names the row's verb Ungroup when its group is the project's only one", async () => {
+  it("names the row's verb Remove from Space when its group is the project's only one", async () => {
     const { client, user } = mount();
     const wallet = await band('Wallet work');
     const filed = ROWS[0];
     const row = strip(wallet, filed.id);
     expect(within(row).queryByText('Move...')).toBeNull();
-    await user.click(within(row).getByText('Ungroup'));
+    await user.click(within(row).getByText('Remove from Space'));
     await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledWith(filed.id, null));
     // Nothing to choose means nothing to ask: no sheet opens over the list.
-    expect(screen.queryByRole('dialog', { name: `Groups in ${ROOT}` })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Private Spaces in ${ROOT}` })).toBeNull();
     await waitFor(() =>
       expect(wallet.querySelectorAll(`[data-session-id="${filed.id}"]`)).toHaveLength(0),
     );
@@ -991,14 +1017,14 @@ describe('ProjectGroup groups', () => {
     const wallet = await band('Wallet work');
     const list = wallet.closest('[data-project-root]') as HTMLElement;
     await user.click(within(strip(list, LOOSE.id)).getByText('Move...'));
-    const choices = sheet(`Move ${LOOSE.title} to group`);
+    const choices = sheet(`Move ${LOOSE.title} to Space`);
     await user.click(within(choices).getByRole('button', { name: 'Wallet work' }));
     expect(await within(choices).findByRole('status')).toHaveTextContent('Try again.');
-    expect(screen.queryByRole('dialog', { name: `Groups in ${ROOT}` })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Private Spaces in ${ROOT}` })).toBeNull();
     await user.click(within(choices).getByRole('button', { name: 'Wallet work' }));
     await waitFor(() => expect(assignSessionGroup).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: `Move ${LOOSE.title} to group` })).toBeNull(),
+      expect(screen.queryByRole('dialog', { name: `Move ${LOOSE.title} to Space` })).toBeNull(),
     );
   });
 
@@ -1016,17 +1042,17 @@ describe('ProjectGroup groups', () => {
     );
     const wallet = await band('Wallet work');
     const row = strip(wallet, ROWS[0].id);
-    expect(within(row).queryByText('Ungroup')).toBeNull();
+    expect(within(row).queryByText('Remove from Space')).toBeNull();
     await user.click(within(row).getByText('Move...'));
-    const choices = sheet(`Move ${ROWS[0].title} to group`);
+    const choices = sheet(`Move ${ROWS[0].title} to Space`);
     expect(within(choices).getByRole('button', { name: 'Notes' })).toBeInTheDocument();
-    expect(within(choices).getByRole('button', { name: 'Take out of its group' })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: `Groups in ${ROOT}` })).toBeNull();
+    expect(within(choices).getByRole('button', { name: 'Remove from Space' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: `Private Spaces in ${ROOT}` })).toBeNull();
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: `Move ${ROWS[0].title} to group` })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Move ${ROWS[0].title} to Space` })).toBeNull();
     await user.click(within(row).getByText('Move...'));
     await user.click(screen.getByRole('button', { name: 'Collapse Wallet work' }));
-    expect(screen.queryByRole('dialog', { name: `Move ${ROWS[0].title} to group` })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Move ${ROWS[0].title} to Space` })).toBeNull();
   });
 
   // Regression, user report: choosing another group for a filed session in the app did
@@ -1046,7 +1072,7 @@ describe('ProjectGroup groups', () => {
     const wallet = await band('Wallet work');
     const moving = ROWS[0];
     await user.click(within(strip(wallet, moving.id)).getByText('Move...'));
-    const notes = within(sheet(`Move ${moving.title} to group`)).getByRole('button', { name: 'Notes' });
+    const notes = within(sheet(`Move ${moving.title} to Space`)).getByRole('button', { name: 'Notes' });
     expect(notes).toHaveFocus();
     pressInWebKit(notes);
     await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledWith(moving.id, 'group-notes'));
@@ -1055,11 +1081,11 @@ describe('ProjectGroup groups', () => {
     );
     const filed = await band('Notes');
     expect(filed.querySelectorAll(`[data-session-id="${moving.id}"]`)).toHaveLength(1);
-    expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to group` })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to Space` })).toBeNull();
     // The paper around the popup still puts it away under the same press.
     await user.click(within(strip(filed, moving.id)).getByText('Move...'));
-    pressInWebKit(sheet(`Move ${moving.title} to group`).parentElement!);
-    expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to group` })).toBeNull();
+    pressInWebKit(sheet(`Move ${moving.title} to Space`).parentElement!);
+    expect(screen.queryByRole('dialog', { name: `Move ${moving.title} to Space` })).toBeNull();
     expect(client.assignSessionGroup).toHaveBeenCalledTimes(1);
   });
 
@@ -1086,7 +1112,7 @@ describe('ProjectGroup groups', () => {
     const list = wallet.closest('[data-project-root]') as HTMLElement;
     await user.click(within(strip(list, source.id)).getByText('Move...'));
     await user.click(
-      within(sheet(`Move ${source.title} to group`)).getByRole('button', { name: 'Wallet work' }),
+      within(sheet(`Move ${source.title} to Space`)).getByRole('button', { name: 'Wallet work' }),
     );
     await waitFor(() => expect(assignSessionGroup).toHaveBeenCalledExactlyOnceWith(source.id, WALLET));
     await waitFor(() =>
@@ -1160,7 +1186,7 @@ describe('ProjectGroup groups', () => {
       mount();
       await enter();
       const menu = await openActions(groupActions);
-      for (const name of ['Move to group…', 'Ungroup', 'Archive', 'Delete']) {
+      for (const name of ['Move to Space…', 'Remove from Space', 'Archive', 'Delete']) {
         expect(menu.getByRole('button', { name })).toBeDisabled();
       }
       fireEvent.keyDown(window, { key: 'Escape' });
@@ -1186,8 +1212,8 @@ describe('ProjectGroup groups', () => {
       expect(selectAll('Sessions')).not.toBeChecked();
       fireEvent.click(selectAll('Sessions'));
       const menu = await openActions(sessionsActions);
-      expect(menu.queryByRole('button', { name: 'Ungroup' })).toBeNull();
-      fireEvent.click(menu.getByRole('button', { name: 'Move to group…' }));
+      expect(menu.queryByRole('button', { name: 'Remove from Space' })).toBeNull();
+      fireEvent.click(menu.getByRole('button', { name: 'Move to Space…' }));
       fireEvent.click(menu.getByRole('button', { name: 'Wallet work' }));
       await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(ROWS.length - 2));
       for (const row of ROWS.slice(2)) expect(client.assignSessionGroup).toHaveBeenCalledWith(row.id, WALLET);
@@ -1199,7 +1225,7 @@ describe('ProjectGroup groups', () => {
       await enter();
       fireEvent.click(selectAll());
       const menu = await openActions(groupActions);
-      fireEvent.click(menu.getByRole('button', { name: 'Ungroup' }));
+      fireEvent.click(menu.getByRole('button', { name: 'Remove from Space' }));
       await waitFor(() => expect(client.assignSessionGroup).toHaveBeenCalledTimes(2));
       for (const row of ROWS.slice(0, 2)) expect(client.assignSessionGroup).toHaveBeenCalledWith(row.id, null);
       expect(screen.queryByRole('checkbox')).toBeNull();
@@ -1356,10 +1382,10 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(shelves(), undefined, '', STORY_NEWER_PROJECT.rows);
     await band('Band 00');
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
-    const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived Private Spaces'));
+    const groups = (await screen.findByText('Private Spaces')).parentElement as HTMLElement;
     const steps = await within(groups).findByRole('navigation', {
-      name: `Pages of ${STORY_NEWER_PROJECT.name} groups`,
+      name: `Pages of ${STORY_NEWER_PROJECT.name} Private Spaces`,
     });
     fireEvent.click(surface(ROWS[0].id), { ctrlKey: true });
     fireEvent.click(surface(ROWS[2].id), { ctrlKey: true });
@@ -1446,7 +1472,7 @@ describe('ProjectGroup groups', () => {
     const single = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[2].id), { dataTransfer: single });
     expect(single.setData).not.toHaveBeenCalledWith('application/vnd.vis.sessions+json', expect.anything());
-    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
+    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
     const batch = dragCarrier();
     fireEvent.dragStart(strip(document.body, ROWS[1].id), { dataTransfer: batch });
     fireEvent.drop(sessions, { dataTransfer: batch });
@@ -1608,7 +1634,7 @@ describe('ProjectGroup groups', () => {
   it('takes a session out of its group over a loose row or the rest of the Sessions area', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
-    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
+    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
     const row = strip(sessions, LOOSE.id);
     expect(sessions).toHaveAttribute('data-session-drop');
     const dataTransfer = carrying(ROWS[0].id);
@@ -1629,7 +1655,7 @@ describe('ProjectGroup groups', () => {
   it('finds the full group and Sessions areas under a carried row on touch', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
-    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
+    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
     // jsdom does not lay out the list; give the two real drop areas their screen boxes.
     for (const [area, top, bottom] of [
       [wallet, 100, 400],
@@ -1668,7 +1694,7 @@ describe('ProjectGroup groups', () => {
   it('takes a session out of its group when it is dropped on the ungrouped set', async () => {
     const { client } = mount();
     const wallet = await band('Wallet work');
-    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
+    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
     const dataTransfer = carrying(ROWS[0].id);
     fireEvent.dragOver(sessions, { dataTransfer });
     expect(within(sessions).queryByText('Drop to ungroup')).toBeNull();
@@ -1683,13 +1709,13 @@ describe('ProjectGroup groups', () => {
   it('leaves an ungrouped session alone when it is dropped on the ungrouped set', async () => {
     const { client } = mount();
     await band('Wallet work');
-    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
+    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
     const dataTransfer = carrying(LOOSE.id);
     fireEvent.drop(sessions, { dataTransfer });
     expect(client.assignSessionGroup).not.toHaveBeenCalled();
   });
 
-  // Regression, user report: only archived groups can be paged.
+  // Regression, user report: only archived Private Spaces can be paged.
   // Regression, live gateway log: each poll of a project carried all 615 sessions of one
   // band (about 560 KB) while the band painted at most 60 of them. The gateway now sends a
   // shelf only as deep as the band paints, and counts the rest.
@@ -1724,8 +1750,8 @@ describe('ProjectGroup groups', () => {
 
     await screen.findByRole('button', { name: 'Expand Band 01' });
     expect(await screen.findByRole('button', { name: 'Expand Band 23' })).toBeInTheDocument();
-    expect(screen.queryByText('Groups')).toBeNull();
-    expect(screen.queryByRole('navigation', { name: `Pages of ${STORY_NEWER_PROJECT.name} groups` })).toBeNull();
+    expect(screen.queryByText('Private Spaces')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: `Pages of ${STORY_NEWER_PROJECT.name} Private Spaces` })).toBeNull();
     // Neither read carries a window of bands: the gateway answers the whole live wall.
     expect(client.listSessionGroups).toHaveBeenLastCalledWith(
       ROOT,
@@ -1737,7 +1763,7 @@ describe('ProjectGroup groups', () => {
       ROOT, 10, '', expect.any(Map), expect.any(AbortSignal), true, 'exclude', undefined, true, SHELF_ROWS,
     );
     // One page of sessions is one page: that set has nothing to step through.
-    const sessions = screen.getByRole('group', { name: 'Ungrouped sessions' });
+    const sessions = screen.getByRole('group', { name: 'Sessions outside Private Spaces' });
     expect(within(sessions).queryByRole('navigation')).toBeNull();
   });
 
@@ -1750,11 +1776,11 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
     await band('Band 00');
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived Private Spaces'));
 
-    const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
+    const groups = (await screen.findByText('Private Spaces')).parentElement as HTMLElement;
     const steps = await within(groups).findByRole('navigation', {
-      name: `Pages of ${STORY_NEWER_PROJECT.name} groups`,
+      name: `Pages of ${STORY_NEWER_PROJECT.name} Private Spaces`,
     });
     await waitFor(() => expect(screen.queryByText('Band 15')).toBeNull());
     expect(screen.getByText('Band 14')).toBeInTheDocument();
@@ -1842,13 +1868,13 @@ describe('ProjectGroup groups', () => {
       const { user } = mount(client, undefined, '', []);
       const name = STORY_NEWER_PROJECT.name;
       await user.click(await screen.findByRole('button', { name: `Actions for ${name}` }));
-      await user.click(within(sheet(name)).getByText('Show archived groups'));
+      await user.click(within(sheet(name)).getByText('Show archived Private Spaces'));
       const firstBand = await band(names[0].name);
       await waitFor(() =>
         expect(firstBand.querySelector(`[data-session-id="${firstRow.id}"]`)).toBeInTheDocument(),
       );
       const steps = screen.getByRole('navigation', {
-        name: `Pages of ${STORY_NEWER_PROJECT.name} groups`,
+        name: `Pages of ${STORY_NEWER_PROJECT.name} Private Spaces`,
       });
       await user.click(within(steps).getByRole('button', { name: 'Next page' }));
       await waitFor(() => {
@@ -1899,7 +1925,7 @@ describe('ProjectGroup groups', () => {
     const asked = listProjectPage.mock.calls.length;
 
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived Private Spaces'));
     await waitFor(() =>
       expect(client.listSessionGroups).toHaveBeenLastCalledWith(
         ROOT, expect.any(AbortSignal), 'only', ARCHIVED_BANDS,
@@ -1913,10 +1939,10 @@ describe('ProjectGroup groups', () => {
     const { user } = mount(client, undefined, '', STORY_NEWER_PROJECT.rows);
     await band('Band 00');
     await user.click(screen.getByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
-    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived groups'));
-    const groups = (await screen.findByText('Groups')).parentElement as HTMLElement;
+    await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Show archived Private Spaces'));
+    const groups = (await screen.findByText('Private Spaces')).parentElement as HTMLElement;
     const steps = await within(groups).findByRole('navigation', {
-      name: `Pages of ${STORY_NEWER_PROJECT.name} groups`,
+      name: `Pages of ${STORY_NEWER_PROJECT.name} Private Spaces`,
     });
     await user.click(within(steps).getByRole('button', { name: 'Next page' }));
     await screen.findByText('Band 15');

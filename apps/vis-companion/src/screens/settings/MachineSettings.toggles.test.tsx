@@ -141,7 +141,7 @@ describe('settings the open session decides elsewhere', () => {
     expect(screen.getByRole('combobox', { name: 'Sample mode' })).toBeDisabled();
     // One word beside each locked label; the reason is its tooltip.
     expect(screen.getAllByText('(locked)').map((mark) => mark.title)).toEqual([
-      'Group settings set this to off for this session. Change it in Group settings.',
+      'Private Space settings set this to off for this session. Change it in Private Space settings.',
       'Project settings turn this off for this session. Change it in Project settings.',
     ]);
     expect(screen.getByRole('switch', { name: 'Alerts: on' })).toBeEnabled();

@@ -2512,6 +2512,45 @@ def test_group_ensure_async_reuses_a_casefold_match_after_conflict():
     assert [method for method, _, _, _ in calls] == ["GET", "POST", "GET"]
 
 
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("group_id", [None, "G1"])
+def test_session_group_reads_live_membership_without_council(asynchronous, group_id):
+    row = {"id": "G1", "project_id": "P", "name": "Release", "archived_at": 1}
+
+    def respond(method, path, body):
+        parts = urlsplit(path)
+        if method == "GET" and parts.path == "/v1/sessions/S1":
+            return 200, {"id": "S1", "project_id": "P", "group_id": group_id}
+        if method == "GET" and parts.path == "/v1/session-groups":
+            assert parse_qs(parts.query) == {"project": ["P"], "archived": ["include"]}
+            return 200, {"project_id": "P", "groups": [{**row, "id": "other"}, row]}
+        return 409, {"error": {"type": "disabled"}}
+
+    def check(group):
+        if group_id is None:
+            assert group is None
+        else:
+            assert (
+                group.id == group_id and group.name == "Release" and group.is_archived
+            )
+
+    async def acheck(url):
+        async with AsyncClient.gateway(url) as client, client.bind(session="S1"):
+            session = await aio.Session.current()
+            check(await session.group())
+
+    with endpoint(respond, handshake=True) as (url, calls):
+        if asynchronous:
+            asyncio.run(acheck(url))
+        else:
+            with Client.gateway(url) as client:
+                check(_session(client, "S1").group())
+    assert [urlsplit(path).path for _, path, _, _ in calls] == [
+        "/v1/sessions/S1",
+        *(["/v1/session-groups"] if group_id else []),
+    ]
+
+
 def test_agent_name_is_saved_locked_and_unlocked():
     held = {"name": "Vis", "locked": False}
 

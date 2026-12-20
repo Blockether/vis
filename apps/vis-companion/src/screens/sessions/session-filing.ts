@@ -274,13 +274,13 @@ export function useRowCommands(
     [archiveSession, bands.length, renameRow, deleteRow, retain, rowActions.commands, moving, setMoveFailure, setMoveMenu],
   );
   // The project's only group is the one this row is under, so there is no other
-  // destination to choose: Ungroup acts directly. A refused move leaves the row put.
+  // destination to choose: Remove from Space acts directly. A refused move leaves the row put.
   const [ungroupSession] = useState(
     () => (session: Session) => {
       setDropFailure(null);
       void assignRef.current(session, null).then(
         () => setGroupsRead((read) => read + 1),
-        () => setDropFailure('Could not ungroup this session. Try again.'),
+        () => setDropFailure('Could not remove this session from its Space. Try again.'),
       );
     },
   );

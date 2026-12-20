@@ -118,11 +118,11 @@ Keep the client visible and active. Mobile audio is test-only. Capture stops in 
 
 ## Start a new session
 
-| Where | New session | New session in a group |
+| Where | New session | New session in a Private Space |
 |---|---|---|
-| Desktop or phone | **New session** | Choose **+** in the group header. |
+| Desktop or phone | **New session** | Choose **+** in the space header. |
 
-A new group session opens at the top.
+A new session in a Private Space opens at the top.
 
 ## Change the directory of a session
 
@@ -132,7 +132,7 @@ Use `/cd` to see where Bash, file tools, and search start. Pass an existing dire
 /cd ~/projects/api
 ```
 
-The change takes effect next turn and leaves files in place. A session in a project moves to the new directory's project, or leaves its project and group if the directory has no project.
+The change takes effect next turn and leaves files in place. A session in a project moves to the new directory's project, or leaves its project and Private Space if the directory has no project.
 
 ## Keep temporary files separate
 
@@ -217,21 +217,21 @@ Press **Esc** or **Ctrl+G**. Vis moves queued messages into one draft. Submit it
 
 ## Find a saved session
 
-Search titles or conversation text. Results show project, group, and status (`IDLE`, `NEW`, or `LIVE`). Project and group filters also apply to recent sessions. Select several groups to match any of them within the project.
+Search titles or conversation text. Results show project, Private Space, and status (`IDLE`, `NEW`, or `LIVE`). Project and space filters also apply to recent sessions. Select several spaces to match any of them within the project.
 
 Messages appear to the right, or below the list on a phone or narrow app window. Matches highlight search terms. Before you type or when no message matches, you see recent messages.
 
 ### In the desktop or phone app
 
-Choose a session under its project and group. For search, use **Search sessions**, **Ctrl+/** even in a text box, or **/** outside one. On a phone, pull down the session list. The dialog keeps the list behind it in place.
+Choose a session under its project and Private Space. For search, use **Search sessions**, **Ctrl+/** even in a text box, or **/** outside one. On a phone, pull down the session list. The dialog keeps the list behind it in place.
 
 Recent sessions appear first. Text search includes archives. The count is under the filters. Scroll for more results. If loading fails, use **Try again** below the last result.
 
 | Menu | Scope |
 |---|---|
 | **Machine** | Appears when you add more than one machine. Choose one that answers. |
-| **Project** | Choose one project. **All projects** clears groups. |
-| **Groups** | Appears when the project has groups. The menu stays open for multiple selections. **All groups** clears them. |
+| **Project** | Choose one project. **All projects** clears the space filter. |
+| **Private Spaces** | Appears when the project has Private Spaces. The menu stays open for multiple selections. Clear the selection to show all spaces. |
 
 The dialog previews the first result. Select another to preview it. Select it again, choose **Open**, or choose a message to open it. Before typing, one click opens a recent session. Close with **Esc** or the close button.
 
@@ -265,25 +265,30 @@ The fork keeps the selected turn and all turns before it. Each turn starts with 
 |---|---|
 | Conversation | The copied turns, with the work that Vis did and the files attached to them |
 | Title | The original title, then `(fork)`. Rename the fork to tell the two sessions apart |
-| Project and group | The same as the original session |
-| Settings | Your global, project, and group [settings](configuration.md#project-group-and-session-settings), without the settings that you changed for the original session only |
+| Project and Private Space | The same as the original session |
+| Settings | Your global, project, and [Private Space settings](configuration.md#project-private-space-and-session-settings), without the settings that you changed for the original session only |
 | A turn that still runs | The turn as it is at the moment of the fork. The copy shows **Forked from this point.** The turn continues in the original session |
 
-## Organize sessions into groups
+## Organize sessions into Private Spaces
 
-A group holds sessions in one project and shows a name, color, and count. Expand or collapse it. Groups set which sessions can talk in [Council](council.md#groups-and-settings).
+A Private Space is a named place for sessions in one project. It shows a name, color, and count. Expand or collapse it. A session can belong to one Private Space at a time. See [how Council picks a log](council.md#local-council-scope-and-history).
 
 | Action | Desktop or phone |
 |---|---|
-| Create | Project header **⋮**, then **New group** |
-| Manage | Header menu to rename, recolor, delete, or file sessions on the page |
-| Move sessions | **Move to...** or drag the row to a group header |
+| Create | Project header **⋮**, then **New Private Space** |
+| Manage | Header menu to rename, recolor, archive, delete, or file sessions on the page |
+| Find archived spaces | Choose **Show archived Private Spaces** in the project menu |
+| Move sessions | **Move to...** or drag the row to a space header |
 
-When deleting a group, choose whether to delete its sessions or return them to the project's ungrouped list.
+When deleting a Private Space, choose whether to delete its sessions or return them to the project outside any space.
+
+Existing named Groups appear as Private Spaces, including empty and archived ones. They keep
+their IDs, project, sessions, and settings. Private Spaces stay local and work without federation.
+Creating one does not create a shared space or invite anyone.
 
 ## Rename, star, archive, or delete a session
 
-Deletion is permanent. Vis asks before deleting projects, groups, or sessions.
+Deletion is permanent. Vis asks before deleting projects, Private Spaces, or sessions.
 
 
 Stars are shared across clients. Archived sessions appear when you choose to show them.
@@ -390,14 +395,14 @@ A `.vissnap` file saves the full conversation, tool output, and attachments. It 
 
 | Where | How to import |
 |---|---|
-| Desktop, phone, or browser | In the project **Sessions** actions, choose **Import snapshot** and pick the file. To import into a group, use its actions. |
+| Desktop, phone, or browser | In the project **Sessions** actions, choose **Import snapshot** and pick the file. To import into a Private Space, use its actions. |
 
 The command imports into the current folder by default.
 
 | Option | Effect |
 |---|---|
 | `--root DIR` | Use `DIR` as the project folder. |
-| `--group ID` | Import into that group. Without `--root`, use the group's project folder. |
+| `--group ID` | Import into the Private Space with that local group ID. Without `--root`, use the space's project folder. |
 | `--key KEY` | Import once. Repeating the key prints the first session. |
 
 The import uses the new computer's permissions. **Session snapshot limit** defaults to 1 GiB. See [snapshot contents, limits, and API calls](sessions-api.md#save-and-restore-a-session-snapshot).

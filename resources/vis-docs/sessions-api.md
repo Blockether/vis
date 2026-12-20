@@ -123,11 +123,11 @@ Complete records arrive in `content.block.started` then `content.block.completed
 | Read the history of a session | `Session.get(session_id).history(...)` | `client.routes.get_session_history(session_id, query=...)` |
 | List the turns that a fork can keep | No typed call | `client.routes.get_session_forks(session_id)` |
 | Fork a session | `session.fork(...)` | `client.routes.post_session_forks(session_id, body=...)` |
-| List groups | `Group.list(...)` | `client.routes.get_session_groups(query=...)` |
-| Create a group | `Group.ensure(...)`, `Group.create(...)` | `client.routes.post_session_groups(body=...)` |
-| Change or archive a group | `group.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
-| Delete a group | `group.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
-| Move a session to a group | `session.assign_group(...)`, `Session.create(group=...)` | `client.routes.put_session_group(session_id, body=...)` |
+| List Private Spaces | `Group.list(...)` | `client.routes.get_session_groups(query=...)` |
+| Create a Private Space | `Group.ensure(...)`, `Group.create(...)` | `client.routes.post_session_groups(body=...)` |
+| Change or archive a Private Space | `group.update(...)` | `client.routes.patch_session_group(group_id, body=...)` |
+| Delete a Private Space | `group.delete(...)` | `client.routes.delete_session_group(group_id, query=...)` |
+| Move a session to a Private Space | `session.assign_group(...)`, `Session.create(group=...)` | `client.routes.put_session_group(session_id, body=...)` |
 | Rename, star, or archive a session | `session.update(...)` | `client.routes.patch_session(session_id, body=...)` |
 | Archive many sessions | No typed call | `client.routes.post_sessions_archive(body=...)` |
 | Delete a session | `session.delete()` | `client.routes.delete_session(session_id)` |
@@ -166,7 +166,7 @@ row = client.routes.post_sessions(body={**options, "sources": ["project"], "exte
 | `sources` | The configuration tiers that the session reads: `global`, `project`, both, or none. [Leave out global or project configuration](configuration.md#leave-out-global-or-project-configuration) describes each tier |
 | `extensions` | Keeps the named extensions, or turns off each `-name` entry. An empty list turns off every optional extension |
 | `tools` | Keeps only the named tools of the extensions that they name, or turns off each `-name` entry. A `*` matches any part of a name, as in `py.repl_*`. [Choose single tools](configuration.md#choose-single-tools) describes the rules |
-| `project_id`, `group_id` | File the new session at creation. If you send both IDs, the group must belong to the project. |
+| `project_id`, `group_id` | File the new session at creation. `group_id` selects a Private Space. If you send both IDs, the space must belong to the project. |
 | `idempotency_key` | For 10 minutes, the same key returns the session that the first request made, also while that request still runs. A key has 1 to 200 characters |
 
 Use a fresh key for each new session. Failed requests release their keys for retry. Send `?include=resume` to `POST /v1/sessions` for the root, queue and replay cursor in the same reply.
@@ -572,12 +572,12 @@ while True:
 | `q` | Words matching title or conversation. Empty lists recent sessions. |
 | `project_id` | Restricts the results to one saved project |
 | `root` | Restricts the results to one project directory. An empty `root` selects sessions without a project |
-| `group_ids` | Selects any group in a comma-separated list. An empty value selects no groups |
+| `group_ids` | Selects any Private Space in a comma-separated list of local group IDs. An empty value selects no spaces |
 | `archived` | `exclude` lists active sessions, `include` lists all sessions, and `only` lists archived sessions. The default is `exclude` |
 | `limit` | The page size, from 1 to 1000. The default is 50 |
 | `after` | The `next_cursor` value of the previous page |
 
-Most recently active sessions come first. `match` adds locations and excerpts to normal list fields. Omit `project_id`, `root`, and `group_ids` for all projects and groups. Filters apply before counting and setting page boundaries and cursors. `total` spans all pages and `has_more` is false on the last.
+Most recently active sessions come first. `match` adds locations and excerpts to normal list fields. Omit `project_id`, `root`, and `group_ids` for all projects and Private Spaces. Filters apply before counting and setting page boundaries and cursors. `total` spans all pages and `has_more` is false on the last.
 
 ### List recent sessions
 
@@ -647,9 +647,12 @@ print(fork.id)
 
 `client.routes.get_session_forks()` lists `turn_id` and `request` oldest first. `fork()` returns a new handle. The copy keeps turns through `through_turn_id`, or all turns if you omit it. 409 means the session has no turns or the turn belongs to another session. [What a fork keeps](sessions.md#what-a-fork-keeps).
 
-## Organize sessions into groups
+## Organize sessions into Private Spaces
 
-Each group belongs to one project. Select it with `root` or `project_id`.
+In the SDK and HTTP API, a [Private Space](sessions.md#organize-sessions-into-private-spaces)
+is still a local session group. Use `Group`, `group_id`, and the existing `/v1/session-groups`
+routes. A local group ID is not a shared space ID. Each space belongs to one project. Select
+the project with `root` or `project_id`.
 
 ```python
 from blockether.vis import Group, Session
@@ -663,11 +666,12 @@ new_session = Session.create(group=group)
 |---|---|
 | `Group.ensure` | Find by name or create. |
 | `Group.create` | Always create. Duplicate names in the project return 409. |
-| `Group.get`, `Group.list` | Read by ID or list most recently active first. New groups count as active. `archived` accepts `exclude`, `include`, or `only`. |
+| `Group.get`, `Group.list` | Read by ID or list most recently active first. New spaces count as active. `archived` accepts `exclude`, `include`, or `only`. |
 | `Group.update` | Change name, color, or archive state. |
 | `Group.delete` | Keep sessions unless `delete_sessions=True`. |
-| `Group.council` | Read the group's Council. |
-| `Session.group`, `Session.assign_group` | Read or change the group. Pass `None` to ungroup. |
+| `Group.council` | Read the Private Space’s Council. |
+| `Session.group()` | From a gateway or local client, read the current Private Space, or `None` if the session has none. Use `Session.read().group_id` to read just its local group ID. |
+| `Session.assign_group` | Change the Private Space. Pass `None` to remove the session from its space. |
 
 ## Rename, star, archive, or delete a session
 
@@ -686,7 +690,7 @@ session.update(archived=True)
 | Option | Effect |
 |---|---|
 | `root`, `project_id`, or `ids` | Select sessions. Blank `root` selects sessions outside projects. Busy sessions are skipped and listed in `working`. |
-| `loose` true | Skip sessions in groups. |
+| `loose` true | Skip sessions in Private Spaces. |
 | `dry_run` true | List candidates under `archived` without changes. Use the count to ask for confirmation. |
 
 ```python
@@ -726,7 +730,7 @@ print(restored.id)
 |---|---|
 | `client.routes.get_session_snapshot(session.id)` | Snapshot file bytes in `.content`. |
 | `Session.snapshot_manifest(data)` | Offline read of `vis_version`, `created_at`, `root_session_id`, `sessions`, `counts`, and `sizes`. Invalid bytes raise `ValueError`. |
-| `Session.restore()` | New session tree and root handle. `root` sets the project folder and `group_id` sets the group. Reusing a `key` returns the first restore. Without one, each call creates a tree. |
+| `Session.restore()` | New session tree and root handle. `root` sets the project folder and `group_id` sets the Private Space. Reusing a `key` returns the first restore. Without one, each call creates a tree. |
 
 | On restore | Result |
 |---|---|

@@ -45,7 +45,23 @@ fn valid<'a>(v: &'a str, error: &'static str) -> Result<&'a str> {
     }
 }
 
+fn check_project_owner(db: &Connection, sid: &str, pid: &str) -> Result<()> {
+    let mismatch = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_soul s JOIN project p ON p.id=?2
+         WHERE s.id=?1 AND p.owner_id<>coalesce(s.owner_id,'local'))",
+        params![sid, pid],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if mismatch {
+        return Err(Error::Invalid("Session and project owners differ."));
+    }
+    Ok(())
+}
+
 pub(crate) fn assign_project(db: &Connection, sid: &str, pid: Option<&str>) -> Result<()> {
+    if let Some(pid) = pid {
+        check_project_owner(db, sid, pid)?;
+    }
     db.execute("UPDATE session_soul SET group_id=CASE WHEN ?2=project_id THEN group_id END,
         project_position=CASE WHEN ?2 IS NULL THEN 0 WHEN ?2=project_id THEN project_position
          ELSE (SELECT coalesce(max(project_position)+1,0) FROM session_soul WHERE project_id=?2) END,
@@ -161,7 +177,9 @@ impl NavigationStore for SqliteStore {
             if adopt {
                 for id in ids {
                     db.execute("UPDATE session_soul SET project_id=?1,project_position=(SELECT coalesce(max(project_position)+1,0)
-                        FROM session_soul WHERE project_id=?1) WHERE id=?2 AND project_id IS NULL",params![pid,id])?;
+                        FROM session_soul WHERE project_id=?1) WHERE id=?2 AND project_id IS NULL
+                        AND NOT EXISTS(SELECT 1 FROM project p WHERE p.id=?1
+                            AND p.owner_id<>coalesce(session_soul.owner_id,'local'))",params![pid,id])?;
                 }
             }
             let members=rows(db,"SELECT id FROM session_soul WHERE project_id=?1 ORDER BY project_position,created_at DESC",[pid],|r|r.get::<_,String>(0))?;

@@ -135,7 +135,7 @@ function SetHeader({
   selection,
   isArchived = false,
 }: {
-  label: 'Groups' | 'Sessions';
+  label: 'Private Spaces' | 'Sessions';
   /**
    * THIS SET'S OWN STEPS, on the trailing edge of its band. The bands and the loose
    * sessions under them are two lists cut apart, so each set carries the pager that
@@ -157,7 +157,7 @@ function SetHeader({
   useLayoutEffect(() => {
     const header = headerRef.current;
     const set = header?.parentElement;
-    if (label !== 'Groups' || !header || !set) return;
+    if (label !== 'Private Spaces' || !header || !set) return;
     // Archived labels and page controls can change the height of the Groups header.
     const measure = () => set.style.setProperty('--groups-header-height', `${header.offsetHeight}px`);
     measure();
@@ -264,14 +264,14 @@ function SelectAll({ name, selection }: { name: string; selection: SectionSelect
 /** A group's or a project's name becomes a field in its own band, without another sheet. */
 function NameField({
   name,
-  noun = 'group',
+  noun = 'Space',
   face = 'face-app type-copy emphasis-label text-white',
   onRename,
   onCancel,
 }: {
   name: string;
   /** What the name belongs to, as its errors say it. */
-  noun?: 'group' | 'project';
+  noun?: 'Space' | 'project';
   /** The type the field wears: the band's own name type. */
   face?: string;
   onRename: (name: string) => Promise<void>;
@@ -304,8 +304,8 @@ function NameField({
       onCancel();
     } catch (cause) {
       setError(
-        cause instanceof GatewayError && cause.status === 409 && noun === 'group'
-          ? 'This project already has a group with that name.'
+        cause instanceof GatewayError && cause.status === 409 && noun === 'Space'
+          ? 'This project already has a Space with that name.'
           : 'That did not reach the machine. Try again.',
       );
       requestAnimationFrame(() => inputRef.current?.focus());
@@ -580,20 +580,20 @@ export function ProjectBands({ view }: { view: ProjectView }) {
   const { groupPager, groupView, emptyGroups } = view.projectLayout;
   if (!groupView.isPainted) return null;
   return (
-    <div>
+    <div role="group" aria-label="Private Spaces">
       {groupView.hasHeader && <SetHeader
-        label="Groups"
+        label="Private Spaces"
         isArchived={isGroupRevealing}
         navigation={groupPager}
         action={{
-          label: `Actions for groups in ${root}`,
+          label: `Actions for Private Spaces in ${root}`,
           expanded: menu?.step.kind === 'root',
           open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
         }}
       />}
       {emptyGroups && (
         <p className="bg-set-groups px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
-          No archived groups in this project.
+          No archived Private Spaces in this project.
         </p>
       )}
       {bands.map((band) => {
@@ -667,7 +667,7 @@ export function LooseSessions({ view }: { view: ProjectView }) {
   return (
     <SessionDropArea
       motionKey="sessions"
-      label="Ungrouped sessions"
+      label="Sessions outside Private Spaces"
       onDropSession={
         hasGroups && !isSessionRevealing ? (ids) => void dropSessions(ids, null) : undefined
       }

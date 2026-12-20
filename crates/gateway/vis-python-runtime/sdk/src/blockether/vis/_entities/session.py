@@ -236,8 +236,9 @@ class Session(Entity):
         runtime_id: str | None = None,
         timeout: float | None = None,
     ) -> Session:
-        """Make a session with the specified model, group, and root.
+        """Make a session with the specified model and root.
 
+        Pass a Private Space as `group` using a `Group` or local group ID.
         Omit `runtime_id` to use the runtime configured on the gateway.
         The runtime does not change after creation.
         A retry with the same `idempotency_key` returns the same session.
@@ -417,10 +418,10 @@ class Session(Entity):
 
     @operation("Session.group", kind="method", result=_group)
     def group(self) -> Group | None:
-        """Read the group of this session."""
+        """Read this session’s Private Space from a local or gateway client."""
         ...
 
     @operation("Session.assign_group", kind="method", result=_session)
     def assign_group(self, group: Group | str | None) -> Session:
-        """Move this session to a group or remove it from its group."""
+        """Move this session to a Private Space, or pass None to remove it."""
         ...

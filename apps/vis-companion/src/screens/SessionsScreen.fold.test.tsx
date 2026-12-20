@@ -143,15 +143,15 @@ describe('folding a project', () => {
       await waitFor(() => expect(view.getByLabelText('Collapse vis')).toBeVisible());
       expect(view.getByLabelText('Collapse vis')).toBeEnabled();
       expect(
-        view.getByRole('group', { name: 'Ungrouped sessions' }),
+        view.getByRole('group', { name: 'Sessions outside Private Spaces' }),
       ).toBeVisible();
       fireEvent.click(view.getByLabelText('Collapse vis'));
       expect(
-        view.queryByRole('group', { name: 'Ungrouped sessions' }),
+        view.queryByRole('group', { name: 'Sessions outside Private Spaces' }),
       ).toBeNull();
       fireEvent.click(view.getByLabelText('Expand vis'));
       expect(
-        view.getByRole('group', { name: 'Ungrouped sessions' }),
+        view.getByRole('group', { name: 'Sessions outside Private Spaces' }),
       ).toBeVisible();
     } finally {
       view.restore();

@@ -1059,13 +1059,13 @@ function filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, se
       ]
     : [];
   // THE ROW'S FILING VERB opens anchored choices when another group could take it.
-  // When the only group is the one it already belongs to, Ungroup acts directly.
+  // When the only group is the one it already belongs to, Remove from Space acts directly.
   const filing: SwipeAction[] = commands.ungroup
     ? [
         {
           key: 'group',
           menuGroup: 1,
-          label: 'Ungroup',
+          label: 'Remove from Space',
           icon: <ProjectsIcon className="size-4" />,
           onSelect: () => commands.ungroup?.(session, conn),
         },

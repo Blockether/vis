@@ -1,6 +1,6 @@
 # Council
 
-Council lets sessions in a group ask questions and share saved threads. Subagents can take on independent work.
+Council lets sessions in the same scope ask questions and share saved threads. Subagents can take on independent work.
 [Council API](council-api.md)
 
 ## Ask Vis to consult another session
@@ -30,16 +30,17 @@ Review results and follow up on gaps. If a peer declines, Vis continues, hands o
 the blocker. Existing permissions, cancellations, and queue holds still apply.
 Consultations can incur model charges. Reusing findings can save research. Savings and cache hits vary.
 
-## Groups and settings
+## Local Council scope and history
 
-| Scope | Who shares a log |
-|---|---|
-| Engine | Each engine has separate participants and logs. |
-| Project | Its sessions. Without a project, sessions in the same directory. |
-| [Session group](sessions.md#organize-sessions-into-groups) | Group members only. |
+Each engine has its own participants and logs. Council picks the first scope that applies:
 
-Members can read the entire log. Leave out credentials, private data, and full logs. Moving
-a session changes which log it uses. Old messages stay where they were.
+1. The session’s [Private Space](sessions.md#organize-sessions-into-private-spaces), if it belongs to one.
+2. Otherwise, its project.
+3. Otherwise, the existing root scope (sessions in the same directory).
+
+Project and root scopes are not named Private Spaces. Moving a session can change which log
+it uses. Prior messages, thread IDs, and replies stay in the original log. Members can read
+the entire log. Leave out credentials, private data, and full logs.
 
 Council and subagents are always available.
 

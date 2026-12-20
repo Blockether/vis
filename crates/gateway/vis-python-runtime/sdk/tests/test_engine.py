@@ -24,6 +24,7 @@ from blockether.vis import (
     AsyncClient,
     Client,
     Council,
+    Group,
     Session,
     View,
     aio,
@@ -651,6 +652,21 @@ def test_real_snapshot_continues_on_another_engine(tmp_path, monkeypatch, engine
                 session.delete()
 
 
+def test_real_session_group_reads_live_membership(tmp_path, monkeypatch, engines):
+    with sdk_fixture(tmp_path, monkeypatch, engines=engines) as (client, work, _):
+        session = Session.create(title="Private Space SDK", root=str(work))
+        assert session.group() is None
+        project = client.routes.post_projects(body={"name": "Private Space SDK"})
+        session.update(project_id=project["id"])
+        space = Group.create("Release", project_id=project["id"], color="blue")
+        session.assign_group(space)
+        assert session.group() == space
+        space.update(archived=True)
+        assert session.group().is_archived
+        session.assign_group(None)
+        assert session.group() is None
+
+
 def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
     # Real engine, SQLite and transports; the model barrier is the only scheduling double.
     ready, release = threading.Event(), threading.Event()
@@ -667,7 +683,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
             "threads = await council.threads()\n"
             "entry = await council.publish('Host continuation', thread_id=threads['entries'][0]['thread_id'])\n"
             "assert (await council.get(entry['entry_id']))['source'] == 'host'\n"
-            "print(session['council'])"
+            "print(ctx['council'])"
         ),
         before_reply=before_reply,
         engines=engines,
@@ -782,7 +798,7 @@ def test_real_council_roundtrip(tmp_path, monkeypatch, engines):
                 if message["role"] == "system"
             )
         transcript = json.loads(session.transcript().content)
-        assert "default_group_id" in str(transcript)
+        assert f"'group': '{bound.group_id}'" in str(transcript)
         assert "council_publications" in str(transcript)
         host_entries = [
             row

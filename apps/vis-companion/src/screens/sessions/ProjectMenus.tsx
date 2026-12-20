@@ -38,7 +38,7 @@ function newGroupReturn(
 ): { label: string; back: MenuStep; next: MenuStep | 'close' } {
   return step.from
     ? { label: `Back to ${project}`, back: { kind: 'manage' }, next: 'close' }
-    : { label: `Back to groups in ${project}`, back: { kind: 'root' }, next: { kind: 'root' } };
+    : { label: `Back to Private Spaces in ${project}`, back: { kind: 'root' }, next: { kind: 'root' } };
 }
 
 const projectItem = { size: 'sm', className: COMPACT_MENU.item } as const;
@@ -64,7 +64,7 @@ function NameForm({
   onChange,
   onCommit,
 }: {
-  /** What is being typed, for a reader who cannot see the field: `Group name`. */
+  /** What is being typed, for a reader who cannot see the field: `Private Space name`. */
   label: string;
   backLabel: string;
   value: string;
@@ -112,7 +112,7 @@ export function MoveSessionMenu({ view }: { view: ProjectView }) {
       if (!moving.current) setMoveMenu(null);
     }}>
       <DropdownMenuContent
-        label={`Move ${rowTitle(moveSource)} to group`}
+        label={`Move ${rowTitle(moveSource)} to Space`}
         at={moveMenu.at}
       >
         <div
@@ -144,7 +144,7 @@ export function MoveSessionMenu({ view }: { view: ProjectView }) {
           ))}
           {moveSource.group_id && (
             <DropdownMenuItem
-              title="Take out of its group"
+              title="Remove from Space"
               icon={<ProjectsIcon className="size-3.5" />}
               disabled={moveBusy}
               onSelect={() => void moveSession(moveSource, null)}
@@ -186,7 +186,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
   return (
     <>
       <DropdownMenuItem
-        title="Move to group…"
+        title="Move to Space…"
         icon={<FolderPlusIcon className="size-3.5" />}
         isNavigation
         disabled={!hasSelection || choices.length === 0}
@@ -194,7 +194,7 @@ function SelectionMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
       />
       {step.section !== null && (
         <DropdownMenuItem
-          title="Ungroup"
+          title="Remove from Space"
           icon={<ProjectsIcon className="size-3.5" />}
           disabled={!hasSelection}
           onSelect={() => runBulk((ids) => void dropSessions(ids, null))}
@@ -226,7 +226,7 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
     return (
       <>
         <DropdownMenuItem
-          title="New group"
+          title="New Private Space"
           icon={<NewGroupIcon className="size-3.5" />}
           onSelect={() => {
             setTyped('');
@@ -234,7 +234,7 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
           }}
         />
         <DropdownMenuItem
-          title={isGroupRevealed ? 'Hide archived groups' : 'Show archived groups'}
+          title={isGroupRevealed ? 'Hide archived Private Spaces' : 'Show archived Private Spaces'}
           icon={<ArchiveIcon className="size-3.5" />}
           onSelect={() => {
             revealGroups(!isGroupRevealed);
@@ -247,7 +247,7 @@ function GroupListMenu({ view, step }: { view: ProjectView; step: Extract<MenuSt
     return (
       <>
         <NameForm
-          label="Group name"
+          label="Private Space name"
           backLabel={newGroupReturn(step, project).label}
           onBack={() => goTo(newGroupReturn(step, project).back)}
           value={typed}
@@ -350,7 +350,7 @@ function ManageProjectMenu({ view }: { view: ProjectView }) {
       )}
       {groupView.isInProjectMenu && (
         <DropdownMenuItem {...projectItem}
-          title="New group"
+          title="New Private Space"
           icon={<NewGroupIcon />}
           onSelect={() => {
             setTyped('');
@@ -411,7 +411,7 @@ function ProjectMenu({ view }: { view: ProjectView }) {
       />
       {groupView.isInProjectMenu && (
         <DropdownMenuItem {...projectItem}
-          title="Show archived groups"
+          title="Show archived Private Spaces"
           icon={<ArchiveIcon />}
           onSelect={() => {
             revealGroups(true);
@@ -502,7 +502,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
   const band = bands.find((one) => one.id === step.id);
   // The group was deleted under the sheet, or by another client of the
   // machine: the step says so instead of offering verbs with nothing behind them.
-  if (!band) return <DropdownMenuNote>That group is gone.</DropdownMenuNote>;
+  if (!band) return <DropdownMenuNote>That Space is gone.</DropdownMenuNote>;
   const here: MenuStep = { kind: 'group', id: band.id };
   const bandArchived = band.archived;
   // DELETING ASKS. A group is a folder to some people and a batch of work to
@@ -603,7 +603,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         />
       )}
       <DropdownMenuItem
-        title="Rename group"
+        title="Rename Space"
         icon={<PencilIcon className="size-3.5" />}
         onSelect={() => {
           setMenu(null);
@@ -616,7 +616,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
         onSelect={() => goTo({ kind: 'colour', id: band.id })}
       />
       <DropdownMenuItem
-        title={bandArchived ? 'Unarchive group' : 'Archive group'}
+        title={bandArchived ? 'Unarchive Space' : 'Archive Space'}
         icon={<ArchiveIcon className="size-3.5" />}
         onSelect={() =>
           void attempt(async () => {
@@ -636,7 +636,7 @@ function GroupActionsMenu({ view, step }: { view: ProjectView; step: Extract<Men
       />
       <DropdownMenuItem title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { setMenu(null); setSettingsTarget({ scope: 'group', target_id: band.id, label: band.name }); }} />
       <DropdownMenuItem
-        title="Delete group"
+        title="Delete Space"
         variant="destructive"
         icon={<TrashIcon className="size-3.5" />}
         // An empty group, archived sessions included, has nothing to ask about (#361).
@@ -682,10 +682,10 @@ export function ProjectActionsMenu({ view }: { view: ProjectView }) {
     <DropdownMenu open onOpenChange={() => setMenu(null)}>
       <DropdownMenuContent
         label={
-          bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Group')
+          bulkMenu ? (bulkMenu.section === null ? 'Sessions' : bands.find((band) => band.id === bulkMenu.section)?.name ?? 'Private Space')
           : menu.step.kind === 'project' || fromProjectMenu(menu.step)
             ? project
-            : `Groups in ${project}`
+            : `Private Spaces in ${project}`
         }
         at={menu.at}
       >

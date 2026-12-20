@@ -6,6 +6,7 @@ import { isExtensionGroup, isSkillGroup, splitExtensionSkills } from './extensio
 
 /** The settings dialog name of a scope: global settings are Machine settings. */
 export function scopeTitle(scope: SettingsScope): string {
+  if (scope === 'group') return 'Private Space';
   return scope === 'global' ? 'Machine' : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`;
 }
 
@@ -17,17 +18,17 @@ export function scopeTitle(scope: SettingsScope): string {
 export function lockNote(toggle: Toggle): string | null {
   if (toggle.lock_reason) return toggle.lock_reason;
   if (toggle.decided_in) {
-    return `Set in ${scopeTitle(toggle.decided_in.scope)} settings. You cannot change it per ${toggle.scope ?? 'scope'}.`;
+    return `Set in ${scopeTitle(toggle.decided_in.scope)} settings. You cannot change it per ${toggle.scope === 'group' ? 'Private Space' : toggle.scope ?? 'scope'}.`;
   }
   // A restricted boolean denies with false, a restricted enum with its first choice.
   const denied = toggle.type === 'enum' ? toggle.value === toggle.choices?.[0] : toggle.enabled === false;
   if (toggle.inheritance === 'restrict' && denied && toggle.source
       && toggle.source !== 'default' && toggle.source !== toggle.scope) {
-    return `${toggle.source.charAt(0).toUpperCase()}${toggle.source.slice(1)} settings deny this permission. This scope cannot allow it.`;
+    return `${scopeTitle(toggle.source)} settings deny this permission. This scope cannot allow it.`;
   }
   const by = toggle.overridden_by;
   if (!by) return null;
-  const where = `${by.scope.charAt(0).toUpperCase()}${by.scope.slice(1)} settings`;
+  const where = `${scopeTitle(by.scope)} settings`;
   const effect =
     by.enabled !== undefined
       ? `turn this ${by.enabled ? 'on' : 'off'}`
