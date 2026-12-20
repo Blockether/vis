@@ -12,6 +12,7 @@
 | [`vis-llm-providers`](vis-llm-providers/) | Provider protocols and routing |
 | [`vis-inference-c`](vis-inference-c/) | C and C++ engines and safe Rust bindings |
 | [`vis-inference`](vis-inference/) | Model catalog, speech and decision workers |
+| [`vis-inference-ffi`](vis-inference-ffi/) | Offline transcription C API, iOS XCFramework and Android JNI |
 | [`vis-guest`](vis-guest/) | Runtime package and worker protocol. The `native` feature adds the worker host and the jail. |
 | [`vis-mcp`](vis-mcp/) | Native MCP transport |
 | [`vis-tools`](vis-tools/) | Tool and task rules. The `native` feature adds host tool and task execution. |

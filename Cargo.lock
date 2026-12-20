@@ -3894,6 +3894,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vis-inference-ffi"
+version = "1.10.0"
+dependencies = [
+ "serde_json",
+ "vis-inference",
+ "vis-inference-c",
+]
+
+[[package]]
 name = "vis-injection-guard"
 version = "1.10.0"
 dependencies = [

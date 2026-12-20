@@ -1,0 +1,4 @@
+module VisTranscribe {
+    header "vis_transcribe.h"
+    export *
+}

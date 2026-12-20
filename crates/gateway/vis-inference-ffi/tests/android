@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+src="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$src/../../.."
+dir="$PWD/target/vis-transcribe"
+tmp=$(mktemp -d)
+device=$(adb shell mktemp -d /data/local/tmp/vis-transcribe.XXXXXX | tr -d '\r')
+trap 'rm -rf "$tmp"; adb shell rm -rf "$device"' EXIT
+abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
+javac --release 11 -d "$tmp" "$src/android/VisTranscribe.java" "$src/tests/NativeTest.java"
+"$ANDROID_HOME/build-tools/36.0.0/d8" --min-api 24 --lib "$ANDROID_HOME/platforms/android-36/android.jar" \
+    --output "$tmp/test.jar" "$tmp"/*.class "$tmp"/dev/vis/transcribe/*.class
+adb push "$tmp/test.jar" "$dir/jniLibs/$abi/libvis_transcribe.so" "$2"/. "$device/"
+adb shell mkdir "$device/models"
+adb push "$1"/{gigaam-multilingual-v2-q8,fireredvad-stream-q8} "$device/models/"
+adb shell "CLASSPATH=$device/test.jar app_process -Djava.library.path=$device /system/bin NativeTest $device" | \
+    python3 "$src/tests/check.py"
