@@ -130,25 +130,7 @@ function matchesQuery(provider: RouterProvider, model: string, words: string[]):
 }
 
 
-/**
- * Pick the model this session runs on. Nothing here signs in or out: provider
- * ACCOUNTS — OAuth, API keys, sign-out, re-check — live in one place, the
- * gateway's settings, so a credential is never managed from two screens.
- *
- * This dialog reads the same cached `/v1/router` fleet those settings write, so
- * a sign-in there is reflected here without a refetch.
- */
-export function ProviderRouterDialog({
-  client,
-  sid,
-  onClose,
-  onPicked,
-  onChoose,
-  pin,
-  anchor,
-  reasoning,
-  knobs,
-}: Props) {
+function usePicker({ client, sid, onClose, onPicked, onChoose, pin, anchor }: Props) {
   const { fleet, pref, pick, picking } = useModelSelection({ client, sid, pin, onChoose, onPicked, onClose });
   const { providers, err, note } = fleet;
   const canPick = Boolean(sid || onChoose);
@@ -183,123 +165,137 @@ export function ProviderRouterDialog({
       void pick(matches[0].provider, matches[0].model);
     }
   }
+  return {
+    pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery, at,
+    now, isPinned, rows, hasModels, words, matches, onSearchKey,
+  };
+}
 
-  if (anchor) {
-    const shown = expanded ?? (rows.some((provider) => provider.id === pref?.provider) ? pref?.provider : rows[0]?.id);
-    const current = rows.find((provider) => provider.id === shown);
-    const detail = current && pickerDetail(current);
-    const railItem = (id: string, label: string, mark: ReactNode) => (
-      <ButtonBase
-        key={id}
-        type="button"
-        aria-label={label}
-        title={label}
-        aria-pressed={shown === id}
-        onClick={() => {
-          setQuery('');
-          setExpanded(id);
-        }}
-        className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:text-accent-ink aria-pressed:text-accent-ink"
+type PickerView = ReturnType<typeof usePicker>;
+
+function AnchoredPicker({ picker, options }: { picker: PickerView; options: Props }) {
+  const { onChoose, onClose, reasoning, knobs } = options;
+  const { pref, pick, picking, providers, err, expanded, setExpanded, query, setQuery, at,
+    now, isPinned, rows, words, matches, onSearchKey } = picker;
+  const shown = expanded ?? (rows.some((provider) => provider.id === pref?.provider) ? pref?.provider : rows[0]?.id);
+  const current = rows.find((provider) => provider.id === shown);
+  const detail = current && pickerDetail(current);
+  const railItem = (id: string, label: string, mark: ReactNode) => (
+    <ButtonBase
+      key={id}
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={shown === id}
+      onClick={() => {
+        setQuery('');
+        setExpanded(id);
+      }}
+      className="app-focus-ring mx-auto my-(--layout-hairline) flex size-9 shrink-0 items-center justify-center text-fg hover:text-accent-ink aria-pressed:text-accent-ink"
+    >
+      {mark}
+    </ButtonBase>
+  );
+  return (
+    <Popover open onOpenChange={(open) => !open && onClose()}>
+      <PopoverContent
+        size="menu"
+        label="Model"
+        at={at}
+        // A fixed height: a switch of provider moves no row.
+        className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
       >
-        {mark}
-      </ButtonBase>
-    );
-    return (
-      <Popover open onOpenChange={(open) => !open && onClose()}>
-        <PopoverContent
-          size="menu"
-          label="Model"
-          at={at}
-          // A fixed height: a switch of provider moves no row.
-          className="h-[min(22rem,70vh)] w-[min(42.5rem,calc(100vw-24px))] type-detail text-fg"
-        >
-          <div className="flex min-h-0 flex-1">
-            <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
-              {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
-            </nav>
+        <div className="flex min-h-0 flex-1">
+          <nav aria-label="Providers" className="flex w-12 shrink-0 flex-col items-center overflow-y-auto border-r border-edge py-(--layout-xs)">
+            {rows.map((provider) => railItem(provider.id, provider.label, <ProviderMark provider={provider} className="size-5" />))}
+          </nav>
 
-            <div className="flex min-w-0 flex-1 flex-col">
-              {/* Search stands over the models only: a bare field with one rule under it. */}
-              <div className="shrink-0">
-                <SearchInput
-                  clearLabel="Clear model search"
-                  onClear={() => setQuery('')}
-                  // A touch screen would raise its keyboard over the list; a tap on
-                  // the field still opens it.
-                  autoFocus={hasHardwarePointer()}
-                  enterKeyHint="go"
-                  aria-label="Search models"
-                  placeholder="Search models"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={onSearchKey}
-                />
-              </div>
-              {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-                {providers === null ? (
-                  <p className="px-(--layout-gutter) py-(--layout-md) text-muted">Loading models…</p>
-                ) : words.length > 0 ? (
-                  matches.length > 0 ? (
-                    <ul aria-label="Matching models" className="py-(--layout-xs)">
-                      {matches.map(({ provider, model }) => (
-                        <li key={`${provider.id}:${model}`}>
+          <div className="flex min-w-0 flex-1 flex-col">
+            {/* Search stands over the models only: a bare field with one rule under it. */}
+            <div className="shrink-0">
+              <SearchInput
+                clearLabel="Clear model search"
+                onClear={() => setQuery('')}
+                // A touch screen would raise its keyboard over the list; a tap on
+                // the field still opens it.
+                autoFocus={hasHardwarePointer()}
+                enterKeyHint="go"
+                aria-label="Search models"
+                placeholder="Search models"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={onSearchKey}
+              />
+            </div>
+            {err && <Alert variant="destructive" className="m-(--layout-md)">{err.text}</Alert>}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+              {providers === null ? (
+                <p className="px-(--layout-gutter) py-(--layout-md) text-muted">Loading models…</p>
+              ) : words.length > 0 ? (
+                matches.length > 0 ? (
+                  <ul aria-label="Matching models" className="py-(--layout-xs)">
+                    {matches.map(({ provider, model }) => (
+                      <li key={`${provider.id}:${model}`}>
+                        <PanelRow
+                          mark={<ProviderMark provider={provider} />}
+                          model={model}
+                          aside={provider.label}
+                          inputs={modelInputs(provider, model)}
+                          isActive={isPinned(provider, model)}
+                          isBusy={picking === rowKey(provider.id, model)}
+                          onPick={() => void pick(provider, model)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="px-(--layout-gutter) py-(--layout-md) text-muted">No model matches “{query.trim()}”.</p>
+                )
+              ) : current ? (
+                <>
+                  {detail?.isAlarm && <p className="px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs) type-caption text-warn">{detail.text}</p>}
+                  <ul aria-label={`${current.label} models`} className="py-(--layout-xs)">
+                    {current.models.flatMap((model) => [
+                      <li key={model}>
+                        <PanelRow
+                          model={model}
+                          inputs={modelInputs(current, model)}
+                          isActive={isPinned(current, model)}
+                          isBusy={picking === rowKey(current.id, model)}
+                          onPick={() => void pick(current, model)}
+                        />
+                      </li>,
+                      ...(onChoose ? [] : pinnableAccounts(current)).map((account) => (
+                        <li key={`${model}@${account.account}`}>
                           <PanelRow
-                            mark={<ProviderMark provider={provider} />}
-                            model={model}
-                            aside={provider.label}
-                            inputs={modelInputs(provider, model)}
-                            isActive={isPinned(provider, model)}
-                            isBusy={picking === rowKey(provider.id, model)}
-                            onPick={() => void pick(provider, model)}
+                            model={formatPin({ provider: current.id, label: account.label, model })}
+                            inputs={modelInputs(current, model)}
+                            isActive={isPinned(current, model, account.account)}
+                            isBusy={picking === rowKey(current.id, model, account.account)}
+                            onPick={() => void pick(current, model, account.account)}
                           />
                         </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="px-(--layout-gutter) py-(--layout-md) text-muted">No model matches “{query.trim()}”.</p>
-                  )
-                ) : current ? (
-                  <>
-                    {detail?.isAlarm && <p className="px-(--layout-gutter) pt-(--layout-sm) pb-(--layout-xs) type-caption text-warn">{detail.text}</p>}
-                    <ul aria-label={`${current.label} models`} className="py-(--layout-xs)">
-                      {current.models.flatMap((model) => [
-                        <li key={model}>
-                          <PanelRow
-                            model={model}
-                            inputs={modelInputs(current, model)}
-                            isActive={isPinned(current, model)}
-                            isBusy={picking === rowKey(current.id, model)}
-                            onPick={() => void pick(current, model)}
-                          />
-                        </li>,
-                        ...(onChoose ? [] : pinnableAccounts(current)).map((account) => (
-                          <li key={`${model}@${account.account}`}>
-                            <PanelRow
-                              model={formatPin({ provider: current.id, label: account.label, model })}
-                              inputs={modelInputs(current, model)}
-                              isActive={isPinned(current, model, account.account)}
-                              isBusy={picking === rowKey(current.id, model, account.account)}
-                              onPick={() => void pick(current, model, account.account)}
-                            />
-                          </li>
-                        )),
-                      ])}
-                    </ul>
-                    <ProviderLimitMeters provider={current} now={now} className="mt-auto border-t border-edge px-(--layout-gutter) py-(--layout-md)" />
-                  </>
-                ) : (
-                  <p className="px-(--layout-gutter) py-(--layout-md) text-muted">No signed-in providers.</p>
-                )}
-              </div>
+                      )),
+                    ])}
+                  </ul>
+                  <ProviderLimitMeters provider={current} now={now} className="mt-auto border-t border-edge px-(--layout-gutter) py-(--layout-md)" />
+                </>
+              ) : (
+                <p className="px-(--layout-gutter) py-(--layout-md) text-muted">No signed-in providers.</p>
+              )}
             </div>
           </div>
-          <ModelControls reasoning={reasoning} knobs={knobs} />
-        </PopoverContent>
-      </Popover>
-    );
-  }
+        </div>
+        <ModelControls reasoning={reasoning} knobs={knobs} />
+      </PopoverContent>
+    </Popover>
+  );
+}
 
+function ModelDialog({ picker, options }: { picker: PickerView; options: Props }) {
+  const { onChoose, onClose } = options;
+  const { pref, pick, picking, providers, err, note, canPick, expanded, setExpanded, query, setQuery,
+    now, isPinned, rows, words, matches, hasModels, onSearchKey } = picker;
   return (
     // Session picks stay in their pane. Settings picks cover the app.
     <Dialog variant="fit" within={onChoose ? 'app' : 'session'} onOpenChange={onClose}>
@@ -430,6 +426,21 @@ export function ProviderRouterDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * Pick the model this session runs on. Nothing here signs in or out: provider
+ * ACCOUNTS — OAuth, API keys, sign-out, re-check — live in one place, the
+ * gateway's settings, so a credential is never managed from two screens.
+ *
+ * This dialog reads the same cached `/v1/router` fleet those settings write, so
+ * a sign-in there is reflected here without a refetch.
+ */
+export function ProviderRouterDialog(props: Props) {
+  const picker = usePicker(props);
+  return props.anchor
+    ? <AnchoredPicker picker={picker} options={props} />
+    : <ModelDialog picker={picker} options={props} />;
 }
 
 function ModelControls({ reasoning, knobs }: Pick<Props, 'reasoning' | 'knobs'>) {

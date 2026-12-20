@@ -101,14 +101,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
   const { copy, isCopied, isCopying, error } = useCopy({ value, type, label, onClick, onError, disabled });
   const isDisabled = disabled || isCopying;
   const tapPress = useTapPress(copy, isDisabled, onPointerDown, onPointerUp);
-  const status = isCopying ? 'copying' : isCopied ? 'copied' : error ? 'error' : 'idle';
-  const statusLabel = {
-    copying: 'Copying…',
-    copied: 'Copied',
-    error: 'Copy failed. Try again.',
-    idle: label,
-  }[status];
-  const statusTitle = error || (status === 'idle' ? title ?? label : statusLabel);
+  const { status, statusLabel, statusTitle } = copyStatus({ isCopying, isCopied, error, label, title });
   const failure = error && !onError ? (
     <span role="alert" className="sr-only">
       {error} Try again.
@@ -116,15 +109,7 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyProps>(function Copy
   ) : null;
   const iconOnly = children === undefined;
   const compact = size === 'sm';
-  // The filled face uses the border for status. Status ink on the fill has low contrast.
-  const icon = {
-    copying: <Spinner />,
-    copied: <CheckIcon className={cn('size-3', (iconOnly || compact) && 'text-ok')} />,
-    error: <AlertIcon className={cn('size-3', (iconOnly || compact) && 'text-err-ink')} />,
-    idle: iconOnly && type === 'image/png'
-      ? <ImageIcon className="size-3" />
-      : <CopyIcon className={cn('size-3', !iconOnly && 'opacity-60')} />,
-  }[status];
+  const { icon } = copyGlyph({ iconOnly, compact, type, status });
   const stateProps = {
     'data-slot': 'copy-button',
     'aria-busy': isCopying || undefined,
@@ -226,4 +211,40 @@ function useCopy({ value, type = 'text/plain', label, onClick, onError, disabled
     }
   }
   return { copy, isCopied, isCopying, error };
+}
+
+function copyStatus({ isCopying, isCopied, error, label, title }: {
+  isCopying: boolean;
+  isCopied: boolean;
+  error: string;
+  label: string;
+  title: string | undefined;
+}) {
+  const status = isCopying ? 'copying' : isCopied ? 'copied' : error ? 'error' : 'idle';
+  const statusLabel = {
+    copying: 'Copying…',
+    copied: 'Copied',
+    error: 'Copy failed. Try again.',
+    idle: label,
+  }[status];
+  const statusTitle = error || (status === 'idle' ? title ?? label : statusLabel);
+  return { status, statusLabel, statusTitle } as const;
+}
+
+function copyGlyph({ iconOnly, compact, type, status }: {
+  iconOnly: boolean;
+  compact: boolean;
+  type: "image/png" | "text/plain";
+  status: "idle" | "error" | "copying" | "copied";
+}) {
+  // The filled face uses the border for status. Status ink on the fill has low contrast.
+  const icon = {
+    copying: <Spinner />,
+    copied: <CheckIcon className={cn('size-3', (iconOnly || compact) && 'text-ok')} />,
+    error: <AlertIcon className={cn('size-3', (iconOnly || compact) && 'text-err-ink')} />,
+    idle: iconOnly && type === 'image/png'
+      ? <ImageIcon className="size-3" />
+      : <CopyIcon className={cn('size-3', !iconOnly && 'opacity-60')} />,
+  }[status];
+  return { icon };
 }

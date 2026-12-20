@@ -318,15 +318,35 @@ export function DesktopNotificationsPanel({ gateway, children }: { gateway: Gate
   );
 }
 
-export function NativeNotificationsPanel({
-  client,
-  gateway,
-  children,
-}: {
+type NativeNotificationsPanelProps = {
   children?: ReactNode;
   client: GatewayClient;
   gateway: GatewayConn;
-}) {
+};
+
+function pushAvailability(push: PushStatus | null) {
+  // Push has two independent halves; this device only cares about its own. An
+  // iOS-only gateway can sign for an iPhone and not for a Pixel, so the verdict
+  // is per platform, never the summary flag.
+  const provider = pushPlatform() === 'android' ? push?.fcm : push?.apns;
+  // A machine holding no signing key is not silent: it reaches this device
+  // through a relay, which needs nothing configured on either side — the app
+  // was built naming one, and so was the gateway.
+  const relayUrl = relayUrlFor(push ?? undefined, pushPlatform());
+  // The one way that breaks is an operator who named an address we refuse. That
+  // is a MISCONFIGURED machine, not a machine without credentials — and the
+  // address is the only part its operator can fix.
+  const refusedRelay = refusedRelayUrl(push ?? undefined, pushPlatform());
+  const available =
+    Boolean(relayUrl) || (provider ? provider.is_available : (push?.is_available ?? false));
+  return { refusedRelay, available };
+}
+
+function useNativeNotifications({
+  client,
+  gateway,
+  children,
+}: NativeNotificationsPanelProps) {
   // Reopening Settings must not re-ask a question this device already has the
   // answer to: the last device list this machine gave is painted first and the
   // fetch below revalidates it underneath.
@@ -453,20 +473,7 @@ export function NativeNotificationsPanel({
     }
   }, [client, gateway.url, load, setStatus]);
 
-  // Push has two independent halves; this device only cares about its own. An
-  // iOS-only gateway can sign for an iPhone and not for a Pixel, so the verdict
-  // is per platform, never the summary flag.
-  const provider = pushPlatform() === 'android' ? push?.fcm : push?.apns;
-  // A machine holding no signing key is not silent: it reaches this device
-  // through a relay, which needs nothing configured on either side — the app
-  // was built naming one, and so was the gateway.
-  const relayUrl = relayUrlFor(push ?? undefined, pushPlatform());
-  // The one way that breaks is an operator who named an address we refuse. That
-  // is a MISCONFIGURED machine, not a machine without credentials — and the
-  // address is the only part its operator can fix.
-  const refusedRelay = refusedRelayUrl(push ?? undefined, pushPlatform());
-  const available =
-    Boolean(relayUrl) || (provider ? provider.is_available : (push?.is_available ?? false));
+  const { refusedRelay, available } = pushAvailability(push);
 
   // The OS outranks everything else: a machine can hold this device's token and
   // still reach nobody, so a blocked permission is never reported as connected.
@@ -495,34 +502,22 @@ export function NativeNotificationsPanel({
   }, [live, gateway.url]);
   const shown = live ?? remembered;
 
-  // Gateway too old to know about push at all: render nothing.
-  if (unsupported) return children ? <SettingsPanel title="Notifications">{children}</SettingsPanel> : null;
-
   const machine = gateway.label ?? gatewayHost(gateway.url);
   const checking = shown === null;
   const hasBanner = Boolean(err) || !supported || Boolean(push && !available);
 
-  // Same band rule as the web panel: no address, one switch.
+  return {
+    children, push, err, status, requested, unsupported, supported, enable, disable, refusedRelay,
+    available, blocked, shown, machine, checking, hasBanner,
+  };
+}
 
+type NativeNotificationsModel = ReturnType<typeof useNativeNotifications>;
+
+function NotificationWarnings({ model }: { model: NativeNotificationsModel }) {
+  const { push, err, supported, refusedRelay, available, hasBanner } = model;
   return (
-    <SettingsPanel
-      title="Notifications"
-      titleVariant="label"
-      titleStatus={<SaveIndicator label="Notifications" status={status} />}
-      action={
-        <NotifyConnectionSwitch
-          blockedHint={blocked ? "Allow notifications for Vis in system settings to connect this device." : undefined}
-          machine={machine}
-          isOn={status === 'saving' ? requested : shown ?? false}
-          status={status}
-          isChecking={checking}
-          disabled={!supported || !available || blocked || checking}
-          // The mark on the control is what the press must do, so a band painted
-          // from the remembered verdict acts on THAT, not on a load still in flight.
-          onClick={() => void (shown ? disable() : enable())}
-        />
-      }
-    >
+    <>
       {hasBanner && (
         <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-section)">
           {err && <Alert variant="destructive">{err}</Alert>}
@@ -549,6 +544,41 @@ export function NativeNotificationsPanel({
           )}
         </div>
       )}
+    </>
+  );
+}
+
+export function NativeNotificationsPanel(props: NativeNotificationsPanelProps) {
+  const model = useNativeNotifications(props);
+  const {
+    children, status, requested, supported, enable, disable, available, blocked, shown, machine,
+    checking, unsupported,
+  } = model;
+  // Gateway too old to know about push at all: render nothing.
+  if (unsupported) return children ? <SettingsPanel title="Notifications">{children}</SettingsPanel> : null;
+
+  // Same band rule as the web panel: no address, one switch.
+
+  return (
+    <SettingsPanel
+      title="Notifications"
+      titleVariant="label"
+      titleStatus={<SaveIndicator label="Notifications" status={status} />}
+      action={
+        <NotifyConnectionSwitch
+          blockedHint={blocked ? "Allow notifications for Vis in system settings to connect this device." : undefined}
+          machine={machine}
+          isOn={status === 'saving' ? requested : shown ?? false}
+          status={status}
+          isChecking={checking}
+          disabled={!supported || !available || blocked || checking}
+          // The mark on the control is what the press must do, so a band painted
+          // from the remembered verdict acts on THAT, not on a load still in flight.
+          onClick={() => void (shown ? disable() : enable())}
+        />
+      }
+    >
+      <NotificationWarnings model={model} />
 
       {blocked && canOpenSystemNotificationSettings() && (
         <div className="px-(--layout-gutter) pb-(--layout-md)">

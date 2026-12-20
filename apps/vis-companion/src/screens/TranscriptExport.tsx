@@ -1,3 +1,4 @@
+import { keyed } from '../lib/keyed';
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { agentStep, LEADER_STEP, PathStep, type AgentStep } from '../components/AgentCrumb';
@@ -188,8 +189,8 @@ function SessionTranscript({ data, client, top, onOpen }: {
                   </CollapsibleTrigger>
                   <CollapsibleContent open={showsFailures}>
                     <ol className="divide-y divide-edge border-t border-edge-strong face-app type-document-detail">
-                      {failures.map((failure, index) => (
-                        <li key={`${failure.scope}-${index}`} className="py-(--layout-md)">
+                      {keyed(failures, (row) => JSON.stringify([row.turnId, row.scope, row.message])).map(({ item: failure, key }) => (
+                        <li key={key} className="py-(--layout-md)">
                           <Button
                             variant="plain"
                             nativeClick

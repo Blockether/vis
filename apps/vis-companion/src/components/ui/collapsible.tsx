@@ -124,7 +124,7 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     const to = Math.min(end, seen);
     if (Math.abs(to - from) < 1) return false;
     if (fold.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
-    const animation = fold.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+    const animation = fold.animate([{ blockSize: `${from}px` }, { blockSize: `${to}px` }], {
       duration: FOLD_MS,
       easing: FOLD_EASE,
       // Hold zero until React removes the body and applies h-0.

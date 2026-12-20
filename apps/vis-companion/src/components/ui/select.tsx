@@ -113,27 +113,7 @@ export const Select = forwardRef<
   const listboxId = `${generatedId}-listbox`;
   const unavailable = disabled || options.length === 0;
   const multiple = noneLabel !== undefined;
-  const isChosen = (option: string) => (multiple ? value.includes(option) : option === value);
-  const chosen = options.filter((option) => isChosen(option.value));
-  const label = !multiple
-    ? options.length === 0
-      ? 'No options available'
-      : (chosen[0]?.label ?? (value || placeholder))
-    : value.length === 0
-      ? noneLabel
-      : chosen.length > 0
-        ? chosen.map((option) => option.label).join(', ')
-        : `${value.length} selected`;
-  const rows: SelectRow[] = [
-    ...(multiple ? [{ key: 'none', value: null, label: noneLabel, disabled: false, isChosen: value.length === 0 }] : []),
-    ...options.map((option) => ({
-      key: `option:${option.value}`,
-      value: option.value,
-      label: option.label,
-      disabled: option.disabled ?? false,
-      isChosen: isChosen(option.value),
-    })),
-  ];
+  const { label, rows } = selectOptions({ value, options, placeholder, noneLabel });
   if (unavailable && open) setOpen(false);
   const isOpen = open && !unavailable;
 
@@ -350,3 +330,34 @@ export const Select = forwardRef<
   );
 });
 Select.displayName = 'Select';
+
+function selectOptions({ value, options, placeholder, noneLabel }: {
+  value: string | readonly string[];
+  options: readonly { value: string; label: string; disabled?: boolean; }[];
+  placeholder: string;
+  noneLabel: string | undefined;
+}) {
+  const multiple = noneLabel !== undefined;
+  const isChosen = (option: string) => (multiple ? value.includes(option) : option === value);
+  const chosen = options.filter((option) => isChosen(option.value));
+  const label = !multiple
+    ? options.length === 0
+      ? 'No options available'
+      : (chosen[0]?.label ?? (value || placeholder))
+    : value.length === 0
+      ? noneLabel
+      : chosen.length > 0
+        ? chosen.map((option) => option.label).join(', ')
+        : `${value.length} selected`;
+  const rows: SelectRow[] = [
+    ...(multiple ? [{ key: 'none', value: null, label: noneLabel, disabled: false, isChosen: value.length === 0 }] : []),
+    ...options.map((option) => ({
+      key: `option:${option.value}`,
+      value: option.value,
+      label: option.label,
+      disabled: option.disabled ?? false,
+      isChosen: isChosen(option.value),
+    })),
+  ];
+  return { label, rows };
+}

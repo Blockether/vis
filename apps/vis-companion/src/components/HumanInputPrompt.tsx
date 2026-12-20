@@ -634,6 +634,12 @@ function ChoiceField({
   );
 }
 
+function fieldDescription(field: HumanInputField, error: string | undefined, controlId: string) {
+  return [field.description ? `${controlId}-description` : '', error ? `${controlId}-error` : '']
+    .filter(Boolean)
+    .join(' ') || undefined;
+}
+
 export function HumanInputFieldRow({
   field,
   values,
@@ -667,10 +673,7 @@ export function HumanInputFieldRow({
   const error = errors[field.id];
   const controlId = useId();
   const [expanded, setExpanded] = useState(field.default_expanded === true);
-  const describedIds = [field.description ? `${controlId}-description` : '', error ? `${controlId}-error` : '']
-    .filter(Boolean)
-    .join(' ');
-  const describedBy = describedIds || undefined;
+  const describedBy = fieldDescription(field, error, controlId);
 
   // A heading and a paragraph explain the form but collect no answer. The heading
   // is plain text; the paragraph uses the same safe Markdown as the description.
@@ -687,224 +690,31 @@ export function HumanInputFieldRow({
     );
   }
 
-  if (isViewContainerType(field.type)) {
-    const children = (field.children ?? []).map((child) => (
-      <div key={child.id} className={field.type === 'flex' ? viewFlexChildClass(field.direction, child.type, child.is_growing) : 'min-w-0'}>
-        <HumanInputFieldRow
-          isCompact={isCompact}
-          field={child}
-          values={values}
-          errors={errors}
-          disabled={disabled}
-          onChange={onChange}
-          onSubmit={onSubmit}
-        />
-      </div>
-    ));
-    const Icon = field.icon && COMMAND_ICONS[field.icon];
-    const icon = Icon && <Icon className="size-4 shrink-0" />;
-    switch (field.type) {
-      case 'flex':
-        return <ViewFlex direction={field.direction} is_wrapping={field.is_wrapping} gap={field.gap} align={field.align} justify={field.justify}>{children}</ViewFlex>;
-      case 'grid':
-        return <ViewGrid columns={field.columns} min_width={field.min_width} gap={field.gap}>{children}</ViewGrid>;
-      case 'section':
-        return <ViewSection label={field.label} description={field.description} icon={icon}><ViewFlex>{children}</ViewFlex></ViewSection>;
-      case 'collapsible':
-        return <ViewCollapsible label={field.label} description={field.description} icon={icon} isOpen={expanded} onToggle={() => setExpanded(!expanded)}><ViewFlex>{children}</ViewFlex></ViewCollapsible>;
-    }
-  }
+  if (isViewContainerType(field.type)) return <FieldContainer {...{
+    field, isCompact, values, errors, disabled, onChange, onSubmit, expanded, setExpanded,
+  }} />;
 
-  if (field.type === 'toggle') {
-    const chosen = Array.isArray(value) ? value : [];
-    const options = field.options ?? [];
-    return (
-      <FieldShell field={field} controlId={controlId} isInline={isInline} error={error}>
-        <ToggleGroup
-          id={controlId}
-          aria-label={field.label}
-          aria-describedby={describedBy}
-          aria-invalid={error ? true : undefined}
-          aria-required={!field.is_multiple && field.is_required ? true : undefined}
-          {...(field.is_multiple ? {
-            type: 'multiple',
-            value: chosen,
-            onValueChange: (next: string[]) => onChange(field.id, next),
-          } : {
-            type: 'single',
-            value: typeof value === 'string' ? value : undefined,
-            onValueChange: (next: string) => onChange(field.id, next),
-          })}
-          disabled={disabled}
-        >
-          {options.map((option) => {
-            const Icon = option.icon && COMMAND_ICONS[option.icon];
-            return (
-              <ToggleGroupItem
-                key={option.value}
-                value={option.value}
-                aria-label={Icon ? option.label : undefined}
-                title={Icon ? option.label : undefined}
-              >
-                {Icon ? <Icon className="size-4 shrink-0" /> : <span className="truncate">{option.label}</span>}
-              </ToggleGroupItem>
-            );
-          })}
-        </ToggleGroup>
-      </FieldShell>
-    );
-  }
+  if (field.type === 'toggle') return <ToggleField {...{
+    field, value, controlId, isInline, error, describedBy, onChange, disabled,
+  }} />;
 
-  if (field.type === 'checkbox') {
-    const on = value === true;
-    return (
-      <FieldShell
-        field={field}
-        controlId={controlId}
-        labelInControl
-        {...(error ? { error } : {})}
-      >
-        <Checkbox
-          id={controlId}
-          variant="bare"
-          checked={on}
-          disabled={disabled}
-          aria-required={field.is_required || undefined}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
-          onCheckedChange={(checked) => onChange(field.id, checked)}
-        >
-          <HumanInputFieldLabel field={field} />
-        </Checkbox>
-      </FieldShell>
-    );
-  }
+  if (field.type === 'checkbox') return <CheckboxField {...{ field, value, controlId, error, disabled, describedBy, onChange }} />;
 
   if (field.type === 'select') {
     return <ChoiceField {...{ field, value, controlId, error, disabled, describedBy, isInline, onChange, selectDisplay }} />;
   }
 
-  if (field.type === 'range') {
-    const { min, max, step } = humanInputRange(field);
-    const current = typeof value === 'number' ? value : min;
-    return (
-      <FieldShell field={field} {...(error ? { error } : {})}>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-md)">
-          <RangeSlider
-            disabled={disabled}
-            min={min}
-            max={max}
-            step={step}
-            value={current}
-            aria-label={field.label}
-            onChange={(event) =>
-              onChange(field.id, clampHumanInputRange(field, event.target.valueAsNumber))
-            }
-          />
-          <output className="min-w-[2ch] text-right face-app type-composer-detail emphasis-strong figures-table text-white">
-            {current}
-          </output>
-          {/* The ends of the track carry its bounds; the slider itself already names them. */}
-          <p
-            aria-hidden="true"
-            className="flex justify-between face-app type-composer-caption figures-table text-dialog-hint"
-          >
-            <span>{min}</span>
-            <span>{max}</span>
-          </p>
-        </div>
-      </FieldShell>
-    );
-  }
+  if (field.type === 'range') return <RangeField {...{ field, value, error, disabled, onChange }} />;
 
   const text = typeof value === 'string' ? value : '';
 
-  if (field.type === 'datetime') {
-    // The native control of the platform picks the date or the time. It writes
-    // the form of the mode, which is the form that the engine reads.
-    const mode = field.mode ?? humanInputDatetimeMode(undefined);
-    return (
-      <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
-        <Input
-          id={controlId}
-          type={DATETIME_CONTROLS[mode]}
-          className="sm:max-w-xs"
-          disabled={disabled}
-          value={text}
-          aria-describedby={describedBy}
-          aria-invalid={Boolean(error)}
-          aria-required={field.is_required}
-          {...(field.earliest ? { min: field.earliest } : {})}
-          {...(field.latest ? { max: field.latest } : {})}
-          onChange={(event) =>
-            onChange(field.id, event.target.value.slice(0, HUMAN_INPUT_DATETIME_FORMS[mode].length))
-          }
-        />
-      </FieldShell>
-    );
-  }
+  if (field.type === 'datetime') return <DateTimeField {...{ field, controlId, error, disabled, text, describedBy, onChange }} />;
 
-  if (field.type === 'otp') {
-    return (
-      <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
-        <OtpBoxes
-          field={field}
-          value={text}
-          controlId={controlId}
-          describedBy={describedBy}
-          isInvalid={Boolean(error)}
-          disabled={disabled}
-          onChange={onChange}
-          onSubmit={onSubmit}
-        />
-      </FieldShell>
-    );
-  }
+  if (field.type === 'otp' || field.type === 'multiline') return <TextEntry {...{
+    field, controlId, error, text, describedBy, disabled, onChange, onSubmit,
+  }} />;
 
-  if (field.type === 'multiline') {
-    return (
-      <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
-        <Input multiline
-          id={controlId}
-          rows={4}
-          disabled={disabled}
-          value={text}
-          aria-describedby={describedBy}
-          aria-invalid={Boolean(error)}
-          aria-required={field.is_required}
-          {...(field.max_length ? { maxLength: field.max_length } : {})}
-          {...(field.placeholder ? { placeholder: field.placeholder } : {})}
-          onChange={(event) => onChange(field.id, event.target.value)}
-        />
-      </FieldShell>
-    );
-  }
-
-  const Icon = field.icon ? COMMAND_ICONS[field.icon] : undefined;
-  return (
-    <FieldShell field={field} controlId={controlId} isInline={isInline} {...(error ? { error } : {})}>
-      <Input
-        id={controlId}
-        type={field.type === 'password' ? 'password' : 'text'}
-        {...(Icon ? { icon: <Icon className="size-4" /> } : {})}
-        disabled={disabled}
-        value={text}
-        aria-describedby={describedBy}
-        aria-invalid={Boolean(error)}
-        aria-required={field.is_required}
-        {...(field.max_length ? { maxLength: field.max_length } : {})}
-        {...(field.placeholder || isInline ? { placeholder: field.placeholder ?? field.label } : {})}
-        onChange={(event) => onChange(field.id, event.target.value)}
-        // A one-line field has nothing to do with a bare Enter, so it answers
-        // the question — the reflex every login form in the world has taught.
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.shiftKey) return;
-          event.preventDefault();
-          onSubmit();
-        }}
-      />
-    </FieldShell>
-  );
+  return <SingleLineField {...{ field, controlId, isInline, error, disabled, text, describedBy, onChange, onSubmit }} />;
 }
 
 /**
@@ -1185,5 +995,282 @@ function OtpBoxes({
         {min === max ? `${max} digits` : `${min}–${max} digits`}
       </p>
     </div>
+  );
+}
+
+function FieldContainer({ field, isCompact, values, errors, disabled, onChange, onSubmit, expanded, setExpanded }: {
+  field: HumanInputField;
+  isCompact: boolean;
+  values: HumanInputValues;
+  errors: Record<string, string>;
+  disabled: boolean;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+  onSubmit: () => void;
+  expanded: boolean;
+  setExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  const children = (field.children ?? []).map((child) => (
+    <div key={child.id} className={field.type === 'flex' ? viewFlexChildClass(field.direction, child.type, child.is_growing) : 'min-w-0'}>
+      <HumanInputFieldRow
+        isCompact={isCompact}
+        field={child}
+        values={values}
+        errors={errors}
+        disabled={disabled}
+        onChange={onChange}
+        onSubmit={onSubmit}
+      />
+    </div>
+  ));
+  const Icon = field.icon && COMMAND_ICONS[field.icon];
+  const icon = Icon && <Icon className="size-4 shrink-0" />;
+  switch (field.type) {
+    case 'flex':
+      return <ViewFlex direction={field.direction} is_wrapping={field.is_wrapping} gap={field.gap} align={field.align} justify={field.justify}>{children}</ViewFlex>;
+    case 'grid':
+      return <ViewGrid columns={field.columns} min_width={field.min_width} gap={field.gap}>{children}</ViewGrid>;
+    case 'section':
+      return <ViewSection label={field.label} description={field.description} icon={icon}><ViewFlex>{children}</ViewFlex></ViewSection>;
+    case 'collapsible':
+      return <ViewCollapsible label={field.label} description={field.description} icon={icon} isOpen={expanded} onToggle={() => setExpanded(!expanded)}><ViewFlex>{children}</ViewFlex></ViewCollapsible>;
+  }
+}
+
+function ToggleField({ field, value, controlId, isInline, error, describedBy, onChange, disabled }: {
+  field: HumanInputField;
+  value: HumanInputValues[string];
+  controlId: string;
+  isInline: boolean;
+  error: string;
+  describedBy: string | undefined;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+  disabled: boolean;
+}) {
+  const chosen = Array.isArray(value) ? value : [];
+  const options = field.options ?? [];
+  return (
+    <FieldShell field={field} controlId={controlId} isInline={isInline} error={error}>
+      <ToggleGroup
+        id={controlId}
+        aria-label={field.label}
+        aria-describedby={describedBy}
+        aria-invalid={error ? true : undefined}
+        aria-required={!field.is_multiple && field.is_required ? true : undefined}
+        {...(field.is_multiple ? {
+          type: 'multiple',
+          value: chosen,
+          onValueChange: (next: string[]) => onChange(field.id, next),
+        } : {
+          type: 'single',
+          value: typeof value === 'string' ? value : undefined,
+          onValueChange: (next: string) => onChange(field.id, next),
+        })}
+        disabled={disabled}
+      >
+        {options.map((option) => {
+          const Icon = option.icon && COMMAND_ICONS[option.icon];
+          return (
+            <ToggleGroupItem
+              key={option.value}
+              value={option.value}
+              aria-label={Icon ? option.label : undefined}
+              title={Icon ? option.label : undefined}
+            >
+              {Icon ? <Icon className="size-4 shrink-0" /> : <span className="truncate">{option.label}</span>}
+            </ToggleGroupItem>
+          );
+        })}
+      </ToggleGroup>
+    </FieldShell>
+  );
+}
+
+function CheckboxField({ field, value, controlId, error, disabled, describedBy, onChange }: {
+  field: HumanInputField;
+  value: HumanInputValues[string];
+  controlId: string;
+  error: string;
+  disabled: boolean;
+  describedBy: string | undefined;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+}) {
+  const on = value === true;
+  return (
+    <FieldShell
+      field={field}
+      controlId={controlId}
+      labelInControl
+      {...(error ? { error } : {})}
+    >
+      <Checkbox
+        id={controlId}
+        variant="bare"
+        checked={on}
+        disabled={disabled}
+        aria-required={field.is_required || undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        onCheckedChange={(checked) => onChange(field.id, checked)}
+      >
+        <HumanInputFieldLabel field={field} />
+      </Checkbox>
+    </FieldShell>
+  );
+}
+
+function RangeField({ field, value, error, disabled, onChange }: {
+  field: HumanInputField;
+  value: HumanInputValues[string];
+  error: string;
+  disabled: boolean;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+}) {
+  const { min, max, step } = humanInputRange(field);
+  const current = typeof value === 'number' ? value : min;
+  return (
+    <FieldShell field={field} {...(error ? { error } : {})}>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-(--layout-md)">
+        <RangeSlider
+          disabled={disabled}
+          min={min}
+          max={max}
+          step={step}
+          value={current}
+          aria-label={field.label}
+          onChange={(event) =>
+            onChange(field.id, clampHumanInputRange(field, event.target.valueAsNumber))
+          }
+        />
+        <output className="min-w-[2ch] text-right face-app type-composer-detail emphasis-strong figures-table text-white">
+          {current}
+        </output>
+        {/* The ends of the track carry its bounds; the slider itself already names them. */}
+        <p
+          aria-hidden="true"
+          className="flex justify-between face-app type-composer-caption figures-table text-dialog-hint"
+        >
+          <span>{min}</span>
+          <span>{max}</span>
+        </p>
+      </div>
+    </FieldShell>
+  );
+}
+
+function DateTimeField({ field, controlId, error, disabled, text, describedBy, onChange }: {
+  field: HumanInputField;
+  controlId: string;
+  error: string;
+  disabled: boolean;
+  text: string;
+  describedBy: string | undefined;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+}) {
+  // The native control of the platform picks the date or the time. It writes
+  // the form of the mode, which is the form that the engine reads.
+  const mode = field.mode ?? humanInputDatetimeMode(undefined);
+  return (
+    <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
+      <Input
+        id={controlId}
+        type={DATETIME_CONTROLS[mode]}
+        className="sm:max-w-xs"
+        disabled={disabled}
+        value={text}
+        aria-describedby={describedBy}
+        aria-invalid={Boolean(error)}
+        aria-required={field.is_required}
+        {...(field.earliest ? { min: field.earliest } : {})}
+        {...(field.latest ? { max: field.latest } : {})}
+        onChange={(event) =>
+          onChange(field.id, event.target.value.slice(0, HUMAN_INPUT_DATETIME_FORMS[mode].length))
+        }
+      />
+    </FieldShell>
+  );
+}
+
+function TextEntry({ field, controlId, error, text, describedBy, disabled, onChange, onSubmit }: {
+  field: HumanInputField;
+  controlId: string;
+  error: string;
+  text: string;
+  describedBy: string | undefined;
+  disabled: boolean;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+  onSubmit: () => void;
+}) {
+  if (field.type === 'otp') {
+    return (
+      <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
+        <OtpBoxes
+          field={field}
+          value={text}
+          controlId={controlId}
+          describedBy={describedBy}
+          isInvalid={Boolean(error)}
+          disabled={disabled}
+          onChange={onChange}
+          onSubmit={onSubmit}
+        />
+      </FieldShell>
+    );
+  }
+
+  if (field.type === 'multiline') {
+    return (
+      <FieldShell field={field} controlId={controlId} {...(error ? { error } : {})}>
+        <Input multiline
+          id={controlId}
+          rows={4}
+          disabled={disabled}
+          value={text}
+          aria-describedby={describedBy}
+          aria-invalid={Boolean(error)}
+          aria-required={field.is_required}
+          {...(field.max_length ? { maxLength: field.max_length } : {})}
+          {...(field.placeholder ? { placeholder: field.placeholder } : {})}
+          onChange={(event) => onChange(field.id, event.target.value)}
+        />
+      </FieldShell>
+    );
+  }
+}
+
+function SingleLineField({ field, controlId, isInline, error, disabled, text, describedBy, onChange, onSubmit }: {
+  field: HumanInputField;
+  controlId: string;
+  isInline: boolean;
+  error: string;
+  disabled: boolean;
+  text: string;
+  describedBy: string | undefined;
+  onChange: (id: string, value: HumanInputValues[string]) => void;
+  onSubmit: () => void;
+}) {
+  const Icon = field.icon ? COMMAND_ICONS[field.icon] : undefined;
+  return (
+    <FieldShell field={field} controlId={controlId} isInline={isInline} {...(error ? { error } : {})}>
+      <Input
+        id={controlId}
+        type={field.type === 'password' ? 'password' : 'text'}
+        {...(Icon ? { icon: <Icon className="size-4" /> } : {})}
+        disabled={disabled}
+        value={text}
+        aria-describedby={describedBy}
+        aria-invalid={Boolean(error)}
+        aria-required={field.is_required}
+        {...(field.max_length ? { maxLength: field.max_length } : {})}
+        {...(field.placeholder || isInline ? { placeholder: field.placeholder ?? field.label } : {})}
+        onChange={(event) => onChange(field.id, event.target.value)}
+        // A one-line field has nothing to do with a bare Enter, so it answers
+        // the question — the reflex every login form in the world has taught.
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.shiftKey) return;
+          event.preventDefault();
+          onSubmit();
+        }}
+      />
+    </FieldShell>
   );
 }

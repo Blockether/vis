@@ -606,21 +606,7 @@ export const DocOverlay = memo(function DocOverlay({
   // and the chevron that has always opened it. A file written once has no thread
   // and no cell.
   const [isHistory, setHistory] = useState(false);
-  const cuts = versions ?? [];
-  const shown = cuts[shownAt];
-  const shownLabel = shown ? attachmentBytes(shown.size) : sizeLabel;
-  const versionCell =
-    cuts.length > 1 ? (
-      <Button
-        variant="band"
-        onClick={() => setHistory((open) => !open)}
-        aria-expanded={isHistory}
-        aria-label={`Versions of ${name}`}
-        title={`Versions of ${name}`}
-      >
-        v{shown?.version ?? 1} of {cuts.length}
-      </Button>
-    ) : null;
+  const { cuts, shownLabel, versionCell } = versionControls({ versions, shownAt, sizeLabel, setHistory, isHistory, name });
   // The shown cut's original bytes, so a document read in the session leaves the
   // app exactly as one opened from the artifacts sheet does.
   const file = useFileActions(
@@ -814,3 +800,29 @@ export const DocPreview = memo(function DocPreview({
   const identity = cut.iteration_id + ':' + cut.index;
   return <PreviewScope key={identity} revision={identity}>{content}</PreviewScope>;
 });
+
+function versionControls({ versions, shownAt, sizeLabel, setHistory, isHistory, name }: {
+  versions: IterationAttachment[] | undefined;
+  shownAt: number;
+  sizeLabel: string | undefined;
+  setHistory: React.Dispatch<React.SetStateAction<boolean>>;
+  isHistory: boolean;
+  name: string;
+}) {
+  const cuts = versions ?? [];
+  const shown = cuts[shownAt];
+  const shownLabel = shown ? attachmentBytes(shown.size) : sizeLabel;
+  const versionCell =
+    cuts.length > 1 ? (
+      <Button
+        variant="band"
+        onClick={() => setHistory((open) => !open)}
+        aria-expanded={isHistory}
+        aria-label={`Versions of ${name}`}
+        title={`Versions of ${name}`}
+      >
+        v{shown?.version ?? 1} of {cuts.length}
+      </Button>
+    ) : null;
+  return { cuts, shownLabel, versionCell };
+}

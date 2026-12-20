@@ -1161,97 +1161,13 @@ function ProviderFlowPanel({ auth }: { auth: ProviderAuth }) {
         </ol>
       ) : null}
 
-      {(flow.url || (flow.kind === 'pkce' && !showManual)) && (
-        <div className="flex flex-wrap gap-x-(--layout-md) gap-y-(--layout-gap)">
-          {flow.url && (
-            <Button variant="meta-picker" onClick={auth.openSignInPage}>
-              Open sign-in page
-            </Button>
-          )}
-          {flow.kind === 'pkce' && !showManual && (
-            <Button variant="meta-picker" onClick={() => setManual(true)}>
-              Enter redirect URL
-            </Button>
-          )}
-        </div>
-      )}
-      {flow.kind === 'pkce' && showManual && (
-        <div className="space-y-(--layout-sm)">
-          <FormLabel label="Redirect URL">
-            <Input
-              id="provider-redirect-url"
-              value={auth.redirectUrl}
-              inputMode="url"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="https://…?code=…"
-              onChange={(event) => auth.setRedirectUrl(event.target.value)}
-            />
-          </FormLabel>
-        </div>
-      )}
+      <BrowserSignIn {...{ flow, showManual, auth, setManual }} />
 
       {flow.kind === 'api-key' && (
-        <div className="space-y-(--layout-sm)">
-          <FormLabel label="API key">
-            <Input
-              id="provider-api-key"
-              type="password"
-              value={auth.apiKey}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="sk-…"
-              onChange={(event) => auth.setApiKey(event.target.value)}
-            />
-          </FormLabel>
-          {flow.fields?.map((field) => (
-            <div key={field.id} className="space-y-(--layout-sm)">
-              <FormLabel label={field.optional ? `${field.label} (optional)` : field.label}>
-                <Input
-                  id={`provider-field-${field.id}`}
-                  type={field.secret ? 'password' : 'text'}
-                  value={auth.fieldValues[field.id] ?? ''}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  onChange={(event) => auth.setFieldValue(field.id, event.target.value)}
-                />
-              </FormLabel>
-            </div>
-          ))}
-          {flow.fields?.length && flow.instructions?.[1] ? (
-            <Text as="p" variant="description" className="break-words">
-              {flow.instructions[1]}
-            </Text>
-          ) : null}
-        </div>
+        <ApiKeyFields {...{ auth, flow }} />
       )}
 
-      <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
-        {flow.kind === 'pkce' && showManual && (
-          <Button
-            className="flex-1"
-            disabled={!auth.redirectUrl.trim() || busy}
-            onClick={() => void auth.finishPkce()}
-          >
-            {busy ? 'Finishing…' : 'Finish sign-in'}
-          </Button>
-        )}
-        {flow.kind === 'api-key' && (
-          <Button
-            className="flex-1"
-            disabled={!auth.apiKey.trim() || busy}
-            onClick={() => void auth.finishApiKey()}
-          >
-            {busy ? 'Saving…' : 'Save key'}
-          </Button>
-        )}
-        <Button variant="outline" className="flex-1" onClick={() => void auth.cancelFlow()}>
-          Cancel
-        </Button>
-      </div>
+      <FlowActions {...{ flow, showManual, auth, busy }} />
     </div>
   );
 }
@@ -1802,6 +1718,123 @@ export function ProviderRows({ auth, focusId }: { auth: ProviderAuth; focusId?: 
           }}
         />
       )}
+    </div>
+  );
+}
+
+function BrowserSignIn({ flow, showManual, auth, setManual }: {
+  flow: AuthFlow;
+  showManual: boolean;
+  auth: ProviderAuth;
+  setManual: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  return (
+    <>
+      {(flow.url || (flow.kind === 'pkce' && !showManual)) && (
+        <div className="flex flex-wrap gap-x-(--layout-md) gap-y-(--layout-gap)">
+          {flow.url && (
+            <Button variant="meta-picker" onClick={auth.openSignInPage}>
+              Open sign-in page
+            </Button>
+          )}
+          {flow.kind === 'pkce' && !showManual && (
+            <Button variant="meta-picker" onClick={() => setManual(true)}>
+              Enter redirect URL
+            </Button>
+          )}
+        </div>
+      )}
+      {flow.kind === 'pkce' && showManual && (
+        <div className="space-y-(--layout-sm)">
+          <FormLabel label="Redirect URL">
+            <Input
+              id="provider-redirect-url"
+              value={auth.redirectUrl}
+              inputMode="url"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="https://…?code=…"
+              onChange={(event) => auth.setRedirectUrl(event.target.value)}
+            />
+          </FormLabel>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ApiKeyFields({ auth, flow }: {
+  auth: ProviderAuth;
+  flow: AuthFlow;
+}) {
+  return (
+    <div className="space-y-(--layout-sm)">
+      <FormLabel label="API key">
+        <Input
+          id="provider-api-key"
+          type="password"
+          value={auth.apiKey}
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="sk-…"
+          onChange={(event) => auth.setApiKey(event.target.value)}
+        />
+      </FormLabel>
+      {flow.fields?.map((field) => (
+        <div key={field.id} className="space-y-(--layout-sm)">
+          <FormLabel label={field.optional ? `${field.label} (optional)` : field.label}>
+            <Input
+              id={`provider-field-${field.id}`}
+              type={field.secret ? 'password' : 'text'}
+              value={auth.fieldValues[field.id] ?? ''}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              onChange={(event) => auth.setFieldValue(field.id, event.target.value)}
+            />
+          </FormLabel>
+        </div>
+      ))}
+      {flow.fields?.length && flow.instructions?.[1] ? (
+        <Text as="p" variant="description" className="break-words">
+          {flow.instructions[1]}
+        </Text>
+      ) : null}
+    </div>
+  );
+}
+
+function FlowActions({ flow, showManual, auth, busy }: {
+  flow: AuthFlow;
+  showManual: boolean;
+  auth: ProviderAuth;
+  busy: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-(--layout-gap) sm:flex-row">
+      {flow.kind === 'pkce' && showManual && (
+        <Button
+          className="flex-1"
+          disabled={!auth.redirectUrl.trim() || busy}
+          onClick={() => void auth.finishPkce()}
+        >
+          {busy ? 'Finishing…' : 'Finish sign-in'}
+        </Button>
+      )}
+      {flow.kind === 'api-key' && (
+        <Button
+          className="flex-1"
+          disabled={!auth.apiKey.trim() || busy}
+          onClick={() => void auth.finishApiKey()}
+        >
+          {busy ? 'Saving…' : 'Save key'}
+        </Button>
+      )}
+      <Button variant="outline" className="flex-1" onClick={() => void auth.cancelFlow()}>
+        Cancel
+      </Button>
     </div>
   );
 }

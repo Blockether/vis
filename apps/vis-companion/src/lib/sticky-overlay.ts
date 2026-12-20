@@ -18,7 +18,7 @@
  * never re-opens a viewer the reader had left behind.
  */
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 /**
  * How long an unmounted row's overlay stays claimable. The live-to-settled swap
@@ -53,25 +53,37 @@ export function dropOverlayHandovers(): void {
  * does not survive.
  */
 export function useStickyOverlay(key: string): [boolean, (next: boolean) => void] {
-  const [open, setOpen] = useState(false);
-  // The unmount cleanup must read the LATEST key and openness, and must run on
-  // unmount only — a key that changes under a live row is a new artifact, not a
-  // handover.
-  const latest = useRef({ key, open });
+  const [overlay] = useState(createOverlay);
+  const open = useSyncExternalStore(overlay.subscribe, overlay.read, overlay.read);
   useLayoutEffect(() => {
-    latest.current = { key, open };
-  });
+    overlay.attach(key);
+  }, [key, overlay]);
+  useLayoutEffect(() => overlay.detach, [overlay]);
+  return [open, overlay.write];
+}
 
-  useLayoutEffect(() => {
-    if (claimOverlayHandover(key)) setOpen(true);
-  }, [key]);
-
-  useLayoutEffect(
-    () => () => {
-      if (latest.current.open) offerOverlayHandover(latest.current.key);
+function createOverlay() {
+  let artifact = '';
+  let open = false;
+  const listeners = new Set<() => void>();
+  function write(next: boolean) {
+    if (open === next) return;
+    open = next;
+    listeners.forEach((notify) => notify());
+  }
+  return {
+    read: () => open,
+    write,
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
     },
-    [],
-  );
-
-  return [open, setOpen];
+    attach(key: string) {
+      artifact = key;
+      if (claimOverlayHandover(key)) write(true);
+    },
+    detach() {
+      if (open) offerOverlayHandover(artifact);
+    },
+  };
 }

@@ -1,0 +1,284 @@
+import { useEffect, useRef } from 'react';
+import { DictationSocket } from '../../lib/dictation-socket';
+import { savePendingVoice } from '../../lib/pending-voice';
+import { speechOutput } from '../../lib/speech';
+import { startWavRecording, type WavRecording } from '../../lib/voice';
+import { liveVoicePanel } from './live-voice-panel';
+import type { SessionParts } from './model';
+import { dictationAudioSettled, trackDictationAudio } from './voice-mailbox';
+
+export function buildVoiceCapture({
+  route: { client, sid },
+  draft: { voiceMailboxId },
+  draftAttachments: { setComposerNotice },
+  voiceState: {
+    setVoicePhase, setVoicePreview, readingRef, liveVoiceActive, setVoiceStarting, voiceAcquisitionRef,
+    voiceHandoffRef, voiceVisitRef, voiceMountedRef, isVoiceElsewhere, setVoiceRequested, recordingRef,
+    recordingMailboxRef, pendingVoiceRef,
+  },
+  voiceCapabilities: { capabilities, voiceModel, setVoiceModel, chosenAsrEngine },
+  speechTranscription: {
+    setVoiceTranscribed, dictatedRef, appendDictation, finishVoice, finishVoiceRef, retryPendingVoice,
+  },
+}: Pick<SessionParts,
+  'route' | 'draft' | 'draftAttachments' | 'voiceState' | 'voiceCapabilities' | 'speechTranscription'
+>) {
+  async function toggleVoice(press?: Promise<boolean>) {
+    if (liveVoiceActive || voiceAcquisitionRef.current || voiceHandoffRef.current) return;
+    if (isVoiceElsewhere) {
+      setComposerNotice('Hands-free voice is live in another session. End it before you use the microphone here.');
+      return;
+    }
+    setVoiceRequested(true);
+    setComposerNotice(null);
+
+    if (recordingRef.current) {
+      await finishVoice();
+      return;
+    }
+
+    if (pendingVoiceRef.current) {
+      // A new recording would overwrite the only outbox slot for this session.
+      setComposerNotice('Retrying your saved recording before starting another.');
+      await retryPendingVoice();
+      return;
+    }
+    if (voiceModel?.status === 'downloading') {
+      setComposerNotice('Voice model is still downloading — dictation starts when it lands.');
+      return;
+    }
+
+    // The microphone is acquired FIRST, inside the press's own user-gesture
+    // window. iOS/WKWebView only honours getUserMedia + AudioContext.resume()
+    // there; probing the model first put a network round trip in between, and
+    // the context then came up suspended — onaudioprocess never fired, the WAV
+    // was silence, and the empty transcript looked like a dead button. That
+    // round trip is slowest exactly while a turn streams, which is when this
+    // was reported.
+    const operation = { cancelled: false };
+    const visit = voiceVisitRef.current;
+    dictatedRef.current = false;
+    setVoiceTranscribed(false);
+    setVoicePreview('');
+    voiceAcquisitionRef.current = operation;
+    setVoiceStarting(true);
+    let recording: WavRecording | null = null;
+    readingRef.current = {};
+    let socket: DictationSocket | undefined;
+    const streamPreview = async (pcm: Int16Array, offset: number, signal: AbortSignal) => {
+      const reading = readingRef.current;
+      await acquisition;
+      const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current || reading !== readingRef.current;
+      if (!reading || stale()) return;
+      if (!socket) throw new Error('Use the selected speech provider');
+      const text = await socket.preview(pcm, offset);
+      // An unchanged reading belongs to the earliest samples that produced it.
+      if (!text || stale() || text === reading.words) return;
+      reading.bytes = 44 + (offset + pcm.length) * 2;
+      reading.words = text;
+      setVoicePreview(text);
+    };
+    const decode = async (wav: Blob, signal: AbortSignal, preview: boolean) => {
+      const reading = readingRef.current;
+      // Frames can arrive while the voice model is still being checked.
+      await acquisition;
+      const stale = () => signal.aborted || operation.cancelled || visit !== voiceVisitRef.current;
+      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      if (socket && preview) return;
+      const engine = await chosenAsrEngine(capabilities);
+      const transcript = socket ? await socket.finish(wav) : await client.transcribeVoice(sid, wav, { signal, engine });
+      if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      const words = transcript.text.trim();
+      if (preview) {
+        if (words) {
+          if (!reading || reading !== readingRef.current) return;
+          reading.bytes = wav.size;
+          reading.words = words;
+          setVoicePreview(words);
+        }
+        return;
+      }
+      if (!words && reading?.pending) {
+        await reading.pending.catch(() => undefined);
+        if (stale()) throw new DOMException('Dictation ended', 'AbortError');
+      }
+      // Rejecting keeps this audio in DictationBuffer for a longer decode or Stop.
+      if (!words && transcript.speechDetected) {
+        if (!socket) throw new Error('Speech detected without words.');
+        setComposerNotice({ message: 'Speech detected. The transcript may be incomplete.', recording: wav });
+      }
+      // Only reuse words fully covered by this PCM segment.
+      const fallback = reading?.bytes && reading.bytes <= wav.size ? reading.words : '';
+      appendDictation(words || fallback || '');
+      readingRef.current = {};
+      setVoicePreview('');
+    };
+    const acquire = async () => {
+      recording = await startWavRecording({
+        waitForInput: true,
+        onPending: (wav) => savePendingVoice(voiceMailboxId, wav),
+        onStream: (pcm, offset, signal) => {
+          const pending = streamPreview(pcm, offset, signal);
+          if (readingRef.current) readingRef.current.pending = pending;
+          return pending;
+        },
+        onPreview: (wav, signal) => {
+          const pending = decode(wav, signal, true);
+          if (readingRef.current) readingRef.current.pending = pending;
+          return pending;
+        },
+        onSegment: (wav, signal) => decode(wav, signal, false),
+        // The mic can die without ending the turn: suspension, a call, another
+        // app. Close the sentence on the spot instead of leaving a recorder
+        // nobody will ever stop.
+        onInterrupted: (reason) => {
+          if (!operation.cancelled) void finishVoiceRef.current({ notice: reason });
+        },
+      });
+      // Capture locally from press, but only a tap may send audio to the gateway.
+      if (press && !(await press)) operation.cancelled = true;
+      if (operation.cancelled) return;
+      // A gateway we cannot REACH is not a reason to refuse dictation: capture,
+      // resampling and WAV encoding are entirely local, and the result queues in
+      // the voice outbox until the link is back. Only a gateway that ANSWERS
+      // "not ready" can stop a recording.
+      let model = voiceModel;
+      if (model?.status !== 'ready') {
+        let reachable = true;
+        try {
+          const engine = await chosenAsrEngine(capabilities);
+          if (operation.cancelled) return;
+          model = await client.voiceModel({ start: true, engine });
+          if (operation.cancelled) return;
+          setVoiceModel(model);
+        } catch {
+          reachable = false;
+        }
+        if (operation.cancelled) return;
+        if (!reachable) {
+          setComposerNotice(
+            'Gateway unreachable — recording anyway; it transcribes once it answers.',
+          );
+        } else if (model && model.status !== 'ready') {
+          setComposerNotice(
+            model.status === 'downloading'
+              ? 'Downloading the voice model — dictation starts when it lands.'
+              : model.status === 'failed'
+                ? `Voice model failed${model.error ? ` · ${model.error}` : ''}`
+                : 'Voice model is not ready yet.',
+          );
+          return;
+        }
+      }
+      if (operation.cancelled) return;
+      const engine = await chosenAsrEngine(capabilities) ?? model?.engine ?? capabilities?.features.voice.selected;
+      if (operation.cancelled) return;
+      if (engine === 'gigaam-local') {
+        socket = new DictationSocket(() => client.openDictation(sid));
+      }
+      recordingRef.current = { ...recording, socket };
+      recordingMailboxRef.current = voiceMailboxId;
+      recording = null;
+      setVoicePhase('recording');
+    };
+    const acquisition = acquire()
+      .catch((cause: unknown) => {
+        if (!operation.cancelled) {
+          setVoicePhase('idle');
+          setComposerNotice((cause as Error).message);
+        }
+      })
+      .then(() => recording?.cancel())
+      .finally(() => {
+        if (voiceAcquisitionRef.current === operation) voiceAcquisitionRef.current = null;
+        if (voiceMountedRef.current) setVoiceStarting(false);
+      });
+    trackDictationAudio(acquisition);
+    await acquisition.catch(() => {
+      if (!operation.cancelled) setComposerNotice('Microphone cleanup failed. Try again.');
+    });
+  }
+
+  return { toggleVoice };
+}
+
+export function useHandsFreeVoice({
+  route: { sid, talk },
+  draft: { composerRef, attachments },
+  draftAttachments: { pastes, setComposerNotice },
+  voiceState: {
+    setVoicePhase, liveVoiceActive, voiceAcquisitionRef, voiceHandoffRef, voiceVisitRef, voiceMountedRef,
+    setLiveVoiceRequest, isVoiceElsewhere, recordingRef,
+  },
+  voiceCapabilities: { voiceSupported },
+  voiceCapture: { toggleVoice },
+}: Pick<SessionParts,
+  'route' | 'draft' | 'draftAttachments' | 'voiceState' | 'voiceCapabilities' | 'voiceCapture'
+>) {
+  // The live voice button starts hands-free voice.
+  const requestHandsFreeVoice = async () => {
+    if (liveVoiceActive) return;
+    if (isVoiceElsewhere) {
+      setComposerNotice('Hands-free voice is live in another session. End it before you use the microphone here.');
+      return;
+    }
+    if (Boolean(composerRef.current?.value.trim()) || attachments.length > 0 || pastes.size > 0) {
+      setComposerNotice('Send or clear the current message before starting hands-free voice.');
+      return;
+    }
+    if (voiceHandoffRef.current) return;
+    const handoff = {};
+    const visit = voiceVisitRef.current;
+    voiceHandoffRef.current = handoff;
+    if (voiceAcquisitionRef.current) voiceAcquisitionRef.current.cancelled = true;
+    liveVoicePanel.warm();
+    speechOutput.stop();
+    if (recordingRef.current) {
+      recordingRef.current.socket?.close();
+      trackDictationAudio(recordingRef.current.cancel());
+      recordingRef.current = null;
+      setVoicePhase('idle');
+    }
+    await dictationAudioSettled()
+      .then(() => {
+        if (
+          !voiceMountedRef.current ||
+          voiceVisitRef.current !== visit ||
+          voiceHandoffRef.current !== handoff
+        ) return;
+        setComposerNotice(null);
+        setLiveVoiceRequest((previous) => ({ sid, count: previous.count + 1 }));
+      })
+      .catch(() => {
+        if (voiceMountedRef.current && voiceVisitRef.current === visit) {
+          setComposerNotice('Microphone cleanup failed. Try again.');
+        }
+      });
+    if (voiceHandoffRef.current === handoff) voiceHandoffRef.current = null;
+  };
+
+  // Preserve a recording when a mode gesture finishes it.
+  const switchVoiceMode = async () => {
+    // Words already spoken belong to the user. A switch gesture during a recording
+    // only finishes it, so the words reach the box and the mode stays.
+    if (recordingRef.current) {
+      await toggleVoice();
+      return;
+    }
+    await requestHandsFreeVoice();
+  };
+
+  // A Talk link requests the same voice mode once, after voice support is known.
+  const requestHandsFreeVoiceRef = useRef(requestHandsFreeVoice);
+  useEffect(() => {
+    requestHandsFreeVoiceRef.current = requestHandsFreeVoice;
+  });
+  const handledTalkRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!talk || !voiceSupported || handledTalkRef.current === talk) return;
+    handledTalkRef.current = talk;
+    void requestHandsFreeVoiceRef.current();
+  }, [talk, voiceSupported]);
+
+  return { switchVoiceMode };
+}

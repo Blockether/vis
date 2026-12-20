@@ -846,14 +846,7 @@ function ActivityHeadline({ headline, trail, className = '', isStacked = false, 
   );
 }
 
-function ActivitySectionView({ section, running, className, isRich }: {
-  section: ActivitySection;
-  running: boolean;
-  className: string;
-  isRich: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const hasContent = section.content.length > 0;
+function sectionHeading(section: ActivitySection) {
   const stacked = Boolean(section.trail?.length);
   // Links stay outside the button. Put the source and trail on the same line.
   const linkedSummary = Boolean(section.summary) && section.summary_format === 'markdown';
@@ -868,29 +861,52 @@ function ActivitySectionView({ section, running, className, isRich }: {
       {linkedSummary ? <InlineMarkdown links>{section.summary}</InlineMarkdown> : section.summary}
     </span>
   );
+  return { stacked, linkedSummary, separateSummary, label, summary };
+}
+
+function ActivitySectionHeading({ section, isRich, open, onToggle }: {
+  section: ActivitySection;
+  isRich: boolean;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { stacked, linkedSummary, separateSummary, label, summary } = sectionHeading(section);
+  return (
+    <h5 className={`min-w-0 type-trace-caption text-code-result ${isRich ? ACTIVITY_TEXT_INSET : ''} ${stacked ? 'grid grid-cols-[minmax(0,1fr)]' : separateSummary ? 'flex items-baseline gap-x-(--layout-compact)' : ''}`}>
+      {section.content.length > 0 ? (
+        <CollapsibleTrigger
+          open={open}
+          variant="execution"
+          size="sm"
+          inlineChevron
+          className={stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-(--layout-line)' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
+          tally={separateSummary ? undefined : summary || undefined}
+          onClick={onToggle}
+        >
+          {label}
+        </CollapsibleTrigger>
+      ) : (
+        <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 flex-auto items-start gap-x-(--layout-gap)">
+          {label}
+          {!separateSummary && summary}
+        </div>
+      )}
+      {separateSummary && summary}
+    </h5>
+  );
+}
+
+function ActivitySectionView({ section, running, className, isRich }: {
+  section: ActivitySection;
+  running: boolean;
+  className: string;
+  isRich: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const hasContent = section.content.length > 0;
   return (
     <section data-activity-section className={`min-w-0 ${isRich ? '' : 'pl-(--layout-control-wide)'} ${className}`}>
-      <h5 className={`min-w-0 type-trace-caption text-code-result ${isRich ? ACTIVITY_TEXT_INSET : ''} ${stacked ? 'grid grid-cols-[minmax(0,1fr)]' : separateSummary ? 'flex items-baseline gap-x-(--layout-compact)' : ''}`}>
-        {hasContent ? (
-          <CollapsibleTrigger
-            open={open}
-            variant="execution"
-            size="sm"
-            inlineChevron
-            className={stacked ? 'col-start-1 row-start-1 min-w-0 items-start [&>svg]:mt-(--layout-line)' : linkedSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}
-            tally={separateSummary ? undefined : summary || undefined}
-            onClick={() => setOpen(!open)}
-          >
-            {label}
-          </CollapsibleTrigger>
-        ) : (
-          <div className="col-start-1 row-start-1 flex min-h-6 min-w-0 flex-auto items-start gap-x-(--layout-gap)">
-            {label}
-            {!separateSummary && summary}
-          </div>
-        )}
-        {separateSummary && summary}
-      </h5>
+      <ActivitySectionHeading section={section} isRich={isRich} open={open} onToggle={() => setOpen(!open)} />
       {hasContent && (
         <CollapsibleContent open={open} className={isRich ? 'pt-(--layout-sm)' : undefined}>
           {() => <ActivityBody content={section.content} running={running} isRich={isRich} />}
@@ -1062,39 +1078,26 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const argumentOnly =
     groupLabel === lead && !rich && !linkedSummary && !cancelled && !testRun &&
     Boolean(object || (caption && !captionIsOutcome));
+  // A command can be longer than the row. When the head ends in an outcome or only in
+  // metadata, the command gives way first. For rich results, the title takes priority.
+  const labelGivesWay = !rich && (captionIsOutcome || (!caption && !object));
   return {
     nested, running, cancelled, presentation, headline, error,
     firstTally, content, sections, testRun, rich,
     tone, caption, captionIsOutcome, aside, terminal,
     groupedShell, lead, linkedSummary, commandError, delta, duration,
     children, hasChildren, Headline, diffs, patch, outcome,
-    touched, object, showsOutcome, showsFiles, openable, argumentOnly,
+    touched, object, showsOutcome, showsFiles, openable, argumentOnly, labelGivesWay,
   };
 }
 
-function ActivityStep({
-  row,
-  groupLabel,
-  depth = 0,
-  onToggle,
-}: {
-  row: ActivityRow;
-  groupLabel?: string;
-  depth?: number;
-  onToggle?: (open: boolean) => void;
-}) {
-  // EVERY STEP OPENS SHUT — running, failed and grouped work too. A closed step is its
-  // head line alone: the mark and the tone say how it went, and a press shows the rest.
-  const [open, setOpen] = useState(false);
-  const {
-    nested, running, cancelled, presentation, headline, error,
-    firstTally, content, sections, testRun, rich,
-    tone, caption, captionIsOutcome, aside, terminal,
-    groupedShell, lead, linkedSummary, commandError, delta, duration,
-    children, hasChildren, Headline, diffs, patch, outcome,
-    touched, object, showsOutcome, showsFiles, openable, argumentOnly,
-  } = stepDetails(row, depth, groupLabel);
-  const captionLabel = caption && (
+type StepDetails = ReturnType<typeof stepDetails>;
+type StepProps = { row: ActivityRow; step: StepDetails };
+
+function StepCaption({ row, step }: StepProps) {
+  const { caption, argumentOnly, captionIsOutcome, linkedSummary, patch } = step;
+  if (!caption) return null;
+  return (
     <>
       {!argumentOnly && (
         <span aria-hidden="true" className="text-dialog-hint">
@@ -1121,7 +1124,11 @@ function ActivityStep({
       </span>
     </>
   );
-  const metadata = (
+}
+
+function StepMetadata({ step }: { step: StepDetails }) {
+  const { delta, aside, rich, duration, running } = step;
+  return (
     <>
       {delta.additions + delta.deletions > 0 ? ' ' : null}
       {delta.additions + delta.deletions > 0 && (
@@ -1158,9 +1165,10 @@ function ActivityStep({
       )}
     </>
   );
-  // A command can be longer than the row. When the head ends in an outcome or only in
-  // metadata, the command gives way first. For rich results, the title takes priority.
-  const labelGivesWay = !rich && (captionIsOutcome || (!caption && !object));
+}
+
+function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
+  const { presentation, lead, rich, groupedShell, headline, cancelled, testRun, tone } = step;
   const name = presentation?.trail?.length ? (
     <ActivityHeadline headline={lead} trail={presentation.trail} className={labelGivesWay ? 'shrink-[100]' : ''} />
   ) : (
@@ -1173,13 +1181,17 @@ function ActivityStep({
   );
   // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
-  const label = marked ? (
+  return marked ? (
     <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
     </span>
   ) : name;
-  const detail = (
+}
+
+function StepDetail({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
+  const { rich, object, argumentOnly, patch, linkedSummary, commandError, testRun } = step;
+  return (
     <span
       className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
     >
@@ -1200,60 +1212,155 @@ function ActivityStep({
         </span>
         </>
       )}
-      {!rich && !linkedSummary && !commandError && captionLabel}
+      {!rich && !linkedSummary && !commandError && <StepCaption row={row} step={step} />}
       {testRun && <TestCounts row={row} />}
-      {(rich || !linkedSummary) && metadata}
+      {(rich || !linkedSummary) && <StepMetadata step={step} />}
     </span>
   );
+}
 
+function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean; onToggle: () => void }) {
+  const { Headline, rich, linkedSummary, nested, openable, argumentOnly, labelGivesWay } = step;
+  const label = <StepLabel row={row} step={step} labelGivesWay={labelGivesWay} />;
+  const detail = <StepDetail row={row} step={step} labelGivesWay={labelGivesWay} />;
+  const separateSummary = linkedSummary && !rich;
+  return (
+    <Headline
+      className={`min-w-0 type-compact-control text-code-result ${rich ? 'py-(--layout-sm)' : ''} ${
+        nested ? 'emphasis-regular' : 'emphasis-label'
+      } ${separateSummary ? 'flex items-baseline gap-x-(--layout-gap)' : ''}`}
+    >
+      {openable ? (
+        <CollapsibleTrigger
+          open={open}
+          variant="execution"
+          size="sm"
+          inlineChevron
+          className={`rhythm-trace after:inset-y-0 ${separateSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}`}
+          tally={argumentOnly ? undefined : detail}
+          onClick={onToggle}
+        >
+          {argumentOnly ? detail : label}
+        </CollapsibleTrigger>
+      ) : (
+        <div
+          className={`flex min-h-6 items-center gap-x-(--layout-gap) ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
+        >
+          {!argumentOnly && label}
+          {detail}
+        </div>
+      )}
+      {separateSummary && (
+        <>
+          <StepCaption row={row} step={step} />
+          <StepMetadata step={step} />
+        </>
+      )}
+    </Headline>
+  );
+}
+
+function RichStepSummary({ step }: { step: StepDetails }) {
+  const { caption, aside, captionIsOutcome, linkedSummary } = step;
+  if (!caption && !aside) return null;
+  return (
+    <div className={`flex min-w-0 flex-wrap items-baseline gap-x-(--layout-gap) pb-(--layout-sm) face-app type-trace-caption text-dialog-hint ${caption ? '' : 'sm:hidden'}`}>
+      {aside && <span className="sm:hidden">{aside}</span>}
+      {caption && (
+        <span data-activity-summary data-activity-outcome={captionIsOutcome || undefined}
+          className="min-w-0 [overflow-wrap:anywhere]">
+          {captionIsOutcome && '→ '}
+          {linkedSummary ? <InlineMarkdown links>{caption}</InlineMarkdown> : caption}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function StepBody({ row, step, depth }: StepProps & { depth: number }) {
+  const { rich, aside, testRun, firstTally, running, content, sections, showsOutcome, outcome,
+    showsFiles, touched, diffs, hasChildren, error, children } = step;
+  return (
+    <div className={rich ? 'pb-(--layout-md)' : 'contents'}>
+      {/* A phone has no room for the aside in the head line, so an open step shows it first. */}
+      {!rich && aside && (
+        <p
+          data-activity-aside-body
+          className="truncate px-(--layout-md) pb-(--layout-xs) face-app type-trace-caption text-dialog-hint sm:hidden"
+        >
+          {aside}
+        </p>
+      )}
+      {testRun && firstTally && (
+        <div className={`py-(--layout-xs) ${ACTIVITY_TEXT_INSET}`}>
+          {/* The head says the counts. A finished run has no remainder, so its sum / total says nothing. */}
+          <TallyBar {...firstTally} total={running ? firstTally.total : undefined} isBare />
+        </div>
+      )}
+      {content && content.length > 0 && (
+        <ActivityBody content={content} running={running} isRich={rich} />
+      )}
+      {keyed(sections, (section) => JSON.stringify([section.trail, section.headline])).map(({ item: section, key }, index) => (
+        <ActivitySectionView
+          key={key}
+          section={section}
+          isRich={rich}
+          running={running}
+          className={
+            rich ? `${index > 0 || !content?.length ? '' : 'mt-(--layout-md)'} border-t border-edge pt-(--layout-compact)` :
+              index > 0 ? '' : content?.length ? 'mt-(--text-ui--line-height)' : 'mt-(--layout-xs)'
+          }
+        />
+      ))}
+      {showsOutcome && (
+        <p className="whitespace-pre-wrap break-words type-trace-caption text-err-ink">{outcome}</p>
+      )}
+      {/* A GROUP'S PATHS BELONG TO ITS CHANGES, not to the group as well: the head
+          carries every child's resource, so painting them here and again under each
+          child is the same twelve paths printed twice. */}
+      {showsFiles && <ActivityFiles resources={touched} />}
+      {diffs.length > 0 && (
+        <ActivityChanges diffs={diffs} files={hasChildren ? [] : touched} />
+      )}
+      {error && <ActivityError evidence={error} />}
+      {hasChildren && (
+        <ol data-activity-children={row.id} className="min-w-0 pl-(--layout-control-wide)">
+          {children.map((child) => (
+            <ActivityStep key={child.id} row={child} depth={depth + 1} />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function ActivityStep({
+  row,
+  groupLabel,
+  depth = 0,
+  onToggle,
+}: {
+  row: ActivityRow;
+  groupLabel?: string;
+  depth?: number;
+  onToggle?: (open: boolean) => void;
+}) {
+  // EVERY STEP OPENS SHUT — running, failed and grouped work too. A closed step is its
+  // head line alone: the mark and the tone say how it went, and a press shows the rest.
+  const [open, setOpen] = useState(false);
+  const step = stepDetails(row, depth, groupLabel);
+  const { rich, commandError, caption, firstTally, testRun, running, terminal } = step;
+  const toggle = () => {
+    setOpen(!open);
+    onToggle?.(!open);
+  };
   return (
     <li data-activity-row={row.id} data-activity-depth={depth} data-activity-rich={rich || undefined}
       className={`relative min-w-0 ${rich ? 'my-(--layout-sm) bg-panel outline -outline-offset-1 outline-edge' : ''}`}>
       <div className={`min-w-0 ${rich ? ACTIVITY_TEXT_INSET : ''}`}>
-        <Headline
-          className={`min-w-0 type-compact-control text-code-result ${rich ? 'py-(--layout-sm)' : ''} ${
-            nested ? 'emphasis-regular' : 'emphasis-label'
-          } ${linkedSummary && !rich ? 'flex items-baseline gap-x-(--layout-gap)' : ''}`}
-        >
-          {openable ? (
-            <CollapsibleTrigger
-              open={open}
-              variant="execution"
-              size="sm"
-              inlineChevron
-              className={`rhythm-trace after:inset-y-0 ${linkedSummary && !rich ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}`}
-              tally={argumentOnly ? undefined : detail}
-              onClick={() => {
-                setOpen(!open);
-                onToggle?.(!open);
-              }}
-            >
-              {argumentOnly ? detail : label}
-            </CollapsibleTrigger>
-          ) : (
-            <div
-              className={`flex min-h-6 items-center gap-x-(--layout-gap) ${linkedSummary && !rich ? 'min-w-0 max-w-[45%]' : ''}`}
-            >
-              {!argumentOnly && label}
-              {detail}
-            </div>
-          )}
-          {!rich && linkedSummary && captionLabel}
-          {!rich && linkedSummary && metadata}
-        </Headline>
+        <StepHeading row={row} step={step} open={open} onToggle={toggle} />
         {commandError && !open && <CommandError reason={caption} />}
-        {rich && (caption || aside) && (
-          <div className={`flex min-w-0 flex-wrap items-baseline gap-x-(--layout-gap) pb-(--layout-sm) face-app type-trace-caption text-dialog-hint ${caption ? '' : 'sm:hidden'}`}>
-            {aside && <span className="sm:hidden">{aside}</span>}
-            {caption && (
-              <span data-activity-summary data-activity-outcome={captionIsOutcome || undefined}
-                className="min-w-0 [overflow-wrap:anywhere]">
-                {captionIsOutcome && '→ '}
-                {linkedSummary ? <InlineMarkdown links>{caption}</InlineMarkdown> : caption}
-              </span>
-            )}
-          </div>
-        )}
+        {rich && <RichStepSummary step={step} />}
         {firstTally && !testRun && (
           <div className="pb-(--layout-sm)">
             <TallyBar {...firstTally} />
@@ -1265,56 +1372,7 @@ function ActivityStep({
       )}
       <CollapsibleContent open={open}>
         {() => (
-          <div className={rich ? 'pb-(--layout-md)' : 'contents'}>
-            {/* A phone has no room for the aside in the head line, so an open step shows it first. */}
-            {!rich && aside && (
-              <p
-                data-activity-aside-body
-                className="truncate px-(--layout-md) pb-(--layout-xs) face-app type-trace-caption text-dialog-hint sm:hidden"
-              >
-                {aside}
-              </p>
-            )}
-            {testRun && firstTally && (
-              <div className={`py-(--layout-xs) ${ACTIVITY_TEXT_INSET}`}>
-                {/* The head says the counts. A finished run has no remainder, so its sum / total says nothing. */}
-                <TallyBar {...firstTally} total={running ? firstTally.total : undefined} isBare />
-              </div>
-            )}
-            {content && content.length > 0 && (
-              <ActivityBody content={content} running={running} isRich={rich} />
-            )}
-            {keyed(sections, (section) => JSON.stringify([section.trail, section.headline])).map(({ item: section, key }, index) => (
-              <ActivitySectionView
-                key={key}
-                section={section}
-                isRich={rich}
-                running={running}
-                className={
-                  rich ? `${index > 0 || !content?.length ? '' : 'mt-(--layout-md)'} border-t border-edge pt-(--layout-compact)` :
-                    index > 0 ? '' : content?.length ? 'mt-(--text-ui--line-height)' : 'mt-(--layout-xs)'
-                }
-              />
-            ))}
-            {showsOutcome && (
-              <p className="whitespace-pre-wrap break-words type-trace-caption text-err-ink">{outcome}</p>
-            )}
-            {/* A GROUP'S PATHS BELONG TO ITS CHANGES, not to the group as well: the head
-                carries every child's resource, so painting them here and again under each
-                child is the same twelve paths printed twice. */}
-            {showsFiles && <ActivityFiles resources={touched} />}
-            {diffs.length > 0 && (
-              <ActivityChanges diffs={diffs} files={hasChildren ? [] : touched} />
-            )}
-            {error && <ActivityError evidence={error} />}
-            {hasChildren && (
-              <ol data-activity-children={row.id} className="min-w-0 pl-(--layout-control-wide)">
-                {children.map((child) => (
-                  <ActivityStep key={child.id} row={child} depth={depth + 1} />
-                ))}
-              </ol>
-            )}
-          </div>
+          <StepBody row={row} step={step} depth={depth} />
         )}
       </CollapsibleContent>
     </li>

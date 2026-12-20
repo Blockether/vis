@@ -272,6 +272,37 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
       )}
       {...props}
     >
+      <ChoiceLabel {...{ isLeaf, title, sub, selected, showSelectionMark }} />
+    </ButtonBase>
+  );
+  if (!leadingAction) return choice;
+
+  return (
+    <div data-slot="item-choice-cell-layout" className="grid min-w-0 grid-cols-[2.5rem_minmax(0,1fr)]">
+      <ButtonBase
+        type="button"
+        aria-label={leadingAction.label}
+        disabled={leadingAction.disabled}
+        onClick={leadingAction.onClick}
+        className={cn(iconControlClass, 'grid min-h-11 place-items-center transition-colors duration-150 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-8', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
+      >
+        {leadingAction.icon}
+      </ButtonBase>
+      {choice}
+    </div>
+  );
+});
+ItemChoiceCell.displayName = 'ItemChoiceCell';
+
+function ChoiceLabel({ isLeaf, title, sub, selected, showSelectionMark }: {
+  isLeaf: boolean;
+  title: string;
+  sub: string | undefined;
+  selected: boolean;
+  showSelectionMark: boolean;
+}) {
+  return (
+    <>
       {isLeaf ? (
         <>
           <Text variant="option" ink="inherit" className="min-w-0 truncate">
@@ -308,23 +339,6 @@ export const ItemChoiceCell = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
           {selected ? '●' : '○'}
         </span>
       )}
-    </ButtonBase>
+    </>
   );
-  if (!leadingAction) return choice;
-
-  return (
-    <div data-slot="item-choice-cell-layout" className="grid min-w-0 grid-cols-[2.5rem_minmax(0,1fr)]">
-      <ButtonBase
-        type="button"
-        aria-label={leadingAction.label}
-        disabled={leadingAction.disabled}
-        onClick={leadingAction.onClick}
-        className={cn(iconControlClass, 'grid min-h-11 place-items-center transition-colors duration-150 disabled:opacity-45 motion-reduce:transition-none mouse:min-h-8', selected ? 'text-accent-ink hover:text-white' : 'text-dialog-hint hover:text-accent-ink')}
-      >
-        {leadingAction.icon}
-      </ButtonBase>
-      {choice}
-    </div>
-  );
-});
-ItemChoiceCell.displayName = 'ItemChoiceCell';
+}

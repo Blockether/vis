@@ -71,6 +71,18 @@ export function useAnchoredLayer(options: AnchoredLayer) {
     latest.current = options;
   });
   const { isOpen } = options;
+  // The press outlives the panel. Recover focus after close unless the press moved it.
+  const outsideTrigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const trigger = outsideTrigger.current;
+    outsideTrigger.current = null;
+    if (isOpen || !trigger) return;
+    const recovery = window.setTimeout(() => {
+      const active = document.activeElement;
+      if (trigger.isConnected && (!active || active === document.body)) trigger.focus({ preventScroll: true });
+    }, 0);
+    return () => window.clearTimeout(recovery);
+  }, [isOpen]);
 
   useLayoutEffect(() => {
     const { layerRef, panelRef, triggerRef } = latest.current;
@@ -121,12 +133,8 @@ export function useAnchoredLayer(options: AnchoredLayer) {
     const onOutsidePress = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Node) || layer.contains(target) || trigger.contains(target)) return;
+      outsideTrigger.current = trigger;
       latest.current.onOutsidePress();
-      // Give the focus back after the press, unless the press gave it to another control.
-      window.setTimeout(() => {
-        const active = document.activeElement;
-        if (!active || active === document.body) trigger.focus({ preventScroll: true });
-      }, 0);
     };
     const viewport = window.visualViewport;
     window.addEventListener('resize', place);

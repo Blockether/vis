@@ -305,130 +305,173 @@ export function SessionHeader({
       </div>
       {menu && (
         <DropdownMenu open onOpenChange={closeMenu}><DropdownMenuContent label="Session actions" at={menu}>
-          {commands.pin && (
-            <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
-              icon={<PinIcon filled={commands.pin.isPinned} className="size-3.5" />}
-              onSelect={() => { closeMenu(); commands.pin?.toggle(); }} />
-          )}
-          {commands.rename && (
-            <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-3.5" />}
-              onSelect={() => { closeMenu(); setRenaming(true); }} />
-          )}
-          {(commands.pin || commands.rename) && <DropdownMenuSeparator />}
-          {apps?.items.map((app) => {
-            const isOpen = app.id === apps.openId;
-            // An open app can always close. A closed row opens only an app that can open.
-            const isRefused = !isOpen && !canOpenApp(app);
-            return (
-              <DropdownMenuItem
-                size="sm"
-                key={app.id}
-                title={app.title}
-                badge={isOpen ? 'open' : isRefused ? appStateWord(app) : undefined}
-                icon={<AppIcon name={app.icon} className="size-3.5" />}
-                disabled={isRefused}
-                onSelect={() => {
-                  if (isRefused) return;
-                  closeMenu();
-                  if (isOpen) apps.onClose();
-                  else apps.onPick(app.id);
-                }}
-              />
-            );
-          })}
-          {(model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
-            <DropdownMenuItem
-              size="sm"
-              // The row NAMES what pressing it does, and the count rides that name
-              // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
-              // screen reader would have read out as one token.
-              title={`${model.artifacts.isOpen ? 'Hide' : 'Open'} artifacts${produced ? ` (${produced})` : ''}`}
-              icon={<ClipIcon className="size-3.5" />}
-              onSelect={() => {
-                closeMenu();
-                commands.toggleArtifacts();
-              }}
-            />
-          )}
-          {/* THE ID IS A VERB HERE, not a caption with a chip beside it. Every row in
-              this menu is a mark and then the thing pressing it does, one under the
-              other; the id itself rides this row's own line as the fact it copies. */}
-          <DropdownMenuItem
-            size="sm"
-            title="Copy session id"
-            meta={shortId}
-            icon={
-              copy === 'copied' ? (
-                <CheckIcon className="size-3.5 text-ok" />
-              ) : copy === 'failed' ? (
-                <AlertIcon className="size-3.5 text-err-ink" />
-              ) : (
-                <CopyIcon className="size-3.5" />
-              )
-            }
-            onSelect={() => {
-              void copySessionId();
-            }}
-          />
-          {/* The mark is the only visible answer; a screen reader hears it here. */}
-          <span role="status" className="sr-only">
-            {copy === 'copied' ? 'Session id copied' : copy === 'failed' ? 'Could not copy the session id' : ''}
-          </span>
-          {commands.exportSession && (
-            <DropdownMenuItem
-              size="sm"
-              title="Export"
-              icon={<DownloadIcon className="size-3.5" />}
-              isNavigation
-              onSelect={() => {
-                // The formats hang from the same control as this menu, which stays on screen.
-                const anchor = kebab.current?.getBoundingClientRect();
-                closeMenu();
-                if (anchor) commands.exportSession?.(anchor);
-              }}
-            />
-          )}
-          {commands.fork && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-3.5" />}
-                onSelect={() => { closeMenu(); commands.fork?.(); }} />
-            </>
-          )}
-          {(commands.promptAudit || commands.settings) && <DropdownMenuSeparator />}
-          {commands.promptAudit && (
-            <DropdownMenuItem
-              size="sm"
-              title="Prompt audit"
-              icon={<LogIcon className="size-3.5" />}
-              onSelect={() => {
-                closeMenu();
-                commands.promptAudit?.();
-              }}
-            />
-          )}
-          {commands.settings && (
-            <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
-          )}
-          {(commands.archive || commands.remove) && <DropdownMenuSeparator />}
-          {commands.archive && (
-            <DropdownMenuItem size="sm" title={commands.archive.isArchived ? 'Unarchive' : 'Archive'} meta="A"
-              icon={<ArchiveIcon className="size-3.5" />}
-              onSelect={() => { closeMenu(); commands.archive?.toggle(); }} />
-          )}
-          {/* Delete asks twice in place: the first press arms it, the second deletes. */}
-          {commands.remove && (
-            <DropdownMenuItem size="sm" variant="destructive"
-              title={deleteArmed ? 'Delete for good?' : 'Delete'}
-              icon={<TrashIcon className="size-3.5" />}
-              onSelect={() => {
-                if (!deleteArmed) { setDeleteArmed(true); return; }
-                closeMenu();
-                commands.remove?.();
-              }} />
-          )}
+          <SessionMenuLinks {...{ commands, closeMenu, setRenaming, apps }} />
+          <SessionMenuArtifacts {...{ model, produced, closeMenu, commands, shortId, copy, copySessionId }} />
+          <SessionMenuActions {...{ commands, kebab, closeMenu, deleteArmed, setDeleteArmed }} />
         </DropdownMenuContent></DropdownMenu>
       )}
     </header>
+  );
+}
+
+function SessionMenuLinks({ commands, closeMenu, setRenaming, apps }: {
+  commands: SessionHeaderCommands;
+  closeMenu: () => void;
+  setRenaming: React.Dispatch<React.SetStateAction<boolean>>;
+  apps: Parameters<typeof SessionHeader>[0]['apps'];
+}) {
+  return (
+    <>
+      {commands.pin && (
+        <DropdownMenuItem size="sm" title={commands.pin.isPinned ? 'Unpin' : 'Pin'} meta="P"
+          icon={<PinIcon filled={commands.pin.isPinned} className="size-3.5" />}
+          onSelect={() => { closeMenu(); commands.pin?.toggle(); }} />
+      )}
+      {commands.rename && (
+        <DropdownMenuItem size="sm" title="Rename" meta="R" icon={<PencilIcon className="size-3.5" />}
+          onSelect={() => { closeMenu(); setRenaming(true); }} />
+      )}
+      {(commands.pin || commands.rename) && <DropdownMenuSeparator />}
+      {apps?.items.map((app) => {
+        const isOpen = app.id === apps.openId;
+        // An open app can always close. A closed row opens only an app that can open.
+        const isRefused = !isOpen && !canOpenApp(app);
+        return (
+          <DropdownMenuItem
+            size="sm"
+            key={app.id}
+            title={app.title}
+            badge={isOpen ? 'open' : isRefused ? appStateWord(app) : undefined}
+            icon={<AppIcon name={app.icon} className="size-3.5" />}
+            disabled={isRefused}
+            onSelect={() => {
+              if (isRefused) return;
+              closeMenu();
+              if (isOpen) apps.onClose();
+              else apps.onPick(app.id);
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function SessionMenuArtifacts({ model, produced, closeMenu, commands, shortId, copy, copySessionId }: {
+  model: SessionHeaderModel;
+  produced: number;
+  closeMenu: () => void;
+  commands: SessionHeaderCommands;
+  shortId: string;
+  copy: "failed" | "copied" | null;
+  copySessionId: () => Promise<void>;
+}) {
+  return (
+    <>
+      {(model.artifacts.count > 0 || model.artifacts.hasHistory || model.artifacts.isOpen) && (
+        <DropdownMenuItem
+          size="sm"
+          // The row NAMES what pressing it does, and the count rides that name
+          // rather than a badge: "Artifacts" with a bare "3" welded to it is what a
+          // screen reader would have read out as one token.
+          title={`${model.artifacts.isOpen ? 'Hide' : 'Open'} artifacts${produced ? ` (${produced})` : ''}`}
+          icon={<ClipIcon className="size-3.5" />}
+          onSelect={() => {
+            closeMenu();
+            commands.toggleArtifacts();
+          }}
+        />
+      )}
+      {/* THE ID IS A VERB HERE, not a caption with a chip beside it. Every row in
+          this menu is a mark and then the thing pressing it does, one under the
+          other; the id itself rides this row's own line as the fact it copies. */}
+      <DropdownMenuItem
+        size="sm"
+        title="Copy session id"
+        meta={shortId}
+        icon={
+          copy === 'copied' ? (
+            <CheckIcon className="size-3.5 text-ok" />
+          ) : copy === 'failed' ? (
+            <AlertIcon className="size-3.5 text-err-ink" />
+          ) : (
+            <CopyIcon className="size-3.5" />
+          )
+        }
+        onSelect={() => {
+          void copySessionId();
+        }}
+      />
+      {/* The mark is the only visible answer; a screen reader hears it here. */}
+      <span role="status" className="sr-only">
+        {copy === 'copied' ? 'Session id copied' : copy === 'failed' ? 'Could not copy the session id' : ''}
+      </span>
+    </>
+  );
+}
+
+function SessionMenuActions({ commands, kebab, closeMenu, deleteArmed, setDeleteArmed }: {
+  commands: SessionHeaderCommands;
+  kebab: React.RefObject<HTMLButtonElement | null>;
+  closeMenu: () => void;
+  deleteArmed: boolean;
+  setDeleteArmed: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  return (
+    <>
+      {commands.exportSession && (
+        <DropdownMenuItem
+          size="sm"
+          title="Export"
+          icon={<DownloadIcon className="size-3.5" />}
+          isNavigation
+          onSelect={() => {
+            // The formats hang from the same control as this menu, which stays on screen.
+            const anchor = kebab.current?.getBoundingClientRect();
+            closeMenu();
+            if (anchor) commands.exportSession?.(anchor);
+          }}
+        />
+      )}
+      {commands.fork && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem size="sm" title="Fork" icon={<ForkIcon className="size-3.5" />}
+            onSelect={() => { closeMenu(); commands.fork?.(); }} />
+        </>
+      )}
+      {(commands.promptAudit || commands.settings) && <DropdownMenuSeparator />}
+      {commands.promptAudit && (
+        <DropdownMenuItem
+          size="sm"
+          title="Prompt audit"
+          icon={<LogIcon className="size-3.5" />}
+          onSelect={() => {
+            closeMenu();
+            commands.promptAudit?.();
+          }}
+        />
+      )}
+      {commands.settings && (
+        <DropdownMenuItem size="sm" title="Settings" icon={<SettingsIcon className="size-3.5" />} onSelect={() => { closeMenu(); commands.settings?.(); }} />
+      )}
+      {(commands.archive || commands.remove) && <DropdownMenuSeparator />}
+      {commands.archive && (
+        <DropdownMenuItem size="sm" title={commands.archive.isArchived ? 'Unarchive' : 'Archive'} meta="A"
+          icon={<ArchiveIcon className="size-3.5" />}
+          onSelect={() => { closeMenu(); commands.archive?.toggle(); }} />
+      )}
+      {/* Delete asks twice in place: the first press arms it, the second deletes. */}
+      {commands.remove && (
+        <DropdownMenuItem size="sm" variant="destructive"
+          title={deleteArmed ? 'Delete for good?' : 'Delete'}
+          icon={<TrashIcon className="size-3.5" />}
+          onSelect={() => {
+            if (!deleteArmed) { setDeleteArmed(true); return; }
+            closeMenu();
+            commands.remove?.();
+          }} />
+      )}
+    </>
   );
 }

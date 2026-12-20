@@ -198,62 +198,19 @@ export function ImageViewer({
     if (isAppForeground() && isKeyboardInputElement(active)) active.blur();
   }, []);
 
-  const imageRef = useRef<HTMLImageElement | null>(null);
-  const annotationRef = useRef<AnnotationSurface | null>(null);
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
-  const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].value);
-  // The picture opens to look at: the hand moves it until a tool is chosen.
-  const [crop, setCrop] = useState<Rect | null>(null);
-  const [tool, setTool] = useState<Tool>('select');
-  const [penSize, setPenSize] = useState(1);
-  const [selection, setSelection] = useState<MarkStyle | null>(null);
-  const [textColor, setTextColor] = useState<string | null>(null);
-  const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
-  const [strokeCount, setStrokeCount] = useState(0);
+  const editor = useImageEditor();
+  const { imageRef, annotationRef, crop, setCrop, tool, strokeCount } = editor;
   const [busy, setBusy] = useState<'copy' | 'apply' | 'trim' | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   // A gallery of one is not a gallery: nothing to step to, so no stepper, no
   // arrow keys and no position to report.
-  const gallery = pictures && pictures.length > 1 ? pictures : null;
-  // Where the reader stands is remembered by the picture's BYTES, never by an
-  // index: the gallery is discovered as its tiles land, so a neighbour that
-  // arrives late renumbers the list under an open viewer. Holding the src keeps
-  // the reader on the picture being read; holding a number would slide them off
-  // it. Until this picture is registered the props are the whole gallery of one
-  // the viewer can show.
-  const [shownSrc, setShownSrc] = useState(src);
-  // Keep the original picture and its marks until the viewer closes.
-  const [trimmed, setTrimmed] = useState<{ src: string; name: string } | null>(null);
-  const trimUrlsRef = useRef<string[]>([]);
-  const dropTrim = useCallback(() => {
-    for (const url of trimUrlsRef.current) URL.revokeObjectURL(url);
-    trimUrlsRef.current = [];
-    setTrimmed(null);
-  }, []);
-  // A trim lives in memory for as long as the viewer is open and not one
-  // moment longer — a closed dialog that keeps its blobs is a leak per tap.
-  useEffect(() => dropTrim, [dropTrim]);
-  const found = gallery ? gallery.findIndex((picture) => picture.src === shownSrc) : -1;
-  const step = found < 0 ? (at ?? 0) : found;
-  const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
+  const {
+    gallery, setShownSrc, trimmed, setTrimmed, trimUrlsRef, dropTrim, step, untrimmed,
+  } = useGallery({ pictures, src, at, name });
   const attach = useContext(AttachImageContext);
   const editable = onApply !== undefined || attach !== null;
-  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
-  const selectionOpen = panel === 'selection';
-  const redrawing = panel === 'redraw';
-  const deleteSelection = useCallback(() => {
-    annotationRef.current?.deleteSelection();
-    setPanel(null);
-  }, []);
-
-  function togglePanel(next: NonNullable<typeof panel>) {
-    setPanel((current) => current === next ? null : next);
-  }
-  const drawing = editable && !crop && (tool !== 'select' || strokeCount > 0);
-  const shown = trimmed ?? untrimmed;
-  const hasEdits = strokeCount > 0 || trimmed !== null || crop !== null;
+  const { drawing, shown, hasEdits } = imageEditState({ editable, crop, tool, strokeCount, trimmed, untrimmed });
 
   /**
    * Walk to another picture of the same gallery.
@@ -263,19 +220,16 @@ export function ImageViewer({
    * bytes they were never drawn on. An edit therefore holds the viewer still —
    * an arrow key mid-sketch would throw the sketch away.
    */
-  const stepTo = useCallback(
-    (next: number) => {
-      if (!gallery || hasEdits) return;
-      const target = Math.min(Math.max(next, 0), gallery.length - 1);
-      if (target === step) return;
-      annotationRef.current?.clear();
-      dropTrim();
-      setStatus('');
-      setError('');
-      setShownSrc(gallery[target].src);
-    },
-    [gallery, hasEdits, step, dropTrim],
-  );
+  function stepTo(next: number) {
+    if (!gallery || hasEdits) return;
+    const target = Math.min(Math.max(next, 0), gallery.length - 1);
+    if (target === step) return;
+    annotationRef.current?.clear();
+    dropTrim();
+    setStatus('');
+    setError('');
+    setShownSrc(gallery[target].src);
+  }
 
   // The zoom, the pan and the swipe are the ones a PDF page takes too
   // (`lib/zoom-surface`). A new picture opens fitted.
@@ -298,57 +252,7 @@ export function ImageViewer({
   // Left and right are what a reader already presses in front of a gallery,
   // on a phone keyboard as much as on a desktop one, so the viewer answers
   // them instead of making the reader close it once per picture.
-  const keyDown = useEffectEvent((event: KeyboardEvent) => {
-    // Text typed on the picture keeps its own keys: Escape, arrows, undo.
-    if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
-    if (event.key === 'Escape' && panel) {
-      event.preventDefault();
-      setPanel(null);
-      return;
-    }
-    if (crop) {
-      if (event.key === 'Escape') setCrop(null);
-      return;
-    }
-    if (selection && !event.isComposing && (event.key === 'Delete' || event.key === 'Backspace')) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) deleteSelection();
-      return;
-    }
-    if (selection && event.key === 'Escape') {
-      event.preventDefault();
-      annotationRef.current?.deselect();
-      return;
-    }
-    if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
-      const key = event.key.toLowerCase();
-      if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.shiftKey || key === 'y') annotationRef.current?.redo();
-        else annotationRef.current?.undo();
-        return;
-      }
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-    }
-    // The width slider owns its own arrows.
-    if (event.target instanceof Element && event.target.closest('input[type="range"], [role="slider"]')) return;
-    if (event.key === 'ArrowLeft') stepTo(step - 1);
-    if (event.key === 'ArrowRight') stepTo(step + 1);
-  });
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', keyDown, true);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', keyDown, true);
-    };
-  }, []);
+  useViewerKeyboard({ editor, editable, onClose, stepTo, step });
 
   function fitAnnotations() {
     const image = imageRef.current;
@@ -447,44 +351,7 @@ export function ImageViewer({
   };
 
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
-  const widthSlider = selection?.fontSize !== undefined ? (
-    <EditorSlider label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
-      amount={selection.fontSize} valueText={selection.fontSize + 'px'}
-      onChange={(fontSize, continuing) => annotationRef.current?.styleSelection({ fontSize }, continuing)} />
-  ) : editable && (
-    <WidthSlider size={selection?.size ?? penSize} onSize={(size, continuing) => {
-      if (selection) annotationRef.current?.styleSelection({ size }, continuing);
-      else setPenSize(size);
-    }} />
-  );
-  function changeColour(colour: string, preset = false) {
-    if (selection) annotationRef.current?.styleSelection({ color: colour });
-    else if (tool === 'text') setTextColor(colour);
-    else setPenColor(colour);
-    if (preset && !selectionOpen) setPanel(null);
-  }
-
-  function sampleColour(clientX: number, clientY: number) {
-    const image = imageRef.current;
-    if (!image) return;
-    const rect = image.getBoundingClientRect();
-    const x = (clientX - rect.left) / rect.width;
-    const y = (clientY - rect.top) / rect.height;
-    if (x < 0 || y < 0 || x >= 1 || y >= 1) return;
-    const colour = imageColourAt(image, x, y);
-    if (colour) changeColour(colour);
-    else setError('Could not read the colour of this pixel');
-    setPanel(selection ? 'selection' : 'colour');
-  }
-
-  const colours = (
-    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
-      <PaletteIcon className="size-3 text-dialog-hint" />
-      <span className="w-20 shrink-0">Colour</span>
-      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
-        color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
-    </DropdownMenuItem>
-  );
+  const { widthSlider, sampleColour, colours } = useAnnotationControls({ editor, editable, setError });
   const viewer = (
     <div
       // The editor covers the session pane, not the window: the session list
@@ -497,109 +364,16 @@ export function ImageViewer({
     >
       {/* Blend icon ink with the picture for contrast. Swatches keep their actual colour. */}
       <div className="absolute inset-0 overflow-hidden bg-panel [&_.icon-control:has(svg)]:mix-blend-difference">
-        <div className="sr-only" aria-live="polite">
-          {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
-        </div>
-        {error && (
-          <div
-            role="alert"
-            className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-(--layout-md) py-(--layout-sm) text-center face-app type-media-badge text-answer-foreground shadow-float"
-          >
-            {error}
-          </div>
-        )}
+        <ImageFeedback {...{ status, gallery, step, error }} />
 
         {/* Keep the image and ink on one transform. Only crop handles need
             clearance from the floating buttons. */}
-        <div
-          data-slot="viewer-stage"
-          className={cn(
-            'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
-            editable && 'bg-edge-strong/80',
-            (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
-            crop && 'top-[calc(3.5rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
-            ZOOM_FRAME_CLASS,
-          )}
-          {...(crop || panel === 'sample' ? {} : handlers)}
-          // Reopen the menu only after the tap's click. WebKit can otherwise
-          // send that click to a newly mounted command under the finger.
-          onClickCapture={panel === 'sample' ? (event) => {
-            event.stopPropagation();
-            sampleColour(event.clientX, event.clientY);
-          } : undefined}
-          onPointerDownCapture={crop ? undefined : (event) => {
-            if (panel === 'sample') {
-              event.stopPropagation();
-              return;
-            }
-            if (panel && !redrawing) {
-              setPanel(null);
-              event.stopPropagation();
-              return;
-            }
-            if (event.target instanceof HTMLTextAreaElement) return;
-            handlers.onPointerDownCapture(event);
-          }}
-          ref={viewportRef}
-        >
-          <div ref={transformedRef} className={cn('relative inline-block', ZOOMED_CLASS, editable && 'outline outline-muted')}
-            style={editable ? { outlineWidth: 1 / scale } : undefined}>
-            <img
-              ref={imageRef}
-              src={shown.src}
-              alt={shown.name}
-              draggable={false}
-              onLoad={fitAnnotations}
-              className={cn(
-                'block max-h-[100cqh] max-w-[100cqw] select-none object-contain',
-                crop && 'max-h-[calc(100cqh-3.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))]',
-              )}
-            />
-            {editable ? (
-              <AnnotationLayer
-                ref={annotationRef}
-                active={drawing}
-                redraw={redrawing}
-                color={penColor}
-                textColorAt={(x, y) => {
-                  if (textColor) return textColor;
-                  const image = imageRef.current;
-                  return contrastingText(image && imageColourAt(image, x, y));
-                }}
-                tool={tool}
-                zoom={scale}
-                size={penSize}
-                onCropRestore={(url) => {
-                  setTrimmed(url ? { src: url, name: untrimmed.name } : null);
-                  reset();
-                  setStatus('');
-                  setError('');
-                }}
-                onSelectionChange={(style) => {
-                  setSelection(style);
-                  if (!style && (selectionOpen || redrawing)) setPanel(null);
-                }}
-                onStrokesChange={setStrokeCount}
-                onUndoChange={setCanUndo}
-                onRedoChange={setCanRedo}
-                label="Image annotation layer"
-                className="absolute inset-0 size-full"
-              />
-            ) : null}
-            {crop && <CropFrame area={crop} onChange={setCrop} />}
-          </div>
-        </div>
+        <ImageViewport {...{
+          editor, editable, handlers, sampleColour, viewportRef, transformedRef, scale, shown, fitAnnotations,
+          drawing, setTrimmed, untrimmed, reset, setStatus, setError,
+        }} />
 
-        {panel === 'sample' && (
-          <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
-            onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
-        )}
-        {selection && panel !== 'sample' && !redrawing && (
-          <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
-            isText={selection.fontSize !== undefined}
-            onEdit={() => selection.fontSize === undefined ? setPanel('redraw') : annotationRef.current?.editText()}
-            colours={colours} widthSlider={widthSlider} />
-        )}
+        <SelectionOverlay {...{ editor, colours, widthSlider }} />
 
         {crop ? (
           <div className="absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex justify-between">
@@ -612,108 +386,17 @@ export function ImageViewer({
           </div>
         ) : (
           <>
-            <div
-              data-slot="viewer-bar"
-              className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg) [&>*]:pointer-events-auto"
-            >
-              <Button size="icon" variant="ghost"
-                aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
-                title={redrawing ? 'Cancel redraw' : 'Close'}
-                onClick={redrawing ? () => setPanel(null) : onClose}>
-                <CloseIcon className="size-4" />
-              </Button>
-              {editable && (
-                <HistoryButtons
-                  canUndo={canUndo}
-                  canRedo={canRedo}
-                  onUndo={() => annotationRef.current?.undo()}
-                  onRedo={() => annotationRef.current?.redo()}
-                />
-              )}
-              <h2 className="sr-only">{shown.name}</h2>
-              <div className="ml-auto" />
-              {gallery && (
-                <div className="flex items-center gap-(--layout-xl) type-picture-count figures-table mouse:gap-(--layout-lg)" role="group" aria-label="Pictures">
-                  <Button size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
-                    <ChevronIcon back />
-                  </Button>
-                  <span className="whitespace-nowrap @max-md:sr-only">{step + 1} of {gallery.length}</span>
-                  <Button size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
-                    <ChevronIcon />
-                  </Button>
-                </div>
-              )}
-              <Button size="icon" variant="ghost" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
-                <MoreIcon className="size-5" />
-              </Button>
-              {editable && (
-                <Button size="icon" aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
-                  {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
-                </Button>
-              )}
-              <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
-                <div data-slot="viewer-file-actions" className="flex items-center gap-(--layout-xxl)">
-                  <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
-                    onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
-                    disabled={busy !== null}>
-                    <CopyIcon />
-                  </Button>
-                  {file.cells}
-                </div>
-              </div>
-            </div>
+            <ImageActions {...{
+              editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
+              file,
+            }} />
             <div className="pointer-events-none absolute inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-30">
               {file.notice}
             </div>
 
-            <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
-              <div className="absolute bottom-full left-1/2 mb-(--layout-xxl) -translate-x-1/2">
-                <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
-                  className={settingsClass}>
-                  {!selectionOpen && widthSlider}
-                  <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
-                    <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
-                      <span ref={labelRef}>{Math.round(scale * 100)}%</span>
-                    </Button>
-                  </EditorSlider>
-                </DropdownMenuContent>
-                {editable && !selectionOpen && (
-                  <DropdownMenuContent hidden={panel !== 'colour'} size="sm" label="Image colours"
-                    className={settingsClass}>
-                    {colours}
-                  </DropdownMenuContent>
-                )}
-              </div>
-              <div data-slot="viewer-island" className="flex items-center gap-layout-tools">
-                {editable && (
-                  <>
-                    <ToolPicker
-                      tool={tool}
-                      shapesOpen={panel === 'shapes'}
-                      onShapes={() => setPanel('shapes')}
-                      onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTextColor(null); setTool(next); }}
-                    />
-                    <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
-                      onClick={() => {
-                        setPanel(null);
-                        reset();
-                        annotationRef.current?.deselect();
-                        setTool('select');
-                        setError('');
-                        setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
-                      }}>
-                      <TrimIcon className="size-4" />
-                    </Button>
-                    <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
-                      <PaletteIcon className="size-4" />
-                    </Button>
-                  </>
-                )}
-                <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
-                  <EditorAdjustmentsIcon className="size-4" />
-                </Button>
-              </div>
-            </div>
+            <ImageTools {...{
+              editor, widthSlider, zoomShare, zoomTo, scale, reset, labelRef, editable, colours, busy, setError,
+            }} />
           </>
         )}
       </div>
@@ -885,4 +568,483 @@ function SelectionTools({ open, onToggle, isText, onEdit, onDelete, colours, wid
       )}
     </div>
   );
+}
+
+function ImageViewport({
+  editor, editable, handlers, sampleColour, viewportRef, transformedRef, scale, shown, fitAnnotations,
+  drawing, setTrimmed, untrimmed, reset, setStatus, setError,
+}: {
+  editor: ReturnType<typeof useImageEditor>;
+  editable: boolean;
+  handlers: ReturnType<typeof useZoomPan>['handlers'];
+  sampleColour: (clientX: number, clientY: number) => void;
+  viewportRef: React.RefObject<HTMLDivElement | null>;
+  transformedRef: React.RefObject<HTMLDivElement | null>;
+  scale: number;
+  shown: { src: string; name: string; };
+  fitAnnotations: () => void;
+  drawing: boolean;
+  setTrimmed: React.Dispatch<React.SetStateAction<{ src: string; name: string; } | null>>;
+  untrimmed: GalleryPicture;
+  reset: () => void;
+  setStatus: React.Dispatch<React.SetStateAction<string>>;
+  setError: React.Dispatch<React.SetStateAction<string>>;
+}) {
+  const {
+    panel, redrawing, crop, setPanel, imageRef, annotationRef, penColor, textColor, tool, penSize,
+    setSelection, selectionOpen, setStrokeCount, setCanUndo, setCanRedo, setCrop,
+  } = editor;
+  return (
+    <div
+      data-slot="viewer-stage"
+      className={cn(
+        'absolute inset-0 grid cursor-grab place-items-center active:cursor-grabbing',
+        editable && 'bg-edge-strong/80',
+        (panel === 'sample' || redrawing) && 'cursor-crosshair [&_*]:cursor-crosshair',
+        crop && 'top-[calc(3.5rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)]',
+        ZOOM_FRAME_CLASS,
+      )}
+      {...(crop || panel === 'sample' ? {} : handlers)}
+      // Reopen the menu only after the tap's click. WebKit can otherwise
+      // send that click to a newly mounted command under the finger.
+      onClickCapture={panel === 'sample' ? (event) => {
+        event.stopPropagation();
+        sampleColour(event.clientX, event.clientY);
+      } : undefined}
+      onPointerDownCapture={crop ? undefined : (event) => {
+        if (panel === 'sample') {
+          event.stopPropagation();
+          return;
+        }
+        if (panel && !redrawing) {
+          setPanel(null);
+          event.stopPropagation();
+          return;
+        }
+        if (event.target instanceof HTMLTextAreaElement) return;
+        handlers.onPointerDownCapture(event);
+      }}
+      ref={viewportRef}
+    >
+      <div ref={transformedRef} className={cn('relative inline-block', ZOOMED_CLASS, editable && 'outline outline-muted')}
+        style={editable ? { outlineWidth: 1 / scale } : undefined}>
+        <img
+          ref={imageRef}
+          src={shown.src}
+          alt={shown.name}
+          draggable={false}
+          onLoad={fitAnnotations}
+          className={cn(
+            'block max-h-[100cqh] max-w-[100cqw] select-none object-contain',
+            crop && 'max-h-[calc(100cqh-3.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))]',
+          )}
+        />
+        {editable ? (
+          <AnnotationLayer
+            ref={annotationRef}
+            active={drawing}
+            redraw={redrawing}
+            color={penColor}
+            textColorAt={(x, y) => {
+              if (textColor) return textColor;
+              const image = imageRef.current;
+              return contrastingText(image && imageColourAt(image, x, y));
+            }}
+            tool={tool}
+            zoom={scale}
+            size={penSize}
+            onCropRestore={(url) => {
+              setTrimmed(url ? { src: url, name: untrimmed.name } : null);
+              reset();
+              setStatus('');
+              setError('');
+            }}
+            onSelectionChange={(style) => {
+              setSelection(style);
+              if (!style && (selectionOpen || redrawing)) setPanel(null);
+            }}
+            onStrokesChange={setStrokeCount}
+            onUndoChange={setCanUndo}
+            onRedoChange={setCanRedo}
+            label="Image annotation layer"
+            className="absolute inset-0 size-full"
+          />
+        ) : null}
+        {crop && <CropFrame area={crop} onChange={setCrop} />}
+      </div>
+    </div>
+  );
+}
+
+function ImageActions({
+  editor, shown, onClose, editable, gallery, stepTo, step, hasEdits, applyName, applyEdit, busy, run,
+  file,
+}: {
+  editor: ReturnType<typeof useImageEditor>;
+  shown: { src: string; name: string; };
+  onClose: () => void;
+  editable: boolean;
+  gallery: GalleryPicture[] | null;
+  stepTo: (next: number) => void;
+  step: number;
+  hasEdits: boolean;
+  applyName: string;
+  applyEdit: () => Promise<void>;
+  busy: "copy" | "trim" | "apply" | null;
+  run: (kind: "copy" | "apply", fallback: string, work: (blob: Blob) => Promise<string>) => Promise<void>;
+  file: { cells: ReactNode; notice: ReactNode; };
+}) {
+  const { redrawing, setPanel, canUndo, canRedo, annotationRef, panel, togglePanel } = editor;
+  return (
+    <div
+      data-slot="viewer-bar"
+      className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg) [&>*]:pointer-events-auto"
+    >
+      <Button size="icon" variant="ghost"
+        aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
+        title={redrawing ? 'Cancel redraw' : 'Close'}
+        onClick={redrawing ? () => setPanel(null) : onClose}>
+        <CloseIcon className="size-4" />
+      </Button>
+      {editable && (
+        <HistoryButtons
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={() => annotationRef.current?.undo()}
+          onRedo={() => annotationRef.current?.redo()}
+        />
+      )}
+      <h2 className="sr-only">{shown.name}</h2>
+      <div className="ml-auto" />
+      {gallery && (
+        <div className="flex items-center gap-(--layout-xl) type-picture-count figures-table mouse:gap-(--layout-lg)" role="group" aria-label="Pictures">
+          <Button size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
+            <ChevronIcon back />
+          </Button>
+          <span className="whitespace-nowrap @max-md:sr-only">{step + 1} of {gallery.length}</span>
+          <Button size="icon" variant="ghost" aria-label="Next picture" title="Next picture" onClick={() => stepTo(step + 1)} disabled={hasEdits || step === gallery.length - 1}>
+            <ChevronIcon />
+          </Button>
+        </div>
+      )}
+      <Button size="icon" variant="ghost" aria-label="More actions" title="More actions" aria-expanded={panel === 'files'} onClick={() => togglePanel('files')}>
+        <MoreIcon className="size-5" />
+      </Button>
+      {editable && (
+        <Button size="icon" aria-label={applyName} title={applyName} onClick={() => void applyEdit()} disabled={busy !== null}>
+          {busy === 'apply' ? <Spinner /> : <CheckIcon className="size-5" />}
+        </Button>
+      )}
+      <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
+        <div data-slot="viewer-file-actions" className="flex items-center gap-(--layout-xxl)">
+          <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
+            onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
+            disabled={busy !== null}>
+            <CopyIcon />
+          </Button>
+          {file.cells}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labelRef, editable, colours, busy, setError }: {
+  editor: ReturnType<typeof useImageEditor>;
+  widthSlider: false | React.JSX.Element;
+  zoomShare: number;
+  zoomTo: (share: number) => void;
+  scale: number;
+  reset: () => void;
+  labelRef: React.RefObject<HTMLSpanElement | null>;
+  editable: boolean;
+  colours: React.JSX.Element;
+  busy: "copy" | "trim" | "apply" | null;
+  setError: React.Dispatch<React.SetStateAction<string>>;
+}) {
+  const { panel, selectionOpen, tool, setPanel, annotationRef, setTextColor, setTool, setCrop, togglePanel } = editor;
+  return (
+    <div className="absolute inset-x-0 bottom-[calc(1.75rem+env(safe-area-inset-bottom))] mx-auto w-fit">
+      <div className="absolute bottom-full left-1/2 mb-(--layout-xxl) -translate-x-1/2">
+        <DropdownMenuContent hidden={panel !== 'settings'} size="sm" label="Image adjustments"
+          className={settingsClass}>
+          {!selectionOpen && widthSlider}
+          <EditorSlider label="Zoom" amount={zoomShare} onChange={zoomTo} valueText={`${Math.round(scale * 100)}%`}>
+            <Button variant="plain" nativeClick onClick={reset} aria-label="Reset zoom" title="Fit">
+              <span ref={labelRef}>{Math.round(scale * 100)}%</span>
+            </Button>
+          </EditorSlider>
+        </DropdownMenuContent>
+        {editable && !selectionOpen && (
+          <DropdownMenuContent hidden={panel !== 'colour'} size="sm" label="Image colours"
+            className={settingsClass}>
+            {colours}
+          </DropdownMenuContent>
+        )}
+      </div>
+      <div data-slot="viewer-island" className="flex items-center gap-layout-tools">
+        {editable && (
+          <>
+            <ToolPicker
+              tool={tool}
+              shapesOpen={panel === 'shapes'}
+              onShapes={() => setPanel('shapes')}
+              onTool={(next) => { annotationRef.current?.deselect(); setPanel(null); setTextColor(null); setTool(next); }}
+            />
+            <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Crop" title="Crop" disabled={busy !== null}
+              onClick={() => {
+                setPanel(null);
+                reset();
+                annotationRef.current?.deselect();
+                setTool('select');
+                setError('');
+                setCrop({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
+              }}>
+              <TrimIcon className="size-4" />
+            </Button>
+            <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Pen colour" title="Pen colour" aria-expanded={panel === 'colour'} onClick={() => togglePanel('colour')}>
+              <PaletteIcon className="size-4" />
+            </Button>
+          </>
+        )}
+        <Button size="icon" variant="ghost" className="aria-expanded:text-accent-ink" aria-label="Adjustments" title="Adjustments" aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}>
+          <EditorAdjustmentsIcon className="size-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function useGallery({ pictures, src, at, name }: {
+  pictures: GalleryPicture[] | undefined;
+  src: string;
+  at: number | undefined;
+  name: string;
+}) {
+  const gallery = pictures && pictures.length > 1 ? pictures : null;
+  // Where the reader stands is remembered by the picture's BYTES, never by an
+  // index: the gallery is discovered as its tiles land, so a neighbour that
+  // arrives late renumbers the list under an open viewer. Holding the src keeps
+  // the reader on the picture being read; holding a number would slide them off
+  // it. Until this picture is registered the props are the whole gallery of one
+  // the viewer can show.
+  const [shownSrc, setShownSrc] = useState(src);
+  // Keep the original picture and its marks until the viewer closes.
+  const [trimmed, setTrimmed] = useState<{ src: string; name: string } | null>(null);
+  const trimUrlsRef = useRef<string[]>([]);
+  const dropTrim = useCallback(() => {
+    for (const url of trimUrlsRef.current) URL.revokeObjectURL(url);
+    trimUrlsRef.current = [];
+    setTrimmed(null);
+  }, []);
+  // A trim lives in memory for as long as the viewer is open and not one
+  // moment longer — a closed dialog that keeps its blobs is a leak per tap.
+  useEffect(() => dropTrim, [dropTrim]);
+  const found = gallery ? gallery.findIndex((picture) => picture.src === shownSrc) : -1;
+  const step = found < 0 ? (at ?? 0) : found;
+  const untrimmed = (found < 0 ? undefined : gallery?.[found]) ?? { src, name };
+  return { gallery, setShownSrc, trimmed, setTrimmed, trimUrlsRef, dropTrim, step, untrimmed };
+}
+
+function useViewerKeyboard({ editor, editable, onClose, stepTo, step }: {
+  editor: ReturnType<typeof useImageEditor>;
+  editable: boolean;
+  onClose: () => void;
+  stepTo: (next: number) => void;
+  step: number;
+}) {
+  const { panel, setPanel, crop, setCrop, selection, deleteSelection, annotationRef } = editor;
+  const keyDown = useEffectEvent((event: KeyboardEvent) => {
+    // Text typed on the picture keeps its own keys: Escape, arrows, undo.
+    if (event.target instanceof Element && isKeyboardInputElement(event.target)) return;
+    if (event.key === 'Escape' && panel) {
+      event.preventDefault();
+      setPanel(null);
+      return;
+    }
+    if (crop) {
+      if (event.key === 'Escape') setCrop(null);
+      return;
+    }
+    if (selection && !event.isComposing && (event.key === 'Delete' || event.key === 'Backspace')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) deleteSelection();
+      return;
+    }
+    if (selection && event.key === 'Escape') {
+      event.preventDefault();
+      annotationRef.current?.deselect();
+      return;
+    }
+    if (editable && !event.altKey && !event.isComposing && (event.metaKey || event.ctrlKey)) {
+      const key = event.key.toLowerCase();
+      if (key === 'z' || (event.ctrlKey && !event.shiftKey && key === 'y')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.shiftKey || key === 'y') annotationRef.current?.redo();
+        else annotationRef.current?.undo();
+        return;
+      }
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+    }
+    // The width slider owns its own arrows.
+    if (event.target instanceof Element && event.target.closest('input[type="range"], [role="slider"]')) return;
+    if (event.key === 'ArrowLeft') stepTo(step - 1);
+    if (event.key === 'ArrowRight') stepTo(step + 1);
+  });
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', keyDown, true);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', keyDown, true);
+    };
+  }, []);
+}
+
+function useAnnotationControls({ editor, editable, setError }: {
+  editor: ReturnType<typeof useImageEditor>;
+  editable: boolean;
+  setError: React.Dispatch<React.SetStateAction<string>>;
+}) {
+  const {
+    selection, annotationRef, penSize, setPenSize, tool, setTextColor, setPenColor, selectionOpen,
+    setPanel, imageRef, panel, activeColor,
+  } = editor;
+  const widthSlider = selection?.fontSize !== undefined ? (
+    <EditorSlider label="Font size" min={12} max={Math.max(192, selection.fontSize)} step={1}
+      amount={selection.fontSize} valueText={selection.fontSize + 'px'}
+      onChange={(fontSize, continuing) => annotationRef.current?.styleSelection({ fontSize }, continuing)} />
+  ) : editable && (
+    <WidthSlider size={selection?.size ?? penSize} onSize={(size, continuing) => {
+      if (selection) annotationRef.current?.styleSelection({ size }, continuing);
+      else setPenSize(size);
+    }} />
+  );
+  function changeColour(colour: string, preset = false) {
+    if (selection) annotationRef.current?.styleSelection({ color: colour });
+    else if (tool === 'text') setTextColor(colour);
+    else setPenColor(colour);
+    if (preset && !selectionOpen) setPanel(null);
+  }
+
+  function sampleColour(clientX: number, clientY: number) {
+    const image = imageRef.current;
+    if (!image) return;
+    const rect = image.getBoundingClientRect();
+    const x = (clientX - rect.left) / rect.width;
+    const y = (clientY - rect.top) / rect.height;
+    if (x < 0 || y < 0 || x >= 1 || y >= 1) return;
+    const colour = imageColourAt(image, x, y);
+    if (colour) changeColour(colour);
+    else setError('Could not read the colour of this pixel');
+    setPanel(selection ? 'selection' : 'colour');
+  }
+
+  const colours = (
+    <DropdownMenuItem className={cn(COMPACT_MENU.item, 'flex-wrap gap-y-0 py-0')}>
+      <PaletteIcon className="size-3 text-dialog-hint" />
+      <span className="w-20 shrink-0">Colour</span>
+      <ColorPicker key={panel === 'colour' ? 'open' : 'idle'} label="Custom colour" presets={PEN_COLORS}
+        color={activeColor} onColor={changeColour} onPick={() => { setError(''); setPanel('sample'); }} />
+    </DropdownMenuItem>
+  );
+  return { widthSlider, sampleColour, colours };
+}
+
+function ImageFeedback({ status, gallery, step, error }: {
+  status: string;
+  gallery: GalleryPicture[] | null;
+  step: number;
+  error: string;
+}) {
+  return (
+    <>
+      <div className="sr-only" aria-live="polite">
+        {status || (gallery ? `${step + 1} of ${gallery.length}` : '')}
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="absolute inset-x-4 top-[calc(4rem+env(safe-area-inset-top))] z-30 mx-auto max-w-lg border border-dialog-edge bg-warn-surface px-(--layout-md) py-(--layout-sm) text-center face-app type-media-badge text-answer-foreground shadow-float"
+        >
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
+
+function SelectionOverlay({ editor, colours, widthSlider }: {
+  editor: ReturnType<typeof useImageEditor>;
+  colours: React.JSX.Element;
+  widthSlider: false | React.JSX.Element;
+}) {
+  const { panel, setPanel, selection, redrawing, selectionOpen, togglePanel, deleteSelection, annotationRef } = editor;
+  return (
+    <>
+      {panel === 'sample' && (
+        <Button nativeClick variant="plain" className="absolute top-16 left-1/2 -translate-x-1/2 whitespace-nowrap bg-input px-(--layout-md) py-(--layout-xs) text-white"
+          onClick={() => setPanel(null)}>Pick a colour · Cancel</Button>
+      )}
+      {selection && panel !== 'sample' && !redrawing && (
+        <SelectionTools open={selectionOpen} onToggle={() => togglePanel('selection')} onDelete={deleteSelection}
+          isText={selection.fontSize !== undefined}
+          onEdit={() => selection.fontSize === undefined ? setPanel('redraw') : annotationRef.current?.editText()}
+          colours={colours} widthSlider={widthSlider} />
+      )}
+    </>
+  );
+}
+
+function imageEditState({ editable, crop, tool, strokeCount, trimmed, untrimmed }: {
+  editable: boolean;
+  crop: Rect | null;
+  tool: Tool;
+  strokeCount: number;
+  trimmed: { src: string; name: string; } | null;
+  untrimmed: GalleryPicture;
+}) {
+  const drawing = editable && !crop && (tool !== 'select' || strokeCount > 0);
+  const shown = trimmed ?? untrimmed;
+  const hasEdits = strokeCount > 0 || trimmed !== null || crop !== null;
+  return { drawing, shown, hasEdits };
+}
+
+function useImageEditor() {
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const annotationRef = useRef<AnnotationSurface | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [penColor, setPenColor] = useState<string>(PEN_COLORS[0].value);
+  // The picture opens to look at: the hand moves it until a tool is chosen.
+  const [crop, setCrop] = useState<Rect | null>(null);
+  const [tool, setTool] = useState<Tool>('select');
+  const [penSize, setPenSize] = useState(1);
+  const [selection, setSelection] = useState<MarkStyle | null>(null);
+  const [textColor, setTextColor] = useState<string | null>(null);
+  const activeColor = selection?.color ?? (tool === 'text' ? textColor ?? penColor : penColor);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [panel, setPanel] = useState<'settings' | 'colour' | 'files' | 'shapes' | 'selection' | 'sample' | 'redraw' | null>(null);
+  const selectionOpen = panel === 'selection';
+  const redrawing = panel === 'redraw';
+  function deleteSelection() {
+    annotationRef.current?.deleteSelection();
+    setPanel(null);
+  }
+
+  function togglePanel(next: NonNullable<typeof panel>) {
+    setPanel((current) => current === next ? null : next);
+  }
+  return {
+    imageRef, annotationRef, canUndo, setCanUndo, canRedo, setCanRedo, penColor, setPenColor, crop,
+    setCrop, tool, setTool, penSize, setPenSize, selection, setSelection, textColor, setTextColor,
+    activeColor, strokeCount, setStrokeCount, panel, setPanel, selectionOpen, redrawing,
+    deleteSelection, togglePanel,
+  };
 }

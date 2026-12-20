@@ -1,16 +1,9 @@
-import type { SessionMatchHit, TranscriptSearchTarget } from '../lib/gateway';
-
-import { searchTerms } from '../lib/search-highlight';
-import { type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert } from '@/components/ui/alert';
-import { LoadMore } from '@/components/ui/button';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { NoticeToast } from '../components/NoticeToast';
-import { useSessionExport } from '../components/SessionExportMenu';
-import { useSessionImport } from '../components/SessionImport';
-import { useNotices } from '../lib/use-notices';
 import {
   MachineGap,
   MachineProjectsButton,
@@ -21,277 +14,66 @@ import {
   ProjectsHeader,
   PullToSearchHint,
 } from '../components/SessionNavigator';
-import {
-  NavigatorSkeleton,
-  draftSearchText,
-  type SessionListActions,
-  type SessionRowAction,
-  type SessionRowCommands,
-} from '../components/SessionList';
-import { SearchHeading, SearchResultRows } from '../components/SearchResultRows';
-import { searchSelection, useOpenSessionHits } from '../components/use-open-session-hits';
-import { OpenSessionHits } from '../components/OpenSessionHits';
-import { SessionSearchDialog } from '../components/SessionSearchDialog';
-import { useSessionSearchScope } from './sessions/SessionSearchScopes';
+import { NavigatorSkeleton } from '../components/SessionList';
 import {
   PinnedSessions,
   ProjectGroup,
   type PinnedRow,
+  type SessionRowsContext,
   type ProjectActions,
   type ProjectPicking,
   type ProjectCreation,
   type ProjectGroupReading,
-  type SessionRowsContext,
 } from './sessions/SessionProjectGroups';
-import { PANEL_SIZES } from '@/components/ui/menu-sizes';
-import {
-  GatewayClient,
-  onTurnSending,
-  onTurnSubmitted,
-  type ProjectWindows,
-  type SessionMatch,
-} from '../lib/gateway';
-import { SessionSubscriptionHub } from '../lib/subscriptions';
-import type { GatewayConn, Session, SseEvent } from '../lib/types';
-import { onWake } from '../lib/wake';
-import { answeredTurnCount, unreadAfterVisit, unreadTurnCount } from '../lib/unread';
-import { reassertBadge, syncBadge } from '../lib/badge';
-import { notifyDesktopFleet } from '../lib/desktop-notify';
-import { menuPosition, type MenuPosition } from '../lib/anchored-menu';
+import { answeredTurnCount, unreadAfterVisit } from '../lib/unread';
 import {
   applyListScroll,
   forgetListScroll,
   parkedListScroll,
   rowOffset,
-  topVisibleRow,
   useListScrollPark,
-  type ListAnchor,
 } from '../lib/list-scroll';
 import { usePullToSearch, type PullPhase } from '../lib/pull-to-search';
 import { keepWheelSpin } from '../lib/wheel-spin';
 import { ProjectFolderSheet } from '../components/ProjectFolderSheet';
 import { useDeskRail, useFitRows, useMouseDensity } from '../lib/fit-rows';
-import {
-  clearMachineOutage,
-  isMachineHidden,
-  machineOutage,
-  rememberMachineOutage,
-} from '../lib/fleet-outage';
-import {
-  draftMessageHasUnsent,
-  draftMessageKey,
-  sessionTitle,
-  useDraftMessages,
-} from '../lib/draft-messages';
+import { machineOutage } from '../lib/fleet-outage';
 import { shareSummary, type SharedPayload } from '../lib/share-intake';
-import { favoriteRank, isFavorite, nextFavoriteRank } from '../lib/favorites';
-import { useCommands } from '../lib/commands';
+import { favoriteRank, isFavorite } from '../lib/favorites';
 import {
   fleetError,
-  fleetRead,
   machineCounts,
   machineLastActivity,
   machineKey,
   machineLabel,
   machineRead,
   projectGroups,
-  projectLabel,
-  projectPath,
   readSinceCounted,
-  reconcileMachines,
-  resolveScope,
-  sameOverview,
-  servedStopped,
-  servedUnread,
   stoppedReadSinceCounted,
   scopedMachines,
-  searchFanout,
-  searchTally,
   sessionIsLive,
-  sessionOrder,
   sessionIsArchived,
   sessionRowKey,
   machineProject,
   type FleetMachine,
   type ProjectGroupView,
 } from '../lib/fleet';
-import { createAttempt, creationKey } from './sessions/creation-key';
-
-// The frames on the fleet feed: each one is the
-// whole truth about one row — the status the next window read would have carried —
-// so a list that already holds that row repaints it and reads nothing at all.
-// `session.title_updated` arrives on both streams and is the same fact on either.
-const FLEET_ROW_EVENTS = new Set(['session.status', 'session.title_updated']);
-
-// A background poll issued right before the OS suspended the webview can never
-// settle: it neither resolves nor rejects after the resume. A plain in-flight
-// boolean would then stay latched forever and every later refresh would be
-// skipped — the list froze until the app was restarted. Anything older than
-// this is treated as lost.
-const STALE_POLL_MS = 20_000;
-
-// What the reachability poll costs while the fleet stream carries the news instead.
-// It stays a net — a stream can stop without saying so — just a slack one, and a
-// stream that drops puts the five-second cadence back on the very next tick.
-const STREAMED_POLL_MS = 30_000;
-const QUIET_POLL_MS = 30_000;
-const WAKE_STREAM_WAIT_MS = 100;
-// The fleet head does not report every edit on a deeper project page.
-const PROJECT_PAGE_CHECK_MS = 60_000;
-
-// Searching is a FLEET round trip — one ranked FTS query per paired machine, and on a
-// large store the gateway spends ~130ms in SQLite before it answers. Firing that per
-// keystroke would queue a search behind every letter of a word and leave the last one
-// racing its own predecessors. This pause is what typing RESTING means: it gates the
-// needle itself (`searchNeedle`), so it holds back the network AND every re-filter,
-// re-rank and re-count the screen does — a keystroke costs the field alone.
-const SEARCH_DEBOUNCE_MS = 200;
-
-// Search has an interactive timeout shorter than the general transport budget, so one
-// sleeping machine is reported rather than holding the whole fleet.
-const SEARCH_REACH_MS = 8_000;
-
-// ONE machine's answer to the live question: the rows its search answered with, in the
-// gateway's own order, where each of them matched, and whether the machine ANSWERED AT
-// ALL. `reached: false` is not an empty result — it is the absence of one, and the
-// screen prints it as such.
-type SearchAnswer = {
-  matches: SessionMatch[];
-  rows: Session[];
-  reached: boolean;
-  total: number;
-  nextCursor: string | null;
-  paging?: boolean;
-  pageError?: boolean;
-};
-
-// A machine that did not answer is not an empty result.
-const UNREACHED: SearchAnswer = {
-  matches: [], rows: [], reached: false, total: 0, nextCursor: null,
-};
-
-// The sidebar loads pins even beyond its page. Only the rows through the
-// oldest unpinned session are known to be consecutive in recent order.
-function loadedRecents(sessions: Session[]) {
-  const ordered = sessionOrder(sessions.filter((session) => !sessionIsArchived(session)));
-  let end = ordered.length;
-  while (end && isFavorite(ordered[end - 1])) end--;
-  return ordered.slice(0, end);
-}
-
-async function readSearchPage(
-  api: GatewayClient,
-  needle: string,
-  signal: AbortSignal,
-  filters: Parameters<GatewayClient['searchSessions']>[2],
-) {
-  const reach = new AbortController();
-  const giveUp = () => reach.abort();
-  signal.addEventListener('abort', giveUp, { once: true });
-  if (signal.aborted) giveUp();
-  const expiry = window.setTimeout(giveUp, SEARCH_REACH_MS);
-  try {
-    return await api.searchSessions(needle, reach.signal, filters).catch(() => null);
-  } finally {
-    window.clearTimeout(expiry);
-    // Keep cancellation wired until this query and scope are replaced.
-  }
-}
-
-// The fleet's answer to ONE needle, `''` being the recents. `asked` is who the question
-// went to, so `asked.length - byMachine.size` is exactly how much of the search is still
-// outstanding — the progress the screen reports while it waits.
-type SearchAnswers = {
-  needle: string | null;
-  scopeKey: string;
-  asked: string[];
-  byMachine: Map<string, SearchAnswer>;
-  previousRecents?: Map<string, SearchAnswer>;
-};
-
-const NO_MACHINES: string[] = [];
-
-// Nothing asked yet, so no needle is answered: not even the recents' blank one.
-const NO_SEARCH: SearchAnswers = {
-  needle: null,
-  scopeKey: '',
-  asked: NO_MACHINES,
-  byMachine: new Map(),
-};
-
-// A RETRY IS A GESTURE, so it answers on a gesture's clock. The transport gives every
-// request 30s (`REQUEST_TIMEOUT_MS`) and a list read can page, so a tile pressed on a
-// machine that is blackholed rather than refused — a closed laptop does not refuse a
-// socket — wore `Reconnecting…` for half a minute or more. Five seconds of silence IS
-// the answer: the probe is cancelled and the tile says so.
-const RETRY_TIMEOUT_MS = 5_000;
-
-// The failure is a WORD, not a state: long enough to read, then gone. A verdict left
-// standing turns into the strip's own furniture, and the next reader cannot tell it from
-// something this machine is still saying.
-const RETRY_NOTE_MS = 3_000;
-
-// A SILENT PROBE HAS NOBODY WAITING ON IT, but it must not hold its machine's only
-// reconnect slot open forever: a blackholed socket ends when somebody ends it, and the
-// next poll is ten seconds away.
-const RECONNECT_TIMEOUT_MS = 15_000;
-
-// A MACHINE PAINTED FROM CACHE HAS NOT BEEN HEARD FROM. Its rows are paint, not proof,
-// so its first read of the run is bounded: a closed laptop or a peer that dropped off
-// the tailnet blackholes the socket rather than refusing it, and under the request
-// deadline alone the cached rows stood behind a solid mark for half a minute while the
-// machine was off. Nine seconds of silence is the verdict — the same patience the
-// Machines screen gives a health probe — and it is recorded as this device's outage.
-const COLD_PROBE_TIMEOUT_MS = 9_000;
-
-// Each project PAGES its own history, a gateway-cut window at a time — so the DOM is
-// bounded without a global window over the fleet.
-
-// Same frames as the session transcript's spinner and the TUI's
-// `paint-content-loading!` — one vocabulary for "working" across the product.
-// Two placeholder projects with ragged title widths: an even grid reads as a
-// rendered table, a ragged one reads as text that has not arrived yet.
-const fleetClients = new Map<string, GatewayClient>();
-
-function clientFor(conn: GatewayConn): GatewayClient {
-  const key = `${conn.url}\u0000${conn.token ?? ''}`;
-  const existing = fleetClients.get(key);
-  if (existing) return existing;
-  const client = new GatewayClient({ url: conn.url, token: conn.token });
-  fleetClients.set(key, client);
-  return client;
-}
-
-/** Read a session's transcript ahead of the click that is about to open it. */
-// Keep the current list through one failed read of a machine that previously answered.
-// The durable counter also hides its tab after three consecutive failures.
-const OUTAGE_CONFIRMING_MISSES = 2;
-
-// Reconcile paired machines with cached rows and remembered outage state.
-function hydrateMachines(conns: GatewayConn[], previous: FleetMachine[]): FleetMachine[] {
-  return reconcileMachines(conns, previous).map((machine) => {
-    if (machine.error !== null) return machine;
-    const key = machineKey(machine.conn);
-    const outage = machineOutage(key);
-    const isHidden = isMachineHidden(key);
-    // Cached rows are paint data, not proof of current reachability.
-    if (machine.sessions !== null)
-      return outage ? { ...machine, error: outage, isRemembered: true, isHidden } : machine;
-    const api = clientFor(machine.conn);
-    // Seed machine-wide totals alongside cached rows.
-    const overview = machine.overview ?? api.cachedProjectsOverview();
-    const cached = api.cachedSessions();
-    if (!cached && !outage) return overview ? { ...machine, overview } : machine;
-    return {
-      ...machine,
-      sessions: cached ?? null,
-      error: outage,
-      isRemembered: outage !== null,
-      isHidden,
-      overview,
-    };
-  });
-}
+import { creationKey } from './sessions/creation-key';
+import { clientFor, useFleet, useReadMarks } from './sessions/fleet-state';
+import { useSearch, useSearchStatus, useMatches, useSearchSelection } from './sessions/session-search';
+import { useMachineReader, useRetries } from './sessions/fleet-reader';
+import { usePollReader, usePolling, useStream } from './sessions/fleet-polling';
+import {
+  useForget,
+  useProjectUpdates,
+  useFavorite,
+  useRowActions,
+  useSessionCommands,
+} from './sessions/session-actions';
+import { SearchSessions } from './sessions/SearchSessions';
+import type { TranscriptSearchTarget } from '../lib/gateway';
+import type { SessionSubscriptionHub } from '../lib/subscriptions';
+import type { GatewayConn, Session } from '../lib/types';
 
 /**
  * Derive project page size from measured screen geometry. Touch retains useful row
@@ -320,15 +102,7 @@ function useSessionsPerPage(): number {
   return useFitRows(geometry);
 }
 
-/**
- * How wide the folder browser is placed from. The sheet is RIGHT-aligned to the
- * control it hangs from, so the anchor math needs the width before it has ever been
- * measured — which is exactly why the number and the class that paints it live
- * together in `PANEL_SIZES` rather than being restated here.
- */
-const BROWSE_WIDTH = PANEL_SIZES.browse.width;
-
-interface Props {
+export type Props = {
   /** Every paired machine, in pairing order. This screen renders the FLEET. */
   conns: GatewayConn[];
   /** The machine that leads and initially owns the sessions scope. */
@@ -377,966 +151,17 @@ interface Props {
   onDiscardShare?: () => void;
 }
 
-async function deleteOtherSessions(api: GatewayClient, ids: string[], gone: string[], kept: string[]) {
-  for (const sid of ids) {
-    try {
-      await api.deleteSession(sid);
-      gone.push(sid);
-    } catch {
-      kept.push(sid);
-    }
-  }
-}
-
-function hasGoodSnapshot(machine: FleetMachine | undefined) {
-  return machine?.answered && machine.error === null;
-}
-
-function outageChanged(held: FleetMachine | undefined, failure: string, isHidden: boolean) {
-  return held?.error !== failure || held.isRemembered || held.isHidden !== isHidden;
-}
-
-export function SessionsScreen({
-  conns,
-  primary = null,
-  query,
-  onQuery,
-  subscriptions,
-  onUnreachable,
-  onOpen,
-  openSession = null,
-  isVisible,
-  onSearch,
-  machineActions,
-  isSearchOpen,
-  onCloseSearch,
-  share = null,
-  onDiscardShare,
-}: Props) {
-  const openSessionRef = useRef(openSession);
-  useLayoutEffect(() => { openSessionRef.current = openSession; }, [openSession]);
-  const primaryKey = primary ? machineKey(primary) : null;
-  // A machine OWNS its projects: every row belongs to exactly one gateway, and a
-  // project only exists inside the machine it lives on. The fleet is therefore
-  // one entry per paired machine, seeded from that machine's last known list so
-  // returning to this tab repaints the previous frame instantly; the effects
-  // below revalidate each machine independently and reconcile on top.
-  const [machines, setMachines] = useState<FleetMachine[]>(() => hydrateMachines(conns, []));
-  // EVERY ACCEPTED SNAPSHOT OF A MACHINE, whether it moved anything or not. The gateway
-  // owns the session groups and sends no fleet frame when one is renamed, so this list's
-  // own read is the only thing that revalidates the wall of a project already on screen.
-  const [machineReads, setMachineReads] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const [pageCheck, setPageCheck] = useState(0);
-  // READS ASKED FOR ONE PROJECT, by machine and then by root: a session was created or forked
-  // there. Only that project reads its page and wall again; the others keep theirs.
-  const [projectNudges, setProjectNudges] = useState<
-    ReadonlyMap<string, ReadonlyMap<string, number>>
-  >(() => new Map());
-  // A visit is local truth before the transcript's gateway read mark reaches this list.
-  const [readFloors, setReadFloors] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const readFloorsRef = useRef(readFloors);
-  // Exactly one paired machine is always active. The saved primary owns the first
-  // scope; if it changes while this mounted screen is behind Settings, it becomes
-  // the scope on return. Pressing the selected tab cannot turn it off.
-  const [scopePick, setScopePick] = useState<string | null>(
-    () => primaryKey ?? (conns[0] ? machineKey(conns[0]) : null),
-  );
-  const [lastPrimary, setLastPrimary] = useState(primaryKey);
-  if (primaryKey !== lastPrimary) {
-    setLastPrimary(primaryKey);
-    if (primaryKey) setScopePick(primaryKey);
-  }
-  const scope = resolveScope(machines, scopePick);
-
-  // How far this run has got with the machines on screen. Everything below that has a
-  // loading state reads this one value, and a machine's own tile and section read
-  // `machineRead` of that machine; see `MachineRead` for the rule it states.
-  const fleetState = fleetRead(machines, scope);
-  // Keep raw field input separate from the settled search needle; filtering, ranking
-  // and network work update only once typing pauses.
-  const [searchNeedle, setSearchNeedle] = useState(() => query.trim());
-  const next = query.trim();
-  if (!next && searchNeedle) setSearchNeedle('');
-  useEffect(() => {
-    if (!next || next === searchNeedle) return;
-    const timer = window.setTimeout(() => setSearchNeedle(next), SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [next, searchNeedle]);
-  // Every machine's answer to ONE question, filed under the needle it answered — a
-  // fleet search is several round trips that land at different times, and the
-  // screen has to be able to say which of them are still out. A machine answers
-  // with its rows and where they matched in the same read.
-  const [searchAnswers, setSearchAnswers] = useState<SearchAnswers>(NO_SEARCH);
-  const searchControllerRef = useRef<AbortController | null>(null);
-  const searchPagesRef = useRef(new Set<string>());
-  // The create in flight and the project header that started it. Only that
-  // header replaces its plus with the busy word.
-  const [creating, setCreating] = useState<{
-    at: string | null;
-    label: string;
-  } | null>(null);
-  // A failed create belongs to its machine: removing that machine drops the message.
-  const [createError, setCreateError] = useState<{ key: string; message: string } | null>(null);
-  const [projectFolder, setProjectFolder] = useState<{
-    conn: GatewayConn;
-    at: MenuPosition;
-    /** The project that moves; absent when the chosen folder becomes a new project. */
-    project?: ProjectGroupView;
-  } | null>(null);
-  const pollStartedAt = useRef<number | null>(null);
-  // Is the gateway pushing this list its fleet status, and when did the window last
-  // cost a read? Refs, not state: the poll reads them on its own tick, and a cadence
-  // must not re-run the effect that owns the timer.
-  const fleetStreamingRef = useRef(false);
-  const lastWindowReadAt = useRef(0);
-  const headRound = useRef(0);
-  const headCadence = useRef(new Map<string, { startedAt: number; round: number; unchanged: number }>());
-  const activeScope = useRef(scope);
-  useLayoutEffect(() => { activeScope.current = scope; }, [scope]);
-  const wakeHeadFallback = useRef<number | undefined>(undefined);
-  const lastReady = useRef<{ gateway: string; at: number } | null>(null);
-  // Messages on their way, by gateway and session. Until the gateway answers, it
-  // reads these rows idle, so every list read in that time keeps them live.
-  const sendingRows = useRef(new Set<string>());
-  // Only in-flight reads retain newer frames; settled snapshots need no overlay cache.
-  // null parks a row until the post-terminal read has warmed its transcript.
-  const fleetReads = useRef(
-    new Set<{
-      key: string;
-      signal?: AbortSignal;
-      startedAt: number;
-      updates: Map<string, Partial<Session> | null>;
-      superseded: boolean;
-    }>(),
-  );
-  const gatewayRefreshes = useRef(new Set<string>());
-  // The row action belongs to one session on one machine. Renaming edits its title
-  // inline; deleting asks through `ConfirmRow` exactly where that session row stood.
-  // Forking from the row copies the whole conversation; a turn cuts it in the transcript.
-  const [rowAction, setRowAction] = useState<SessionRowAction | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+function useScroll(
+  { isVisible, onSearch }: Props,
+  { fleetState, listRef }: ReturnType<typeof useFleet>,
+) {
   const hintRef = useRef<HTMLDivElement>(null);
   // How far the finger has pulled the top of the list down, in the only three
   // steps the screen paints. It changes at most twice per gesture, never per frame.
   const [pullPhase, setPullPhase] = useState<PullPhase>('none');
-  const refreshAnchorRef = useRef<ListAnchor | null>(null);
-  // The create key of a new session whose request failed, by machine, project and group.
-  // A retry reuses it, so a create that reached the gateway is not made twice.
-  const createKeysRef = useRef(new Map<string, string>());
   // The reading position is put back at most once per mount, and never after the
   // reader has taken the scroller over.
   const restoredRef = useRef(false);
-  const connsRef = useRef(conns);
-  // The hub whose fleet stream is live. It carries ONE gateway, so the poll asks it which.
-  const subscriptionsRef = useRef(subscriptions);
-  const machinesRef = useRef(machines);
-  // MACHINES THAT WENT SILENT ON A SEARCH. A ref, not state: nothing on screen reads it
-  // (the answers already say who could not be reached) and a re-render for it would
-  // restart the very effect that writes it.
-  const searchSilentRef = useRef(new Set<string>());
-  // Refs mirror the latest props for callbacks that must not re-subscribe on every
-  // connection object identity change. Written in an effect so render stays pure.
-  useEffect(() => {
-    connsRef.current = conns;
-    subscriptionsRef.current = subscriptions;
-    machinesRef.current = machines;
-  });
-  // Transport identity of the WHOLE fleet: pairing, unpairing or re-tokening a
-  // machine reloads it; renaming one never does.
-  const fleetKey = conns.map((conn) => `${conn.url}\u0000${conn.token ?? ''}`).join('|');
-  // Unsent words this device is holding, keyed by (gateway, session). An EMPTY
-  // session that has some is DIRTY: it stays in the list — with a way back into
-  // what you wrote, and a way to throw it away — instead of being hidden with
-  // the words locked inside it.
-  const draftMessages = useDraftMessages(isVisible);
-
-  // The app icon's badge is the SAME tally as the dots on these rows: one per
-  // answer this device has not read. It is written from here because this is
-  // the only place that sees every machine at once — and said again on wake,
-  // because `VisNotify` moved the number while the app was away and told
-  // nobody. `syncBadge` also drops the delivered alerts of sessions that have
-  // since been read, which is what keeps the extension's count honest.
-  useEffect(() => {
-    void syncBadge(machines);
-  }, [machines]);
-  useEffect(() => onWake(() => void reassertBadge()), []);
-
-  // The desktop window receives no push at all, so it raises its own alerts from the fleet it is
-  // already polling: a new answer or a new question while the app is open, and nothing on the
-  // first pass, because opening the app is not news.
-  useEffect(() => {
-    void notifyDesktopFleet(machines);
-  }, [machines]);
-
-  // Anchor the top visible row around every asynchronous fleet mutation so staggered
-  // machine responses cannot move content under the reader.
-  const patchMachine = useCallback(
-    (key: string, update: (machine: FleetMachine) => FleetMachine) => {
-      refreshAnchorRef.current = topVisibleRow(listRef.current);
-      setMachines((current) => {
-        const index = current.findIndex((machine) => machineKey(machine.conn) === key);
-        // Unpaired while its request was in flight: the answer is not fleet news.
-        if (index < 0) return current;
-        const next = update(current[index]);
-        if (next === current[index]) return current;
-        const copy = current.slice();
-        copy[index] = next;
-        return copy;
-      });
-    },
-    [],
-  );
-
-  // Carry a visit through the list's slower reads, including an in-flight window.
-  const noteOpenedRead = useCallback(
-    (conn: GatewayConn, session: Session, seen = answeredTurnCount(session)) => {
-      const rowKey = sessionRowKey(conn, session.id);
-      if ((readFloorsRef.current.get(rowKey) ?? -1) >= seen) return;
-      const next = new Map(readFloorsRef.current).set(rowKey, seen);
-      readFloorsRef.current = next;
-      setReadFloors(next);
-      patchMachine(machineKey(conn), (machine) => {
-        if (!machine.sessions) return machine;
-        const previous = machine.sessions;
-        const rows = machine.sessions.map((row) => {
-          if (row.id !== session.id) return row;
-          const unread = unreadAfterVisit(row, seen);
-          return unread < unreadTurnCount(row)
-            ? { ...row, is_unread: unread > 0, unread_answers: unread }
-            : row;
-        });
-        return rows.some((row, index) => row !== previous[index])
-          ? { ...machine, sessions: rows }
-          : machine;
-      });
-    },
-    [patchMachine],
-  );
-  // Row taps know their page's exact row; deep links use the best cached copy.
-  useEffect(() => {
-    if (!openSession) return;
-    const { conn, sid } = openSession;
-    const row =
-      machinesRef.current.find((machine) => machineKey(machine.conn) === machineKey(conn))
-        ?.sessions?.find((session) => session.id === sid) ?? clientFor(conn).cachedSession(sid);
-    if (row) noteOpenedRead(conn, row);
-  }, [openSession?.conn, openSession?.sid, noteOpenedRead]);
-
-  // Closing the pane can follow another answer. Use the transcript's latest cached
-  // read mark before the list is painted again; do not hide an unseen newer answer.
-  const previouslyOpen = useRef(openSession);
-  useLayoutEffect(() => {
-    const prior = previouslyOpen.current;
-    previouslyOpen.current = openSession;
-    if (!prior) return;
-    if (
-      openSession &&
-      sessionRowKey(prior.conn, prior.sid) === sessionRowKey(openSession.conn, openSession.sid)
-    ) return;
-    const cached = clientFor(prior.conn).cachedSession(prior.sid);
-    if (cached)
-      noteOpenedRead(prior.conn, cached, answeredTurnCount(cached) - unreadTurnCount(cached));
-  }, [openSession, noteOpenedRead]);
-
-  // ONE machine's list. Machines load independently on purpose: a gateway that is
-  // asleep must not keep the machines next to it off the screen, and its failure
-  // drops that machine out of the fleet view instead of taking the whole list down.
-  //
-  // It ANSWERS its failure as well as storing it: a retry the reader asked for has to
-  // say what came back, in the tile that was pressed, and reading that off the state
-  // this call is about to write would be reading it a paint too early.
-  const loadMachine = useCallback(
-    async (
-      conn: GatewayConn,
-      signal?: AbortSignal,
-      deadlineMs?: number,
-      // A QUIET READ adopts the window and the totals, but asks no project to read again.
-      quiet = false,
-    ): Promise<string | null> => {
-      const key = machineKey(conn);
-      const api = clientFor(conn);
-      const updates = new Map<string, Partial<Session> | null>();
-      for (const sending of sendingRows.current) {
-        const [gateway, sid] = sending.split('\u0000');
-        if (gateway === api.base) updates.set(sid, { live: true });
-      }
-      const startedAt = Date.now();
-      const cadence = { startedAt, round: ++headRound.current, unchanged: headCadence.current.get(key)?.unchanged ?? 0 };
-      headCadence.current.set(key, cadence);
-      const flight = { key, signal, startedAt, updates, superseded: false };
-      fleetReads.current.add(flight);
-      // A BOUNDED READ FAILS ON ITS OWN DEADLINE. The outer signal is a cancellation —
-      // the screen went away, nobody is owed an answer — and stays one. The deadline is
-      // this read's own verdict: the machine did not speak, and the tile must say so.
-      const probe = deadlineMs === undefined ? null : new AbortController();
-      const cancel = () => probe?.abort();
-      signal?.addEventListener('abort', cancel, { once: true });
-      const giveUp =
-        probe === null ? undefined : window.setTimeout(() => probe.abort(), deadlineMs);
-      const silence =
-        deadlineMs === undefined ? null : `silent for ${Math.round(deadlineMs / 1000)}s`;
-      // ANY answer from this machine ends its darkness — both kinds. A gateway that was
-      // merely busy when a search ran out of deadline must not stay skipped: the 10s poll
-      // is what proves it alive again, and only a machine that keeps failing keeps being
-      // passed over (see `searchFanout`). The same answer ends its OUTAGE: a machine is
-      // back in `All` and back on the foreground load because it spoke, never because it
-      // was asked.
-      const alive = () => {
-        searchSilentRef.current.delete(key);
-        clearMachineOutage(key);
-      };
-      // Set insertion order is request order. A newer accepted snapshot supersedes
-      // older reads of this machine, not a later read that is still in flight.
-      const supersedeOlderReads = () => {
-        for (const pending of fleetReads.current) {
-          if (pending === flight) break;
-          if (pending.key === key) pending.superseded = true;
-        }
-      };
-      const requestSignal = probe?.signal ?? signal;
-      const cancelled = () => signal?.aborted || flight.superseded;
-      const failureMessage = (cause: unknown) =>
-        probe?.signal.aborted && silence !== null ? silence : (cause as Error).message;
-      const open = openSessionRef.current;
-      const skipWarm = open && machineKey(open.conn) === key ? open.sid : undefined;
-      return (async () => {
-        try {
-          // A poll that answers with the rows already on screen is NOT NEWS. Patching
-          // anyway handed the list a new fleet array every ten seconds, and every memo
-          // built from it — the scope filter, the sort, the project grouping, the pager
-          // — re-ran under a reader who was only reading.
-          const settle = (rows: Session[]) => {
-            const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
-            const current = rows.flatMap((row) => {
-              const update = updates.get(row.id);
-              if (update === null) {
-                const previous = held?.sessions?.find((session) => session.id === row.id);
-                return previous ? [previous] : [];
-              }
-              const received = update ? { ...row, ...update } : row;
-              const seen = readFloorsRef.current.get(sessionRowKey(conn, row.id));
-              const unread = unreadAfterVisit(received, seen);
-              const nextRow = unread < unreadTurnCount(received)
-                ? { ...received, is_unread: unread > 0, unread_answers: unread }
-                : received;
-              return [nextRow];
-            });
-            const merged = reconcileSessions(held?.sessions ?? null, current);
-            // The stable project totals arrive BESIDE the head window. Adopt both in one
-            // patch so no intermediate frame tallies whichever session pages landed first.
-            const reportedOverview = api.projectsOverview();
-            const overview =
-              reportedOverview && held?.overview && sameOverview(held.overview, reportedOverview)
-                ? held.overview
-                : reportedOverview;
-            // Rows are muted above for visits made here, but the overview counted what the
-            // gateway SERVED: that verdict travels beside the rows it no longer matches.
-            const countedUnread = servedUnread(rows, held?.countedUnread);
-            const countedStopped = servedStopped(rows, held?.countedStopped);
-            if (!quiet) setMachineReads((current) => new Map(current).set(key, (current.get(key) ?? 0) + 1));
-            const unchanged = held && held.error === null && held.answered &&
-              merged === held.sessions && overview === held.overview &&
-              countedUnread === held.countedUnread && countedStopped === held.countedStopped;
-            cadence.unchanged = unchanged ? Math.min(cadence.unchanged + 1, 3) : 0;
-            if (unchanged) return;
-            patchMachine(key, (machine) => ({
-              ...machine,
-              sessions: merged,
-              overview,
-              countedUnread,
-              countedStopped,
-              error: null,
-              answered: true,
-              isRemembered: false,
-              isHidden: false,
-            }));
-          };
-          const next = await api.listSessions(requestSignal, skipWarm);
-          if (cancelled()) return null;
-          supersedeOlderReads();
-          alive();
-          settle(next);
-          return null;
-        } catch (cause) {
-          if (cancelled()) return null;
-          cadence.unchanged = 0;
-          const failure = failureMessage(cause);
-          const held = machinesRef.current.find((machine) => machineKey(machine.conn) === key);
-          const misses = rememberMachineOutage(key, failure);
-          // Keep a previously active list through one miss, but save every failed attempt.
-          if (misses < OUTAGE_CONFIRMING_MISSES) {
-            if (hasGoodSnapshot(held)) return failure;
-          }
-          const isHidden = isMachineHidden(key);
-          // A FAILURE THAT SAYS NOTHING NEW IS NOT NEWS EITHER (same rule as `settle`).
-          // Re-patching an unchanged verdict handed the list a new fleet array on every
-          // poll — and with it a re-anchored scroll position and every memo built from the
-          // fleet — for a machine that has not been on screen since it went dark.
-          // A REMEMBERED failure is not this same verdict: this read is what CONFIRMS the
-          // darkness in THIS run, and the shell's offline gate waits for exactly that.
-          if (outageChanged(held, failure, isHidden))
-            patchMachine(key, (machine) => ({
-              ...machine,
-              error: failure,
-              answered: false,
-              isRemembered: false,
-              isHidden,
-            }));
-          return failure;
-        }
-      })().finally(() => {
-        fleetReads.current.delete(flight);
-        if (cancelled() && headCadence.current.get(key) === cadence) headCadence.current.delete(key);
-        if (giveUp !== undefined) window.clearTimeout(giveUp);
-        signal?.removeEventListener('abort', cancel);
-      });
-    },
-    [patchMachine],
-  );
-
-  const nudgeProject = useCallback((key: string, root: string) => {
-    setProjectNudges((current) => {
-      const roots = new Map(current.get(key) ?? []);
-      roots.set(root, (roots.get(root) ?? 0) + 1);
-      return new Map(current).set(key, roots);
-    });
-  }, []);
-
-  // Optimistically update the star, revert on failure, then reload gateway-owned order.
-  const toggleStar = useCallback(
-    (session: Session, conn: GatewayConn) => {
-      const key = machineKey(conn);
-      const api = clientFor(conn);
-      const before = favoriteRank(session);
-      const starring = before === null;
-      const withRank = (rank: number | null) => (machine: FleetMachine) =>
-        machine.sessions
-          ? {
-              ...machine,
-              sessions: machine.sessions.map((row) =>
-                row.id === session.id ? { ...row, favorite_rank: rank } : row,
-              ),
-            }
-          : machine;
-      patchMachine(key, (machine) =>
-        withRank(starring ? nextFavoriteRank(machine.sessions ?? []) : null)(machine),
-      );
-      void api
-        .setSessionFavorite(session.id, starring)
-        .then(async (row) => {
-          patchMachine(key, withRank(favoriteRank(row)));
-          await loadMachine(conn);
-          // The gateway ranks a star first. The pages read that order again even when
-          // the machine window looks unchanged, or the row waits for the next message.
-          const overview = api.projectsOverview();
-          const root = overview?.projects.find((project) => project.project_id === session.project_id)?.root;
-          nudgeProject(key, (session.project_id && root) || projectPath(session));
-        })
-        .catch(() => patchMachine(key, withRank(before)));
-    },
-    [loadMachine, nudgeProject, patchMachine],
-  );
-
-  // A down machine tile retries in place and reports only active progress or failure.
-  const [retries, setRetries] = useState<ReadonlyMap<string, 'busy' | 'failed'>>(() => new Map());
-  // Each tile's pending expiry, so a second press cancels the first press's word
-  // instead of inheriting the moment it vanishes — and an unmount takes them all.
-  const noteExpiry = useRef(new Map<string, number>());
-  useEffect(
-    () => () => {
-      for (const timer of noteExpiry.current.values()) window.clearTimeout(timer);
-      noteExpiry.current.clear();
-    },
-    [],
-  );
-  const retryMachine = useCallback(
-    async (conn: GatewayConn) => {
-      const key = machineKey(conn);
-      const pending = noteExpiry.current.get(key);
-      if (pending !== undefined) {
-        window.clearTimeout(pending);
-        noteExpiry.current.delete(key);
-      }
-      setRetries((current) => new Map(current).set(key, 'busy'));
-      // A retry deadline is a failed attempt, not a cancellation of the screen's work.
-      const failed = (await loadMachine(conn, undefined, RETRY_TIMEOUT_MS)) !== null;
-      setRetries((current) => {
-        const next = new Map(current);
-        if (failed) next.set(key, 'failed');
-        else next.delete(key);
-        return next;
-      });
-      if (!failed) return;
-      noteExpiry.current.set(
-        key,
-        window.setTimeout(() => {
-          noteExpiry.current.delete(key);
-          setRetries((current) => {
-            if (current.get(key) !== 'failed') return current;
-            const next = new Map(current);
-            next.delete(key);
-            return next;
-          });
-        }, RETRY_NOTE_MS),
-      );
-    },
-    [loadMachine],
-  );
-
-  // Probe down machines independently and at most once each; never let an absent
-  // gateway delay polling machines that answer.
-  const reconnecting = useRef(new Map<string, () => void>());
-  useEffect(
-    () => () => {
-      for (const cancel of reconnecting.current.values()) cancel();
-      reconnecting.current.clear();
-    },
-    [],
-  );
-  const reconnectMachine = useCallback(
-    (conn: GatewayConn) => {
-      const key = machineKey(conn);
-      if (reconnecting.current.has(key)) return;
-      const deadline = new AbortController();
-      reconnecting.current.set(key, () => deadline.abort());
-      void loadMachine(conn, deadline.signal, RECONNECT_TIMEOUT_MS).finally(() => {
-        reconnecting.current.delete(key);
-      });
-    },
-    [loadMachine],
-  );
-
-  const load = useCallback(
-    async (
-      signal?: AbortSignal,
-      background = false,
-      // Which paired machines this load reads. A partial poll skips the streamed one.
-      only: (conn: GatewayConn) => boolean = () => true,
-      eventGateway?: string,
-      onlyIfIdle = false,
-    ) => {
-      if (eventGateway !== undefined) gatewayRefreshes.current.add(eventGateway);
-      if (background) {
-        const started = pollStartedAt.current;
-        if (started !== null && Date.now() - started < STALE_POLL_MS) return;
-        pollStartedAt.current = Date.now();
-      }
-      // A machine already known dark is not part of this load at all: it is reconnected
-      // BESIDE it, so it can neither hold the fleet's refresh open nor repaint a list it
-      // is not in.
-      const paired = connsRef.current;
-      const dark = (conn: GatewayConn) => machineOutage(machineKey(conn)) !== null;
-      // A machine that has not answered in THIS run is read under `COLD_PROBE_TIMEOUT_MS`:
-      // its cached rows are on screen behind an outline, and the outline must resolve.
-      const unconfirmed = (conn: GatewayConn) =>
-        machinesRef.current.find((machine) => machineKey(machine.conn) === machineKey(conn))
-          ?.answered !== true;
-      await (async () => {
-        do {
-          // Read an event's own gateway, also when the event arrives during a partial poll.
-          const queued = background ? new Set(gatewayRefreshes.current) : null;
-          if (background) gatewayRefreshes.current.clear();
-          const selected = paired.filter((conn) => {
-            if (queued?.has(clientFor(conn).base)) return true;
-            if (!only(conn)) return false;
-            return !onlyIfIdle || ![...fleetReads.current].some((read) =>
-              read.key === machineKey(conn) && !read.superseded && !read.signal?.aborted &&
-              Date.now() - read.startedAt < STALE_POLL_MS,
-            );
-          });
-          only = () => false;
-          for (const conn of selected.filter(dark)) reconnectMachine(conn);
-          await Promise.all(
-            selected
-              .filter((conn) => !dark(conn))
-              .map((conn) =>
-                loadMachine(conn, signal, unconfirmed(conn) ? COLD_PROBE_TIMEOUT_MS : undefined),
-              ),
-          );
-          // A terminal or reconnect during a slow poll still needs one fresh read.
-          // Ordinary timer ticks remain droppable, and every response can paint.
-        } while (background && gatewayRefreshes.current.size > 0 && !signal?.aborted);
-      })().finally(() => {
-        if (background) pollStartedAt.current = null;
-      });
-    },
-    [loadMachine, reconnectMachine],
-  );
-
-  const refreshHeads = useCallback((since: number, only: (conn: GatewayConn) => boolean, signal?: AbortSignal) => {
-    void load(signal, false, (conn) => {
-      const last = headCadence.current.get(machineKey(conn));
-      return only(conn) && (!last || last.round <= since);
-    });
-  }, [load]);
-
-  // Draft presence changes the gateway-owned order, so reload when it changes.
-  const dirtyOverlay = useMemo(
-    () =>
-      Object.entries(draftMessages)
-        .filter(([, message]) => draftMessageHasUnsent(message))
-        .map(([key]) => key)
-        .sort()
-        .join('|'),
-    [draftMessages],
-  );
-
-  // Rehydrate connection metadata without refetching rows when labels, IDs or recovered
-  // addresses change.
-  const fleetFacts = conns
-    .map(
-      (conn) =>
-        `${conn.url}\u0000${conn.label ?? ''}\u0000${conn.id ?? ''}\u0000${(conn.alts ?? []).join(' ')}`,
-    )
-    .join('|');
-  const [previousFleet, setPreviousFleet] = useState({ fleetFacts, fleetKey });
-  if (previousFleet.fleetFacts !== fleetFacts || previousFleet.fleetKey !== fleetKey) {
-    setPreviousFleet({ fleetFacts, fleetKey });
-    setMachines((current) => hydrateMachines(conns, current));
-    if (createError && !conns.some((conn) => machineKey(conn) === createError.key)) setCreateError(null);
-  }
-
-  // Prime the list behind an open transcript once, using cached rows when available.
-  const hasRows = machines.some((machine) => machine.sessions !== null);
-  useEffect(() => {
-    if (isVisible || hasRows) return;
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [fleetKey, hasRows, isVisible, load]);
-
-  // Behind an open transcript this screen is mounted but invisible, and a list
-  // nobody can see must not do fleet-wide work: this poll refetched every machine
-  // every 5s and re-ran the filter and the sort of the whole fleet — under the
-  // composer the reader was typing in. Becoming visible re-runs the effect, whose
-  // first act is a full load, so the rows are fresh the moment they are back on
-  // the glass.
-  useEffect(() => {
-    if (!isVisible) return;
-    const controller = new AbortController();
-    const refreshLiveStates = () => {
-      const now = Date.now();
-      const streamed = subscriptionsRef.current?.gatewayUrl;
-      const checkStreamed = !fleetStreamingRef.current || now - lastWindowReadAt.current >= STREAMED_POLL_MS;
-      if (checkStreamed) lastWindowReadAt.current = now;
-      void load(controller.signal, true, (conn) => {
-        if (clientFor(conn).base === streamed) return checkStreamed;
-        const key = machineKey(conn);
-        const cadence = headCadence.current.get(key);
-        return key === activeScope.current || !cadence || cadence.unchanged < 3 ||
-          now - cadence.startedAt >= QUIET_POLL_MS;
-      }, undefined, true);
-    };
-
-    void load(controller.signal);
-    lastWindowReadAt.current = Date.now();
-    // The session-list request is also the reachability check. Drop overlapping polls
-    // and do not trust mobile `visibilityState` as the sole visibility signal.
-    const timer = window.setInterval(refreshLiveStates, 5_000);
-    const stopWake = onWake(() => {
-      // A stream ready after wake can do the active head read. If it never
-      // arrives, HTTP still refreshes that machine without waiting for SSE.
-      const now = Date.now();
-      lastWindowReadAt.current = now;
-      const streamed = subscriptionsRef.current?.gatewayUrl;
-      const isStreamed = (conn: GatewayConn) => clientFor(conn).base === streamed;
-      const since = headRound.current;
-      refreshHeads(since, (conn) => !isStreamed(conn), controller.signal);
-      window.clearTimeout(wakeHeadFallback.current);
-      const ready = lastReady.current;
-      if (ready && ready.gateway === streamed && ready.at >= now - 300) return;
-      wakeHeadFallback.current = streamed ? window.setTimeout(() => {
-        refreshHeads(since, isStreamed, controller.signal);
-      }, WAKE_STREAM_WAIT_MS) : undefined;
-    });
-    return () => {
-      controller.abort();
-      window.clearTimeout(wakeHeadFallback.current);
-      window.clearInterval(timer);
-      stopWake();
-    };
-  }, [dirtyOverlay, fleetKey, isVisible, load, refreshHeads]);
-
-  useEffect(() => {
-    if (!isVisible) return;
-    const timer = window.setInterval(() => setPageCheck((check) => check + 1), PROJECT_PAGE_CHECK_MS);
-    return () => window.clearInterval(timer);
-  }, [isVisible]);
-
-  // Apply a successful gateway deletion to exactly the machine that owned it. The
-  // gateway already answered which ids disappeared, so neither a session nor a project
-  // removal re-downloads the fleet merely to rediscover that answer.
-  const forgetSessions = useCallback(
-    (conn: GatewayConn, ids: string[], project?: Pick<ProjectGroupView, 'projectId' | 'root'>) => {
-      const api = clientFor(conn);
-      for (const sid of ids) api.forgetDeletedSession(sid);
-
-      const gone = new Set(ids);
-      patchMachine(machineKey(conn), (machine) => {
-        const rows = machine.sessions;
-        const sessions = rows && gone.size > 0 ? rows.filter((row) => !gone.has(row.id)) : rows;
-        let overview = machine.overview;
-        if (project && overview) {
-          const projects = overview.projects.filter((entry) =>
-            project.projectId
-              ? entry.project_id !== project.projectId
-              : entry.root !== project.root,
-          );
-          if (projects.length !== overview.projects.length) {
-            overview = {
-              ...overview,
-              projects,
-              project_count: projects.length,
-              session_count: projects.reduce((total, entry) => total + entry.session_count, 0),
-              live_count: projects.reduce((total, entry) => total + entry.live_count, 0),
-              awaiting_count: projects.reduce((total, entry) => total + entry.awaiting_count, 0),
-              ...(typeof overview.unread_count === 'number' && {
-                unread_count: projects.reduce((total, entry) => total + (entry.unread_count ?? 0), 0),
-              }),
-              ...(typeof overview.stopped_count === 'number' && {
-                stopped_count: projects.reduce((total, entry) => total + (entry.stopped_count ?? 0), 0),
-              }),
-            };
-          }
-        }
-        if (sessions === rows && overview === machine.overview) return machine;
-        return { ...machine, sessions, overview };
-      });
-    },
-    [patchMachine],
-  );
-
-  // Titles and badges can update in place. Starting a run changes its rank, so
-  // refresh the canonical window as well. A settled frame also needs that read to
-  // warm the finished transcript before replacing LIVE with NEW.
-  const applyFleetFrame = useCallback(
-    (event: SseEvent, gateway: string): boolean => {
-      // A copied title frame lives in every watched session's replay ring. Its
-      // `session_id` names that ring; `titled_session_id` names the row that changed.
-      const sid =
-        typeof event.titled_session_id === 'string'
-          ? event.titled_session_id
-          : typeof event.session_id === 'string'
-            ? event.session_id
-            : typeof event.sid === 'string'
-              ? event.sid
-              : '';
-      if (!sid) return false;
-      const keys = new Set(connsRef.current
-        .filter((conn) => clientFor(conn).base === gateway)
-        .map(machineKey));
-      const holders = machinesRef.current.filter((machine) =>
-        keys.has(machineKey(machine.conn)) && machine.sessions?.some((row) => row.id === sid),
-      );
-      let update: Partial<Session>;
-      if (event.type === 'session.status') {
-        if (typeof event.is_live !== 'boolean') return false;
-        const isSettling = !event.is_live && holders.some((machine) =>
-          machine.sessions?.some((row) => row.id === sid && row.live === true),
-        );
-        if (isSettling) {
-          for (const { key, updates } of fleetReads.current) {
-            if (keys.has(key)) updates.set(sid, null);
-          }
-          return false;
-        }
-        update = {
-          live: event.is_live,
-          is_awaiting_input: event.is_awaiting_input === true,
-          awaiting_input_count:
-            typeof event.awaiting_input_count === 'number' ? event.awaiting_input_count : 0,
-          current_turn_id: typeof event.current_turn_id === 'string' ? event.current_turn_id : null,
-        };
-      } else if (typeof event.title === 'string' && event.title.length > 0) {
-        update = { title: event.title };
-      } else {
-        return false;
-      }
-      for (const { key, updates } of fleetReads.current) {
-        if (!keys.has(key)) continue;
-        const previous = updates.get(sid);
-        if (previous !== null || event.type === 'session.status')
-          updates.set(sid, { ...previous, ...update });
-      }
-      const orderChanged =
-        event.type === 'session.status' &&
-        holders.some((machine) =>
-          machine.sessions?.some((row) => row.id === sid && (row.live === true) !== update.live),
-        );
-      for (const machine of holders)
-        patchMachine(machineKey(machine.conn), (current) =>
-          current.sessions
-            ? {
-                ...current,
-                sessions: current.sessions.map((row) =>
-                  row.id === sid ? { ...row, ...update } : row,
-                ),
-              }
-            : current,
-        );
-      return holders.length > 0 && !orderChanged;
-    },
-    [patchMachine],
-  );
-
-  const refreshGateway = useCallback(
-    (gateway: string) => {
-      void load(undefined, true, () => false, gateway);
-    },
-    [load],
-  );
-
-  // A NEW SESSION ORDER MOVES EVERY ROW: read the window and each project page again.
-  const rereadOrder = useCallback(
-    async (gateway: string) => {
-      const machine = machinesRef.current.find((held) => clientFor(held.conn).base === gateway);
-      if (!machine) return;
-      await loadMachine(machine.conn);
-      const key = machineKey(machine.conn);
-      for (const project of clientFor(machine.conn).projectsOverview()?.projects ?? [])
-        if (project.root) nudgeProject(key, project.root);
-    },
-    [loadMachine, nudgeProject],
-  );
-
-  useEffect(() => {
-    // Same rule as the poll above: a lifecycle event does not repaint a list nobody is
-    // looking at. Two kinds still read the order behind an open session, once each: a
-    // turn that ends moves its row out of the running band, and a setting can change the
-    // order. A phone then shows the new order before the list, so a tap cannot land on a
-    // row that moves under it.
-    if (!subscriptions) return;
-    let refreshTimer: number | null = null;
-    let readyTimer: number | undefined;
-    const readWindow = () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      // Coalesce lifecycle bursts, then ask the gateway for its canonical order.
-      refreshTimer = window.setTimeout(() => refreshGateway(subscriptions.gatewayUrl), 120);
-    };
-    const stopState = subscriptions.subscribeFleetState((streaming) => {
-      fleetStreamingRef.current = streaming;
-    });
-    const unsubscribe = subscriptions.subscribeFleet((event) => {
-      if (event.type === 'settings.changed') {
-        void rereadOrder(subscriptions.gatewayUrl);
-        return;
-      }
-      if (!isVisible) {
-        if (event.type === 'session.status' && event.is_live === false) readWindow();
-        return;
-      }
-      // Ready is sent after the server registered this subscriber. An HTTP open
-      // alone can precede registration, and reconnects carry no replay.
-      if (event.type === 'stream.ready') {
-        const since = headRound.current;
-        lastReady.current = { gateway: subscriptions.gatewayUrl, at: Date.now() };
-        window.clearTimeout(wakeHeadFallback.current);
-        window.clearTimeout(readyTimer);
-        readyTimer = window.setTimeout(() => {
-          refreshHeads(since, (conn) => clientFor(conn).base === subscriptions.gatewayUrl);
-        }, 120);
-        return;
-      }
-      if (event.type === 'event.elided') {
-        readWindow();
-        return;
-      }
-      if (event.type === 'session.deleted') {
-        const sid = event.session_id ?? event.sid;
-        if (!sid) return;
-        for (const machine of machinesRef.current) {
-          if (clientFor(machine.conn).base === subscriptions.gatewayUrl) {
-            forgetSessions(machine.conn, [sid]);
-          }
-        }
-        return;
-      }
-      // A created or forked session is a row this list does not hold yet, also when
-      // another client made it. The frame names its project root: read the window
-      // quietly for the totals, then only that project. Else read the whole window.
-      if (event.type === 'session.created') {
-        const root = (event as { root?: unknown }).root;
-        const machine = machinesRef.current.find(
-          (held) => clientFor(held.conn).base === subscriptions.gatewayUrl,
-        );
-        const known =
-          typeof root === 'string' &&
-          root !== '' &&
-          machine?.overview?.projects.some((project) => project.root === root) === true;
-        if (!machine || !known) {
-          readWindow();
-          return;
-        }
-        const key = machineKey(machine.conn);
-        void loadMachine(machine.conn, undefined, undefined, true).then(() => nudgeProject(key, root));
-        return;
-      }
-      if (FLEET_ROW_EVENTS.has(event.type)) {
-        if (!applyFleetFrame(event, subscriptions.gatewayUrl)) readWindow();
-        return;
-      }
-    });
-    return () => {
-      unsubscribe();
-      stopState();
-      fleetStreamingRef.current = false;
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      window.clearTimeout(readyTimer);
-    };
-  }, [
-    applyFleetFrame,
-    forgetSessions,
-    isVisible,
-    loadMachine,
-    nudgeProject,
-    refreshGateway,
-    refreshHeads,
-    rereadOrder,
-    subscriptions,
-  ]);
-
-  // A SENT MESSAGE MOVES ITS ROW AT ONCE, also behind the open session. The gateway
-  // ranks a session by its newest message as soon as it accepts it, so read the window
-  // now: the reader goes back to a list that already shows the new order. This is one
-  // read for each message, not a poll, so a hidden list still does no repeated work.
-  useEffect(
-    () =>
-      onTurnSubmitted((sid, gateway) => {
-        sendingRows.current.delete(`${gateway}\u0000${sid}`);
-        refreshGateway(gateway);
-      }),
-    [refreshGateway],
-  );
-
-  // A message has no gateway turn until the gateway starts it, seconds later, or
-  // minutes when a phone uploads a recording first. Its row shows LIVE at once; a
-  // failed message reads the gateway's own state back.
-  useEffect(
-    () =>
-      onTurnSending((sid, gateway, isSending) => {
-        const key = `${gateway}\u0000${sid}`;
-        if (!isSending) {
-          sendingRows.current.delete(key);
-          refreshGateway(gateway);
-          return;
-        }
-        sendingRows.current.add(key);
-        applyFleetFrame({ type: 'session.status', session_id: sid, is_live: true }, gateway);
-      }),
-    [applyFleetFrame, refreshGateway],
-  );
-
-  useLayoutEffect(() => {
-    const anchor = refreshAnchorRef.current;
-    const viewport = listRef.current;
-    refreshAnchorRef.current = null;
-    if (!anchor || !viewport || viewport.scrollTop <= 2) return;
-    const offset = rowOffset(viewport, anchor.id);
-    if (offset !== null) viewport.scrollTop += offset - anchor.offset;
-  }, [machines]);
-
   // A phone keeps this list mounted behind a session, but the hidden webview
   // may reset its scroller. Restore the last visible mark when it comes back,
   // once the rows are ready; a fresh gesture always takes precedence.
@@ -1381,191 +206,18 @@ export function SessionsScreen({
   useEffect(() => {
     const element = listRef.current;
     return element ? keepWheelSpin(element) : undefined;
-  }, []);
-
-  // THE QUESTION ON THE WIRE while the dialog is open: the settled needle, or the
-  // RECENTS (`''`) while the field is blank, as the terminal's switcher lists them
-  // before a word is typed. Words the pause has not settled yet ask nothing: recents
-  // asked then would be a round trip nobody waits for.
-  const searchQuestion = !isSearchOpen ? null : searchNeedle || (query.trim() ? null : '');
-  const searchFilter = useSessionSearchScope(scope);
-
-  // Ask once per settled question, abort superseded requests, ignore late answers by
-  // key, and paint each machine as soon as its answer arrives.
-  useEffect(() => {
-    const needle = searchQuestion;
-    if (needle === null) return;
-    // WHICH MACHINES ARE EVEN ASKED. A gateway that is not answering is not asked a
-    // question: neither the one whose list read failed nor the one that already ate a
-    // whole search deadline in silence. Both still count as ASKED and answer at once as
-    // unreached — dropping them silently would make the search look complete when part
-    // of the fleet was never read (see `searchFanout`).
-    const fanout = searchFanout(
-      connsRef.current,
-      machinesRef.current,
-      searchFilter.machine,
-      searchSilentRef.current,
-    );
-    setSearchAnswers((previous) => ({
-      // Keep the last page visible without counting it as a new reply.
-      previousRecents: needle === '' && previous.needle === '' && previous.scopeKey === searchFilter.key
-        ? previous.byMachine
-        : undefined,
-      needle,
-      scopeKey: searchFilter.key,
-      asked: fanout.asked.filter(searchFilter.accepts),
-      byMachine: new Map(fanout.dark.filter(searchFilter.accepts).map((key) => [key, UNREACHED])),
-    }));
-    const reachable = fanout.ask.filter((conn) => searchFilter.accepts(machineKey(conn)));
-    if (reachable.length === 0) return;
-    const controller = new AbortController();
-    searchControllerRef.current = controller;
-    const answer = (key: string, entry: SearchAnswer) =>
-      setSearchAnswers((prev) =>
-        prev.needle === needle && prev.scopeKey === searchFilter.key
-          ? { ...prev, byMachine: new Map(prev.byMachine).set(key, entry) }
-          : prev,
-      );
-    for (const conn of reachable) {
-      const key = machineKey(conn);
-      const api = clientFor(conn);
-      void (async () => {
-        const found = await readSearchPage(api, needle, controller.signal, searchFilter.request(key));
-        if (controller.signal.aborted) return;
-        if (found === null) {
-          // NOW KNOWN DARK. The next query skips this machine outright instead of
-          // spending another `SEARCH_REACH_MS` rediscovering the same silence; its
-          // next answered list read takes the mark off again (see `loadMachine`).
-          searchSilentRef.current.add(key);
-          answer(key, UNREACHED);
-          return;
-        }
-        // The rows ride IN the answer, in the gateway's own order: a hit the paged list
-        // has not loaded needs no second read.
-        answer(key, {
-          matches: found.matches, rows: found.sessions, reached: true,
-          total: found.total, nextCursor: found.nextCursor,
-        });
-      })();
-    }
-    return () => {
-      controller.abort();
-      if (searchControllerRef.current === controller) searchControllerRef.current = null;
-    };
-  }, [searchQuestion, fleetKey, scope, searchFilter]);
-
-  // WHAT IS TYPED VS WHAT WAS ASKED. `typed` is the field this frame; `searchNeedle` is
-  // the needle every row, count and answer below belongs to. They differ only inside a
-  // pause, and that difference is exactly what the row spends saying "searching..." —
-  // the alternative was to re-filter, re-rank and re-count on every character, which is
-  // the list jumping under the thumb a letter at a time.
-  const typed = query.trim();
-  const searching = typed.length > 0;
-  // A NEEDLE HAS ACTUALLY BEEN ASKED, so the tally below counts a filtered list. Before
-  // the first pause settles there is a query in the field and no question on the wire,
-  // and a count then would be counting every session on the machine.
-  const searched = searchNeedle.length > 0;
-  // ONLY the answers to the needle on screen count. Anything filed under an older
-  // needle is a superseded round trip, not a result.
-  const live = searchAnswers.needle === searchNeedle && searchAnswers.scopeKey === searchFilter.key ? searchAnswers : null;
-  const searchAsked = live?.asked ?? NO_MACHINES;
-  const searchPages = [...(live?.byMachine.values() ?? [])];
-  const searchHasMore = searchPages.some((answer) => answer.nextCursor !== null);
-  const searchPaging = searchPages.some((answer) => answer.paging);
-  const searchPageError = searchPages.some((answer) => answer.pageError);
-  const searchTotal = searchPages.reduce((total, answer) => total + answer.total, 0);
-  const loadMoreSearch = () => {
-    const controller = searchControllerRef.current;
-    if (!live || !controller || controller.signal.aborted || live.needle !== searchQuestion) return;
-    for (const conn of connsRef.current) {
-      const key = machineKey(conn);
-      const entry = live.byMachine.get(key);
-      if (!entry?.nextCursor || entry.paging) continue;
-      const cursor = entry.nextCursor;
-      const flight = JSON.stringify([live.scopeKey, live.needle, key, cursor]);
-      if (searchPagesRef.current.has(flight)) continue;
-      searchPagesRef.current.add(flight);
-      const update = (change: (previous: SearchAnswer) => SearchAnswer) => {
-        setSearchAnswers((previous) => {
-          const answer = previous.byMachine.get(key);
-          if (controller.signal.aborted || previous.needle !== live.needle ||
-              previous.scopeKey !== live.scopeKey || answer?.nextCursor !== cursor) return previous;
-          return { ...previous, byMachine: new Map(previous.byMachine).set(key, change(answer)) };
-        });
-      };
-      update((previous) => ({ ...previous, paging: true, pageError: false }));
-      void (async () => {
-        const page = await readSearchPage(clientFor(conn), live.needle ?? '', controller.signal, {
-          ...searchFilter.request(key), after: cursor,
-        });
-        if (page === null) {
-          update((previous) => ({ ...previous, paging: false, pageError: true }));
-          return;
-        }
-        update((previous) => ({
-          ...previous,
-          rows: [...new Map([...previous.rows, ...page.sessions].map((row) => [row.id, row])).values()],
-          matches: [...new Map([...previous.matches, ...page.matches].map((match) => [match.sessionId, match])).values()],
-          total: page.total, nextCursor: page.nextCursor, paging: false, pageError: false,
-        }));
-      })().finally(() => {
-        searchPagesRef.current.delete(flight);
-      });
-    }
+  }, [listRef]);
+  return {
+    hintRef, pullPhase,
   };
-  const searchAnswered = useMemo(
-    () => new Set(searchAsked.filter((key) => live?.byMachine.has(key) === true)),
-    [live, searchAsked],
-  );
-  // STILL ASKING — the field is ahead of the needle the list answers (inside the pause),
-  // no question has been filed yet, or a machine that was asked has yet to come back.
-  // The recents are asked the same way. This is the one fact the screen owed the reader
-  // and did not have.
-  const searchPending =
-    isSearchOpen &&
-    (typed !== searchNeedle || live === null || searchAnswered.size < searchAsked.length);
-  // The machines that were ASKED and never answered — dark before the question was put,
-  // or silent past `SEARCH_REACH_MS`. Kept apart from the ones that answered with
-  // nothing, because "I looked and found nothing" and "you never heard from me" are
-  // different facts and only the first one is a result.
-  const searchUnreached = useMemo(
-    () => new Set(searchAsked.filter((key) => live?.byMachine.get(key)?.reached === false)),
-    [live, searchAsked],
-  );
-  // What an empty list is ALLOWED to say once the search has settled. A fleet that did
-  // not answer has not looked, so "nothing matches that" would be a verdict nobody
-  // reached — the same lie the in-flight case used to tell, one round trip later.
-  const emptySearchStatus = searchPending
-    ? searching
-      ? 'Searching...'
-      : searchAsked.length > 1
-        ? `Reading recent sessions: ${searchAnswered.size} of ${searchAsked.length} machines.`
-        : 'Reading recent sessions...'
-    : searchUnreached.size === 0
-      ? searching ? 'No matching sessions' : 'No recent sessions'
-      : searchUnreached.size < searchAsked.length
-        ? searching
-          ? 'No matches on the machines that answered.'
-          : `No recent sessions on the machines that answered. ${searchUnreached.size} did not answer.`
-        : searchAsked.length > 1
-          ? 'No machine answered.'
-          : 'This machine did not answer.';
-  const matches = useMemo(() => {
-    if (!live) return null;
-    const byId = new Map<string, SessionMatch>();
-    for (const entry of live.byMachine.values())
-      for (const match of entry.matches) byId.set(match.sessionId, match);
-    return byId;
-  }, [live]);
-  // The rows each machine's answer carried, per machine key, in the gateway's own order:
-  // the recents, or what the query matched. Kept beside the list instead of merged into
-  // it: the 10s poll rewrites `machine.sessions` from the gateway's own paged answer.
-  const searchRows = useMemo(() => {
-    const byMachine = new Map<string, Session[]>();
-    if (live) for (const [key, entry] of live.byMachine) byMachine.set(key, entry.rows);
-    return byMachine;
-  }, [live]);
+}
 
+export type ListedSessions = ReturnType<typeof useListed>;
+
+function useListed(
+  { openSession = null }: Props,
+  { machines, scope, fleetState, listRef }: ReturnType<typeof useFleet>,
+) {
   const inScope = useMemo(() => scopedMachines(machines, scope), [machines, scope]);
 
   // What there is to paint, which is not the same question as whether the gateway has
@@ -1635,7 +287,7 @@ export function SessionsScreen({
       asking?.style.removeProperty('content-visibility');
       viewport.removeAttribute('data-rows-settled');
     };
-  }, [isListShown]);
+  }, [isListShown, listRef]);
 
   // THE LIST NEVER FILTERS. It shows every session on each machine in scope, in the
   // gateway's order; a search answers in its own dialog (`SessionSearchDialog`), so the
@@ -1657,72 +309,22 @@ export function SessionsScreen({
   const openRow = openSession ? sessionRowKey(openSession.conn, openSession.sid) : null;
   const openSid = openSession?.sid ?? null;
 
-  // WHAT THE SEARCH FOUND is each machine's own answer: the recents while the field is
-  // blank, else the sessions the query matched, both in the gateway's order. Filtering
-  // happens INSIDE each machine: two checkouts of the same repo on two machines are two
-  // projects, and a folder name never merges them.
-  //
-  // The recents use the list's own recency: the newest message first. Keep the open row
-  // available when it falls outside the gateway's recent window, but do not pin it ahead
-  // of newer work.
-  const found = useMemo(() => {
-    if (!isSearchOpen) return [];
-    const needle = searchNeedle.toLowerCase();
-    return inScope.filter((machine) => searchFilter.accepts(machineKey(machine.conn))).map((machine) => {
-      const api = clientFor(machine.conn);
-      // Show the loaded list while recents are in flight. An empty reply still wins.
-      const key = machineKey(machine.conn);
-      const previous = live?.previousRecents?.get(key);
-      const recentPage = searchRows.get(key) ?? (previous?.reached ? previous.rows : undefined);
-      const loaded = recentPage ?? (!needle && !searching
-        ? loadedRecents(machine.sessions ?? []).filter((session) => searchFilter.includes(machine.conn, session))
-        : []);
-      const answered = loaded.filter((session) => !api.isSessionDeleted(session.id));
-      const isOpen = (session: Session) => sessionRowKey(machine.conn, session.id) === openRow;
-      // The recents are painted as the gateway answered them: freshest first. Newer work
-      // can push the open session out of their window; the row this device holds for it
-      // stands in, because the session in use is recent work.
-      if (!needle) {
-        const open =
-          answered.find(isOpen) ??
-          (recentPage !== undefined && openSid !== null &&
-          sessionRowKey(machine.conn, openSid) === openRow &&
-          !api.isSessionDeleted(openSid)
-            ? (machine.sessions?.find(isOpen) ?? api.cachedSession(openSid))
-            : null);
-        const rows = open && searchFilter.includes(machine.conn, open)
-          ? [open, ...answered.filter((session) => session.id !== open.id)]
-          : answered;
-        return { machine, sessions: sessionOrder(rows) };
-      }
-      const draftMatches = (session: Session) => {
-        const draft = draftMessages[draftMessageKey(api.base, session.id)];
-        return searchFilter.includes(machine.conn, session) && draftSearchText(draft).includes(needle);
-      };
-      // The one thing no gateway can match: the words and file names waiting in THIS
-      // device's composer. A loaded row whose unsent draft holds the query joins the
-      // answer, in the same recency order.
-      const answeredIds = new Set(answered.map((session) => session.id));
-      const drafted = (machine.sessions ?? []).filter(
-        (session) =>
-          !answeredIds.has(session.id) &&
-          !api.isSessionDeleted(session.id) &&
-          draftMatches(session),
-      );
-      return { machine, sessions: sessionOrder([...answered, ...drafted]) };
-    });
-  }, [isSearchOpen, inScope, searching, searchNeedle, live, searchRows, draftMessages, openRow, openSid, searchFilter]);
-
-  // A search is a FLEET question: it runs on every machine in scope, so the dialog
-  // reports what came back and from how many of them.
-  const searchCounts = useMemo(() => searchTally(found), [found]);
-
   // Apply every canonical response immediately, including live and recent arrivals.
   const visible = useMemo(
     () => (sessions === null ? null : listed.flatMap((entry) => entry.sessions)),
     [listed, sessions],
   );
+  return {
+    inScope, sessions, listed, openRow, openSid, visible,
+  };
+}
 
+function useMachineBadges(
+  { primaryKey, machines, setScopePick, scope, connsRef }: ReturnType<typeof useFleet>,
+  { readFloors }: ReturnType<typeof useReadMarks>,
+  { loadMachine }: ReturnType<typeof useMachineReader>,
+  { openRow }: ReturnType<typeof useListed>,
+) {
   // A visit remains read after the pane closes, even if a paged row or a fleet read
   // still carries the old NEW. Later answers are counted above that visit's floor.
   const isRowUnread = useCallback(
@@ -1778,268 +380,24 @@ export function SessionsScreen({
       const conn = connsRef.current.find((paired) => machineKey(paired) === next);
       if (conn && machineOutage(machineKey(conn)) === null) void loadMachine(conn);
     },
-    [loadMachine],
+    [loadMachine, setScopePick, connsRef],
   );
+  return {
+    isRowUnread, isRowSeen, tallies, scopeMachine, switcherMachines, selectScope,
+  };
+}
 
-  // ONE folder browser, opened from wherever the machine is named: the row above the card
-  // when the list is scoped, and that machine's own band in the fleet view. It is anchored
-  // on the button that was pressed, so the anchor travels with the verb.
-  const openProjectFolder = useCallback((machine: FleetMachine, anchor: HTMLElement) => {
-    const at = menuPosition(anchor.getBoundingClientRect(), BROWSE_WIDTH);
-    if (!at) return;
-    setProjectFolder({ conn: machine.conn, at });
-  }, []);
-
-  const createSession = useCallback(
-    // `groupId`: the reader asked on a GROUP's band, so the session is minted inside
-    // that group and the new row appears at the top of the band they started it in.
-    async (on: GatewayConn, root: string, groupId?: string) => {
-      const client = clientFor(on);
-      const at = creationKey(client.base, root, groupId);
-      setCreateError(null);
-      try {
-        const idempotencyKey = createAttempt(createKeysRef.current, at);
-        setCreating({ at, label: 'Creating...' });
-        const session = await client.createSession({ root, groupId, idempotencyKey });
-        createKeysRef.current.delete(at);
-        // Open before refreshing the fleet. The full list walk is background work,
-        // while the session the reader just requested is their immediate destination.
-        if (session.id) await onOpen(on, session.id, true);
-        void load();
-      } catch (cause) {
-        setCreateError({ key: machineKey(on), message: (cause as Error).message });
-      }
-      setCreating(null);
-    },
-    [load, onOpen],
-  );
-
-  /** Copy the whole conversation and open the fork without waiting for the fleet read. */
-  const forkSession = useCallback(
-    async (session: Session, conn: GatewayConn) => {
-      const forked = await clientFor(conn).forkSession(session.id);
-      if (forked.id) await onOpen(conn, forked.id, true);
-      void load();
-    },
-    [load, onOpen],
-  );
-
-  // The unit is the group ON THIS MACHINE, never "this project everywhere": the same
-  // repo checked out on two machines is two projects and two deletes. A saved project is
-  // one gateway request; a root-only group keeps the existing complete, best-effort walk.
-  const removeProject = useCallback(
-    async (project: ProjectGroupView, conn: GatewayConn) => {
-      const api = clientFor(conn);
-      if (project.projectId) {
-        const deleted = await api.deleteProject(project.projectId);
-        forgetSessions(conn, deleted, project);
-        return;
-      }
-
-      const ids = await projectSessionIds(api, project.root);
-      const gone: string[] = [];
-      const kept: string[] = [];
-      await deleteOtherSessions(api, ids, gone, kept);
-      const failed = kept.length;
-      // A partial fan-out is exactly known too: successful ids leave while refusals keep
-      // their rows. Only a complete answer removes the project itself from the overview.
-      forgetSessions(conn, gone, failed === 0 ? project : undefined);
-      if (failed > 0) throw new Error(`${failed} of ${ids.length} sessions could not be deleted.`);
-    },
-    [forgetSessions],
-  );
-
-  // Rename only the affected project. The next poll reconciles the overview.
-  const projectActions = useMemo<ProjectActions>(
-    () => ({
-      rename: async (conn, group, name) => {
-        await clientFor(conn).updateProject(group.projectId, { name });
-        patchMachine(machineKey(conn), (machine) => {
-          const overview = machine.overview;
-          if (!overview) return machine;
-          const projects = overview.projects.map((entry) =>
-            entry.project_id === group.projectId ? { ...entry, name } : entry,
-          );
-          return { ...machine, overview: { ...overview, projects } };
-        });
-      },
-      move: (conn, group, at) => setProjectFolder({ conn, at, project: group }),
-      remove: (conn, group) => removeProject(group, conn),
-    }),
-    [patchMachine, removeProject],
-  );
-
-  const startDelete = useCallback(
-    (session: Session, conn: GatewayConn, ids?: string[], heights?: Record<string, number>) => {
-      setRowAction({ mode: 'delete', session, conn, ...(ids && ids.length > 1 && { ids, heights }) });
-      setActionError(null);
-    },
-    [],
-  );
-
-  // Dismissable even mid-request. A delete already on the wire cannot be taken back, but
-  // the row must never trap the screen for the full timeout of an unreachable machine.
-  const cancelDelete = useCallback(() => {
-    setRowAction(null);
-    setActionError(null);
-  }, []);
-
-  const renameSession = useCallback(
-    async (session: Session, conn: GatewayConn, title: string) => {
-      const api = clientFor(conn);
-      const key = machineKey(conn);
-      // The gateway echoes the row it stored, so the new name arrives WITH the answer.
-      // Ordering stays untouched: a row that jumps from under the thumb the instant it
-      // is named reads as a bug, and the poll re-ranks it soon enough.
-      const sid = session.id;
-      const renamed = await api.renameSession(sid, title);
-      patchMachine(key, (machine) => {
-        const rows = machine.sessions;
-        if (!rows || !rows.some((row) => row.id === sid)) return machine;
-        return {
-          ...machine,
-          sessions: rows.map((row) =>
-            row.id === sid ? { ...row, title, ...renamed, id: sid } : row,
-          ),
-        };
-      });
-    },
-    [patchMachine],
-  );
-
-  const archiveSession = useCallback(
-    async (session: Session, conn: GatewayConn, away: boolean) => {
-      const sid = session.id;
-      // The gateway stamps the row and echoes it back, so the band that paints the
-      // other side of the archive lets the row go on the next paint, without a refetch.
-      const moved = await clientFor(conn).setSessionArchived(sid, away);
-      patchMachine(machineKey(conn), (machine) => {
-        const rows = machine.sessions;
-        if (!rows || !rows.some((row) => row.id === sid)) return machine;
-        return {
-          ...machine,
-          sessions: rows.map((row) =>
-            row.id === sid ? { ...row, ...moved, id: sid } : row,
-          ),
-        };
-      });
-      return moved;
-    },
-    [patchMachine],
-  );
-
-  async function commitDelete() {
-    if (rowAction?.mode !== 'delete') return;
-    const action = rowAction;
-    setActionBusy(true);
-    setActionError(null);
-    const ids = action.ids ?? [];
-    try {
-      // Regression, user report: deleting one session used to end in `load()`, a full
-      // walk of every paired machine. The DELETE already names the one row to forget.
-      const api = clientFor(action.conn);
-      const anchor = action.session.id;
-      // The confirm stands on the anchor row, so it goes last: a refusal keeps the row
-      // and its note, and Yes retries only the sessions that remain.
-      const others = ids.filter((sid) => sid !== anchor);
-      const gone: string[] = [];
-      const kept: string[] = [];
-      await deleteOtherSessions(api, others, gone, kept);
-      if (kept.length > 0) {
-        forgetSessions(action.conn, gone);
-        const remaining = { ...action, ids: [anchor, ...kept] };
-        setRowAction((current) => (current === action ? remaining : current));
-        setActionError(`${kept.length} of ${others.length + 1} sessions could not be deleted.`);
-      } else {
-        await api.deleteSession(anchor);
-        forgetSessions(action.conn, [...gone, anchor]);
-        setRowAction((current) => (current === action ? null : current));
-      }
-    } catch (cause) {
-      setActionError((cause as Error).message);
-    }
-    setActionBusy(false);
-  }
-
-  // Deleting ONE session is confirmed IN the row, so the confirm has to reach
-  // `commitDelete` from inside a memoised row. Through a ref, not a fresh
-  // closure per paint: that would re-render every row of a 700-row list on
-  // every poll.
-  const commitRef = useRef<() => void>(() => {});
-  useLayoutEffect(() => {
-    commitRef.current = () => void commitDelete();
-  });
-  const confirmDelete = useCallback(() => commitRef.current(), []);
-  const deleting = rowAction?.mode === 'delete' ? rowAction : null;
-  // THE OPEN SESSION'S ROW runs the Session verbs of the C-x keys and the palette.
-  const openSessionRow = openSession
-    ? machines
-        .find((machine) => machineKey(machine.conn) === machineKey(openSession.conn))
-        ?.sessions?.find((row) => row.id === openSession.sid)
-    : undefined;
-  const row = openSessionRow;
-  const openRoot = row?.root;
-  const notices = useNotices();
-  // The import of a snapshot: the file picker, then the new session opens as a created one does.
-  const sessionImport = useSessionImport(notices);
-  const openImport = sessionImport.open;
-  const importSnapshot = useCallback(
-    (conn: GatewayConn, root: string, groupId?: string) =>
-      openImport(clientFor(conn), { root, groupId }, (session) => {
-        if (session.id) void onOpen(conn, session.id, true);
-        void load();
-      }),
-    [openImport, onOpen, load],
-  );
-  useCommands({
-    'new-session':
-      !!openSession && !!openRoot && (() => createSession(openSession.conn, openRoot, row?.group_id ?? undefined)),
-    'import-session':
-      !!openSession && !!openRoot && (() => importSnapshot(openSession.conn, openRoot, row?.group_id ?? undefined)),
-    'fork-session': !!openSession && !!row && row.turn_count > 0 && (() => forkSession(row, openSession.conn)),
-    'archive-session': !!openSession && !!row && (() => archiveSession(row, openSession.conn, !row.archived_at)),
-    // The delete is confirmed in the row, so it needs the list on screen.
-    'delete-session': isVisible && !!openSession && !!row && (() => startDelete(row, openSession.conn)),
-  });
-  // The export of a row: the formats under the row action, then a toast with the result.
-  const sessionExport = useSessionExport(notices);
-  const openExport = sessionExport.open;
-  const exportRow = useCallback(
-    (session: Session, conn: GatewayConn, anchor: HTMLElement) =>
-      openExport(clientFor(conn), { id: session.id, title: session.title ?? '' }, anchor.getBoundingClientRect()),
-    [openExport],
-  );
-  const rowCommands = useMemo<SessionRowCommands>(
-    () => ({
-      open: onOpen,
-      read: noteOpenedRead,
-      rename: renameSession,
-      fork: forkSession,
-      exportSession: exportRow,
-      archive: archiveSession,
-      requestDelete: startDelete,
-      toggleStar,
-    }),
-    [onOpen, noteOpenedRead, renameSession, forkSession, exportRow, archiveSession, startDelete, toggleStar],
-  );
-  const rowActions = useMemo<SessionListActions>(
-    () => ({
-      commands: rowCommands,
-      deletion: {
-        target: deleting,
-        isBusy: actionBusy,
-        error: actionError,
-        confirm: confirmDelete,
-        cancel: cancelDelete,
-      },
-    }),
-    [rowCommands, deleting, actionBusy, actionError, confirmDelete, cancelDelete],
-  );
-  const projectCreation = useMemo<ProjectCreation>(
-    () => ({ state: creating, start: createSession, importSnapshot }),
-    [creating, createSession, importSnapshot],
-  );
-
+function useSections(
+  { isVisible }: Props,
+  { machineReads }: ReturnType<typeof useMachineReader>,
+  { pageCheck }: ReturnType<typeof usePolling>,
+  { projectNudges }: ReturnType<typeof useProjectUpdates>,
+  { readFloors }: ReturnType<typeof useReadMarks>,
+  { draftMessages }: ReturnType<typeof useFleet>,
+  { listed, openRow }: ReturnType<typeof useListed>,
+  { isRowUnread, isRowSeen }: ReturnType<typeof useMachineBadges>,
+  { rowActions }: ReturnType<typeof useSessionCommands>,
+) {
   const pageSize = useSessionsPerPage();
   // The last "collapse all" or "expand all" from the Projects header.
   const [foldAll, setFoldAll] = useState<{ open: boolean; at: number }>();
@@ -2071,54 +429,6 @@ export function SessionsScreen({
     [listed, pageSize, isVisible, isRowUnread, isRowSeen, machineReads, pageCheck, projectNudges, foldAll],
   );
 
-  // THE ROW THE ARROWS PICKED: the one last picked while it is still a result, else the
-  // session in use when the list holds it, else the first row. Enter opens it.
-  const [pick, setPick] = useState<string | null>(null);
-  if (!isSearchOpen && pick !== null) setPick(null);
-  // The rows in the order the dialog paints them: flat, machine by machine.
-  const foundRows = useMemo(
-    () =>
-      found.flatMap(({ machine, sessions: rows }) =>
-        rows.map((session) => ({ session, conn: machine.conn, key: sessionRowKey(machine.conn, session.id) })),
-      ),
-    [found],
-  );
-  const current = isSearchOpen ? openSession : null;
-  const local = useOpenSessionHits(current ? clientFor(current.conn) : null, current?.sid ?? '', searchNeedle);
-  const selection = searchSelection(local.shown, foundRows, openRow, pick);
-  const { pickedKey } = selection;
-  // A result opens at its first matching message, or as the session when only its title
-  // matched or no query was typed.
-  const openResult = useCallback(
-    (row: { conn: GatewayConn; session: Session }, hit: SessionMatchHit | null) => {
-      rowCommands.read?.(row.conn, row.session);
-      if (!hit?.turnId) {
-        void rowCommands.open(row.conn, row.session.id);
-        return;
-      }
-      void onOpen(row.conn, row.session.id, false, {
-        turnId: hit.turnId,
-        turnPosition: hit.turnPosition,
-        side: hit.side,
-        part: hit.part,
-        terms: hit.turnPosition === undefined ? [] : searchTerms(searchNeedle),
-      });
-    },
-    [onOpen, rowCommands, searchNeedle],
-  );
-  const searchMatch = useCallback(
-    (session: Session) => (searching ? (matches?.get(session.id) ?? null) : null),
-    [searching, matches],
-  );
-  const openPicked = () => {
-    const result = selection.picked;
-    if (!result) return;
-    if ('hit' in result) {
-      if (current) void onOpen(current.conn, current.sid, false, local.targetAt(result.hit));
-    } else {
-      openResult(result, searchMatch(result.session)?.hits.find(hit => hit.turnId) ?? null);
-    }
-  };
   // The list's rows answer no query: the search has its own rows, in its own dialog.
   // Starred sessions of the machines in scope, by the order their stars were given.
   const pinned = useMemo<PinnedRow[]>(
@@ -2145,22 +455,16 @@ export function SessionsScreen({
     }),
     [draftMessages, rowActions, openRow, readFloors],
   );
+  return {
+    setFoldAll, sections, pinned, rowContext,
+  };
+}
 
-  // Report only reachability transitions, and only a total fleet outage. This prevents
-  // a dead-gateway mount loop while allowing degraded multi-machine lists.
-  const loadError = fleetError(machines);
-  const reportedError = useRef<string | null | undefined>(undefined);
-  const reportOutage = useEffectEvent((error: string | null) => onUnreachable?.(error));
-  useEffect(() => {
-    if (reportedError.current === undefined && loadError === null) {
-      reportedError.current = null;
-      return;
-    }
-    if (reportedError.current === loadError) return;
-    reportedError.current = loadError;
-    reportOutage(loadError);
-  }, [loadError]);
-
+function useLayout(
+  { machines }: ReturnType<typeof useFleet>,
+  { creating, projectFolder, openProjectFolder, createSession }: ReturnType<typeof useProjectUpdates>,
+  { scopeMachine }: ReturnType<typeof useMachineBadges>,
+) {
   // THE DESK STANDS THIS LIST IN A SIDEBAR. `App` puts it in a fixed 26rem column beside the
   // transcript — the list is always there, the conversation fills the rest — so what
   // the phone paints is what the desk paints: projects above the machine switch,
@@ -2199,8 +503,101 @@ export function SessionsScreen({
   const folderMachine = projectFolder
     ? machines.find((machine) => machineKey(machine.conn) === machineKey(projectFolder.conn))
     : undefined;
-  if (loadError) return null;
+  return {
+    isDesk, newSessionAtTop, showStrip, projectsVerb, newSessionRow, folderMachine,
+  };
+}
 
+function useSessionsView(props: Props) {
+  const fleet = useFleet(props);
+  const readMarks = useReadMarks(props, fleet);
+  const search = useSearch(props, fleet);
+  const machineReader = useMachineReader(fleet, readMarks, search);
+  const retries = useRetries(machineReader);
+  const pollReader = usePollReader(machineReader, fleet, retries);
+  const forget = useForget(fleet);
+  const projectUpdates = useProjectUpdates(props, fleet, pollReader, forget);
+  const favorite = useFavorite(fleet, machineReader, projectUpdates);
+  const stream = useStream(props, machineReader, fleet, projectUpdates, pollReader, forget);
+  const polling = usePolling(props, fleet, stream, machineReader, pollReader);
+  const scroll = useScroll(props, fleet);
+  const searchStatus = useSearchStatus(props, search);
+  const listed = useListed(props, fleet);
+  const matches = useMatches(props, search, fleet, searchStatus, listed);
+  const machineBadges = useMachineBadges(fleet, readMarks, machineReader, listed);
+  const rowActions = useRowActions(fleet, forget);
+  const commands = useSessionCommands(props, fleet, projectUpdates, rowActions, readMarks, favorite, pollReader);
+  const sections = useSections(
+    props, machineReader, polling, projectUpdates, readMarks, fleet, listed, machineBadges, commands,
+  );
+  const searchSelection = useSearchSelection(props, search, searchStatus, listed, matches, commands);
+  const layout = useLayout(fleet, projectUpdates, machineBadges);
+  return {
+    props, fleet, search, retries, pollReader, projectUpdates, scroll, searchStatus, listed, matches,
+    machineBadges, commands, sections, searchSelection, layout,
+  };
+}
+
+export type SessionsView = ReturnType<typeof useSessionsView>;
+
+function ProjectsList({ view }: { view: SessionsView }) {
+  const { onSearch } = view.props;
+  const { listRef } = view.fleet;
+  const { sessions, visible } = view.listed;
+  const { projectActions } = view.projectUpdates;
+  const { projectCreation } = view.commands;
+  const { setFoldAll, sections, pinned, rowContext } = view.sections;
+  const { isDesk, newSessionAtTop, showStrip, projectsVerb, newSessionRow } = view.layout;
+  return (
+    <div
+      ref={listRef}
+      className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
+    >
+      {/* The caption over every project, with the plus that adds one. Above it, the
+          one verb a person opens this list for: start a session, no menu in the way. */}
+      {newSessionAtTop && newSessionRow}
+      {/* On a desk the search is the glass beside the app's name over the list. */}
+      {!isDesk && <SearchRow onPress={onSearch} />}
+      {/* Starred sessions stand over every project, under the verb that starts one. */}
+      {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
+      <div className="sticky top-0 z-20">
+        <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
+          {projectsVerb}
+        </ProjectsHeader>
+      </div>
+      {sessions === null ? (
+        <NavigatorSkeleton />
+      ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
+        // An empty project still renders its own header and New session action.
+        <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-xxl) text-center">No projects yet</Text>
+      ) : (
+        <MachineSections
+          sections={sections}
+          context={rowContext}
+          creation={projectCreation}
+          projectActions={projectActions}
+          note={(machine) =>
+            ({
+              reading: 'Reading sessions...',
+              // A machine this run could not reach has nothing to report about
+              // projects; its tile carries the reason and the retry.
+              down: 'This machine is not answering.',
+              settled: 'No projects on this machine yet.',
+            })[machineRead(machine)]
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function MachineBar({ view }: { view: SessionsView }) {
+  const { machineActions } = view.props;
+  const { scope } = view.fleet;
+  const { creating } = view.projectUpdates;
+  const { retries, retryMachine } = view.retries;
+  const { tallies, switcherMachines, selectScope } = view.machineBadges;
+  const { showStrip } = view.layout;
   // ONE MACHINE SWITCH under the list. The search dialog offers the same choice as a
   // picker (`searchMachine`), because a search asks the machine the switch has picked.
   const machineSwitch = (
@@ -2255,64 +652,66 @@ export function SessionsScreen({
       </MachineSwitcher>
     </div>
   );
-  // THE SEARCH'S OWN LIST. Before a query it lists the recent sessions, while machines
-  // read their sessions or transcripts it says so, and once they all answered it says
-  // what came back.
-  // What the search is doing, beside its heading: how much came back, and while machines
-  // still read, that it is searching. While the gateway holds more pages, the count says
-  // how many of the total are shown.
-  const searchNotes = !searching || sessions === null
-    ? []
-    : [
-        ...(searched
-          ? [searchHasMore && searchTotal > searchCounts.matches
-              ? `${searchCounts.matches} of ${searchTotal} matches`
-              : `${searchCounts.matches} ${searchCounts.matches === 1 ? 'match' : 'matches'}`]
-          : []),
-        ...(searchPending
-          ? [searchAsked.length > 1 ? `searching ${searchAnswered.size} of ${searchAsked.length} machines...` : 'searching...']
-          : []),
-      ];
-  const searchResults =
-    sessions === null ? (
-      <NavigatorSkeleton />
-    ) : (
-      <div>
-        <SearchHeading label={searching ? selection.heading : 'Recent sessions'} notes={searchNotes} />
-        {foundRows.length === 0 ? (
-          <Text as="p" variant="description" aria-live="polite" className="px-(--layout-gutter) py-(--layout-xxl) text-center">
-            {emptySearchStatus}
-          </Text>
-        ) : (
-          <SearchResultRows
-            needle={searching ? searchNeedle : ''}
-            activeKey={pickedKey}
-            results={foundRows.map(({ conn, session, key }) => ({
-              key,
-              sessionId: session.id,
-              title: sessionTitle(session.title),
-              project: projectLabel([session]) || machineLabel(conn),
-              match: searchMatch(session),
-            }))}
-            onOpen={(result, hit) => {
-              const row = foundRows.find(({ key }) => key === result.key);
-              if (row) openResult(row, hit);
-            }}
-          />
+  if (!showStrip) return null;
+  return (
+    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 pt-(--layout-control) pr-(--layout-sm) pb-(--layout-safe-bottom-plus-control) pl-(--layout-lg) mouse:pr-(--layout-control)">
+      {machineSwitch}
+      <div className="flex shrink-0 items-center gap-(--layout-gap)">
+        {/* Only when no button can speak for it: a create started from this row's
+            own menu belongs to no project header. Every header-started create
+            wears its word INSIDE the button that was pressed. */}
+        {creating && creating.at === null && (
+          <span aria-live="polite" className="face-app type-navigation-badge text-dialog-hint">
+            {creating.label}
+          </span>
         )}
-        {/* A machine that never answered is not one that found nothing. */}
-        {searchUnreached.size > 0 && (
-          <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-sm) text-err">
-            {searchUnreached.size} {searchUnreached.size === 1 ? 'machine' : 'machines'} did not answer
-          </Text>
-        )}
-        {/* More results load where the list stops, as the reader scrolls there. */}
-        {(searchHasMore || searchPaging || searchPageError) && (
-          <SearchPageEnd isPaging={searchPaging} hasFailed={searchPageError} onReach={loadMoreSearch} />
-        )}
+        {machineActions}
       </div>
-    );
+    </div>
+  );
+}
 
+function ProjectFolder({ view }: { view: SessionsView }) {
+  const { projectFolder, setProjectFolder } = view.projectUpdates;
+  const { load } = view.pollReader;
+  const { folderMachine } = view.layout;
+  if (!projectFolder || !folderMachine) return null;
+  return (
+    <ProjectFolderSheet
+      label={machineLabel(projectFolder.conn)}
+      mode={projectFolder.project ? 'move' : 'add'}
+      at={projectFolder.at}
+      client={clientFor(projectFolder.conn)}
+      // A move opens beside the project's own folder; an add, beside the current one.
+      startAt={projectFolder.project?.root ?? machineProject(folderMachine)?.path ?? null}
+      knownRoots={
+        new Set(
+          projectGroups(folderMachine.overview, folderMachine.sessions ?? [])
+            .map((group) => group.root)
+            .filter(Boolean),
+        )
+      }
+      onCancel={() => setProjectFolder(null)}
+      onChoose={async (root: string) => {
+        const { conn, project } = projectFolder;
+        if (project) await clientFor(conn).updateProject(project.projectId, { root });
+        else await clientFor(conn).ensureProject(root);
+        await load();
+        setProjectFolder(null);
+      }}
+    />
+  );
+}
+
+export function SessionsScreen(props: Props) {
+  const view = useSessionsView(props);
+  const { onDiscardShare, share = null } = view.props;
+  const { fleetState, createError, setCreateError } = view.fleet;
+  const { hintRef, pullPhase } = view.scroll;
+  const { notices, sessionImport, sessionExport } = view.commands;
+  const loadError = fleetError(view.fleet.machines);
+  const { newSessionAtTop, newSessionRow } = view.layout;
+  if (loadError) return null;
   return (
     <section
       aria-label="Sessions"
@@ -2387,45 +786,7 @@ export function SessionsScreen({
           </div>
         )}
 
-        <div
-          ref={listRef}
-          className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
-        >
-          {/* The caption over every project, with the plus that adds one. Above it, the
-              one verb a person opens this list for: start a session, no menu in the way. */}
-          {newSessionAtTop && newSessionRow}
-          {/* On a desk the search is the glass beside the app's name over the list. */}
-          {!isDesk && <SearchRow onPress={onSearch} />}
-          {/* Starred sessions stand over every project, under the verb that starts one. */}
-          {sessions !== null && <PinnedSessions rows={pinned} context={rowContext} />}
-          <div className="sticky top-0 z-20">
-            <ProjectsHeader onFoldAll={(open) => setFoldAll({ open, at: Date.now() })}>
-              {projectsVerb}
-            </ProjectsHeader>
-          </div>
-          {sessions === null ? (
-            <NavigatorSkeleton />
-          ) : visible?.length === 0 && sections.every(({ groups }) => groups.length === 0) ? (
-            // An empty project still renders its own header and New session action.
-            <Text as="p" variant="description" className="px-(--layout-gutter) py-(--layout-xxl) text-center">No projects yet</Text>
-          ) : (
-            <MachineSections
-              sections={sections}
-              context={rowContext}
-              creation={projectCreation}
-              projectActions={projectActions}
-              note={(machine) =>
-                ({
-                  reading: 'Reading sessions...',
-                  // A machine this run could not reach has nothing to report about
-                  // projects; its tile carries the reason and the retry.
-                  down: 'This machine is not answering.',
-                  settled: 'No projects on this machine yet.',
-                })[machineRead(machine)]
-              }
-            />
-          )}
-        </div>
+        <ProjectsList view={view} />
 
         {/* Only the WAIT is left here. The fraction moved into the filter band, which
             is where the filtering happens — printing "708 of 970" in a footer while
@@ -2440,135 +801,11 @@ export function SessionsScreen({
           </footer>
         )}
       </div>
-      {showStrip && (
-        <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 pt-(--layout-control) pr-(--layout-sm) pb-(--layout-safe-bottom-plus-control) pl-(--layout-lg) mouse:pr-(--layout-control)">
-          {machineSwitch}
-          <div className="flex shrink-0 items-center gap-(--layout-gap)">
-            {/* Only when no button can speak for it: a create started from this row's
-                own menu belongs to no project header. Every header-started create
-                wears its word INSIDE the button that was pressed. */}
-            {creating && creating.at === null && (
-              <span aria-live="polite" className="face-app type-navigation-badge text-dialog-hint">
-                {creating.label}
-              </span>
-            )}
-            {machineActions}
-          </div>
-        </div>
-      )}
-
-      {projectFolder && folderMachine && (
-        <ProjectFolderSheet
-          label={machineLabel(projectFolder.conn)}
-          mode={projectFolder.project ? 'move' : 'add'}
-          at={projectFolder.at}
-          client={clientFor(projectFolder.conn)}
-          // A move opens beside the project's own folder; an add, beside the current one.
-          startAt={projectFolder.project?.root ?? machineProject(folderMachine)?.path ?? null}
-          knownRoots={
-            new Set(
-              projectGroups(folderMachine.overview, folderMachine.sessions ?? [])
-                .map((group) => group.root)
-                .filter(Boolean),
-            )
-          }
-          onCancel={() => setProjectFolder(null)}
-          onChoose={async (root: string) => {
-            const { conn, project } = projectFolder;
-            if (project) await clientFor(conn).updateProject(project.projectId, { root });
-            else await clientFor(conn).ensureProject(root);
-            await load();
-            setProjectFolder(null);
-          }}
-        />
-      )}
-      {isSearchOpen && (
-        <SessionSearchDialog
-          query={query}
-          onQuery={onQuery}
-          onClose={onCloseSearch}
-          activeId={pickedKey}
-          onMove={step => setPick(selection.move(step))}
-          onPick={openPicked}
-          results={
-            <>
-              {/* The open session's own hits stand first: the one search also finds in it. */}
-              {openSession && searchNeedle && (
-                <OpenSessionHits
-                  hits={local}
-                  activeKey={pickedKey}
-                  needle={searchNeedle}
-                  onOpen={(target) => void onOpen(openSession.conn, openSession.sid, false, target)}
-                />
-              )}
-              {searchResults}
-            </>
-          }
-        />
-      )}
+      <MachineBar view={view} />
+      <ProjectFolder view={view} />
+      <SearchSessions view={view} />
     </section>
   );
-}
-
-/**
- * THE END OF THE SEARCH RESULTS, WHERE THE NEXT PAGE LOADS.
- *
- * Reported: the reader had to press "Load more results" under the last row to see more
- * matches. A mark now stands under the last row, and it asks for the next page once it
- * comes within half a pane of view. Each answered page arms it again, so a page too short
- * to fill the pane asks for the one after it. A page that failed waits for Try again:
- * asking again on its own would repeat the failure in a loop.
- */
-function SearchPageEnd({ isPaging, hasFailed, onReach }: {
-  /** A next page is on its way. */
-  isPaging: boolean;
-  /** The last page could not be read. */
-  hasFailed: boolean;
-  /** Ask every machine that has more results for its next page. */
-  onReach: () => void;
-}) {
-  const markRef = useRef<HTMLDivElement>(null);
-  const reach = useRef(onReach);
-  useEffect(() => {
-    reach.current = onReach;
-  });
-  const isArmed = !isPaging && !hasFailed;
-  useEffect(() => {
-    const mark = markRef.current;
-    if (!isArmed || !mark || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) reach.current();
-      },
-      { root: scrollerOf(mark), rootMargin: '0px 0px 50% 0px' },
-    );
-    observer.observe(mark);
-    return () => observer.disconnect();
-  }, [isArmed]);
-  return (
-    <div className="px-(--layout-gutter) pb-(--layout-md)">
-      <div ref={markRef} aria-hidden="true" className="h-px" />
-      {isPaging && <LoadMore aria-label="Loading more results">Loading more results…</LoadMore>}
-      {hasFailed && (
-        <>
-          <LoadMore aria-label="Try loading more results again" variant="destructive" onClick={onReach}>
-            Try again
-          </LoadMore>
-          <Text as="p" variant="description" ink="inherit" role="status" className="mt-(--layout-xs) text-center text-err">
-            Could not load more results.
-          </Text>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** The nearest ancestor that scrolls `node`, or `null` when the page itself scrolls. */
-function scrollerOf(node: HTMLElement): HTMLElement | null {
-  for (let at = node.parentElement; at; at = at.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
-  }
-  return null;
 }
 
 type MachineSection = {
@@ -2663,67 +900,4 @@ function MachineSections({
       })}
     </div>
   );
-}
-
-/** How many rows one purge walk asks for at a time — a read nobody is watching. */
-const PURGE_WALK = 200;
-
-/**
- * Walk gateway project pages to collect the complete session ID set for purge.
- * Archived sessions are included: the project overview counts them, so a purge
- * that keeps them leaves the project in place.
- */
-async function projectSessionIds(api: GatewayClient, root: string): Promise<string[]> {
-  const pins: ProjectWindows = new Map();
-  const ids: string[] = [];
-  let after = '';
-  for (;;) {
-    const page = await api.listProjectPage(root, PURGE_WALK, after, pins, undefined, false, 'include');
-    for (const session of page.rows) ids.push(session.id);
-    if (!page.nextCursor || page.rows.length === 0 || ids.length >= page.total) break;
-    after = page.nextCursor;
-  }
-  return ids;
-}
-
-// How long the row's disclosure takes to open or close. It is duplicated by the
-// `duration-200` utilities below on purpose: the class drives the paint, this
-// number only decides when the panel may leave the tree.
-function sessionViewFingerprint(session: Session): string {
-  return JSON.stringify([
-    session.id,
-    session.title,
-    session.status,
-    session.live,
-    session.current_turn_id,
-    session.is_awaiting_input,
-    session.awaiting_input_count,
-    session.turn_count,
-    session.answer_count,
-    session.is_unread,
-    session.unread_answers,
-    session.was_interrupted,
-    session.was_failed,
-    session.modified_at,
-    session.created_at,
-    session.project_id,
-    session.project_name,
-    session.project_position,
-    session.root,
-  ]);
-}
-
-function reconcileSessions(current: Session[] | null, incoming: Session[]): Session[] {
-  if (!current) return incoming;
-  const previousById = new Map(current.map((session) => [session.id, session]));
-  const next = incoming.map((session) => {
-    const previous = previousById.get(session.id);
-    return previous && sessionViewFingerprint(previous) === sessionViewFingerprint(session)
-      ? previous
-      : session;
-  });
-  return current.length === next.length &&
-    current.every((session, index) => session === next[index])
-    ? current
-    : next;
 }

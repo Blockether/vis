@@ -80,24 +80,7 @@ function machineId(conn: GatewayConn): string {
   return conn.id ?? conn.url;
 }
 
-export function SettingsDialog({
-  gateways,
-  primaryUrl,
-  providerMachineUrl,
-  providerId,
-  machineUrl,
-  startOnMachines = false,
-  recovery,
-  notice,
-  onDismissNotice,
-  onAddMachine,
-  onMakePrimary,
-  onRename,
-  onRemove,
-  onSelectAddress,
-  onClose,
-  contextSession,
-}: {
+type SettingsDialogProps = {
   gateways: GatewayConn[];
   primaryUrl?: string | null;
   /** Open this machine immediately; Providers is the first panel under its row. */
@@ -129,7 +112,171 @@ export function SettingsDialog({
   onClose?: () => void;
   /** The session open behind this dialog: its machine locks the rows that session's own scopes decide. */
   contextSession?: { url: string; sid: string };
-}) {
+};
+
+function useMachineCatalogs(
+  { gateways, recovery, contextSession }: Pick<SettingsDialogProps, 'gateways' | 'recovery' | 'contextSession'>,
+  selected: GatewayConn | undefined,
+  expanded: GatewayConn | undefined,
+  search: string,
+  needle: string,
+) {
+  // Each machine's catalog names its sections; a cached one draws the list at once.
+  const [machineGroups, setMachineGroups] = useState<Record<string, readonly ToggleGroup[]>>({});
+  const selectedClient = useMemo(() => selected && new GatewayClient(selected), [selected]);
+  // No catalog yet, no machine sections: a list that may not exist would mislead.
+  const knownGroups = (selected && machineGroups[selected.url]) ?? selectedClient?.cachedSettings()?.groups;
+  const sections = knownGroups ? machineSections(knownGroups) : [];
+
+  const expandedClient = useMemo(() => expanded && new GatewayClient(expanded), [expanded]);
+  const expandedGroups = expanded && (machineGroups[expanded.url] ?? expandedClient?.cachedSettings()?.groups);
+  const [failedUrl, setFailedUrl] = useState<string>();
+
+  const { health, retry } = useFleetHealth(gateways, recovery);
+
+  // A search hides a machine whose catalog keeps nothing. The dialog reads each online
+  // machine's catalog once when a search starts. A machine that has not answered,
+  // refused or is offline stays, because nobody knows that it has no match.
+  const [catalogs, setCatalogs] = useState<Record<string, readonly ToggleGroup[]>>({});
+  const isSearching = needle !== '';
+  const onlineConns = gateways.filter((conn) => health[conn.url]?.state === 'online');
+  // The parent gives a fresh array on each refresh, so the effect keys on the addresses.
+  const onlineRef = useRef(onlineConns);
+  useLayoutEffect(() => {
+    onlineRef.current = onlineConns;
+  }, [onlineConns]);
+  const onlineKey = onlineConns.map((conn) => conn.url).join('\n');
+  const contextUrl = contextSession?.url;
+  const contextSid = contextSession?.sid;
+  const expandedUrl = expanded?.url;
+  const expandedHealth = expandedUrl ? health[expandedUrl]?.state : undefined;
+  const catalogFailed = failedUrl !== undefined && failedUrl === expandedUrl;
+  useEffect(() => {
+    if (!expandedClient || !expandedUrl || expandedGroups || expandedHealth !== 'online' || isSearching || catalogFailed) return;
+    const ctrl = new AbortController();
+    expandedClient.settings(ctrl.signal, undefined, expandedUrl === contextUrl ? contextSid : undefined)
+      .then(({ groups }) => {
+        if (!ctrl.signal.aborted) setMachineGroups((known) => ({ ...known, [expandedUrl]: groups ?? [] }));
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setFailedUrl(expandedUrl);
+      });
+    return () => ctrl.abort();
+  }, [expandedClient, expandedUrl, expandedGroups, expandedHealth, isSearching, catalogFailed, contextUrl, contextSid]);
+
+  useEffect(() => {
+    if (!isSearching || onlineKey === '') return;
+    const ctrl = new AbortController();
+    for (const conn of onlineRef.current) {
+      new GatewayClient(conn)
+        .settings(ctrl.signal, undefined, conn.url === contextUrl ? contextSid : undefined)
+        .then((settings) => setCatalogs((known) => ({ ...known, [conn.url]: settings.groups ?? [] })))
+        // The machine stays shown, and its own panel reports the failure.
+        .catch((e: unknown) => {
+          if (!ctrl.signal.aborted) console.warn('settings search: catalog read failed', conn.url, e);
+        });
+    }
+    return () => ctrl.abort();
+  }, [isSearching, onlineKey, contextUrl, contextSid]);
+  const isWithoutMatch = (conn: GatewayConn) =>
+    isSearching &&
+    health[conn.url]?.state === 'online' &&
+    catalogs[conn.url] !== undefined &&
+    searchMachine(catalogs[conn.url], search).isEmpty;
+  const hiddenMachines = gateways.filter(isWithoutMatch);
+  const shownMachines = gateways.filter((conn) => !isWithoutMatch(conn));
+
+  return {
+    setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl,
+    health, retry, hiddenMachines, shownMachines,
+  };
+}
+
+function useThinkingPreferences(
+  gateways: GatewayConn[],
+  primaryUrl: string | null | undefined,
+  health: ReturnType<typeof useFleetHealth>['health'],
+  hit: (...texts: string[]) => boolean,
+  setErr: (message: string) => void,
+) {
+  // Keep the cached switch interactive while the primary machine refreshes it.
+  const thinkingRead = useRef<AbortController | null>(null);
+  const thinkingConn = gateways.find((conn) => conn.url === primaryUrl) ?? gateways[0];
+  const thinkingHealth = thinkingConn && health[thinkingConn.url]?.state;
+  const thinkingClient = useMemo(() => thinkingConn && new GatewayClient(thinkingConn), [thinkingConn]);
+  const cachedModes = useMemo(() => thinkingClient?.cachedSetting('simplified_thinking_modes'), [thinkingClient]);
+  const [confirmed, setConfirmed] = useState<{ client: GatewayClient; row: Toggle | null }>();
+  const thinkingSave = useSaveStatus();
+  const thinkingBusy = thinkingSave.status === 'saving';
+  const current = confirmed?.client === thinkingClient ? confirmed : undefined;
+  const thinkingModes = current ? current.row : cachedModes;
+  useEffect(() => {
+    if (!thinkingClient || thinkingHealth !== 'online') return;
+    const ctrl = new AbortController();
+    thinkingRead.current = ctrl;
+    const finish = (row: Toggle | null) => {
+      if (!ctrl.signal.aborted) setConfirmed({ client: thinkingClient, row });
+    };
+    thinkingClient.setting('simplified_thinking_modes', ctrl.signal)
+      .then((row) => finish(row.type === 'boolean' ? row : null))
+      .catch(() => finish(null));
+    return () => ctrl.abort();
+  }, [thinkingClient, thinkingHealth]);
+
+  async function toggleThinkingModes(enabled: boolean) {
+    if (!thinkingClient || !thinkingModes || thinkingBusy) return;
+    thinkingRead.current?.abort();
+    await thinkingSave.track(async () => {
+      const row = await thinkingClient.setSetting(thinkingModes.id, 'value', enabled);
+      setConfirmed({ client: thinkingClient, row });
+      if (row.change_error || row.enabled !== enabled) throw new Error(row.change_error || 'Change was not applied.');
+    }, (error) => setErr(error.message));
+  }
+
+  // The application rows, as data: the search reads the same name and description that a row shows.
+  const appRows: { label: string; description?: string; control: ReactNode }[] = [
+    ...(thinkingClient && thinkingHealth !== 'offline' && current?.row !== null
+      ? [
+          {
+            label: thinkingModes?.label ?? 'Simplified thinking modes',
+            description: thinkingModes?.description ??
+              'Offer quick, balanced and deep. Off offers every thinking level of the model.',
+            control: thinkingModes ? (
+              <Switch
+                label={thinkingModes.label}
+                checked={thinkingModes.enabled === true}
+                isBusy={thinkingBusy}
+                disabled={thinkingBusy}
+                onCheckedChange={(enabled) => void toggleThinkingModes(enabled)}
+              />
+            ) : (
+              <span aria-hidden className="h-5 w-9 shrink-0 bg-panel-2" />
+            ),
+          },
+        ]
+      : []),
+  ].filter((row) => hit(row.label, row.description ?? ''));
+  return { thinkingSave, appRows };
+}
+
+function useSettingsDialog({
+  gateways,
+  primaryUrl,
+  providerMachineUrl,
+  providerId,
+  machineUrl,
+  startOnMachines = false,
+  recovery,
+  notice,
+  onDismissNotice,
+  onAddMachine,
+  onMakePrimary,
+  onRename,
+  onRemove,
+  onSelectAddress,
+  onClose,
+  contextSession,
+}: SettingsDialogProps) {
   const local = useLocalEngine();
   const [appearance, setAppearance] = useState(loadAppearance);
   const [pref, setPref] = useState<ThemePref>(AUTO_THEME_PREF);
@@ -241,131 +388,15 @@ export function SettingsDialog({
     return () => window.removeEventListener('keydown', findSetting, true);
   }, []);
 
-  // Each machine's catalog names its sections; a cached one draws the list at once.
-  const [machineGroups, setMachineGroups] = useState<Record<string, readonly ToggleGroup[]>>({});
-  const selectedClient = useMemo(() => selected && new GatewayClient(selected), [selected]);
-  // No catalog yet, no machine sections: a list that may not exist would mislead.
-  const knownGroups = (selected && machineGroups[selected.url]) ?? selectedClient?.cachedSettings()?.groups;
-  const sections = knownGroups ? machineSections(knownGroups) : [];
-
-  const expandedClient = useMemo(() => expanded && new GatewayClient(expanded), [expanded]);
-  const expandedGroups = expanded && (machineGroups[expanded.url] ?? expandedClient?.cachedSettings()?.groups);
-  const [failedUrl, setFailedUrl] = useState<string>();
-
   // Diagnostics is its own page, so it opens with its facts shown.
   const [diagOpen, setDiagOpen] = useState(true);
 
-  const { health, retry } = useFleetHealth(gateways, recovery);
+  const {
+    setMachineGroups, sections, expandedGroups, failedUrl, setFailedUrl,
+    health, retry, hiddenMachines, shownMachines,
+  } = useMachineCatalogs({ gateways, recovery, contextSession }, selected, expanded, search, needle);
 
-  // A search hides a machine whose catalog keeps nothing. The dialog reads each online
-  // machine's catalog once when a search starts. A machine that has not answered,
-  // refused or is offline stays, because nobody knows that it has no match.
-  const [catalogs, setCatalogs] = useState<Record<string, readonly ToggleGroup[]>>({});
-  const isSearching = needle !== '';
-  const onlineConns = gateways.filter((conn) => health[conn.url]?.state === 'online');
-  // The parent gives a fresh array on each refresh, so the effect keys on the addresses.
-  const onlineRef = useRef(onlineConns);
-  useLayoutEffect(() => {
-    onlineRef.current = onlineConns;
-  }, [onlineConns]);
-  const onlineKey = onlineConns.map((conn) => conn.url).join('\n');
-  const contextUrl = contextSession?.url;
-  const contextSid = contextSession?.sid;
-  const expandedUrl = expanded?.url;
-  const expandedHealth = expandedUrl ? health[expandedUrl]?.state : undefined;
-  const catalogFailed = failedUrl !== undefined && failedUrl === expandedUrl;
-  useEffect(() => {
-    if (!expandedClient || !expandedUrl || expandedGroups || expandedHealth !== 'online' || isSearching || catalogFailed) return;
-    const ctrl = new AbortController();
-    expandedClient.settings(ctrl.signal, undefined, expandedUrl === contextUrl ? contextSid : undefined)
-      .then(({ groups }) => {
-        if (!ctrl.signal.aborted) setMachineGroups((known) => ({ ...known, [expandedUrl]: groups ?? [] }));
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setFailedUrl(expandedUrl);
-      });
-    return () => ctrl.abort();
-  }, [expandedClient, expandedUrl, expandedGroups, expandedHealth, isSearching, catalogFailed, contextUrl, contextSid]);
-
-  useEffect(() => {
-    if (!isSearching || onlineKey === '') return;
-    const ctrl = new AbortController();
-    for (const conn of onlineRef.current) {
-      new GatewayClient(conn)
-        .settings(ctrl.signal, undefined, conn.url === contextUrl ? contextSid : undefined)
-        .then((settings) => setCatalogs((known) => ({ ...known, [conn.url]: settings.groups ?? [] })))
-        // The machine stays shown, and its own panel reports the failure.
-        .catch((e: unknown) => {
-          if (!ctrl.signal.aborted) console.warn('settings search: catalog read failed', conn.url, e);
-        });
-    }
-    return () => ctrl.abort();
-  }, [isSearching, onlineKey, contextUrl, contextSid]);
-  const isWithoutMatch = (conn: GatewayConn) =>
-    isSearching &&
-    health[conn.url]?.state === 'online' &&
-    catalogs[conn.url] !== undefined &&
-    searchMachine(catalogs[conn.url], search).isEmpty;
-  const hiddenMachines = gateways.filter(isWithoutMatch);
-  const shownMachines = gateways.filter((conn) => !isWithoutMatch(conn));
-
-  // Keep the cached switch interactive while the primary machine refreshes it.
-  const thinkingRead = useRef<AbortController | null>(null);
-  const thinkingConn = gateways.find((conn) => conn.url === primaryUrl) ?? gateways[0];
-  const thinkingHealth = thinkingConn && health[thinkingConn.url]?.state;
-  const thinkingClient = useMemo(() => thinkingConn && new GatewayClient(thinkingConn), [thinkingConn]);
-  const cachedModes = useMemo(() => thinkingClient?.cachedSetting('simplified_thinking_modes'), [thinkingClient]);
-  const [confirmed, setConfirmed] = useState<{ client: GatewayClient; row: Toggle | null }>();
-  const thinkingSave = useSaveStatus();
-  const thinkingBusy = thinkingSave.status === 'saving';
-  const current = confirmed?.client === thinkingClient ? confirmed : undefined;
-  const thinkingModes = current ? current.row : cachedModes;
-  useEffect(() => {
-    if (!thinkingClient || thinkingHealth !== 'online') return;
-    const ctrl = new AbortController();
-    thinkingRead.current = ctrl;
-    const finish = (row: Toggle | null) => {
-      if (!ctrl.signal.aborted) setConfirmed({ client: thinkingClient, row });
-    };
-    thinkingClient.setting('simplified_thinking_modes', ctrl.signal)
-      .then((row) => finish(row.type === 'boolean' ? row : null))
-      .catch(() => finish(null));
-    return () => ctrl.abort();
-  }, [thinkingClient, thinkingHealth]);
-
-  async function toggleThinkingModes(enabled: boolean) {
-    if (!thinkingClient || !thinkingModes || thinkingBusy) return;
-    thinkingRead.current?.abort();
-    await thinkingSave.track(async () => {
-      const row = await thinkingClient.setSetting(thinkingModes.id, 'value', enabled);
-      setConfirmed({ client: thinkingClient, row });
-      if (row.change_error || row.enabled !== enabled) throw new Error(row.change_error || 'Change was not applied.');
-    }, (error) => setErr(error.message));
-  }
-
-  // The application rows, as data: the search reads the same name and description that a row shows.
-  const appRows: { label: string; description?: string; control: ReactNode }[] = [
-    ...(thinkingClient && thinkingHealth !== 'offline' && current?.row !== null
-      ? [
-          {
-            label: thinkingModes?.label ?? 'Simplified thinking modes',
-            description: thinkingModes?.description ??
-              'Offer quick, balanced and deep. Off offers every thinking level of the model.',
-            control: thinkingModes ? (
-              <Switch
-                label={thinkingModes.label}
-                checked={thinkingModes.enabled === true}
-                isBusy={thinkingBusy}
-                disabled={thinkingBusy}
-                onCheckedChange={(enabled) => void toggleThinkingModes(enabled)}
-              />
-            ) : (
-              <span aria-hidden className="h-5 w-9 shrink-0 bg-panel-2" />
-            ),
-          },
-        ]
-      : []),
-  ].filter((row) => hit(row.label, row.description ?? ''));
+  const { thinkingSave, appRows } = useThinkingPreferences(gateways, primaryUrl, health, hit, setErr);
   const isEngineShown = hit('Vis on this computer', 'update');
   const shown = appearanceMatches(needle, hasBrandTheme);
   const hasAppearance = Object.values(shown).some(Boolean);
@@ -407,6 +438,29 @@ export function SettingsDialog({
     );
   };
   const hasIdentity = Boolean(onRename || onSelectAddress);
+
+  return {
+    gateways, primaryUrl, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
+    onAddMachine, onMakePrimary, onRename, onRemove, onSelectAddress, onClose, contextSession,
+    local, appearance, setAppearance, pref, speechPrefs, themeSave, codeFontSave, fontSave,
+    accentSave, err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
+    clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
+    page, isPageShown, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
+    diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
+    isEngineShown, shown, hasAppearance, isDiagnosticsShown, isAppEmpty, sectionTitle, navItem,
+    hasIdentity,
+  };
+}
+
+type SettingsDialogModel = ReturnType<typeof useSettingsDialog>;
+
+function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; showPage: boolean }) {
+  const {
+    gateways, primaryUrl, startOnMachines, onAddMachine, onMakePrimary, onRemove, local, isAdding,
+    setIsAdding, addRef, search, setSearch, searchInput, needle, clearSearch, clearSearchText,
+    expandedId, setExpandedId, expandedGroups, failedUrl, setFailedUrl, health, retry, navItem,
+    hasIdentity,
+  } = model;
   const machineNav = (conn: GatewayConn, actions: ReactNode) => {
     const id = machineId(conn);
     const label = machineLabel(conn);
@@ -467,8 +521,80 @@ export function SettingsDialog({
       {children}
     </div>
   );
+  const machineList = (
+    <>
+      {startOnMachines && !needle && local.engine && !isLocalPaired(gateways, local.gatewayId) && (
+        <div className="px-(--layout-gutter) py-(--layout-md)">
+          <ThisComputer engine={local.engine} isUpdateShown={false} {...ENGINE_VERBS}
+            onConnect={local.isGatewayOpen ? connectEngine : undefined} />
+        </div>
+      )}
+      <MachineRows
+        conns={gateways}
+        renderNavigation={machineNav}
+        health={health}
+        primaryUrl={primaryUrl}
+        onMakePrimary={onMakePrimary}
+        onForget={onRemove}
+      />
+      <Button
+        variant="plain"
+        className="rail-list-row session-row-height w-full text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-accent-ink"
+        aria-expanded={isAdding}
+        onClick={() => {
+          setIsAdding((open) => !open);
+          clearSearchText();
+        }}
+      >
+        {isAdding ? <MinusIcon className="size-(--layout-icon) shrink-0" /> : <PlusIcon className="size-(--layout-icon) shrink-0" />}
+        {isAdding ? 'Cancel adding a machine' : 'Add machine'}
+      </Button>
+      {isAdding && (
+        <div ref={addRef} className="settings-expanded px-(--layout-gutter) pb-(--layout-sm)">
+          <AddMachine
+            onAdd={async (conn, makeActive) => {
+              await onAddMachine(conn, makeActive);
+              setIsAdding(false);
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
+  return (
+    <nav
+      aria-label="Settings sections"
+      className={cn(
+        'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 pt-(--layout-sm) sm:w-80',
+        showPage && !needle && 'hidden sm:flex',
+        needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
+      )}
+    >
+      <div className="sticky top-0 z-10 bg-panel-2">
+        <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
+      </div>
+      {!needle && (
+        <>
+          {navGroup('Machines', machineList)}
+          {navGroup('Application', (
+            <>
+              {navItem('app:general')}
+              {navItem('app:diagnostics')}
+            </>
+          ))}
+        </>
+      )}
+    </nav>
+  );
+}
 
-  const appGeneral = (
+function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
+  const {
+    gateways, local, appearance, setAppearance, pref, themeSave, codeFontSave, fontSave, accentSave,
+    err, setErr, search, chooseTheme, thinkingSave, appRows, isEngineShown, shown, hasAppearance,
+    isAppEmpty,
+  } = model;
+  return (
     <>
       {err && (
         <div className="px-(--layout-gutter) py-(--layout-section)">
@@ -528,6 +654,21 @@ export function SettingsDialog({
       </div>
     </>
   );
+}
+
+function SettingsContent({ model, actions, title, machineAvailable, showIdentity }: {
+  model: SettingsDialogModel;
+  actions: HTMLDivElement | null;
+  title: string;
+  machineAvailable: boolean;
+  showIdentity: boolean;
+}) {
+  const {
+    primaryUrl, providerMachineUrl, providerId, onRename, onSelectAddress, contextSession,
+    speechPrefs, search, needle, changeSpeech, selected, page, setMachineGroups, diagOpen,
+    setDiagOpen, health, retry, hiddenMachines, shownMachines, isDiagnosticsShown,
+  } = model;
+  const appGeneral = <GeneralPreferences model={model} />;
   const appDiagnostics = isDiagnosticsShown && (
     <DiagnosticsPanel isOpen={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
   );
@@ -545,56 +686,10 @@ export function SettingsDialog({
       search={search}
     />
   );
-  const machineList = (
-    <>
-      {startOnMachines && !needle && local.engine && !isLocalPaired(gateways, local.gatewayId) && (
-        <div className="px-(--layout-gutter) py-(--layout-md)">
-          <ThisComputer engine={local.engine} isUpdateShown={false} {...ENGINE_VERBS}
-            onConnect={local.isGatewayOpen ? connectEngine : undefined} />
-        </div>
-      )}
-      <MachineRows
-        conns={gateways}
-        renderNavigation={machineNav}
-        health={health}
-        primaryUrl={primaryUrl}
-        onMakePrimary={onMakePrimary}
-        onForget={onRemove}
-      />
-      <Button
-        variant="plain"
-        className="rail-list-row session-row-height w-full text-left type-navigation-detail emphasis-label text-dialog-hint hover:text-accent-ink"
-        aria-expanded={isAdding}
-        onClick={() => {
-          setIsAdding((open) => !open);
-          clearSearchText();
-        }}
-      >
-        {isAdding ? <MinusIcon className="size-(--layout-icon) shrink-0" /> : <PlusIcon className="size-(--layout-icon) shrink-0" />}
-        {isAdding ? 'Cancel adding a machine' : 'Add machine'}
-      </Button>
-      {isAdding && (
-        <div ref={addRef} className="settings-expanded px-(--layout-gutter) pb-(--layout-sm)">
-          <AddMachine
-            onAdd={async (conn, makeActive) => {
-              await onAddMachine(conn, makeActive);
-              setIsAdding(false);
-            }}
-          />
-        </div>
-      )}
-    </>
-  );
-
   // A search shows every match at once: the machines with their open settings, then
   // this device's own rows. Without one, the page holds one section.
-  const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online';
-  const showIdentity = page === 'general' && hasIdentity;
-  const showPage = isPageShown && (machineAvailable || showIdentity);
-  const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const title = sectionTitle(page);
   const pageHeader = useMemo(() => ({ title, actions }), [title, actions]);
-  const content = needle ? (
+  return needle ? (
     <SettingsBandsOpen.Provider key="search" value>
       <div className="space-y-(--layout-sm)">
         {shownMachines.length > 0 && (
@@ -631,6 +726,42 @@ export function SettingsDialog({
       </SettingsPage.Provider>
     </SettingsBandsOpen.Provider>
   );
+}
+
+function SettingsBreadcrumb({ model, title, showPage }: { model: SettingsDialogModel; title: string; showPage: boolean }) {
+  const { needle, selected, page, setIsPageShown } = model;
+  return (
+    <span className="flex min-w-0 items-center gap-(--layout-gap)">
+      {showPage && !needle && (
+        <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
+          <ChevronIcon back className="mx-(--layout-pixel) size-3.5" />
+        </Button>
+      )}
+      <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
+        <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
+        {!needle && selected && !page.startsWith('app:') && (
+          <>
+            <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
+            <span className="shrink-0 text-dialog-hint">{' / '}</span>
+          </>
+        )}
+        <span aria-current="page" className="max-w-[65%] shrink-0 truncate emphasis-strong">{needle ? 'Search' : title}</span>
+      </Text>
+    </span>
+  );
+}
+
+export function SettingsDialog(props: SettingsDialogProps) {
+  const model = useSettingsDialog(props);
+  const {
+    notice, onDismissNotice, onClose, needle, selected, page, isPageShown, health, sectionTitle,
+    hasIdentity,
+  } = model;
+  const machineAvailable = !selected || page.startsWith('app:') || health[selected.url]?.state === 'online';
+  const showIdentity = page === 'general' && hasIdentity;
+  const showPage = isPageShown && (machineAvailable || showIdentity);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const title = sectionTitle(page);
 
   return (
     // The app's ONE dialog component, as a screen over the whole window: sections on
@@ -647,25 +778,7 @@ export function SettingsDialog({
             !showPage && 'max-sm:hidden',
           )} />
         }
-        band={(
-          <span className="flex min-w-0 items-center gap-(--layout-gap)">
-            {showPage && !needle && (
-              <Button size="icon" variant="ghost" className="sm:hidden" aria-label="All settings" onClick={() => setIsPageShown(false)}>
-                <ChevronIcon back className="mx-(--layout-pixel) size-3.5" />
-              </Button>
-            )}
-            <Text as="p" variant="label" className="flex min-w-0 overflow-hidden whitespace-pre rhythm-row">
-              <span className="shrink-0 text-dialog-hint">{'Settings / '}</span>
-              {!needle && selected && !page.startsWith('app:') && (
-                <>
-                  <span className="truncate text-dialog-hint">{machineLabel(selected)}</span>
-                  <span className="shrink-0 text-dialog-hint">{' / '}</span>
-                </>
-              )}
-              <span aria-current="page" className="max-w-[65%] shrink-0 truncate emphasis-strong">{needle ? 'Search' : title}</span>
-            </Text>
-          </span>
-        )}
+        band={<SettingsBreadcrumb model={model} title={title} showPage={showPage} />}
       >
         {notice && (
           <Alert variant="destructive" dismiss={onDismissNotice ? { label: 'Dismiss', onClick: onDismissNotice } : undefined}>
@@ -673,29 +786,7 @@ export function SettingsDialog({
           </Alert>
         )}
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <nav
-            aria-label="Settings sections"
-            className={cn(
-              'flex min-h-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-panel-2 pt-(--layout-sm) sm:w-80',
-              showPage && !needle && 'hidden sm:flex',
-              needle && 'shrink-0 sm:flex-1 sm:shrink-0 sm:flex-none',
-            )}
-          >
-            <div className="sticky top-0 z-10 bg-panel-2">
-              <SettingsSearch inputRef={searchInput} value={search} onChange={setSearch} onClear={clearSearch} shortcut />
-            </div>
-            {!needle && (
-              <>
-                {navGroup('Machines', machineList)}
-                {navGroup('Application', (
-                  <>
-                    {navItem('app:general')}
-                    {navItem('app:diagnostics')}
-                  </>
-                ))}
-              </>
-            )}
-          </nav>
+          <SettingsNavigation model={model} showPage={showPage} />
           <main
             aria-label={needle ? 'Search results' : title}
             className={cn(
@@ -703,7 +794,15 @@ export function SettingsDialog({
               !showPage && !needle && 'hidden sm:block',
             )}
           >
-            <div className="mx-auto w-full max-w-4xl">{content}</div>
+            <div className="mx-auto w-full max-w-4xl">
+              <SettingsContent
+                model={model}
+                actions={actions}
+                title={title}
+                machineAvailable={machineAvailable}
+                showIdentity={showIdentity}
+              />
+            </div>
           </main>
         </div>
       </DialogContent>

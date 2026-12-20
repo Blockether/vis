@@ -2,10 +2,11 @@
 
 React Doctor 0.9.23 reported 250 findings in the working tree based on
 `9dcdade5c`. The [review ledger](companion-react-doctor.csv) records each
-finding. The final full scan of the code in this change reported 92.
-Both scans used the existing rule configuration.
+finding. The first pass left 92 findings at `78578c91a`. After the
+component splits, the full scan covered 543 files and reported zero.
+All three scans used the same rule configuration.
 
-| Initial assessment | Before | Cleared | Still reported |
+| Initial assessment | Before | Cleared in first pass | Cleared in second pass |
 | --- | ---: | ---: | ---: |
 | Risk to behavior | 30 | 29 | 1 |
 | Maintenance or performance debt | 173 | 95 | 78 |
@@ -20,7 +21,7 @@ measure diagnostics. They do not measure unique bugs or time saved.
 
 Paths start at `apps/vis-companion`. Original line numbers include local
 work on dictation and the team preview. The remaining line points into
-the checked-in version. An empty cell means the finding cleared.
+`78578c91a`. An empty cell means the first pass cleared the finding.
 The review matched file, rule and function or call site. Source hashes
 change when the body of a function changes. The ledger has no role in lint.
 
@@ -33,22 +34,35 @@ change when the body of a function changes. The ledger has no role in lint.
 - Replacing the voice activity callback cancelled a pending connection.
   The panel now tracks the gateway and session separately from the callback.
   It reports activity changes without following every microphone update.
-  This is the one original risk still flagged. The rule detects a callback
-  in an effect even after the test for the interrupted start passes.
+  The voice owner now publishes activity transitions directly.
+- A speech frame can hold a snapshot that needs another request followed
+  by the final result. A test checks that the snapshot lands first.
 
-## What remains
+## How to use the rules
 
-49 findings concern control flow and 14 concern component size.
-These groups overlap. Start with transcript paging and search in
-`SessionScreen`, then gateway recovery in `App` and row selection in
-`ProjectGroup`. Keep tests for scroll position, focus, cancellation
-and unchanged row renders alongside each extraction.
+Keep the full scan in `npm run lint`. It fails on any reported finding,
+a partial scan or inconsistent counts. The React Doctor baseline and its
+update command are gone. Fast Refresh has its own check and inventory.
 
-Review the remaining effect and timing rules against the behavior they
-protect. Stream events must be consumed in order. A disclosure changes
-the position of adjacent rows as it opens. A transform alone would leave
-the surrounding layout unchanged.
+Size and complexity flagged 14 and 49 sites in the second pass. These
+counts overlap. Use them to find responsibilities that can move together.
+For example, the session screen now delegates paging, following the
+transcript and voice capture. The app shell separates gateway connections
+from navigation. Project groups separate page reads from selection and
+commands. Check focus, scroll position, subscriptions and request order
+when moving code between hooks.
 
-Keep the baseline until the full scan is empty. Then remove its reader,
-update command and JSON file together. Keep the checks for partial scans
-and fail lint on any diagnostic.
+Timing warnings need a test of the browser behavior. A diff must mount
+the selected rows before native copy. Prose needs the original line boxes
+before it can justify them. Both still use synchronous React commits.
+A fold animates its block size so adjacent rows move with it. This still
+costs layout. A clean scan does not measure frame time.
+
+## Design checks
+
+React Doctor cannot tell which spacing and type roles Vis uses. The same
+lint command runs the layout, typography, color, icon control and theme
+surface tests. They check source patterns, including unknown tokens, local
+sizes, state-dependent weights and nested gutters. They cannot infer every
+computed class or measured dimension. Run `npm run test:spacing` for the
+rendered transcript at phone, tablet and desktop widths.

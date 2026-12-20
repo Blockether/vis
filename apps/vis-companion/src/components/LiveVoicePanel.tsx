@@ -31,6 +31,7 @@ import {
   isLiveVoiceOf,
   updateLiveVoice,
   useLiveVoice,
+  watchVoiceActivity,
 } from '../lib/live-voice-owner';
 
 const VOICE_ELSEWHERE = 'Hands-free voice is live in another session. End it there first.';
@@ -90,7 +91,9 @@ export function LiveVoicePanel({
   const reportActivity = useEffectEvent(onActive);
   // Only a pending start ends with the screen. A started voice belongs to the device.
   useEffect(() => {
+    const stop = watchVoiceActivity(client.base, sid, reportActivity);
     return () => {
+      stop();
       attempt.current += 1;
       pending.current = false;
       reportActivity(false);
@@ -101,9 +104,6 @@ export function LiveVoicePanel({
     // A lock-screen control can mute. A retry starts with the same microphone state.
     if (active && view) muted.current = view.muted;
   }, [active, view]);
-  useEffect(() => {
-    if (active != null) reportActivity(active);
-  }, [active]);
   const start = useCallback(async () => {
     if (disabled || pending.current) return;
     const other = currentLiveVoice();
@@ -254,6 +254,60 @@ export function LiveVoicePanelContent({
   onAllowMobileTest?: (allowed: boolean) => void;
 }) {
   const [menu, setMenu] = useState<MenuPosition | null>(null);
+  const { status, stopped, cancelTarget, face, details, live, stoppable } = voicePresentation({ connecting, view, reason });
+  const actions = status && face && (
+    <VoiceActions {...{
+      toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
+      onOutputMute, cancelTarget, onCancelTask,
+    }} />
+  );
+  if (toolbar && status && face) {
+    return (
+      <>
+        {createPortal(actions, toolbar)}
+        {view?.message && <p role="status" className="type-detail">{view.message}</p>}
+      </>
+    );
+  }
+  return (
+    <section
+      aria-label="Hands-free voice"
+      className="px-(--layout-md) py-(--layout-xs) face-app"
+    >
+      {face && (
+        <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
+          <face.Icon className={`size-4 shrink-0 ${face.ink}`} />
+          <div role="status" className="min-w-0 flex-1">
+            <p className={`type-detail emphasis-strong ${face.ink}`}>{face.title}</p>
+            {details.length > 0 && (
+              <p className="flex flex-wrap gap-x-(--layout-md) type-detail text-muted">
+                {details.map((detail) => (
+                  <span key={detail}>{detail}</span>
+                ))}
+              </p>
+            )}
+          </div>
+          {actions}
+          {stopped && onDismiss && (
+            <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-(--layout-xs)" onClick={onDismiss}>
+              <CloseIcon className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      )}
+      <VoiceNotices {...{
+        view, reason, status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
+        disabled, onStart,
+      }} />
+    </section>
+  );
+}
+
+function voicePresentation({ connecting, view, reason }: {
+  connecting: boolean;
+  view: LiveVoiceView | null;
+  reason: string | null;
+}) {
   const status = connecting
     ? ({ state: 'connecting', muted: false, speaking: false, task: null } as const)
     : view
@@ -300,7 +354,30 @@ export function LiveVoicePanelContent({
   const live = status !== null && status.state !== 'connecting';
   const stoppable =
     live && !view?.outputMuted && (output === 'playing' || output === 'committed' || output === 'synthesizing');
-  const actions = status && face && (
+  return { status, stopped, cancelTarget, face, details, live, stoppable };
+}
+
+function VoiceActions({
+  toolbar, face, details, live, status, onMute, stoppable, onStopSpeech, onEnd, menu, setMenu, view,
+  onOutputMute, cancelTarget, onCancelTask,
+}: {
+  toolbar: Element | null | undefined;
+  face: NonNullable<ReturnType<typeof voicePresentation>['face']>;
+  details: string[];
+  live: boolean;
+  status: NonNullable<ReturnType<typeof voicePresentation>['status']>;
+  onMute: (muted: boolean) => void;
+  stoppable: boolean;
+  onStopSpeech: () => void;
+  onEnd: () => void;
+  menu: MenuPosition | null;
+  setMenu: React.Dispatch<React.SetStateAction<MenuPosition | null>>;
+  view: LiveVoiceView | null;
+  onOutputMute: (muted: boolean) => void;
+  cancelTarget: string | null;
+  onCancelTask: (turnId: string) => void;
+}) {
+  return (
     <div className="flex shrink-0 items-center gap-(--layout-lg)">
       {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
       {live ? (
@@ -325,6 +402,68 @@ export function LiveVoicePanelContent({
       <Button size="icon" variant="ghost" className="text-err-ink" aria-label="End voice mode" onClick={onEnd}>
         <CloseIcon />
       </Button>
+      <VoiceOptions {...{ live, menu, setMenu, view, onOutputMute, cancelTarget, onCancelTask }} />
+    </div>
+  );
+}
+
+function VoiceNotices({
+  view, reason, status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss,
+  disabled, onStart,
+}: {
+  view: LiveVoiceView | null;
+  reason: string | null;
+  status: ReturnType<typeof voicePresentation>['status'];
+  face: ReturnType<typeof voicePresentation>['face'];
+  stopped: boolean;
+  mobile: boolean;
+  allowMobileTest: boolean;
+  onAllowMobileTest: ((allowed: boolean) => void) | undefined;
+  onDismiss: (() => void) | undefined;
+  disabled: boolean;
+  onStart: () => void;
+}) {
+  return (
+    <>
+      {view?.transcript && (
+        <p
+          aria-label={view.final ? 'Final transcript' : 'Provisional transcript'}
+          className={`mt-(--layout-xs) truncate type-copy ${view.final ? '' : 'text-muted'}`}
+        >
+          {view.transcript}
+        </p>
+      )}
+      {reason && (
+        <p role="status" className="mt-(--layout-xs) type-detail">
+          {reason}
+        </p>
+      )}
+      {view?.message && (
+        <p role="status" className="mt-(--layout-xs) type-detail">
+          {view.message}
+        </p>
+      )}
+      {view && !status && !view.reconciled && (
+        <p role="status" className="mt-(--layout-xs) type-detail text-muted">
+          Check the session before repeating a request. Its admission may be uncertain.
+        </p>
+      )}
+      <VoiceConsent {...{ status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }} />
+    </>
+  );
+}
+
+function VoiceOptions({ live, menu, setMenu, view, onOutputMute, cancelTarget, onCancelTask }: {
+  live: boolean;
+  menu: MenuPosition | null;
+  setMenu: React.Dispatch<React.SetStateAction<MenuPosition | null>>;
+  view: LiveVoiceView | null;
+  onOutputMute: (muted: boolean) => void;
+  cancelTarget: string | null;
+  onCancelTask: (turnId: string) => void;
+}) {
+  return (
+    <>
       {live && (
         <>
           <Button
@@ -363,65 +502,23 @@ export function LiveVoicePanelContent({
           )}
         </>
       )}
-    </div>
+    </>
   );
-  if (toolbar && status && face) {
-    return (
-      <>
-        {createPortal(actions, toolbar)}
-        {view?.message && <p role="status" className="type-detail">{view.message}</p>}
-      </>
-    );
-  }
+}
+
+function VoiceConsent({ status, face, stopped, mobile, allowMobileTest, onAllowMobileTest, onDismiss, disabled, onStart }: {
+  status: ReturnType<typeof voicePresentation>['status'];
+  face: ReturnType<typeof voicePresentation>['face'];
+  stopped: boolean;
+  mobile: boolean;
+  allowMobileTest: boolean;
+  onAllowMobileTest: ((allowed: boolean) => void) | undefined;
+  onDismiss: (() => void) | undefined;
+  disabled: boolean;
+  onStart: () => void;
+}) {
   return (
-    <section
-      aria-label="Hands-free voice"
-      className="px-(--layout-md) py-(--layout-xs) face-app"
-    >
-      {face && (
-        <div className="flex min-h-11 items-center gap-(--layout-gap) mouse:min-h-7">
-          <face.Icon className={`size-4 shrink-0 ${face.ink}`} />
-          <div role="status" className="min-w-0 flex-1">
-            <p className={`type-detail emphasis-strong ${face.ink}`}>{face.title}</p>
-            {details.length > 0 && (
-              <p className="flex flex-wrap gap-x-(--layout-md) type-detail text-muted">
-                {details.map((detail) => (
-                  <span key={detail}>{detail}</span>
-                ))}
-              </p>
-            )}
-          </div>
-          {actions}
-          {stopped && onDismiss && (
-            <Button size="icon" aria-label="Close voice panel" variant="ghost" align="trailing" className="-mt-(--layout-xs)" onClick={onDismiss}>
-              <CloseIcon className="size-3.5" />
-            </Button>
-          )}
-        </div>
-      )}
-      {view?.transcript && (
-        <p
-          aria-label={view.final ? 'Final transcript' : 'Provisional transcript'}
-          className={`mt-(--layout-xs) truncate type-copy ${view.final ? '' : 'text-muted'}`}
-        >
-          {view.transcript}
-        </p>
-      )}
-      {reason && (
-        <p role="status" className="mt-(--layout-xs) type-detail">
-          {reason}
-        </p>
-      )}
-      {view?.message && (
-        <p role="status" className="mt-(--layout-xs) type-detail">
-          {view.message}
-        </p>
-      )}
-      {view && !status && !view.reconciled && (
-        <p role="status" className="mt-(--layout-xs) type-detail text-muted">
-          Check the session before repeating a request. Its admission may be uncertain.
-        </p>
-      )}
+    <>
       {!status && (
         <div className={face ? 'mt-(--layout-sm)' : ''}>
           {!stopped && <p className="mb-(--layout-xs) type-detail">Start hands-free voice? Your microphone stays on across chats until you mute or end voice.</p>}
@@ -445,6 +542,6 @@ export function LiveVoicePanelContent({
           </Button>
         </div>
       )}
-    </section>
+    </>
   );
 }

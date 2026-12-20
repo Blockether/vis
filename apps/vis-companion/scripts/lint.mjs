@@ -3,14 +3,15 @@
 // command fails when one check fails.
 import { spawn } from 'node:child_process';
 
-const CHECKS = ['layout-lint', 'react-compiler-lint', 'react-doctor-lint', 'surface-lint', 'refresh-lint'];
+const CHECKS = ['design-lint', 'react-compiler-lint', 'react-doctor-lint', 'surface-lint', 'refresh-lint'];
 
 const results = await Promise.all(
   CHECKS.map(
     (check) =>
       new Promise((resolve) => {
-        const args = check === 'layout-lint'
-          ? ['node_modules/vitest/vitest.mjs', 'run', '--project', 'unit', 'src/layout.test.ts']
+        const args = check === 'design-lint'
+          ? ['node_modules/vitest/vitest.mjs', 'run', '--project', 'unit', 'src/layout.test.ts',
+              'src/typography.test.ts', 'src/colors.test.ts', 'src/icon-controls.test.ts', 'src/theme-surfaces.test.ts']
           : [new URL(`./${check}.mjs`, import.meta.url).pathname];
         const child = spawn(process.execPath, args, {
           stdio: ['ignore', 'pipe', 'pipe'],

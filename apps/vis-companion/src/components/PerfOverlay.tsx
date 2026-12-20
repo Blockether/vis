@@ -241,196 +241,21 @@ export function PerfOverlay({
       }`}
       style={anchor ? { left: anchor.left, top: anchor.top } : undefined}
     >
-      <header className="flex shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-md) mouse:gap-y-(--layout-gap)">
-        {open ? <h2 className="min-w-0 flex-1 emphasis-strong">Memory</h2> : null}
-        {/* Keep the same button mounted so one tap cannot collapse and reopen it. */}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className={`inline-flex max-w-full items-center justify-center mouse:order-last ${
-            // A closed dot still needs a 44px touch target; a pointer keeps the small face.
-            open ? '' : 'min-w-11 mouse:min-w-0'
-          }`}
-          aria-label={open ? 'Minimize memory overlay' : summary}
-          title={open ? undefined : summary}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? (
-            <span className="inline-flex items-center gap-(--layout-gap)">
-              <MinusIcon className="size-5 mouse:size-4" />
-              <span>Minimize</span>
-            </span>
-          ) : (
-            // Closed, the overlay is only a dot: the figures wait behind a click.
-            <DotIcon className="size-2.5" />
-          )}
-        </Button>
-        {open ? (
-          <div className="flex w-full flex-wrap gap-(--layout-md) mouse:w-auto mouse:gap-(--layout-gap)">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
-              {metric === 'bytes' ? 'Show items' : 'Show bytes'}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() =>
-                setBaseline({
-                  heap,
-                  nodes: report.domNodes,
-                  listeners: report.listeners.live,
-                  groups: new Map(report.listeners.groups.map((group) => [groupKey(group), group.live])),
-                })
-              }
-            >
-              Set baseline
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                void navigator.clipboard?.writeText(JSON.stringify(read(), null, 2)).then(() => setCopied(true));
-              }}
-            >
-              {copied ? 'Copied' : 'Copy report'}
-            </Button>
-            {turnOff ? (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setTurnOffFailed(!turnOff())}>
-                Turn off
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        {open && turnOffFailed ? (
-          <div className="w-full">
-            <Alert variant="destructive">This device did not save the setting.</Alert>
-          </div>
-        ) : null}
-      </header>
+      <MemoryHeading {...{
+        open, summary, setOpen, setMetric, metric, setBaseline, heap, report, read, setCopied, copied,
+        turnOff, setTurnOffFailed, turnOffFailed,
+      }} />
 
       {open ? (
         <div role="region" aria-label="Memory details" tabIndex={0} className="min-h-0 flex-1 space-y-(--layout-sm) overflow-auto overscroll-contain">
-          <div className="grid grid-cols-4 gap-(--layout-xs)">
-            <Figure
-              label="JS heap"
-              value={heap === null ? 'Not reported' : formatBytes(heap)}
-              delta={baseline?.heap != null && heap !== null ? `${heap >= baseline.heap ? '+' : '−'}${formatBytes(Math.abs(heap - baseline.heap))}` : undefined}
-            />
-            <Figure
-              label="Elements"
-              value={report.domNodes.toLocaleString()}
-              delta={baseline ? signed(report.domNodes - baseline.nodes) : undefined}
-            />
-            <Figure
-              label="Listeners"
-              value={report.listeners.live.toLocaleString()}
-              delta={baseline ? signed(report.listeners.live - baseline.listeners) : undefined}
-            />
-            <Figure label="On removed elements" value={report.listeners.detached.toLocaleString()} warn={report.listeners.detached > 0} />
-            <Figure label="Intervals" value={report.intervals.live.toLocaleString()} />
-            <Figure label="Pending timeouts" value={report.timeouts.pending.toLocaleString()} />
-            <Figure
-              label="Observed elements"
-              value={report.observers.reduce((sum, entry) => sum + entry.targets, 0).toLocaleString()}
-              delta={(() => {
-                const lost = report.observers.reduce((sum, entry) => sum + entry.detached, 0);
-                return lost ? `${lost} removed` : undefined;
-              })()}
-              warn={report.observers.some((entry) => entry.detached > 0)}
-            />
-            <Figure
-              label="Object URLs"
-              value={report.objectUrls.live.toLocaleString()}
-              delta={report.objectUrls.bytes ? formatBytes(report.objectUrls.bytes) : undefined}
-            />
-          </div>
+          <MemoryCounters {...{ heap, baseline, report }} />
 
           {heapTrend.length > 1 ? <Trend values={heapTrend} label="JS heap trend" /> : null}
           {history.length > 1 ? <Trend values={history.map((sample) => sample.listeners)} label="Listener trend" /> : null}
 
-          <div className="overflow-auto">
-            <table className="w-full border-collapse" aria-label="Memory by session">
-              <caption className="pb-(--layout-xs) text-left text-muted">
-                What each cache holds per session ({metric === 'bytes' ? 'approximate bytes' : 'items'})
-                {heatmap.hidden ? `, ${heatmap.hidden} lighter ${heatmap.hidden === 1 ? 'session' : 'sessions'} not shown` : ''}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-left">
-                    Session
-                  </th>
-                  {heatmap.columns.map((column) => (
-                    <th key={column} scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right">
-                      {column}
-                    </th>
-                  ))}
-                  <th scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right">
-                    Total
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {heatmap.rows.map((row) => (
-                  <HeatRowView
-                    key={row.session}
-                    row={row}
-                    columns={heatmap.columns}
-                    peak={heatmap.peak}
-                    metric={metric}
-                    current={row.session === current}
-                  />
-                ))}
-                {heatmap.machine.total > 0 ? (
-                  <HeatRowView row={heatmap.machine} columns={heatmap.columns} peak={heatmap.peak} metric={metric} current={false} />
-                ) : null}
-              </tbody>
-            </table>
-          </div>
+          <MemoryTable {...{ metric, heatmap, current }} />
 
-          {baseline ? (
-            <div>
-              <h3 className="emphasis-strong">Listeners added since the baseline</h3>
-              {deltas.length ? (
-                <ul>
-                  {deltas.map(({ group, delta }) => (
-                    <li key={groupKey(group)} className="truncate" title={group.site}>
-                      <span className="text-err">+{delta}</span> {group.target} · {group.type} · {group.site}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-muted">None</p>
-              )}
-            </div>
-          ) : (
-            <p className="text-muted">Set a baseline, use the app, then look here for what kept growing.</p>
-          )}
-
-          <div>
-            <h3 className="emphasis-strong">Top listener sources</h3>
-            <ul>
-              {report.listeners.groups.slice(0, 6).map((group) => (
-                <li key={groupKey(group)} className="truncate" title={group.site}>
-                  {group.live} · {group.target} · {group.type} · {group.site}
-                </li>
-              ))}
-            </ul>
-          </div>
-          {report.intervals.sites.length ? (
-            <div>
-              <h3 className="emphasis-strong">Intervals</h3>
-              <ul>
-                {report.intervals.sites.slice(0, 6).map((entry) => (
-                  <li key={entry.site} className="truncate" title={entry.site}>
-                    {entry.live} · {entry.site}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          <MemoryChanges {...{ baseline, deltas, report }} />
         </div>
       ) : null}
     </section>
@@ -449,4 +274,238 @@ export function mountPerfOverlay(): void {
     'pointer-events-none fixed inset-0 z-[2147483000] flex items-center justify-end pb-(--layout-safe-bottom-plus-sm) pl-(--layout-safe-left-plus-sm) pr-(--layout-safe-right-plus-sm) pt-(--layout-safe-top-plus-sm)';
   document.body.append(host);
   createRoot(host).render(<PerfOverlay />);
+}
+
+function MemoryHeading({
+  open, summary, setOpen, setMetric, metric, setBaseline, heap, report, read, setCopied, copied,
+  turnOff, setTurnOffFailed, turnOffFailed,
+}: {
+  open: boolean;
+  summary: string;
+  setOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setMetric: React.Dispatch<React.SetStateAction<HeatMetric>>;
+  metric: HeatMetric;
+  setBaseline: React.Dispatch<React.SetStateAction<Baseline | null>>;
+  heap: number | null;
+  report: PerfReport;
+  read: () => PerfReport;
+  setCopied: React.Dispatch<React.SetStateAction<boolean>>;
+  copied: boolean;
+  turnOff: (() => boolean) | null;
+  setTurnOffFailed: React.Dispatch<React.SetStateAction<boolean>>;
+  turnOffFailed: boolean;
+}) {
+  return (
+    <header className="flex shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-md) mouse:gap-y-(--layout-gap)">
+      {open ? <h2 className="min-w-0 flex-1 emphasis-strong">Memory</h2> : null}
+      {/* Keep the same button mounted so one tap cannot collapse and reopen it. */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={`inline-flex max-w-full items-center justify-center mouse:order-last ${
+          // A closed dot still needs a 44px touch target; a pointer keeps the small face.
+          open ? '' : 'min-w-11 mouse:min-w-0'
+        }`}
+        aria-label={open ? 'Minimize memory overlay' : summary}
+        title={open ? undefined : summary}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? (
+          <span className="inline-flex items-center gap-(--layout-gap)">
+            <MinusIcon className="size-5 mouse:size-4" />
+            <span>Minimize</span>
+          </span>
+        ) : (
+          // Closed, the overlay is only a dot: the figures wait behind a click.
+          <DotIcon className="size-2.5" />
+        )}
+      </Button>
+      {open ? (
+        <div className="flex w-full flex-wrap gap-(--layout-md) mouse:w-auto mouse:gap-(--layout-gap)">
+          <Button type="button" variant="ghost" size="sm" onClick={() => setMetric(metric === 'bytes' ? 'entries' : 'bytes')}>
+            {metric === 'bytes' ? 'Show items' : 'Show bytes'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              setBaseline({
+                heap,
+                nodes: report.domNodes,
+                listeners: report.listeners.live,
+                groups: new Map(report.listeners.groups.map((group) => [groupKey(group), group.live])),
+              })
+            }
+          >
+            Set baseline
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              void navigator.clipboard?.writeText(JSON.stringify(read(), null, 2)).then(() => setCopied(true));
+            }}
+          >
+            {copied ? 'Copied' : 'Copy report'}
+          </Button>
+          {turnOff ? (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setTurnOffFailed(!turnOff())}>
+              Turn off
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {open && turnOffFailed ? (
+        <div className="w-full">
+          <Alert variant="destructive">This device did not save the setting.</Alert>
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
+function MemoryCounters({ heap, baseline, report }: {
+  heap: number | null;
+  baseline: Baseline | null;
+  report: PerfReport;
+}) {
+  return (
+    <div className="grid grid-cols-4 gap-(--layout-xs)">
+      <Figure
+        label="JS heap"
+        value={heap === null ? 'Not reported' : formatBytes(heap)}
+        delta={baseline?.heap != null && heap !== null ? `${heap >= baseline.heap ? '+' : '−'}${formatBytes(Math.abs(heap - baseline.heap))}` : undefined}
+      />
+      <Figure
+        label="Elements"
+        value={report.domNodes.toLocaleString()}
+        delta={baseline ? signed(report.domNodes - baseline.nodes) : undefined}
+      />
+      <Figure
+        label="Listeners"
+        value={report.listeners.live.toLocaleString()}
+        delta={baseline ? signed(report.listeners.live - baseline.listeners) : undefined}
+      />
+      <Figure label="On removed elements" value={report.listeners.detached.toLocaleString()} warn={report.listeners.detached > 0} />
+      <Figure label="Intervals" value={report.intervals.live.toLocaleString()} />
+      <Figure label="Pending timeouts" value={report.timeouts.pending.toLocaleString()} />
+      <Figure
+        label="Observed elements"
+        value={report.observers.reduce((sum, entry) => sum + entry.targets, 0).toLocaleString()}
+        delta={(() => {
+          const lost = report.observers.reduce((sum, entry) => sum + entry.detached, 0);
+          return lost ? `${lost} removed` : undefined;
+        })()}
+        warn={report.observers.some((entry) => entry.detached > 0)}
+      />
+      <Figure
+        label="Object URLs"
+        value={report.objectUrls.live.toLocaleString()}
+        delta={report.objectUrls.bytes ? formatBytes(report.objectUrls.bytes) : undefined}
+      />
+    </div>
+  );
+}
+
+function MemoryTable({ metric, heatmap, current }: {
+  metric: HeatMetric;
+  heatmap: ReturnType<typeof buildHeatmap>;
+  current: string | null;
+}) {
+  return (
+    <div className="overflow-auto">
+      <table className="w-full border-collapse" aria-label="Memory by session">
+        <caption className="pb-(--layout-xs) text-left text-muted">
+          What each cache holds per session ({metric === 'bytes' ? 'approximate bytes' : 'items'})
+          {heatmap.hidden ? `, ${heatmap.hidden} lighter ${heatmap.hidden === 1 ? 'session' : 'sessions'} not shown` : ''}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-left">
+              Session
+            </th>
+            {heatmap.columns.map((column) => (
+              <th key={column} scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right">
+                {column}
+              </th>
+            ))}
+            <th scope="col" className="border border-edge px-(--layout-compact) py-(--layout-hairline) text-right">
+              Total
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {heatmap.rows.map((row) => (
+            <HeatRowView
+              key={row.session}
+              row={row}
+              columns={heatmap.columns}
+              peak={heatmap.peak}
+              metric={metric}
+              current={row.session === current}
+            />
+          ))}
+          {heatmap.machine.total > 0 ? (
+            <HeatRowView row={heatmap.machine} columns={heatmap.columns} peak={heatmap.peak} metric={metric} current={false} />
+          ) : null}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MemoryChanges({ baseline, deltas, report }: {
+  baseline: Baseline | null;
+  deltas: { group: ListenerGroupReport; delta: number; }[];
+  report: PerfReport;
+}) {
+  return (
+    <>
+      {baseline ? (
+        <div>
+          <h3 className="emphasis-strong">Listeners added since the baseline</h3>
+          {deltas.length ? (
+            <ul>
+              {deltas.map(({ group, delta }) => (
+                <li key={groupKey(group)} className="truncate" title={group.site}>
+                  <span className="text-err">+{delta}</span> {group.target} · {group.type} · {group.site}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted">None</p>
+          )}
+        </div>
+      ) : (
+        <p className="text-muted">Set a baseline, use the app, then look here for what kept growing.</p>
+      )}
+
+      <div>
+        <h3 className="emphasis-strong">Top listener sources</h3>
+        <ul>
+          {report.listeners.groups.slice(0, 6).map((group) => (
+            <li key={groupKey(group)} className="truncate" title={group.site}>
+              {group.live} · {group.target} · {group.type} · {group.site}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {report.intervals.sites.length ? (
+        <div>
+          <h3 className="emphasis-strong">Intervals</h3>
+          <ul>
+            {report.intervals.sites.slice(0, 6).map((entry) => (
+              <li key={entry.site} className="truncate" title={entry.site}>
+                {entry.live} · {entry.site}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </>
+  );
 }

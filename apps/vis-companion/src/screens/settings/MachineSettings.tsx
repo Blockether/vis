@@ -548,7 +548,7 @@ export function settingTree(toggle: Toggle, render: (toggle: Toggle) => ReactNod
 }
 
 /** The machine and scoped dialogs share the value row; only scopes can inherit. */
-export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPick, onInherit, onRemove, onOpenSettings }: {
+type SettingRowProps = {
   toggle: Toggle;
   /** The gateway's refusal of this row's last write, for an editor that shows it in place. */
   error?: string | null;
@@ -563,7 +563,9 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   onRemove?: () => Promise<boolean>;
   /** Opens the settings that decide a read-only inherited row. */
   onOpenSettings?: (where: SettingDecidedIn) => void;
-}) {
+};
+
+function useSettingEditor({ toggle, busy, preview, head, error, onToggle, onPick, onInherit, onRemove, onOpenSettings }: SettingRowProps) {
   const feedback = useSaveStatus();
   const { status, setStatus } = feedback;
   const track = async (write: () => Promise<boolean>) => {
@@ -588,54 +590,105 @@ export function SettingRow({ toggle, busy, preview, head, error, onToggle, onPic
   // Only the target that holds the value can remove it.
   const isOwnSecret = isSecret
     && (toggle.is_override === true || (toggle.is_set === true && toggle.source === (toggle.scope ?? 'global')));
+
+  return {
+    toggle, busy, preview, head, error, onToggle, onInherit, onOpenSettings, feedback, status,
+    track, pick, remove, lock, state, isSecret, isOwnSecret,
+  };
+}
+
+type SettingEditorModel = ReturnType<typeof useSettingEditor>;
+
+function SettingLabel({ model }: { model: SettingEditorModel }) {
+  const { toggle, head, status } = model;
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center">
+        {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
+        {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
+        <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
+        <SaveIndicator status={status} label={toggle.label} />
+        {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
+        {toggle.is_experimental && (
+          <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
+        )}
+        <SettingTag />
+        {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
+      </div>
+    </div>
+  );
+}
+
+function SettingControl({ model }: { model: SettingEditorModel }) {
+  const {
+    toggle, busy, preview, error, onToggle, onInherit, feedback, status, track, pick, remove, lock,
+    isSecret, isOwnSecret,
+  } = model;
+  if (isSecret) {
+    return (
+      <SecretSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null}
+        feedback={feedback} onSave={pick} onRemove={isOwnSecret && remove ? () => track(remove) : undefined} />
+    );
+  }
+  if (toggle.editor === 'presets') {
+    return (
+      <PresetsField toggle={toggle} busy={busy} disabled={lock !== null} error={error} status={status} onSave={pick} />
+    );
+  }
+  if (toggle.editor === 'models') {
+    return (
+      <ModelsField asPanel={!onInherit} toggle={toggle} busy={busy} disabled={lock !== null} status={status} onSave={pick} />
+    );
+  }
+  if (toggle.type === 'string') {
+    return (
+      <StringSetting key={`${toggle.id}:${toggle.value}`} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
+    );
+  }
+  if (toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object') {
+    return (
+      <ValueSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
+    );
+  }
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter)">
+      <SettingLabel model={model} />
+      {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />}
+      {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />}
+    </div>
+  );
+}
+
+function SettingScope({ model }: { model: SettingEditorModel }) {
+  const { toggle, busy, onInherit, onOpenSettings, track, lock, isSecret } = model;
+  return (
+    <>
+      {toggle.decided_in && onOpenSettings && (
+        <div className="flex justify-end px-(--layout-gutter) pb-(--layout-sm)">
+          <Button variant="outline" size="panel" onClick={() => onOpenSettings(toggle.decided_in!)}>
+            Open {scopeTitle(toggle.decided_in.scope)} settings
+          </Button>
+        </div>
+      )}
+      {onInherit && toggle.is_override && !toggle.decided_in && (
+        <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) pb-(--layout-sm)">
+          <Text variant="description">Set here</Text>
+          {/* A secret row removes its own value with a confirmed Remove instead. */}
+          {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={() => void track(onInherit)}>Use inherited value</Button>}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function SettingRow(props: SettingRowProps) {
+  const model = useSettingEditor(props);
+  const { state } = model;
   return (
     <SettingState.Provider value={state}>
       <div>
-        {isSecret ? (
-          <SecretSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null}
-            feedback={feedback} onSave={pick} onRemove={isOwnSecret && remove ? () => track(remove) : undefined} />
-        ) : toggle.editor === 'presets' ? (
-          <PresetsField toggle={toggle} busy={busy} disabled={lock !== null} error={error} status={status} onSave={pick} />
-        ) : toggle.editor === 'models' ? (
-          <ModelsField asPanel={!onInherit} toggle={toggle} busy={busy} disabled={lock !== null} status={status} onSave={pick} />
-        ) : toggle.type === 'string' ? (
-          <StringSetting key={`${toggle.id}:${toggle.value}`} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
-        ) : toggle.type === 'number' || toggle.type === 'array' || toggle.type === 'object' ? (
-          <ValueSetting key={toggle.id} toggle={toggle} busy={busy} disabled={lock !== null} feedback={feedback} onSave={pick} />
-        ) : (
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] min-h-(--layout-row) items-center gap-x-(--layout-gap) gap-y-(--layout-xs) px-(--layout-gutter)">
-            <div className="min-w-0">
-              <div className="flex items-center">
-                {toggle.id === 'speech_model_memory' && <MemoryIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
-                {toggle.id === 'speech_preload_model' && <FastIcon className="mr-(--layout-gap) size-4 text-dialog-hint" />}
-                <Text as={head ? (head.level === 4 ? 'h4' : head.level === 5 ? 'h5' : 'h6') : 'p'} id={head?.id} variant={head ? 'heading' : 'label'} className="min-w-0 break-words">{toggle.label}</Text>
-                <SaveIndicator status={status} label={toggle.label} />
-                {!head && <SettingInfo label={toggle.label} hint={toggle.description} />}
-                {toggle.is_experimental && (
-                  <span className="ml-(--layout-sm) bg-thinking-surface px-(--layout-xs) face-app type-settings-detail text-warn">Experimental</span>
-                )}
-                <SettingTag />
-                {head?.scope && <Text variant="meta" className="ms-auto">{head.scope}</Text>}
-              </div>
-            </div>
-            {toggle.type === 'boolean' && <Switch className="self-center" label={toggle.label} checked={typeof preview === 'boolean' ? preview : !!toggle.enabled} isBusy={busy} disabled={busy || lock !== null} onCheckedChange={() => void track(onToggle)} />}
-            {toggle.type === 'enum' && <EnumSetting toggle={typeof preview === 'string' ? { ...toggle, value: preview } : toggle} busy={busy} disabled={lock !== null} onPick={(value) => void pick(value)} />}
-          </div>
-        )}
-        {toggle.decided_in && onOpenSettings && (
-          <div className="flex justify-end px-(--layout-gutter) pb-(--layout-sm)">
-            <Button variant="outline" size="panel" onClick={() => onOpenSettings(toggle.decided_in!)}>
-              Open {scopeTitle(toggle.decided_in.scope)} settings
-            </Button>
-          </div>
-        )}
-        {onInherit && toggle.is_override && !toggle.decided_in && (
-          <div className="flex flex-wrap items-center justify-between gap-(--layout-gap) px-(--layout-gutter) pb-(--layout-sm)">
-            <Text variant="description">Set here</Text>
-            {/* A secret row removes its own value with a confirmed Remove instead. */}
-            {!isSecret && <Button variant="outline" size="panel" disabled={busy || (lock !== null && toggle.inheritance !== 'restrict')} onClick={() => void track(onInherit)}>Use inherited value</Button>}
-          </div>
-        )}
+        <SettingControl model={model} />
+        <SettingScope model={model} />
       </div>
     </SettingState.Provider>
   );
@@ -753,17 +806,7 @@ function settingsGroups(settings: Awaited<ReturnType<GatewayClient['settings']>>
   return settings.groups ?? [];
 }
 
-export function MachineSettings({
-  gateway,
-  speechPrefs,
-  onSpeechChange,
-  contextSessionId,
-  isProvidersOpen = false,
-  focusProviderId,
-  search = '',
-  only,
-  onGroups,
-}: {
+type MachineSettingsProps = {
   gateway: GatewayConn;
   speechPrefs: SpeechPrefs;
   onSpeechChange: SaveSpeechPrefs;
@@ -779,7 +822,19 @@ export function MachineSettings({
   only?: MachineSection;
   /** Hears each catalog this machine answers with, so the screen can list its sections. */
   onGroups?: (groups: ToggleGroup[]) => void;
-}) {
+};
+
+function useMachineSections({
+  gateway,
+  speechPrefs,
+  onSpeechChange,
+  contextSessionId,
+  isProvidersOpen = false,
+  focusProviderId,
+  search = '',
+  only,
+  onGroups,
+}: MachineSettingsProps) {
   // ONE CLIENT PER MACHINE, and the transport pair is its whole identity. A fresh
   // `new GatewayClient(...)` per render re-fired every panel's `load` on every
   // unrelated re-render of the dialog; renaming a machine — a field no client reads
@@ -823,87 +878,117 @@ export function MachineSettings({
   const filtered = Boolean(needle && needle !== 'engines');
   const isPage = (id: MachineSection) => !only || only === id;
 
+  return {
+    gateway, speechPrefs, onSpeechChange, contextSessionId, isProvidersOpen, focusProviderId,
+    search, client, settingMachine, groups, failure, err, load, projectExtensions, settingRow,
+    rowList, settingRows, isReady, needle, general, providers, modelRows, voice, skills, extensions,
+    otherGroups, generalRows, experimentalRows, sounds, isNotificationsShown, isSpeechShown,
+    isProvidersShown, isMcpShown, isGeneralShown, speechOptions, engineRows, isEnginesShown,
+    isDecisionShown, isGenerationShown, decisionSearch, isNoMatch, filtered, isPage,
+  };
+}
+
+type MachineSectionsModel = ReturnType<typeof useMachineSections>;
+
+function GeneralSection({ model }: { model: MachineSectionsModel }) {
+  const {
+    gateway, client, rowList, settingRows, general, voice, generalRows, experimentalRows, sounds,
+    isNotificationsShown, isGeneralShown, isPage,
+  } = model;
   return (
-    <SettingMachine.Provider value={settingMachine}>
-    <div className="min-w-0 touch-pan-y overflow-x-hidden">
-      {err && (
-        <div className="px-(--layout-gutter) py-(--layout-section)">
-          <Alert variant="destructive">{err}</Alert>
-        </div>
+    <>
+      {isGeneralShown && isPage('general') && (
+      <SettingsSection title={general?.title ?? 'General'}>
+        {rowList(generalRows)}
+        {voice && settingRows(voice)}
+        {isNotificationsShown && (
+          <NotificationsPanel client={client} gateway={gateway}>
+            {rowList(sounds)}
+          </NotificationsPanel>
+        )}
+        {experimentalRows.length > 0 && (
+          <SettingsPanel title="Experimental" isFoldable>
+            {rowList(experimentalRows)}
+          </SettingsPanel>
+        )}
+      </SettingsSection>
       )}
+    </>
+  );
+}
 
-      {isReady && (
-        <>
-          {isNoMatch && (
-            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-(--layout-lg) text-center [overflow-wrap:anywhere]">
-              No settings match “{search.trim()}”.
-            </Text>
-          )}
-          {isGeneralShown && isPage('general') && (
-          <SettingsSection title={general?.title ?? 'General'}>
-            {rowList(generalRows)}
-            {voice && settingRows(voice)}
-            {isNotificationsShown && (
-              <NotificationsPanel client={client} gateway={gateway}>
-                {rowList(sounds)}
-              </NotificationsPanel>
+function EngineSection({ model }: { model: MachineSectionsModel }) {
+  const {
+    speechPrefs, onSpeechChange, client, settingRow, rowList, isSpeechShown, speechOptions,
+    engineRows, isEnginesShown, isDecisionShown, isGenerationShown, decisionSearch, filtered, isPage,
+  } = model;
+  return (
+    <>
+      {isEnginesShown && isPage('engines') && (
+        <SettingsSection title="Engines">
+          <div className="space-y-(--layout-md) pb-(--layout-sm)">
+            {isSpeechShown && (
+              <SettingsGroup title="Speech">
+                <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
+              </SettingsGroup>
             )}
-            {experimentalRows.length > 0 && (
-              <SettingsPanel title="Experimental" isFoldable>
-                {rowList(experimentalRows)}
-              </SettingsPanel>
+            {(isGenerationShown || isDecisionShown) && (
+              <SettingsGroup title="Models">
+                {isGenerationShown && <GenerationModelsPanel key={`generation-${filtered}`} defaultOpen={filtered} client={client} />}
+                {isDecisionShown && <DecisionModelsPanel key={`decision-${filtered}`} defaultOpen={filtered} client={client} search={decisionSearch} />}
+              </SettingsGroup>
             )}
-          </SettingsSection>
-          )}
-          {isEnginesShown && isPage('engines') && (
-            <SettingsSection title="Engines">
-              <div className="space-y-(--layout-md) pb-(--layout-sm)">
-                {isSpeechShown && (
-                  <SettingsGroup title="Speech">
-                    <SpeechEnginesPanel client={client} prefs={speechPrefs} onChange={onSpeechChange} />
-                  </SettingsGroup>
+            {(speechOptions.length > 0 || engineRows.length > 0) && (
+              <SettingsGroup title="Resources">
+                {rowList(speechOptions.map((row) => ({
+                  ...row, label: voiceLabel(row),
+                })))}
+                {engineRows.length > 0 && (
+                  <IdleTimeout key={String(filtered)} defaultOpen={filtered}>
+                    {engineRows.map((row) => (
+                      <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
+                    ))}
+                  </IdleTimeout>
                 )}
-                {(isGenerationShown || isDecisionShown) && (
-                  <SettingsGroup title="Models">
-                    {isGenerationShown && <GenerationModelsPanel key={`generation-${filtered}`} defaultOpen={filtered} client={client} />}
-                    {isDecisionShown && <DecisionModelsPanel key={`decision-${filtered}`} defaultOpen={filtered} client={client} search={decisionSearch} />}
-                  </SettingsGroup>
-                )}
-                {(speechOptions.length > 0 || engineRows.length > 0) && (
-                  <SettingsGroup title="Resources">
-                    {rowList(speechOptions.map((row) => ({
-                      ...row, label: voiceLabel(row),
-                    })))}
-                    {engineRows.length > 0 && (
-                      <IdleTimeout key={String(filtered)} defaultOpen={filtered}>
-                        {engineRows.map((row) => (
-                          <div key={row.id} data-engine-setting={row.id}>{settingRow(row)}</div>
-                        ))}
-                      </IdleTimeout>
-                    )}
-                  </SettingsGroup>
-                )}
-              </div>
-            </SettingsSection>
-          )}
-          {/* Only a route from the model picker opens the band; else the bands context decides. */}
-          {isProvidersShown && isPage('models') && (
-            <ModelsPanel
-              showAccounts={!needle || 'models providers'.includes(needle)}
-              defaultOpen={isProvidersOpen || undefined}
-              client={client}
-              machine={gateway.id ?? gateway.url}
-              contextSessionId={contextSessionId}
-              focusProviderId={focusProviderId}
-              routing={modelRows.length > 0 && rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
-              behavior={providers && rowList(providers.toggles.map((row) => ({
-                ...row, label: behaviorLabels[row.id] ?? row.label,
-              })))}
-            />
-          )}
-        </>
+              </SettingsGroup>
+            )}
+          </div>
+        </SettingsSection>
       )}
+    </>
+  );
+}
 
+function ModelsSection({ model }: { model: MachineSectionsModel }) {
+  const {
+    gateway, contextSessionId, isProvidersOpen, focusProviderId, client, rowList, needle, providers,
+    modelRows, isProvidersShown, isPage,
+  } = model;
+  return (
+    <>
+      {/* Only a route from the model picker opens the band; else the bands context decides. */}
+      {isProvidersShown && isPage('models') && (
+        <ModelsPanel
+          showAccounts={!needle || 'models providers'.includes(needle)}
+          defaultOpen={isProvidersOpen || undefined}
+          client={client}
+          machine={gateway.id ?? gateway.url}
+          contextSessionId={contextSessionId}
+          focusProviderId={focusProviderId}
+          routing={modelRows.length > 0 && rowList(modelRows.map((row) => ({ ...row, label: routingLabel(row) })))}
+          behavior={providers && rowList(providers.toggles.map((row) => ({
+            ...row, label: behaviorLabels[row.id] ?? row.label,
+          })))}
+        />
+      )}
+    </>
+  );
+}
+
+function MachineGroups({ model }: { model: MachineSectionsModel }) {
+  const { groups, failure, load, settingRows, otherGroups, isPage } = model;
+  return (
+    <>
       {failure === 'incompatible' ? null : failure === 'unreachable' ? (
         <SettingsPanel title="Settings">
           <div className="flex flex-col items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-lg) text-center">
@@ -943,7 +1028,17 @@ export function MachineSettings({
             </SettingsPanel>
           ))
       )}
+    </>
+  );
+}
 
+function MachineIntegrations({ model }: { model: MachineSectionsModel }) {
+  const {
+    gateway, client, load, projectExtensions, settingRow, settingRows, isReady, needle, skills,
+    extensions, isMcpShown, isPage,
+  } = model;
+  return (
+    <>
       {isReady && (
         <>
           {isPage('skills') && <SkillSources groups={skills} rows={settingRows} searching={Boolean(needle)} />}
@@ -954,6 +1049,38 @@ export function MachineSettings({
           )}
         </>
       )}
+    </>
+  );
+}
+
+export function MachineSettings(props: MachineSettingsProps) {
+  const model = useMachineSections(props);
+  const { search, settingMachine, err, isReady, isNoMatch } = model;
+  return (
+    <SettingMachine.Provider value={settingMachine}>
+    <div className="min-w-0 touch-pan-y overflow-x-hidden">
+      {err && (
+        <div className="px-(--layout-gutter) py-(--layout-section)">
+          <Alert variant="destructive">{err}</Alert>
+        </div>
+      )}
+
+      {isReady && (
+        <>
+          {isNoMatch && (
+            <Text as="p" role="status" variant="description" className="px-(--layout-gutter) py-(--layout-lg) text-center [overflow-wrap:anywhere]">
+              No settings match “{search.trim()}”.
+            </Text>
+          )}
+          <GeneralSection model={model} />
+          <EngineSection model={model} />
+          <ModelsSection model={model} />
+        </>
+      )}
+
+      <MachineGroups model={model} />
+
+      <MachineIntegrations model={model} />
     </div>
     </SettingMachine.Provider>
   );
@@ -1141,16 +1268,18 @@ function maskedRows(names: string[] | undefined, separator: string) {
   return (names ?? []).map((key) => key + separator + SAVED).join('\n');
 }
 
-export function McpServersPanel({
-  client,
-  target,
-  machine,
-}: {
+type McpServersPanelProps = {
   client: GatewayClient;
   target?: import('../../lib/types').SettingsTarget;
   /** The paired machine's id. A new client of the same machine keeps a sign-in. */
   machine?: string;
-}) {
+};
+
+function useMcpServers({
+  client,
+  target,
+  machine,
+}: McpServersPanelProps) {
   const isScoped = Boolean(target && target.scope !== 'global');
   // The rows this machine gave last time are the first frame; `load` below
   // revalidates them underneath. Opening on `null` flashed an empty band and
@@ -1615,7 +1744,133 @@ export function McpServersPanel({
   useLayoutEffect(() => {
     if (showForm) listRef.current?.querySelector<HTMLElement>('[data-mcp-editor]')?.focus({ preventScroll: true });
   }, [showForm, editing]);
-  const form = showForm && (
+
+  return {
+    isScoped, servers, showForm, transport, setTransport, name, setName, command, setCommand, args,
+    setArgs, cwd, setCwd, url, setUrl, env, setEnv, headers, setHeaders, bearer, setBearer,
+    challenged, busy, enableIntent, setError, error, status, statusName, authFlow, editing, listRef,
+    confirming, setConfirming, timedOut, writes, created, openForm, saving, editorStatus,
+    submitServer, toggle, signOut, remove, rowActions, confirmAction, keepEndpoint, boundary,
+  };
+}
+
+type McpServersModel = ReturnType<typeof useMcpServers>;
+
+function StdioFields({ model }: { model: McpServersModel }) {
+  const { command, setCommand, args, setArgs, cwd, setCwd, env, setEnv, editing, writes } = model;
+  return (
+    <>
+      <FormLabel label="Executable" status={writes.field('command')}>
+        <Input multiline disabled={writes.closing}
+          autoGrow
+          spellCheck={false}
+          value={command}
+          onChange={(event) => setCommand(event.target.value.replace(/[\r\n]/g, ''))}
+          placeholder="npx"
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
+      </FormLabel>
+      <FormLabel
+        label="Arguments" status={writes.field('args')}
+        hint="Enter one argument per line. Arguments go directly to the program without a shell."
+      >
+        <Input multiline disabled={writes.closing}
+          value={args}
+          onChange={(event) => setArgs(event.target.value)}
+          placeholder="One per line"
+          autoGrow
+          spellCheck={false}
+        />
+      </FormLabel>
+      <FormLabel label="Working directory" status={writes.field('cwd')} hint="Optional. Run the program from this directory.">
+        <Input disabled={writes.closing}
+          value={cwd}
+          onChange={(event) => setCwd(event.target.value)}
+          placeholder="~/project"
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
+      </FormLabel>
+      <FormLabel
+        label="Environment variables" status={writes.field('env')}
+        hint={
+          editing?.env_names?.length
+            ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
+            : 'One NAME=value per line. Values are write-only after saving.'
+        }
+      >
+        <Input multiline disabled={writes.closing}
+          value={env}
+          onChange={(event) => setEnv(event.target.value)}
+          placeholder="API_TOKEN=…"
+          autoGrow
+          spellCheck={false}
+        />
+      </FormLabel>
+    </>
+  );
+}
+
+function HttpFields({ model }: { model: McpServersModel }) {
+  const { url, setUrl, headers, setHeaders, bearer, setBearer, editing, writes, keepEndpoint } = model;
+  return (
+    <>
+      <FormLabel label="Streamable HTTP endpoint" status={writes.field('url')}>
+        <Input disabled={writes.closing}
+          value={keepEndpoint ? '' : url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder={keepEndpoint ? 'Saved endpoint · type to replace' : 'https://mcp.example.com/mcp'}
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
+      </FormLabel>
+      <FormLabel
+        label="Bearer token" status={writes.field('bearer')}
+        hint={
+          editing && hasStaticAuth(editing)
+            ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
+            : 'Sent as Authorization: Bearer <token>. Leave blank for OAuth sign-in or a public server.'
+        }
+      >
+        <Input disabled={writes.closing}
+          inputClassName="spacing-default"
+          type="password"
+          value={bearer}
+          onChange={(event) => setBearer(event.target.value)}
+          placeholder={editing && hasStaticAuth(editing) ? '••••••••' : 'Paste a token'}
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+      </FormLabel>
+      <FormLabel
+        label="Other headers" status={writes.field('headers')}
+        hint={
+          editing?.header_names?.length
+            ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
+            : 'One Name: value per line. Values are write-only after saving.'
+        }
+      >
+        <Input multiline disabled={writes.closing}
+          value={headers}
+          onChange={(event) => setHeaders(event.target.value)}
+          placeholder="X-Api-Key: …"
+          autoGrow
+          spellCheck={false}
+        />
+      </FormLabel>
+    </>
+  );
+}
+
+function McpServerEditor({ model }: { model: McpServersModel }) {
+  const {
+    transport, setTransport, name, setName, setError, editing, writes, created, saving, editorStatus,
+  } = model;
+  return (
     <div data-mcp-editor tabIndex={-1} aria-busy={saving} onChange={() => setError(null)}
       className={`min-w-0 space-y-(--layout-sm) px-(--layout-gutter) pb-(--layout-md) outline-none ${editing ? 'settings-expanded' : ''}`}
       role="group" aria-label={editing ? `Edit ${editing.name}` : 'New MCP server'}>
@@ -1651,109 +1906,239 @@ export function McpServersPanel({
         </FormLabel>
       )}
       {transport === 'stdio' ? (
-        <>
-          <FormLabel label="Executable" status={writes.field('command')}>
-            <Input multiline disabled={writes.closing}
-              autoGrow
-              spellCheck={false}
-              value={command}
-              onChange={(event) => setCommand(event.target.value.replace(/[\r\n]/g, ''))}
-              placeholder="npx"
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </FormLabel>
-          <FormLabel
-            label="Arguments" status={writes.field('args')}
-            hint="Enter one argument per line. Arguments go directly to the program without a shell."
-          >
-            <Input multiline disabled={writes.closing}
-              value={args}
-              onChange={(event) => setArgs(event.target.value)}
-              placeholder="One per line"
-              autoGrow
-              spellCheck={false}
-            />
-          </FormLabel>
-          <FormLabel label="Working directory" status={writes.field('cwd')} hint="Optional. Run the program from this directory.">
-            <Input disabled={writes.closing}
-              value={cwd}
-              onChange={(event) => setCwd(event.target.value)}
-              placeholder="~/project"
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </FormLabel>
-          <FormLabel
-            label="Environment variables" status={writes.field('env')}
-            hint={
-              editing?.env_names?.length
-                ? `One NAME=value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
-                : 'One NAME=value per line. Values are write-only after saving.'
-            }
-          >
-            <Input multiline disabled={writes.closing}
-              value={env}
-              onChange={(event) => setEnv(event.target.value)}
-              placeholder="API_TOKEN=…"
-              autoGrow
-              spellCheck={false}
-            />
-          </FormLabel>
-        </>
+        <StdioFields model={model} />
       ) : (
-        <>
-          <FormLabel label="Streamable HTTP endpoint" status={writes.field('url')}>
-            <Input disabled={writes.closing}
-              value={keepEndpoint ? '' : url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder={keepEndpoint ? 'Saved endpoint · type to replace' : 'https://mcp.example.com/mcp'}
-              inputMode="url"
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </FormLabel>
-          <FormLabel
-            label="Bearer token" status={writes.field('bearer')}
-            hint={
-              editing && hasStaticAuth(editing)
-                ? 'A token is stored. Leave blank to keep it. Delete the Authorization line to remove it.'
-                : 'Sent as Authorization: Bearer <token>. Leave blank for OAuth sign-in or a public server.'
-            }
-          >
-            <Input disabled={writes.closing}
-              inputClassName="spacing-default"
-              type="password"
-              value={bearer}
-              onChange={(event) => setBearer(event.target.value)}
-              placeholder={editing && hasStaticAuth(editing) ? '••••••••' : 'Paste a token'}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-            />
-          </FormLabel>
-          <FormLabel
-            label="Other headers" status={writes.field('headers')}
-            hint={
-              editing?.header_names?.length
-                ? `One Name: value per line. ${SAVED} keeps the stored value. Delete a line to remove it.`
-                : 'One Name: value per line. Values are write-only after saving.'
-            }
-          >
-            <Input multiline disabled={writes.closing}
-              value={headers}
-              onChange={(event) => setHeaders(event.target.value)}
-              placeholder="X-Api-Key: …"
-              autoGrow
-              spellCheck={false}
-            />
-          </FormLabel>
-        </>
+        <HttpFields model={model} />
       )}
     </div>
   );
+}
 
+function serverActions(server: McpServer, model: McpServersModel, idle: boolean, isSigningIn: boolean) {
+  const { isScoped, challenged, rowActions, confirmAction } = model;
+  // THE VERBS OF THIS SERVER, waiting under its own row's trailing edge,
+  // the way a provider's and a machine's do. Kill and start are runtime
+  // verbs, so a config-file server carries them too; only the edits that
+  // would rewrite somebody's `vis.yml` are missing from it.
+  const actions: SwipeAction[] = [];
+  // A signed-out server's one missing verb is a real button on the row, not a
+  // menu item: the status word only reports the state.
+  const canSignIn = !!server.url && !hasStaticAuth(server);
+  const needsSignIn =
+    server.enabled && !server.is_killed && !isSigningIn && (needsOAuth(server) || (canSignIn && !server.is_authorized && challenged.has(server.name)));
+  // A server that the gateway says needs no sign-in gets no sign-in verb.
+  const offersAuth =
+    isSigningIn || !!server.is_authorized || (server.needs_auth === undefined && !server.is_connected);
+  if (canSignIn && !needsSignIn && offersAuth)
+    actions.push(
+      // While the browser holds the sign-in, the same slot takes it back.
+      isSigningIn
+        ? {
+            key: 'auth',
+            label: 'Cancel',
+            name: `Cancel signing in to ${server.name}`,
+            icon: <CircleSlashIcon className="size-4" />,
+            onSelect: rowActions.cancelAuth,
+          }
+        : {
+            key: 'auth',
+            label: server.is_authorized ? 'Re-auth' : 'Sign in',
+            name: server.is_authorized ? `Sign in to ${server.name} again` : `Sign in to ${server.name} with OAuth`,
+            icon: <ArrowOutIcon className="size-4" />,
+            onSelect: () => {
+              if (idle) void rowActions.authorize(server);
+            },
+          },
+    );
+  if (server.url && server.is_authorized)
+    actions.push({
+      key: 'signout',
+      label: 'Sign out',
+      name: `Sign out of ${server.name}`,
+      icon: <CircleSlashIcon className="size-4" />,
+      onSelect: () => confirmAction(server.name, 'signout'),
+    });
+  if (!isScoped) actions.push({
+    key: 'run',
+    label: server.is_killed ? 'Start' : 'Kill',
+    name: server.is_killed
+      ? `Start ${server.name}`
+      : `Kill ${server.name} until it is started again`,
+    icon: server.is_killed ? (
+      <PlayIcon className="size-4" />
+    ) : (
+      <StopIcon className="size-4" />
+    ),
+    onSelect: () => {
+      if (idle) void rowActions.setRunning(server, server.is_killed);
+    },
+  });
+  if (server.is_managed && (!isScoped || server.is_override)) {
+    actions.push({
+      key: 'remove',
+      label: isScoped ? 'Use inherited' : 'Remove',
+      name: isScoped ? `Use inherited definition for ${server.name}` : `Remove ${server.name} from this machine`,
+      icon: <TrashIcon className="size-4" />,
+      tone: 'danger',
+      onSelect: () => confirmAction(server.name, 'remove'),
+    });
+  }
+  return { actions, needsSignIn };
+}
+
+function McpServerIdentity({ server, model, expanded, idle }: {
+  server: McpServer;
+  model: McpServersModel;
+  expanded: boolean;
+  idle: boolean;
+}) {
+  const { status, statusName, editing, openForm, editorStatus, rowActions } = model;
+  const summary = serverSummary(server);
+  const identity = (
+    <>
+      <TransportIcon transport={server.transport} favicon={server.favicon} />
+      <span className="flex min-w-0 items-center gap-(--layout-xs)">
+        <Text variant="label" ink="inherit" className="truncate">{server.name}</Text>
+        <SaveIndicator status={expanded && editorStatus !== 'idle' ? editorStatus : statusName === server.name ? status : 'idle'} label={server.name} />
+        {server.is_managed && <ChevronIcon open={expanded} className="size-3.5 shrink-0" />}
+      </span>
+    </>
+  );
+  const row = 'flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left';
+  return (
+    <>
+      {server.is_managed ? (
+        <Button variant="plain" className={`${row} hover:text-accent-ink`} title={summary}
+          aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
+          onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
+          {identity}
+        </Button>
+      ) : <span className={row} title={summary}>{identity}</span>}
+    </>
+  );
+}
+
+function McpServerStatus({ server, model, state, idle, needsSignIn }: {
+  server: McpServer;
+  model: McpServersModel;
+  state: ReturnType<typeof mcpServerState>;
+  idle: boolean;
+  needsSignIn: boolean;
+}) {
+  const { isScoped, rowActions } = model;
+  const retry = state.canRetry && !isScoped && !needsSignIn;
+  const StatusIcon = retry ? RefreshIcon : state.icon;
+  const statusClass = 'flex shrink-0 items-center gap-(--layout-xs) self-stretch whitespace-nowrap type-settings-detail';
+  return (
+    <>
+      {needsSignIn ? (
+        <Button variant="plain" aria-label={`Sign in to ${server.name}`} disabled={!idle}
+          className={`${statusClass} text-warn transition-colors hover:text-accent-ink focus-visible:underline`}
+          onClick={() => void rowActions.authorize(server)}>
+          <AccountKeyIcon className="size-3 shrink-0" />
+          <span className="@max-[350px]:hidden">Sign in required</span>
+          <span className="@min-[350px]:hidden">Sign in</span>
+        </Button>
+      ) : retry ? (
+        <Button variant="plain" aria-label={`Reconnect ${server.name}`} title={`Reconnect ${server.name}`}
+          className={`${statusClass} ${state.tone} hover:text-accent-ink focus-visible:underline`}
+          disabled={!idle} onClick={() => void rowActions.setRunning(server, true)}>
+          <StatusIcon className="size-3" />
+          <span>{state.word}</span>
+        </Button>
+      ) : server.enabled && (
+        <span className={`${statusClass} ${state.tone}`} title={state.label}>
+          <StatusIcon className="size-3" />
+          <span>{state.word}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+function McpServerConfirmation({ model, server, removal }: {
+  model: McpServersModel;
+  server: McpServer;
+  removal: boolean;
+}) {
+  const { isScoped, setConfirming, signOut, remove, busy } = model;
+  const name = server.name;
+  const prompt = isScoped ? `Use inherited definition for ${name}?` : `Remove ${name}?`;
+  const confirmLabel = isScoped ? 'Use inherited' : 'Yes, remove';
+  const confirm = removal ? remove : signOut;
+  return (
+    <ItemConfirm
+      question={removal ? prompt : `Sign out of ${name}?`}
+      confirmLabel={removal ? confirmLabel : 'Yes, sign out'}
+      isBusy={busy === name}
+      onKeep={() => setConfirming(null)}
+      onConfirm={() => {
+        setConfirming(null);
+        void confirm(server);
+      }}
+    />
+  );
+}
+
+function McpServerEntry({ model, server }: { model: McpServersModel; server: McpServer }) {
+  const {
+    busy, enableIntent, authFlow, editing, confirming, timedOut, writes, toggle,
+  } = model;
+  const expanded = editing?.name === server.name;
+  const isSigningIn = authFlow?.server === server.name;
+  const idle = busy === null && !writes.closing;
+
+  // The confirmation replaces the row at its own height.
+  if (confirming?.name === server.name) {
+    return <McpServerConfirmation model={model} server={server} removal={confirming.kind === 'remove'} />;
+  }
+
+  const { actions, needsSignIn } = serverActions(server, model, idle, isSigningIn);
+
+  const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
+  return (
+    <div className="min-w-0" data-mcp-server={server.name}>
+      <SwipeActions label={server.name} actions={actions} alignMenuWithHeader>
+        <div className="@container flex min-w-0 items-center gap-(--layout-lg) px-(--layout-gutter)">
+          <div
+            role="group"
+            aria-label={server.name}
+            aria-description={needsSignIn ? 'Sign-in required' : state.label}
+            className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap)"
+          >
+            <McpServerIdentity server={server} model={model} expanded={expanded} idle={idle} />
+            <McpServerStatus server={server} model={model} state={state} idle={idle} needsSignIn={needsSignIn} />
+          </div>
+          <Switch
+            label={`${server.name} MCP server`}
+            checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
+            isBusy={busy === server.name}
+            disabled={!server.is_managed || !idle}
+            title={
+              server.is_managed
+                ? state.label
+                : 'Listed from a hand-written config file; edit it there.'
+            }
+            aria-description={
+              server.is_managed
+                ? state.label
+                : `${state.label}. Listed from a hand-written config file; edit it there.`
+            }
+            onCheckedChange={() => void toggle(server)}
+          />
+        </div>
+      </SwipeActions>
+      {expanded && <McpServerEditor model={model} />}
+    </div>
+  );
+}
+
+export function McpServersPanel(props: McpServersPanelProps) {
+  const model = useMcpServers(props);
+  const {
+    isScoped, servers, showForm, busy, error, editing, listRef, writes, openForm, submitServer,
+    boundary,
+  } = model;
   return (
     <SettingsPanel
       title="MCP servers"
@@ -1766,187 +2151,10 @@ export function McpServersPanel({
           </div>
         )}
         <div {...boundary} className="contents">
-        {showForm && !editing && form}
-        {(!showForm || editing) && servers?.map((server) => {
-          const expanded = editing?.name === server.name;
-          const summary = serverSummary(server);
-          const isSigningIn = authFlow?.server === server.name;
-          const idle = busy === null && !writes.closing;
-
-          // The confirm IS the row, at the row's own height — the way a session's
-          // delete asks. A cost sentence made it taller than the row it replaces.
-          if (confirming?.name === server.name)
-            return confirming.kind === 'remove' ? (
-              <ItemConfirm
-                key={server.name}
-                question={isScoped ? `Use inherited definition for ${server.name}?` : `Remove ${server.name}?`}
-                confirmLabel={isScoped ? 'Use inherited' : 'Yes, remove'}
-                isBusy={busy === server.name}
-                onKeep={() => setConfirming(null)}
-                onConfirm={() => {
-                  setConfirming(null);
-                  void remove(server);
-                }}
-              />
-            ) : (
-              <ItemConfirm
-                key={server.name}
-                question={`Sign out of ${server.name}?`}
-                confirmLabel="Yes, sign out"
-                isBusy={busy === server.name}
-                onKeep={() => setConfirming(null)}
-                onConfirm={() => {
-                  setConfirming(null);
-                  void signOut(server);
-                }}
-              />
-            );
-
-          // THE VERBS OF THIS SERVER, waiting under its own row's trailing edge,
-          // the way a provider's and a machine's do. Kill and start are runtime
-          // verbs, so a config-file server carries them too; only the edits that
-          // would rewrite somebody's `vis.yml` are missing from it.
-          const actions: SwipeAction[] = [];
-          // A signed-out server's one missing verb is a real button on the row, not a
-          // menu item: the status word only reports the state.
-          const canSignIn = !!server.url && !hasStaticAuth(server);
-          const needsSignIn =
-            server.enabled && !server.is_killed && !isSigningIn && (needsOAuth(server) || (canSignIn && !server.is_authorized && challenged.has(server.name)));
-          // A server that the gateway says needs no sign-in gets no sign-in verb.
-          const offersAuth =
-            isSigningIn || !!server.is_authorized || (server.needs_auth === undefined && !server.is_connected);
-          if (canSignIn && !needsSignIn && offersAuth)
-            actions.push(
-              // While the browser holds the sign-in, the same slot takes it back.
-              isSigningIn
-                ? {
-                    key: 'auth',
-                    label: 'Cancel',
-                    name: `Cancel signing in to ${server.name}`,
-                    icon: <CircleSlashIcon className="size-4" />,
-                    onSelect: rowActions.cancelAuth,
-                  }
-                : {
-                    key: 'auth',
-                    label: server.is_authorized ? 'Re-auth' : 'Sign in',
-                    name: server.is_authorized ? `Sign in to ${server.name} again` : `Sign in to ${server.name} with OAuth`,
-                    icon: <ArrowOutIcon className="size-4" />,
-                    onSelect: () => {
-                      if (idle) void rowActions.authorize(server);
-                    },
-                  },
-            );
-          if (server.url && server.is_authorized)
-            actions.push({
-              key: 'signout',
-              label: 'Sign out',
-              name: `Sign out of ${server.name}`,
-              icon: <CircleSlashIcon className="size-4" />,
-              onSelect: () => confirmAction(server.name, 'signout'),
-            });
-          if (!isScoped) actions.push({
-            key: 'run',
-            label: server.is_killed ? 'Start' : 'Kill',
-            name: server.is_killed
-              ? `Start ${server.name}`
-              : `Kill ${server.name} until it is started again`,
-            icon: server.is_killed ? (
-              <PlayIcon className="size-4" />
-            ) : (
-              <StopIcon className="size-4" />
-            ),
-            onSelect: () => {
-              if (idle) void rowActions.setRunning(server, server.is_killed);
-            },
-          });
-          if (server.is_managed && (!isScoped || server.is_override)) {
-            actions.push({
-              key: 'remove',
-              label: isScoped ? 'Use inherited' : 'Remove',
-              name: isScoped ? `Use inherited definition for ${server.name}` : `Remove ${server.name} from this machine`,
-              icon: <TrashIcon className="size-4" />,
-              tone: 'danger',
-              onSelect: () => confirmAction(server.name, 'remove'),
-            });
-          }
-
-          const state = mcpServerState(server, isSigningIn, timedOut.has(server.name));
-          const retry = state.canRetry && !isScoped && !needsSignIn;
-          const StatusIcon = retry ? RefreshIcon : state.icon;
-          const identity = (
-            <>
-              <TransportIcon transport={server.transport} favicon={server.favicon} />
-              <span className="flex min-w-0 items-center gap-(--layout-xs)">
-                <Text variant="label" ink="inherit" className="truncate">{server.name}</Text>
-                <SaveIndicator status={expanded && editorStatus !== 'idle' ? editorStatus : statusName === server.name ? status : 'idle'} label={server.name} />
-                {server.is_managed && <ChevronIcon open={expanded} className="size-3.5 shrink-0" />}
-              </span>
-            </>
-          );
-          const row = 'flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left';
-          const statusClass = 'flex shrink-0 items-center gap-(--layout-xs) self-stretch whitespace-nowrap type-settings-detail';
-          return (
-            <div key={server.name} className="min-w-0" data-mcp-server={server.name}>
-              <SwipeActions label={server.name} actions={actions} alignMenuWithHeader>
-                <div className="@container flex min-w-0 items-center gap-(--layout-lg) px-(--layout-gutter)">
-                  <div
-                    role="group"
-                    aria-label={server.name}
-                    aria-description={needsSignIn ? 'Sign-in required' : state.label}
-                    className="flex min-h-(--layout-row) min-w-0 flex-1 items-center gap-(--layout-gap)"
-                  >
-                    {server.is_managed ? (
-                      <Button variant="plain" className={`${row} hover:text-accent-ink`} title={summary}
-                        aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Edit'} ${server.name}`} disabled={!idle}
-                        onClick={() => editing ? rowActions.leave(expanded ? undefined : () => openForm(server)) : openForm(server)}>
-                        {identity}
-                      </Button>
-                    ) : <span className={row} title={summary}>{identity}</span>}
-                    {needsSignIn ? (
-                      <Button variant="plain" aria-label={`Sign in to ${server.name}`} disabled={!idle}
-                        className={`${statusClass} text-warn transition-colors hover:text-accent-ink focus-visible:underline`}
-                        onClick={() => void rowActions.authorize(server)}>
-                        <AccountKeyIcon className="size-3 shrink-0" />
-                        <span className="@max-[350px]:hidden">Sign in required</span>
-                        <span className="@min-[350px]:hidden">Sign in</span>
-                      </Button>
-                    ) : retry ? (
-                      <Button variant="plain" aria-label={`Reconnect ${server.name}`} title={`Reconnect ${server.name}`}
-                        className={`${statusClass} ${state.tone} hover:text-accent-ink focus-visible:underline`}
-                        disabled={!idle} onClick={() => void rowActions.setRunning(server, true)}>
-                        <StatusIcon className="size-3" />
-                        <span>{state.word}</span>
-                      </Button>
-                    ) : server.enabled && (
-                      <span className={`${statusClass} ${state.tone}`} title={state.label}>
-                        <StatusIcon className="size-3" />
-                        <span>{state.word}</span>
-                      </span>
-                    )}
-                  </div>
-                  <Switch
-                    label={`${server.name} MCP server`}
-                    checked={enableIntent?.name === server.name ? enableIntent.enabled : server.enabled}
-                    isBusy={busy === server.name}
-                    disabled={!server.is_managed || !idle}
-                    title={
-                      server.is_managed
-                        ? state.label
-                        : 'Listed from a hand-written config file; edit it there.'
-                    }
-                    aria-description={
-                      server.is_managed
-                        ? state.label
-                        : `${state.label}. Listed from a hand-written config file; edit it there.`
-                    }
-                    onCheckedChange={() => void toggle(server)}
-                  />
-                </div>
-              </SwipeActions>
-              {expanded && form}
-            </div>
-          );
-        })}
+        {showForm && !editing && <McpServerEditor model={model} />}
+        {(!showForm || editing) && servers?.map((server) => (
+          <McpServerEntry key={server.name} model={model} server={server} />
+        ))}
         {!showForm && servers === null && (
           <p className="py-(--layout-lg) text-center">
             <Text variant="description">Checking MCP servers…</Text>

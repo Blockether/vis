@@ -863,16 +863,26 @@ async function readSseFrames(
       if (lines.some((line) => line.startsWith(':'))) onHeartbeat?.();
       const named = lines.find((line) => line.startsWith('event:'));
       const event = named ? named.slice(6).trim() || null : null;
-      for (const line of lines) {
-        if (!line.startsWith('data:')) continue;
-        const json = line.slice(5).trim();
-        if (json) {
-          const pending = onData(json, event);
-          if (pending) await pending;
-        }
-      }
+      const pending = deliverFrame(lines, (json) => onData(json, event));
+      if (pending) await pending;
     }
   }
+}
+
+// Drain synchronous handlers in the current turn. Resume at the next line only
+// after an asynchronous handler accepts its data, keeping stream backpressure.
+function deliverFrame(lines: string[], accept: (json: string) => void | Promise<void>) {
+  const remaining = lines.values();
+  function drain(): void | Promise<void> {
+    for (const line of remaining) {
+      if (!line.startsWith('data:')) continue;
+      const json = line.slice(5).trim();
+      if (!json) continue;
+      const pending = accept(json);
+      if (pending) return pending.then(drain);
+    }
+  }
+  return drain();
 }
 
 /** Track stream timing without keeping event data or heartbeat text. */

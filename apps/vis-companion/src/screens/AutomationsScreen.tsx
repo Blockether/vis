@@ -302,21 +302,7 @@ function modelLabel(automation: Automation): string {
   return [automation.model.provider, automation.model.model].filter(Boolean).join(' · ');
 }
 
-function AutomationDetail({
-  automation,
-  client,
-  gatewayUrl,
-  busy,
-  pendingEnabled,
-  onToggleEnabled,
-  refreshKey,
-  run,
-  onBack,
-  onEdit,
-  onDelete,
-  onChanged,
-  onNotice,
-}: {
+type DetailProps = {
   automation: Automation;
   client: AutomationsClient;
   gatewayUrl?: string;
@@ -331,14 +317,110 @@ function AutomationDetail({
   onDelete: () => void;
   onChanged: () => void;
   onNotice: (text: string) => void;
-}) {
+};
+
+function AutomationHeader({ automation, pendingEnabled, onBack, busy, run, client,
+  onNotice, onChanged, onEdit, onToggleEnabled }: DetailProps) {
   const owner = automation.owner;
   const shownEnabled = pendingEnabled ?? automation.enabled;
-  const [isDeleteAsked, setIsDeleteAsked] = useState(false);
+  return (
+    <div className="flex items-start gap-(--layout-gap)">
+      <Button size="icon" aria-label="Back to automations" variant="outline" disabled={busy} onClick={onBack}>
+        <ChevronIcon back className="size-3.5" />
+      </Button>
+      <div className="min-w-0 flex-1 space-y-(--layout-xs) pt-(--layout-compact) mouse:pt-(--layout-xs)">
+        <p role="status" className="face-app type-detail text-dialog-hint">
+          {pendingEnabled === null
+            ? (automation.enabled ? 'On' : 'Paused')
+            : (pendingEnabled ? 'Resuming…' : 'Pausing…')} · {automation.id}
+        </p>
+        <h2 className="break-words face-app type-copy emphasis-heading text-white">
+          {automation.name}
+        </h2>
+      </div>
+      <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
+        <Button
+          size="icon"
+          aria-label="Run now"
+          variant="default"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await client.runAutomation(automation.id);
+              onNotice('Run started. The answer goes to the target session.');
+              onChanged();
+            })
+          }
+        >
+          <FastIcon />
+        </Button>
+        {!owner && (
+          <Button size="icon" variant="outline" aria-label="Edit" disabled={busy} onClick={onEdit}>
+            <PencilIcon />
+          </Button>
+        )}
+        <Button
+          size="icon"
+          variant="outline"
+          aria-label={shownEnabled ? 'Pause' : 'Resume'}
+          aria-busy={pendingEnabled !== null}
+          disabled={busy}
+          onClick={onToggleEnabled}
+        >
+          {shownEnabled ? <PauseIcon /> : <PlayIcon />}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AutomationFacts({ automation, gatewayUrl, pendingEnabled }: DetailProps) {
+  const owner = automation.owner;
+  const webhookUrl = automation.webhook
+    ? `${gatewayUrl?.replace(/\/+$/, '') ?? ''}${automation.webhook.path}`
+    : null;
+  return (
+    <>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-(--layout-lg) gap-y-(--layout-gap) face-app type-detail">
+        {owner && (
+          <Fact label="Owner">
+            From extension {owner.extension} · key {owner.key}
+          </Fact>
+        )}
+        <Fact label="Triggers">
+          {automation.triggers.map((trigger) => triggerLabel(trigger)).join(', ')}
+        </Fact>
+        <Fact label="Next run">
+          {pendingEnabled !== null
+            ? 'Pending update'
+            : automation.enabled && automation.next_run_at
+              ? timeLabel(automation.next_run_at)
+              : 'Not scheduled'}
+        </Fact>
+        <Fact label="Target">{targetLabel(automation.target)}</Fact>
+        <Fact label="Delivery">{deliveryLabel(automation.delivery)}</Fact>
+        <Fact label="Model">{modelLabel(automation)}</Fact>
+        {webhookUrl && (
+          <Fact label="Webhook">
+            <span className="flex items-start gap-(--layout-gap)">
+              <span className="min-w-0 flex-1 break-all">{webhookUrl}</span>
+              <CopyButton value={webhookUrl} label="Copy webhook address" />
+            </span>
+          </Fact>
+        )}
+      </dl>
+      {webhookUrl && (
+        <p className="face-app type-caption text-dialog-hint">
+          The sender must reach this address. Sign each request with the webhook secret.
+        </p>
+      )}
+    </>
+  );
+}
+
+function RecentRuns({ client, automation, refreshKey }: DetailProps) {
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
-  const [replacing, setReplacing] = useState<AutomationSecretKind | null>(null);
-  const [secret, setSecret] = useState<AutomationSecret | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -354,6 +436,51 @@ function AutomationDetail({
       });
     return () => controller.abort();
   }, [client, automation.id, refreshKey]);
+  return (
+    <section className="space-y-(--layout-sm)">
+      <h3 className="face-app type-detail emphasis-strong text-white">Recent runs</h3>
+      {runsError && <Alert variant="destructive">{runsError}</Alert>}
+      {!runs && !runsError && (
+        <Text as="p" variant="description" role="status" className="py-(--layout-lg) text-center">Loading runs…</Text>
+      )}
+      {runs?.length === 0 && <Text as="p" variant="description" className="py-(--layout-lg) text-center">No runs yet.</Text>}
+      {runs && runs.length > 0 && (
+        <ul className="border-t border-edge-strong">
+          {runs.map((item) => (
+            <li
+              key={item.id}
+              className="flex items-start gap-(--layout-gap) border-b border-edge py-(--layout-sm) face-app type-detail"
+            >
+              <RunStatusIcon status={item.status} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-white">
+                  {[
+                    wordLabel(item.status),
+                    wordLabel(item.trigger),
+                    timeLabel(runMillis(item)),
+                    item.is_silent ? 'Silent' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                {runReason(item) && (
+                  <span className="block break-words text-dialog-hint">{runReason(item)}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function AutomationDetail(props: DetailProps) {
+  const { automation, client, busy, run, onDelete, onChanged } = props;
+  const owner = automation.owner;
+  const [isDeleteAsked, setIsDeleteAsked] = useState(false);
+  const [replacing, setReplacing] = useState<AutomationSecretKind | null>(null);
+  const [secret, setSecret] = useState<AutomationSecret | null>(null);
 
   const secretKinds: AutomationSecretKind[] = [
     ...(automation.webhook ? (['webhook'] as const) : []),
@@ -365,60 +492,11 @@ function AutomationDetail({
       setReplacing(null);
       onChanged();
     });
-  const webhookUrl = automation.webhook
-    ? `${gatewayUrl?.replace(/\/+$/, '') ?? ''}${automation.webhook.path}`
-    : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-(--layout-lg) overflow-y-auto px-(--layout-gutter) py-(--layout-md)">
-        <div className="flex items-start gap-(--layout-gap)">
-          <Button size="icon" aria-label="Back to automations" variant="outline" disabled={busy} onClick={onBack}>
-            <ChevronIcon back className="size-3.5" />
-          </Button>
-          <div className="min-w-0 flex-1 space-y-(--layout-xs) pt-(--layout-compact) mouse:pt-(--layout-xs)">
-            <p role="status" className="face-app type-detail text-dialog-hint">
-              {pendingEnabled === null
-                ? (automation.enabled ? 'On' : 'Paused')
-                : (pendingEnabled ? 'Resuming…' : 'Pausing…')} · {automation.id}
-            </p>
-            <h2 className="break-words face-app type-copy emphasis-heading text-white">
-              {automation.name}
-            </h2>
-          </div>
-          <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
-            <Button
-              size="icon"
-              aria-label="Run now"
-              variant="default"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await client.runAutomation(automation.id);
-                  onNotice('Run started. The answer goes to the target session.');
-                  onChanged();
-                })
-              }
-            >
-              <FastIcon />
-            </Button>
-            {!owner && (
-              <Button size="icon" variant="outline" aria-label="Edit" disabled={busy} onClick={onEdit}>
-                <PencilIcon />
-              </Button>
-            )}
-            <Button
-              size="icon"
-              variant="outline"
-              aria-label={shownEnabled ? 'Pause' : 'Resume'}
-              aria-busy={pendingEnabled !== null}
-              disabled={busy}
-              onClick={onToggleEnabled}
-            >
-              {shownEnabled ? <PauseIcon /> : <PlayIcon />}
-            </Button>
-          </div>
-        </div>
+        <AutomationHeader {...props} />
         {replacing && (
           <div className="space-y-(--layout-md)">
             <Alert variant="warning">
@@ -450,39 +528,7 @@ function AutomationDetail({
             </Button>
           </div>
         )}
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-(--layout-lg) gap-y-(--layout-gap) face-app type-detail">
-          {owner && (
-            <Fact label="Owner">
-              From extension {owner.extension} · key {owner.key}
-            </Fact>
-          )}
-          <Fact label="Triggers">
-            {automation.triggers.map((trigger) => triggerLabel(trigger)).join(', ')}
-          </Fact>
-          <Fact label="Next run">
-            {pendingEnabled !== null
-              ? 'Pending update'
-              : automation.enabled && automation.next_run_at
-                ? timeLabel(automation.next_run_at)
-                : 'Not scheduled'}
-          </Fact>
-          <Fact label="Target">{targetLabel(automation.target)}</Fact>
-          <Fact label="Delivery">{deliveryLabel(automation.delivery)}</Fact>
-          <Fact label="Model">{modelLabel(automation)}</Fact>
-          {webhookUrl && (
-            <Fact label="Webhook">
-              <span className="flex items-start gap-(--layout-gap)">
-                <span className="min-w-0 flex-1 break-all">{webhookUrl}</span>
-                <CopyButton value={webhookUrl} label="Copy webhook address" />
-              </span>
-            </Fact>
-          )}
-        </dl>
-        {webhookUrl && (
-          <p className="face-app type-caption text-dialog-hint">
-            The sender must reach this address. Sign each request with the webhook secret.
-          </p>
-        )}
+        <AutomationFacts {...props} />
         {secretKinds.length > 0 && (
           <div className="flex flex-wrap gap-(--layout-md)">
             {secretKinds.map((kind) => (
@@ -506,41 +552,7 @@ function AutomationDetail({
             {automation.prompt}
           </pre>
         </section>
-        <section className="space-y-(--layout-sm)">
-          <h3 className="face-app type-detail emphasis-strong text-white">Recent runs</h3>
-          {runsError && <Alert variant="destructive">{runsError}</Alert>}
-          {!runs && !runsError && (
-            <Text as="p" variant="description" role="status" className="py-(--layout-lg) text-center">Loading runs…</Text>
-          )}
-          {runs?.length === 0 && <Text as="p" variant="description" className="py-(--layout-lg) text-center">No runs yet.</Text>}
-          {runs && runs.length > 0 && (
-            <ul className="border-t border-edge-strong">
-              {runs.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-start gap-(--layout-gap) border-b border-edge py-(--layout-sm) face-app type-detail"
-                >
-                  <RunStatusIcon status={item.status} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-white">
-                      {[
-                        wordLabel(item.status),
-                        wordLabel(item.trigger),
-                        timeLabel(runMillis(item)),
-                        item.is_silent ? 'Silent' : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                    {runReason(item) && (
-                      <span className="block break-words text-dialog-hint">{runReason(item)}</span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <RecentRuns {...props} />
         {owner &&
           (isDeleteAsked ? (
             <ItemConfirm

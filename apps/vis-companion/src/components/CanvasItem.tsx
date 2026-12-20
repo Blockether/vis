@@ -681,28 +681,7 @@ function Item({
         style={style}
       >
         {isShape && <ShapeOutline card={card} box={box} isSelected={isSelected} />}
-        {onSelect && (
-          <Button
-            type="button"
-            data-canvas-select={card.id}
-            aria-pressed={isSelected}
-            aria-label={card.title}
-            variant="plain"
-            nativeClick
-            className={CANVAS_SELECT_CLASS}
-            style={
-              isShape ? { clipPath: `path('${canvasShapePath(card.shape, box.width, box.height)}')` } : undefined
-            }
-            onClick={() => onSelect(card.id)}
-          />
-        )}
-        {isShape && (
-          <FarTitle
-            card={card}
-            mark={mark}
-            place="pointer-events-none justify-center px-(--layout-sm)"
-          />
-        )}
+        <CanvasSelection {...{ onSelect, card, isSelected, isShape, box, mark }} />
         {/* The camera sets the scale variables on the frame. The words do not use them,
             so they drop them here and a zoom does not style the words again. A value
             that the frame can also have, such as 1, does not stop that. */}
@@ -758,3 +737,39 @@ export const CanvasItem = memo(Item, (held, next) => {
     held.onTalk === next.onTalk
   );
 });
+
+function CanvasSelection({ onSelect, card, isSelected, isShape, box, mark }: {
+  onSelect: ((itemId: string) => void) | undefined;
+  card: LiveCanvasCard;
+  isSelected: boolean;
+  isShape: boolean;
+  box: CanvasBox;
+  mark: CanvasToneMark;
+}) {
+  return (
+    <>
+      {onSelect && (
+        <Button
+          type="button"
+          data-canvas-select={card.id}
+          aria-pressed={isSelected}
+          aria-label={card.title}
+          variant="plain"
+          nativeClick
+          className={CANVAS_SELECT_CLASS}
+          style={
+            isShape ? { clipPath: `path('${canvasShapePath(card.shape, box.width, box.height)}')` } : undefined
+          }
+          onClick={() => onSelect(card.id)}
+        />
+      )}
+      {isShape && (
+        <FarTitle
+          card={card}
+          mark={mark}
+          place="pointer-events-none justify-center px-(--layout-sm)"
+        />
+      )}
+    </>
+  );
+}

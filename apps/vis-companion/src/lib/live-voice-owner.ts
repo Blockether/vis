@@ -46,6 +46,21 @@ export function updateLiveVoice(
 ): void {
   if (owner?.session === session) publish({ ...owner, ...patch });
 }
+/** Deliver activity changes from the device, including lock-screen events. */
+export function watchVoiceActivity(base: string, sid: string, notify: (active: boolean) => void) {
+  let previous: boolean | undefined;
+  function read() {
+    if (!isLiveVoiceOf(owner, base, sid)) return;
+    const active = isLiveVoiceActive(owner);
+    if (previous === active) return;
+    previous = active;
+    notify(active);
+  }
+  const stop = subscribe(read);
+  read();
+  return stop;
+}
+
 export function useLiveVoice(): LiveVoiceOwner | null {
   return useSyncExternalStore(subscribe, currentLiveVoice, currentLiveVoice);
 }

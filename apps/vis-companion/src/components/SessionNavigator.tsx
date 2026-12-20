@@ -747,11 +747,7 @@ export function MachineTab({
   onClick: () => void;
   children: ReactNode;
 }) {
-  const hasUnread = !isDown && unread > 0;
-  const isAgeShown = !isDown && !note && lastActivityAt != null;
-  const now = useClock(isAgeShown, MACHINE_AGE_TICK_MS);
-  const age = isAgeShown && lastActivityAt != null ? shortAge(lastActivityAt, now) : null;
-  const ageSentence = age ? (age === 'now' ? 'Active now' : `Last activity ${age} ago`) : undefined;
+  const { hasUnread, ageSentence } = useMachineActivity({ isDown, unread, note, lastActivityAt });
   return (
     <Button
       variant="plain"
@@ -962,4 +958,18 @@ export function ProjectsHeader({
       </span>
     </div>
   );
+}
+
+function useMachineActivity({ isDown, unread, note, lastActivityAt }: {
+  isDown: boolean | undefined;
+  unread: number;
+  note: string | null | undefined;
+  lastActivityAt: number | null | undefined;
+}) {
+  const hasUnread = !isDown && unread > 0;
+  const isAgeShown = !isDown && !note && lastActivityAt != null;
+  const now = useClock(isAgeShown, MACHINE_AGE_TICK_MS);
+  const age = isAgeShown && lastActivityAt != null ? shortAge(lastActivityAt, now) : null;
+  const ageSentence = age ? (age === 'now' ? 'Active now' : `Last activity ${age} ago`) : undefined;
+  return { hasUnread, ageSentence };
 }

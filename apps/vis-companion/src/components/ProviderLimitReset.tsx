@@ -111,53 +111,10 @@ export function ProviderLimitReset({
       </div>
       {/* Keep confirmation and results out of the settings flow to avoid layout jumps. */}
       {confirmAccount && (
-        <Dialog variant="fit" onOpenChange={dismiss}>
-          <DialogContent title="Reset limits" onClose={busy ? undefined : dismiss}>
-            <div className="space-y-(--layout-md) p-(--layout-md) face-app type-detail text-dialog-foreground">
-              <p className="break-all">Account: {confirmAccount}</p>
-              {notice ? (
-                <p
-                  role={notice.error ? 'alert' : 'status'}
-                  className={notice.error ? 'text-err-ink' : undefined}
-                >
-                  {notice.text}
-                </p>
-              ) : (
-                <p>
-                  {hasPending
-                    ? 'Retry the same reset request. This will not spend a second reset.'
-                    : 'Use 1 reset for this ChatGPT account? This affects all devices and sessions. It cannot be undone.'}
-                </p>
-              )}
-              {!notice && accountChanged && (
-                <p role="alert" className="text-err-ink">
-                  The account changed. Cancel and check the selected account.
-                </p>
-              )}
-              <div className="flex flex-wrap justify-end gap-(--layout-gap)">
-                <Button
-                  ref={dismissButton}
-                  size="sm"
-                  variant="outline"
-                  autoFocus
-                  disabled={busy}
-                  onClick={dismiss}
-                >
-                  {notice ? 'Done' : 'Cancel'}
-                </Button>
-                {!notice && (
-                  <Button
-                    size="sm"
-                    disabled={busy || isChecking || !canReset || accountChanged}
-                    onClick={() => void consume()}
-                  >
-                    {busy ? 'Checking result…' : hasPending ? 'Retry same request' : 'Use 1 reset'}
-                  </Button>
-                )}
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
+        <ResetConfirmation {...{
+          dismiss, busy, confirmAccount, notice, hasPending, accountChanged, dismissButton, isChecking,
+          canReset, consume,
+        }} />
       )}
     </div>
   );
@@ -169,4 +126,70 @@ function resetSummary(credits: ProviderResetCredits | undefined, available: numb
   if (credits?.status === 'unsupported') return 'Limit resets are not available for this account.';
   if (!credits) return 'The gateway did not report reset availability. Check that it is up to date.';
   return 'Available resets could not be checked.';
+}
+
+function ResetConfirmation({
+  dismiss, busy, confirmAccount, notice, hasPending, accountChanged, dismissButton, isChecking,
+  canReset, consume,
+}: {
+  dismiss: () => void;
+  busy: boolean;
+  confirmAccount: string | null;
+  notice: { text: string; error: boolean; } | null;
+  hasPending: boolean;
+  accountChanged: boolean;
+  dismissButton: React.RefObject<HTMLButtonElement | null>;
+  isChecking: boolean;
+  canReset: boolean;
+  consume: () => Promise<void>;
+}) {
+  return (
+    <Dialog variant="fit" onOpenChange={dismiss}>
+      <DialogContent title="Reset limits" onClose={busy ? undefined : dismiss}>
+        <div className="space-y-(--layout-md) p-(--layout-md) face-app type-detail text-dialog-foreground">
+          <p className="break-all">Account: {confirmAccount}</p>
+          {notice ? (
+            <p
+              role={notice.error ? 'alert' : 'status'}
+              className={notice.error ? 'text-err-ink' : undefined}
+            >
+              {notice.text}
+            </p>
+          ) : (
+            <p>
+              {hasPending
+                ? 'Retry the same reset request. This will not spend a second reset.'
+                : 'Use 1 reset for this ChatGPT account? This affects all devices and sessions. It cannot be undone.'}
+            </p>
+          )}
+          {!notice && accountChanged && (
+            <p role="alert" className="text-err-ink">
+              The account changed. Cancel and check the selected account.
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-(--layout-gap)">
+            <Button
+              ref={dismissButton}
+              size="sm"
+              variant="outline"
+              autoFocus
+              disabled={busy}
+              onClick={dismiss}
+            >
+              {notice ? 'Done' : 'Cancel'}
+            </Button>
+            {!notice && (
+              <Button
+                size="sm"
+                disabled={busy || isChecking || !canReset || accountChanged}
+                onClick={() => void consume()}
+              >
+                {busy ? 'Checking result…' : hasPending ? 'Retry same request' : 'Use 1 reset'}
+              </Button>
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }

@@ -2243,6 +2243,27 @@ describe('GatewayClient speakText', () => {
     },
   );
 
+  it('finishes an elided snapshot before applying the next data line in the same frame', async () => {
+    const queued = { id: 'job-1', phase: 'queued', progress: 0, is_done: false };
+    const done = { ...queued, phase: 'spoken', progress: 1, is_done: true };
+    const snapshot = vi.fn(async () => Response.json(queued));
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') return Response.json(queued, { status: 202 });
+      if (init.method === 'DELETE') return new Response(null, { status: 204 });
+      if (url.endsWith('/audio')) return new Response(new Uint8Array([1]));
+      if (url.endsWith('/events')) {
+        const lines = ['event: speech.job', 'data: {"is_elided":true}', `data: ${JSON.stringify(done)}`, '', ''];
+        return new Response(lines.join('\n'), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (snapshot.mock.calls.length) throw new Error('The stream already delivered the final job');
+      return snapshot();
+    });
+    const { GatewayClient } = await import('./gateway');
+    const audio = await new GatewayClient(conn).speakText(null, 'Read this');
+    expect(audio.size).toBe(1);
+    expect(snapshot).toHaveBeenCalledOnce();
+  });
+
   it('reads the job resource when its event stream fails', async () => {
     const seen: string[] = [];
     vi.stubGlobal(

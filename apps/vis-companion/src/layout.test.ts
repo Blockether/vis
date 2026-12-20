@@ -27,9 +27,16 @@ it('defines shared layout values in layout.css', () => {
 it('uses the layout catalog for spacing across Companion', () => {
   const local: string[] = [];
   const spacing = /(?<![\w-])-?(?:[mp][xyltrbse]?|gap(?:-[xy])?|space-[xy])-(?:[1-9]\d*(?:\.\d+)?|0\.\d+|px|\[[^\]]+\]|\(--(?!layout-|text-)[^)]+\))(?![\w-])/;
-  const literal = /(?:^|[;{\s])(?:(?:margin|padding)(?:-[a-z-]+|[A-Z]\w*)?|(?:row-|column-)?gap|rowGap|columnGap)\s*:\s*['"]?(?:0\s+)*-?(?:[1-9]|0?\.\d)/;
+  const literal = /(?:^|[;{\s'"])(?:(?:margin|padding)(?:-[a-z-]+|[A-Z]\w*)?|(?:row-|column-)?gap|rowGap|columnGap)['"]?\s*:\s*['"]?(?:0\s+)*-?(?:[1-9]|0?\.\d)/;
   const fixed = /(?:\b(?:[mp][xyltrbse]?|gap(?:-[xy])?|space-[xy])-\(|(?:margin|padding|gap)[\w-]*\s*:[^;{}]*?)--layout-fixed-(?:2|4|6|8|12|16)\b/;
   const length = /\b(?:(?:margin|padding)[\w-]*|(?:row-|column-)?gap|rowGap|columnGap)['"]?\s*[:=][^;{}]*?(?<![\w.-])-?(?:[1-9]\d*(?:\.\d+)?|0?\.\d+)(?:px|rem|em|ch|vw|vh)\b/;
+  const localVariable = /\b(?:(?:margin|padding)[\w-]*|(?:row-|column-)?gap|rowGap|columnGap)['"]?\s*[:=]\s*['"]?var\(--(?!layout-|text-)[\w-]+\)/;
+  for (const sample of ['hover:px-2', 'gap-y-[6px]', 'sm:-mt-1.5', 'p-(--custom)']) {
+    expect(sample).toMatch(spacing);
+  }
+  expect('"paddingLeft": 7').toMatch(literal);
+  expect('gap: var(--custom)').toMatch(localVariable);
+  expect('gap: var(--layout-sm)').not.toMatch(localVariable);
   for (const sample of ['style.marginLeft = "7px"', 'padding: var(--layout-sm) 2rem;', 'gap: calc(3px + 1em)']) {
     expect(sample).toMatch(length);
   }
@@ -40,7 +47,7 @@ it('uses the layout catalog for spacing across Companion', () => {
       if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
       // Boot recovery must still render when the stylesheet fails to load.
       const code = file === 'index.html' ? line.replace(/var\(--layout-[\w-]+, \d+px\)/g, '') : line;
-      const match = code.match(spacing) ?? code.match(literal) ?? code.match(fixed) ?? code.match(length);
+      const match = code.match(spacing) ?? code.match(literal) ?? code.match(fixed) ?? code.match(length) ?? code.match(localVariable);
       if (match) local.push(`${file}:${index + 1} ${match[0]}`);
     });
   }

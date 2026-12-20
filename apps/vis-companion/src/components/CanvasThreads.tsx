@@ -219,33 +219,7 @@ function Thread({
               </ReviewMemoryContext.Provider>
             </>
           ) : (
-            <div className="flex items-center gap-(--layout-xs)">
-              <Button
-                size="icon"
-                variant="outline"
-                aria-label={hasDraft ? 'Edit' : 'Reply'}
-                title={hasDraft ? 'Edit' : 'Reply'}
-                onClick={() => {
-                  setConflictSeq(null);
-                  setEdit({ seq: actions?.baseSeq, draft });
-                }}
-              >
-                <PencilIcon />
-              </Button>
-              {hasDraft && (
-                <Button
-                  size="icon"
-                  variant="remove"
-                  aria-label="Remove"
-                  title="Remove"
-                  disabled={status === 'saving'}
-                  onClick={() => void remove()}
-                >
-                  <TrashIcon />
-                </Button>
-              )}
-              <ActionStatus status={status} />
-            </div>
+            <ThreadActions {...{ hasDraft, setConflictSeq, setEdit, actions, draft, status, remove }} />
           )}
         </div>
       )}
@@ -437,5 +411,45 @@ export function CanvasThreads({
         )}
       </div>
     </section>
+  );
+}
+
+function ThreadActions({ hasDraft, setConflictSeq, setEdit, actions, draft, status, remove }: {
+  hasDraft: boolean;
+  setConflictSeq: React.Dispatch<React.SetStateAction<number | null>>;
+  setEdit: React.Dispatch<React.SetStateAction<{ seq?: number; draft?: string; } | null>>;
+  actions: AppNodeActions | undefined;
+  draft: string | undefined;
+  status: "idle" | "saving" | "saved" | "offline" | "conflict" | "stale" | "closed" | "invalid" | "unbound" | "disconnected" | "failed";
+  remove: () => Promise<void>;
+}) {
+  return (
+    <div className="flex items-center gap-(--layout-xs)">
+      <Button
+        size="icon"
+        variant="outline"
+        aria-label={hasDraft ? 'Edit' : 'Reply'}
+        title={hasDraft ? 'Edit' : 'Reply'}
+        onClick={() => {
+          setConflictSeq(null);
+          setEdit({ seq: actions?.baseSeq, draft });
+        }}
+      >
+        <PencilIcon />
+      </Button>
+      {hasDraft && (
+        <Button
+          size="icon"
+          variant="remove"
+          aria-label="Remove"
+          title="Remove"
+          disabled={status === 'saving'}
+          onClick={() => void remove()}
+        >
+          <TrashIcon />
+        </Button>
+      )}
+      <ActionStatus status={status} />
+    </div>
   );
 }

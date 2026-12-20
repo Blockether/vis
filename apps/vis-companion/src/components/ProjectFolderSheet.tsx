@@ -410,138 +410,17 @@ export function ProjectFolderSheet({
         </DropdownMenuLabel>
       )}
 
-      <div
-        className="flex shrink-0 flex-col gap-(--layout-gap) border-b border-edge-strong bg-panel-2 py-(--layout-sm)"
-        onMouseDown={holdField}
-      >
-        <SearchInput
-          ref={fieldRef}
-          type="text"
-          value={query}
-          aria-label="Filter folders or type a path"
-          placeholder={typedSplit ? undefined : 'Folder or path'}
-          onChange={(event) => setQuery(event.target.value)}
-          onClear={() => setQuery('')}
-          onKeyDown={onFieldKey}
-          breadcrumbs={!typedSplit && (
-            <span className="flex min-w-0 shrink items-center overflow-hidden">
-              {crumbs.length > shown.length && (
-                <span className="shrink-0 text-dialog-hint" aria-hidden>
-                  …/
-                </span>
-              )}
-              {shown.map((crumb, index) => {
-                const isHere = index === shown.length - 1;
-                return (
-                  <span key={crumb.path} className="flex min-w-0 shrink-0 items-center">
-                    <Button
-                      variant="plain"
-                      nativeClick
-                      // The current location stays in the path with stronger ink.
-                      className={cn(FOLDER_CRUMB_CLASS, isHere ? 'text-white' : 'text-accent-ink mouse:hover:text-white')}
-                      type="button"
-                      disabled={isHere}
-                      aria-current={isHere ? 'location' : undefined}
-                      onClick={() => enter(crumb.path)}
-                    >
-                      {crumb.label}
-                    </Button>
-                    {crumb.label !== '/' && (
-                      <span className="text-dialog-hint" aria-hidden>
-                        /
-                      </span>
-                    )}
-                  </span>
-                );
-              })}
-            </span>
-          )}
-        >
-          {/* The new folder is the field's own text, so its verb stands in the field. It
-              wears the primary face when Enter creates too, and an exact name never
-              offers a copy. */}
-          {isCreatable && (
-            <Button
-              size="inline"
-              variant={isEnterCreate ? 'default' : 'outline'}
-              className="ml-(--layout-xs) shrink-0 gap-(--layout-xs)"
-              aria-label={`${words.create} ${createdPath}`}
-              title={`${words.create} ${createdPath}`}
-              disabled={saving}
-              onClick={create}
-            >
-              <FolderPlusIcon className="size-3.5" />
-              Create
-            </Button>
-          )}
-        </SearchInput>
-        <div className="rail-list-row">
-          <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
-            Git only
-          </Toggle>
-          <Toggle pressed={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
-            Hide empty
-          </Toggle>
-        </div>
-      </div>
+      <FolderSearch {...{
+        holdField, fieldRef, query, typedSplit, setQuery, onFieldKey, crumbs, shown, enter, isCreatable,
+        isEnterCreate, words, createdPath, saving, create, isGitOnly, setGitOnly, isEmptyHidden,
+        setEmptyHidden,
+      }} />
 
       {/* The last row drops its rule so it cannot double the footer's top edge. */}
-      <div
-        className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [&>*:last-child]:border-b-0 [&>div>*:last-child]:border-b-0"
-        onMouseDown={holdField}
-      >
-        {error ? (
-          <Text as="p" variant="description" ink="inherit" className={`py-(--layout-md) text-err ${SHEET_EDGE}`}>{error}</Text>
-        ) : busy && !listing ? (
-          <DropdownMenuNote>
-            <Spinner variant="accent" />
-            Reading folders...
-          </DropdownMenuNote>
-        ) : (
-          <div>
-            <PendingNotice entries={listing?.entries ?? []} label={label} />
-            {isPlacesShown && (
-              <>
-                <DropdownMenuLabel variant="muted">Places</DropdownMenuLabel>
-                {places.map(([place, count]) => (
-                  <DropdownMenuItem
-                    key={place}
-                    icon={<ProjectsIcon className="size-4" />}
-                    title={`${homeify(place, home).replace(/\/$/, '')}/`}
-                    meta={`${count} ${count === 1 ? 'project' : 'projects'}`}
-                    isNavigation
-                    onSelect={() => enter(place)}
-                  />
-                ))}
-              </>
-            )}
-            {repos.length > 0 && (
-              <>
-                <DropdownMenuLabel variant="muted">Git repos</DropdownMenuLabel>
-                {repos.map(row)}
-              </>
-            )}
-            {others.length > 0 && (
-              <>
-                <DropdownMenuLabel variant="muted">Other folders</DropdownMenuLabel>
-                {others.map(row)}
-              </>
-            )}
-            {rows.length === 0 && (
-              <DropdownMenuNote>
-                {(listing?.entries ?? []).length === 0
-                  ? 'No folders in here.'
-                  : query.trim()
-                    ? 'No folder here matches that.'
-                    : 'No folders match these filters.'}
-              </DropdownMenuNote>
-            )}
-          </div>
-        )}
-        {listing?.is_truncated && (
-          <DropdownMenuNote>List is incomplete. Type the folder path.</DropdownMenuNote>
-        )}
-      </div>
+      <FolderResults {...{
+        holdField, error, busy, listing, label, isPlacesShown, places, home, enter, repos, row, others,
+        rows, query,
+      }} />
 
       {/* The commit stands in the panel's own footer, outside the scrolling list, so it
           stays on screen while the rows scroll and above a raised keyboard. */}
@@ -622,4 +501,198 @@ function folderChoices(
     home, here, crumbs, shown, rows, repos, others, places, isPlacesShown,
     exact, target, alreadyProject, createName, isCreatable, createdPath, isEnterCreate,
   };
+}
+
+function FolderSearch({
+  holdField, fieldRef, query, typedSplit, setQuery, onFieldKey, crumbs, shown, enter, isCreatable,
+  isEnterCreate, words, createdPath, saving, create, isGitOnly, setGitOnly, isEmptyHidden,
+  setEmptyHidden,
+}: {
+  holdField: (event: MouseEvent<HTMLDivElement>) => void;
+  fieldRef: React.RefObject<HTMLInputElement | null>;
+  query: string;
+  typedSplit: { dir: string; leaf: string; } | null;
+  setQuery: React.Dispatch<React.SetStateAction<string>>;
+  onFieldKey: (event: KeyboardEvent<HTMLInputElement>) => void;
+  crumbs: Crumb[];
+  shown: Crumb[];
+  enter: (path: string) => void;
+  isCreatable: boolean;
+  isEnterCreate: boolean;
+  words: (typeof WORDS)[keyof typeof WORDS];
+  createdPath: string;
+  saving: boolean;
+  create: () => void;
+  isGitOnly: boolean;
+  setGitOnly: React.Dispatch<React.SetStateAction<boolean>>;
+  isEmptyHidden: boolean;
+  setEmptyHidden: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  return (
+    <div
+      className="flex shrink-0 flex-col gap-(--layout-gap) border-b border-edge-strong bg-panel-2 py-(--layout-sm)"
+      onMouseDown={holdField}
+    >
+      <SearchInput
+        ref={fieldRef}
+        type="text"
+        value={query}
+        aria-label="Filter folders or type a path"
+        placeholder={typedSplit ? undefined : 'Folder or path'}
+        onChange={(event) => setQuery(event.target.value)}
+        onClear={() => setQuery('')}
+        onKeyDown={onFieldKey}
+        breadcrumbs={!typedSplit && (
+          <span className="flex min-w-0 shrink items-center overflow-hidden">
+            {crumbs.length > shown.length && (
+              <span className="shrink-0 text-dialog-hint" aria-hidden>
+                …/
+              </span>
+            )}
+            {shown.map((crumb, index) => {
+              const isHere = index === shown.length - 1;
+              return (
+                <span key={crumb.path} className="flex min-w-0 shrink-0 items-center">
+                  <Button
+                    variant="plain"
+                    nativeClick
+                    // The current location stays in the path with stronger ink.
+                    className={cn(FOLDER_CRUMB_CLASS, isHere ? 'text-white' : 'text-accent-ink mouse:hover:text-white')}
+                    type="button"
+                    disabled={isHere}
+                    aria-current={isHere ? 'location' : undefined}
+                    onClick={() => enter(crumb.path)}
+                  >
+                    {crumb.label}
+                  </Button>
+                  {crumb.label !== '/' && (
+                    <span className="text-dialog-hint" aria-hidden>
+                      /
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </span>
+        )}
+      >
+        {/* The new folder is the field's own text, so its verb stands in the field. It
+            wears the primary face when Enter creates too, and an exact name never
+            offers a copy. */}
+        {isCreatable && (
+          <Button
+            size="inline"
+            variant={isEnterCreate ? 'default' : 'outline'}
+            className="ml-(--layout-xs) shrink-0 gap-(--layout-xs)"
+            aria-label={`${words.create} ${createdPath}`}
+            title={`${words.create} ${createdPath}`}
+            disabled={saving}
+            onClick={create}
+          >
+            <FolderPlusIcon className="size-3.5" />
+            Create
+          </Button>
+        )}
+      </SearchInput>
+      <div className="rail-list-row">
+        <Toggle pressed={isGitOnly} onClick={() => setGitOnly(!isGitOnly)}>
+          Git only
+        </Toggle>
+        <Toggle pressed={isEmptyHidden} onClick={() => setEmptyHidden(!isEmptyHidden)}>
+          Hide empty
+        </Toggle>
+      </div>
+    </div>
+  );
+}
+
+function FolderResults({
+  holdField, error, busy, listing, label, isPlacesShown, places, home, enter, repos, row, others,
+  rows, query,
+}: {
+  holdField: (event: MouseEvent<HTMLDivElement>) => void;
+  error: string | null;
+  busy: boolean;
+  listing: BrowseListing | null;
+  label: string;
+  isPlacesShown: boolean;
+  places: [string, number][];
+  home: string;
+  enter: (path: string) => void;
+  repos: BrowseEntry[];
+  row: (entry: BrowseEntry) => React.JSX.Element;
+  others: BrowseEntry[];
+  rows: BrowseEntry[];
+  query: string;
+}) {
+  return (
+    <div
+      className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [&>*:last-child]:border-b-0 [&>div>*:last-child]:border-b-0"
+      onMouseDown={holdField}
+    >
+      {error ? (
+        <Text as="p" variant="description" ink="inherit" className={`py-(--layout-md) text-err ${SHEET_EDGE}`}>{error}</Text>
+      ) : busy && !listing ? (
+        <DropdownMenuNote>
+          <Spinner variant="accent" />
+          Reading folders...
+        </DropdownMenuNote>
+      ) : (
+        <div>
+          <PendingNotice entries={listing?.entries ?? []} label={label} />
+          {isPlacesShown && (
+            <>
+              <DropdownMenuLabel variant="muted">Places</DropdownMenuLabel>
+              {places.map(([place, count]) => (
+                <DropdownMenuItem
+                  key={place}
+                  icon={<ProjectsIcon className="size-4" />}
+                  title={`${homeify(place, home).replace(/\/$/, '')}/`}
+                  meta={`${count} ${count === 1 ? 'project' : 'projects'}`}
+                  isNavigation
+                  onSelect={() => enter(place)}
+                />
+              ))}
+            </>
+          )}
+          {repos.length > 0 && (
+            <>
+              <DropdownMenuLabel variant="muted">Git repos</DropdownMenuLabel>
+              {repos.map(row)}
+            </>
+          )}
+          {others.length > 0 && (
+            <>
+              <DropdownMenuLabel variant="muted">Other folders</DropdownMenuLabel>
+              {others.map(row)}
+            </>
+          )}
+          <EmptyFolder {...{ rows, listing, query }} />
+        </div>
+      )}
+      {listing?.is_truncated && (
+        <DropdownMenuNote>List is incomplete. Type the folder path.</DropdownMenuNote>
+      )}
+    </div>
+  );
+}
+
+function EmptyFolder({ rows, listing, query }: {
+  rows: BrowseEntry[];
+  listing: BrowseListing | null;
+  query: string;
+}) {
+  return (
+    <>
+      {rows.length === 0 && (
+        <DropdownMenuNote>
+          {(listing?.entries ?? []).length === 0
+            ? 'No folders in here.'
+            : query.trim()
+              ? 'No folder here matches that.'
+              : 'No folders match these filters.'}
+        </DropdownMenuNote>
+      )}
+    </>
+  );
 }

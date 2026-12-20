@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -515,27 +516,9 @@ export const SessionRow = memo(function SessionRow({
   const hasUnsent = draftMessageHasUnsent(draft);
   const [renameDraft, setRenameDraft] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
-  const title = sessionTitle(
-    (renameBusy && renameDraft?.trim()) || session.title,
-    hasUnsent || draft.sending ? draft.text : '',
-  );
-  const live = sessionIsLive(session);
-  // Opening a session marks its answers read on the gateway. Its list row and its
-  // project page can still hold the old NEW until their next read; the visit counts
-  // locally until then, without hiding any answer that arrived afterwards.
-  const unread = isOpen ? 0 : unreadAfterVisit(session, seenAnswers);
-  // STOPPED: the newest turn failed, was cancelled, or was swept after a
-  // gateway died mid-answer. The gateway owns each persisted verdict. Gated on the
-  // unread mark so the flag is BOUNDED: it reports something you have not
-  // seen, and opening the session retires it exactly the way it retires "new".
-  // Ungated it would sit on the row until that session's next turn, which for an
-  // abandoned session never comes. STOPPED takes the status mark for itself, ahead
-  // of the NEW that mark would otherwise carry, so a cut-off row never says both.
-  const stopped = !live && sessionWasStopped(session) && unread > 0;
-  const isPutAway = sessionIsArchived(session) || group?.archived_at != null;
-  const status = statusLabel(session, stopped, hasUnsent, unread, isPutAway);
-  // A grouped row carries its group's colour as a 4px leading rail.
-  const hasRail = typeof session.group_id === 'string' && session.group_id !== '';
+  const { title, unread, isPutAway, status, hasRail } = sessionRowStatus({
+    renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, group,
+  });
   // The right chevron is a real DISCLOSURE, not decoration: it opens this
   // session's usage rollup in place. It stays a sibling of the open-session
   // button, never nested inside it, so "tell me more" cannot navigate away.
@@ -543,81 +526,16 @@ export const SessionRow = memo(function SessionRow({
   // and lets it go when the close motion ends.
   const [statsOpen, setStatsOpen] = useState(false);
   const toggleStats = useCallback(() => setStatsOpen((open) => !open), []);
-  const [renameError, setRenameError] = useState('');
-  const renameInputRef = useRef<HTMLInputElement>(null);
-  const renameSavingRef = useRef(false);
-  const skipRenameBlurRef = useRef(false);
-  const selectRenameOnFocusRef = useRef(false);
-  const beginRename = useCallback(() => {
-    if (renameSavingRef.current) return;
-    skipRenameBlurRef.current = false;
-    selectRenameOnFocusRef.current = true;
-    setRenameError('');
-    setRenameDraft(session.title?.trim() ?? '');
-  }, [session.title, setRenameDraft, setRenameError]);
-  const cancelRename = useCallback(() => {
-    selectRenameOnFocusRef.current = false;
-    setRenameError('');
-    setRenameDraft(null);
-  }, [setRenameDraft, setRenameError]);
-  const commitRename = useCallback(async () => {
-    if (renameDraft === null || renameSavingRef.current) return;
-    const next = renameDraft.trim();
-    if (!next) {
-      setRenameError('A session name cannot be empty.');
-      return;
-    }
-    if (next === (session.title?.trim() ?? '')) {
-      cancelRename();
-      return;
-    }
+  const {
+    renameError, setRenameError, renameInputRef, skipRenameBlurRef, selectRenameOnFocusRef, beginRename,
+    cancelRename, commitRename,
+  } = useRowRename({
+    setRenameDraft, session, renameDraft, setRenameBusy, commands, conn,
+  });
 
-    renameSavingRef.current = true;
-    setRenameBusy(true);
-    setRenameError('');
-    try {
-      await commands.rename(session, conn, next);
-      setRenameDraft(null);
-    } catch (cause) {
-      setRenameError(cause instanceof Error ? cause.message : 'Session could not be renamed.');
-      requestAnimationFrame(() => renameInputRef.current?.focus());
-    }
-    renameSavingRef.current = false;
-    setRenameBusy(false);
-  }, [cancelRename, commands, conn, renameDraft, session, setRenameBusy, setRenameDraft, setRenameError]);
-
-  const [forkBusy, setForkBusy] = useState(false);
-  const [forkError, setForkError] = useState('');
-  const forkingRef = useRef(false);
-  const forkSession = useCallback(async () => {
-    if (!commands.fork || forkingRef.current) return;
-    forkingRef.current = true;
-    setForkBusy(true);
-    setForkError('');
-    try {
-      await commands.fork(session, conn);
-    } catch (cause) {
-      setForkError(cause instanceof Error ? cause.message : 'Session could not be forked.');
-    }
-    forkingRef.current = false;
-    setForkBusy(false);
-  }, [commands, conn, session, setForkError]);
-
-  // The menu closes under the press, so a copy that worked says nothing; only a
-  // refused clipboard speaks, in the row's own banner. Same marked id as the header.
-  const [copyError, setCopyError] = useState('');
-  const copySessionId = useCallback(async () => {
-    setCopyError('');
-    try {
-      await navigator.clipboard.writeText(copiedSessionId(session.id));
-    } catch {
-      setCopyError('Could not copy the session id.');
-    }
-  }, [session.id, setCopyError]);
-
-  // The star is the GATEWAY's, and the row is holding the only copy of it there is:
-  // `favorite_rank`, straight off this session. No device-side store can disagree
-  // with it — which is what used to leave one screen starred and another plain.
+  const {
+    setForkError, setCopyError, forkBusy, forkError, forkSession, copyError, copySessionId,
+  } = useSessionTransfer({ commands, session, conn });
   const isStarred = isFavorite(session);
   // A star moves the row into the gateway's starred band at the top of the list.
   const toggleFavorite = useCallback(
@@ -628,73 +546,7 @@ export const SessionRow = memo(function SessionRow({
   // A session still working keeps its row and is told so here, with nothing sent: archiving
   // it would hide work a human is waiting on, and the gateway refuses it for that same
   // reason (409 `session-busy`), which the row reads back the same way.
-  const groupIsArchived = group?.archived_at != null;
-  const [archiveError, setArchiveError] = useState('');
-  // The refusal says the session is still working, so it ends when that work ends.
-  const isWorking = sessionIsLive(session) || sessionNeedsInput(session);
-  // A busy reply can arrive before the list sees the new turn.
-  const [wasWorking, setWasWorking] = useState(isWorking);
-  if (wasWorking !== isWorking) {
-    setWasWorking(isWorking);
-    if (!isWorking && archiveError === STILL_WORKING) setArchiveError('');
-  }
-  const toggleArchive = () => {
-    const archive = commands.archive;
-    if (!archive) return;
-    if (!isPutAway && (sessionIsLive(session) || sessionNeedsInput(session))) {
-      setArchiveError(STILL_WORKING);
-      return;
-    }
-    setArchiveError('');
-    void (async () => {
-      try {
-        await archive(session, conn, !isPutAway);
-      } catch (cause) {
-        setArchiveError(archiveRefusal(cause, isPutAway));
-      }
-    })();
-  };
-  const archiving: SwipeAction[] = commands.archive && !groupIsArchived
-    ? [
-        {
-          key: 'archive',
-          menuGroup: 3,
-          label: isPutAway ? 'Unarchive' : 'Archive',
-          icon: <ArchiveIcon className="size-4" />,
-          onSelect: toggleArchive,
-        },
-      ]
-    : [];
-  // THE ROW'S FILING VERB opens anchored choices when another group could take it.
-  // When the only group is the one it already belongs to, Ungroup acts directly.
-  const filing: SwipeAction[] = commands.ungroup
-    ? [
-        {
-          key: 'group',
-          menuGroup: 1,
-          label: 'Ungroup',
-          icon: <ProjectsIcon className="size-4" />,
-          onSelect: () => commands.ungroup?.(session, conn),
-        },
-      ]
-    : commands.moveToGroup
-      ? [
-          {
-            key: 'group',
-            menuGroup: 1,
-            label: 'Move...',
-            name: 'Move',
-            icon: <FolderPlusIcon className="size-4" />,
-            onSelect: (anchor) => commands.moveToGroup?.(session, conn, anchor),
-          },
-        ]
-      : [];
-  // WHAT THIS ROW STANDS, measured as the question is asked. The two answers carry
-  // a 48px floor of their own, and this row is TALLER than that floor whenever its
-  // metadata stacks under the title — 52px on a phone — so the list lost those
-  // pixels the moment the confirmation took the row's place. The trash verb is the
-  // only way into that confirmation, so the row is still on screen right here, and
-  // `clientHeight` is the height it stands inside the list's own rule.
+  const { archiveError, setArchiveError, archiving, filing } = useRowArchive({ group, session, commands, isPutAway, conn });
   const rowRef = useRef<HTMLDivElement>(null);
   const retain = commands.retain;
   const hasUnread = unread > 0;
@@ -731,6 +583,10 @@ export const SessionRow = memo(function SessionRow({
     />
   );
 
+  const { actions } = useRowActions({
+    onPick, isStarred, toggleFavorite, beginRename, commands, forkBusy, forkSession, session, conn,
+    copySessionId, filing, archiving, requestDelete,
+  });
   return (
     <div
       ref={rowRef}
@@ -747,23 +603,12 @@ export const SessionRow = memo(function SessionRow({
             }
           : undefined
       }
-      className={`${inProject ? 'group/session mx-(--layout-sm)' : ''} ${isSelected ? 'bg-accent/15' : isOpen || isPreviewed ? 'bg-standing' : ''} ${isCarried ? 'opacity-40' : ''} ${deletion ? '' : OFFSCREEN_ROW_CLASS}`}
+      className={rowClass(inProject, isSelected, isOpen || isPreviewed, isCarried, Boolean(deletion))}
     >
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
           with a caret. Metadata, status, and disclosure do not blink out around it. */}
       {deletion ? (
-        <ItemConfirm
-          question={
-            deletion.count && deletion.count > 1
-              ? `Delete ${deletion.count} selected sessions?`
-              : `Delete ${title}?`
-          }
-          confirmLabel={deletion.isBusy ? 'Deleting...' : 'Yes, delete'}
-          isBusy={deletion.isBusy}
-          rowHeight={deletion.height ?? standingHeight}
-          onKeep={deletion.cancel}
-          onConfirm={deletion.confirm}
-        />
+        <DeleteRow {...{ deletion, title, standingHeight }} />
       ) : (
         <SwipeActions
           compactMenu
@@ -771,87 +616,14 @@ export const SessionRow = memo(function SessionRow({
           label={title}
           isCurrent={isOpen || isPreviewed}
           isSelected={isSelected}
-          actions={onPick ? [] : [
-              {
-                key: 'favorite',
-                label: isStarred ? 'Unpin' : 'Pin',
-                icon: <PinIcon filled={isStarred} className="size-4" />,
-                // The favorite keeps its accent fill; the caption uses readable ink.
-                tone: 'accent',
-                onSelect: toggleFavorite,
-              },
-              {
-                key: 'rename',
-                label: 'Rename',
-                icon: <PencilIcon className="size-4" />,
-                onSelect: beginRename,
-              },
-              ...(commands.fork
-                ? [
-                    {
-                      key: 'fork',
-                      menuGroup: 2,
-                      label: forkBusy ? 'Forking...' : 'Fork',
-                      icon: <ForkIcon className="size-4" />,
-                      onSelect: () => void forkSession(),
-                    },
-                  ]
-                : []),
-              // A session without turns has nothing to export.
-              ...(commands.exportSession && session.turn_count > 0
-                ? [
-                    {
-                      key: 'export',
-                      label: 'Export',
-                      icon: <DownloadIcon className="size-4" />,
-                      onSelect: (anchor: HTMLElement) => commands.exportSession?.(session, conn, anchor),
-                    },
-                  ]
-                : []),
-              {
-                key: 'copy-id',
-                label: 'Copy ID',
-                name: 'Copy session id',
-                icon: <CopyIcon className="size-4" />,
-                onSelect: () => void copySessionId(),
-              },
-              ...filing,
-              ...archiving,
-              {
-                key: 'delete',
-                menuGroup: 3,
-                label: 'Delete',
-                icon: <TrashIcon className="size-4" />,
-                tone: 'danger',
-                onSelect: requestDelete,
-              },
-          ]}
+          actions={actions}
           trailing={
-            onPick ? (
-              <span className={`flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-hairline) ${LIST_EDGE_END}`}>
-                {disclosure}
-                <Checkbox
-                  variant="icon"
-                  aria-label={`Select ${title}`}
-                  checked={isSelected}
-                  onCheckedChange={() => onPick(session.id)}
-                />
-              </span>
-            ) : inProject ? (
-              <span className={cn('flex items-center pr-(--layout-sm)', !statsOpen && 'mouse:sr-only mouse:group-hover/session:not-sr-only mouse:group-focus-within/session:not-sr-only')}>
-                {disclosure}
-              </span>
-            ) : <HeaderActions align="center">{disclosure}</HeaderActions>
+            <RowEnd {...{ onPick, disclosure, title, isSelected, session, inProject, statsOpen }} />
           }
         >
           {/* Hover changes the title ink; status marks retain their own meaning. */}
           <div className={`group flex items-stretch ${hasRail ? '[--row-rail:0.25rem]' : ''}`}>
-            {hasRail && (
-              <span className="flex shrink-0 items-stretch">
-                <span aria-hidden className={`w-1 ${groupSwatch(group?.color ?? null)}`} />
-                <span className="sr-only">{`In group ${group?.name ? group.name : 'unnamed'}`}</span>
-              </span>
-            )}
+            <GroupRail {...{ hasRail, group }} />
             <SessionRowSurface
               inProject={inProject}
               isEditing={renameDraft !== null && !renameBusy}
@@ -866,18 +638,7 @@ export const SessionRow = memo(function SessionRow({
               onIntent={
                 isOpen || !commands.warm ? undefined : () => commands.warm?.(conn, session)
               }
-              onSelectionClick={
-                onPick ? (event) => {
-                    // Modifier clicks keep their meaning: Shift extends a range, Command or
-                    // Control toggles, and Mac Control stays the context-menu gesture.
-                    if ((event.shiftKey || event.metaKey || event.ctrlKey) && onSelectionClick) {
-                      return onSelectionClick(session.id, event);
-                    }
-                    onPick(session.id);
-                    return true;
-                  }
-                  : onSelectionClick ? (event) => onSelectionClick(session.id, event) : undefined
-              }
+              onSelectionClick={rowSelection(session.id, onPick, onSelectionClick)}
             >
               <SessionRowContent
                 inProject={inProject}
@@ -886,88 +647,19 @@ export const SessionRow = memo(function SessionRow({
                 renameBusy={renameBusy}
                 timestamp={timestamp}
               >
-                {renameDraft !== null && !renameBusy ? (
-                  <EditableNameField
-                    ref={renameInputRef}
-                    autoFocus
-                    aria-label={`Rename ${title}`}
-                    autoCapitalize="sentences"
-                    autoCorrect="off"
-                    face="type-navigation-detail emphasis-label text-white placeholder:text-white/45"
-                    fit="track"
-                    placeholder="Untitled session"
-                    value={renameDraft}
-                    onBlur={() => {
-                      if (skipRenameBlurRef.current) {
-                        skipRenameBlurRef.current = false;
-                        return;
-                      }
-                      void commitRename();
-                    }}
-                    onFocus={(event) => {
-                      if (!selectRenameOnFocusRef.current) return;
-                      selectRenameOnFocusRef.current = false;
-                      const field = event.currentTarget;
-                      const end = field.value.length;
-                      if (!hasHardwarePointer()) {
-                        field.setSelectionRange(end, end);
-                        return;
-                      }
-                      field.setSelectionRange(0, end, 'backward');
-                      requestAnimationFrame(() => {
-                        if (renameInputRef.current === field) field.scrollLeft = 0;
-                      });
-                    }}
-                    onChange={(event) => {
-                      setRenameDraft(event.target.value);
-                      setRenameError('');
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        void commitRename();
-                      }
-                      if (event.key === 'Escape') {
-                        event.preventDefault();
-                        skipRenameBlurRef.current = true;
-                        cancelRename();
-                      }
-                    }}
-                  />
-                ) : (
-                  <span
-                    title={title}
-                    className={`min-w-0 truncate type-navigation-detail emphasis-label mouse:group-hover:text-accent-ink ${
-                      session.title?.trim() ? 'text-white' : 'text-white/45'
-                    }`}
-                  >
-                    {title}
-                  </span>
-                )}
+                <RowTitle {...{
+                  renameDraft, renameBusy, renameInputRef, title, skipRenameBlurRef, commitRename,
+                  selectRenameOnFocusRef, setRenameDraft, setRenameError, cancelRename, session,
+                }} />
               </SessionRowContent>
             </SessionRowSurface>
           </div>
         </SwipeActions>
       )}
-      {(renameError || forkError || copyError || archiveError || deletion?.error) && (
-        <div className="px-(--layout-md) pb-(--layout-sm)">
-          <Alert
-            variant="destructive"
-            dismiss={{
-              label: 'Dismiss message',
-              onClick: () => {
-                setRenameError('');
-                setForkError('');
-                setCopyError('');
-                setArchiveError('');
-                if (deletion?.error) deletion.cancel();
-              },
-            }}
-          >
-            {renameError || forkError || copyError || archiveError || deletion?.error}
-          </Alert>
-        </div>
-      )}
+      <RowErrors {...{
+        renameError, forkError, copyError, archiveError, deletion, setRenameError, setForkError,
+        setCopyError, setArchiveError,
+      }} />
       <CollapsibleContent open={statsOpen}>{() => <SessionStats session={session} conn={conn} />}</CollapsibleContent>
     </div>
   );
@@ -1049,44 +741,7 @@ export function SessionStatsPanel({
             <Stat label="Tools" value={compactCount(usage.tool_call_count)} />
             <Stat label="Failures" value={compactCount(usage.tool_failure_count)} />
           </dl>
-          {usage.subagents && (
-            <section aria-label="Subagents" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
-              <h3 className="type-navigation-title emphasis-strong text-white">Subagents</h3>
-              <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
-                Every subagent below this session, at any depth.
-              </p>
-              <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
-                <Stat
-                  label="Subagents"
-                  value={`${compactCount(usage.subagents.agent_count)} · ${compactCount(usage.subagents.active_count)} active`}
-                />
-                <Stat label="Calls" value={compactCount(usage.subagents.iteration_count)} />
-                <Stat label="Total input" value={compactCount(usage.subagents.input_tokens)} />
-                <Stat label="Total output" value={compactCount(usage.subagents.output_tokens)} />
-                <Stat label="Subagent cost" value={formatUsd(usage.subagents.cost_usd)} />
-              </dl>
-            </section>
-          )}
-          {usage.extensions && (
-            <section aria-label="Extensions" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
-              <h3 className="type-navigation-title emphasis-strong text-white">Extensions</h3>
-              <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
-                Every extension child session below this session, at any depth.
-              </p>
-              <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
-                <Stat label="Sessions" value={compactCount(usage.extensions.session_count)} />
-                <Stat label="Calls" value={compactCount(usage.extensions.iteration_count)} />
-                <Stat label="Total input" value={compactCount(usage.extensions.input_tokens)} />
-                <Stat label="Total output" value={compactCount(usage.extensions.output_tokens)} />
-                <Stat label="Extension cost" value={formatUsd(usage.extensions.cost_usd)} />
-              </dl>
-            </section>
-          )}
-          {(usage.subagents || usage.extensions) && (
-            <dl className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
-              <Stat label="Total cost" value={formatUsd(usage.total_cost_usd)} />
-            </dl>
-          )}
+          <UsageSources {...{ usage }} />
           <PromptCache usage={usage} />
           <dl className="mt-(--layout-control) flex flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) border-t border-edge pt-(--layout-sm)">
             {/* `/usage` names the model the session actually RAN on, but only
@@ -1367,4 +1022,558 @@ function rowAge(value?: string): string {
 function formatExact(value?: string): string {
   const millis = dateMillis(value);
   return millis ? new Date(millis).toLocaleString() : '';
+}
+
+function sessionRowStatus({ renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, group }: {
+  renameBusy: boolean;
+  renameDraft: string | null;
+  session: Session;
+  hasUnsent: boolean;
+  draft: DraftMessage;
+  isOpen: boolean;
+  seenAnswers: number | undefined;
+  group: SessionGroup | null;
+}) {
+  const title = sessionTitle(
+    (renameBusy && renameDraft?.trim()) || session.title,
+    hasUnsent || draft.sending ? draft.text : '',
+  );
+  const live = sessionIsLive(session);
+  // Opening a session marks its answers read on the gateway. Its list row and its
+  // project page can still hold the old NEW until their next read; the visit counts
+  // locally until then, without hiding any answer that arrived afterwards.
+  const unread = isOpen ? 0 : unreadAfterVisit(session, seenAnswers);
+  // STOPPED: the newest turn failed, was cancelled, or was swept after a
+  // gateway died mid-answer. The gateway owns each persisted verdict. Gated on the
+  // unread mark so the flag is BOUNDED: it reports something you have not
+  // seen, and opening the session retires it exactly the way it retires "new".
+  // Ungated it would sit on the row until that session's next turn, which for an
+  // abandoned session never comes. STOPPED takes the status mark for itself, ahead
+  // of the NEW that mark would otherwise carry, so a cut-off row never says both.
+  const stopped = !live && sessionWasStopped(session) && unread > 0;
+  const isPutAway = sessionIsArchived(session) || group?.archived_at != null;
+  const status = statusLabel(session, stopped, hasUnsent, unread, isPutAway);
+  // A grouped row carries its group's colour as a 4px leading rail.
+  const hasRail = typeof session.group_id === 'string' && session.group_id !== '';
+  return { title, unread, isPutAway, status, hasRail };
+}
+
+function useSessionTransfer({ commands, session, conn }: {
+  commands: SessionRowCommands;
+  session: Session;
+  conn: GatewayConn;
+}) {
+  const [forkBusy, setForkBusy] = useState(false);
+  const [forkError, setForkError] = useState('');
+  const forkingRef = useRef(false);
+  const forkSession = useCallback(async () => {
+    if (!commands.fork || forkingRef.current) return;
+    forkingRef.current = true;
+    setForkBusy(true);
+    setForkError('');
+    try {
+      await commands.fork(session, conn);
+    } catch (cause) {
+      setForkError(cause instanceof Error ? cause.message : 'Session could not be forked.');
+    }
+    forkingRef.current = false;
+    setForkBusy(false);
+  }, [commands, conn, session, setForkError]);
+
+  // The menu closes under the press, so a copy that worked says nothing; only a
+  // refused clipboard speaks, in the row's own banner. Same marked id as the header.
+  const [copyError, setCopyError] = useState('');
+  const copySessionId = useCallback(async () => {
+    setCopyError('');
+    try {
+      await navigator.clipboard.writeText(copiedSessionId(session.id));
+    } catch {
+      setCopyError('Could not copy the session id.');
+    }
+  }, [session.id, setCopyError]);
+
+  // The star is the GATEWAY's, and the row is holding the only copy of it there is:
+  // `favorite_rank`, straight off this session. No device-side store can disagree
+  // with it — which is what used to leave one screen starred and another plain.
+  return { setForkError, setCopyError, forkBusy, forkError, forkSession, copyError, copySessionId };
+}
+
+function filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, session, conn }: {
+  commands: SessionRowCommands;
+  groupIsArchived: boolean;
+  isPutAway: boolean;
+  toggleArchive: () => void;
+  session: Session;
+  conn: GatewayConn;
+}) {
+  const archiving: SwipeAction[] = commands.archive && !groupIsArchived
+    ? [
+        {
+          key: 'archive',
+          menuGroup: 3,
+          label: isPutAway ? 'Unarchive' : 'Archive',
+          icon: <ArchiveIcon className="size-4" />,
+          onSelect: toggleArchive,
+        },
+      ]
+    : [];
+  // THE ROW'S FILING VERB opens anchored choices when another group could take it.
+  // When the only group is the one it already belongs to, Ungroup acts directly.
+  const filing: SwipeAction[] = commands.ungroup
+    ? [
+        {
+          key: 'group',
+          menuGroup: 1,
+          label: 'Ungroup',
+          icon: <ProjectsIcon className="size-4" />,
+          onSelect: () => commands.ungroup?.(session, conn),
+        },
+      ]
+    : commands.moveToGroup
+      ? [
+          {
+            key: 'group',
+            menuGroup: 1,
+            label: 'Move...',
+            name: 'Move',
+            icon: <FolderPlusIcon className="size-4" />,
+            onSelect: (anchor) => commands.moveToGroup?.(session, conn, anchor),
+          },
+        ]
+      : [];
+  // WHAT THIS ROW STANDS, measured as the question is asked. The two answers carry
+  // a 48px floor of their own, and this row is TALLER than that floor whenever its
+  // metadata stacks under the title — 52px on a phone — so the list lost those
+  // pixels the moment the confirmation took the row's place. The trash verb is the
+  // only way into that confirmation, so the row is still on screen right here, and
+  // `clientHeight` is the height it stands inside the list's own rule.
+  return { archiving, filing };
+}
+
+function UsageSources({ usage }: {
+  usage: SessionUsage;
+}) {
+  return (
+    <>
+      {usage.subagents && (
+        <section aria-label="Subagents" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
+          <h3 className="type-navigation-title emphasis-strong text-white">Subagents</h3>
+          <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
+            Every subagent below this session, at any depth.
+          </p>
+          <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
+            <Stat
+              label="Subagents"
+              value={`${compactCount(usage.subagents.agent_count)} · ${compactCount(usage.subagents.active_count)} active`}
+            />
+            <Stat label="Calls" value={compactCount(usage.subagents.iteration_count)} />
+            <Stat label="Total input" value={compactCount(usage.subagents.input_tokens)} />
+            <Stat label="Total output" value={compactCount(usage.subagents.output_tokens)} />
+            <Stat label="Subagent cost" value={formatUsd(usage.subagents.cost_usd)} />
+          </dl>
+        </section>
+      )}
+      {usage.extensions && (
+        <section aria-label="Extensions" className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
+          <h3 className="type-navigation-title emphasis-strong text-white">Extensions</h3>
+          <p className="mt-(--layout-xs) type-navigation-detail text-dialog-hint">
+            Every extension child session below this session, at any depth.
+          </p>
+          <dl className="mt-(--layout-md) grid grid-cols-4 gap-x-(--layout-md) gap-y-(--layout-md)">
+            <Stat label="Sessions" value={compactCount(usage.extensions.session_count)} />
+            <Stat label="Calls" value={compactCount(usage.extensions.iteration_count)} />
+            <Stat label="Total input" value={compactCount(usage.extensions.input_tokens)} />
+            <Stat label="Total output" value={compactCount(usage.extensions.output_tokens)} />
+            <Stat label="Extension cost" value={formatUsd(usage.extensions.cost_usd)} />
+          </dl>
+        </section>
+      )}
+      {(usage.subagents || usage.extensions) && (
+        <dl className="mt-(--layout-lg) border-t border-edge-strong pt-(--layout-lg)">
+          <Stat label="Total cost" value={formatUsd(usage.total_cost_usd)} />
+        </dl>
+      )}
+    </>
+  );
+}
+
+function useRowArchive({ group, session, commands, isPutAway, conn }: {
+  group: SessionGroup | null;
+  session: Session;
+  commands: SessionRowCommands;
+  isPutAway: boolean;
+  conn: GatewayConn;
+}) {
+  const groupIsArchived = group?.archived_at != null;
+  const [archiveError, setArchiveError] = useState('');
+  // The refusal says the session is still working, so it ends when that work ends.
+  const isWorking = sessionIsLive(session) || sessionNeedsInput(session);
+  // A busy reply can arrive before the list sees the new turn.
+  const [wasWorking, setWasWorking] = useState(isWorking);
+  if (wasWorking !== isWorking) {
+    setWasWorking(isWorking);
+    if (!isWorking && archiveError === STILL_WORKING) setArchiveError('');
+  }
+  const toggleArchive = () => {
+    const archive = commands.archive;
+    if (!archive) return;
+    if (!isPutAway && (sessionIsLive(session) || sessionNeedsInput(session))) {
+      setArchiveError(STILL_WORKING);
+      return;
+    }
+    setArchiveError('');
+    void (async () => {
+      try {
+        await archive(session, conn, !isPutAway);
+      } catch (cause) {
+        setArchiveError(archiveRefusal(cause, isPutAway));
+      }
+    })();
+  };
+  const { archiving, filing } = filingActions({ commands, groupIsArchived, isPutAway, toggleArchive, session, conn });
+  return { archiveError, setArchiveError, archiving, filing };
+}
+
+function RowTitle({
+  renameDraft, renameBusy, renameInputRef, title, skipRenameBlurRef, commitRename,
+  selectRenameOnFocusRef, setRenameDraft, setRenameError, cancelRename, session,
+}: {
+  renameDraft: string | null;
+  renameBusy: boolean;
+  renameInputRef: React.RefObject<HTMLInputElement | null>;
+  title: string;
+  skipRenameBlurRef: React.RefObject<boolean>;
+  commitRename: () => Promise<void>;
+  selectRenameOnFocusRef: React.RefObject<boolean>;
+  setRenameDraft: React.Dispatch<React.SetStateAction<string | null>>;
+  setRenameError: React.Dispatch<React.SetStateAction<string>>;
+  cancelRename: () => void;
+  session: Session;
+}) {
+  return (
+    <>
+      {renameDraft !== null && !renameBusy ? (
+        <EditableNameField
+          ref={renameInputRef}
+          autoFocus
+          aria-label={`Rename ${title}`}
+          autoCapitalize="sentences"
+          autoCorrect="off"
+          face="type-navigation-detail emphasis-label text-white placeholder:text-white/45"
+          fit="track"
+          placeholder="Untitled session"
+          value={renameDraft}
+          onBlur={() => {
+            if (skipRenameBlurRef.current) {
+              skipRenameBlurRef.current = false;
+              return;
+            }
+            void commitRename();
+          }}
+          onFocus={(event) => {
+            if (!selectRenameOnFocusRef.current) return;
+            selectRenameOnFocusRef.current = false;
+            const field = event.currentTarget;
+            const end = field.value.length;
+            if (!hasHardwarePointer()) {
+              field.setSelectionRange(end, end);
+              return;
+            }
+            field.setSelectionRange(0, end, 'backward');
+            requestAnimationFrame(() => {
+              if (renameInputRef.current === field) field.scrollLeft = 0;
+            });
+          }}
+          onChange={(event) => {
+            setRenameDraft(event.target.value);
+            setRenameError('');
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void commitRename();
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              skipRenameBlurRef.current = true;
+              cancelRename();
+            }
+          }}
+        />
+      ) : (
+        <span
+          title={title}
+          className={`min-w-0 truncate type-navigation-detail emphasis-label mouse:group-hover:text-accent-ink ${
+            session.title?.trim() ? 'text-white' : 'text-white/45'
+          }`}
+        >
+          {title}
+        </span>
+      )}
+    </>
+  );
+}
+
+function RowErrors({
+  renameError, forkError, copyError, archiveError, deletion, setRenameError, setForkError,
+  setCopyError, setArchiveError,
+}: {
+  renameError: string;
+  forkError: string;
+  copyError: string;
+  archiveError: string;
+  deletion: SessionRowDeletion;
+  setRenameError: React.Dispatch<React.SetStateAction<string>>;
+  setForkError: React.Dispatch<React.SetStateAction<string>>;
+  setCopyError: React.Dispatch<React.SetStateAction<string>>;
+  setArchiveError: React.Dispatch<React.SetStateAction<string>>;
+}) {
+  return (
+    <>
+      {(renameError || forkError || copyError || archiveError || deletion?.error) && (
+        <div className="px-(--layout-md) pb-(--layout-sm)">
+          <Alert
+            variant="destructive"
+            dismiss={{
+              label: 'Dismiss message',
+              onClick: () => {
+                setRenameError('');
+                setForkError('');
+                setCopyError('');
+                setArchiveError('');
+                if (deletion?.error) deletion.cancel();
+              },
+            }}
+          >
+            {renameError || forkError || copyError || archiveError || deletion?.error}
+          </Alert>
+        </div>
+      )}
+    </>
+  );
+}
+
+function useRowRename({ setRenameDraft, session, renameDraft, setRenameBusy, commands, conn }: {
+  setRenameDraft: React.Dispatch<React.SetStateAction<string | null>>;
+  session: Session;
+  renameDraft: string | null;
+  setRenameBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  commands: SessionRowCommands;
+  conn: GatewayConn;
+}) {
+  const [renameError, setRenameError] = useState('');
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameSavingRef = useRef(false);
+  const skipRenameBlurRef = useRef(false);
+  const selectRenameOnFocusRef = useRef(false);
+  const beginRename = useCallback(() => {
+    if (renameSavingRef.current) return;
+    skipRenameBlurRef.current = false;
+    selectRenameOnFocusRef.current = true;
+    setRenameError('');
+    setRenameDraft(session.title?.trim() ?? '');
+  }, [session.title, setRenameDraft, setRenameError]);
+  const cancelRename = useCallback(() => {
+    selectRenameOnFocusRef.current = false;
+    setRenameError('');
+    setRenameDraft(null);
+  }, [setRenameDraft, setRenameError]);
+  const commitRename = useCallback(async () => {
+    if (renameDraft === null || renameSavingRef.current) return;
+    const next = renameDraft.trim();
+    if (!next) {
+      setRenameError('A session name cannot be empty.');
+      return;
+    }
+    if (next === (session.title?.trim() ?? '')) {
+      cancelRename();
+      return;
+    }
+
+    renameSavingRef.current = true;
+    setRenameBusy(true);
+    setRenameError('');
+    try {
+      await commands.rename(session, conn, next);
+      setRenameDraft(null);
+    } catch (cause) {
+      setRenameError(cause instanceof Error ? cause.message : 'Session could not be renamed.');
+      requestAnimationFrame(() => renameInputRef.current?.focus());
+    }
+    renameSavingRef.current = false;
+    setRenameBusy(false);
+  }, [cancelRename, commands, conn, renameDraft, session, setRenameBusy, setRenameDraft, setRenameError]);
+  return {
+    renameError, setRenameError, renameInputRef, skipRenameBlurRef, selectRenameOnFocusRef, beginRename,
+    cancelRename, commitRename,
+  };
+}
+
+function GroupRail({ hasRail, group }: {
+  hasRail: boolean;
+  group: SessionGroup | null;
+}) {
+  return (
+    <>
+      {hasRail && (
+        <span className="flex shrink-0 items-stretch">
+          <span aria-hidden className={`w-1 ${groupSwatch(group?.color ?? null)}`} />
+          <span className="sr-only">{`In group ${group?.name ? group.name : 'unnamed'}`}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+function useRowActions({
+  onPick, isStarred, toggleFavorite, beginRename, commands, forkBusy, forkSession, session, conn,
+  copySessionId, filing, archiving, requestDelete,
+}: {
+  onPick: ((id: string) => void) | undefined;
+  isStarred: boolean;
+  toggleFavorite: () => void;
+  beginRename: () => void;
+  commands: SessionRowCommands;
+  forkBusy: boolean;
+  forkSession: () => Promise<void>;
+  session: Session;
+  conn: GatewayConn;
+  copySessionId: () => Promise<void>;
+  filing: SwipeAction[];
+  archiving: SwipeAction[];
+  requestDelete: () => void;
+}) {
+  const actions = useMemo<SwipeAction[]>(() => onPick ? [] : [
+      {
+        key: 'favorite',
+        label: isStarred ? 'Unpin' : 'Pin',
+        icon: <PinIcon filled={isStarred} className="size-4" />,
+        // The favorite keeps its accent fill; the caption uses readable ink.
+        tone: 'accent',
+        onSelect: toggleFavorite,
+      },
+      {
+        key: 'rename',
+        label: 'Rename',
+        icon: <PencilIcon className="size-4" />,
+        onSelect: beginRename,
+      },
+      ...(commands.fork
+        ? [
+            {
+              key: 'fork',
+              menuGroup: 2,
+              label: forkBusy ? 'Forking...' : 'Fork',
+              icon: <ForkIcon className="size-4" />,
+              onSelect: () => void forkSession(),
+            },
+          ]
+        : []),
+      // A session without turns has nothing to export.
+      ...(commands.exportSession && session.turn_count > 0
+        ? [
+            {
+              key: 'export',
+              label: 'Export',
+              icon: <DownloadIcon className="size-4" />,
+              onSelect: (anchor: HTMLElement) => commands.exportSession?.(session, conn, anchor),
+            },
+          ]
+        : []),
+      {
+        key: 'copy-id',
+        label: 'Copy ID',
+        name: 'Copy session id',
+        icon: <CopyIcon className="size-4" />,
+        onSelect: () => void copySessionId(),
+      },
+      ...filing,
+      ...archiving,
+      {
+        key: 'delete',
+        menuGroup: 3,
+        label: 'Delete',
+        icon: <TrashIcon className="size-4" />,
+        tone: 'danger',
+        onSelect: requestDelete,
+      },
+  ], [
+    onPick, isStarred, toggleFavorite, beginRename, commands, forkBusy, forkSession,
+    session, conn, copySessionId, filing, archiving, requestDelete,
+  ]);
+  return { actions };
+}
+
+function DeleteRow({ deletion, title, standingHeight }: {
+  deletion: NonNullable<SessionRowDeletion>;
+  title: string;
+  standingHeight: number | undefined;
+}) {
+  return (
+    <ItemConfirm
+      question={
+        deletion.count && deletion.count > 1
+          ? `Delete ${deletion.count} selected sessions?`
+          : `Delete ${title}?`
+      }
+      confirmLabel={deletion.isBusy ? 'Deleting...' : 'Yes, delete'}
+      isBusy={deletion.isBusy}
+      rowHeight={deletion.height ?? standingHeight}
+      onKeep={deletion.cancel}
+      onConfirm={deletion.confirm}
+    />
+  );
+}
+
+function RowEnd({ onPick, disclosure, title, isSelected, session, inProject, statsOpen }: {
+  onPick: ((id: string) => void) | undefined;
+  disclosure: React.JSX.Element;
+  title: string;
+  isSelected: boolean;
+  session: Session;
+  inProject: boolean;
+  statsOpen: boolean;
+}) {
+  return (
+    onPick ? (
+      <span className={`flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-hairline) ${LIST_EDGE_END}`}>
+        {disclosure}
+        <Checkbox
+          variant="icon"
+          aria-label={`Select ${title}`}
+          checked={isSelected}
+          onCheckedChange={() => onPick(session.id)}
+        />
+      </span>
+    ) : inProject ? (
+      <span className={cn('flex items-center pr-(--layout-sm)', !statsOpen && 'mouse:sr-only mouse:group-hover/session:not-sr-only mouse:group-focus-within/session:not-sr-only')}>
+        {disclosure}
+      </span>
+    ) : <HeaderActions align="center">{disclosure}</HeaderActions>
+  );
+}
+
+function rowSelection(
+  id: string,
+  pick?: (id: string) => void,
+  select?: (id: string, event: MouseEvent<HTMLButtonElement>) => boolean,
+) {
+  if (!pick && !select) return undefined;
+  return (event: MouseEvent<HTMLButtonElement>) => {
+    // Modifier clicks keep their range and toggle behavior in pick mode.
+    if (!pick || (select && (event.shiftKey || event.metaKey || event.ctrlKey))) {
+      return select?.(id, event) ?? false;
+    }
+    pick(id);
+    return true;
+  };
+}
+
+function rowClass(inProject: boolean, selected: boolean, current: boolean, carried: boolean, deleting: boolean) {
+  return cn(
+    inProject && 'group/session mx-(--layout-sm)',
+    selected ? 'bg-accent/15' : current && 'bg-standing',
+    carried && 'opacity-40',
+    !deleting && OFFSCREEN_ROW_CLASS,
+  );
 }

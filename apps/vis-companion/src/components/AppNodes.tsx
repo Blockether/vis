@@ -997,6 +997,9 @@ class ChunkStore {
     const selection = document.getSelection();
     if (!content || !selection || selection.rangeCount === 0 || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
+    // Expanding a gap above the viewport can move the reader during native copy.
+    const scroller = scrollerOf(content);
+    const top = scroller?.scrollTop;
     for (let depth = 0; depth < 3; depth++) {
       const keys = [...content.querySelectorAll<HTMLElement>('.diff-chunk-gap')]
         .filter((gap) => range.intersectsNode(gap))
@@ -1008,6 +1011,7 @@ class ChunkStore {
       });
     }
     if (this.copied.size === 0) return;
+    if (scroller && top !== undefined && scroller.scrollTop !== top) scroller.scrollTop = top;
     window.setTimeout(() => {
       const keys = [...this.copied];
       this.copied.clear();

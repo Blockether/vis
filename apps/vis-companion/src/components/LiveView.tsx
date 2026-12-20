@@ -738,6 +738,60 @@ function logPageOffsets(page?: LiveLogPage): [number | null, number | null] {
  * afterwards. Nothing here asks the operator to press for output the view already
  * holds — search is for jumping straight to a match in a long run.
  */
+type LogReader = (from: number, limit: number, query?: string) => Promise<LiveLogPage>;
+type LogHistory = { lines: string[]; tones: (LiveTone | null)[] };
+
+async function* earlierPages(reader: LogReader, end: number) {
+  let head: LogHistory = { lines: [], tones: [] };
+  while (end > 0) {
+    const start = Math.max(0, end - LOG_READ_PAGE);
+    const page = await reader(start, end - start);
+    if (!page.lines.length) return;
+    const tones = page.line_tones ?? page.lines.map(() => null);
+    head = { lines: page.lines.concat(head.lines), tones: tones.concat(head.tones) };
+    yield head;
+    end = start;
+  }
+}
+
+async function readHistory(
+  source: LogReader,
+  start: number,
+  cancelled: () => boolean,
+  report: (head: LogHistory | null, reading: boolean, failed: boolean) => void,
+) {
+  let head: LogHistory | null = null;
+  try {
+    for await (const page of earlierPages(source, start)) {
+      if (cancelled()) return;
+      head = page;
+      report(head, true, false);
+    }
+    if (!cancelled()) report(head, false, false);
+  } catch {
+    if (!cancelled()) report(head, false, true);
+  }
+}
+
+function useLogHistory(id: string, start: number, load: LogReader | undefined, attempt: number) {
+  // An inline reader changes identity every render. Only a new window or retry resets history.
+  const reader = useEffectEvent(() => load);
+  const key = load && start > 0 ? JSON.stringify([id, start, attempt]) : null;
+  const [result, setResult] = useState<{
+    key: string; head: LogHistory | null; readError: boolean; isReading: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const read = reader();
+    if (!key || !read) return;
+    let cancelled = false;
+    void readHistory(read, start, () => cancelled, (head, isReading, readError) => {
+      setResult({ key, head, isReading, readError });
+    });
+    return () => { cancelled = true; };
+  }, [key, start]);
+  return result?.key === key ? result : { head: null, readError: false, isReading: key !== null };
+}
+
 function LogRows({
   node,
   load,
@@ -745,11 +799,9 @@ function LogRows({
   node: LiveLogNode;
   load?: (from: number, limit: number, query?: string) => Promise<LiveLogPage>;
 }) {
-  const [head, setHead] = useState<{ lines: string[]; tones: (LiveTone | null)[] } | null>(null);
-  const [isReading, setIsReading] = useState(false);
-  const [readError, setReadError] = useState(false);
+  const windowStart = Math.max(0, node.total_lines - node.lines.length);
   const [readAttempt, setReadAttempt] = useState(0);
-  const loadRef = useRef(load);
+  const { head, readError, isReading } = useLogHistory(node.id, windowStart, load, readAttempt);
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -771,8 +823,6 @@ function LogRows({
     [],
   );
 
-  const windowStart = Math.max(0, node.total_lines - node.lines.length);
-  const hasLoad = Boolean(load);
   const [previous, next] = logPageOffsets(result?.page);
 
   const clearSearch = () => {
@@ -803,59 +853,6 @@ function LogRows({
     }
     if (request === searchRequest.current) setIsSearching(false);
   };
-
-  // The panel builds its reader inline, so the effect below reads the LATEST one
-  // instead of re-running on an identity that changes with every paint.
-  useEffect(() => {
-    loadRef.current = load;
-  });
-
-  /**
-   * What the pane was never sent, read out of the record and painted as each page
-   * lands. `windowStart` moves only when a fresh snapshot or a `clear` re-bases the
-   * node — exactly when the earlier lines have to be read again.
-   */
-  useEffect(() => {
-    setHead(null);
-    setReadError(false);
-    if (!hasLoad || windowStart <= 0) return;
-    let isWanted = true;
-    setIsReading(true);
-    void (async () => {
-      const reader = loadRef.current;
-      if (!reader) {
-        setIsReading(false);
-        return;
-      }
-      let from = windowStart;
-      let earlier: string[] = [];
-      let tones: (LiveTone | null)[] = [];
-      while (isWanted && from > 0) {
-        const start = Math.max(0, from - LOG_READ_PAGE);
-        try {
-          const page = await reader(start, from - start);
-          if (!isWanted) return;
-          earlier = page.lines.concat(earlier);
-          const pageTones = page.line_tones;
-          if (pageTones) tones = pageTones.concat(tones);
-          else tones = page.lines.map<LiveTone | null>(() => null).concat(tones);
-          from = start;
-          setHead({ lines: earlier, tones });
-          if (page.lines.length === 0) break;
-        } catch {
-          if (isWanted) {
-            setReadError(true);
-            setIsReading(false);
-          }
-          return;
-        }
-      }
-      if (isWanted) setIsReading(false);
-    })();
-    return () => {
-      isWanted = false;
-    };
-  }, [hasLoad, node.id, windowStart, readAttempt]);
 
   // FOLLOW keeps the newest line in sight as lines arrive; a pane the reader scrolled
   // up stays where the reader left it. Search results are a fixed page, so they never follow.
@@ -916,62 +913,8 @@ function LogRows({
           {`Could not copy the log. ${copyError}`}
         </p>
       )}
-      {search && (
-        <div className="space-y-(--layout-sm)">
-          <p role="status" className="break-words face-app type-media-detail text-dialog-hint">
-            {`“${search}”: `}
-            {isSearching
-              ? 'Searching…'
-              : result
-                ? `${result.page.matched} matches in ${result.page.total} recorded lines`
-                : 'Search results'}
-            {!load && '. Loaded lines only'}
-          </p>
-          {result && result.window !== node.lines && (
-            <p className="face-app type-media-detail text-dialog-hint">Log changed. Refresh results.</p>
-          )}
-          {searchError && (
-            <p role="alert" className="face-app type-media-detail text-err">
-              Could not read log. Try again.
-            </p>
-          )}
-          <div className="flex flex-wrap gap-x-(--layout-gap) gap-y-(--layout-xl)">
-            <Button variant="outline" onClick={() => void find(search)}>
-              Refresh results
-            </Button>
-            <Button variant="outline" onClick={clearSearch}>
-              Clear search
-            </Button>
-            {(previous !== null || next !== null) && (
-              <>
-                <Button variant="outline" disabled={isSearching || previous === null} onClick={() => void find(search, previous ?? 0)}>
-                  Previous matches
-                </Button>
-                <Button variant="outline" disabled={isSearching || next === null} onClick={() => void find(search, next ?? 0)}>
-                  Next matches
-                </Button>
-              </>
-            )}
-          </div>
-          {result && result.page.lines.length === 0 && <Empty>No matching lines.</Empty>}
-        </div>
-      )}
-      {!search && isReading && (
-        <p role="status" className="face-app type-media-detail text-dialog-hint">
-          Reading earlier lines…
-        </p>
-      )}
-      {!search && readError && (
-        <div className="flex flex-wrap items-baseline gap-x-(--layout-gap) gap-y-(--layout-xl)">
-          <p role="alert" className="face-app type-media-detail text-err">
-            Could not read the earlier lines.
-          </p>
-          <Button variant="outline" onClick={() => setReadAttempt((count) => count + 1)}>
-            Try again
-          </Button>
-        </div>
-      )}
-      {!search && node.lines.length === 0 && !head && <Empty>{EMPTY_LINE.log}</Empty>}
+      <LogSearchResults {...{ search, isSearching, result, load, node, searchError, find, clearSearch, previous, next }} />
+      <LogReadStatus {...{ search, isReading, readError, setReadAttempt, node, head }} />
       <pre
         ref={output}
         role="region"
@@ -2328,147 +2271,19 @@ export function LiveViewPanel({
     ? (view.header ?? []).flatMap((id) => nodes.filter((node) => node.id === id))
     : [];
   const inBand = new Set(headerNodes.map((node) => node.id));
-  const [disclosures, setDisclosures] = useState<{
-    phase: string;
-    values: Record<string, boolean>;
-  }>({ phase, values: {} });
-  // `until` is the state version that holds the value: from there the view's own value shows.
-  const [typed, setTyped] = useState<Record<string, { value: HumanInputValue; until?: number }>>({});
-  const unsent = useRef(new Map<string, { value: HumanInputValue; timer: ReturnType<typeof setTimeout> }>());
-  const sendRef = useRef(onChange);
-  useEffect(() => {
-    sendRef.current = onChange;
+  const { presentation } = useNodePresentation({
+    phase, onChange, view, nodes, isSettled, store, getProjection, onReorder, app, onActivate, errors,
+    onSubmit,
   });
-  const sendChange = useCallback((id: string) => {
-    const held = unsent.current.get(id);
-    if (!held) return;
-    clearTimeout(held.timer);
-    unsent.current.delete(id);
-    const value = held.value;
-    void Promise.resolve(sendRef.current?.(id, value)).then((seq) => {
-      if (typeof seq !== 'number') return;
-      setTyped((typedNow) =>
-        typedNow[id]?.value === value && !unsent.current.has(id)
-          ? { ...typedNow, [id]: { value, until: seq } }
-          : typedNow,
-      );
-    });
-  }, []);
-  useEffect(() => {
-    const held = unsent.current;
-    return () => {
-      for (const id of [...held.keys()]) {
-        const entry = held.get(id);
-        if (entry) clearTimeout(entry.timer);
-        held.delete(id);
-        if (entry) void sendRef.current?.(id, entry.value);
-      }
-    };
-  }, []);
-  const keys = useMemo(() => nodeShortcuts(view.shortcuts ?? []), [view.shortcuts]);
-  // A typed value shows until the view reaches the state version that holds it. The
-  // engine answers each accepted `change` with a `set-value` patch at that version,
-  // so from there the view's own value shows, and an app can clear its own input,
-  // as a todo list does after Add. A secret input gets no such patch: the host
-  // keeps no value of it, so its typed value stays.
-  const shown = useMemo(() => {
-    if (!Object.keys(typed).length) return NO_TYPED_VALUES;
-    const secrets = new Set(
-      liveInputNodes(nodes)
-        .filter(isLiveSecretInput)
-        .map((node) => node.id),
-    );
-    return Object.fromEntries(
-      Object.entries(typed)
-        .filter(
-          ([id, entry]) =>
-            entry.until === undefined || view.seq < entry.until || secrets.has(id),
-        )
-        .map(([id, entry]) => [id, entry.value]),
-    ) as Record<string, HumanInputValue>;
-  }, [typed, view.seq, nodes]);
-  const presentation = useMemo<NodePresentation>(() => ({
-    isSettled,
-    entryFor: store.entryFor,
-    onTab: (id, child) => store.tab(getProjection().entries.get(id), child),
-    onLocalPress: (id) => { if (!isSettled) store.press(getProjection().entries.get(id)); },
-    onReorder: isSettled ? undefined : onReorder,
-    seq: view.seq,
-    app,
-    keys,
-    onActivate: onActivate
-      ? async (id) => {
-          const entry = getProjection().entries.get(id);
-          if (!isSettled) store.press(entry);
-          if (entry?.node.type === 'button' && entry.node.is_local) return;
-          // The owner reads every typed value before the press that follows it.
-          for (const held of [...unsent.current.keys()]) sendChange(held);
-          if (entry?.item) await onActivate(entry.templateId, entry.item.copy);
-          else await onActivate(id);
-        }
-      : undefined,
-    values: shown,
-    errors,
-    onChange: onChange
-      ? (id, value) => {
-          setTyped((held) => ({ ...held, [id]: { value } }));
-          const held = unsent.current.get(id);
-          if (held) clearTimeout(held.timer);
-          unsent.current.set(id, {
-            value,
-            timer: setTimeout(() => sendChange(id), LIVE_CHANGE_DEBOUNCE_MS),
-          });
-        }
-      : undefined,
-    onCommit: sendChange,
-    onSubmit: onSubmit
-      ? async (id) => {
-          const { nodes, entries } = getProjection();
-          if (!isSettled) store.press(entries.get(id));
-          for (const held of [...unsent.current.keys()]) sendChange(held);
-          await onSubmit(id, liveSubmitValues(submitScope(nodes, id) ?? nodes, shown));
-        }
-      : undefined,
-    expanded: disclosures.phase === phase ? disclosures.values : {},
-    toggle: (id, value) =>
-      setDisclosures((held) => ({
-        phase,
-        values: { ...(held.phase === phase ? held.values : {}), [id]: value },
-      })),
-  }), [store, getProjection, isSettled, onReorder, view.seq, app, keys, onActivate, shown, errors, onChange,
-    sendChange, onSubmit, disclosures, phase]);
   const [opened, setOpened] = useState(false);
   // What the row SAYS while the picture is folded away — see `runSummary`.
   const summary = embedded ? runSummary(nodes) : '';
-  const [note, setNote] = useState<string | null>(null);
-  const isArmed = note !== null;
-  const noteText = note ?? '';
-  // One armed stop, however it is sent: the comment travels trimmed, and an
-  // empty line is no comment at all rather than an empty one.
-  const sendStop = (send: (note: string | null) => void) => {
-    setNote(null);
-    send(noteText.trim() === '' ? null : noteText.trim());
-  };
-  const canInterrupt = !isSettled && Boolean(onInterrupt) && !isArmed;
-  const isCard = !embedded && !inDialog;
-  // In the dialog the band names the run, so the stop stands under the headline
-  // (or a leading bar, user report) instead of on an empty header row above it.
-  // Otherwise it leads the body on the left, not alone at the far edge.
-  const headlineHoldsStop =
-    inDialog &&
-    canInterrupt &&
-    (nodes[0]?.type === 'status' || nodes[0]?.type === 'progress');
-  const stopButton = (
-    <Button
-      variant="outline"
-      className="shrink-0"
-      onClick={() => setNote('')}
-      disabled={isInterrupting}
-    >
-      {isInterrupting ? 'Stopping...' : 'Interrupt'}
-    </Button>
-  );
-  const stopInHeadline = headlineHoldsStop ? stopButton : undefined;
+  const {
+    setNote, isArmed, noteText, sendStop, canInterrupt, isCard, headlineHoldsStop, stopButton,
+    stopInHeadline,
+  } = useRunInterrupt({
+    isSettled, onInterrupt, embedded, inDialog, nodes, isInterrupting,
+  });
   return (
     <>
       {/* Embedded, a run is a band like the TUI draws it: no frame of its own, the
@@ -2484,133 +2299,10 @@ export function LiveViewPanel({
         role={isSettled ? undefined : 'status'}
         aria-live={isSettled ? undefined : 'polite'}
       >
-        {(!inDialog || (canInterrupt && !headlineHoldsStop)) && (
-        <header
-          className={
-            embedded
-              ? 'flex min-h-9 min-w-0 items-center gap-(--layout-gap) mouse:min-h-7'
-              : inDialog
-                ? 'flex min-w-0 items-center gap-(--layout-gap) px-(--layout-live-inset) pb-(--layout-sm)'
-                : 'flex items-start gap-(--layout-gap) border-b border-edge-strong px-(--layout-live-inset) py-(--layout-control)'
-          }
-        >
-          {embedded ? (
-            <Button
-              variant="execution"
-              className="min-w-0 flex-1"
-              aria-label={`Open run ${view.title}`}
-              onClick={() => setOpened(true)}
-            >
-              {/* The band's own word never gives way: a squeezed row printed "R…" and spent the
-                  width on the name beside it. Furniture keeps its width; the PROSE truncates. */}
-              <Text variant="band-label" className="shrink-0">RUN</Text>
-              <span className="min-w-0 shrink truncate">{view.title}</span>
-              {summary && (
-                <span className="min-w-0 flex-1 truncate text-dialog-hint">{summary}</span>
-              )}
-            </Button>
-          ) : (
-            isCard && (
-              <span className="min-w-0 flex-1">
-                <span className="block face-app type-media-title emphasis-strong text-white [overflow-wrap:anywhere]">
-                  {view.title}
-                </span>
-                {view.description && (
-                  <span className="block face-app type-media-detail text-dialog-hint [overflow-wrap:anywhere]">
-                    <InlineMarkdown>{view.description}</InlineMarkdown>
-                  </span>
-                )}
-                {/* The stop follows the title and the description, never beside them. */}
-                {canInterrupt && <span className="flex pt-(--layout-lg)">{stopButton}</span>}
-              </span>
-            )
-          )}
-          {canInterrupt &&
-            !isCard &&
-            (embedded ? (
-              <Button
-                variant="link-band"
-                className="shrink-0 self-center"
-                onClick={() => setNote('')}
-                disabled={isInterrupting}
-              >
-                {isInterrupting ? 'Stopping...' : 'Interrupt'}
-              </Button>
-            ) : (
-              stopButton
-            ))}
-          {/* The band ends INTERRUPT | LIVE: the verb, the rule a terminal prints between two
-              words, and the run's state last. Both words PRESS — LIVE opens the run the row is
-              reporting — and each keeps its 44px reach in an invisible pseudo-element, so the
-              row stays a line of text under the finger too. */}
-          {embedded && !isSettled && (
-            <>
-              {onInterrupt && !isArmed && (
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 select-none face-app type-media-detail text-dialog-hint"
-                >
-                  |
-                </span>
-              )}
-              <Button
-                variant="link-band"
-                className="shrink-0"
-                aria-label={`Open the live run ${view.title}`}
-                onClick={() => setOpened(true)}
-              >
-                LIVE
-              </Button>
-            </>
-          )}
-        </header>
-        )}
-        {!isSettled && isArmed && onInterrupt && (
-          <form
-            className={`flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xl) py-(--layout-sm) ${
-              embedded ? '' : 'px-(--layout-live-inset)'
-            }`}
-            onSubmit={(event) => {
-              event.preventDefault();
-              sendStop(onInterrupt);
-            }}
-            onKeyDown={(event) => {
-              // Escape STOPS. It is the key that ARMED the interrupt, so it is the
-              // key that sends it, note and all — the terminal answers the same
-              // key the same way. `Keep watching` is the way back here, because a
-              // phone has no Backspace to fall out of an empty line with.
-              if (event.key !== 'Escape') return;
-              event.preventDefault();
-              event.stopPropagation();
-              sendStop(onInterrupt);
-            }}
-          >
-            <Input
-              autoFocus
-              className="min-w-40 flex-1"
-              value={noteText}
-              maxLength={LIVE_NOTE_CHARS}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="why stop it? (optional)"
-              aria-label={`Why are you stopping ${view.title}?`}
-            />
-            <Button type="submit" variant="default" disabled={isInterrupting}>
-              Interrupt
-            </Button>
-            <Button type="button" variant="outline" onClick={() => setNote(null)}>
-              Keep watching
-            </Button>
-          </form>
-        )}
-        {error && (
-          <p
-            className={`py-(--layout-sm) face-app type-media-detail text-err ${
-              embedded ? '' : 'px-(--layout-live-inset)'
-            }`}
-          >
-            {error}
-          </p>
-        )}
+        <RunControls {...{
+          inDialog, canInterrupt, headlineHoldsStop, embedded, view, setOpened, summary, isCard, stopButton,
+          setNote, isInterrupting, isSettled, onInterrupt, isArmed, sendStop, noteText, error,
+        }} />
         {/* THE TRANSCRIPT STATES A RUN; IT DOES NOT PAINT IT. A build observation
             painted in place stood taller than the turn that opened it and pushed the
             answer off the screen — the same rule a settled run obeys one row above
@@ -2619,44 +2311,9 @@ export function LiveViewPanel({
             each pair fenced the run into a stack of boxes. Only the log, the secondary
             reading, keeps a rule above it. */}
         {!embedded && (
-          <ul className={`space-y-(--layout-xxl) ${inDialog ? 'pt-(--layout-sm) pb-(--layout-lg)' : 'py-(--layout-lg)'}`}>
-            {nodes.map((node, index) => {
-              if (inBand.has(node.id)) return null;
-              return (
-                <li
-                  key={node.id}
-                  className={`min-w-0 ${node.type === 'divider' || node.type === 'diff' ? '' : 'px-(--layout-live-inset)'} ${
-                    node.type === 'log' && index > 0
-                      ? 'relative pt-(--layout-lg) before:absolute before:inset-x-(--layout-live-inset) before:top-0 before:border-t before:border-edge-strong'
-                      : ''
-                  }`}
-                >
-                  <NodeCell
-                    node={node}
-                    load={load}
-                    onSelect={onSelect}
-                    presentation={presentation}
-                    statusAction={index === 0 ? stopInHeadline : undefined}
-                  />
-                </li>
-              );
-            })}
-          </ul>
+          <RunNodes {...{ inDialog, nodes, inBand, load, onSelect, presentation, stopInHeadline }} />
         )}
-        {band &&
-          headerNodes.length > 0 &&
-          createPortal(
-            headerNodes.map((node) => (
-              <div
-                key={node.id}
-                data-app-header={node.id}
-                className={node.type === 'plaintext' ? 'app-header-input flex w-48 min-w-32 max-w-xs flex-1 items-center [&>*]:w-full' : 'app-header-control flex shrink-0 items-center whitespace-nowrap'}
-              >
-                <NodeCell node={node} load={load} onSelect={onSelect} presentation={presentation} compact />
-              </div>
-            )),
-            band,
-          )}
+        <RunBand {...{ band, headerNodes, load, onSelect, presentation }} />
       </section>
       {embedded && opened && (
         <OpenedRun
@@ -2898,4 +2555,535 @@ export function LiveView({
     );
   });
   return panels;
+}
+
+function LogSearchResults({ search, isSearching, result, load, node, searchError, find, clearSearch, previous, next }: {
+  search: string | null;
+  isSearching: boolean;
+  result: { page: LiveLogPage; window: string[]; } | null;
+  load: ((from: number, limit: number, query?: string) => Promise<LiveLogPage>) | undefined;
+  node: LiveLogNode;
+  searchError: boolean;
+  find: (query: string, from?: number) => Promise<void>;
+  clearSearch: () => void;
+  previous: number | null;
+  next: number | null;
+}) {
+  return (
+    <>
+      {search && (
+        <div className="space-y-(--layout-sm)">
+          <p role="status" className="break-words face-app type-media-detail text-dialog-hint">
+            {`“${search}”: `}
+            {isSearching
+              ? 'Searching…'
+              : result
+                ? `${result.page.matched} matches in ${result.page.total} recorded lines`
+                : 'Search results'}
+            {!load && '. Loaded lines only'}
+          </p>
+          {result && result.window !== node.lines && (
+            <p className="face-app type-media-detail text-dialog-hint">Log changed. Refresh results.</p>
+          )}
+          {searchError && (
+            <p role="alert" className="face-app type-media-detail text-err">
+              Could not read log. Try again.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-x-(--layout-gap) gap-y-(--layout-xl)">
+            <Button variant="outline" onClick={() => void find(search)}>
+              Refresh results
+            </Button>
+            <Button variant="outline" onClick={clearSearch}>
+              Clear search
+            </Button>
+            {(previous !== null || next !== null) && (
+              <>
+                <Button variant="outline" disabled={isSearching || previous === null} onClick={() => void find(search, previous ?? 0)}>
+                  Previous matches
+                </Button>
+                <Button variant="outline" disabled={isSearching || next === null} onClick={() => void find(search, next ?? 0)}>
+                  Next matches
+                </Button>
+              </>
+            )}
+          </div>
+          {result && result.page.lines.length === 0 && <Empty>No matching lines.</Empty>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function LogReadStatus({ search, isReading, readError, setReadAttempt, node, head }: {
+  search: string | null;
+  isReading: boolean;
+  readError: boolean;
+  setReadAttempt: React.Dispatch<React.SetStateAction<number>>;
+  node: LiveLogNode;
+  head: LogHistory | null;
+}) {
+  return (
+    <>
+      {!search && isReading && (
+        <p role="status" className="face-app type-media-detail text-dialog-hint">
+          Reading earlier lines…
+        </p>
+      )}
+      {!search && readError && (
+        <div className="flex flex-wrap items-baseline gap-x-(--layout-gap) gap-y-(--layout-xl)">
+          <p role="alert" className="face-app type-media-detail text-err">
+            Could not read the earlier lines.
+          </p>
+          <Button variant="outline" onClick={() => setReadAttempt((count) => count + 1)}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {!search && node.lines.length === 0 && !head && <Empty>{EMPTY_LINE.log}</Empty>}
+    </>
+  );
+}
+
+function RunHeader({
+  embedded, inDialog, view, setOpened, summary, isCard, canInterrupt, stopButton, setNote,
+  isInterrupting, isSettled, onInterrupt, isArmed,
+}: {
+  embedded: boolean;
+  inDialog: boolean;
+  view: LiveViewModel;
+  setOpened: React.Dispatch<React.SetStateAction<boolean>>;
+  summary: string;
+  isCard: boolean;
+  canInterrupt: boolean;
+  stopButton: React.JSX.Element;
+  setNote: React.Dispatch<React.SetStateAction<string | null>>;
+  isInterrupting: boolean;
+  isSettled: boolean;
+  onInterrupt: ((note: string | null) => void) | undefined;
+  isArmed: boolean;
+}) {
+  return (
+    <header
+      className={
+        embedded
+          ? 'flex min-h-9 min-w-0 items-center gap-(--layout-gap) mouse:min-h-7'
+          : inDialog
+            ? 'flex min-w-0 items-center gap-(--layout-gap) px-(--layout-live-inset) pb-(--layout-sm)'
+            : 'flex items-start gap-(--layout-gap) border-b border-edge-strong px-(--layout-live-inset) py-(--layout-control)'
+      }
+    >
+      <RunTitle {...{ embedded, view, setOpened, summary, isCard, canInterrupt, stopButton }} />
+      {canInterrupt &&
+        !isCard &&
+        (embedded ? (
+          <Button
+            variant="link-band"
+            className="shrink-0 self-center"
+            onClick={() => setNote('')}
+            disabled={isInterrupting}
+          >
+            {isInterrupting ? 'Stopping...' : 'Interrupt'}
+          </Button>
+        ) : (
+          stopButton
+        ))}
+      {/* The band ends INTERRUPT | LIVE: the verb, the rule a terminal prints between two
+          words, and the run's state last. Both words PRESS — LIVE opens the run the row is
+          reporting — and each keeps its 44px reach in an invisible pseudo-element, so the
+          row stays a line of text under the finger too. */}
+      {embedded && !isSettled && (
+        <>
+          {onInterrupt && !isArmed && (
+            <span
+              aria-hidden="true"
+              className="shrink-0 select-none face-app type-media-detail text-dialog-hint"
+            >
+              |
+            </span>
+          )}
+          <Button
+            variant="link-band"
+            className="shrink-0"
+            aria-label={`Open the live run ${view.title}`}
+            onClick={() => setOpened(true)}
+          >
+            LIVE
+          </Button>
+        </>
+      )}
+    </header>
+  );
+}
+
+function InterruptForm({ embedded, sendStop, onInterrupt, noteText, setNote, view, isInterrupting }: {
+  embedded: boolean;
+  sendStop: (send: (note: string | null) => void) => void;
+  onInterrupt: (note: string | null) => void;
+  noteText: string;
+  setNote: React.Dispatch<React.SetStateAction<string | null>>;
+  view: LiveViewModel;
+  isInterrupting: boolean;
+}) {
+  return (
+    <form
+      className={`flex flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-xl) py-(--layout-sm) ${
+        embedded ? '' : 'px-(--layout-live-inset)'
+      }`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        sendStop(onInterrupt);
+      }}
+      onKeyDown={(event) => {
+        // Escape STOPS. It is the key that ARMED the interrupt, so it is the
+        // key that sends it, note and all — the terminal answers the same
+        // key the same way. `Keep watching` is the way back here, because a
+        // phone has no Backspace to fall out of an empty line with.
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        sendStop(onInterrupt);
+      }}
+    >
+      <Input
+        autoFocus
+        className="min-w-40 flex-1"
+        value={noteText}
+        maxLength={LIVE_NOTE_CHARS}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder="why stop it? (optional)"
+        aria-label={`Why are you stopping ${view.title}?`}
+      />
+      <Button type="submit" variant="default" disabled={isInterrupting}>
+        Interrupt
+      </Button>
+      <Button type="button" variant="outline" onClick={() => setNote(null)}>
+        Keep watching
+      </Button>
+    </form>
+  );
+}
+
+function RunNodes({ inDialog, nodes, inBand, load, onSelect, presentation, stopInHeadline }: {
+  inDialog: boolean;
+  nodes: LiveNode[];
+  inBand: Set<string>;
+  load: ((nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>) | undefined;
+  onSelect: ((nodeId: string, itemIds: string[]) => void) | undefined;
+  presentation: NodePresentation;
+  stopInHeadline: React.JSX.Element | undefined;
+}) {
+  return (
+    <ul className={`space-y-(--layout-xxl) ${inDialog ? 'pt-(--layout-sm) pb-(--layout-lg)' : 'py-(--layout-lg)'}`}>
+      {nodes.map((node, index) => {
+        if (inBand.has(node.id)) return null;
+        return (
+          <li
+            key={node.id}
+            className={`min-w-0 ${node.type === 'divider' || node.type === 'diff' ? '' : 'px-(--layout-live-inset)'} ${
+              node.type === 'log' && index > 0
+                ? 'relative pt-(--layout-lg) before:absolute before:inset-x-(--layout-live-inset) before:top-0 before:border-t before:border-edge-strong'
+                : ''
+            }`}
+          >
+            <NodeCell
+              node={node}
+              load={load}
+              onSelect={onSelect}
+              presentation={presentation}
+              statusAction={index === 0 ? stopInHeadline : undefined}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function useNodePresentation({
+  phase, onChange, view, nodes, isSettled, store, getProjection, onReorder, app, onActivate, errors,
+  onSubmit,
+}: {
+  phase: string;
+  onChange: ((nodeId: string, value: HumanInputValue) => Promise<number | void> | number | void) | undefined;
+  view: LiveViewModel;
+  nodes: LiveNode[];
+  isSettled: boolean;
+  store: LiveState;
+  getProjection: ReturnType<typeof useLiveLogic>['getProjection'];
+  onReorder: Reorder | undefined;
+  app: AppNodeActions | undefined;
+  onActivate: ((nodeId: string, copy?: ViewCopy) => Promise<void> | void) | undefined;
+  errors: Readonly<Record<string, string>> | undefined;
+  onSubmit: ((nodeId: string, values: Record<string, HumanInputValue>) => Promise<void> | void) | undefined;
+}) {
+  const [disclosures, setDisclosures] = useState<{
+    phase: string;
+    values: Record<string, boolean>;
+  }>({ phase, values: {} });
+  // `until` is the state version that holds the value: from there the view's own value shows.
+  const [typed, setTyped] = useState<Record<string, { value: HumanInputValue; until?: number }>>({});
+  const unsent = useRef(new Map<string, { value: HumanInputValue; timer: ReturnType<typeof setTimeout> }>());
+  const sendRef = useRef(onChange);
+  useEffect(() => {
+    sendRef.current = onChange;
+  });
+  const sendChange = useCallback((id: string) => {
+    const held = unsent.current.get(id);
+    if (!held) return;
+    clearTimeout(held.timer);
+    unsent.current.delete(id);
+    const value = held.value;
+    void Promise.resolve(sendRef.current?.(id, value)).then((seq) => {
+      if (typeof seq !== 'number') return;
+      setTyped((typedNow) =>
+        typedNow[id]?.value === value && !unsent.current.has(id)
+          ? { ...typedNow, [id]: { value, until: seq } }
+          : typedNow,
+      );
+    });
+  }, []);
+  useEffect(() => {
+    const held = unsent.current;
+    return () => {
+      for (const id of [...held.keys()]) {
+        const entry = held.get(id);
+        if (entry) clearTimeout(entry.timer);
+        held.delete(id);
+        if (entry) void sendRef.current?.(id, entry.value);
+      }
+    };
+  }, []);
+  const keys = useMemo(() => nodeShortcuts(view.shortcuts ?? []), [view.shortcuts]);
+  // A typed value shows until the view reaches the state version that holds it. The
+  // engine answers each accepted `change` with a `set-value` patch at that version,
+  // so from there the view's own value shows, and an app can clear its own input,
+  // as a todo list does after Add. A secret input gets no such patch: the host
+  // keeps no value of it, so its typed value stays.
+  const shown = useMemo(() => {
+    if (!Object.keys(typed).length) return NO_TYPED_VALUES;
+    const secrets = new Set(
+      liveInputNodes(nodes)
+        .filter(isLiveSecretInput)
+        .map((node) => node.id),
+    );
+    return Object.fromEntries(
+      Object.entries(typed)
+        .filter(
+          ([id, entry]) =>
+            entry.until === undefined || view.seq < entry.until || secrets.has(id),
+        )
+        .map(([id, entry]) => [id, entry.value]),
+    ) as Record<string, HumanInputValue>;
+  }, [typed, view.seq, nodes]);
+  const presentation = useMemo<NodePresentation>(() => ({
+    isSettled,
+    entryFor: store.entryFor,
+    onTab: (id, child) => store.tab(getProjection().entries.get(id), child),
+    onLocalPress: (id) => { if (!isSettled) store.press(getProjection().entries.get(id)); },
+    onReorder: isSettled ? undefined : onReorder,
+    seq: view.seq,
+    app,
+    keys,
+    onActivate: onActivate
+      ? async (id) => {
+          const entry = getProjection().entries.get(id);
+          if (!isSettled) store.press(entry);
+          if (entry?.node.type === 'button' && entry.node.is_local) return;
+          // The owner reads every typed value before the press that follows it.
+          for (const held of [...unsent.current.keys()]) sendChange(held);
+          if (entry?.item) await onActivate(entry.templateId, entry.item.copy);
+          else await onActivate(id);
+        }
+      : undefined,
+    values: shown,
+    errors,
+    onChange: onChange
+      ? (id, value) => {
+          setTyped((held) => ({ ...held, [id]: { value } }));
+          const held = unsent.current.get(id);
+          if (held) clearTimeout(held.timer);
+          unsent.current.set(id, {
+            value,
+            timer: setTimeout(() => sendChange(id), LIVE_CHANGE_DEBOUNCE_MS),
+          });
+        }
+      : undefined,
+    onCommit: sendChange,
+    onSubmit: onSubmit
+      ? async (id) => {
+          const { nodes, entries } = getProjection();
+          if (!isSettled) store.press(entries.get(id));
+          for (const held of [...unsent.current.keys()]) sendChange(held);
+          await onSubmit(id, liveSubmitValues(submitScope(nodes, id) ?? nodes, shown));
+        }
+      : undefined,
+    expanded: disclosures.phase === phase ? disclosures.values : {},
+    toggle: (id, value) =>
+      setDisclosures((held) => ({
+        phase,
+        values: { ...(held.phase === phase ? held.values : {}), [id]: value },
+      })),
+  }), [store, getProjection, isSettled, onReorder, view.seq, app, keys, onActivate, shown, errors, onChange,
+    sendChange, onSubmit, disclosures, phase]);
+  return { presentation };
+}
+
+function RunTitle({ embedded, view, setOpened, summary, isCard, canInterrupt, stopButton }: {
+  embedded: boolean;
+  view: LiveViewModel;
+  setOpened: React.Dispatch<React.SetStateAction<boolean>>;
+  summary: string;
+  isCard: boolean;
+  canInterrupt: boolean;
+  stopButton: React.JSX.Element;
+}) {
+  return (
+    <>
+      {embedded ? (
+        <Button
+          variant="execution"
+          className="min-w-0 flex-1"
+          aria-label={`Open run ${view.title}`}
+          onClick={() => setOpened(true)}
+        >
+          {/* The band's own word never gives way: a squeezed row printed "R…" and spent the
+              width on the name beside it. Furniture keeps its width; the PROSE truncates. */}
+          <Text variant="band-label" className="shrink-0">RUN</Text>
+          <span className="min-w-0 shrink truncate">{view.title}</span>
+          {summary && (
+            <span className="min-w-0 flex-1 truncate text-dialog-hint">{summary}</span>
+          )}
+        </Button>
+      ) : (
+        isCard && (
+          <span className="min-w-0 flex-1">
+            <span className="block face-app type-media-title emphasis-strong text-white [overflow-wrap:anywhere]">
+              {view.title}
+            </span>
+            {view.description && (
+              <span className="block face-app type-media-detail text-dialog-hint [overflow-wrap:anywhere]">
+                <InlineMarkdown>{view.description}</InlineMarkdown>
+              </span>
+            )}
+            {/* The stop follows the title and the description, never beside them. */}
+            {canInterrupt && <span className="flex pt-(--layout-lg)">{stopButton}</span>}
+          </span>
+        )
+      )}
+    </>
+  );
+}
+
+function useRunInterrupt({ isSettled, onInterrupt, embedded, inDialog, nodes, isInterrupting }: {
+  isSettled: boolean;
+  onInterrupt: ((note: string | null) => void) | undefined;
+  embedded: boolean;
+  inDialog: boolean;
+  nodes: LiveNode[];
+  isInterrupting: boolean;
+}) {
+  const [note, setNote] = useState<string | null>(null);
+  const isArmed = note !== null;
+  const noteText = note ?? '';
+  // One armed stop, however it is sent: the comment travels trimmed, and an
+  // empty line is no comment at all rather than an empty one.
+  const sendStop = (send: (note: string | null) => void) => {
+    setNote(null);
+    send(noteText.trim() === '' ? null : noteText.trim());
+  };
+  const canInterrupt = !isSettled && Boolean(onInterrupt) && !isArmed;
+  const isCard = !embedded && !inDialog;
+  // In the dialog the band names the run, so the stop stands under the headline
+  // (or a leading bar, user report) instead of on an empty header row above it.
+  // Otherwise it leads the body on the left, not alone at the far edge.
+  const headlineHoldsStop =
+    inDialog &&
+    canInterrupt &&
+    (nodes[0]?.type === 'status' || nodes[0]?.type === 'progress');
+  const stopButton = (
+    <Button
+      variant="outline"
+      className="shrink-0"
+      onClick={() => setNote('')}
+      disabled={isInterrupting}
+    >
+      {isInterrupting ? 'Stopping...' : 'Interrupt'}
+    </Button>
+  );
+  const stopInHeadline = headlineHoldsStop ? stopButton : undefined;
+  return { setNote, isArmed, noteText, sendStop, canInterrupt, isCard, headlineHoldsStop, stopButton, stopInHeadline };
+}
+
+function RunBand({ band, headerNodes, load, onSelect, presentation }: {
+  band: Element | null;
+  headerNodes: LiveNode[];
+  load: ((nodeId: string, from: number, limit: number, query?: string) => Promise<LiveLogPage>) | undefined;
+  onSelect: ((nodeId: string, itemIds: string[]) => void) | undefined;
+  presentation: NodePresentation;
+}) {
+  return (
+    <>
+      {band &&
+        headerNodes.length > 0 &&
+        createPortal(
+          headerNodes.map((node) => (
+            <div
+              key={node.id}
+              data-app-header={node.id}
+              className={node.type === 'plaintext' ? 'app-header-input flex w-48 min-w-32 max-w-xs flex-1 items-center [&>*]:w-full' : 'app-header-control flex shrink-0 items-center whitespace-nowrap'}
+            >
+              <NodeCell node={node} load={load} onSelect={onSelect} presentation={presentation} compact />
+            </div>
+          )),
+          band,
+        )}
+    </>
+  );
+}
+
+function RunControls({
+  inDialog, canInterrupt, headlineHoldsStop, embedded, view, setOpened, summary, isCard, stopButton,
+  setNote, isInterrupting, isSettled, onInterrupt, isArmed, sendStop, noteText, error,
+}: {
+  inDialog: boolean;
+  canInterrupt: boolean;
+  headlineHoldsStop: boolean;
+  embedded: boolean;
+  view: LiveViewModel;
+  setOpened: React.Dispatch<React.SetStateAction<boolean>>;
+  summary: string;
+  isCard: boolean;
+  stopButton: React.JSX.Element;
+  setNote: React.Dispatch<React.SetStateAction<string | null>>;
+  isInterrupting: boolean;
+  isSettled: boolean;
+  onInterrupt: ((note: string | null) => void) | undefined;
+  isArmed: boolean;
+  sendStop: (send: (note: string | null) => void) => void;
+  noteText: string;
+  error: string | null | undefined;
+}) {
+  return (
+    <>
+      {(!inDialog || (canInterrupt && !headlineHoldsStop)) && (
+      <RunHeader {...{
+        embedded, inDialog, view, setOpened, summary, isCard, canInterrupt, stopButton, setNote,
+        isInterrupting, isSettled, onInterrupt, isArmed,
+      }} />
+      )}
+      {!isSettled && isArmed && onInterrupt && (
+        <InterruptForm {...{ embedded, sendStop, onInterrupt, noteText, setNote, view, isInterrupting }} />
+      )}
+      {error && (
+        <p
+          className={`py-(--layout-sm) face-app type-media-detail text-err ${
+            embedded ? '' : 'px-(--layout-live-inset)'
+          }`}
+        >
+          {error}
+        </p>
+      )}
+    </>
+  );
 }

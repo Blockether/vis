@@ -270,9 +270,9 @@ export function LiveCanvas({
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
+  const readWorld = useCallback(() => world.current, []);
   const label = useRef<HTMLSpanElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const talkOpener = useRef<HTMLElement | null>(null);
   const boardComments = useRef<HTMLButtonElement>(null);
   const isGlidingNow = useRef(false);
   const markZoom = useRef<{ scale?: number; timer?: number }>({});
@@ -285,34 +285,10 @@ export function LiveCanvas({
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [measures, setMeasures] = useState<ReadonlyMap<string, CanvasMeasure>>(new Map());
   /** The open panel: one item, or the whole board with a null id. */
-  const [talk, setTalk] = useState<{ itemId: string | null; isComposing: boolean } | null>(null);
-  /** The person adds comments: each item shows the control that starts one. */
-  const [isCommenting, setCommenting] = useState(false);
-  const isTalkOpen = talk !== null;
-  useLayoutEffect(() => {
-    if (isTalkOpen || !talkOpener.current) return;
-    const opener = talkOpener.current;
-    talkOpener.current = null;
-    const target = opener.isConnected && !opener.closest('[inert]') ? opener : boardComments.current ?? frame.current;
-    target?.focus({ preventScroll: true });
-  }, [isTalkOpen]);
-
-  const canComment = Boolean(app) && !app?.isReadOnly;
-  const talks = useMemo(() => talksOf(node.threads), [node.threads]);
-  const hasTalk = canComment || node.threads.length > 0;
-  const nodeId = node.id;
-  const isSelectable = node.is_selectable && Boolean(onSelect);
-  const select = useMemo(
-    () => (isSelectable ? (itemId: string) => onSelect?.(nodeId, [itemId]) : undefined),
-    [isSelectable, onSelect, nodeId],
-  );
-  const openTalk = useCallback(
-    (itemId: string) => {
-      setTalk({ itemId, isComposing: canComment && !talks.has(itemId) });
-      setCommenting(false);
-    },
-    [canComment, talks],
-  );
+  const {
+    talkOpener, talk, setTalk, isCommenting, setCommenting, isTalkOpen, canComment, talks, hasTalk,
+    select, toggleBoardTalk, openTalk,
+  } = useBoardDiscussion({ boardComments, frame, app, node, onSelect });
 
   const flow = canvasFlow(size.width, node.flow);
   const [layoutOf] = useState(keptCanvasLayout);
@@ -471,50 +447,119 @@ export function LiveCanvas({
     return () => board.querySelectorAll('[inert]').forEach((item) => item.removeAttribute('inert'));
   }, [isLocked, target, node.cards, talks, canComment, select, markClipped]);
 
-  // The first picture stands at once. Each later move of the owner glides.
-  const isSized = size.width > 0;
-  useEffect(() => {
-    if (!isSized) return;
-    const frameId = requestAnimationFrame(() => {
-      canGlide.current = true;
-    });
-    return () => cancelAnimationFrame(frameId);
-  }, [isSized]);
-
-  useLayoutEffect(() => {
-    const node = frame.current;
-    if (!node) return;
-    const measure = () =>
-      setSize((held) =>
-        held.width === node.clientWidth && held.height === node.clientHeight
-          ? held
-          : { width: node.clientWidth, height: node.clientHeight },
-      );
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  useLayoutEffect(() => {
-    const node = toolbar.current;
-    if (!node) return;
-    const measure = () => setBarHeight(node.offsetHeight);
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [hasBar]);
+  useBoardSize({ size, canGlide, frame, setSize, toolbar, setBarHeight, hasBar });
 
   // The height of an item is the height of its words, so the layout asks the browser.
   // A frame is as high as the layout makes it: only its header has a height of its own.
   // A diagram or a picture gets its height after the first paint, so the bodies are
   // also observed: a body that changes its height measures the board again.
+  useCardMeasurements({ readWorld, setMeasures, node, flow });
+
+  const {
+    onPointerDown, onPointerUp, onPointerMove, onPointerLeave, onClickCapture, centreCard, onBoardFocus,
+  } = useCanvasEvents({
+    pointers, gesture, isLocked, isTalkOpen, size, isHeld, readCamera, move, frame, latest, talkOpener,
+  });
+  const summary = `Canvas, ${node.cards.length} ${node.cards.length === 1 ? 'item' : 'items'}`;
+  const glide = 'duration-300 ease-out motion-reduce:transition-none';
+  return (
+    <div
+      ref={frame}
+      role="group"
+      tabIndex={-1}
+      aria-label={node.label || summary}
+      data-canvas={node.id}
+      data-far="false"
+      data-commenting={isCommenting}
+      className={`relative max-h-[70vh] w-full select-none overflow-clip border border-edge-strong bg-ink transition-[background-position,background-size] ${glide} ${
+        isLocked ? '' : 'cursor-grab'
+      }`}
+      style={{
+        height: canvasFrameHeight(layout, size.width, MAX_HEIGHT - barRoom) + barRoom,
+        backgroundImage: PAPER[node.pattern],
+      }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onPointerLeave={onPointerLeave}
+      onLostPointerCapture={onPointerUp}
+      onClickCapture={onClickCapture}
+      onDoubleClick={(event) => centreCard(event.target)}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+        // A keyboard user can centre the focused card without a double click.
+        if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing && centreCard(event.target)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      <div
+        ref={world}
+        className={`absolute left-0 top-0 origin-top-left transition-transform ${glide}`}
+        style={{ width: layout.width, height: layout.height }}
+        onFocusCapture={onBoardFocus}
+        onTransitionEnd={(event) => {
+          if (event.target === event.currentTarget && event.propertyName === 'transform') {
+            isGlidingNow.current = false;
+            if (isLocked) markClipped();
+          }
+        }}
+      >
+        <Board
+          node={node}
+          layout={layout}
+          mark={mark}
+          talks={talks}
+          talkingId={talk?.itemId ?? null}
+          canComment={canComment}
+          onSelect={select}
+          onTalk={hasTalk ? openTalk : undefined}
+        />
+      </div>
+      {/* A drag shows its cursor on a cover and not on the frame. The words below
+          take the cursor of the frame, so a change there styles each of them again. */}
+      {!isLocked && (
+        <div aria-hidden="true" className="absolute inset-0 hidden cursor-grabbing [[data-dragging=true]>&]:block" />
+      )}
+      {talk && (
+        <CanvasThreads
+          node={node}
+          itemId={talk.itemId}
+          isSheet={size.width < SHEET_WIDTH}
+          bottom={barRoom}
+          isComposing={talk.isComposing}
+          actions={app}
+          onCompose={(isComposing) => setTalk((held) => held && { ...held, isComposing })}
+          onOpen={(itemId) => {
+            setTalk({ itemId, isComposing: false });
+            if (itemId !== null && !isLocked) {
+              move(canvasTarget(latest.current.layout, latest.current.room, camera.current.scale, itemId), true);
+            }
+          }}
+          onClose={() => setTalk(null)}
+        />
+      )}
+      {hasBar && (
+        <CanvasToolbar {...{
+          toolbar, hasTalk, node, boardComments, isTalkOpen, toggleBoardTalk, canComment, isCommenting,
+          setCommenting, isLocked, zoomBy, label, fit,
+        }} />
+      )}
+    </div>
+  );
+}
+
+function useCardMeasurements({ readWorld, setMeasures, node, flow }: {
+  readWorld: () => HTMLDivElement | null;
+  setMeasures: React.Dispatch<React.SetStateAction<ReadonlyMap<string, CanvasMeasure>>>;
+  node: LiveCanvasNode;
+  flow: ReturnType<typeof canvasFlow>;
+}) {
   const sizes = useRef<{ observer: ResizeObserver; bodies: Set<HTMLElement> } | null>(null);
   const measureCards = useCallback(() => {
-    const cards = world.current?.querySelectorAll<HTMLElement>('[data-canvas-card]') ?? [];
+    const cards = readWorld()?.querySelectorAll<HTMLElement>('[data-canvas-card]') ?? [];
     const bodies = new Set<HTMLElement>();
     const next = new Map<string, CanvasMeasure>();
     for (const card of cards) {
@@ -545,7 +590,7 @@ export function LiveCanvas({
         });
       return isSame ? held : next;
     });
-  }, []);
+  }, [readWorld, setMeasures]);
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     const watch = { observer: new ResizeObserver(() => measureCards()), bodies: new Set<HTMLElement>() };
@@ -565,7 +610,21 @@ export function LiveCanvas({
       isMounted = false;
     };
   }, [measureCards]);
+}
 
+function useCanvasEvents({ pointers, gesture, isLocked, isTalkOpen, size, isHeld, readCamera, move, frame, latest, talkOpener }: {
+  pointers: React.RefObject<Map<number, Point>>;
+  gesture: React.RefObject<{ hasMoved: boolean; }>;
+  isLocked: boolean;
+  isTalkOpen: boolean;
+  size: Size;
+  isHeld: () => boolean;
+  readCamera: () => CanvasCamera;
+  move: (next: CanvasCamera, isGliding?: boolean) => void;
+  frame: React.RefObject<HTMLDivElement | null>;
+  latest: React.RefObject<{ layout: CanvasLayout; target: CanvasCamera; whole: CanvasCamera; room: { width: number; height: number; }; isLocked: boolean; }>;
+  talkOpener: React.RefObject<HTMLElement | null>;
+}) {
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     const held = pointers.current;
     if (held.size === 0) gesture.current.hasMoved = false;
@@ -665,176 +724,204 @@ export function LiveCanvas({
     }
   }
 
-  const summary = `Canvas, ${node.cards.length} ${node.cards.length === 1 ? 'item' : 'items'}`;
-  const glide = 'duration-300 ease-out motion-reduce:transition-none';
+  return { onPointerDown, onPointerUp, onPointerMove, onPointerLeave, onClickCapture, centreCard, onBoardFocus };
+}
+
+function useBoardSize({ size, canGlide, frame, setSize, toolbar, setBarHeight, hasBar }: {
+  size: Size;
+  canGlide: React.RefObject<boolean>;
+  frame: React.RefObject<HTMLDivElement | null>;
+  setSize: React.Dispatch<React.SetStateAction<Size>>;
+  toolbar: React.RefObject<HTMLDivElement | null>;
+  setBarHeight: React.Dispatch<React.SetStateAction<number>>;
+  hasBar: boolean;
+}) {
+  // The first picture stands at once. Each later move of the owner glides.
+  const isSized = size.width > 0;
+  useEffect(() => {
+    if (!isSized) return;
+    const frameId = requestAnimationFrame(() => {
+      canGlide.current = true;
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [isSized, canGlide]);
+
+  useLayoutEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const measure = () =>
+      setSize((held) =>
+        held.width === node.clientWidth && held.height === node.clientHeight
+          ? held
+          : { width: node.clientWidth, height: node.clientHeight },
+      );
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [frame, setSize]);
+
+  useLayoutEffect(() => {
+    const node = toolbar.current;
+    if (!node) return;
+    const measure = () => setBarHeight(node.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasBar, toolbar, setBarHeight]);
+}
+
+function CanvasToolbar({
+  toolbar, hasTalk, node, boardComments, isTalkOpen, toggleBoardTalk, canComment, isCommenting,
+  setCommenting, isLocked, zoomBy, label, fit,
+}: {
+  toolbar: React.RefObject<HTMLDivElement | null>;
+  hasTalk: boolean;
+  node: LiveCanvasNode;
+  boardComments: React.RefObject<HTMLButtonElement | null>;
+  isTalkOpen: boolean;
+  toggleBoardTalk: (button: HTMLElement) => void;
+  canComment: boolean;
+  isCommenting: boolean;
+  setCommenting: React.Dispatch<React.SetStateAction<boolean>>;
+  isLocked: boolean;
+  zoomBy: (factor?: number) => void;
+  label: React.RefObject<HTMLSpanElement | null>;
+  fit: () => void;
+}) {
   return (
     <div
-      ref={frame}
-      role="group"
-      tabIndex={-1}
-      aria-label={node.label || summary}
-      data-canvas={node.id}
-      data-far="false"
-      data-commenting={isCommenting}
-      className={`relative max-h-[70vh] w-full select-none overflow-clip border border-edge-strong bg-ink transition-[background-position,background-size] ${glide} ${
-        isLocked ? '' : 'cursor-grab'
-      }`}
-      style={{
-        height: canvasFrameHeight(layout, size.width, MAX_HEIGHT - barRoom) + barRoom,
-        backgroundImage: PAPER[node.pattern],
-      }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onPointerLeave={onPointerLeave}
-      onLostPointerCapture={onPointerUp}
-      onClickCapture={onClickCapture}
-      onDoubleClick={(event) => centreCard(event.target)}
-      onKeyDown={(event) => {
-        if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
-        // A keyboard user can centre the focused card without a double click.
-        if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing && centreCard(event.target)) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
+      ref={toolbar}
+      data-canvas-bar=""
+      className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap justify-between gap-(--layout-xs)"
     >
-      <div
-        ref={world}
-        className={`absolute left-0 top-0 origin-top-left transition-transform ${glide}`}
-        style={{ width: layout.width, height: layout.height }}
-        onFocusCapture={onBoardFocus}
-        onTransitionEnd={(event) => {
-          if (event.target === event.currentTarget && event.propertyName === 'transform') {
-            isGlidingNow.current = false;
-            if (isLocked) markClipped();
-          }
-        }}
-      >
-        <Board
-          node={node}
-          layout={layout}
-          mark={mark}
-          talks={talks}
-          talkingId={talk?.itemId ?? null}
-          canComment={canComment}
-          onSelect={select}
-          onTalk={hasTalk ? openTalk : undefined}
-        />
-      </div>
-      {/* A drag shows its cursor on a cover and not on the frame. The words below
-          take the cursor of the frame, so a change there styles each of them again. */}
-      {!isLocked && (
-        <div aria-hidden="true" className="absolute inset-0 hidden cursor-grabbing [[data-dragging=true]>&]:block" />
-      )}
-      {talk && (
-        <CanvasThreads
-          node={node}
-          itemId={talk.itemId}
-          isSheet={size.width < SHEET_WIDTH}
-          bottom={barRoom}
-          isComposing={talk.isComposing}
-          actions={app}
-          onCompose={(isComposing) => setTalk((held) => held && { ...held, isComposing })}
-          onOpen={(itemId) => {
-            setTalk({ itemId, isComposing: false });
-            if (itemId !== null && !isLocked) {
-              move(canvasTarget(latest.current.layout, latest.current.room, camera.current.scale, itemId), true);
-            }
-          }}
-          onClose={() => setTalk(null)}
-        />
-      )}
-      {hasBar && (
+      {hasTalk && (
         <div
-          ref={toolbar}
-          data-canvas-bar=""
-          className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap justify-between gap-(--layout-xs)"
+          role="group"
+          aria-label="Canvas comments"
+          className="pointer-events-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
         >
-          {hasTalk && (
-            <div
-              role="group"
-              aria-label="Canvas comments"
-              className="pointer-events-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
+          <Button
+            variant="ghost"
+            size="sm"
+            pressEffect="none"
+            className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact) figures-table"
+            aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
+            title="Comments"
+            ref={boardComments}
+            aria-expanded={isTalkOpen}
+            onClick={(event) => toggleBoardTalk(event.currentTarget)}
+          >
+            <AppIcon name="chat" className="size-3" />
+            {node.threads.length}
+          </Button>
+          {canComment && (
+            <Button
+              variant="ghost"
+              size="sm"
+              pressEffect="none"
+              className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact)"
+              aria-label="Comment on items"
+              title="Show the comment control on each item"
+              aria-pressed={isCommenting}
+              onClick={() => setCommenting((held) => !held)}
             >
-              <Button
-                variant="ghost"
-                size="sm"
-                pressEffect="none"
-                className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact) figures-table"
-                aria-label={`Comments, ${node.threads.length} ${node.threads.length === 1 ? 'thread' : 'threads'}`}
-                title="Comments"
-                ref={boardComments}
-                aria-expanded={isTalkOpen}
-                onClick={(event) => {
-                  if (isTalkOpen) setTalk(null);
-                  else {
-                    talkOpener.current = event.currentTarget;
-                    setTalk({ itemId: null, isComposing: false });
-                  }
-                }}
-              >
-                <AppIcon name="chat" className="size-3" />
-                {node.threads.length}
-              </Button>
-              {canComment && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  pressEffect="none"
-                  className="inline-flex min-w-11 items-center justify-center gap-(--layout-compact)"
-                  aria-label="Comment on items"
-                  title="Show the comment control on each item"
-                  aria-pressed={isCommenting}
-                  onClick={() => setCommenting((held) => !held)}
-                >
-                  <PlusIcon className="size-3" />
-                  Comment
-                </Button>
-              )}
-            </div>
+              <PlusIcon className="size-3" />
+              Comment
+            </Button>
           )}
-          {!isLocked && (
-            <div
-              role="group"
-              aria-label="Canvas camera"
-              className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
-            >
-              <Button size="icon" variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
-                <MinusIcon className="size-3" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                pressEffect="none"
-                className="min-w-11 figures-table"
-                style={{ color: 'var(--fg)' }}
-                aria-label="Full size"
-                title="Full size"
-                onClick={() => zoomBy()}
-              >
-                <span ref={label}>100%</span>
-              </Button>
-              <Button size="icon" variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
-                <PlusIcon className="size-3" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                pressEffect="none"
-                className="min-w-11"
-                style={{ color: 'var(--fg)' }}
-                aria-label="Fit the board"
-                title="Fit the board"
-                onClick={fit}
-              >
-                Fit
-              </Button>
-            </div>
-          )}
+        </div>
+      )}
+      {!isLocked && (
+        <div
+          role="group"
+          aria-label="Canvas camera"
+          className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center border border-dialog-edge bg-ink shadow-float"
+        >
+          <Button size="icon" variant="outline" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)}>
+            <MinusIcon className="size-3" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            pressEffect="none"
+            className="min-w-11 figures-table"
+            style={{ color: 'var(--fg)' }}
+            aria-label="Full size"
+            title="Full size"
+            onClick={() => zoomBy()}
+          >
+            <span ref={label}>100%</span>
+          </Button>
+          <Button size="icon" variant="outline" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)}>
+            <PlusIcon className="size-3" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            pressEffect="none"
+            className="min-w-11"
+            style={{ color: 'var(--fg)' }}
+            aria-label="Fit the board"
+            title="Fit the board"
+            onClick={fit}
+          >
+            Fit
+          </Button>
         </div>
       )}
     </div>
   );
+}
+
+function useBoardDiscussion({ boardComments, frame, app, node, onSelect }: {
+  boardComments: React.RefObject<HTMLButtonElement | null>;
+  frame: React.RefObject<HTMLDivElement | null>;
+  app: AppNodeActions | undefined;
+  node: LiveCanvasNode;
+  onSelect: ((nodeId: string, itemIds: string[]) => void) | undefined;
+}) {
+  const talkOpener = useRef<HTMLElement | null>(null);
+  const [talk, setTalk] = useState<{ itemId: string | null; isComposing: boolean } | null>(null);
+  /** The person adds comments: each item shows the control that starts one. */
+  const [isCommenting, setCommenting] = useState(false);
+  const isTalkOpen = talk !== null;
+  useLayoutEffect(() => {
+    if (isTalkOpen || !talkOpener.current) return;
+    const opener = talkOpener.current;
+    talkOpener.current = null;
+    const target = opener.isConnected && !opener.closest('[inert]') ? opener : boardComments.current ?? frame.current;
+    target?.focus({ preventScroll: true });
+  }, [isTalkOpen, talkOpener, boardComments, frame]);
+
+  const canComment = Boolean(app) && !app?.isReadOnly;
+  const talks = useMemo(() => talksOf(node.threads), [node.threads]);
+  const hasTalk = canComment || node.threads.length > 0;
+  const nodeId = node.id;
+  const isSelectable = node.is_selectable && Boolean(onSelect);
+  const select = useMemo(
+    () => (isSelectable ? (itemId: string) => onSelect?.(nodeId, [itemId]) : undefined),
+    [isSelectable, onSelect, nodeId],
+  );
+  const toggleBoardTalk = (button: HTMLElement) => {
+    if (isTalkOpen) setTalk(null);
+    else {
+      talkOpener.current = button;
+      setTalk({ itemId: null, isComposing: false });
+    }
+  };
+  const openTalk = useCallback(
+    (itemId: string) => {
+      setTalk({ itemId, isComposing: canComment && !talks.has(itemId) });
+      setCommenting(false);
+    },
+    [canComment, talks],
+  );
+  return {
+    talkOpener, talk, setTalk, isCommenting, setCommenting, isTalkOpen, canComment, talks, hasTalk,
+    select, toggleBoardTalk, openTalk,
+  };
 }

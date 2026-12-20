@@ -1,0 +1,310 @@
+import type { ReactNode } from 'react';
+import { ActivityHistoryContext } from '../../components/ActivityPanel';
+import { AppRevealContext, SessionAppViewsContext, SessionAppsReadContext } from '../../components/AppAttachment';
+import { BackgroundTasks } from '../../components/BackgroundTasks';
+import { ProviderSettingsContext } from '../../components/ChatContent';
+import { FilePanel } from '../../components/FilePanel';
+import { FilePreview } from '../../components/FilePreview';
+import { HumanInputPrompt } from '../../components/HumanInputPrompt';
+import { LivePanel, ResizablePanel } from '../../components/LivePanel';
+import { PasteEditor } from '../../components/PasteEditor';
+import { PromptAudit } from '../../components/PromptAudit';
+import { SessionAppSlot } from '../../components/SessionAppSlot';
+import { SessionHeader } from '../../components/SessionHeader';
+import { SessionReview } from '../../components/SessionReview';
+import { SessionSidebar } from '../../components/SessionSidebar';
+import { CodeCommentsContext } from '../../components/code-comments';
+import { SlashCatalog } from '../../components/slash-catalog';
+import { ArtifactLinkContext } from '../../lib/artifact-links';
+import { AttachImageContext } from '../../lib/attach-image';
+import { DraftVoiceContext } from '../../lib/draft-voice';
+import { livePlacement } from '../../lib/live-view';
+import { OpenPathContext, ReviewPathContext } from '../../lib/open-path';
+import { OpenSessionContext, SessionLinksContext } from '../../lib/open-session';
+import { SessionRootsContext } from '../../lib/session-roots';
+import { PreviewSession, VisualizationPrompt } from '../../lib/visualization-prompt';
+import { ProviderRouterDialog } from '../RouterScreen';
+import { ScopedSettingsScreen } from '../settings/ScopedSettingsScreen';
+import { SessionFooter } from './SessionFooter';
+import { TranscriptPane } from './TranscriptPane';
+import type { SessionViewModel } from './model';
+
+function SessionPanels({ model }: { model: SessionViewModel }) {
+  const { client, subscriptions, sid } = model.route;
+  const { session } = model.conversation;
+  const { surfaceRef } = model.sessionNotices;
+  const { isActive } = model.readStatus;
+  const { artifactsOpen } = model.artifacts;
+  const { sessionLiveViews } = model.sessionSurfaces;
+  const { panelViews, docksPanel, panelKey, setSideTab, setPanelChoice, backgroundPanel, setBackgroundPanel } =
+    model.appViews;
+  const { setPickedAppId, pickedApp } = model.appPicker;
+  const { reviewAvailable, isPanelOpen, selectedTab, reviewTarget } = model.reviewPanel;
+  const {
+    openFiles,
+    setOpenFiles,
+    activeFile,
+    setActiveFile,
+    openPath,
+    closeFile,
+    fileComments,
+    addFileComment,
+    dropFileComment,
+    promptFileComments,
+  } = model.sessionFiles;
+  const { isSubagent } = model.headerModel;
+  const { closeApp } = model.sessionShortcuts;
+
+  const rightPanel = (processes: ReactNode) => (
+    <SessionSidebar
+      key={JSON.stringify([panelKey, session?.root])}
+      under={docksPanel ? undefined : surfaceRef}
+      client={client}
+      sid={sid}
+      selected={selectedTab}
+      processes={processes}
+      onSelect={(id) => {
+        setSideTab(id);
+        setPanelChoice(true);
+      }}
+      onClose={() => setPanelChoice(false)}
+      onOpen={openPath}
+      files={
+        openFiles.length > 0 && docksPanel ? (
+          <FilePanel
+            client={client}
+            sid={sid}
+            files={openFiles}
+            active={activeFile}
+            onSelect={setActiveFile}
+            onCloseFile={closeFile}
+            onClose={() => setOpenFiles([])}
+            comments={fileComments}
+            onAddComment={addFileComment}
+            onDropComment={dropFileComment}
+            onPrompt={promptFileComments}
+          />
+        ) : null
+      }
+      review={reviewAvailable ? <SessionReview key={sid} client={client} sid={sid} target={reviewTarget} /> : null}
+      live={
+        panelViews.length ? (
+          <LivePanel
+            key={backgroundPanel?.press}
+            initialViewId={backgroundPanel?.id}
+            views={panelViews}
+            client={client}
+            sid={sid}
+            onClose={() => setPanelChoice(false)}
+          />
+        ) : null
+      }
+    />
+  );
+  return (
+    <>
+      {pickedApp?.slot === 'sidebar' && (
+        <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sidebar" onClose={closeApp} />
+      )}
+      <BackgroundTasks
+        key={JSON.stringify([client.base, sid])}
+        client={client}
+        subscriptions={subscriptions}
+        sid={sid}
+        views={sessionLiveViews}
+        enabled={!!subscriptions && isActive && !artifactsOpen && !isSubagent}
+        open={isPanelOpen && selectedTab === 'processes'}
+        onClose={() => setPanelChoice(false)}
+        onOpen={() => {
+          if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+          setSideTab('processes');
+          setPanelChoice(true);
+        }}
+        onOpenView={(view) => {
+          if (livePlacement(view) === 'panel') {
+            if (pickedApp?.slot === 'sidebar') setPickedAppId(null);
+            setSideTab('live');
+            setBackgroundPanel((held) => ({ id: view.id, press: (held?.press ?? 0) + 1 }));
+            setPanelChoice(true);
+          } else {
+            const target = surfaceRef.current?.querySelector<HTMLElement>(
+              `[data-live-view-id="${CSS.escape(view.id)}"]`,
+            );
+            target?.scrollIntoView({ block: 'nearest' });
+            target?.focus({ preventScroll: true });
+          }
+        }}
+      >
+        {(processes) =>
+          isPanelOpen &&
+          (docksPanel ? (
+            <ResizablePanel panelKey={panelKey}>{rightPanel(processes)}</ResizablePanel>
+          ) : (
+            rightPanel(processes)
+          ))
+        }
+      </BackgroundTasks>
+    </>
+  );
+}
+
+function SessionTopBar({ model }: { model: SessionViewModel }) {
+  const { client, subscriptions, sid, navigation } = model.route;
+  const { sessionExport } = model.sessionNotices;
+  const { modelPref, commitModelPref, routerOpen, routerAnchor, closeRouter } = model.modelPreferences;
+  const { promptAuditSid, setPromptAuditSid } = model.artifacts;
+  const { editingPaste } = model.draftAttachments;
+  const { settingsTarget, settingsOpen, setSettingsOpen, reasoningBusy, chooseReasoning } = model.responseSettings;
+  const { reasoningPick, reasoningLevel } = model.modelOptions;
+  const { closePasteEditor, savePasteEdit } = model.composerPayload;
+  const { pickerKnobs } = model.pickerKnobs;
+  const { appsAsked, menuApps, pickedApp, openApp } = model.appPicker;
+  const { isPanelOpen } = model.reviewPanel;
+  const { headerModel } = model.headerModel;
+  const { headerCommands } = model.headerActions;
+  const { togglePanel, closeApp } = model.sessionShortcuts;
+
+  return (
+    <>
+      {/* A run BLOCKED on the operator (`vis.request_human_input`) parks until it
+       is answered. Its overlay stands in THIS pane, so a waiting question
+       never covers the desk beside it — the TUI shows the same form. */}
+      <HumanInputPrompt client={client} subscriptions={subscriptions} sid={sid} withSessionOpen />
+      {sessionExport.menu}
+      {settingsOpen && (
+        <ScopedSettingsScreen
+          client={client}
+          target={{ ...settingsTarget, label: headerModel.title }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {promptAuditSid === sid && <PromptAudit client={client} sid={sid} onClose={() => setPromptAuditSid(null)} />}
+      <SessionHeader
+        navigation={navigation}
+        model={headerModel}
+        commands={headerCommands}
+        panel={{ isOpen: isPanelOpen, onToggle: togglePanel }}
+        apps={
+          menuApps.length > 0
+            ? {
+                items: menuApps,
+                openId: pickedApp?.view.id ?? null,
+                onPick: openApp,
+                onClose: closeApp,
+                asked: appsAsked,
+              }
+            : undefined
+        }
+      />
+      {pickedApp?.slot === 'sheet' && (
+        <SessionAppSlot client={client} sid={sid} view={pickedApp.view} slot="sheet" onClose={closeApp} />
+      )}
+      {routerOpen && (
+        <ProviderRouterDialog
+          client={client}
+          sid={sid}
+          onClose={closeRouter}
+          pin={modelPref}
+          onPicked={commitModelPref}
+          anchor={routerAnchor}
+          knobs={pickerKnobs}
+          reasoning={
+            reasoningPick
+              ? {
+                  label: reasoningPick.setting.label,
+                  value: reasoningLevel,
+                  choices: reasoningPick.choices,
+                  busy: reasoningBusy,
+                  choose: (value: string) => chooseReasoning(reasoningPick.setting, value),
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {editingPaste && (
+        <PasteEditor key={editingPaste.id} paste={editingPaste} onDismiss={closePasteEditor} onSave={savePasteEdit} />
+      )}
+    </>
+  );
+}
+
+export function SessionLayout({ model }: { model: SessionViewModel }) {
+  const { client, sid, onOpenSession, onManageProviders } = model.route;
+  const { activityHistorySource, previewSession, isArchived } = model.conversation;
+  const { surfaceRef } = model.sessionNotices;
+  const { artifactLinks } = model.artifacts;
+  const { slashCommands } = model.completionState;
+  const { sessionAppViews, isAppsRead } = model.sessionSurfaces;
+  const { attachCapturedImage } = model.composerPayload;
+  const { revealApp } = model.appPicker;
+  const { reviewAvailable, openReviewPath } = model.reviewPanel;
+  const { sessionRoots, previewed, setPreviewed, openPath, codeComments, promptDesign } = model.sessionFiles;
+  const { isSubagent } = model.headerModel;
+
+  const screen = (
+    <AttachImageContext.Provider value={attachCapturedImage}>
+      <SessionAppViewsContext.Provider value={sessionAppViews}>
+        <SessionAppsReadContext.Provider value={isAppsRead}>
+          <AppRevealContext.Provider value={revealApp}>
+            <SessionRootsContext.Provider value={sessionRoots}>
+              <div className="relative flex h-full min-h-0 w-full">
+                <section
+                  // Every layer that belongs to THIS session — an opened run, the paste editor —
+                  // stands in here, so it covers the pane and never the desk beside it. The pane
+                  // has no entry fade: every switch remounts it, and a fade from blank is a flicker.
+                  data-session-surface
+                  ref={surfaceRef}
+                  // A hover note, such as the task of an agent, stays in this pane below its header.
+                  data-hover-note-bounds
+                  className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink`}
+                >
+                  <SessionTopBar model={model} />
+
+                  <TranscriptPane model={model} />
+
+                  <SessionFooter model={model} />
+                </section>
+                <SessionPanels model={model} />
+              </div>
+            </SessionRootsContext.Provider>
+          </AppRevealContext.Provider>
+        </SessionAppsReadContext.Provider>
+      </SessionAppViewsContext.Provider>
+    </AttachImageContext.Provider>
+  );
+  return (
+    <ActivityHistoryContext.Provider value={activityHistorySource}>
+      <OpenPathContext.Provider value={openPath}>
+        <OpenSessionContext.Provider value={onOpenSession}>
+          <ArtifactLinkContext.Provider value={artifactLinks}>
+            <CodeCommentsContext.Provider value={codeComments}>
+              <ProviderSettingsContext.Provider value={onManageProviders}>
+                <ReviewPathContext value={reviewAvailable ? openReviewPath : null}>
+                  <SessionLinksContext.Provider value={client}>
+                    <VisualizationPrompt.Provider value={isArchived || isSubagent ? null : promptDesign}>
+                      <PreviewSession.Provider value={previewSession}>
+                        <DraftVoiceContext.Provider value={previewSession}>
+                          <SlashCatalog.Provider value={slashCommands}>{screen}</SlashCatalog.Provider>
+                        </DraftVoiceContext.Provider>
+                      </PreviewSession.Provider>
+                    </VisualizationPrompt.Provider>
+                  </SessionLinksContext.Provider>
+                </ReviewPathContext>
+              </ProviderSettingsContext.Provider>
+            </CodeCommentsContext.Provider>
+          </ArtifactLinkContext.Provider>
+        </OpenSessionContext.Provider>
+        {previewed ? (
+          <FilePreview
+            client={client}
+            sid={sid}
+            path={previewed.path}
+            line={previewed.line}
+            onClose={() => setPreviewed(null)}
+          />
+        ) : null}
+      </OpenPathContext.Provider>
+    </ActivityHistoryContext.Provider>
+  );
+}

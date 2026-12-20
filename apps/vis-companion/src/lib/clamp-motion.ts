@@ -34,27 +34,18 @@ export function useClampMotion(
 } {
   const [isOpen, setOpen] = useState(false);
   const [isClamped, setClamped] = useState(true);
-  const from = useRef<number | null>(null);
+  const slide = useRef<{ start: number; closedHeight?: number } | null>(null);
   const motion = useRef<Animation | null>(null);
 
   useLayoutEffect(() => {
     const element = body.current;
     const inner = content.current;
-    const start = from.current;
-    from.current = null;
-    if (!element || !inner || start === null) return;
-    motion.current?.cancel();
-    motion.current = null;
-    // A closing body has no clamp yet. Measure the clamped height on a copy.
-    const end = isOpen ? element.getBoundingClientRect().height : measureClamped(inner).height;
-    if (
-      Math.abs(end - start) < 1 ||
-      typeof element.animate !== 'function' ||
-      !wantsMotion(element.ownerDocument.defaultView)
-    ) {
-      if (!isOpen) setClamped(true);
-      return;
-    }
+    const pending = slide.current;
+    slide.current = null;
+    if (!element || !inner || !pending) return;
+    const { start, closedHeight } = pending;
+    const end = closedHeight ?? element.getBoundingClientRect().height;
+    if (Math.abs(end - start) < 1) return;
     const animation = element.animate(
       [
         { height: `${start}px`, overflow: 'hidden' },
@@ -81,9 +72,16 @@ export function useClampMotion(
       const element = body.current;
       if (!element) return;
       // The height on screen, a running slide included.
-      from.current = element.getBoundingClientRect().height;
-      setOpen((open) => !open);
-      setClamped(false);
+      const start = element.getBoundingClientRect().height;
+      motion.current?.cancel();
+      motion.current = null;
+      const inner = content.current;
+      const canMove = inner && typeof element.animate === 'function' && wantsMotion(element.ownerDocument.defaultView);
+      const closedHeight = canMove && isOpen ? measureClamped(inner).height : undefined;
+      const moves = canMove && (closedHeight === undefined || Math.abs(closedHeight - start) >= 1);
+      slide.current = moves ? { start, closedHeight } : null;
+      setOpen(!isOpen);
+      setClamped(isOpen && !moves);
     },
   };
 }

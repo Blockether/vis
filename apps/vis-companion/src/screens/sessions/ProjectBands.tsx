@@ -1,0 +1,701 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import {
+  EditableNameField,
+  HeaderActions,
+  HEADER_COUNTS,
+  CONTEXT_TRIGGER,
+  LIST_EDGE_END,
+  LIST_MARK,
+  ProjectCrumb,
+  SectionHeader,
+  sessionStatusTone,
+} from '../../components/SessionNavigator';
+import { Checkbox } from '@/components/ui/checkbox';
+import { ChevronIcon, DotsIcon, LoadingIcon, FolderIcon, NewSessionIcon } from '../../components/icons';
+import { CollapsibleContent } from '@/components/ui/collapsible';
+import { Button, LoadMore } from '@/components/ui/button';
+import { GatewayError } from '../../lib/gateway';
+import { groupSwatch } from '../../lib/group-colors';
+import { MOTION_KEY } from '../../lib/list-motion';
+import { hasHardwarePointer } from '../../lib/pointer';
+import { SESSION_DRAG_MIME, useSessionDropTarget } from '../../lib/session-drag';
+import { SHELF_ROWS, nestAgentSessions } from './agent-nesting';
+import { creationKey } from './creation-key';
+import { cn } from '@/lib/utils';
+import { fromProjectMenu } from './project-actions';
+import type { SessionGroup } from '../../lib/types';
+import type { GroupStatusCounts } from './project-rows';
+import type { SectionSelection } from './project-selection';
+import type { ProjectView } from './SessionProjectGroups';
+
+// Put the focus ring inside the group band.
+const GROUP_DISCLOSURE_CLASS =
+  'flex min-w-0 items-center gap-0 py-(--layout-compact) pl-(--layout-md) text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white';
+
+/** Read a desktop batch, or the single id a one-row drag carries. */
+function droppedIds(event: DragEvent<HTMLElement>): string[] {
+  const single = event.dataTransfer.getData('text/plain');
+  const batch = event.dataTransfer.getData(SESSION_DRAG_MIME);
+  if (!batch) return single ? [single] : [];
+  try {
+    const ids: unknown = JSON.parse(batch);
+    return Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && id)
+      ? ids
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A place that takes a dragged row from a browser pointer or the touch carrier. */
+function useSessionDrop(onDropSession?: (sids: string[]) => void) {
+  const [isOver, setIsOver] = useState(false);
+  // A finger raises no drag events at all, so the touch carry (`lib/session-drag`)
+  // reports the same hover and hands over the same session id: one place, and either
+  // hand files a row into it.
+  const carried = useSessionDropTarget(onDropSession ? (sid) => onDropSession([sid]) : undefined);
+  return {
+    isOver: (isOver || carried.isOver) && Boolean(onDropSession),
+    dropProps: {
+      ...carried.targetProps,
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!onDropSession) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setIsOver(true);
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        setIsOver(false);
+      },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        if (!onDropSession) return;
+        event.preventDefault();
+        setIsOver(false);
+        const ids = droppedIds(event);
+        if (ids.length > 0) onDropSession(ids);
+      },
+    },
+  };
+}
+
+/** The band, rows and open space of one set all take the same drop. */
+function SessionDropArea({
+  onDropSession,
+  areaRef,
+  minHeight,
+  motionKey,
+  label,
+  children,
+}: {
+  onDropSession?: (sids: string[]) => void;
+  /** Names an area that has no caption of its own. */
+  label?: string;
+  areaRef?: Ref<HTMLDivElement>;
+  minHeight?: number;
+  /** Names this area to `useListMotion`, so it slides when the groups above it change. */
+  motionKey?: string;
+  children: ReactNode;
+}) {
+  const { isOver, dropProps } = useSessionDrop(onDropSession);
+  return (
+    <div
+      ref={areaRef}
+      style={{ minHeight }}
+      className={isOver ? 'bg-white/10' : undefined}
+      {...(label ? { role: 'group', 'aria-label': label } : {})}
+      {...(motionKey ? { [MOTION_KEY]: motionKey } : {})}
+      {...dropProps}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The name of ONE SET inside a project: the groups a reader filed, and the sessions
+ * that are in none of them. A filed session stands under its band and NOWHERE else, so
+ * without these two words the shelves and the page under them read as a single list
+ * that happens to wear a coloured stripe on some of its rows.
+ */
+function SetHeader({
+  label,
+  navigation,
+  action,
+  selection,
+  isArchived = false,
+}: {
+  label: 'Groups' | 'Sessions';
+  /**
+   * THIS SET'S OWN STEPS, on the trailing edge of its band. The bands and the loose
+   * sessions under them are two lists cut apart, so each set carries the pager that
+   * moves it: one pair of arrows in the project header above them moved whichever of
+   * the two the reader was not looking at.
+   */
+  navigation?: ReactNode;
+  /** The menu owned by this set, after its page controls. */
+  action?: {
+    label: string;
+    expanded: boolean;
+    open: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
+  };
+  selection?: SectionSelection;
+  /** Whether this set shows its archived entries instead of active ones. */
+  isArchived?: boolean;
+}) {
+  const headerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const set = header?.parentElement;
+    if (label !== 'Groups' || !header || !set) return;
+    // Archived labels and page controls can change the height of the Groups header.
+    const measure = () => set.style.setProperty('--groups-header-height', `${header.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      set.style.removeProperty('--groups-header-height');
+    };
+  }, [label]);
+
+  // A set with nothing under its header adds no rule: the rule after it closes the set.
+  return (
+    <div
+      ref={headerRef}
+      onContextMenu={(event) => {
+        if (!action || !hasHardwarePointer()) return;
+        event.preventDefault();
+        action.open(event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
+      className="sticky top-[var(--project-header-height,3.5rem)] z-5 flex min-h-9 flex-wrap items-center gap-x-(--layout-gap) gap-y-0 bg-panel pl-(--layout-button) mouse:static mouse:min-h-7"
+    >
+      {/* Sessions is drawn as a group band without a colour: the loose rows are the set
+          that belongs to no group. A 1px strong rule cuts it from the last group. */}
+      <span className="flex items-center face-app type-caption emphasis-label text-dialog-hint">
+        {label}
+        {selection && <SelectedCount count={selection.count} />}
+      </span>
+      {isArchived && <span className="face-app type-caption text-dialog-hint">Archived</span>}
+      {(action || navigation) && (
+        <span className={`ml-auto flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-xs) ${LIST_EDGE_END}`}>
+          {navigation}
+          {action && (
+            <Button
+              size="icon"
+              className={CONTEXT_TRIGGER}
+              aria-label={action.label}
+              variant="ghost"
+              aria-haspopup="dialog"
+              aria-expanded={action.expanded}
+              onClick={(event) => action.open(event.currentTarget)}
+            >
+              <DotsIcon className="size-3.5" />
+            </Button>
+          )}
+          {selection && <SelectAll name={label} selection={selection} />}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The end of a project's loaded rows. It asks for the next step when it scrolls into
+ * view, and stays a plain button for a reader without a scroll (or a test).
+ */
+function GrowOnReach({ onReach }: { onReach: () => void }) {
+  const ref = useRef<HTMLButtonElement | HTMLDivElement>(null);
+  const asked = useRef(false);
+  const reach = useRef(onReach);
+  useEffect(() => {
+    reach.current = onReach;
+  }, [onReach]);
+  const ask = useCallback(() => {
+    if (asked.current) return;
+    asked.current = true;
+    reach.current();
+  }, []);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) ask();
+      },
+      { rootMargin: '0px 0px 320px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ask]);
+  return (
+    <LoadMore ref={ref} aria-label="Show more sessions" onClick={ask}>
+      Show more sessions
+    </LoadMore>
+  );
+}
+
+function SelectedCount({ count }: { count: number }) {
+  return <span className="ml-(--layout-sm) shrink-0 whitespace-nowrap face-app type-badge emphasis-regular text-dialog-hint">{count} selected</span>;
+}
+
+function SelectAll({ name, selection }: { name: string; selection: SectionSelection }) {
+  return (
+    <Checkbox
+      variant="icon"
+      aria-label={`Select all in ${name}`}
+      checked={selection.count === 0 ? false : selection.count === selection.total ? true : 'indeterminate'}
+      disabled={selection.total === 0}
+      onCheckedChange={selection.toggleAll}
+    />
+  );
+}
+
+/** A group's or a project's name becomes a field in its own band, without another sheet. */
+function NameField({
+  name,
+  noun = 'group',
+  face = 'face-app type-copy emphasis-label text-white',
+  onRename,
+  onCancel,
+}: {
+  name: string;
+  /** What the name belongs to, as its errors say it. */
+  noun?: 'group' | 'project';
+  /** The type the field wears: the band's own name type. */
+  face?: string;
+  onRename: (name: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const saving = useRef(false);
+  const skipBlur = useRef(false);
+  const selectOnFocus = useRef(true);
+  const commit = async () => {
+    if (saving.current) return;
+    const next = draft.trim();
+    if (!next) {
+      setError(`A ${noun} name cannot be empty.`);
+      inputRef.current?.focus();
+      return;
+    }
+    if (next === name.trim()) {
+      onCancel();
+      return;
+    }
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await onRename(next);
+      onCancel();
+    } catch (cause) {
+      setError(
+        cause instanceof GatewayError && cause.status === 409 && noun === 'group'
+          ? 'This project already has a group with that name.'
+          : 'That did not reach the machine. Try again.',
+      );
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+    saving.current = false;
+    setBusy(false);
+  };
+  if (busy) return <span aria-busy="true" className={cn('min-w-0 truncate', face)}>{draft.trim()}</span>;
+  return (
+    <span className="flex min-w-0 flex-1 flex-col justify-center py-(--layout-compact)">
+      <EditableNameField
+        ref={inputRef}
+        autoFocus
+        aria-label={`Rename ${name}`}
+        autoCapitalize="sentences"
+        autoCorrect="off"
+        face={face}
+        fit="track"
+        value={draft}
+        onFocus={(event) => {
+          if (!selectOnFocus.current) return;
+          selectOnFocus.current = false;
+          const field = event.currentTarget;
+          const end = field.value.length;
+          if (!hasHardwarePointer()) {
+            field.setSelectionRange(end, end);
+            return;
+          }
+          field.setSelectionRange(0, end, 'backward');
+          requestAnimationFrame(() => {
+            if (inputRef.current === field) field.scrollLeft = 0;
+          });
+        }}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setError('');
+        }}
+        onBlur={() => {
+          if (skipBlur.current) {
+            skipBlur.current = false;
+            return;
+          }
+          void commit();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void commit();
+          }
+          if (event.key === 'Escape' && !busy) {
+            event.preventDefault();
+            skipBlur.current = true;
+            onCancel();
+          }
+        }}
+      />
+      {error && <span role="status" className="face-app type-caption text-err">{error}</span>}
+    </span>
+  );
+}
+
+/**
+ * One group's own band, inside its project's list.
+ *
+ * A level quieter than the project header above it, and deliberately so: the project owns
+ * the boundary rule, while a group owns its name, its colour and its own fold. The gateway
+ * reads a band whole, and the band paints at most `SHELF_ROWS` rows until the reader asks
+ * for more. Live bands are never paged; only the ARCHIVED wall is, and its steps stand on
+ * the `Groups` header.
+ */
+function GroupBand({
+  name,
+  color,
+  status,
+  isOpen,
+  isRenaming,
+  selection,
+  onToggle,
+  onActions,
+  onRename,
+  onCancelRename,
+}: {
+  name: string;
+  color: string | null;
+  status: GroupStatusCounts;
+  isOpen: boolean;
+  isRenaming: boolean;
+  selection?: SectionSelection;
+  onToggle: () => void;
+  onActions: (anchor: HTMLElement, point?: { x: number; y: number }) => void;
+  onRename: (name: string) => Promise<void>;
+  onCancelRename: () => void;
+}) {
+  const statusId = useId();
+  const statuses = [
+    {
+      label: 'HITL',
+      count: status.awaiting,
+      description: `${status.awaiting} ${status.awaiting === 1 ? 'session needs' : 'sessions need'} input.`,
+    },
+    {
+      label: 'LIVE',
+      count: status.live,
+      description: `${status.live} live ${status.live === 1 ? 'session' : 'sessions'}.`,
+    },
+    {
+      label: 'STOPPED',
+      count: status.stopped,
+      description: `${status.stopped} stopped ${status.stopped === 1 ? 'session' : 'sessions'}.`,
+    },
+    {
+      label: 'NEW',
+      count: status.unread,
+      description: `${status.unread} ${status.unread === 1 ? 'session' : 'sessions'} with new answers.`,
+    },
+  ].filter((item) => item.count > 0);
+  // The set header supplies the first top edge. A group with visible rows closes
+  // its own heading; otherwise the next group or set supplies that boundary.
+  return (
+    <div
+      className="sticky top-[calc(var(--project-header-height,3.5rem)+var(--groups-header-height,0px))] z-1 flex items-stretch bg-panel mouse:static"
+      onContextMenu={(event) => {
+        if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        onActions(event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
+    >
+      {/* The band and its rows share one coloured edge, so a group reads as a place
+          rather than as a caption. That rail is the ONLY place this colour is painted
+          in the list: a dot beside the name repeated what the edge already says. */}
+      <span aria-hidden className={`w-1 shrink-0 ${groupSwatch(color)}`} />
+      <Button
+        variant="plain"
+        nativeClick
+        type="button"
+        aria-expanded={isOpen}
+        aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${name}`}
+        aria-describedby={!isRenaming && statuses.length > 0 ? statusId : undefined}
+        onClick={onToggle}
+        className={cn(GROUP_DISCLOSURE_CLASS, isRenaming ? undefined : 'flex-1')}
+      >
+        {/* The child fold sits beside the leading rail; its name lines up with the project title. */}
+        <span className={`mr-(--layout-gap) ${LIST_MARK}`}>
+          <ChevronIcon open={isOpen} className="size-3.5 justify-self-start text-dialog-hint" />
+        </span>
+        {!isRenaming && (
+          <span className="flex min-w-0 flex-1 items-center gap-(--layout-gap)">
+            <span className="flex min-w-0 flex-1 items-center">
+              <span className="min-w-0 truncate face-app type-copy emphasis-label text-white" title={name}>{name}</span>
+              {selection && <SelectedCount count={selection.count} />}
+            </span>
+            {statuses.length > 0 && (
+              <span className={HEADER_COUNTS}>
+                <span id={statusId} className="sr-only">
+                  {statuses.map((item) => item.description).join(' ')}
+                </span>
+                {statuses.map((item, index) => (
+                  <span key={item.label} aria-hidden="true" className="inline-flex items-center gap-(--layout-xs) whitespace-nowrap mouse:gap-(--layout-gap)">
+                    {index > 0 && <span aria-hidden="true">·</span>}
+                    <span className={`emphasis-heading ${sessionStatusTone(item.label)}`}>
+                      {item.count} {item.label}
+                    </span>
+                  </span>
+                ))}
+              </span>
+            )}
+          </span>
+        )}
+      </Button>
+      {isRenaming && <NameField name={name} onRename={onRename} onCancel={onCancelRename} />}
+      <HeaderActions align="center">
+        <Button
+          size="icon"
+          className={CONTEXT_TRIGGER}
+          aria-label={`Actions for ${name}`}
+          variant="ghost"
+          aria-haspopup="dialog"
+          onClick={(event) => onActions(event.currentTarget)}
+        >
+          <DotsIcon className="size-3.5" />
+        </Button>
+        {/* Select all stands in the column of the row checkboxes, after the menu. */}
+        {selection && <SelectAll name={name} selection={selection} />}
+      </HeaderActions>
+    </div>
+  );
+}
+
+export function ProjectHeader({ view }: { view: ProjectView }) {
+  const { group, projectActions } = view.props;
+  const { project, root, conn, creating, onNewSession, base } = view.projectSource;
+  const { fold, isShowing } = view.disclosure;
+  const { menu, isRenamingProject, setIsRenamingProject, openMenu } = view.groupMenu;
+  const { isPicked, onPickClick } = view.projectPicks;
+  const { counts } = view.projectLayout;
+  return (
+    <SectionHeader
+      isExpanded={isShowing}
+      isSelected={isPicked}
+      onContextMenu={(event) => {
+        if (!hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        openMenu(event.currentTarget, { kind: 'project' }, { x: event.clientX, y: event.clientY });
+      }}
+    >
+      {isRenamingProject && projectActions ? (
+        <span className="flex min-w-0 flex-1 items-center pl-(--layout-gutter) pr-(--layout-xs)">
+          <span aria-hidden className={`mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
+            <FolderIcon open={isShowing} />
+          </span>
+          <NameField
+            name={project}
+            noun="project"
+            face="type-navigation-detail emphasis-heading text-white"
+            onRename={(name) => projectActions.rename(conn, group, name)}
+            onCancel={() => setIsRenamingProject(false)}
+          />
+        </span>
+      ) : (
+        <ProjectCrumb
+          name={project}
+          counts={counts}
+          disclosure={{
+            isOpen: isShowing,
+            onToggle: (event) => {
+              if (!onPickClick(event)) fold(!isShowing);
+            },
+            label: `${isShowing ? 'Collapse' : 'Expand'} ${project}`,
+          }}
+        />
+      )}
+      <span className="flex shrink-0 items-center gap-(--layout-lg) pr-(--layout-lg)">
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={`New session in ${project}`}
+          disabled={creating?.at === creationKey(base, root)}
+          aria-busy={creating?.at === creationKey(base, root) || undefined}
+          onClick={() => void onNewSession(conn, root)}
+        >
+          {creating?.at === creationKey(base, root)
+            ? <LoadingIcon className="size-3.5" />
+            : <NewSessionIcon className="size-3.5" />}
+        </Button>
+        <Button
+          size="icon"
+          className={CONTEXT_TRIGGER}
+          aria-label={`Actions for ${project}`}
+          variant="ghost"
+          aria-haspopup="dialog"
+          aria-expanded={menu?.step.kind === 'project' || fromProjectMenu(menu?.step)}
+          onClick={(event) => openMenu(event.currentTarget, { kind: 'project' })}
+        >
+          <DotsIcon className="size-3.5" />
+        </Button>
+      </span>
+    </SectionHeader>
+  );
+}
+
+export function ProjectBands({ view }: { view: ProjectView }) {
+  const { root, conn, getClient } = view.projectSource;
+  const { isGroupRevealing, setShelfLimits } = view.pageWindow;
+  const { setGroupsRead, setPresentedGroups, setGroups } = view.groupPages;
+  const { bands } = view.groupBands;
+  const { filed } = view.filedRows;
+  const { isGroupOpen, foldGroup, groupShelf } = view.selectionScope;
+  const { selecting, sectionSelection } = view.rowSelection;
+  const { renamingGroupId, setRenamingGroupId, menu, openMenu } = view.groupMenu;
+  const { dropSessions } = view.bulkDrop;
+  const { nestedRow } = view.sessionRows;
+  const { groupPager, groupView, emptyGroups } = view.projectLayout;
+  if (!groupView.isPainted) return null;
+  return (
+    <div>
+      {groupView.hasHeader && <SetHeader
+        label="Groups"
+        isArchived={isGroupRevealing}
+        navigation={groupPager}
+        action={{
+          label: `Actions for groups in ${root}`,
+          expanded: menu?.step.kind === 'root',
+          open: (anchor, point) => openMenu(anchor, { kind: 'root' }, point),
+        }}
+      />}
+      {emptyGroups && (
+        <p className="bg-set-groups px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
+          No archived groups in this project.
+        </p>
+      )}
+      {bands.map((band) => {
+        const isBandOpen = isGroupOpen(band.id);
+        return (
+          <SessionDropArea
+            key={band.id}
+            motionKey={`group:${band.id}`}
+            onDropSession={isGroupRevealing ? undefined : (ids) => void dropSessions(ids, band.id)}
+          >
+            <GroupBand
+              name={band.name}
+              color={band.color}
+              status={filed.statuses.get(band.id)!}
+              isOpen={isBandOpen}
+              isRenaming={renamingGroupId === band.id}
+              selection={selecting === band.id ? sectionSelection : undefined}
+              onToggle={() => foldGroup(band.id, !isBandOpen)}
+              onActions={(anchor, point) => openMenu(anchor, selecting === band.id
+                ? { kind: 'bulk', section: band.id }
+                : { kind: 'group', id: band.id }, point)}
+              onRename={async (name) => {
+                const changed = await getClient(conn).updateSessionGroup(band.id, { name });
+                const rename = (rows: SessionGroup[]) =>
+                  rows.map((row) => row.id === changed.id ? changed : row);
+                setGroups(rename);
+                setPresentedGroups((current) => current && { ...current, groups: rename(current.groups) });
+                setGroupsRead((read) => read + 1);
+              }}
+              onCancelRename={() => setRenamingGroupId(null)}
+            />
+            <CollapsibleContent open={isBandOpen}>{() => {
+              const shelf = groupShelf(band.id);
+              // The rows the gateway kept back are hidden as well.
+              const hidden = shelf.hidden + (filed.rest.get(band.id)?.sessions ?? 0);
+              return (<>
+            {shelf.shown.map(nestedRow)}
+            {hidden > 0 && (
+              <LoadMore
+                aria-label={`Show ${Math.min(hidden, SHELF_ROWS)} more sessions in ${band.name}`}
+                onClick={() =>
+                  setShelfLimits((limits) => ({
+                    ...limits,
+                    [band.id]: (limits[band.id] ?? SHELF_ROWS) + SHELF_ROWS,
+                  }))
+                }
+              >
+                Show {Math.min(hidden, SHELF_ROWS)} more · {hidden} hidden
+              </LoadMore>
+            )}
+              </>);
+            }}</CollapsibleContent>
+          </SessionDropArea>
+        );
+      })}
+    </div>
+  );
+}
+
+export function LooseSessions({ view }: { view: ProjectView }) {
+  const { root } = view.projectSource;
+  const { setSteps, depth, isSessionRevealing } = view.pageWindow;
+  const { isShowing } = view.disclosure;
+  const { hasMore } = view.pageBounds;
+  const { listed } = view.selectionScope;
+  const { selecting, sectionSelection } = view.rowSelection;
+  const { bulkMenu, openMenu } = view.groupMenu;
+  const { dropSessions } = view.bulkDrop;
+  const { nestedRow } = view.sessionRows;
+  const { hasGroups, emptySessions } = view.projectLayout;
+  return (
+    <SessionDropArea
+      motionKey="sessions"
+      label="Ungrouped sessions"
+      onDropSession={
+        hasGroups && !isSessionRevealing ? (ids) => void dropSessions(ids, null) : undefined
+      }
+    >
+      {/* The loose rows carry no caption. A header shows only while it has
+          something to say: a selection, or the archived view. */}
+      {(selecting === null || isSessionRevealing) && (
+        <SetHeader
+          label="Sessions"
+          selection={selecting === null ? sectionSelection : undefined}
+          isArchived={isSessionRevealing}
+          action={selecting === null ? {
+            label: `Actions for sessions in ${root}`,
+            expanded: bulkMenu?.section === null,
+            open: (anchor, point) => openMenu(anchor, { kind: 'bulk', section: null }, point),
+          } : undefined}
+        />
+      )}
+      {nestAgentSessions(listed).map(nestedRow)}
+      {hasMore && isShowing && (
+        <GrowOnReach key={depth} onReach={() => setSteps((held) => held + 1)} />
+      )}
+      {emptySessions && (
+        <p className="px-(--layout-lg) py-(--layout-md) face-app type-caption text-dialog-hint">
+          No archived sessions in this project.
+        </p>
+      )}
+    </SessionDropArea>
+  );
+}

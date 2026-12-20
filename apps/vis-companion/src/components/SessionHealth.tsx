@@ -86,43 +86,7 @@ export function SessionHealth({ snapshot }: { snapshot?: SessionHealthData }) {
           className={`mt-(--layout-sm) block h-2 w-full appearance-none bg-dialog-edge [&::-webkit-meter-bar]:h-2 [&::-webkit-meter-bar]:rounded-none [&::-webkit-meter-bar]:border-0 [&::-webkit-meter-bar]:bg-none [&::-webkit-meter-bar]:bg-dialog-edge [&::-webkit-meter-optimum-value]:bg-none [&::-webkit-meter-suboptimum-value]:bg-none [&::-webkit-meter-even-less-good-value]:bg-none ${overBudget ? '[&::-webkit-meter-optimum-value]:bg-err [&::-webkit-meter-suboptimum-value]:bg-err [&::-webkit-meter-even-less-good-value]:bg-err [&::-moz-meter-bar]:bg-err' : reminded ? '[&::-webkit-meter-optimum-value]:bg-warn [&::-webkit-meter-suboptimum-value]:bg-warn [&::-webkit-meter-even-less-good-value]:bg-warn [&::-moz-meter-bar]:bg-warn' : '[&::-webkit-meter-optimum-value]:bg-accent [&::-webkit-meter-suboptimum-value]:bg-accent [&::-webkit-meter-even-less-good-value]:bg-accent [&::-moz-meter-bar]:bg-accent'}`}
         />
       )}
-      {projected !== undefined && projected > 0 && (
-        <div className="mt-(--layout-sm) flex flex-wrap items-baseline justify-between gap-x-(--layout-md) type-session-detail">
-          <span className="text-dialog-hint">Projected after fold</span>
-          <span className="figures-table text-white">≈{humanizeCount(projected)}</span>
-        </div>
-      )}
-      {beforeFold !== undefined && beforeFold > 0 && !stale && (
-        <div className="mt-(--layout-xs) flex flex-wrap items-baseline justify-between gap-x-(--layout-md) type-session-detail">
-          <span className="text-dialog-hint">Fold change</span>
-          <span className="figures-table text-white">
-            {humanizeCount(beforeFold)} → {humanizeCount(input)}{' '}
-            <span className="text-dialog-hint">· net {netChange(beforeFold, input)}</span>
-          </span>
-        </div>
-      )}
-      <div className="mt-(--layout-sm) flex flex-wrap justify-between gap-x-(--layout-md) gap-y-(--layout-xs) type-session-detail text-dialog-hint">
-        <span>
-          {reminder === undefined
-            ? 'Reminder not reported'
-            : `Reminder at ${humanizeCount(reminder)}`}
-        </span>
-        <span>
-          {remaining !== undefined
-            ? `${humanizeCount(remaining)} budget left`
-            : overage !== undefined
-              ? `${humanizeCount(overage)} over budget`
-              : 'Working budget was not recorded'}
-        </span>
-      </div>
-      {snapshot.model_input_limit !== undefined && (
-        <Text as="p" variant="meta" className="mt-(--layout-sm)">
-          Input limit {humanizeCount(snapshot.model_input_limit)} · percentages use the working
-          budget
-        </Text>
-      )}
-
-      <HealthDetails snapshot={snapshot} />
+      <BudgetProjection {...{ projected, beforeFold, stale, input, reminder, remaining, overage, snapshot }} />
     </section>
   );
 }
@@ -228,5 +192,58 @@ function HealthDetails({ snapshot }: { snapshot: SessionHealthData }) {
         <p className="py-(--layout-md) type-session-detail text-dialog-hint">Linked filesystem details unavailable</p>
       )}
     </div>
+  );
+}
+
+function BudgetProjection({ projected, beforeFold, stale, input, reminder, remaining, overage, snapshot }: {
+  projected: number | undefined;
+  beforeFold: number | undefined;
+  stale: boolean;
+  input: number;
+  reminder: number | undefined;
+  remaining: number | undefined;
+  overage: number | undefined;
+  snapshot: SessionHealthData;
+}) {
+  return (
+    <>
+      {projected !== undefined && projected > 0 && (
+        <div className="mt-(--layout-sm) flex flex-wrap items-baseline justify-between gap-x-(--layout-md) type-session-detail">
+          <span className="text-dialog-hint">Projected after fold</span>
+          <span className="figures-table text-white">≈{humanizeCount(projected)}</span>
+        </div>
+      )}
+      {beforeFold !== undefined && beforeFold > 0 && !stale && (
+        <div className="mt-(--layout-xs) flex flex-wrap items-baseline justify-between gap-x-(--layout-md) type-session-detail">
+          <span className="text-dialog-hint">Fold change</span>
+          <span className="figures-table text-white">
+            {humanizeCount(beforeFold)} → {humanizeCount(input)}{' '}
+            <span className="text-dialog-hint">· net {netChange(beforeFold, input)}</span>
+          </span>
+        </div>
+      )}
+      <div className="mt-(--layout-sm) flex flex-wrap justify-between gap-x-(--layout-md) gap-y-(--layout-xs) type-session-detail text-dialog-hint">
+        <span>
+          {reminder === undefined
+            ? 'Reminder not reported'
+            : `Reminder at ${humanizeCount(reminder)}`}
+        </span>
+        <span>
+          {remaining !== undefined
+            ? `${humanizeCount(remaining)} budget left`
+            : overage !== undefined
+              ? `${humanizeCount(overage)} over budget`
+              : 'Working budget was not recorded'}
+        </span>
+      </div>
+      {snapshot.model_input_limit !== undefined && (
+        <Text as="p" variant="meta" className="mt-(--layout-sm)">
+          Input limit {humanizeCount(snapshot.model_input_limit)} · percentages use the working
+          budget
+        </Text>
+      )}
+
+      <HealthDetails snapshot={snapshot} />
+    </>
   );
 }

@@ -358,14 +358,7 @@ const answerLabel = (draft: AutomationDraft) =>
     ? [draft.provider.trim(), draft.model.trim()].filter(Boolean).join(' · ')
     : (ANSWER_OPTIONS.find((option) => option.value === draft.answer)?.label ?? draft.answer);
 
-/** Create an automation step by step, or edit a saved one. The caller sends the request. */
-export function AutomationForm({
-  automation,
-  busy,
-  onCancel,
-  onSave,
-  onDelete,
-}: {
+type FormProps = {
   /** Null for a new automation. */
   automation: Automation | null;
   busy: boolean;
@@ -373,7 +366,9 @@ export function AutomationForm({
   onSave: (draft: AutomationDraft) => void;
   /** Present for a saved automation. The review step then ends with a delete action. */
   onDelete?: () => void;
-}) {
+};
+
+function useAutomationSteps({ automation, onCancel, onSave }: FormProps) {
   const isNew = !automation;
   const [initial] = useState(() => automationDraft(automation, Date.now(), deviceTimeZone()));
   const [draft, setDraft] = useState(initial);
@@ -427,7 +422,321 @@ export function AutomationForm({
   const cancel = () => (isChanged ? setIsCancelAsked(true) : onCancel());
   const question =
     step.id === 'when' && first?.kind === 'webhook' ? 'Which webhook starts it?' : step.question;
+  return {
+    isNew, draft, triggers, at, reached, problem, isCancelAsked, setIsCancelAsked,
+    isDeleteAsked, setIsDeleteAsked, step, change, changeTrigger, go, goTo, next, submit,
+    title, webhookAt, first, input, isSaveShown, isFooterShown, cancel, question,
+  };
+}
 
+type Wizard = ReturnType<typeof useAutomationSteps>;
+type StepProps = { wizard: Wizard; busy: boolean };
+
+function StartStep({ wizard, busy }: StepProps) {
+  const { first, webhookAt, changeTrigger, isNew, go, at } = wizard;
+  if (!first) return null;
+  return (
+    <Choices label="What starts it">
+      {TRIGGER_CHOICES.map((choice) => (
+        <ItemChoiceCell
+          key={choice.value}
+          title={choice.label}
+          sub={choice.hint}
+          selected={first.kind === choice.value}
+          disabled={busy || (choice.value === 'webhook' && webhookAt > 0)}
+          onClick={() => {
+            changeTrigger(0, { kind: choice.value });
+            if (isNew) go(at + 1);
+          }}
+        />
+      ))}
+    </Choices>
+  );
+}
+
+function TriggerStep({ wizard, busy }: StepProps) {
+  const { draft, triggers, webhookAt, change, changeTrigger } = wizard;
+  return (
+    <>
+      {draft.triggers.map((trigger, index) => {
+        const isMany = draft.triggers.length > 1;
+        const card = (
+          <TriggerFields
+            key={triggers.keys[index]}
+            trigger={trigger}
+            label={isMany ? `Trigger ${index + 1}` : 'Trigger'}
+            // Several triggers each name their own kind; any one of them can go.
+            isKindShown={isMany}
+            isWebhookTaken={webhookAt >= 0 && webhookAt !== index}
+            busy={busy}
+            onChange={(fields) => changeTrigger(index, fields)}
+            onRemove={
+              isMany
+                ? () => change({ triggers: triggers.remove(index) })
+                : undefined
+            }
+          />
+        );
+        // Several cards read as an ordered list: a small caption over each card's
+        // top-left corner keeps both edges of the cards in line.
+        return isMany ? (
+          <div key={triggers.keys[index]} className="space-y-(--layout-xs)">
+            <p aria-hidden className="face-app type-caption emphasis-strong text-dialog-hint">
+              {index + 1} / {draft.triggers.length}
+            </p>
+            {card}
+          </div>
+        ) : (
+          card
+        );
+      })}
+      {draft.triggers.length < TRIGGERS_MAX && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            change({
+              triggers: [...draft.triggers, triggerDraft(null, Date.now(), deviceTimeZone())],
+            })
+          }
+        >
+          Add trigger
+        </Button>
+      )}
+    </>
+  );
+}
+
+function TaskStep({ wizard, busy }: StepProps) {
+  const { draft, change } = wizard;
+  return (
+    <>
+      <FormLabel label="Name" hint="Lists and phone alerts show this name.">
+        <Input
+          value={draft.name}
+          maxLength={NAME_MAX}
+          disabled={busy}
+          onChange={(event) => change({ name: event.target.value })}
+        />
+      </FormLabel>
+      <FormLabel
+        label="Prompt"
+        hint="Vis gets this request at each run. With a webhook, {pull_request.title} inserts a value from the payload."
+      >
+        <Input multiline
+          value={draft.prompt}
+          rows={6}
+          disabled={busy}
+          className="min-h-32"
+          onChange={(event) => change({ prompt: event.target.value })}
+        />
+      </FormLabel>
+    </>
+  );
+}
+
+function PlaceStep({ wizard, busy }: StepProps) {
+  const { draft, change } = wizard;
+  return (
+    <>
+      <Choices label="Session">
+        {TARGET_OPTIONS.map((option) => (
+          <ItemChoiceCell
+            key={option.value}
+            title={option.label}
+            sub={option.hint}
+            selected={draft.target === option.value}
+            disabled={busy}
+            onClick={() => change({ target: option.value })}
+          />
+        ))}
+      </Choices>
+      {draft.target === 'session' ? (
+        <FormLabel
+          label="Session ID"
+          hint="In the session, open Session actions and select Copy session id."
+        >
+          <Input
+            value={draft.sessionId}
+            disabled={busy}
+            {...CODE_INPUT}
+            onChange={(event) => change({ sessionId: event.target.value })}
+          />
+        </FormLabel>
+      ) : (
+        <FormLabel label="Folder" hint="A folder on the machine, or empty for the default folder.">
+          <Input
+            value={draft.root}
+            placeholder="/home/me/project"
+            disabled={busy}
+            {...CODE_INPUT}
+            onChange={(event) => change({ root: event.target.value })}
+          />
+        </FormLabel>
+      )}
+    </>
+  );
+}
+
+function AnswerStep({ wizard, busy }: StepProps) {
+  const { draft, change } = wizard;
+  return (
+    <>
+      <Choices label="Model">
+        {ANSWER_OPTIONS.map((option) => (
+          <ItemChoiceCell
+            key={option.value}
+            title={option.label}
+            sub={option.hint}
+            selected={draft.answer === option.value}
+            disabled={busy}
+            onClick={() => change({ answer: option.value })}
+          />
+        ))}
+      </Choices>
+      {draft.answer === 'model' && (
+        <>
+          <FormLabel label="Model name">
+            <Input
+              value={draft.model}
+              disabled={busy}
+              {...CODE_INPUT}
+              onChange={(event) => change({ model: event.target.value })}
+            />
+          </FormLabel>
+          <FormLabel label="Provider" hint="Optional. Leave it empty to let the machine choose.">
+            <Input
+              value={draft.provider}
+              disabled={busy}
+              {...CODE_INPUT}
+              onChange={(event) => change({ provider: event.target.value })}
+            />
+          </FormLabel>
+        </>
+      )}
+      <Checkbox checked={draft.push} disabled={busy} onCheckedChange={(checked) => change({ push: checked })}>
+        Phone alert for each run
+      </Checkbox>
+      <FormLabel
+        label="Callback address"
+        hint="Optional. Vis sends each run event to this address and signs it with the callback secret. Create the secret after you save."
+      >
+        <Input
+          type="url"
+          inputMode="url"
+          value={draft.callbackUrl}
+          placeholder="https://gateway.example.com/results"
+          disabled={busy}
+          {...CODE_INPUT}
+          onChange={(event) => change({ callbackUrl: event.target.value })}
+        />
+      </FormLabel>
+      {draft.callbackUrl.trim() && (
+        <FormLabel label="Callback events">
+          <Select
+            aria-label="Callback events"
+            value={draft.callbackEvents}
+            noneLabel="All run events"
+            disabled={busy}
+            onValueChange={(callbackEvents) => change({ callbackEvents })}
+            options={RUN_EVENT_OPTIONS}
+          />
+        </FormLabel>
+      )}
+    </>
+  );
+}
+
+function ReviewStep({ wizard, busy, automation, onDelete }: StepProps & Pick<FormProps, 'automation' | 'onDelete'>) {
+  const { draft, input, goTo, isDeleteAsked, setIsDeleteAsked } = wizard;
+  if (!input) return null;
+  return (
+    <>
+      <dl aria-label="Review" className="border border-edge-strong px-(--layout-md)">
+        <ReviewRow label="When it runs" busy={busy} onChange={() => goTo('when')}>
+          {input.triggers.map((trigger) => triggerLabel(trigger)).join('\n')}
+        </ReviewRow>
+        <ReviewRow label="Name" busy={busy} onChange={() => goTo('task')}>
+          {input.name || '—'}
+        </ReviewRow>
+        <ReviewRow label="Prompt" busy={busy} onChange={() => goTo('task')}>
+          {input.prompt.trim() || '—'}
+        </ReviewRow>
+        <ReviewRow label="Session" busy={busy} onChange={() => goTo('place')}>
+          {targetLabel(input.target)}
+        </ReviewRow>
+        <ReviewRow label="Model" busy={busy} onChange={() => goTo('answer')}>
+          {answerLabel(draft) || '—'}
+        </ReviewRow>
+        <ReviewRow label="Results" busy={busy} onChange={() => goTo('answer')}>
+          {input.delivery ? deliveryLabel(input.delivery) : '—'}
+        </ReviewRow>
+      </dl>
+      {automation && onDelete &&
+        (isDeleteAsked ? (
+          <ItemConfirm
+            question={`Delete ${automation.name}?`}
+            keepLabel="Keep automation"
+            confirmLabel={busy ? 'Deleting...' : 'Delete'}
+            isBusy={busy}
+            onKeep={() => setIsDeleteAsked(false)}
+            onConfirm={onDelete}
+          />
+        ) : (
+          <Button
+            type="button"
+            variant="destructive"
+            className="w-full"
+            disabled={busy}
+            onClick={() => setIsDeleteAsked(true)}
+          >
+            Delete automation
+          </Button>
+        ))}
+    </>
+  );
+}
+
+function StepActions({ wizard, busy, onCancel }: StepProps & Pick<FormProps, 'onCancel'>) {
+  const { at, isNew, go, isSaveShown, isFooterShown, isCancelAsked, setIsCancelAsked } = wizard;
+  if (isCancelAsked) return (
+    <ItemConfirm
+      question={isNew ? 'Discard this automation?' : 'Discard your changes?'}
+      keepLabel="Keep editing"
+      confirmLabel="Discard"
+      onKeep={() => setIsCancelAsked(false)}
+      onConfirm={onCancel}
+    />
+  );
+  if (!isFooterShown) return null;
+  return (
+    <div
+      role="group"
+      aria-label="Step actions"
+      className="flex shrink-0 items-center gap-(--layout-md) border-t border-edge-strong p-(--layout-md)"
+    >
+      {at > 0 && (
+        <Button type="button" variant="outline" disabled={busy} onClick={() => go(at - 1)}>
+          Back
+        </Button>
+      )}
+      <Button type="submit" disabled={busy} className="ml-auto">
+        {isSaveShown
+          ? !isNew
+            ? 'Save automation'
+            : 'Create automation'
+          : `Next: ${STEPS[at + 1].label}`}
+      </Button>
+    </div>
+  );
+}
+
+/** Create an automation step by step, or edit a saved one. The caller sends the request. */
+export function AutomationForm(props: FormProps) {
+  const { automation, busy, onDelete, onCancel } = props;
+  const wizard = useAutomationSteps(props);
+  const { step, title, go, at, reached, problem, question, cancel, submit, next, isSaveShown } = wizard;
   return (
     <form
       aria-label={title}
@@ -468,275 +777,16 @@ export function AutomationForm({
       <div className="min-h-0 flex-1 space-y-(--layout-lg) overflow-y-auto p-(--layout-md)">
         <h3 className="face-app type-detail emphasis-strong text-white">{question}</h3>
         {problem && <Alert variant="destructive">{problem}</Alert>}
-        {step.id === 'start' && first && (
-          <Choices label="What starts it">
-            {TRIGGER_CHOICES.map((choice) => (
-              <ItemChoiceCell
-                key={choice.value}
-                title={choice.label}
-                sub={choice.hint}
-                selected={first.kind === choice.value}
-                disabled={busy || (choice.value === 'webhook' && webhookAt > 0)}
-                onClick={() => {
-                  changeTrigger(0, { kind: choice.value });
-                  if (isNew) go(at + 1);
-                }}
-              />
-            ))}
-          </Choices>
+        {step.id === 'start' && <StartStep wizard={wizard} busy={busy} />}
+        {step.id === 'when' && <TriggerStep wizard={wizard} busy={busy} />}
+        {step.id === 'task' && <TaskStep wizard={wizard} busy={busy} />}
+        {step.id === 'place' && <PlaceStep wizard={wizard} busy={busy} />}
+        {step.id === 'answer' && <AnswerStep wizard={wizard} busy={busy} />}
+        {step.id === 'review' && (
+          <ReviewStep wizard={wizard} busy={busy} automation={automation} onDelete={onDelete} />
         )}
-        {step.id === 'when' && (
-          <>
-            {draft.triggers.map((trigger, index) => {
-              const isMany = draft.triggers.length > 1;
-              const card = (
-                <TriggerFields
-                  key={triggers.keys[index]}
-                  trigger={trigger}
-                  label={isMany ? `Trigger ${index + 1}` : 'Trigger'}
-                  // Several triggers each name their own kind; any one of them can go.
-                  isKindShown={isMany}
-                  isWebhookTaken={webhookAt >= 0 && webhookAt !== index}
-                  busy={busy}
-                  onChange={(fields) => changeTrigger(index, fields)}
-                  onRemove={
-                    isMany
-                      ? () => change({ triggers: triggers.remove(index) })
-                      : undefined
-                  }
-                />
-              );
-              // Several cards read as an ordered list: a small caption over each card's
-              // top-left corner keeps both edges of the cards in line.
-              return isMany ? (
-                <div key={triggers.keys[index]} className="space-y-(--layout-xs)">
-                  <p aria-hidden className="face-app type-caption emphasis-strong text-dialog-hint">
-                    {index + 1} / {draft.triggers.length}
-                  </p>
-                  {card}
-                </div>
-              ) : (
-                card
-              );
-            })}
-            {draft.triggers.length < TRIGGERS_MAX && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() =>
-                  change({
-                    triggers: [...draft.triggers, triggerDraft(null, Date.now(), deviceTimeZone())],
-                  })
-                }
-              >
-                Add trigger
-              </Button>
-            )}
-          </>
-        )}
-        {step.id === 'task' && (
-          <>
-            <FormLabel label="Name" hint="Lists and phone alerts show this name.">
-              <Input
-                value={draft.name}
-                maxLength={NAME_MAX}
-                disabled={busy}
-                onChange={(event) => change({ name: event.target.value })}
-              />
-            </FormLabel>
-            <FormLabel
-              label="Prompt"
-              hint="Vis gets this request at each run. With a webhook, {pull_request.title} inserts a value from the payload."
-            >
-              <Input multiline
-                value={draft.prompt}
-                rows={6}
-                disabled={busy}
-                className="min-h-32"
-                onChange={(event) => change({ prompt: event.target.value })}
-              />
-            </FormLabel>
-          </>
-        )}
-        {step.id === 'place' && (
-          <>
-            <Choices label="Session">
-              {TARGET_OPTIONS.map((option) => (
-                <ItemChoiceCell
-                  key={option.value}
-                  title={option.label}
-                  sub={option.hint}
-                  selected={draft.target === option.value}
-                  disabled={busy}
-                  onClick={() => change({ target: option.value })}
-                />
-              ))}
-            </Choices>
-            {draft.target === 'session' ? (
-              <FormLabel
-                label="Session ID"
-                hint="In the session, open Session actions and select Copy session id."
-              >
-                <Input
-                  value={draft.sessionId}
-                  disabled={busy}
-                  {...CODE_INPUT}
-                  onChange={(event) => change({ sessionId: event.target.value })}
-                />
-              </FormLabel>
-            ) : (
-              <FormLabel label="Folder" hint="A folder on the machine, or empty for the default folder.">
-                <Input
-                  value={draft.root}
-                  placeholder="/home/me/project"
-                  disabled={busy}
-                  {...CODE_INPUT}
-                  onChange={(event) => change({ root: event.target.value })}
-                />
-              </FormLabel>
-            )}
-          </>
-        )}
-        {step.id === 'answer' && (
-          <>
-            <Choices label="Model">
-              {ANSWER_OPTIONS.map((option) => (
-                <ItemChoiceCell
-                  key={option.value}
-                  title={option.label}
-                  sub={option.hint}
-                  selected={draft.answer === option.value}
-                  disabled={busy}
-                  onClick={() => change({ answer: option.value })}
-                />
-              ))}
-            </Choices>
-            {draft.answer === 'model' && (
-              <>
-                <FormLabel label="Model name">
-                  <Input
-                    value={draft.model}
-                    disabled={busy}
-                    {...CODE_INPUT}
-                    onChange={(event) => change({ model: event.target.value })}
-                  />
-                </FormLabel>
-                <FormLabel label="Provider" hint="Optional. Leave it empty to let the machine choose.">
-                  <Input
-                    value={draft.provider}
-                    disabled={busy}
-                    {...CODE_INPUT}
-                    onChange={(event) => change({ provider: event.target.value })}
-                  />
-                </FormLabel>
-              </>
-            )}
-            <Checkbox checked={draft.push} disabled={busy} onCheckedChange={(checked) => change({ push: checked })}>
-              Phone alert for each run
-            </Checkbox>
-            <FormLabel
-              label="Callback address"
-              hint="Optional. Vis sends each run event to this address and signs it with the callback secret. Create the secret after you save."
-            >
-              <Input
-                type="url"
-                inputMode="url"
-                value={draft.callbackUrl}
-                placeholder="https://gateway.example.com/results"
-                disabled={busy}
-                {...CODE_INPUT}
-                onChange={(event) => change({ callbackUrl: event.target.value })}
-              />
-            </FormLabel>
-            {draft.callbackUrl.trim() && (
-              <FormLabel label="Callback events">
-                <Select
-                  aria-label="Callback events"
-                  value={draft.callbackEvents}
-                  noneLabel="All run events"
-                  disabled={busy}
-                  onValueChange={(callbackEvents) => change({ callbackEvents })}
-                  options={RUN_EVENT_OPTIONS}
-                />
-              </FormLabel>
-            )}
-          </>
-        )}
-        {input && (
-          <dl aria-label="Review" className="border border-edge-strong px-(--layout-md)">
-            <ReviewRow label="When it runs" busy={busy} onChange={() => goTo('when')}>
-              {input.triggers.map((trigger) => triggerLabel(trigger)).join('\n')}
-            </ReviewRow>
-            <ReviewRow label="Name" busy={busy} onChange={() => goTo('task')}>
-              {input.name || '—'}
-            </ReviewRow>
-            <ReviewRow label="Prompt" busy={busy} onChange={() => goTo('task')}>
-              {input.prompt.trim() || '—'}
-            </ReviewRow>
-            <ReviewRow label="Session" busy={busy} onChange={() => goTo('place')}>
-              {targetLabel(input.target)}
-            </ReviewRow>
-            <ReviewRow label="Model" busy={busy} onChange={() => goTo('answer')}>
-              {answerLabel(draft) || '—'}
-            </ReviewRow>
-            <ReviewRow label="Results" busy={busy} onChange={() => goTo('answer')}>
-              {input.delivery ? deliveryLabel(input.delivery) : '—'}
-            </ReviewRow>
-          </dl>
-        )}
-        {input && automation && onDelete &&
-          (isDeleteAsked ? (
-            <ItemConfirm
-              question={`Delete ${automation.name}?`}
-              keepLabel="Keep automation"
-              confirmLabel={busy ? 'Deleting...' : 'Delete'}
-              isBusy={busy}
-              onKeep={() => setIsDeleteAsked(false)}
-              onConfirm={onDelete}
-            />
-          ) : (
-            <Button
-              type="button"
-              variant="destructive"
-              className="w-full"
-              disabled={busy}
-              onClick={() => setIsDeleteAsked(true)}
-            >
-              Delete automation
-            </Button>
-          ))}
       </div>
-      {isCancelAsked ? (
-        <ItemConfirm
-          question={isNew ? 'Discard this automation?' : 'Discard your changes?'}
-          keepLabel="Keep editing"
-          confirmLabel="Discard"
-          onKeep={() => setIsCancelAsked(false)}
-          onConfirm={onCancel}
-        />
-      ) : (
-        isFooterShown && (
-          <div
-            role="group"
-            aria-label="Step actions"
-            className="flex shrink-0 items-center gap-(--layout-md) border-t border-edge-strong p-(--layout-md)"
-          >
-            {at > 0 && (
-              <Button type="button" variant="outline" disabled={busy} onClick={() => go(at - 1)}>
-                Back
-              </Button>
-            )}
-            <Button type="submit" disabled={busy} className="ml-auto">
-              {isSaveShown
-                ? automation
-                  ? 'Save automation'
-                  : 'Create automation'
-                : `Next: ${STEPS[at + 1].label}`}
-            </Button>
-          </div>
-        )
-      )}
+      <StepActions wizard={wizard} busy={busy} onCancel={onCancel} />
     </form>
   );
 }

@@ -420,7 +420,7 @@ type Paragraph = {
   /** Back to the native flow, so its lines can be read again. */
   revert: () => void;
   /** Read the native lines; the returned call commits them. */
-  read: () => () => void;
+  read: (width: number) => () => void;
   /** Its box changed size: `step` reads it again now, `ride` keeps native lines meanwhile. */
   resized: () => 'step' | 'ride' | null;
   fontsChanged: () => void;
@@ -523,7 +523,7 @@ function compose(list: Paragraph[], required = list.length, budget = Number.POSI
       for (const later of due.slice(index)) request(later);
       break;
     }
-    commits.push(paragraph.read());
+    commits.push(paragraph.read(paragraph.element.getBoundingClientRect().width));
   }
   flushSync(() => {
     for (const commit of commits) commit();
@@ -811,11 +811,11 @@ export function JustifiedProse({
         composed = false;
         setComposition(null);
       },
-      read: () => {
+      read: (width) => {
         let lines: ProseLine[] | null = null;
         // Measurement may be unavailable in an embedded or hidden document.
         try {
-          if (element.getBoundingClientRect().width > 0) {
+          if (width > 0) {
             lines = nativeLines(element, content);
             readFor = shape();
           }

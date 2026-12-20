@@ -69,14 +69,7 @@ type Draft = { initial: PresetsValue; editing?: string; name: string; slots: Rec
  * their own. Each change writes the whole value at once. The slots and the built-in
  * presets come from `editor_options`, so the editor knows no setting of its own.
  */
-export function PresetsField({
-  toggle,
-  busy,
-  disabled = false,
-  error,
-  status,
-  onSave,
-}: {
+type PresetsFieldProps = {
   toggle: Toggle;
   busy: boolean;
   /** Locked: the presets show, but cannot change. */
@@ -85,7 +78,16 @@ export function PresetsField({
   error?: string | null;
   status?: SaveStatus;
   onSave: (value: SettingValue) => Promise<boolean>;
-}) {
+};
+
+function usePresetEditor({
+  toggle,
+  busy,
+  disabled = false,
+  error,
+  status,
+  onSave,
+}: PresetsFieldProps) {
   const options: PresetsOptions = toggle.editor_options ?? { slots: [], builtin: [] };
   const [optimistic, setOptimistic] = useState<PresetsValue | null>(null);
   const value = optimistic ?? presetsValue(toggle.value, options);
@@ -185,66 +187,80 @@ export function PresetsField({
   if (!choices.some((choice) => choice.value === value.active))
     choices.push({ value: value.active, label: `${value.active} (missing)` });
 
+  return {
+    toggle, busy, disabled, error, options, value, draft, setDraft, isDeleteAsked, setDeleteAsked,
+    preview, locked, builtin, custom, isFull, canPreview, exampleId, save, slotText, previewButton,
+    problem, fields, feedback, begin, submit, remove, boundary, choices,
+  };
+}
+
+type PresetEditorModel = ReturnType<typeof usePresetEditor>;
+
+function PresetPicker({ model }: { model: PresetEditorModel }) {
+  const {
+    toggle, busy, value, draft, isDeleteAsked, setDeleteAsked, locked, custom, isFull, save, begin,
+    choices,
+  } = model;
   return (
-    <div className="flex min-w-0 flex-col gap-(--layout-md) px-(--layout-gutter) py-(--layout-sm)">
-      <div className="flex min-w-0 items-center">
-        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
-        <SaveIndicator label={toggle.label} status={feedback} />
-        <SettingInfo label={toggle.label} hint={toggle.description} />
+    <div className="flex min-w-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
+      <Select
+        className="min-w-0 flex-1"
+        aria-label={toggle.label}
+        aria-busy={busy}
+        disabled={locked || draft !== null}
+        options={choices}
+        value={value.active}
+        onValueChange={(active) => {
+          if (active !== value.active) void save({ ...value, active });
+        }}
+      />
+      <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
+        <Button
+          size="icon"
+          type="button"
+          variant="ghost"
+          aria-label="New preset"
+          title="New preset"
+          disabled={locked || isFull || draft !== null || isDeleteAsked}
+          onClick={() => begin()}
+        >
+          <PlusIcon className="size-4" />
+        </Button>
+        {custom && (
+          <>
+            <Button
+              size="icon"
+              variant="outline"
+              type="button"
+              aria-label={`Edit ${custom.name}`}
+              title="Edit"
+              disabled={locked || draft !== null || isDeleteAsked}
+              onClick={() => begin(custom.name)}
+            >
+              <PencilIcon />
+            </Button>
+            <Button
+              size="icon"
+              type="button"
+              variant="remove"
+              aria-label={`Delete ${custom.name}`}
+              title="Delete"
+              disabled={locked || draft !== null || isDeleteAsked}
+              onClick={() => setDeleteAsked(true)}
+            >
+              <TrashIcon className="size-3.5" />
+            </Button>
+          </>
+        )}
       </div>
-      {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
-      <div className="flex min-w-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
-        <Select
-          className="min-w-0 flex-1"
-          aria-label={toggle.label}
-          aria-busy={busy}
-          disabled={locked || draft !== null}
-          options={choices}
-          value={value.active}
-          onValueChange={(active) => {
-            if (active !== value.active) void save({ ...value, active });
-          }}
-        />
-        <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
-          <Button
-            size="icon"
-            type="button"
-            variant="ghost"
-            aria-label="New preset"
-            title="New preset"
-            disabled={locked || isFull || draft !== null || isDeleteAsked}
-            onClick={() => begin()}
-          >
-            <PlusIcon className="size-4" />
-          </Button>
-          {custom && (
-            <>
-              <Button
-                size="icon"
-                variant="outline"
-                type="button"
-                aria-label={`Edit ${custom.name}`}
-                title="Edit"
-                disabled={locked || draft !== null || isDeleteAsked}
-                onClick={() => begin(custom.name)}
-              >
-                <PencilIcon />
-              </Button>
-              <Button
-                size="icon"
-                type="button"
-                variant="remove"
-                aria-label={`Delete ${custom.name}`}
-                title="Delete"
-                disabled={locked || draft !== null || isDeleteAsked}
-                onClick={() => setDeleteAsked(true)}
-              >
-                <TrashIcon className="size-3.5" />
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
+    </div>
+  );
+}
+
+function PresetSlots({ model }: { model: PresetEditorModel }) {
+  const { options, value, draft, preview, builtin, custom, canPreview, slotText, previewButton } = model;
+  return (
+    <>
       {draft === null && (
         // One grid for all rows, so the slot names make one column and the values another.
         <ul
@@ -267,16 +283,17 @@ export function PresetsField({
           })}
         </ul>
       )}
-      {isDeleteAsked && custom && (
-        <ItemConfirm
-          question={`Delete ${custom.name}?`}
-          keepLabel="Keep"
-          confirmLabel={busy ? 'Deleting…' : 'Delete'}
-          isBusy={busy}
-          onKeep={() => setDeleteAsked(false)}
-          onConfirm={() => void remove(custom.name)}
-        />
-      )}
+    </>
+  );
+}
+
+function PresetForm({ model }: { model: PresetEditorModel }) {
+  const {
+    disabled, options, draft, setDraft, preview, exampleId, previewButton, problem, fields, submit,
+    boundary,
+  } = model;
+  return (
+    <>
       {draft && (
         <form
           {...boundary}
@@ -324,6 +341,34 @@ export function PresetsField({
           })}
         </form>
       )}
+    </>
+  );
+}
+
+export function PresetsField(props: PresetsFieldProps) {
+  const model = usePresetEditor(props);
+  const { toggle, busy, error, isDeleteAsked, setDeleteAsked, custom, feedback, remove } = model;
+  return (
+    <div className="flex min-w-0 flex-col gap-(--layout-md) px-(--layout-gutter) py-(--layout-sm)">
+      <div className="flex min-w-0 items-center">
+        <Text as="p" variant="label" className="break-words">{toggle.label}<SettingTag /></Text>
+        <SaveIndicator label={toggle.label} status={feedback} />
+        <SettingInfo label={toggle.label} hint={toggle.description} />
+      </div>
+      {/* The picker has its own line, so a longer preset name or the verbs of an own preset do not move the text. */}
+      <PresetPicker model={model} />
+      <PresetSlots model={model} />
+      {isDeleteAsked && custom && (
+        <ItemConfirm
+          question={`Delete ${custom.name}?`}
+          keepLabel="Keep"
+          confirmLabel={busy ? 'Deleting…' : 'Delete'}
+          isBusy={busy}
+          onKeep={() => setDeleteAsked(false)}
+          onConfirm={() => void remove(custom.name)}
+        />
+      )}
+      <PresetForm model={model} />
       {error && (
         <p className="text-err" role="alert">
           <Text variant="description" ink="inherit">{error}</Text>

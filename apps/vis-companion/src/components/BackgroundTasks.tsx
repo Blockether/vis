@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Component, type RefObject, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { holdRows } from '../lib/background-rows';
 import { useClock } from '../lib/clock';
 import type { BackgroundTask, GatewayClient } from '../lib/gateway';
@@ -120,6 +120,27 @@ function useTaskRows({ subscriptions, sid, enabled }: BackgroundProps) {
 
 type Detail = 'list' | 'confirm' | 'output';
 
+// Only React's pre-mutation snapshot can read the old height before new rows land.
+class TaskScrollAnchor extends Component<{
+  content: RefObject<HTMLDivElement | null>;
+  choosing: boolean;
+  children: ReactNode;
+}> {
+  getSnapshotBeforeUpdate() {
+    const node = this.props.content.current;
+    return node && this.props.choosing ? node.scrollHeight - node.clientHeight - node.scrollTop : null;
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, offset: number | null) {
+    const node = this.props.content.current;
+    if (node && offset !== null) node.scrollTo?.({ top: node.scrollHeight - node.clientHeight - offset });
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
+
 function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, agents, now, detail, setDetail, onClose }: BackgroundProps & {
   tasks: readonly BackgroundTask[];
   agents: readonly BackgroundTask[];
@@ -131,10 +152,9 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   const choosing = detail === 'list';
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
-  const [held, setHeld] = useState(() => holdRows([], tasks, now));
+  const { held } = useTaskHistory({ tasks, now });
   const [selectedId, setSelectedId] = useState(held[0]?.task.id);
   const content = useRef<HTMLDivElement>(null);
-  const scrollFromBottom = useRef<number | null>(null);
   const current = held.find(({ task }) => task.id === selectedId) ?? held[0];
   const currentId = current?.task.id;
   const clock = useClock(true);
@@ -142,22 +162,6 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
   const canStopAll = running.length + agents.length > 0;
   // A row has its own stop: stop all is for more than one row, or for its question.
   const showStopAll = confirming || running.length > 1;
-
-  useLayoutEffect(() => {
-    const scroller = content.current;
-    // When the panel reaches its height limit, keep the old rows in view.
-    if (scroller && choosing) {
-      scrollFromBottom.current = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    }
-    setHeld((rows) => holdRows(rows, tasks, now));
-  }, [tasks, now, choosing]);
-
-  useLayoutEffect(() => {
-    const scroller = content.current;
-    const offset = scrollFromBottom.current;
-    if (offset !== null && scroller) scroller.scrollTo?.({ top: scroller.scrollHeight - scroller.clientHeight - offset });
-    scrollFromBottom.current = null;
-  }, [held]);
 
   useEffect(() => {
     content.current?.focus({ preventScroll: true });
@@ -236,48 +240,50 @@ function ProcessPanel({ client, subscriptions, sid, views, onOpenView, tasks, ag
 
   const rows = choosing ? held : current ? [current] : [];
   return (
-    <div ref={content} role="region" aria-label="Tasks" tabIndex={-1}
-      className="sidebar-scroll flex min-h-0 flex-1 flex-col face-app type-trace-detail outline-none [overflow-anchor:none]">
-      {!confirming && rows.map(({ task, endedAt }) => {
-        const name = label(task);
-        const ended = endedAt !== undefined;
-        const stopping = pending.has(task.id) || !!task.cancel_reason;
-        const selected = task.id === currentId;
-        return (
-          <div key={task.id} aria-current={selected || undefined}
-            className={`flex min-h-12 shrink-0 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter) ${choosing && selected ? 'bg-hover' : ''}`}>
-            <Button variant="plain" nativeClick title={name} aria-expanded={!choosing}
-              className="flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left emphasis-strong hover:text-accent-ink"
-              onClick={() => {
-                setSelectedId(task.id);
-                setDetail(choosing ? 'output' : 'list');
-              }}>
-              <ChevronIcon open={!choosing} className="size-3.5 shrink-0" />
-              <span className="truncate">{name}</span>
-            </Button>
-            <span className="inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
-              <span aria-hidden className={`size-1.5 shrink-0 ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
-              {elapsed(task.started_at, endedAt ?? clock)}
-            </span>
-            {ended ? <span className="text-dialog-hint">ended</span> : (
-              <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-(--layout-compact) border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
-                aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
-                <StopIcon className="size-2" />{stopping ? 'Stopping…' : 'Stop'}
+    <TaskScrollAnchor content={content} choosing={choosing}>
+      <div ref={content} role="region" aria-label="Tasks" tabIndex={-1}
+        className="sidebar-scroll flex min-h-0 flex-1 flex-col face-app type-trace-detail outline-none [overflow-anchor:none]">
+        {!confirming && rows.map(({ task, endedAt }) => {
+          const name = label(task);
+          const ended = endedAt !== undefined;
+          const stopping = pending.has(task.id) || !!task.cancel_reason;
+          const selected = task.id === currentId;
+          return (
+            <div key={task.id} aria-current={selected || undefined}
+              className={`flex min-h-12 shrink-0 items-center gap-(--layout-gap) border-b border-edge px-(--layout-gutter) ${choosing && selected ? 'bg-hover' : ''}`}>
+              <Button variant="plain" nativeClick title={name} aria-expanded={!choosing}
+                className="flex min-w-0 flex-1 items-center gap-(--layout-gap) self-stretch text-left emphasis-strong hover:text-accent-ink"
+                onClick={() => {
+                  setSelectedId(task.id);
+                  setDetail(choosing ? 'output' : 'list');
+                }}>
+                <ChevronIcon open={!choosing} className="size-3.5 shrink-0" />
+                <span className="truncate">{name}</span>
               </Button>
-            )}
-          </div>
-        );
-      })}
-      {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
-      {(choosing || confirming) && showStopAll && (
-        <ListFooter confirming={confirming} canStopAll={canStopAll} scope={scope}
-          onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail('list')} />
-      )}
-      {detail === 'output' && current && (
-        <TaskOutput key={current.task.id} client={client} sid={sid} task={current.task} ended={current.endedAt !== undefined}
-          onOpenView={current.endedAt === undefined && hasView(current.task) ? () => openView(current.task) : undefined} />
-      )}
-    </div>
+              <span className="inline-flex shrink-0 items-center gap-(--layout-compact) whitespace-nowrap type-trace-caption figures-table text-dialog-hint">
+                <span aria-hidden className={`size-1.5 shrink-0 ${ended ? 'bg-muted' : stopping ? 'bg-warn' : 'bg-ok'}`} />
+                {elapsed(task.started_at, endedAt ?? clock)}
+              </span>
+              {ended ? <span className="text-dialog-hint">ended</span> : (
+                <Button variant="outline" size="sm" className="inline-flex shrink-0 items-center gap-(--layout-compact) border-err-ink/40 text-err-ink enabled:hover:bg-err-surface"
+                  aria-label={`Stop ${name}`} aria-keyshortcuts={selected ? 'x' : undefined} disabled={stopping} onClick={() => void cancel(task)}>
+                  <StopIcon className="size-2" />{stopping ? 'Stopping…' : 'Stop'}
+                </Button>
+              )}
+            </div>
+          );
+        })}
+        {error && <DropdownMenuNote><span role="alert">{error}</span></DropdownMenuNote>}
+        {(choosing || confirming) && showStopAll && (
+          <ListFooter confirming={confirming} canStopAll={canStopAll} scope={scope}
+            onAsk={() => setDetail('confirm')} onYes={stopAll} onNo={() => setDetail('list')} />
+        )}
+        {detail === 'output' && current && (
+          <TaskOutput key={current.task.id} client={client} sid={sid} task={current.task} ended={current.endedAt !== undefined}
+            onOpenView={current.endedAt === undefined && hasView(current.task) ? () => openView(current.task) : undefined} />
+        )}
+      </div>
+    </TaskScrollAnchor>
   );
 }
 
@@ -423,4 +429,14 @@ function useTaskTab(enabled: boolean, open: boolean, count: number) {
   const keepRows = enabled && open && (count > 0 || holding);
   if (holding !== keepRows) setHolding(keepRows);
   return { visible: enabled && (count > 0 || keepRows), setHolding };
+}
+
+function useTaskHistory({ tasks, now }: {
+  tasks: readonly BackgroundTask[];
+  now: number;
+}) {
+  const [history, setHistory] = useState(() => ({ tasks, rows: holdRows([], tasks, now) }));
+  const held = history.tasks === tasks ? history.rows : holdRows(history.rows, tasks, now);
+  if (history.tasks !== tasks) setHistory({ tasks, rows: held });
+  return { held };
 }

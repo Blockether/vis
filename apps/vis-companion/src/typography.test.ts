@@ -7,18 +7,38 @@ const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
   exclude: ['**/*.test.*', 'src/typography.css', 'src/dev/story-data.ts'],
 }).map((file) => ({ file, source: readFileSync(file, 'utf8') }));
 
+const scale = Array.from(catalog.matchAll(/^\s*--text-([a-z0-9-]+):/gm), ([, name]) => name);
+const local = [
+  /--text-[\w-]+['"]?\s*:|setProperty\(\s*['"]--text-/,
+  /\b(?:fontSize|fontWeight|fontFamily|letterSpacing|lineHeight)\s*=\s*\{\s*['"`\d]/,
+  new RegExp(String.raw`(?<![\w-])text-(?:${scale.join('|')}|xs|sm|base|lg|\d*xl)(?![\w-])`),
+  /(?<![\w-])(?:text-\[(?!color:)|text-\(length:|font-(?:mono|sans|serif|thin|extralight|light|normal|medium|semibold|bold|extrabold|black)\b|font-[[(]|leading-[\d[(a-z]|tracking-[[(a-z])/,
+  /(?:fontSize|fontWeight|fontFamily|letterSpacing|lineHeight)['"]?\s*[:=]\s*['"`\d]/,
+  /(?:font-(?:size|weight|family)|line-height|letter-spacing)\s*:(?!\s*var\()|\bfont:\s*\d/,
+];
+
+function localType(line: string) {
+  return local.find((rule) => rule.test(line));
+}
+
+it('loads the type catalog and catches direct sizes even behind variants', () => {
+  expect(readFileSync('src/index.css', 'utf8')).toContain("@import './typography.css'");
+  expect(scale).toContain('message');
+  for (const token of ['sm:text-message', 'text-[length:13px]', 'text-[.8rem]', 'hover:font-[650]',
+    'fontWeight={600}', '--text-body: 23px', 'font-thin', 'leading-(--other)', 'el.style.fontSize = "15px"', 'fontWeight: 700']) {
+    expect(localType(token), token).toBeDefined();
+  }
+  for (const token of ['type-message', 'text-message-body', 'text-[color:var(--ink)]', 'fontSize: measured']) {
+    expect(localType(token), token).toBeUndefined();
+  }
+});
+
 it('keeps screen typography in typography.css', () => {
-  const local = [
-    /(?<![\w-])text-(?:chip|meta|ui|body|title|subhead|head|display|xs|sm|base|lg|\d*xl)(?![\w-])/,
-    /(?<![\w-])(?:text-\[\d|font-(?:mono|sans|serif|light|normal|medium|semibold|bold|extrabold|black)\b|leading-[\d\[a-z]|tracking-[\[a-z])/,
-    /(?:fontSize|fontWeight|fontFamily|letterSpacing|lineHeight)\s*:\s*['"\d]/,
-    /(?:font-(?:size|weight|family)|line-height|letter-spacing)\s*:(?!\s*var\()|\bfont:\s*\d/,
-  ];
   const violations: string[] = [];
   for (const { file, source } of sources) {
     source.split('\n').forEach((line, index) => {
       if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) return;
-      const match = local.find((rule) => rule.test(line));
+      const match = localType(line);
       if (match) violations.push(`${file}:${index + 1} ${line.match(match)?.[0]}`);
     });
   }
@@ -28,7 +48,11 @@ it('keeps screen typography in typography.css', () => {
 it('defines every typography role used by the app', () => {
   const roles = new Set(Array.from(catalog.matchAll(/(?:@utility |\.)([\w-]+)/g), (match) => match[1]));
   const missing = new Set<string>();
+  const tokens = new Set(scale.map((name) => `--text-${name}`));
   for (const { source } of sources) {
+    for (const [token] of source.matchAll(/--text-[\w-]+/g)) {
+      if (!tokens.has(token)) missing.add(token);
+    }
     for (const [name] of source.matchAll(/(?<![\w-])(?:type|spacing|face|emphasis|slant|rhythm|casing|figures)-[a-z-]+/g)) {
       if (!roles.has(name)) missing.add(name);
     }

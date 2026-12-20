@@ -423,6 +423,17 @@ function splitGutter(value: string): { gutters: string[]; code: string } | null 
   return { gutters, code: codeLines.join('\n') };
 }
 
+function codeLines(value: string, language: string, startLine?: number, lineMarks?: number[]) {
+  const hasLineDetail = startLine !== undefined || Boolean(lineMarks?.length);
+  const gutter = hasLineDetail ? null : splitGutter(value);
+  const marks = extractMarks(gutter ? gutter.code : value);
+  const source = marks.text;
+  const lines = segmentsToLines(applyMarks(highlightSegments(source, language), marks.ranges));
+  const lineWidth = startLine === undefined ? 0 : String(startLine + lines.length - 1).length;
+  const marked = lineMarks?.length ? new Set(lineMarks) : undefined;
+  return { hasLineDetail, gutter, source, lines, lineWidth, marked };
+}
+
 // memo: during a live stream the turn re-renders every ~150 ms flush; memoized
 // leaves make every UNCHANGED block bail out instead of re-running Prism /
 // ReactMarkdown over the whole accumulated body (that main-thread churn is
@@ -451,13 +462,8 @@ export const SyntaxCodeBlock = memo(function SyntaxCodeBlock({
   startLine?: number;
   lineMarks?: number[];
 }) {
-  const hasLineDetail = startLine !== undefined || Boolean(lineMarks?.length);
-  const gutter = hasLineDetail ? null : splitGutter(value);
-  const marks = extractMarks(gutter ? gutter.code : value);
-  const source = marks.text;
-  const lines = segmentsToLines(applyMarks(highlightSegments(source, language), marks.ranges));
-  const lineWidth = startLine === undefined ? 0 : String(startLine + lines.length - 1).length;
-  const marked = lineMarks?.length ? new Set(lineMarks) : undefined;
+  const { hasLineDetail, gutter, source, lines, lineWidth, marked } =
+    codeLines(value, language, startLine, lineMarks);
 
   return (
     <div
@@ -1523,6 +1529,23 @@ function ToolSummary({ children, className }: { children: string; className: str
  */
 const CARD_BAND = 'flex min-h-8 items-center gap-(--layout-compact)';
 
+function toolResult(form: TranscriptForm) {
+  const interrupted = interruptedPython(form);
+  const resultText = resultBody(form);
+  const failed = form.error != null && !interrupted;
+  const hasOutcome = interrupted || resultText !== '' || form.duration_ms != null;
+  const stateLabel = interrupted ? 'Interrupted' : '';
+  const running = !interrupted && !failed && !hasOutcome;
+  const body = resultText;
+  const duration = formatDuration(form.duration_ms);
+  const stateClass = interrupted
+    ? 'text-dialog-hint'
+    : running
+      ? 'text-code-result'
+      : 'text-accent-ink';
+  return { failed, running, body, duration, stateLabel, stateClass };
+}
+
 const ToolCard = memo(function ToolCard({
   form,
   isCopyable = true,
@@ -1532,14 +1555,7 @@ const ToolCard = memo(function ToolCard({
   form: TranscriptForm;
   isCopyable?: boolean;
 }) {
-  const interrupted = interruptedPython(form);
-  const resultText = resultBody(form);
-  const failed = form.error != null && !interrupted;
-  const hasOutcome = interrupted || resultText !== '' || form.duration_ms != null;
-  const stateLabel = interrupted ? 'Interrupted' : '';
-  const running = !interrupted && !failed && !hasOutcome;
-  const body = resultText;
-  const duration = formatDuration(form.duration_ms);
+  const { failed, running, body, duration, stateLabel, stateClass } = toolResult(form);
   // A COLLAPSED result body is not in the DOM at all. Measured on device on a
   // real transcript: those bodies were 52k of the screen's 72k elements, and
   // WebKit computes style for them even though a closed <details> paints
@@ -1549,11 +1565,6 @@ const ToolCard = memo(function ToolCard({
   // one-way, so re-collapsing keeps the parsed body for the next open, and
   // "Copy result" copies `body` (the string), never the DOM.
   const [wasOpened, setWasOpened] = useState(false);
-  const stateClass = interrupted
-    ? 'text-dialog-hint'
-    : running
-      ? 'text-code-result'
-      : 'text-accent-ink';
   const [resultOpen, setResultOpen] = useState(false);
   useHoldChunk(resultOpen);
   if (failed)
@@ -2321,14 +2332,7 @@ export const ThinkingBand = memo(function ThinkingBand({
 // attachment endpoint near the viewport — with the auth headers an
 // `<img src>` cannot carry, hence the object URL. This is the app's twin of the
 // TUI's inline image: the SAME produced artifact, painted where it was made.
-const AttachmentTile = memo(function AttachmentTile({
-  client,
-  sid,
-  attachment,
-  layout,
-  galleryAt,
-  captions,
-}: {
+type AttachmentTileProps = {
   client: GatewayClient;
   sid: string;
   attachment: IterationAttachment;
@@ -2341,9 +2345,10 @@ const AttachmentTile = memo(function AttachmentTile({
   // The subtitle file of a recording, from the same step. Its cues become the
   // player's timed lines when the gateway gave the recording none of its own.
   captions?: IterationAttachment;
-}) {
+};
+
+function useAttachmentMedia({ client, sid, attachment, captions }: AttachmentTileProps) {
   const [url, setUrl] = useState<string | null>(null);
-  const [captionLines, setCaptionLines] = useState<TranscriptionSegment[] | null>(null);
   const placeholderRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
   // Bumped when the browser refuses the URL we handed it — the client's object
@@ -2357,8 +2362,6 @@ const AttachmentTile = memo(function AttachmentTile({
   const isVideo = attachmentIsVideo(attachment);
   const isAudio = attachmentIsAudio(attachment);
   const isPlayable = isVideo || isAudio || attachmentIsImage(attachment);
-  const name = attachment.filename || 'attachment';
-
   useEffect(() => {
     const node = placeholderRef.current;
     if (visible || !node || typeof IntersectionObserver === 'undefined') return;
@@ -2396,6 +2399,18 @@ const AttachmentTile = memo(function AttachmentTile({
     };
   }, [client, sid, iterationId, index, isPlayable, attempt, visible]);
 
+  const wavPeaks = useRecordingPeaks(client, sid, attachment, url);
+  const { hasOwnLines, captionLines } = useAttachmentCaptions(client, sid, attachment, captions, visible);
+  return {
+    url, setUrl, placeholderRef, attempt, setAttempt, failed, setFailed, iterationId, index,
+    isAudio, isVideo, isPlayable, wavPeaks, hasOwnLines, captionLines,
+  };
+}
+
+function useRecordingPeaks(client: GatewayClient, sid: string, attachment: IterationAttachment, url: string | null) {
+  const iterationId = attachment.iteration_id ?? '';
+  const index = attachment.index ?? 0;
+  const isAudio = attachmentIsAudio(attachment);
   const [wavPeaks, setWavPeaks] = useState<number[]>([]);
   const measureWave = isAudio && !attachment.peaks?.length && (
     artifactMedia(attachment) === 'WAV' || /^audio\/(?:x-|vnd\.)?wave?(?:;|$)/i.test(attachment.media_type ?? '')
@@ -2415,6 +2430,14 @@ const AttachmentTile = memo(function AttachmentTile({
     return () => { alive = false; };
   }, [client, sid, iterationId, index, url, measureWave]);
 
+  return wavPeaks;
+}
+
+function useAttachmentCaptions(
+  client: GatewayClient, sid: string, attachment: IterationAttachment,
+  captions: IterationAttachment | undefined, visible: boolean,
+) {
+  const [captionLines, setCaptionLines] = useState<TranscriptionSegment[] | null>(null);
   const captionsIteration = captions?.iteration_id ?? '';
   const captionsIndex = captions?.index ?? 0;
   const hasOwnLines = (attachment.transcription_segments ?? []).length > 0;
@@ -2435,66 +2458,59 @@ const AttachmentTile = memo(function AttachmentTile({
     };
   }, [client, sid, captionsIteration, captionsIndex, hasOwnLines, visible]);
 
-  // A non-visual artifact reaching a tile is the failure path only — the rail
-  // below routes files into the collapsed recorded-files row. Decided at mount
-  // and never revisited, so this branch cannot resize anything.
-  if (!isPlayable || !iterationId) {
-    return (
-      <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
-        <ArrowOutIcon className="size-3" />
-        <span className="min-w-0 truncate">{name}</span>
-      </div>
-    );
-  }
+  return { hasOwnLines, captionLines };
+}
 
-  // A RECORDING is a ROW, not a plate: there is no picture to reserve a box for,
-  // and the reader's whole question about it is answered by its name and the one
-  // control that starts it.
-  if (isAudio) {
-    return (
-      <MediaRecording
-        name={name}
-        meta={mediaMeta(attachment)}
-        transcription={attachment.transcription}
-        transcriptionSegments={hasOwnLines ? attachment.transcription_segments : (captionLines ?? undefined)}
-        transcriptionStatus={attachment.transcription_status}
-        action={
-          failed ? null : (
-            <MediaShareButton
-              name={name}
-              mediaType={attachment.media_type}
-              noun="Recording"
-              load={() => client.attachmentBlob(sid, iterationId, index)}
-            />
-          )
-        }
-      >
-        {failed ? (
-          <span className="flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
-            <AlertIcon className="size-3" />
-            <span className="min-w-0 truncate">{name}</span>
-          </span>
-        ) : !url ? (
-          <div ref={placeholderRef} className="h-11 w-full animate-pulse bg-thinking-surface" aria-hidden="true" />
-        ) : (
-          <RecordingPlayer
-            src={url}
-            duration={attachment.duration}
-            peaks={attachment.peaks?.length ? attachment.peaks : wavPeaks}
-            onError={() => setFailed(true)}
+type MediaTileProps = AttachmentTileProps & { media: ReturnType<typeof useAttachmentMedia>; name: string };
+
+function RecordingTile({ client, sid, attachment, name, media }: MediaTileProps) {
+  const { hasOwnLines, captionLines, failed, iterationId, index, url, placeholderRef, wavPeaks, setFailed } = media;
+  return (
+    <MediaRecording
+      name={name}
+      meta={mediaMeta(attachment)}
+      transcription={attachment.transcription}
+      transcriptionSegments={hasOwnLines ? attachment.transcription_segments : (captionLines ?? undefined)}
+      transcriptionStatus={attachment.transcription_status}
+      action={
+        failed ? null : (
+          <MediaShareButton
+            name={name}
+            mediaType={attachment.media_type}
+            noun="Recording"
+            load={() => client.attachmentBlob(sid, iterationId, index)}
           />
-        )}
-      </MediaRecording>
-    );
-  }
+        )
+      }
+    >
+      {failed ? (
+        <span className="flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
+          <AlertIcon className="size-3" />
+          <span className="min-w-0 truncate">{name}</span>
+        </span>
+      ) : !url ? (
+        <div ref={placeholderRef} className="h-11 w-full animate-pulse bg-thinking-surface" aria-hidden="true" />
+      ) : (
+        <RecordingPlayer
+          src={url}
+          duration={attachment.duration}
+          peaks={attachment.peaks?.length ? attachment.peaks : wavPeaks}
+          onError={() => setFailed(true)}
+        />
+      )}
+    </MediaRecording>
+  );
+}
 
-  // ONE reserved box for the whole life of the slot — see `lib/media-frame`. A
-  // failure that arrives after the bytes were requested says so INSIDE the box
-  // it already holds: collapsing to a text line here would shove the reader
-  // just as hard as growing did. The box belongs to `MediaPlate`/`MediaTile`,
-  // which is why nothing below can change it.
+// ONE reserved box for the whole life of the slot — see `lib/media-frame`. A
+// failure that arrives after the bytes were requested says so INSIDE the box
+// it already holds: collapsing to a text line here would shove the reader
+// just as hard as growing did. The box belongs to `MediaPlate`/`MediaTile`,
+// which is why nothing below can change it.
+function PictureContent({ name, media, layout, galleryAt }: MediaTileProps) {
+  const { failed, url, placeholderRef, isVideo, setFailed, attempt, setUrl, setAttempt } = media;
   const isTile = layout === 'grid';
-  const body = failed ? (
+  if (failed) return (
     <div
       className={`flex h-full w-full items-center gap-(--layout-compact) bg-thinking-surface face-app type-trace-badge text-footer-muted ${
         isTile ? 'justify-center' : 'px-(--layout-sm)'
@@ -2503,9 +2519,11 @@ const AttachmentTile = memo(function AttachmentTile({
       <AlertIcon className="size-3" />
       {isTile ? null : <span className="min-w-0 truncate">{name}</span>}
     </div>
-  ) : !url ? (
+  );
+  if (!url) return (
     <div ref={placeholderRef} className={mediaPendingClass} aria-hidden="true" />
-  ) : isVideo ? (
+  );
+  return isVideo ? (
     // A clip PLAYING from an authenticated artifact URL is already a local Blob: the
     // client had to fetch every byte before it could make that URL. `ClipVideo`
     // makes WebKit paint its first frame instead of a grey plate.
@@ -2534,6 +2552,13 @@ const AttachmentTile = memo(function AttachmentTile({
       className={isTile ? mediaTileContentClass : mediaContentClass}
     />
   );
+}
+
+function PictureTile(props: MediaTileProps) {
+  const { client, sid, attachment, name, media, layout } = props;
+  const { failed, isVideo, iterationId, index } = media;
+  const isTile = layout === 'grid';
+  const body = <PictureContent {...props} />;
 
   if (isTile) return <MediaTile>{body}</MediaTile>;
   return (
@@ -2554,6 +2579,32 @@ const AttachmentTile = memo(function AttachmentTile({
       {body}
     </MediaPlate>
   );
+}
+
+const AttachmentTile = memo(function AttachmentTile(props: AttachmentTileProps) {
+  const { attachment } = props;
+  const media = useAttachmentMedia(props);
+  const { isPlayable, iterationId, isAudio } = media;
+  const name = attachment.filename || 'attachment';
+
+  // A non-visual artifact reaching a tile is the failure path only — the rail
+  // below routes files into the collapsed recorded-files row. Decided at mount
+  // and never revisited, so this branch cannot resize anything.
+  if (!isPlayable || !iterationId) {
+    return (
+      <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-compact) face-app type-trace-badge text-footer-muted">
+        <ArrowOutIcon className="size-3" />
+        <span className="min-w-0 truncate">{name}</span>
+      </div>
+    );
+  }
+
+  // A RECORDING is a ROW, not a plate: there is no picture to reserve a box for,
+  // and the reader's whole question about it is answered by its name and the one
+  // control that starts it.
+  return isAudio
+    ? <RecordingTile {...props} media={media} name={name} />
+    : <PictureTile {...props} media={media} name={name} />;
 });
 
 // Non-image artifacts (a csv, a zip, a report a tool attached) are RECORDED,
@@ -3596,23 +3647,10 @@ function DeliveredUserInputBand({
   );
 }
 
-const TraceSegment = memo(function TraceSegment({
-  segment,
-  live,
-  restoredThrough,
-  client,
-  sid,
-  liveViews,
-  strayViews,
-  appViews,
-  settled,
-}: TraceSegmentProps) {
-  'use no memo'; // The comparator and useMemo cache the derived data.
-
-  const [open, setOpen] = useChunkDisclosure(`trace:${segment.key}`);
-  // The running turn is never skipped, so without this each resize lays out and paints
-  // every step of a long turn. Only the newest step still moves.
-  const paintSkip = useMeasuredPaintSkip(!settled);
+function useTraceDigest(
+  segment: TraceSegmentData, liveViews: LiveViewModel[], strayViews: LiveViewModel[],
+  appViews: LiveViewModel[], open: boolean,
+) {
   // One memo for everything the segment derives from its steps: each hook is a fiber
   // slot and a dependency array, kept for every segment of every turn of the session.
   // Consecutive runtime blocks share Activity. Each keeps its own output.
@@ -3716,20 +3754,12 @@ const TraceSegment = memo(function TraceSegment({
     return appRows.length ? [...shown, ...appRows] : shown;
   }, [hasRun, expanded, attachments, appRows]);
 
-  // A session switch, the ramp and a late history page mount restored steps. Only a step
-  // streamed while the reader watches enters.
-  const enters = live && stepOf(segment.head.iteration, segment.head.index) > restoredThrough;
+  return { digest, thinking, attachments, chunks, lives, hasRun, railAttachments };
+}
 
+function TraceIntroduction({ segment, client, sid }: Pick<TraceSegmentProps, 'segment' | 'client' | 'sid'>) {
   return (
-    <section
-      ref={paintSkip}
-      // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
-      // so the next note or queued message keeps the same one gap after either.
-      // A bare digest already has 12px above its icon. Count that inset only once.
-      className={`relative flow-root min-w-0 ${digest && open ? 'pb-(--layout-md)' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`}
-      data-transcript-part
-      data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
-    >
+    <>
       {segment.head.userInput.length > 0 && (
         <DeliveredUserInputBand
           messages={segment.head.userInput}
@@ -3752,6 +3782,74 @@ const TraceSegment = memo(function TraceSegment({
           <Markdown searchText>{segment.head.prose}</Markdown>
         </div>
       )}
+    </>
+  );
+}
+
+function TraceMedia({ client, sid, strayViews, railAttachments, showStrays }: {
+  client: GatewayClient;
+  sid: string;
+  strayViews: LiveViewModel[];
+  railAttachments: IterationAttachment[];
+  showStrays: boolean;
+}) {
+  return (
+    <>
+      {/* Without a digest or its code, the views that no form owns stay one-line runs. */}
+      {/* Most turns have no stray view and no attachment: mount neither, a fiber and its
+          hooks for each turn of a long session. */}
+      {showStrays && strayViews.length > 0 && (
+        <LiveView views={strayViews} client={client} sid={sid} />
+      )}
+      {railAttachments.length > 0 && (
+        <AttachmentRail
+          client={client}
+          sid={sid}
+          attachments={railAttachments}
+        />
+      )}
+    </>
+  );
+}
+
+function traceSectionClass(segment: TraceSegmentData, digest: boolean, open: boolean, enters: boolean) {
+  return `relative flow-root min-w-0 ${digest && open ? 'pb-(--layout-md)' : ''} ${digest && !segment.head.prose && !segment.head.userInput.length ? 'not-first:-mt-(--layout-md)' : ''} ${enters ? transcriptEnterClass : ''}`;
+}
+
+const TraceSegment = memo(function TraceSegment({
+  segment,
+  live,
+  restoredThrough,
+  client,
+  sid,
+  liveViews,
+  strayViews,
+  appViews,
+  settled,
+}: TraceSegmentProps) {
+  'use no memo'; // The comparator and useMemo cache the derived data.
+
+  const [open, setOpen] = useChunkDisclosure(`trace:${segment.key}`);
+  // The running turn is never skipped, so without this each resize lays out and paints
+  // every step of a long turn. Only the newest step still moves.
+  const paintSkip = useMeasuredPaintSkip(!settled);
+  const { digest, thinking, attachments, chunks, lives, hasRun, railAttachments } =
+    useTraceDigest(segment, liveViews, strayViews, appViews, open);
+  // A session switch, the ramp and a late history page mount restored steps. Only a step
+  // streamed while the reader watches enters.
+  const enters = live && stepOf(segment.head.iteration, segment.head.index) > restoredThrough;
+
+  return (
+    <section
+      ref={paintSkip}
+      // An open digest ends in its panel. The bottom inset matches the inset of a closed digest row,
+      // so the next note or queued message keeps the same one gap after either.
+      // A bare digest already has 12px above its icon. Count that inset only once.
+      className={traceSectionClass(segment, digest, open, enters)}
+      data-transcript-part
+      data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
+    >
+      <TraceIntroduction segment={segment} client={client} sid={sid} />
       {digest && (
         <StepDigest
           thinking={thinking}
@@ -3791,17 +3889,13 @@ const TraceSegment = memo(function TraceSegment({
           })}
         </DigestPanels>
       )}
-      {/* Without a digest or its code, the views that no form owns stay one-line runs. */}
-      {/* Most turns have no stray view and no attachment: mount neither, a fiber and its
-          hooks for each turn of a long session. */}
-      {(!digest || chunks.length === 0) && client && sid && strayViews.length > 0 && (
-        <LiveView views={strayViews} client={client} sid={sid} />
-      )}
-      {client && sid && railAttachments.length > 0 && (
-        <AttachmentRail
+      {client && sid && (
+        <TraceMedia
           client={client}
           sid={sid}
-          attachments={railAttachments}
+          strayViews={strayViews}
+          railAttachments={railAttachments}
+          showStrays={!digest || chunks.length === 0}
         />
       )}
     </section>
@@ -4226,10 +4320,7 @@ function providerAttemptText(value: unknown): string | undefined {
 export const ProviderSettingsContext = createContext<((providerId?: string) => void) | undefined>(undefined);
 
 /** One failure, with the human decision first and machine evidence on demand. */
-export function ErrorBlockCard({ block }: { block: ContentBlock }) {
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  useHoldChunk(diagnosticsOpen);
-  const manageProviders = useContext(ProviderSettingsContext);
+function failureDetails(block: ContentBlock) {
   const structuredTitle = errorText(block.title);
   const title = structuredTitle ?? 'Turn failed';
   const explanation = structuredTitle ? errorText(block.explanation) : errorText(block.message);
@@ -4247,6 +4338,21 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
   const hasDiagnostics = Boolean(code || attempts.length > 0 || body);
   const providerLabel = block.kind === 'unroutable' ? 'Route' : 'Provider';
   const headingId = `failure-${block.id}`;
+
+  return {
+    title, explanation, nextStep, provider, requestId, logId, status, attempts, code, body,
+    hasFacts, hasDiagnostics, providerLabel, headingId,
+  };
+}
+
+export function ErrorBlockCard({ block }: { block: ContentBlock }) {
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  useHoldChunk(diagnosticsOpen);
+  const manageProviders = useContext(ProviderSettingsContext);
+  const {
+    title, explanation, nextStep, provider, requestId, logId, status, attempts, code, body,
+    hasFacts, hasDiagnostics, providerLabel, headingId,
+  } = failureDetails(block);
 
   return (
     <section
@@ -4358,39 +4464,8 @@ export function ErrorBlockCard({ block }: { block: ContentBlock }) {
     </section>
   );
 }
-export const ContentBlockView = memo(function ContentBlockView({
-  block,
-  streaming,
-  onOpenAttachment,
-  searchText,
-}: {
-  block: ContentBlock;
-  streaming?: boolean;
-  onOpenAttachment?: OpenAttachment;
-  /** Find in transcript searches this block: the answer, not a tool's output. */
-  searchText?: boolean;
-}) {
-  const text = searchText ? '' : undefined;
+function BlockResult({ block }: { block: ContentBlock }) {
   switch (block.type) {
-    case 'prose':
-    case 'visual':
-      return block.markdown ? (
-        <Markdown streaming={streaming} searchPart={block.id} searchText={searchText && block.type === 'prose'} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
-      ) : null;
-    case 'conversation':
-      return block.text ? <p data-search-parts={block.id} data-search-text={text} className="whitespace-pre-wrap break-words">{block.text}</p> : null;
-    case 'silence':
-      return null;
-    case 'speech':
-      return block.text ? <div data-search-parts={block.id} data-search-text={text} className="contents"><SpeechBlock text={block.text} /></div> : null;
-    case 'code':
-      return (
-        <Markdown searchPart={block.id} onOpenAttachment={onOpenAttachment}>
-          {fenced(block.text ?? '', block.language ?? '')}
-        </Markdown>
-      );
-    case 'reasoning':
-      return block.text ? <ThinkingBand searchPart={block.id}>{block.text}</ThinkingBand> : null;
     case 'tool': {
       const output = block.output == null ? '' : jsonText(block.output);
       const status = typeof block.status === 'string' ? block.status.trim() : '';
@@ -4420,6 +4495,42 @@ export const ContentBlockView = memo(function ContentBlockView({
       );
     default:
       return null;
+  }
+}
+
+export const ContentBlockView = memo(function ContentBlockView({
+  block,
+  streaming,
+  onOpenAttachment,
+  searchText,
+}: {
+  block: ContentBlock;
+  streaming?: boolean;
+  onOpenAttachment?: OpenAttachment;
+  /** Find in transcript searches this block: the answer, not a tool's output. */
+  searchText?: boolean;
+}) {
+  const text = searchText ? '' : undefined;
+  switch (block.type) {
+    case 'prose':
+    case 'visual':
+      return block.markdown ? (
+        <Markdown streaming={streaming} searchPart={block.id} searchText={searchText && block.type === 'prose'} onOpenAttachment={onOpenAttachment}>{block.markdown}</Markdown>
+      ) : null;
+    case 'conversation':
+      return block.text ? <p data-search-parts={block.id} data-search-text={text} className="whitespace-pre-wrap break-words">{block.text}</p> : null;
+    case 'speech':
+      return block.text ? <div data-search-parts={block.id} data-search-text={text} className="contents"><SpeechBlock text={block.text} /></div> : null;
+    case 'code':
+      return (
+        <Markdown searchPart={block.id} onOpenAttachment={onOpenAttachment}>
+          {fenced(block.text ?? '', block.language ?? '')}
+        </Markdown>
+      );
+    case 'reasoning':
+      return block.text ? <ThinkingBand searchPart={block.id}>{block.text}</ThinkingBand> : null;
+    default:
+      return <BlockResult block={block} />;
   }
 });
 
@@ -5550,28 +5661,7 @@ function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
   );
 }
 
-export const AssistantMessage = memo(function AssistantMessage({
-  turn,
-  agentName = 'Vis',
-  streaming = false,
-  awaitingFooter = false,
-  phaseInFooter = false,
-  progressLabel,
-  providerWait,
-  blockBusy,
-  pending,
-  startedAt,
-  settled = false,
-  whole = false,
-  searching = false,
-  client,
-  sid,
-  liveViews,
-  onOpenAttachment,
-  onFork,
-  isForking = false,
-  team,
-}: {
+type AssistantMessageProps = {
   turn: TranscriptTurn;
   agentName?: string;
   streaming?: boolean;
@@ -5609,15 +5699,11 @@ export const AssistantMessage = memo(function AssistantMessage({
   isForking?: boolean;
   /** The subagents that this turn started, under its activity and above its answer. */
   team?: ReactNode;
-}) {
-  const compact = useMediaMatch(NARROW_SCREEN);
+};
+
+function answerContent(turn: TranscriptTurn, streaming: boolean) {
   const blocks = turn.content ?? [];
   const fallback = blocks.length ? '' : fallbackAnswer(turn);
-  // One answer, one copy: the trace never repeats prose the answer band under it
-  // already paints — including the answer PROMOTED out of the last iteration when
-  // the row carries no content blocks (issue #145).
-  const answered = useMemo(() => answeredProse(turn.content, fallback), [turn.content, fallback]);
-  const answeredIds = useMemo(() => new Set(turn.content?.map((block) => block.id)), [turn.content]);
   const cancelled = turn.status === 'cancelled' || turn.prior_outcome === 'cancelled';
   // A fork settles the copy of a turn that still ran in the source with a notice, and a
   // leader stop settles a subagent turn with one (`content/fork-notice` and
@@ -5650,6 +5736,10 @@ export const AssistantMessage = memo(function AssistantMessage({
     turn.status !== 'running'
       ? (turn.status ?? 'No response')
       : null;
+  return { fallback, cancelled, settleNotice, shownBlocks, copyText, emptyStatus };
+}
+
+function answerMetadata(turn: TranscriptTurn, streaming: boolean, cancelled: boolean) {
   // A row still IN FLIGHT has no footer to show. Usage, cost and duration only
   // exist once the turn ends, so mid-turn the summary degrades to a bare
   // `provider/model` (the gateway stamps it from the last completed iteration's
@@ -5661,7 +5751,131 @@ export const AssistantMessage = memo(function AssistantMessage({
       ? turnMetaSummary(turn)
       : null;
   const fallbackNote = meta && !cancelled ? turnFallbackNote(turn) : null;
+  return { inFlight, meta, fallbackNote };
+}
 
+type AnswerContent = ReturnType<typeof answerContent>;
+type AnswerMetadata = ReturnType<typeof answerMetadata>;
+
+function AssistantHeading({ turn, startedAt, agentName = 'Vis', client, cancelled }:
+  Pick<AssistantMessageProps, 'turn' | 'startedAt' | 'agentName' | 'client'> & { cancelled: boolean }) {
+  const compact = useMediaMatch(NARROW_SCREEN);
+  return (
+    <div
+      className={`mb-(--layout-hairline) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
+    >
+      {turn.request_kind !== 'council' && <span className="min-w-0 truncate">{agentName}</span>}
+      {turn.request_kind === 'council' && (
+        <span className="flex min-w-0 max-sm:flex-1 items-center gap-(--layout-character)">
+          <CouncilReply turn={turn} client={client} compact={compact} />
+        </span>
+      )}
+      <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
+    </div>
+  );
+}
+
+function AnswerBlocks({ answer, inFlight, onOpenAttachment }: {
+  answer: AnswerContent;
+  inFlight: boolean;
+  onOpenAttachment?: OpenAttachment;
+}) {
+  const { shownBlocks, fallback, emptyStatus, cancelled } = answer;
+  if (!shownBlocks.length && !fallback && !emptyStatus) return null;
+  return (
+    <div
+      className={`space-y-(--layout-control) bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
+      data-transcript-part
+    >
+      {shownBlocks.map((block) => (
+        <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment} searchText />
+      ))}
+      {fallback && <Markdown streaming={inFlight} onOpenAttachment={onOpenAttachment}>{fallback}</Markdown>}
+      {emptyStatus && <span>{emptyStatus}</span>}
+    </div>
+  );
+}
+
+function AssistantPhase({ message, answer, meta }: {
+  message: AssistantMessageProps;
+  answer: AnswerContent;
+  meta: AnswerMetadata['meta'];
+}) {
+  const {
+    turn, streaming, phaseInFooter, progressLabel, agentName = 'Vis', startedAt,
+    providerWait, blockBusy, pending, settled = false, awaitingFooter,
+  } = message;
+  const { cancelled, settleNotice } = answer;
+  if (streaming) return phaseInFooter ? null : (
+    <TurnPhaseLine
+      phase={progressLabel ?? `${agentName} is working`}
+      startedAt={startedAt}
+      wait={providerWait}
+      busy={blockBusy}
+    />
+  );
+  if (cancelled) return (
+    <TurnPhaseLine phase={settleNotice?.message ?? 'Cancelled by user.'} terminal />
+  );
+  if (pending) return (
+    <TurnPhaseLine phase={pending} />
+  );
+  if (turn.status === 'running') return (
+    // A row this screen has stopped following still reads `running`, so it
+    // still says so: the spinner and the elapsed clock go (they are what
+    // made a finished turn look alive), the words stay. Rendering nothing
+    // here left the reader a bare "Vis" for the whole turn.
+    <TurnPhaseLine
+      phase={runningTurnPhase(turn, agentName)}
+      startedAt={turn.created_at}
+      still={settled}
+    />
+  );
+  return awaitingFooter && !meta ? (
+    <div className="mt-(--layout-xl) h-(--text-ui--line-height)" aria-hidden="true" />
+  ) : null;
+}
+
+function AssistantFooter({ metadata, copyText, onFork, isForking = false }:
+  Pick<AssistantMessageProps, 'onFork' | 'isForking'> & { metadata: AnswerMetadata; copyText: string }) {
+  const { inFlight, meta, fallbackNote } = metadata;
+  if (!meta && (inFlight || (!copyText && !onFork))) return null;
+  return (
+    <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-md)">
+      {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
+      {meta && (
+        <footer className="ml-auto min-w-0 text-right face-app type-turn-meta text-footer-muted">
+          <div className="overflow-hidden text-ellipsis whitespace-nowrap max-sm:hidden" title={meta}>
+            {footerSummary(meta)}
+          </div>
+          <PhoneFooterStats meta={meta} />
+          {fallbackNote && (
+            <div
+              className="overflow-hidden text-ellipsis whitespace-nowrap slant-aside text-footer-muted"
+              title={fallbackNote}
+            >
+              {fallbackNote}
+            </div>
+          )}
+        </footer>
+      )}
+    </div>
+  );
+}
+
+export const AssistantMessage = memo(function AssistantMessage(props: AssistantMessageProps) {
+  const {
+    turn, streaming = false, whole = false, searching = false, client, sid, liveViews,
+    onOpenAttachment, onFork, isForking, team, agentName, startedAt,
+  } = props;
+  const answer = answerContent(turn, streaming);
+  const { fallback, cancelled, copyText } = answer;
+  const metadata = answerMetadata(turn, streaming, cancelled);
+  // One answer, one copy: the trace never repeats prose the answer band under it
+  // already paints — including the answer PROMOTED out of the last iteration when
+  // the row carries no content blocks (issue #145).
+  const answered = useMemo(() => answeredProse(turn.content, fallback), [turn.content, fallback]);
+  const answeredIds = useMemo(() => new Set(turn.content?.map((block) => block.id)), [turn.content]);
   // A finished turn is one skippable paint box, sized by `useMeasuredPaintSkip`
   // from its own measured height. The running turn is never skipped: it is the row
   // being read, and its height is still moving. The box is a `flow-root` so that
@@ -5676,17 +5890,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       data-transcript-message
       data-search-side="reply"
     >
-      <div
-        className={`mb-(--layout-hairline) ${turn.request_kind === 'council' ? 'max-sm:mb-0' : ''} flex min-h-6 sm:flex-wrap items-center justify-start gap-(--layout-gap) face-app type-turn-meta emphasis-strong ${cancelled ? 'text-dialog-hint' : 'text-vis-role'}`}
-      >
-        {turn.request_kind !== 'council' && <span className="min-w-0 truncate">{agentName}</span>}
-        {turn.request_kind === 'council' && (
-          <span className="flex min-w-0 max-sm:flex-1 items-center gap-(--layout-character)">
-            <CouncilReply turn={turn} client={client} compact={compact} />
-          </span>
-        )}
-        <TurnStamp compact={compact} position={turn.position} createdAt={turn.created_at ?? startedAt} />
-      </div>
+      <AssistantHeading turn={turn} startedAt={startedAt} agentName={agentName} client={client} cancelled={cancelled} />
       <div className="min-w-0 [&>:first-child]:mt-0">
         <TurnTrace
           key={turn.turn_id}
@@ -5702,63 +5906,9 @@ export const AssistantMessage = memo(function AssistantMessage({
           beforeCard={team != null}
         />
         {team}
-        {(shownBlocks.length > 0 || fallback || emptyStatus) && (
-          <div
-            className={`space-y-(--layout-control) bg-answer type-answer ${cancelled ? 'slant-aside text-cancelled-foreground' : 'text-answer-foreground'}`}
-            data-transcript-part
-          >
-            {shownBlocks.map((block) => (
-              <ContentBlockView key={block.id} block={block} streaming={inFlight} onOpenAttachment={onOpenAttachment} searchText />
-            ))}
-            {fallback && <Markdown streaming={inFlight} onOpenAttachment={onOpenAttachment}>{fallback}</Markdown>}
-            {emptyStatus && <span>{emptyStatus}</span>}
-          </div>
-        )}
-        {streaming ? !phaseInFooter && (
-          <TurnPhaseLine
-            phase={progressLabel ?? `${agentName} is working`}
-            startedAt={startedAt}
-            wait={providerWait}
-            busy={blockBusy}
-          />
-        ) : cancelled ? (
-          <TurnPhaseLine phase={settleNotice?.message ?? 'Cancelled by user.'} terminal />
-        ) : pending ? (
-          <TurnPhaseLine phase={pending} />
-        ) : turn.status === 'running' ? (
-          // A row this screen has stopped following still reads `running`, so it
-          // still says so: the spinner and the elapsed clock go (they are what
-          // made a finished turn look alive), the words stay. Rendering nothing
-          // here left the reader a bare "Vis" for the whole turn.
-          <TurnPhaseLine
-            phase={runningTurnPhase(turn, agentName)}
-            startedAt={turn.created_at}
-            still={settled}
-          />
-        ) : awaitingFooter && !meta ? (
-          <div className="mt-(--layout-xl) h-(--text-ui--line-height)" aria-hidden="true" />
-        ) : null}
-        {(meta || (!inFlight && (copyText || onFork))) && (
-          <div className="mt-(--layout-sm) flex min-w-0 items-center gap-(--layout-md)">
-            {!inFlight && <MessageActions text={copyText} onFork={onFork} isForking={isForking} />}
-            {meta && (
-              <footer className="ml-auto min-w-0 text-right face-app type-turn-meta text-footer-muted">
-                <div className="overflow-hidden text-ellipsis whitespace-nowrap max-sm:hidden" title={meta}>
-                  {footerSummary(meta)}
-                </div>
-                <PhoneFooterStats meta={meta} />
-                {fallbackNote && (
-                  <div
-                    className="overflow-hidden text-ellipsis whitespace-nowrap slant-aside text-footer-muted"
-                    title={fallbackNote}
-                  >
-                    {fallbackNote}
-                  </div>
-                )}
-              </footer>
-            )}
-          </div>
-        )}
+        <AnswerBlocks answer={answer} inFlight={metadata.inFlight} onOpenAttachment={onOpenAttachment} />
+        <AssistantPhase message={props} answer={answer} meta={metadata.meta} />
+        <AssistantFooter metadata={metadata} copyText={copyText} onFork={onFork} isForking={isForking} />
       </div>
     </article>
   );
@@ -6003,6 +6153,10 @@ function UserRecording({ attachment, stored }: { attachment: TranscriptAttachmen
 }
 
 /** User files keep their original bytes and a usable action in the transcript. */
+function fileAttachmentUrl(attachment: TranscriptAttachment, asset?: StoredAttachment) {
+  return asset?.url ?? (hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : null);
+}
+
 function UserFileAttachment({
   attachment,
   asset,
@@ -6019,7 +6173,7 @@ function UserFileAttachment({
   const [notice, setNotice] = useState('');
   const name = attachment.filename || 'Attachment';
   const media = attachment.media_type;
-  const url = asset?.url ?? (hasAttachmentBytes(attachment) ? attachmentSrc(attachment) : null);
+  const url = fileAttachmentUrl(attachment, asset);
   const size = attachmentBytes(attachment.size);
   const needed = useCallback(() => {
     if (!url && onLoad) void onLoad(attachment).catch(() => {});

@@ -571,47 +571,75 @@ export function SwipeActions({
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] mouse:flex-1">{children}</div>
         {trailing && <div className="flex shrink-0">{trailing}</div>}
       </div>
-      <div
-        className={compactMenu ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : LIST_EDGE_END}`}
-      >
-        <RowActionMenu compact={compactMenu} actions={actions} label={label} handle={menuRef} />
-      </div>
+      <DesktopRowMenu {...{ compactMenu, alignMenuWithHeader, actions, label, menuRef }} />
       {/* Layout sizes every action at the first touch, before the slide. A slide does not change
           these widths; only the row width or action count can change them. A focus
           that reaches a verb opens the drawer, so the clip never hides it. */}
-      <div
-        ref={trayRef}
-        className={`${hasVerbs ? 'flex' : 'hidden'} min-w-0 max-w-full shrink-0 mouse:hidden`}
-        style={{ width: `${actions.length * 4.5}rem` }}
-        role="group"
-        aria-label={label ? `${label} actions` : 'Row actions'}
-        onFocus={() => {
-          if (open) return;
-          place(trayWidth(), false);
-          setOpen(true);
-        }}
-      >
-        {actions.map((action) => (
-          <Button
-            key={action.key}
-            variant="plain"
-            nativeClick
-            className={cn(SWIPE_ACTION_CLASS, SWIPE_ACTION_TONE_CLASS[action.tone ?? 'neutral'])}
-            type="button"
-            aria-label={action.name ?? action.label}
-            title={action.name ?? action.label}
-            onClick={(event) => {
-              const anchor = event.currentTarget;
-              close(false);
-              action.onSelect(anchor);
-            }}
-          >
-            <span aria-hidden="true">{action.icon}</span>
-            {/* The label's box is its ink: a taller line box left more room under it than over the icon. */}
-            <span className="max-w-full truncate rhythm-icon">{action.label}</span>
-          </Button>
-        ))}
-      </div>
+      <ActionTray {...{ trayRef, hasVerbs, actions, label, open, place, trayWidth, setOpen, close }} />
+    </div>
+  );
+}
+
+function ActionTray({ trayRef, hasVerbs, actions, label, open, place, trayWidth, setOpen, close }: {
+  trayRef: RefObject<HTMLDivElement | null>;
+  hasVerbs: boolean;
+  actions: SwipeAction[];
+  label: string | undefined;
+  open: boolean;
+  place: (offset: number, isAnimated: boolean) => void;
+  trayWidth: () => number;
+  setOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  close: (isAnimated?: boolean) => void;
+}) {
+  return (
+    <div
+      ref={trayRef}
+      className={`${hasVerbs ? 'flex' : 'hidden'} min-w-0 max-w-full shrink-0 mouse:hidden`}
+      style={{ width: `${actions.length * 4.5}rem` }}
+      role="group"
+      aria-label={label ? `${label} actions` : 'Row actions'}
+      onFocus={() => {
+        if (open) return;
+        place(trayWidth(), false);
+        setOpen(true);
+      }}
+    >
+      {actions.map((action) => (
+        <Button
+          key={action.key}
+          variant="plain"
+          nativeClick
+          className={cn(SWIPE_ACTION_CLASS, SWIPE_ACTION_TONE_CLASS[action.tone ?? 'neutral'])}
+          type="button"
+          aria-label={action.name ?? action.label}
+          title={action.name ?? action.label}
+          onClick={(event) => {
+            const anchor = event.currentTarget;
+            close(false);
+            action.onSelect(anchor);
+          }}
+        >
+          <span aria-hidden="true">{action.icon}</span>
+          {/* The label's box is its ink: a taller line box left more room under it than over the icon. */}
+          <span className="max-w-full truncate rhythm-icon">{action.label}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function DesktopRowMenu({ compactMenu, alignMenuWithHeader, actions, label, menuRef }: {
+  compactMenu: boolean;
+  alignMenuWithHeader: boolean;
+  actions: SwipeAction[];
+  label: string | undefined;
+  menuRef: RefObject<RowMenuHandle | null>;
+}) {
+  return (
+    <div
+      className={compactMenu ? 'hidden mouse:contents' : `hidden shrink-0 items-center mouse:flex ${alignMenuWithHeader ? 'w-10 sm:w-12 justify-center' : LIST_EDGE_END}`}
+    >
+      <RowActionMenu compact={compactMenu} actions={actions} label={label} handle={menuRef} />
     </div>
   );
 }

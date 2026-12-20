@@ -49,17 +49,19 @@ function speechVoiceLabel(voice: SpeechVoice): string {
  * A clip is uploaded only after the user confirms its name. Imported voices belong
  * to this machine. Engines without a speaking runtime do not render this panel.
  */
-export function VoicesPanel({
-  client,
-  prefs,
-  engine: requestedEngine,
-  onChange,
-}: {
+type VoicesPanelProps = {
   client: GatewayClient;
   prefs: SpeechPrefs;
   engine?: string | null;
   onChange: SaveSpeechPrefs;
-}) {
+};
+
+function useVoiceLibrary({
+  client,
+  prefs,
+  engine: requestedEngine,
+  onChange,
+}: VoicesPanelProps) {
   const engine = requestedEngine === undefined ? prefs.ttsEngine : requestedEngine;
   const [catalogue, setCatalogue] = useState<SpeechVoices | null>(null);
   const [isAbsent, setIsAbsent] = useState(false);
@@ -328,11 +330,8 @@ export function VoicesPanel({
     setPending(null);
   }
 
-  if (isAbsent) return null;
-
   const voices = catalogue?.voices ?? [];
   const selectedVoice = voices.find((voice) => voice.id === prefs.gatewayVoice);
-  const isTesting = playing?.voice === null;
   const canTest =
     !!catalogue &&
     !!testText.trim() &&
@@ -340,222 +339,196 @@ export function VoicesPanel({
     !pending &&
     (!selectedVoice?.model || selectedVoice.model.status === 'ready');
 
+  return {
+    prefs, catalogue, isAbsent, err, note, clip, voiceName, setVoiceName, language, setLanguage,
+    says, setSays, pending, confirming, setConfirming, confirmingInstall, setConfirmingInstall,
+    fileRef, canImport, recording, recordingSeconds, cancelRecording, testText, setTestText,
+    playing, cancelAudition, voiceSave, chooseVoice, playSample, chooseClip, recordClip,
+    stopRecording, importClip, forget, prepareVoice, voices, canTest,
+  };
+}
+
+type VoiceLibraryModel = ReturnType<typeof useVoiceLibrary>;
+
+function VoiceList({ model }: { model: VoiceLibraryModel }) {
+  const {
+    prefs, catalogue, err, note, pending, confirming, setConfirming, confirmingInstall,
+    setConfirmingInstall, canImport, playing, cancelAudition, chooseVoice, playSample, forget,
+    prepareVoice, voices,
+  } = model;
   return (
-    <SettingsChoiceGroup label="Voices" status={voiceSave.status} isNested>
-      <div>
-        {(err || note) && (
-          <div className="space-y-(--layout-sm) py-(--layout-md) pl-(--layout-nested) pr-(--layout-gutter)">
-            {err && <Alert variant="destructive">{err}</Alert>}
-            {note && <Alert variant="default">{note}</Alert>}
-          </div>
-        )}
-
-        {catalogue === null && !err && (
-          <p className="px-(--layout-gutter) py-(--layout-xl)">
-            <Text variant="description">Reading this machine's voices…</Text>
-          </p>
-        )}
-
-        {catalogue && voices.length === 0 && (
-          <p className="px-(--layout-gutter) py-(--layout-md)">
-            <Text variant="description">
-              {canImport ? 'No custom voices yet.' : 'This engine speaks in no named voice.'}
-            </Text>
-          </p>
-        )}
-
-        {voices.length > 0 && (
-          <ItemChoiceCell
-            className="w-full"
-            isLeaf
-            title="Engine default"
-            sub="whatever this machine picks"
-            selected={prefs?.gatewayVoice == null}
-            onClick={() => void chooseVoice(null)}
-          />
-        )}
-
-        {voices.map((voice) => {
-          const name = voice.label ?? voice.id;
-          const isPlaying = playing?.voice === voice.id;
-          const model = voice.model;
-          const canPrepare = model?.status === 'absent' || model?.status === 'failed';
-          const isDownloading = model?.status === 'downloading';
-          const hasDownloadAction = canPrepare || isDownloading;
-          const modelWord =
-            model?.status === 'downloading'
-              ? `${model.phase === 'extracting' ? 'unpacking' : 'downloading'}${
-                  typeof model.progress === 'number' ? ` ${Math.round(model.progress)}%` : ''
-                }`
-              : model?.status === 'absent'
-                ? 'not downloaded yet'
-                : model?.status === 'failed'
-                  ? 'failed'
-                  : model?.status === 'ready'
-                    ? 'ready'
-                    : null;
-          // Once the model is local, a ready or cheap-to-prepare sample can be heard without
-          // changing the choice. Until then, the model download is the row's leading action.
-          const canHear = !!(voice.is_sample_ready || voice.is_sample_preparable);
-          const leadingAction = hasDownloadAction
-            ? {
-                label: isDownloading
-                  ? `Downloading ${name}`
-                  : model?.status === 'failed'
-                    ? `Retry download ${name}`
-                    : `Download ${name}`,
-                icon: <DownloadIcon className="size-3" />,
-                disabled: isDownloading || pending === `install:${voice.id}`,
-                onClick: () => {
-                  cancelAudition();
-                  if (!canPrepare) return;
-                  if (voice.is_opt_in) setConfirmingInstall(voice.id);
-                  else void prepareVoice(voice, false);
-                },
-              }
-            : canHear
-              ? {
-                  label: isPlaying ? `Stop the sample of ${name}` : `Play a sample of ${name}`,
-                  icon: isPlaying ? (
-                    <StopIcon className="size-3" />
-                  ) : (
-                    <PlayIcon className="size-3" />
-                  ),
-                  onClick: () => {
-                    if (isPlaying) cancelAudition();
-                    else void playSample(voice);
-                  },
-                }
-              : undefined;
-          return (
-            <div key={voice.id}>
-              <SwipeActions
-                label={name}
-                alignMenuWithHeader
-                actions={
-                  voice.is_imported && confirming !== voice.id
-                    ? [
-                        {
-                          key: 'forget',
-                          label: 'Forget',
-                          name: `Forget ${name}`,
-                          icon: <TrashIcon />,
-                          tone: 'danger',
-                          onSelect: () => setConfirming(voice.id),
-                        },
-                      ]
-                    : []
-                }
-              >
-                <ItemChoiceCell
-                  className="w-full min-w-0"
-                  isLeaf
-                  title={name}
-                  sub={[
-                    voice.language,
-                    voice.is_imported ? 'imported here' : (modelWord ?? 'ships with the engine'),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                  selected={prefs?.gatewayVoice === voice.id}
-                  showSelectionMark={!model || model.status === 'ready'}
-                  leadingAction={leadingAction}
-                  disabled={!!model && model.status !== 'ready'}
-                  onClick={() => {
-                    void chooseVoice(voice.id);
-                    if (canHear) void playSample(voice);
-                  }}
-                />
-              </SwipeActions>
-              {model?.status === 'failed' && model.error && (
-                <div className="px-(--layout-gutter) py-(--layout-md)">
-                  <Alert variant="destructive">{model.error}</Alert>
-                </div>
-              )}
-              {confirmingInstall === voice.id && (
-                <div>
-                  <div className="space-y-(--layout-sm) px-(--layout-gutter) pt-(--layout-md)">
-                    <LicenceNotice
-                      notice={voice.notice}
-                      licence={voice.license}
-                      source={voice.source_url}
-                    />
-                  </div>
-                  <ItemConfirm
-                    question={`Accept ${voice.license ?? 'these terms'} and download ${voice.label ?? voice.id}?`}
-                    confirmLabel="Accept and download"
-                    isBusy={pending === `install:${voice.id}`}
-                    onKeep={() => setConfirmingInstall(null)}
-                    onConfirm={() => void prepareVoice(voice, true)}
-                  />
-                </div>
-              )}
-              {confirming === voice.id && (
-                <ItemConfirm
-                  question={`Forget ${voice.label ?? voice.id}?`}
-                  confirmLabel="Forget"
-                  isBusy={pending === voice.id}
-                  onKeep={() => setConfirming(null)}
-                  onConfirm={() => void forget(voice)}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {catalogue && (
-        <form
-          className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!isTesting) void playSample();
-          }}
-        >
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-(--layout-md)">
-            <FormLabel label="Test">
-              <Input
-                aria-label="Text to synthesize"
-                placeholder="Type something to hear in this voice"
-                value={testText}
-                onChange={(event) => setTestText(event.target.value)}
-              />
-            </FormLabel>
-            {isTesting ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="panel"
-                onClick={() => cancelAudition()}
-              >
-                <span className="flex items-center gap-(--layout-gap)">
-                  <StopIcon className="size-3" />
-                  Stop test
-                </span>
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                onClick={() => void playSample()}
-                variant="outline"
-                size="panel"
-                disabled={!canTest}
-              >
-                <span className="flex items-center gap-(--layout-gap)">
-                  <PlayIcon className="size-3" />
-                  Test
-                </span>
-              </Button>
-            )}
-          </div>
-          {isTesting && (
-            <Text as="p" variant="description" role="status">
-              {playing.phase === 'loading' ? 'Synthesizing…' : 'Playing…'}
-            </Text>
-          )}
-        </form>
+    <div>
+      {(err || note) && (
+        <div className="space-y-(--layout-sm) py-(--layout-md) pl-(--layout-nested) pr-(--layout-gutter)">
+          {err && <Alert variant="destructive">{err}</Alert>}
+          {note && <Alert variant="default">{note}</Alert>}
+        </div>
       )}
 
+      {catalogue === null && !err && (
+        <p className="px-(--layout-gutter) py-(--layout-xl)">
+          <Text variant="description">Reading this machine's voices…</Text>
+        </p>
+      )}
+
+      {catalogue && voices.length === 0 && (
+        <p className="px-(--layout-gutter) py-(--layout-md)">
+          <Text variant="description">
+            {canImport ? 'No custom voices yet.' : 'This engine speaks in no named voice.'}
+          </Text>
+        </p>
+      )}
+
+      {voices.length > 0 && (
+        <ItemChoiceCell
+          className="w-full"
+          isLeaf
+          title="Engine default"
+          sub="whatever this machine picks"
+          selected={prefs?.gatewayVoice == null}
+          onClick={() => void chooseVoice(null)}
+        />
+      )}
+
+      {voices.map((voice) => {
+        const name = voice.label ?? voice.id;
+        const isPlaying = playing?.voice === voice.id;
+        const model = voice.model;
+        const canPrepare = model?.status === 'absent' || model?.status === 'failed';
+        const isDownloading = model?.status === 'downloading';
+        const hasDownloadAction = canPrepare || isDownloading;
+        const modelWord =
+          model?.status === 'downloading'
+            ? `${model.phase === 'extracting' ? 'unpacking' : 'downloading'}${
+                typeof model.progress === 'number' ? ` ${Math.round(model.progress)}%` : ''
+              }`
+            : model?.status === 'absent'
+              ? 'not downloaded yet'
+              : model?.status === 'failed'
+                ? 'failed'
+                : model?.status === 'ready'
+                  ? 'ready'
+                  : null;
+        // Once the model is local, a ready or cheap-to-prepare sample can be heard without
+        // changing the choice. Until then, the model download is the row's leading action.
+        const canHear = !!(voice.is_sample_ready || voice.is_sample_preparable);
+        const leadingAction = hasDownloadAction
+          ? {
+              label: isDownloading
+                ? `Downloading ${name}`
+                : model?.status === 'failed'
+                  ? `Retry download ${name}`
+                  : `Download ${name}`,
+              icon: <DownloadIcon className="size-3" />,
+              disabled: isDownloading || pending === `install:${voice.id}`,
+              onClick: () => {
+                cancelAudition();
+                if (!canPrepare) return;
+                if (voice.is_opt_in) setConfirmingInstall(voice.id);
+                else void prepareVoice(voice, false);
+              },
+            }
+          : canHear
+            ? {
+                label: isPlaying ? `Stop the sample of ${name}` : `Play a sample of ${name}`,
+                icon: isPlaying ? (
+                  <StopIcon className="size-3" />
+                ) : (
+                  <PlayIcon className="size-3" />
+                ),
+                onClick: () => {
+                  if (isPlaying) cancelAudition();
+                  else void playSample(voice);
+                },
+              }
+            : undefined;
+        return (
+          <div key={voice.id}>
+            <SwipeActions
+              label={name}
+              alignMenuWithHeader
+              actions={
+                voice.is_imported && confirming !== voice.id
+                  ? [
+                      {
+                        key: 'forget',
+                        label: 'Forget',
+                        name: `Forget ${name}`,
+                        icon: <TrashIcon />,
+                        tone: 'danger',
+                        onSelect: () => setConfirming(voice.id),
+                      },
+                    ]
+                  : []
+              }
+            >
+              <ItemChoiceCell
+                className="w-full min-w-0"
+                isLeaf
+                title={name}
+                sub={[
+                  voice.language,
+                  voice.is_imported ? 'imported here' : (modelWord ?? 'ships with the engine'),
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                selected={prefs?.gatewayVoice === voice.id}
+                showSelectionMark={!model || model.status === 'ready'}
+                leadingAction={leadingAction}
+                disabled={!!model && model.status !== 'ready'}
+                onClick={() => {
+                  void chooseVoice(voice.id);
+                  if (canHear) void playSample(voice);
+                }}
+              />
+            </SwipeActions>
+            {model?.status === 'failed' && model.error && (
+              <div className="px-(--layout-gutter) py-(--layout-md)">
+                <Alert variant="destructive">{model.error}</Alert>
+              </div>
+            )}
+            {confirmingInstall === voice.id && (
+              <div>
+                <div className="space-y-(--layout-sm) px-(--layout-gutter) pt-(--layout-md)">
+                  <LicenceNotice
+                    notice={voice.notice}
+                    licence={voice.license}
+                    source={voice.source_url}
+                  />
+                </div>
+                <ItemConfirm
+                  question={`Accept ${voice.license ?? 'these terms'} and download ${voice.label ?? voice.id}?`}
+                  confirmLabel="Accept and download"
+                  isBusy={pending === `install:${voice.id}`}
+                  onKeep={() => setConfirmingInstall(null)}
+                  onConfirm={() => void prepareVoice(voice, true)}
+                />
+              </div>
+            )}
+            {confirming === voice.id && (
+              <ItemConfirm
+                question={`Forget ${voice.label ?? voice.id}?`}
+                confirmLabel="Forget"
+                isBusy={pending === voice.id}
+                onKeep={() => setConfirming(null)}
+                onConfirm={() => void forget(voice)}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function VoiceImport({ model }: { model: VoiceLibraryModel }) {
+  const {
+    clip, voiceName, setVoiceName, language, setLanguage, says, setSays, pending, fileRef,
+    canImport, recording, recordingSeconds, cancelRecording, chooseClip, recordClip, stopRecording,
+    importClip,
+  } = model;
+  return (
+    <>
       {canImport && (
         <>
           <input
@@ -672,6 +645,76 @@ export function VoicesPanel({
           )}
         </>
       )}
+    </>
+  );
+}
+
+export function VoicesPanel(props: VoicesPanelProps) {
+  const model = useVoiceLibrary(props);
+  const {
+    catalogue, testText, setTestText, playing, cancelAudition, voiceSave, playSample,
+    canTest, isAbsent,
+  } = model;
+  if (isAbsent) return null;
+  const isTesting = playing?.voice === null;
+
+  return (
+    <SettingsChoiceGroup label="Voices" status={voiceSave.status} isNested>
+      <VoiceList model={model} />
+
+      {catalogue && (
+        <form
+          className="space-y-(--layout-md) px-(--layout-gutter) py-(--layout-md)"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!isTesting) void playSample();
+          }}
+        >
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-(--layout-md)">
+            <FormLabel label="Test">
+              <Input
+                aria-label="Text to synthesize"
+                placeholder="Type something to hear in this voice"
+                value={testText}
+                onChange={(event) => setTestText(event.target.value)}
+              />
+            </FormLabel>
+            {isTesting ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="panel"
+                onClick={() => cancelAudition()}
+              >
+                <span className="flex items-center gap-(--layout-gap)">
+                  <StopIcon className="size-3" />
+                  Stop test
+                </span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                onClick={() => void playSample()}
+                variant="outline"
+                size="panel"
+                disabled={!canTest}
+              >
+                <span className="flex items-center gap-(--layout-gap)">
+                  <PlayIcon className="size-3" />
+                  Test
+                </span>
+              </Button>
+            )}
+          </div>
+          {isTesting && (
+            <Text as="p" variant="description" role="status">
+              {playing.phase === 'loading' ? 'Synthesizing…' : 'Playing…'}
+            </Text>
+          )}
+        </form>
+      )}
+
+      <VoiceImport model={model} />
     </SettingsChoiceGroup>
   );
 }
@@ -753,6 +796,37 @@ function engineWord(reading: EngineReading | null): string {
 }
 
 /** One engine's preparation action and exceptional detail, directly under its own row. */
+function preparationState(reading: EngineReading | null) {
+  const state = reading?.state ?? null;
+  const licenses = state?.licenses ?? [];
+  const licenseNames = licenses
+    .map((license) => license.license)
+    .filter(Boolean)
+    .join(', ');
+  const canPrepare =
+    reading !== null &&
+    !reading.absence &&
+    (state?.status === 'absent' || state?.status === 'failed' || !!reading.error);
+  return { state, licenses, licenseNames, canPrepare };
+}
+
+function EngineErrors({ reading }: { reading: EngineReading | null }) {
+  const state = reading?.state;
+  return (
+    <>
+      {reading?.absence && (
+        <Text as="p" variant="description">
+          {reading.absence.reasons?.length
+            ? reading.absence.reasons.join(' · ')
+            : 'This machine has no engine for this direction installed.'}
+        </Text>
+      )}
+      {state?.status === 'failed' && state.error && <Alert variant="destructive">{state.error}</Alert>}
+      {reading?.error && <Alert variant="destructive">{reading.error}</Alert>}
+    </>
+  );
+}
+
 function EngineProblem({
   engineName,
   reading,
@@ -767,31 +841,14 @@ function EngineProblem({
   // A model under terms nobody accepted yet asks first. The gateway lists those terms on
   // the state it answers, so the row can show them before the first byte downloads.
   const [isConfirming, setConfirming] = useState(false);
-  const state = reading?.state ?? null;
-  const licenses = state?.licenses ?? [];
-  const licenseNames = licenses
-    .map((license) => license.license)
-    .filter(Boolean)
-    .join(', ');
-  const canPrepare =
-    reading !== null &&
-    !reading.absence &&
-    (state?.status === 'absent' || state?.status === 'failed' || !!reading.error);
+  const { state, licenses, licenseNames, canPrepare } = preparationState(reading);
   if (!reading?.absence && !reading?.error && state?.status !== 'failed' && !canPrepare) {
     return null;
   }
   const isDownload = state?.status === 'absent';
   return (
     <div className="space-y-(--layout-sm) px-(--layout-gutter) py-(--layout-md)">
-      {reading?.absence && (
-        <Text as="p" variant="description">
-          {reading.absence.reasons?.length
-            ? reading.absence.reasons.join(' · ')
-            : 'This machine has no engine for this direction installed.'}
-        </Text>
-      )}
-      {state?.status === 'failed' && state.error && <Alert variant="destructive">{state.error}</Alert>}
-      {reading?.error && <Alert variant="destructive">{reading.error}</Alert>}
+      <EngineErrors reading={reading} />
       {canPrepare &&
         licenses.map((license) => (
           <LicenceNotice key={license.asset} notice={license.notice} licence={license.license} source={license.source_url} />
@@ -827,15 +884,17 @@ function EngineProblem({
  * engine. TTS puts this device's system engine in the same list as every engine the
  * machine advertised, so there is one choice instead of a separate reply-routing panel.
  */
-export function SpeechEnginesPanel({
-  client,
-  prefs,
-  onChange,
-}: {
+type SpeechEnginesPanelProps = {
   client: GatewayClient;
   prefs: SpeechPrefs;
   onChange: SaveSpeechPrefs;
-}) {
+};
+
+function useSpeechEngines({
+  client,
+  prefs,
+  onChange,
+}: SpeechEnginesPanelProps) {
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(() =>
     client.cachedCapabilities(),
   );
@@ -1085,6 +1144,204 @@ export function SpeechEnginesPanel({
       ? `This device · ${chosenDeviceVoice.label}`
       : 'This device';
 
+  return {
+    client, prefs, onChange, open, setOpen, listening, speaking, voices, busy, openTtsSettings, err,
+    playingDeviceVoice, cancelDeviceAudition, asrEngines, ttsEngines, asrEngine, chosenTtsEngine,
+    asrSave, ttsSave, deviceSave, rateSave, chooseDeviceSetting, choose, playDeviceVoice,
+    toggleTtsSettings, prepare, asrLabel, deviceList, voiceDownloadGuidance, chosenDeviceVoice,
+    ttsLabel,
+  };
+}
+
+type SpeechEnginesModel = ReturnType<typeof useSpeechEngines>;
+
+function ListeningEngines({ model }: { model: SpeechEnginesModel }) {
+  const { open, setOpen, listening, busy, asrEngines, asrEngine, asrSave, choose, prepare, asrLabel } = model;
+  return (
+    <div>
+      <SettingsDisclosure
+        icon={<MicIcon className="size-4" />}
+        label="Speech to text" status={asrSave.status}
+        value={asrLabel}
+        isOpen={open === 'asr'}
+        aria-controls="speech-asr-engines"
+        onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
+      />
+      <CollapsibleContent className="settings-expanded pl-(--layout-indent)" open={open === 'asr'} id="speech-asr-engines">
+        {asrEngines.length > 0 ? (
+          <SettingsItemList>
+            {asrEngines.map((engine) => {
+              const reading = listening[engine.id] ?? null;
+              return (
+                <div key={engine.id} className="grid">
+                  <ItemChoiceCell
+                    title={gatewayEngineLabel(engine)}
+                    sub={engineWord(reading)}
+                    selected={engine.id === asrEngine}
+                    isLeaf
+                    onClick={() => void choose('asr', engine.id)}
+                  />
+                  <EngineProblem
+                    engineName={gatewayEngineName(engine)}
+                    reading={reading}
+                    isBusy={busy === `asr:${engine.id}`}
+                    onPrepare={() => void prepare('asr', engine.id)}
+                  />
+                </div>
+              );
+            })}
+          </SettingsItemList>
+        ) : (
+          <>
+            <p className="px-(--layout-gutter) py-(--layout-lg)">
+              <Text variant="description">No ASR engine is registered on this machine.</Text>
+            </p>
+            <EngineProblem
+              engineName="ASR"
+              reading={listening[''] ?? null}
+              isBusy={false}
+              onPrepare={() => undefined}
+            />
+          </>
+        )}
+      </CollapsibleContent>
+    </div>
+  );
+}
+
+function DeviceSpeech({ model }: { model: SpeechEnginesModel }) {
+  const {
+    prefs, speaking, voices, openTtsSettings, playingDeviceVoice, cancelDeviceAudition, ttsEngines,
+    chosenTtsEngine, deviceSave, rateSave, chooseDeviceSetting, choose, playDeviceVoice,
+    toggleTtsSettings, deviceList, voiceDownloadGuidance, chosenDeviceVoice,
+  } = model;
+  return (
+    <div data-speech-engine="device" className="grid">
+      <SettingsChoiceDisclosure
+        title="This device"
+        sub={chosenDeviceVoice?.label ?? 'system TTS'}
+        isSelected={chosenTtsEngine === null}
+        isOpen={openTtsSettings.has('device')}
+        controls="speech-tts-settings-device"
+        onSelect={() => void choose('tts', null)}
+        onToggle={() => toggleTtsSettings('device')}
+      />
+      <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="settings-expanded grid">
+        {voices === null && (
+          <div className="px-(--layout-gutter) py-(--layout-lg)">
+            <Text as="p" variant="description">
+              Asking this device what it can speak in…
+            </Text>
+          </div>
+        )}
+        {voices !== null && voices.length === 0 && (
+          <div className="px-(--layout-gutter) py-(--layout-lg)">
+            <Text as="p" variant="description">
+              This device has no system TTS engine installed.
+            </Text>
+          </div>
+        )}
+        {voices !== null && voices.length > 0 && (
+          <SettingsChoiceGroup label="Voices" status={deviceSave.status} isNested>
+            <div className="grid grid-cols-1 gap-(--layout-pixel) bg-edge">
+              <ItemChoiceCell
+                title="System default"
+                sub="the voice this device prefers"
+                selected={prefs.deviceVoice === null}
+                isLeaf
+                leadingAction={{
+                  label:
+                    playingDeviceVoice === null
+                      ? 'Stop the sample of System default'
+                      : 'Play a sample of System default',
+                  icon:
+                    playingDeviceVoice === null ? (
+                      <StopIcon className="size-3" />
+                    ) : (
+                      <PlayIcon className="size-3" />
+                    ),
+                  onClick: () => {
+                    if (playingDeviceVoice === null) cancelDeviceAudition();
+                    else void playDeviceVoice(null);
+                  },
+                }}
+                onClick={() =>
+                  void chooseDeviceSetting(() => setSpeechDeviceVoice(null))
+                }
+              />
+              {deviceList.map((voice) => {
+                const isPlaying = playingDeviceVoice === voice.id;
+                return (
+                  <ItemChoiceCell
+                    key={voice.id}
+                    title={voice.label}
+                    sub={[voice.language, voice.isDefault ? 'device default' : null]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    selected={prefs.deviceVoice === voice.id}
+                    isLeaf
+                    leadingAction={{
+                      label: isPlaying
+                        ? `Stop the sample of ${voice.label}`
+                        : `Play a sample of ${voice.label}`,
+                      icon: isPlaying ? (
+                        <StopIcon className="size-3" />
+                      ) : (
+                        <PlayIcon className="size-3" />
+                      ),
+                      onClick: () => {
+                        if (isPlaying) cancelDeviceAudition();
+                        else void playDeviceVoice(voice.id);
+                      },
+                    }}
+                    onClick={() =>
+                      void chooseDeviceSetting(() => setSpeechDeviceVoice(voice.id))
+                    }
+                  />
+                );
+              })}
+            </div>
+            {voiceDownloadGuidance && (
+              <div className="px-(--layout-gutter) py-(--layout-section)">
+                <Text as="p" variant="description">
+                  {voiceDownloadGuidance}
+                </Text>
+              </div>
+            )}
+          </SettingsChoiceGroup>
+        )}
+        <SettingsChoiceGroup label="Speech rate" status={rateSave.status} isNested>
+          <div className="grid grid-cols-3 gap-(--layout-pixel) bg-edge">
+            {SPEECH_RATES.map((rate) => (
+              <ItemChoiceCell
+                key={rate}
+                title={`${rate}×`}
+                sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
+                selected={prefs.rate === rate}
+                onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate), rateSave)}
+              />
+            ))}
+          </div>
+        </SettingsChoiceGroup>
+        {ttsEngines.length === 0 && (
+          <EngineProblem
+            engineName="TTS"
+            reading={speaking[''] ?? null}
+            isBusy={false}
+            onPrepare={() => undefined}
+          />
+        )}
+      </CollapsibleContent>
+    </div>
+  );
+}
+
+export function SpeechEnginesPanel(props: SpeechEnginesPanelProps) {
+  const model = useSpeechEngines(props);
+  const {
+    client, prefs, onChange, open, setOpen, speaking, busy, openTtsSettings, err, ttsEngines,
+    chosenTtsEngine, ttsSave, choose, toggleTtsSettings, prepare, ttsLabel,
+  } = model;
   return (
     <div>
       {err && (
@@ -1092,54 +1349,7 @@ export function SpeechEnginesPanel({
           <Alert variant="destructive">{err}</Alert>
         </div>
       )}
-      <div>
-        <SettingsDisclosure
-          icon={<MicIcon className="size-4" />}
-          label="Speech to text" status={asrSave.status}
-          value={asrLabel}
-          isOpen={open === 'asr'}
-          aria-controls="speech-asr-engines"
-          onClick={() => setOpen((current) => (current === 'asr' ? null : 'asr'))}
-        />
-        <CollapsibleContent className="settings-expanded pl-(--layout-indent)" open={open === 'asr'} id="speech-asr-engines">
-          {asrEngines.length > 0 ? (
-            <SettingsItemList>
-              {asrEngines.map((engine) => {
-                const reading = listening[engine.id] ?? null;
-                return (
-                  <div key={engine.id} className="grid">
-                    <ItemChoiceCell
-                      title={gatewayEngineLabel(engine)}
-                      sub={engineWord(reading)}
-                      selected={engine.id === asrEngine}
-                      isLeaf
-                      onClick={() => void choose('asr', engine.id)}
-                    />
-                    <EngineProblem
-                      engineName={gatewayEngineName(engine)}
-                      reading={reading}
-                      isBusy={busy === `asr:${engine.id}`}
-                      onPrepare={() => void prepare('asr', engine.id)}
-                    />
-                  </div>
-                );
-              })}
-            </SettingsItemList>
-          ) : (
-            <>
-              <p className="px-(--layout-gutter) py-(--layout-lg)">
-                <Text variant="description">No ASR engine is registered on this machine.</Text>
-              </p>
-              <EngineProblem
-                engineName="ASR"
-                reading={listening[''] ?? null}
-                isBusy={false}
-                onPrepare={() => undefined}
-              />
-            </>
-          )}
-        </CollapsibleContent>
-      </div>
+      <ListeningEngines model={model} />
       <div>
         <SettingsDisclosure
           icon={<SpeakerIcon className="size-4" />}
@@ -1152,123 +1362,7 @@ export function SpeechEnginesPanel({
         <CollapsibleContent className="settings-expanded pl-(--layout-indent)" open={open === 'tts'} id="speech-tts-engines">
           <section role="group" aria-label="TTS engines" className="min-w-0">
             <SettingsItemList>
-              <div data-speech-engine="device" className="grid">
-                <SettingsChoiceDisclosure
-                  title="This device"
-                  sub={chosenDeviceVoice?.label ?? 'system TTS'}
-                  isSelected={chosenTtsEngine === null}
-                  isOpen={openTtsSettings.has('device')}
-                  controls="speech-tts-settings-device"
-                  onSelect={() => void choose('tts', null)}
-                  onToggle={() => toggleTtsSettings('device')}
-                />
-                <CollapsibleContent open={openTtsSettings.has('device')} id="speech-tts-settings-device" className="settings-expanded grid">
-                  {voices === null && (
-                    <div className="px-(--layout-gutter) py-(--layout-lg)">
-                      <Text as="p" variant="description">
-                        Asking this device what it can speak in…
-                      </Text>
-                    </div>
-                  )}
-                  {voices !== null && voices.length === 0 && (
-                    <div className="px-(--layout-gutter) py-(--layout-lg)">
-                      <Text as="p" variant="description">
-                        This device has no system TTS engine installed.
-                      </Text>
-                    </div>
-                  )}
-                  {voices !== null && voices.length > 0 && (
-                    <SettingsChoiceGroup label="Voices" status={deviceSave.status} isNested>
-                      <div className="grid grid-cols-1 gap-(--layout-pixel) bg-edge">
-                        <ItemChoiceCell
-                          title="System default"
-                          sub="the voice this device prefers"
-                          selected={prefs.deviceVoice === null}
-                          isLeaf
-                          leadingAction={{
-                            label:
-                              playingDeviceVoice === null
-                                ? 'Stop the sample of System default'
-                                : 'Play a sample of System default',
-                            icon:
-                              playingDeviceVoice === null ? (
-                                <StopIcon className="size-3" />
-                              ) : (
-                                <PlayIcon className="size-3" />
-                              ),
-                            onClick: () => {
-                              if (playingDeviceVoice === null) cancelDeviceAudition();
-                              else void playDeviceVoice(null);
-                            },
-                          }}
-                          onClick={() =>
-                            void chooseDeviceSetting(() => setSpeechDeviceVoice(null))
-                          }
-                        />
-                        {deviceList.map((voice) => {
-                          const isPlaying = playingDeviceVoice === voice.id;
-                          return (
-                            <ItemChoiceCell
-                              key={voice.id}
-                              title={voice.label}
-                              sub={[voice.language, voice.isDefault ? 'device default' : null]
-                                .filter(Boolean)
-                                .join(' · ')}
-                              selected={prefs.deviceVoice === voice.id}
-                              isLeaf
-                              leadingAction={{
-                                label: isPlaying
-                                  ? `Stop the sample of ${voice.label}`
-                                  : `Play a sample of ${voice.label}`,
-                                icon: isPlaying ? (
-                                  <StopIcon className="size-3" />
-                                ) : (
-                                  <PlayIcon className="size-3" />
-                                ),
-                                onClick: () => {
-                                  if (isPlaying) cancelDeviceAudition();
-                                  else void playDeviceVoice(voice.id);
-                                },
-                              }}
-                              onClick={() =>
-                                void chooseDeviceSetting(() => setSpeechDeviceVoice(voice.id))
-                              }
-                            />
-                          );
-                        })}
-                      </div>
-                      {voiceDownloadGuidance && (
-                        <div className="px-(--layout-gutter) py-(--layout-section)">
-                          <Text as="p" variant="description">
-                            {voiceDownloadGuidance}
-                          </Text>
-                        </div>
-                      )}
-                    </SettingsChoiceGroup>
-                  )}
-                  <SettingsChoiceGroup label="Speech rate" status={rateSave.status} isNested>
-                    <div className="grid grid-cols-3 gap-(--layout-pixel) bg-edge">
-                      {SPEECH_RATES.map((rate) => (
-                        <ItemChoiceCell
-                          key={rate}
-                          title={`${rate}×`}
-                          sub={SPEECH_RATE_WORDS[String(rate)] ?? 'speed'}
-                          selected={prefs.rate === rate}
-                          onClick={() => void chooseDeviceSetting(() => setSpeechRate(rate), rateSave)}
-                        />
-                      ))}
-                    </div>
-                  </SettingsChoiceGroup>
-                  {ttsEngines.length === 0 && (
-                    <EngineProblem
-                      engineName="TTS"
-                      reading={speaking[''] ?? null}
-                      isBusy={false}
-                      onPrepare={() => undefined}
-                    />
-                  )}
-                </CollapsibleContent>
-              </div>
+              <DeviceSpeech model={model} />
               {ttsEngines.map((engine) => {
                 const reading = speaking[engine.id] ?? null;
                 const isSelected = engine.id === chosenTtsEngine;

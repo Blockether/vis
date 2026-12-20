@@ -20,7 +20,7 @@ import {
   withSubmission,
 } from '../lib/app-view';
 import { onSettingChange, type GatewayClient } from '../lib/gateway';
-import { appFrameStep, appSurfaces, isAppSurfaceSetting, pressReveal, shownAppFrame, type AppReveal } from '../lib/app-surfaces';
+import { appFrameStep, appSurfaces, isAppSurfaceSetting, pressReveal, shownAppFrame, type AppFrame, type AppReveal } from '../lib/app-surfaces';
 import { foldGlobalAppView, globalAppStateWord } from '../lib/global-apps';
 import type { HumanInputValue } from '../lib/human-input';
 import { nestedLiveNodes, type LiveShortcut, type LiveView as LiveViewModel, type LiveNode } from '../lib/live-view';
@@ -612,24 +612,7 @@ export function AppSurface({
   const log = view?.log;
   const appLog = useAppLog(log, surface, isFramed);
 
-  const title = view?.title || fallbackTitle;
-  const state = !view
-    ? ''
-    : isAway
-      ? isConnectRefused
-        ? 'Disconnected'
-        : 'Connecting'
-      : sid === null
-        ? globalAppStateWord(view)
-        : appStateWord(view);
-  // The dot on the icon gives the state; the band names only an action result.
-  const dotState = view ? state : undefined;
-  const subtitle = view ? (
-    <span className="flex min-w-0 items-center gap-(--layout-gap)">
-      {/* A read-only app says why in its dot; an old refusal adds nothing. */}
-      <ActionStatus status={isReadOnly ? 'idle' : formStatus} isOnBand />
-    </span>
-  ) : undefined;
+  const { title, dotState, subtitle } = appHeading({ view, fallbackTitle, isAway, isConnectRefused, sid, isReadOnly, formStatus });
   const [bandSlot, setBandSlot] = useState<HTMLElement | null>(null);
   const legend = useMemo(() => (view ? legendShortcuts(shortcuts, view.nodes) : []), [shortcuts, view]);
   const footer =
@@ -637,54 +620,11 @@ export function AppSurface({
       <KeyLegend shortcuts={legend} nodes={view.nodes} lit={lit} onPress={press} />
     ) : undefined;
   const body = (
-    <div
-      ref={attachSurface}
-      tabIndex={-1}
-      className={`min-w-0 focus:outline-none ${isInline ? '' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain'}`}
-      data-app-surface={viewId}
-      onScroll={rememberScroll}
-      onKeyDown={(event) => {
-        if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey) return;
-        if (event.key.toLowerCase() === 'f' && (event.metaKey || event.ctrlKey)) {
-          const find = surface.current?.querySelector<HTMLButtonElement>('[data-diff-find]');
-          if (find) {
-            event.preventDefault();
-            event.stopPropagation();
-            find.click();
-          }
-        }
-      }}
-    >
-      <BandSlotContext value={bandSlot}>
-      <ReviewMemoryContext value={memoryKey}>
-        <ReviewPrefsContext value={prefsKey}>
-          {view ? (
-            <LiveViewPanel
-              view={view}
-              inDialog
-              isSettled={view.is_closed === true}
-              app={actions}
-              errors={fieldErrors}
-              onActivate={isReadOnly ? undefined : onActivate}
-              onSelect={isReadOnly ? undefined : onSelect}
-              onReorder={isReadOnly ? undefined : onReorder}
-              onChange={isReadOnly ? undefined : onChange}
-              onSubmit={isReadOnly ? undefined : onSubmit}
-              load={
-                sid === null
-                  ? undefined
-                  : (nodeId, from, limit, query) => client.liveViewLog(sid, viewId, nodeId, from, limit, query)
-              }
-            />
-          ) : (
-            <Text as="p" variant="description" role="status" className="px-(--layout-md) py-(--layout-lg) text-center">
-              {isMissing ? 'Cannot read this app.' : 'Loading…'}
-            </Text>
-          )}
-        </ReviewPrefsContext>
-      </ReviewMemoryContext>
-      </BandSlotContext>
-    </div>
+    <AppBody {...{
+      attachSurface, isInline, viewId, rememberScroll, surface, bandSlot, memoryKey, prefsKey, view,
+      actions, fieldErrors, isReadOnly, onActivate, onSelect, onReorder, onChange, onSubmit, sid, client,
+      isMissing,
+    }} />
   );
   const leave = closeLabel ?? `Close app ${title}`;
   const wrapsHeader = Boolean(view?.header?.length);
@@ -710,53 +650,10 @@ export function AppSurface({
     return (
       // Escape inside the app closes it, as it closes the dialog. An armed control
       // inside stops the key first.
-      <section
-        aria-label={title}
-        data-app-frame={viewId}
-        className={`app-header-container flex min-w-0 flex-col bg-panel ${isPane ? 'min-h-0 flex-1' : 'border border-edge-strong'}`}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && !event.defaultPrevented) {
-            event.preventDefault();
-            onClose();
-          }
-        }}
-      >
-        {isPane ? (
-          <DialogPaneHeader
-            title={title}
-            subtitle={subtitle}
-            leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="mx-(--layout-xs) size-4 shrink-0" /></>}
-            actions={bandActions}
-            wrapActions={wrapsHeader}
-            {...closeWith(backLabel ? undefined : onClose, leave)}
-          />
-        ) : (
-          <DialogHeader
-            title={title}
-            isTitleTruncated={!wrapsHeader}
-            subtitle={subtitle}
-            leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className={BAND_ICON} /></>}
-            actions={bandActions}
-            wrapActions={wrapsHeader}
-            {...closeWith(backLabel ? undefined : onClose, leave)}
-          />
-        )}
-        {/* In a pane the log takes at most half of the frame and scrolls; the app keeps the rest. */}
-        {logPanel && (
-          <div className={`border-t border-edge-strong ${isPane ? 'flex max-h-[50%] min-h-0 flex-col' : ''}`}>{logPanel}</div>
-        )}
-        {/* A pane header is light like the app, so the app meets it without a rule. */}
-        <div
-          className={`${isPane && !logPanel ? '' : 'border-t border-edge-strong'} ${isPane ? 'flex min-h-0 flex-1 flex-col' : ''}`}
-        >
-          {body}
-        </div>
-        {footer && (
-          <footer className="border-t border-edge-strong bg-panel-2 px-(--layout-lg) py-(--layout-sm) face-app type-caption text-dialog-hint">
-            {footer}
-          </footer>
-        )}
-      </section>
+      <FramedApp {...{
+        title, viewId, isPane, onClose, subtitle, backButton, view, dotState, bandActions, wrapsHeader,
+        backLabel, leave, logPanel, body, footer,
+      }} />
     );
   }
   return (
@@ -819,8 +716,7 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
 }) {
   const viewId = attachment.view_id ?? '';
   const name = appFallbackTitle(attachment.filename);
-  const [opened, setOpened] = useVisitState(JSON.stringify([client.base, sid, viewId, 'opened']), false);
-  const [isFull, setFull] = useVisitState(JSON.stringify([client.base, sid, viewId, 'full']), false);
+  const [savedFrame, rememberFrame] = useVisitState<AppFrame>(JSON.stringify([client.base, sid, viewId, 'frame']), 'row');
   // The session list knows where the app shows. A row outside it learns it from its read.
   const known = useContext(SessionAppViewsContext).find((one) => one.id === viewId);
   const [readInline, setReadInline] = useState<boolean | null>(null);
@@ -831,28 +727,24 @@ export const AppAttachmentRow = memo(function AppAttachmentRow({
   // A disconnected app does not open again when the transcript comes back. The first
   // list read of the session decides, because the held list can be old.
   const isAppsRead = useContext(SessionAppsReadContext);
-  const [isRestoring, setRestoring] = useState(opened);
-  const isRestoreRefused = isRestoring && !isOpenable;
+  const [restored, setRestored] = useState(savedFrame === 'row');
+  const refused = !restored && !isOpenable;
+  if (!restored && isAppsRead && !refused) setRestored(true);
   useEffect(() => {
-    if (!isRestoring) return;
-    if (isRestoreRefused) {
-      setOpened(false);
-      setFull(false);
-      setRestoring(false);
-    } else if (isAppsRead) setRestoring(false);
-  }, [isRestoring, isRestoreRefused, isAppsRead, setOpened, setFull]);
-  const frame = shownAppFrame(opened && !isRestoreRefused ? (isFull ? 'full' : 'inline') : 'row', inline);
+    if (refused) rememberFrame('row');
+  }, [refused, rememberFrame]);
+  const frame = shownAppFrame(refused ? 'row' : savedFrame, inline);
   const go = useCallback(
     (step: 'open' | 'full' | 'escape' | 'close') => {
       if (step === 'open' && !isOpenable) return;
       const next = appFrameStep(frame, step, inline);
-      setOpened(next !== 'row');
-      setFull(next === 'full');
+      setRestored(true);
+      rememberFrame(next);
       // The app replaces its row, so a close gives the focus to the row that comes back.
       if (next === 'row')
         requestAnimationFrame(() => place.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }));
     },
-    [frame, inline, isOpenable, setOpened, setFull],
+    [frame, inline, isOpenable, rememberFrame],
   );
   const open = useCallback(() => go('open'), [go]);
   const onView = useCallback((view: LiveViewModel) => setReadInline(appSurfaces(view).inline), [setReadInline]);
@@ -965,5 +857,180 @@ export function AppsListDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function appHeading({ view, fallbackTitle, isAway, isConnectRefused, sid, isReadOnly, formStatus }: {
+  view: LiveViewModel | null;
+  fallbackTitle: string;
+  isAway: boolean;
+  isConnectRefused: boolean;
+  sid: string | null;
+  isReadOnly: boolean;
+  formStatus: "idle" | "saving" | "saved" | "offline" | "conflict" | "stale" | "closed" | "invalid" | "unbound" | "disconnected" | "failed";
+}) {
+  const title = view?.title || fallbackTitle;
+  const state = !view
+    ? ''
+    : isAway
+      ? isConnectRefused
+        ? 'Disconnected'
+        : 'Connecting'
+      : sid === null
+        ? globalAppStateWord(view)
+        : appStateWord(view);
+  // The dot on the icon gives the state; the band names only an action result.
+  const dotState = view ? state : undefined;
+  const subtitle = view ? (
+    <span className="flex min-w-0 items-center gap-(--layout-gap)">
+      {/* A read-only app says why in its dot; an old refusal adds nothing. */}
+      <ActionStatus status={isReadOnly ? 'idle' : formStatus} isOnBand />
+    </span>
+  ) : undefined;
+  return { title, dotState, subtitle };
+}
+
+function AppBody({
+  attachSurface, isInline, viewId, rememberScroll, surface, bandSlot, memoryKey, prefsKey, view,
+  actions, fieldErrors, isReadOnly, onActivate, onSelect, onReorder, onChange, onSubmit, sid, client,
+  isMissing,
+}: {
+  attachSurface: (node: HTMLDivElement | null) => void;
+  isInline: boolean;
+  viewId: string;
+  rememberScroll: () => void;
+  surface: React.RefObject<HTMLDivElement | null>;
+  bandSlot: HTMLElement | null;
+  memoryKey: string;
+  prefsKey: string | null;
+  view: LiveViewModel | null;
+  actions: AppNodeActions | undefined;
+  fieldErrors: Readonly<Record<string, string>>;
+  isReadOnly: boolean;
+  onActivate: (nodeId: string, copy?: ViewCopy) => Promise<void>;
+  onSelect: (nodeId: string, itemIds: string[]) => void;
+  onReorder: (action: ViewReorderAction) => void;
+  onChange: (nodeId: string, value: HumanInputValue) => Promise<number | undefined>;
+  onSubmit: (nodeId: string, values: Record<string, HumanInputValue>) => Promise<void>;
+  sid: string | null;
+  client: GatewayClient;
+  isMissing: boolean;
+}) {
+  return (
+    <div
+      ref={attachSurface}
+      tabIndex={-1}
+      className={`min-w-0 focus:outline-none ${isInline ? '' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain'}`}
+      data-app-surface={viewId}
+      onScroll={rememberScroll}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey) return;
+        if (event.key.toLowerCase() === 'f' && (event.metaKey || event.ctrlKey)) {
+          const find = surface.current?.querySelector<HTMLButtonElement>('[data-diff-find]');
+          if (find) {
+            event.preventDefault();
+            event.stopPropagation();
+            find.click();
+          }
+        }
+      }}
+    >
+      <BandSlotContext value={bandSlot}>
+      <ReviewMemoryContext value={memoryKey}>
+        <ReviewPrefsContext value={prefsKey}>
+          {view ? (
+            <LiveViewPanel
+              view={view}
+              inDialog
+              isSettled={view.is_closed === true}
+              app={actions}
+              errors={fieldErrors}
+              {...(isReadOnly ? {} : { onActivate, onSelect, onReorder, onChange, onSubmit })}
+              load={
+                sid === null
+                  ? undefined
+                  : (nodeId, from, limit, query) => client.liveViewLog(sid, viewId, nodeId, from, limit, query)
+              }
+            />
+          ) : (
+            <Text as="p" variant="description" role="status" className="px-(--layout-md) py-(--layout-lg) text-center">
+              {isMissing ? 'Cannot read this app.' : 'Loading…'}
+            </Text>
+          )}
+        </ReviewPrefsContext>
+      </ReviewMemoryContext>
+      </BandSlotContext>
+    </div>
+  );
+}
+
+function FramedApp({
+  title, viewId, isPane, onClose, subtitle, backButton, view, dotState, bandActions, wrapsHeader,
+  backLabel, leave, logPanel, body, footer,
+}: {
+  title: string;
+  viewId: string;
+  isPane: boolean;
+  onClose: () => void;
+  subtitle: React.JSX.Element | undefined;
+  backButton: React.JSX.Element | undefined;
+  view: LiveViewModel | null;
+  dotState: string | undefined;
+  bandActions: React.JSX.Element;
+  wrapsHeader: boolean;
+  backLabel: string | undefined;
+  leave: string;
+  logPanel: React.JSX.Element | null;
+  body: React.JSX.Element;
+  footer: React.JSX.Element | undefined;
+}) {
+  return (
+    <section
+      aria-label={title}
+      data-app-frame={viewId}
+      className={`app-header-container flex min-w-0 flex-col bg-panel ${isPane ? 'min-h-0 flex-1' : 'border border-edge-strong'}`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      {isPane ? (
+        <DialogPaneHeader
+          title={title}
+          subtitle={subtitle}
+          leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className="mx-(--layout-xs) size-4 shrink-0" /></>}
+          actions={bandActions}
+          wrapActions={wrapsHeader}
+          {...closeWith(backLabel ? undefined : onClose, leave)}
+        />
+      ) : (
+        <DialogHeader
+          title={title}
+          isTitleTruncated={!wrapsHeader}
+          subtitle={subtitle}
+          leading={<>{backButton}<AppMark icon={view?.icon} state={dotState} className={BAND_ICON} /></>}
+          actions={bandActions}
+          wrapActions={wrapsHeader}
+          {...closeWith(backLabel ? undefined : onClose, leave)}
+        />
+      )}
+      {/* In a pane the log takes at most half of the frame and scrolls; the app keeps the rest. */}
+      {logPanel && (
+        <div className={`border-t border-edge-strong ${isPane ? 'flex max-h-[50%] min-h-0 flex-col' : ''}`}>{logPanel}</div>
+      )}
+      {/* A pane header is light like the app, so the app meets it without a rule. */}
+      <div
+        className={`${isPane && !logPanel ? '' : 'border-t border-edge-strong'} ${isPane ? 'flex min-h-0 flex-1 flex-col' : ''}`}
+      >
+        {body}
+      </div>
+      {footer && (
+        <footer className="border-t border-edge-strong bg-panel-2 px-(--layout-lg) py-(--layout-sm) face-app type-caption text-dialog-hint">
+          {footer}
+        </footer>
+      )}
+    </section>
   );
 }
