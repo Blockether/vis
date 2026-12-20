@@ -16,6 +16,8 @@ use vis_gateway_server::{
 
 #[path = "upgrade/clients.rs"]
 mod clients;
+#[path = "upgrade/settings.rs"]
+mod settings;
 
 struct Trial<'a> {
     migration: Migration<'a>,
@@ -201,6 +203,12 @@ fn rehearse(prior: Option<&Path>) {
         Some(bin) => super::isolated_cli(&root, bin),
         None => super::cli(&root),
     };
+    settings::invalid(&project, original);
+    if prior.is_some() {
+        settings::invalid(&project, || super::cli(&root));
+    }
+    settings::install(&project);
+    settings::alias(&project, original());
     let (daemon, port) = super::start_command(original(), &test.root, &project);
     test.daemon = Some(daemon);
     let pid = ensure(port)["id"].as_str().unwrap().to_owned();
@@ -218,6 +226,8 @@ fn rehearse(prior: Option<&Path>) {
     };
     let gid = create("Original", "blue");
     let empty = create("Empty", "green");
+    settings::set_override(port, &gid);
+    settings::unchanged(&project);
     let archived = create("Archived", "amber");
     send_json(
         port,
@@ -235,6 +245,9 @@ fn rehearse(prior: Option<&Path>) {
     );
     let sid = session["id"].as_str().unwrap();
     let check = |port| {
+        settings::check(port, &gid, true);
+        settings::check(port, &empty, false);
+        settings::unchanged(&project);
         let saved = send_json(
             port,
             "GET",
@@ -279,6 +292,9 @@ fn rehearse(prior: Option<&Path>) {
     };
     check(port);
     stop(&mut test);
+    let token_digest = legacy_access(&mut test, &project, sid, original());
+    settings::unchanged(&project);
+    settings::alias(&project, super::cli(&root));
     // These slots cannot be opened as files. Local navigation must still work.
     let unavailable =
         ["identity.sealed", "installation.pins", "activation.pending"].map(|name| home.join(name));
@@ -287,13 +303,30 @@ fn rehearse(prior: Option<&Path>) {
     }
     let (daemon, port) = start_ready(&test.root, &project);
     test.daemon = Some(daemon);
+    settings::save_awake(port);
     check(port);
     stop(&mut test);
     for path in unavailable {
         fs::remove_dir(path).unwrap();
     }
     assert!(fs::read_dir(&owner).unwrap().next().is_none());
-    let token_digest = legacy_access(&mut test, &project, sid, original());
+    if prior.is_some() {
+        settings::alias(&project, original());
+        let version = original()
+            .current_dir(&project)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(version.status.success());
+        if String::from_utf8_lossy(&version.stdout).trim() == "vis-agent 1.9.0" {
+            settings::refuses_newer_store(&mut test, &project, original());
+        } else {
+            let (daemon, port) = super::start_command(original(), &test.root, &project);
+            test.daemon = Some(daemon);
+            check(port);
+            stop(&mut test);
+        }
+    }
     let pending = home.join("activation.pending");
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
     let pins = home.join("installation.pins");
@@ -326,6 +359,7 @@ fn rehearse(prior: Option<&Path>) {
         if interrupted {
             assert!(staged().is_empty());
             assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
+            settings::unchanged(&project);
             assert_eq!(staged().len(), 1);
             assert!(trial(&mut host, false).is_err());
             // Rebuild from the same frozen database and slots, without the
@@ -336,6 +370,7 @@ fn rehearse(prior: Option<&Path>) {
             fs::rename(&token_path, &saved).unwrap();
             fs::remove_file(&path).unwrap();
             assert_eq!(trial(&mut host, true), Err(StoreError::Locked));
+            settings::unchanged(&project);
             assert_eq!(staged(), std::slice::from_ref(&path));
             assert_eq!(vis_codec::etag::sha256(&fs::read(path).unwrap()), digest);
             fs::rename(saved, &token_path).unwrap();
@@ -346,6 +381,7 @@ fn rehearse(prior: Option<&Path>) {
         let before = interrupted.then(snapshot);
         let (daemon, port) = start_ready(&test.root, &project);
         test.daemon = Some(daemon);
+        settings::awake(port, true);
         check(port);
         stop(&mut test);
         assert!(!pins.exists());
@@ -380,6 +416,7 @@ fn rehearse(prior: Option<&Path>) {
     fs::remove_dir(&project).unwrap();
     fs::rename(&saved_project, &project).unwrap();
     let committed = trial(&mut host, true).unwrap();
+    settings::unchanged(&project);
     assert_eq!(trial(&mut host, false), Ok(committed));
     assert_eq!(trial(&mut host, true), Ok(committed));
     assert_eq!(staged().len(), 1);
@@ -425,4 +462,5 @@ fn rehearse(prior: Option<&Path>) {
     assert!(trial(&mut host, true).is_err());
     assert!(!path.exists());
     assert_eq!(history(), frozen);
+    settings::unchanged(&project);
 }
