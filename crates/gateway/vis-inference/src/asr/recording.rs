@@ -49,3 +49,22 @@ impl Recording<'_> {
         Ok(spans)
     }
 }
+
+#[test]
+fn read_boundaries_do_not_move_pause_or_energy_cuts() {
+    let rate = super::RATE as usize;
+    let mut pcm = vec![0.2; 103 * rate];
+    for second in [19, 38, 60, 94] {
+        pcm[second * rate..(second + 1) * rate].fill(0.);
+    }
+    let offset = 1234;
+    let expected = vis_inference_c::split(&pcm[offset..], f32::from(WINDOW_S))
+        .unwrap()
+        .into_iter()
+        .map(|r| r.start + offset..r.end + offset)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        Recording::Pcm(&pcm).split(offset..pcm.len()).unwrap(),
+        expected
+    );
+}

@@ -880,6 +880,46 @@ mod tests {
     }
 
     #[test]
+    fn wav_after_an_hour_keeps_the_file_clock() {
+        use std::io::{Seek, SeekFrom, Write};
+        let scratch = crate::assets::Scratch(std::env::temp_dir().join(crate::nonce().unwrap()));
+        std::fs::create_dir(&scratch.0).unwrap();
+        let path = scratch.0.join("long.wav");
+        let start = vis_inference_c::MAX_SAMPLES + RATE as usize;
+        let end = start + RATE as usize;
+        let bytes = u32::try_from(end * 2).unwrap();
+        let mut header = crate::speech::wav(RATE, &[]).unwrap().bytes;
+        header[4..8].copy_from_slice(&(bytes + 36).to_le_bytes());
+        header[40..44].copy_from_slice(&bytes.to_le_bytes());
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&header).unwrap();
+        file.seek(SeekFrom::Start(44 + u64::from(bytes) - 2))
+            .unwrap();
+        file.write_all(&16384i16.to_le_bytes()).unwrap();
+        drop(file);
+        let mut wav = vis_inference_c::Wav::open(&path).unwrap();
+        assert_eq!(wav.sample_count(), end);
+        assert_eq!(wav.read(end - 2..end).unwrap(), [0., 0.5]);
+        let row = decode(
+            Recording::Wav(wav),
+            std::slice::from_ref(&(start..end)),
+            context(),
+            |part| {
+                assert_eq!(part.len(), RATE as usize);
+                assert_eq!(part.last(), Some(&0.5));
+                Ok("Tak.".into())
+            },
+            |_| panic!("unexpected retry"),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            row,
+            crate::transcript::render_timed(&[(3601., 3602., "Tak.".into())])
+        );
+    }
+
+    #[test]
     fn no_retry_on_silence_long_audio_or_success() {
         for (samples, value, reply) in [(16_000, 0., ""), (96_000, 0.1, ""), (16_000, 0.1, "Tak.")]
         {
