@@ -29,6 +29,20 @@ function openFirstRead() {
   return { row, content: screen.getByText('Read result 1-1') };
 }
 
+it('mounts only the row heading until the reader opens its details', () => {
+  const activity = page(ids[0]);
+  delete activity.history;
+  const { container } = render(<ActivityPanel inline activity={{ ...activity, rows: activity.rows.slice(0, 1) }} />);
+  const row = container.querySelector('[data-activity-row]')!;
+  expect(screen.queryByText('Read result 1-1')).toBeNull();
+  expect(container.querySelector('[data-slot="collapsible-content"]')).toBeNull();
+  const button = row.querySelector('button')!;
+  fireEvent.click(button);
+  expect(screen.getByText('Read result 1-1')).toBeVisible();
+  fireEvent.click(button);
+  expect(screen.queryByText('Read result 1-1')).toBeNull();
+});
+
 it('retains group, row and content nodes across live history revisions', () => {
   const activity = page(ids[0]);
   const view = render(<ActivityPanel activity={activity} />);

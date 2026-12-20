@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
 import { tallySum } from '../lib/view-detail';
 import { iconSize } from './ui/classes';
@@ -10,7 +11,7 @@ import { Fragment, useContext, useEffect, useEffectEvent, useMemo, useState } fr
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { MARK_INK, TONE_WORD } from '../lib/view-ink';
-import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
+import { InlineMarkdown, Markdown, SyntaxCodeBlock, transcriptEnterClass } from './ChatContent';
 import { InlineButton, LoadMore } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
@@ -78,7 +79,7 @@ function activityStepHeadline(row: ActivityRow): string {
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
 
 // Activity and test counts share the same right-aligned columns.
-const countPair = 'inline-flex items-center gap-0.5 type-compact-control emphasis-regular spacing-default figures-table';
+const countPair = 'inline-flex items-center gap-(--layout-hairline) type-compact-control emphasis-regular spacing-default figures-table';
 function CountNumber({ value }: { value: string }) {
   return <span data-count-digits={value.length} className="text-right">{value}</span>;
 }
@@ -1360,11 +1361,11 @@ function ActivityStep({
       {!open && running && terminal && terminal.lines.length > 0 && (
         <ActivityTerminal block={terminal} tail={ACTIVITY_TERMINAL_TAIL} />
       )}
-      <CollapsibleContent open={open}>
-        {() => (
+      {open && (
+        <div className={`overflow-clip ${transcriptEnterClass}`}>
           <StepBody row={row} step={step} depth={depth} />
-        )}
-      </CollapsibleContent>
+        </div>
+      )}
     </li>
   );
 }
@@ -1547,6 +1548,20 @@ function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow
   );
 }
 
+function groupListClass(group: OperationGroup, singleton: boolean) {
+  if (singleton) return 'min-w-0';
+  return cn('min-w-0', group.language === 'tests' && 'divide-y-0 [&>li]:border-0', transcriptEnterClass);
+}
+
+function groupsByArgument(group: OperationGroup) {
+  // A single call already has the first invocation id used by argumentGroups.
+  // Keep the keyed group so a later repeat preserves the open step.
+  if (group.rows.length === 1) return [group];
+  return argumentGroups(mergePatchRows(mergeReadRows(group.rows))).map(({ id, rows }) => ({
+    id, rows, label: activityStepObject(rows[0]) || group.label,
+  }));
+}
+
 function ActivityGroup({
   group,
   parent,
@@ -1557,7 +1572,7 @@ function ActivityGroup({
   onStepToggle?: (open: boolean) => void;
 }) {
   const repeated = parent !== undefined;
-  const { groupLabel, singleton, lone } = groupHeading(group, parent);
+  const { groupLabel, singleton, lone, title, logos, groupId, argumentsId } = groupHeading(group, parent);
   // EVERY GROUP OPENS SHUT. A panel that opens half unfolded — these rows showing, their
   // neighbours counted — hands the reader a shape nobody chose; it is only the order the rows
   // happened to arrive in. A lone row has no head of its own to press, so it carries the press
@@ -1570,16 +1585,12 @@ function ActivityGroup({
       }
     : undefined;
   const expanded = singleton || open;
-  const logos = group.language
-    ? [...new Set(group.rows.map((row) => row.operation.split('.')[0]))] : [];
-  const useLogos = logos.length > 0 && logos.every((lang) => logosByLanguage.has(lang));
-  const title = lone ? group.label : `${group.label} ×${group.rows.length}`;
   // Even live steps stay folded: the group's tally already reports running work.
   return (
     <li
       className={repeated ? 'min-w-0' : 'relative min-w-0 py-(--layout-hairline) pl-(--layout-xxl)'}
-      data-activity-group={!singleton && !repeated ? group.id : undefined}
-      data-activity-arguments={!singleton && repeated ? group.id : undefined}
+      data-activity-group={groupId}
+      data-activity-arguments={argumentsId}
     >
       {!repeated && (
         <span aria-hidden="true" className="pointer-events-none absolute top-[7px] left-0 flex size-3.5 items-center bg-ink">
@@ -1596,7 +1607,7 @@ function ActivityGroup({
           tally={<GroupTally group={group} lone={lone} />}
           onClick={() => setOpen((value) => !value)}
         >
-          {useLogos ? <>
+          {logos ? <>
             <span className="sr-only">{title}</span>
             <span aria-hidden="true" className="flex items-center gap-(--layout-xs) emphasis-heading">
               {group.label.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
@@ -1605,28 +1616,25 @@ function ActivityGroup({
           </> : <span className="min-w-0 break-words emphasis-heading">{title}</span>}
         </CollapsibleTrigger>
       )}
-      <CollapsibleContent open={expanded}>{() => (
+      {expanded && (
         <ol
-          className={group.language === 'tests' ? 'min-w-0 divide-y-0 [&>li]:border-0' : 'min-w-0'}
+          className={groupListClass(group, singleton)}
           aria-label={singleton ? undefined : `${title} operations`}
         >
           {repeated || group.language
             ? group.rows.map((row) => (
                 <ActivityStep key={row.id} row={row} groupLabel={groupLabel} onToggle={remember} />
               ))
-            : argumentGroups(mergePatchRows(mergeReadRows(group.rows))).map((argumentsGroup) => (
+            : groupsByArgument(group).map((argumentsGroup) => (
                 <ActivityGroup
                   key={argumentsGroup.id}
-                  group={{
-                    ...argumentsGroup,
-                    label: activityStepObject(argumentsGroup.rows[0]) || group.label,
-                  }}
+                  group={argumentsGroup}
                   onStepToggle={remember}
                   parent={group}
                 />
               ))}
         </ol>
-      )}</CollapsibleContent>
+      )}
     </li>
   );
 }
@@ -1846,7 +1854,7 @@ export function ActivityPanel({
     (activity) =>
       activity.history && (activity.history.after > 0 || activity.history.next_after !== null),
   );
-  const tally = activityHeadingParts(activity, total, partial, counted);
+  const tally = inline && !partial ? [] : activityHeadingParts(activity, total, partial, counted);
   return (
     <section className="isolate min-w-0" aria-live="off" data-activity-axis>
       {inline ? (
@@ -1889,5 +1897,14 @@ function groupHeading(group: OperationGroup, parent?: OperationGroup) {
   const groupLabel = operation.rows.length > 1 || operation.language ? operation.label : undefined;
   const singleton = group.rows.length === 1 && !group.language;
   const lone = group.language && group.rows.length === 1 ? group.rows[0] : undefined;
-  return { groupLabel, singleton, lone };
+  if (singleton) return { groupLabel, singleton, lone };
+  const title = lone ? group.label : `${group.label} ×${group.rows.length}`;
+  const languages = group.language
+    ? [...new Set(group.rows.map((row) => row.operation.split('.')[0]))] : [];
+  return {
+    groupLabel, singleton, lone, title,
+    logos: languages.length && languages.every((lang) => logosByLanguage.has(lang)) ? languages : undefined,
+    groupId: parent ? undefined : group.id,
+    argumentsId: parent ? group.id : undefined,
+  };
 }
