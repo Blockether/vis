@@ -492,14 +492,15 @@ it('streams each microphone sample once while a slow preview is pending', async 
   expect((await tail).size).toBe(44 + 2 * (15360 + 8000 + 9600));
 });
 
-it('settles a streaming phrase at its pause before previewing the next sentence', async () => {
+it('keeps a short tail with its phrase until the next sentence is established', async () => {
   const feed = dictationAudio();
   const onSegment = vi.fn(async (_wav: Blob) => {});
   const recording = await startWavRecording({ onSegment, onStream: async () => {} });
   feed(2.9);
   feed(0.32, 0);
-  expect(onSegment).toHaveBeenCalledOnce();
+  expect(onSegment).not.toHaveBeenCalled();
   feed(1.25);
+  expect(onSegment).toHaveBeenCalledOnce();
   const tail = recording.stop();
   feed(0.5);
   const sent = onSegment.mock.calls[0][0].size - 44;

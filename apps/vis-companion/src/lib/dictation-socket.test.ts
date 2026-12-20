@@ -48,3 +48,11 @@ it('does not reopen or replay acknowledged samples after a disconnect', async ()
   expect(audio).toEqual([7]);
   expect(open).toHaveBeenCalledOnce();
 });
+
+it('opens before the first frame and releases an unused connection', async () => {
+  const { audio, open, socket, stream } = setup();
+  expect(open).toHaveBeenCalledOnce();
+  stream.close();
+  await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce());
+  expect(audio).toEqual([]);
+});

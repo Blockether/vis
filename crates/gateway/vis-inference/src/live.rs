@@ -30,7 +30,43 @@ struct State {
     previews: std::collections::HashMap<String, Preview>,
 }
 
+// Align only the preview decoder. The socket and final keep the original PCM
+// and offsets. Bound the wait for quiet speakers to two seconds.
+#[derive(Default)]
+struct PreviewStart {
+    pending: Vec<i16>,
+    started: bool,
+}
+
+impl PreviewStart {
+    fn push(&mut self, pcm: &[i16]) -> Vec<i16> {
+        if self.started {
+            return pcm.to_vec();
+        }
+        let limit = 2 * asr::RATE as usize;
+        let attack = pcm
+            .iter()
+            .take(limit - self.pending.len())
+            .position(|v| v.unsigned_abs() >= 820)
+            .map(|index| self.pending.len() + index);
+        self.pending.extend_from_slice(pcm);
+        if attack.is_none() && self.pending.len() < limit {
+            return Vec::new();
+        }
+        self.started = true;
+        let mut samples = std::mem::take(&mut self.pending);
+        if let Some(start) = attack {
+            let window = asr::LIVE_CHUNK_MS as usize * asr::RATE as usize / 1000;
+            let pad = (window + window / 2 - start % window) % window;
+            samples.resize(samples.len() + pad, 0);
+            samples.rotate_right(pad);
+        }
+        samples
+    }
+}
+
 struct Preview {
+    start: PreviewStart,
     // Pause detection can cut behind the most recent preview. Keep a few
     // text checkpoints so the next phrase never leaks into this final.
     checkpoints: std::collections::VecDeque<(usize, String)>,
@@ -159,6 +195,7 @@ impl Decoder {
             state.previews.insert(
                 id.clone(),
                 Preview {
+                    start: PreviewStart::default(),
                     checkpoints: Default::default(),
                     stream,
                     next: 0,
@@ -173,11 +210,15 @@ impl Decoder {
         if preview.next != offset {
             return Err("Out-of-order dictation audio".into());
         }
-        let samples = pcm
-            .iter()
-            .map(|&v| f32::from(v) / 32768.)
+        let samples = preview
+            .start
+            .push(pcm)
+            .into_iter()
+            .map(|v| f32::from(v) / 32768.)
             .collect::<Vec<_>>();
-        preview.stream.feed(&samples).map_err(|e| e.to_string())?;
+        if !samples.is_empty() {
+            preview.stream.feed(&samples).map_err(|e| e.to_string())?;
+        }
         preview.next += pcm.len();
         preview.used = Instant::now();
         let text = preview.stream.text().trim().to_owned();
@@ -377,4 +418,21 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     assert!(feed("first", 10240).is_err());
     decoder.sweep(Instant::now() + Duration::from_secs(31), None, false);
     assert!(feed("six", 5120).is_err());
+}
+
+#[test]
+fn preview_aligns_the_first_attack_without_losing_soft_samples() {
+    for lead in [0, 1203, 5320, 19210] {
+        let mut input = vec![40_i16; lead];
+        input.extend([1100, 900, 850, -512]);
+        let mut align = PreviewStart::default();
+        let mut actual = Vec::new();
+        for part in input.chunks(1103) {
+            actual.extend(align.push(part));
+        }
+        let attack = actual.iter().position(|&x| x == 1100).unwrap();
+        assert_eq!(attack % 5120, 2560);
+        assert!(actual.ends_with(&input));
+        assert_eq!(align.push(&[11, 12]), [11, 12]);
+    }
 }

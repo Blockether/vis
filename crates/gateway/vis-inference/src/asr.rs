@@ -15,7 +15,7 @@ pub(crate) const FILE: &str = "gigaam-multilingual-v2.q8.tstt";
 pub(crate) const RATE: u32 = vis_inference_c::SAMPLE_RATE;
 /// Live audio arrives at the voice wire rate (`contract/schema/voice.json`).
 pub(crate) const LIVE_RATE: u32 = 24_000;
-const LIVE_CHUNK_MS: u32 = 320;
+pub(crate) const LIVE_CHUNK_MS: u32 = 320;
 /// Offline retries use the wider context and alignment they were tuned for.
 const RETRY_CHUNK_MS: u32 = 640;
 /// Longest window of one full-context decode; attention cost grows with its square.
@@ -360,13 +360,39 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
+// A short last breath can change the reading of a fast sentence before
+// it. Locate the first 300 ms pause with less than a second of speech left.
+fn before_short_tail(pcm: &[f32]) -> Option<&[f32]> {
+    if !(2300 * MS..=6000 * MS).contains(&pcm.len()) {
+        return None;
+    }
+    let frame = 20 * MS;
+    let energy = |part: &[f32]| part.iter().map(|x| x * x).sum::<f32>();
+    let quiet = energy(pcm) * 0.01 * frame as f32 / pcm.len() as f32;
+    let mut run = 0;
+    for (i, part) in pcm.chunks_exact(frame).enumerate() {
+        run = if energy(part) <= quiet { run + 1 } else { 0 };
+        if run == 15 && i >= 107 {
+            let tail = pcm[(i + 1) * frame..]
+                .chunks_exact(frame)
+                .filter(|chunk| energy(chunk) > quiet)
+                .take(50)
+                .count();
+            if (1..50).contains(&tail) {
+                return Some(&pcm[..(i - 7) * frame]);
+            }
+        }
+    }
+    None
+}
+
 // A complete preview can expose a truncated final. Shift its frame boundaries
 // once, using the same PCM. Keep the original unless two preview words agree.
 pub(crate) fn recover_short_final(
     preview: &str,
     text: &str,
     pcm: &[f32],
-    retry: impl FnOnce(&[f32]) -> Option<String>,
+    mut retry: impl FnMut(&[f32]) -> Option<String>,
 ) -> Option<String> {
     // A preview can stop mid-word yet still contain a whole clause that
     // precedes the final. Compare the overlap before applying the length gate.
@@ -402,6 +428,35 @@ pub(crate) fn recover_short_final(
                     .iter()
                     .filter(|w| w.contains(char::is_numeric))))
         .then_some(alternative);
+    }
+    if let Some(prefix) = before_short_tail(pcm) {
+        // Never substitute a prefix for the full reading. The only allowed
+        // change here is a single adjacent repetition of an existing word.
+        if count * 350 * MS >= prefix.len()
+            && !adds_repeat(preview, text)
+            && let Some(candidate) = retry(prefix)
+            && adds_repeat(text, &candidate)
+        {
+            return Some(candidate);
+        }
+        // A truncated final needs independent support from the preview.
+        if seen >= count + 2 && seen * 2 >= count * 3 {
+            let mut padded = vec![0.; 500 * MS];
+            padded.extend_from_slice(prefix);
+            if let Some(candidate) = retry(&padded) {
+                let restored = tokens(&candidate);
+                if restored.len() >= seen
+                    && restored.starts_with(&live[..2])
+                    && complete
+                        .iter()
+                        .filter(|w| w.contains(char::is_numeric))
+                        .eq(restored.iter().filter(|w| w.contains(char::is_numeric)))
+                    && live.iter().filter(|w| restored.contains(w)).count() * 3 >= seen * 2
+                {
+                    return Some(candidate);
+                }
+            }
+        }
     }
     if seen < count + 2 || seen * 2 < count * 3 {
         return None;
@@ -1167,6 +1222,35 @@ mod tests {
                 "{name}: {final_text}"
             );
         }
+    }
+
+    #[test]
+    fn short_tail_rechecks_the_fast_phrase_without_replacing_other_words() {
+        let mut pcm = vec![0.1; 3000 * MS];
+        pcm.extend(vec![0.; 400 * MS]);
+        pcm.extend(vec![0.1; 300 * MS]);
+        let text = "One two three four five six seven eight nine ten";
+        let repeat = "One two three four five five six seven eight nine ten";
+        let recover = |candidate: &str| {
+            recover_short_final(text, text, &pcm, |part| {
+                assert_eq!(part, &pcm[..3140 * MS]);
+                Some(candidate.into())
+            })
+        };
+        assert_eq!(recover(repeat).as_deref(), Some(repeat));
+        assert!(recover("One two three four five five six").is_none());
+    }
+
+    #[test]
+    fn short_final_recovers_the_opening_from_a_second_reading() {
+        let mut pcm = vec![0.1; 3000 * MS];
+        pcm.extend(vec![0.; 400 * MS]);
+        pcm.extend(vec![0.1; 300 * MS]);
+        let preview = "One two three four five six seven";
+        let result = recover_short_final(preview, "One too short", &pcm, |audio| {
+            (audio.len() == 3640 * MS).then(|| preview.to_owned())
+        });
+        assert_eq!(result.as_deref(), Some(preview));
     }
 
     #[test]

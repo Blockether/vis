@@ -130,7 +130,7 @@ const FIRST_PREVIEW_SECONDS = 1;
 
 // Match vis-inference-c's pause: 300 ms below a tenth of the buffer's RMS. Returns the
 // centre of the last pause at least two seconds in, or 0.
-function pauseCut(frames: Int16Array[], rate: number): number {
+function pauseCut(frames: Int16Array[], rate: number, streaming: boolean): number {
   const step = Math.round(rate / 50);
   const energy: number[] = [];
   let sum = 0;
@@ -148,13 +148,19 @@ function pauseCut(frames: Int16Array[], rate: number): number {
   if (!energy.length) return 0;
   const quiet = (0.01 * energy.reduce((total, e) => total + e, 0)) / energy.length;
   let cut = 0;
+  let voiced = 0;
   let run = 0;
   for (let i = 0; i < energy.length; i++) {
     run = energy[i] <= quiet ? run + 1 : 0;
     const centre = i - Math.floor(run / 2);
-    if (run >= 15 && centre >= 100) cut = centre * step;
+    if (run >= 15 && centre >= 100) {
+      cut = centre * step;
+      voiced = 0;
+    } else if (cut && !run && ++voiced >= 50 && streaming) {
+      return cut;
+    }
   }
-  return cut;
+  return streaming ? 0 : cut;
 }
 
 // Without a pause, match vis-inference-c's batch split: centre the cut on the quietest
@@ -235,10 +241,10 @@ class DictationBuffer {
   private drain() {
     if (this.paused || this.pending || this.samples < this.retryAt) return;
     for (;;) {
-      // A stream has already shown the next sentence if we wait six seconds
-      // and then rewind to an old pause. Commit as soon as the pause is known.
+      // Keep short tails with the preceding sentence. A pause alone cannot
+      // tell us whether the speaker will start a full new phrase.
       const threshold = this.stream ? 2 : PHRASE_SECONDS;
-      let count = this.samples >= threshold * this.rate ? pauseCut(this.frames, this.rate) : 0;
+      let count = this.samples >= threshold * this.rate ? pauseCut(this.frames, this.rate, !!this.stream) : 0;
       if (!count && this.samples > 20 * this.rate) count = dictationCut(this.frames, this.rate);
       if (!count) break;
       let left = count;

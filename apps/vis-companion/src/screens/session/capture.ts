@@ -113,6 +113,15 @@ export function buildVoiceCapture({
       readingRef.current = {};
       setVoicePreview('');
     };
+    // Resolve the provider and request a ticket while the microphone starts.
+    // No PCM leaves the buffer until the press and model checks finish.
+    const provider = chosenAsrEngine(capabilities).then((choice) => {
+      const engine = choice ?? voiceModel?.engine ?? capabilities?.features.voice.selected;
+      if (!operation.cancelled && engine === 'gigaam-local') {
+        socket = new DictationSocket(() => client.openDictation(sid));
+      }
+      return choice;
+    }).catch(() => null);
     const acquire = async () => {
       recording = await startWavRecording({
         waitForInput: true,
@@ -146,7 +155,7 @@ export function buildVoiceCapture({
       if (model?.status !== 'ready') {
         let reachable = true;
         try {
-          const engine = await chosenAsrEngine(capabilities);
+          const engine = await provider;
           if (operation.cancelled) return;
           model = await client.voiceModel({ start: true, engine });
           if (operation.cancelled) return;
@@ -171,9 +180,9 @@ export function buildVoiceCapture({
         }
       }
       if (operation.cancelled) return;
-      const engine = await chosenAsrEngine(capabilities) ?? model?.engine ?? capabilities?.features.voice.selected;
+      const engine = await provider ?? model?.engine ?? capabilities?.features.voice.selected;
       if (operation.cancelled) return;
-      if (engine === 'gigaam-local') {
+      if (!socket && engine === 'gigaam-local') {
         socket = new DictationSocket(() => client.openDictation(sid));
       }
       recordingRef.current = { ...recording, socket };
@@ -190,6 +199,10 @@ export function buildVoiceCapture({
       })
       .then(() => recording?.cancel())
       .finally(() => {
+        if (recording || operation.cancelled || !recordingRef.current) {
+          operation.cancelled = true;
+          socket?.close();
+        }
         if (voiceAcquisitionRef.current === operation) voiceAcquisitionRef.current = null;
         if (voiceMountedRef.current) setVoiceStarting(false);
       });

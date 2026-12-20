@@ -7,9 +7,18 @@ export class DictationSocket {
   private queue = Promise.resolve();
   private fail?: () => void;
 
-  private readonly open: () => Promise<WebSocket>;
+  private readonly opening: Promise<WebSocket | undefined>;
 
-  constructor(open: () => Promise<WebSocket>) { this.open = open; }
+  constructor(open: () => Promise<WebSocket>) {
+    this.opening = open().then((socket) => {
+      if (this.closed) {
+        socket.close();
+        return undefined;
+      }
+      this.socket = socket;
+      return socket;
+    }, () => undefined);
+  }
 
   close() {
     this.closed = true;
@@ -38,8 +47,9 @@ export class DictationSocket {
   private async exchange(pcm: Int16Array, offset: number, final: boolean): Promise<Reading> {
     const failure = () => new Error('Dictation socket ended before the transcript');
     if (this.closed || offset > this.sent) throw failure();
-    const socket = this.socket ??= await this.open();
-    if (this.closed || socket.readyState !== 1) {
+    const socket = await this.opening;
+    if (!socket || this.closed) throw failure();
+    if (socket.readyState !== 1) {
       socket.close();
       throw failure();
     }
