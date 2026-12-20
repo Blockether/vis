@@ -16,6 +16,7 @@ pub(crate) struct ImageReplay {
     images: Vec<(Scope, String, [Part; 2])>,
     pub(super) omitted: Vec<(Scope, Value)>,
     paired: BTreeSet<Scope>,
+    reopened: BTreeSet<Scope>,
     upload_notes: BTreeMap<String, Part>,
     descriptions: BTreeMap<String, String>,
     caption: Option<(String, String)>,
@@ -174,18 +175,33 @@ impl ImageReplay {
             .map_or(messages.len(), |i| i + 1);
         let mut offset = None;
         let mut note_at = messages.len();
-        let mut length = "Images omitted: ".len();
+        let reopening = self
+            .reopened
+            .iter()
+            .filter_map(|s| Some((*positions.get(s)?, s)))
+            .max_by_key(|(at, _)| *at);
+        let mut header = String::from("Images omitted: ");
+        if let Some((_, scope)) = reopening {
+            header.push_str(&format!(
+                "current state after show_attachment at {scope}. Replaying history removes displaced pixels even from earlier results. Their absence there cannot tell you what was visible then. Use the earlier report for the previous state. Descriptions below are available now.\n"
+            ));
+        }
+        let mut length = header.len();
         let rows = self
             .omitted
             .iter()
             .filter(|(s, _)| visible(s))
             .map(|(_, row)| {
                 let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
+                let source = if reopening.is_some() {
+                    format!("attached at {}, omitted now", field("scope"))
+                } else {
+                    field("scope").to_owned()
+                };
                 let text = format!(
-                    "{} ({}, {}, {}){}",
+                    "{} ({}, {source}, {}){}",
                     field("id"),
                     vis_engine::context::inline(field("filename")),
-                    field("scope"),
                     field("reason"),
                     self.descriptions
                         .get(field("id"))
@@ -197,7 +213,7 @@ impl ImageReplay {
                     .as_ref()
                     .is_some_and(|(id, _)| id == field("id"))
                 {
-                    offset = Some(length);
+                    offset = Some((length, field("id"), field("filename")));
                 }
                 length += 2;
                 text
@@ -205,7 +221,7 @@ impl ImageReplay {
             .collect::<Vec<_>>();
         if !rows.is_empty() {
             let text = format!(
-                "Images omitted: {}. Do not infer pixels. show_attachment(id) returns metadata and restores the original image in your next model request. Inspect the pixels then if you need exact details. Use read_attachment(id) for bytes.",
+                "{header}{}. Do not infer pixels. show_attachment(id) returns metadata and restores the original image in your next model request. Inspect the pixels then if you need exact details. Use read_attachment(id) for bytes.",
                 rows.join("; ")
             );
             // Keep the note beside the latest affected tool result. Appending it
@@ -221,6 +237,8 @@ impl ImageReplay {
                         .filter(|_| scope.iteration != 0)
                         .unwrap_or(messages.len())
                 })
+                // A reopening can change the list after the original answer.
+                .chain(reopening.map(|(at, _)| at))
                 .max()
                 .unwrap_or(messages.len());
             add(note_at, &Content::Text { text }.into());
@@ -247,7 +265,16 @@ impl ImageReplay {
                 }
             }
         }
-        offset.map(|n| (note_at, n))
+        // The caption candidate is confirmed by replaying without this step.
+        // Put this one-step fact after the pixels to preserve their cache prefix.
+        if let Some((_, id, filename)) = offset {
+            let name = vis_engine::context::inline(filename);
+            let text = format!(
+                "Image {id} ({name}) was displaced by this show_attachment. It would still be visible without this call. Its pixels were removed from the replay of the original result."
+            );
+            add(note_at, &Content::Text { text }.into());
+        }
+        offset.map(|(n, _, _)| (note_at, n))
     }
 }
 
@@ -523,11 +550,12 @@ fn select(
                 // Reinspection can evict a different picture. Preserve the earlier
                 // description so the model can check it against the original.
                 let source = if reopened {
+                    replay.reopened.insert(scope);
                     let prior = descriptions
                         .and_then(|dir| cached_description(dir, &url))
                         .unwrap_or_default();
                     format!(
-                        "Reopened by show_attachment. The omission list applies only to this request. Reopening can displace another image.{prior} "
+                        "Reopened by show_attachment. Compare the current omission list with the earlier answer to identify any displacement.{prior} "
                     )
                 } else {
                     String::new()
@@ -699,7 +727,33 @@ mod tests {
         );
         append(&db, &run, vec![]);
         let after = replay_at(4);
+        let result = |i| {
+            let mut m = vis_engine::transcript::text_message(Role::User, "ok");
+            m.parts.mark_result_scope(1, i);
+            m
+        };
+        let messages = [
+            result(1),
+            result(2),
+            vis_engine::transcript::text_message(Role::Assistant, "old answer"),
+            result(3),
+            vis_engine::transcript::text_message(Role::User, "follow-up"),
+        ];
+        let mut changes = Vec::new();
+        let (at, offset) = after
+            .visit(&messages, |at, part| {
+                if let Content::Text { text } = &part.content
+                    && text.contains("displaced by this show_attachment")
+                {
+                    changes.push((at, text.clone()));
+                }
+            })
+            .unwrap();
+        assert_eq!(at, 4);
         let (id, url) = after.caption.unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].0, 4);
+        assert!(changes[0].1.contains(&id));
         assert_eq!(id, before.images.last().unwrap().1);
         assert!(after.images.iter().any(|(_, id, _)| id == target));
         std::fs::create_dir_all(&dir).unwrap();
@@ -709,6 +763,17 @@ mod tests {
         let cached = replay_at(4);
         assert!(cached.caption.is_none());
         assert!(cached.descriptions.contains_key(&id));
+        let mut notes = Vec::new();
+        cached.visit(&messages, |at, part| {
+            if let Content::Text { text } = &part.content
+                && text.starts_with("Images omitted:")
+                && let Some(start) = text.find(note)
+            {
+                assert!(text.contains("attached at t1/i2, omitted now"));
+                notes.push((at, start));
+            }
+        });
+        assert_eq!(notes, [(4, offset + 1)]);
         std::fs::remove_file(file).unwrap();
         append(&db, &run, vec![image("unrelated")]);
         assert!(replay_at(5).caption.is_none());
