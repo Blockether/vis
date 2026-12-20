@@ -39,6 +39,7 @@ jobs:
       - run: cargo test --locked -p vis-gateway-server --lib replay_callback_revocation
       - run: cargo test --locked -p vis-gateway-core --test simulation
       - run: cargo test --locked -p vis-gateway-core --test identity_pairing
+      - run: cargo test --locked -p vis-gateway-core --test fuzz_replay
       - run: cargo test --locked -p vis-store-sqlite --lib persistence_faults
       - run: cargo run --bin vis-runtime-names
       - run: cargo run --bin vis-lint-ratchet
