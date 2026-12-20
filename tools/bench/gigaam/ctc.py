@@ -107,7 +107,7 @@ def extract(a, m, x):
     return np.array(feat), times, ev
 
 
-def prepare(args):
+def examples(args):
     rows = []
     for x, onset, ref, lang in corpus(args.root / "clips.jsonl", args.english):
         if lang == "mix":
@@ -125,6 +125,13 @@ def prepare(args):
         rows.append((x, onset, " ".join(ref), lang))
     seen = {hashlib.sha256(x).digest() for x, *_ in rows}
     texts = {r[2] for r in rows}
+    train = public(args.root / "lid", args.limit, seen, texts)
+    for name, items in (("train", train), ("eval", rows)):
+        for i, row in enumerate(items):
+            yield name, i, row
+
+
+def encode(args, jobs):
     with tempfile.TemporaryDirectory() as tmp:
         a = build(Path(tmp), args.lib)
         m = a.tstt_load(bytes(args.model))
@@ -133,24 +140,20 @@ def prepare(args):
         try:
             if a.tstt_set_threads(m, 2) < 0 or a.tstt_set_language(m, b"auto") < 0:
                 raise ValueError("Model settings")
-            for name, items in [
-                ("train", public(args.root / "lid", args.limit, seen, texts)),
-                ("eval", rows),
-            ]:
-                for i, (x, onset, text, lang) in enumerate(items):
-                    z, t, e = extract(a, m, x)
-                    if not len(z) or not np.all(np.isfinite(z)):
-                        raise ValueError("Invalid features")
-                    np.savez(
-                        args.out / f"{name}-{i:04}.npz",
-                        features=z,
-                        times=t,
-                        events=json.dumps(e),
-                        ref=text,
-                        onset=onset,
-                        lang=lang,
-                    )
-                    print(name, i, lang, len(z), flush=True)
+            for name, i, (x, onset, text, lang) in jobs:
+                z, t, e = extract(a, m, x)
+                if not len(z) or not np.all(np.isfinite(z)):
+                    raise ValueError("Invalid features")
+                np.savez(
+                    args.out / f"{name}-{i:04}.npz",
+                    features=z,
+                    times=t,
+                    events=json.dumps(e),
+                    ref=text,
+                    onset=onset,
+                    lang=lang,
+                )
+                print(name, i, lang, len(z), flush=True)
         finally:
             a.tstt_free(m)
 
@@ -305,7 +308,7 @@ def main():
     if min(args.limit, args.epochs) < 1:
         parser.error("Positive counts required")
     args.out.mkdir(mode=0o700)
-    prepare(args)
+    encode(args, examples(args))
     return 0 if evaluate(args.out, *fit(args.out, args.epochs)) else 3
 
 

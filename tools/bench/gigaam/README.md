@@ -131,3 +131,9 @@ fragment. CTC also checks stable first word delay. Student starts use
 the first word of the final hypothesis. These are screening checks.
 Even a pass needs independent validation for the 300–500 ms goal.
 No weights are installed.
+
+## Continuous speech
+
+Use the [long recording protocol](longform.md) for private local inference
+and the 200 ms target. See [larger CTC training](scale.md),
+[compact exports](compact.md) and [multilingual controls](poly.md).

@@ -27,3 +27,10 @@ install these packages separately. Model files stay outside the workspace.
 | Soniqo Nemotron FP16 | External ONNX reference graphs and weights | 1246.77 |
 | Soniqo Nemotron INT8 | Quantized ONNX comparison graphs and weights | 720.17 |
 | scikit-learn | Fit language probes on frozen native features | 31.25 |
+| openai-whisper 20250625 | Optional local offline control with timed words | 1.99 |
+| tiktoken 0.14.0 | Whisper tokenizer | 3.12 |
+| more-itertools 11.2.1 | Whisper alignment utilities | 0.26 |
+| Whisper large-v3-turbo | Optional offline control weights | 1542.99 |
+| mlx and mlx-metal 0.33.0 | Optional Apple GPU inference for offline comparison | 251.57 |
+| mlx-whisper 0.4.3 | Local timed-word control on Apple GPU | 1.87 |
+| Whisper large-v3-turbo MLX | Alternative local FP16 weights | 1539.21 |
