@@ -1,5 +1,7 @@
 //! Count provider payloads, excluding headers, framing and TLS. No content leaves this module.
 use super::*;
+mod prefix;
+pub(super) use prefix::Prefixes;
 use serde_json::json;
 
 #[derive(Default)]
@@ -15,6 +17,7 @@ pub(super) struct Traffic {
     started: Option<u64>,
     encoding: u64,
     detail: bool,
+    prefix: Option<prefix::Prefix>,
     system: usize,
     tools: usize,
     history: usize,
@@ -38,9 +41,9 @@ impl Traffic {
         if self.detail
             && let Ok(body) = serde_json::from_slice::<Value>(bytes)
         {
-            self.continuation += usize::from(
-                body.get("previous_response_id").is_some() || body["thread"]["type"] == "continue",
-            );
+            let delta =
+                body.get("previous_response_id").is_some() || body["thread"]["type"] == "continue";
+            self.continuation += usize::from(delta);
             let size = |key: &str| body.get(key).map_or(0, |v| v.to_string().len());
             self.system += size("instructions") + size("system") + size("systemInstruction");
             self.tools += size("tools");
@@ -56,6 +59,7 @@ impl Traffic {
             self.system += embedded;
             self.history +=
                 (size("messages") + size("input") + size("contents")).saturating_sub(embedded);
+            self.prefix = Some(prefix::Prefix::from_body(body, delta));
         }
     }
 
@@ -68,6 +72,7 @@ impl Traffic {
             "zstd_requests":self.compressed,"ok":ok
         });
         if self.detail {
+            data["images"] = json!(self.prefix.as_ref().map(prefix::Prefix::images));
             data["continuations"] = json!(self.continuation);
             data["system_bytes"] = json!(self.system);
             data["tools_bytes"] = json!(self.tools);
@@ -148,6 +153,16 @@ mod tests {
         req.headers.clear();
         req.url.push_str("/other");
         assert!(compressed(&req, "openai-codex").is_none());
+    }
+
+    #[test]
+    fn detailed_reports_count_images_without_logging_pixels() {
+        let mut stats = Traffic::new(true);
+        let payload=br#"{"messages":[{"role":"user","content":[{"type":"image","source":{"data":"private"}}]}]}"#;
+        stats.request(false, payload, payload.len(), 1);
+        let report = stats.report(true);
+        assert_eq!(report["images"], 1);
+        assert!(!report.to_string().contains("private"));
     }
 
     #[test]

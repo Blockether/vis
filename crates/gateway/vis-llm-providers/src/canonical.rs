@@ -312,8 +312,24 @@ pub enum ToolChoice {
     Named(String),
 }
 
+/// A local caption job. The primary provider never receives these pixels.
+#[derive(Clone, PartialEq)]
+pub struct EvictedImage {
+    pub message: usize,
+    pub offset: usize,
+    pub url: String,
+}
+
+impl std::fmt::Debug for EvictedImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EvictedImage")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CanonicalRequest {
+    #[serde(skip)]
+    pub evicted_image: Option<Arc<EvictedImage>>,
     pub model: String,
     pub messages: Vec<Message>,
     pub tools: Vec<ToolDefinition>,

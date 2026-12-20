@@ -1,5 +1,6 @@
 mod preflight;
 mod prompt_cache;
+mod replay;
 #[cfg(any(test, feature = "websocket"))]
 mod socket;
 pub(crate) mod thread;
@@ -307,7 +308,9 @@ struct Driver {
     socket: Option<Rc<dyn vis_llm_providers::ports::WebSocketPort>>,
     #[cfg(any(test, feature = "websocket"))]
     sockets: RefCell<socket::Pool>,
+    image_prefixes: RefCell<replay::Pool>,
     fields: RefCell<FieldCache>,
+    prefixes: RefCell<traffic::Prefixes>,
     threads: RefCell<thread::Pool>,
     observer: Rc<dyn Observer>,
     timeouts: Timeouts,
@@ -449,7 +452,9 @@ impl ModelDriver {
             socket: None,
             #[cfg(any(test, feature = "websocket"))]
             sockets: RefCell::default(),
+            image_prefixes: RefCell::default(),
             fields: RefCell::default(),
+            prefixes: RefCell::default(),
             threads: RefCell::default(),
             observer: Rc::new(()),
             timeouts: Timeouts::default(),
@@ -662,6 +667,7 @@ impl ModelDriver {
         self.0.live.borrow_mut().insert(id.into(), models);
     }
     pub fn invalidate(&self, id: &str) {
+        self.0.image_prefixes.borrow_mut().clear();
         let mut health = self.health(id).borrow_mut();
         health.forget(id);
         for account in self.0.credentials.accounts(id) {
@@ -819,11 +825,22 @@ impl Provider for ModelDriver {
             let work = Box::pin(async move {
                 let result = driver.run(&call, &output).await;
                 if let Some(stats) = &output.traffic {
-                    driver.0.observer.traffic(
-                        &call.run,
-                        call.iteration,
-                        stats.borrow().report(result.is_ok()),
-                    );
+                    let mut stats = stats.borrow_mut();
+                    let mut report = stats.report(result.is_ok());
+                    if call.request.evicted_image.is_some() {
+                        report["caption_candidate"] = serde_json::json!(true);
+                    }
+                    if let Ok(reply) = &result
+                        && report.get("images").is_some()
+                    {
+                        driver.0.prefixes.borrow_mut().observe(
+                            &call.run.session_id,
+                            &mut stats,
+                            &mut report,
+                            reply,
+                        );
+                    }
+                    driver.0.observer.traffic(&call.run, call.iteration, report);
                 }
                 result
             });
@@ -1671,6 +1688,21 @@ impl ModelDriver {
                 pinned_api_key,
             );
             let sent = prepared.as_ref().map_or(&request, |cache| &*cache.request);
+            let image_namespace = if prepared.is_none() && !repaired {
+                replay::namespace(sent, &facts, style)
+            } else {
+                None
+            };
+            let restored = image_namespace.as_ref().and_then(|ns| {
+                self.0.image_prefixes.borrow().resume(
+                    thread,
+                    &call.run.turn_id,
+                    ns,
+                    sent,
+                    self.now(),
+                )
+            });
+            let sent = restored.as_ref().unwrap_or(sent);
             let history = call
                 .history
                 .as_ref()
@@ -1749,6 +1781,21 @@ impl ModelDriver {
                                 style,
                                 timeouts,
                             },
+                        );
+                    }
+                    if let Some(namespace) = image_namespace
+                        && reply
+                            .route
+                            .as_ref()
+                            .is_some_and(|r| r.provider == *id && r.model == model.name)
+                    {
+                        self.0.image_prefixes.borrow_mut().save(
+                            thread,
+                            &call.run.turn_id,
+                            namespace,
+                            sent,
+                            &reply,
+                            self.now(),
                         );
                     }
                     if let Some(checkpoint) = prepared.and_then(|cache| cache.confirm(&reply)) {

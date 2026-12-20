@@ -109,7 +109,11 @@ pub(super) fn prepare<'a>(
     })
 }
 
-fn namespace(request: &CanonicalRequest, facts: &ProviderFacts, style: ApiStyle) -> Namespace {
+pub(super) fn namespace(
+    request: &CanonicalRequest,
+    facts: &ProviderFacts,
+    style: ApiStyle,
+) -> Namespace {
     let fixed = json!([request.tools, request.tool_choice, facts.anthropic_identity]).to_string();
     let headers: Vec<_> = facts
         .headers

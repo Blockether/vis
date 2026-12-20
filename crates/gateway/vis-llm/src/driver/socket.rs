@@ -1,3 +1,4 @@
+use super::replay::settled;
 use super::*;
 use vis_llm_providers::{
     canonical::{Message, Role},
@@ -105,11 +106,23 @@ fn retried(error: &Failed) -> bool {
 /// provenance after the driver saves it. Only accept that exact reply.
 fn continuation(
     socket: &Saved,
+    turn: &str,
     request: &CanonicalRequest,
     facts: &ProviderFacts,
 ) -> Option<CodexSocketRequest> {
     let cursor = socket.cursor.as_ref()?;
     let (saved, prefix) = socket.history.split_last()?;
+    if socket.turn != turn {
+        if saved.finish != Some(FinishReason::Stop)
+            || !settled(
+                &socket.history,
+                request.messages.get(..socket.history.len())?,
+            )
+        {
+            return None;
+        }
+        return CodexSocketRequest::resume(request, facts, cursor, prefix.len());
+    }
     let next = request.messages.strip_prefix(prefix)?.first()?;
     if next.role != Role::Assistant
         || next.parts[..] != saved.parts[..]
@@ -141,7 +154,7 @@ impl ModelDriver {
         loop {
             let now = self.now();
             let (generation, form, resumed) =
-                self.socket_form(&mut existing, request, facts, now)?;
+                self.socket_form(&mut existing, &call.run.turn_id, request, facts, now)?;
             slot.encoded(self.now().saturating_sub(now));
             let mut socket = match existing.take() {
                 Some(socket) => socket,
@@ -195,6 +208,7 @@ impl ModelDriver {
     fn socket_form(
         &self,
         existing: &mut Option<Saved>,
+        turn: &str,
         request: &CanonicalRequest,
         facts: &ProviderFacts,
         now: u64,
@@ -202,7 +216,7 @@ impl ModelDriver {
         if let Some(entry) = existing.as_ref()
             && now.saturating_sub(entry.opened) < SOCKET_AGE
         {
-            let delta = continuation(entry, request, facts);
+            let delta = continuation(entry, turn, request, facts);
             let resumed = delta.is_some();
             let form =
                 delta.or_else(|| CodexSocketRequest::new(request, facts, entry.generation))?;

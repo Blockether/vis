@@ -684,6 +684,42 @@ fn failed_description_does_not_move_the_turn_or_retry_on_replay() {
 }
 
 #[test]
+fn evicted_pixels_only_reach_the_helper_once() {
+    let (driver, transport) = vision_driver(&["disabled", "blue square", "answer", "again"]);
+    for enabled in [false, true, true] {
+        let mut input = image_call();
+        input.route.as_mut().unwrap().model = "eyes".into();
+        input.turn_features = Some(serde_json::Map::from_iter([(
+            "vision_fallback_describe".into(),
+            json!(enabled),
+        )]));
+        input.request_mut().evicted_image = Some(
+            vis_llm_providers::canonical::EvictedImage {
+                message: 0,
+                offset: 15,
+                url: "data:image/png;base64,BBBB".into(),
+            }
+            .into(),
+        );
+        assert!(
+            !serde_json::to_string(&input.request)
+                .unwrap()
+                .contains("BBBB")
+        );
+        scripted_reply(&driver, input);
+    }
+    let calls = transport.calls.borrow();
+    assert_eq!(calls.len(), 4);
+    assert!(!String::from_utf8_lossy(&calls[0].body).contains("BBBB"));
+    let helper = String::from_utf8_lossy(&calls[1].body);
+    assert!(helper.contains("BBBB") && !helper.contains("private history"));
+    for call in &calls[2..] {
+        let body = String::from_utf8_lossy(&call.body);
+        assert!(body.contains("blue square") && !body.contains("BBBB"));
+    }
+}
+
+#[test]
 fn vision_target_or_disabled_descriptions_use_the_normal_image_route() {
     for enabled in [false, true] {
         let (driver, transport) = vision_driver(&["answer"]);
@@ -1445,4 +1481,97 @@ fn partial_or_duplicate_tool_results_never_advance_the_cursor() {
     assert_eq!(frame["input"].as_array().unwrap().len(), 2);
     request.messages[0] = text_message(Role::System, "changed");
     assert!(CodexSocketRequest::resume(&request, &facts, &cursor, 2).is_none());
+}
+
+#[test]
+fn settled_upload_turn_mark_keeps_the_cursor_only_for_identical_pixels() {
+    use vis_llm_providers::canonical::MessageKind;
+    for (changed, reject) in [(false, false), (true, false), (false, true)] {
+        let mock = Rc::new(Mock::default());
+        mock.reject_cursor.set(reject);
+        let driver = driver(mock.clone());
+        let mut user = text_message(Role::User, "one").with_kind(MessageKind::UserRequest);
+        user.parts.push(
+            Content::Image {
+                url: "data:image/png;base64,AAAA".into(),
+                detail: None,
+            }
+            .into(),
+        );
+        let answer = run(&driver, vec![user.clone()]);
+        user.parts.mark_upload_turn(1);
+        if changed {
+            user.parts[1].content = Content::Image {
+                url: "data:image/png;base64,AAAB".into(),
+                detail: None,
+            };
+        }
+        let mut next = call(vec![
+            user,
+            Message::new(Role::Assistant, answer).with_kind(MessageKind::AssistantResponse),
+            text_message(Role::User, "two"),
+        ]);
+        next.run.turn_id = "followup".into();
+        let mut frames = ready(driver.request(next)).unwrap();
+        while let Some(frame) = ready(poll_fn(|cx| frames.as_mut().poll_frame(cx))) {
+            if matches!(frame, ProviderFrame::Reply(_)) {
+                break;
+            }
+        }
+        let sent = mock.sent.borrow();
+        assert_eq!(sent[1]["previous_response_id"].is_string(), !changed);
+        assert_eq!(
+            sent[1]["input"].as_array().unwrap().len(),
+            if changed { 3 } else { 1 }
+        );
+        if reject {
+            assert!(sent[2].get("previous_response_id").is_none());
+            assert_eq!(sent[2]["input"].as_array().unwrap().len(), 3);
+            assert_eq!(
+                sent[2]["input"][0]["content"][1]["image_url"],
+                "data:image/png;base64,AAAA"
+            );
+        }
+    }
+}
+
+#[test]
+fn settled_pairs_require_the_original_result_and_exact_replay_id() {
+    use vis_llm_providers::canonical::ToolCall;
+    let pair = |id: &str, text: &str| {
+        let call = Message::new(
+            Role::Assistant,
+            vec![
+                Content::ToolCall(ToolCall {
+                    id: id.into(),
+                    name: "py3".into(),
+                    input: json!({"code":"print(42)"}),
+                })
+                .into(),
+            ],
+        );
+        let mut result = Message::new(
+            Role::User,
+            vec![
+                Content::ToolResult {
+                    id: id.into(),
+                    text: text.into(),
+                    is_error: false,
+                }
+                .into(),
+            ],
+        );
+        result.parts.mark_result_scope(3, 2);
+        [call, result]
+    };
+    let original = pair("call_1|item_1", "42");
+    let replay = pair("vis_t3_i2_0", "42");
+    assert!(settled(&original, &replay));
+    assert!(!settled(&original, &pair("vis_t3_i2_0", "43")));
+    assert!(!settled(&original, &pair("vis_t4_i2_0", "42")));
+    assert!(!settled(&original[..1], &replay[..1]));
+    assert!(!settled(
+        &original,
+        &[replay[0].clone(), original[1].clone()]
+    ));
 }

@@ -18,6 +18,7 @@ pub(crate) struct ImageReplay {
     paired: BTreeSet<Scope>,
     upload_notes: BTreeMap<String, Part>,
     descriptions: BTreeMap<String, String>,
+    caption: Option<(String, String)>,
 }
 
 fn image_scopes(messages: &[Message]) -> BTreeSet<Scope> {
@@ -96,7 +97,7 @@ impl ImageReplay {
 
     pub(crate) fn project(&self, request: &mut vis_engine::driver::CallRequest) {
         let mut groups = BTreeMap::<usize, Vec<Part>>::new();
-        self.visit(&request.request.messages, |at, part| {
+        let caption = self.visit(&request.request.messages, |at, part| {
             groups.entry(at).or_default().push(part.clone());
         });
         if groups.is_empty() {
@@ -104,6 +105,7 @@ impl ImageReplay {
         }
         // Insert from the end so each position still names the original message.
         let messages = &mut request.request_mut().messages;
+        let mut job = None;
         for (at, mut parts) in groups.into_iter().rev() {
             // Keep the existing breakpoint count and include the pixels in its prefix.
             if let Some(anchor) = at.checked_sub(1).and_then(|i| messages.get_mut(i))
@@ -122,9 +124,29 @@ impl ImageReplay {
                 anchor.parts.extend(parts);
                 continue;
             }
+            if let Some((index, _)) = &mut job {
+                *index += 1;
+            }
+            if let Some((position, offset)) = caption
+                && position == at
+            {
+                job = Some((at, offset));
+            }
             messages.insert(
                 at,
                 Message::new(Role::User, parts).with_kind(MessageKind::ContextUpdate),
+            );
+        }
+        if let Some((message, offset)) = job
+            && let Some((_, url)) = &self.caption
+        {
+            request.request_mut().evicted_image = Some(
+                vis_llm_providers::canonical::EvictedImage {
+                    message,
+                    offset,
+                    url: url.clone(),
+                }
+                .into(),
             );
         }
         // Inserting into settled history invalidates its precomputed spans.
@@ -132,9 +154,13 @@ impl ImageReplay {
         request.cache = None;
     }
 
-    fn visit(&self, messages: &[Message], mut add: impl FnMut(usize, &Part)) {
+    fn visit(
+        &self,
+        messages: &[Message],
+        mut add: impl FnMut(usize, &Part),
+    ) -> Option<(usize, usize)> {
         if self.images.is_empty() && self.omitted.is_empty() {
-            return;
+            return None;
         }
         let positions: BTreeMap<_, _> = messages
             .iter()
@@ -146,13 +172,16 @@ impl ImageReplay {
             .iter()
             .rposition(|m| m.parts.kind() == Some(MessageKind::UserRequest))
             .map_or(messages.len(), |i| i + 1);
+        let mut offset = None;
+        let mut note_at = messages.len();
+        let mut length = "Images omitted: ".len();
         let rows = self
             .omitted
             .iter()
             .filter(|(s, _)| visible(s))
             .map(|(_, row)| {
                 let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("?");
-                format!(
+                let text = format!(
                     "{} ({}, {}, {}){}",
                     field("id"),
                     vis_engine::context::inline(field("filename")),
@@ -161,7 +190,17 @@ impl ImageReplay {
                     self.descriptions
                         .get(field("id"))
                         .map_or("", String::as_str)
-                )
+                );
+                length += text.len();
+                if self
+                    .caption
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == field("id"))
+                {
+                    offset = Some(length);
+                }
+                length += 2;
+                text
             })
             .collect::<Vec<_>>();
         if !rows.is_empty() {
@@ -169,7 +208,22 @@ impl ImageReplay {
                 "Images omitted: {}. Do not infer pixels. Use show_attachment or read_attachment by ID.",
                 rows.join("; ")
             );
-            add(messages.len(), &Content::Text { text }.into());
+            // Keep the note beside the latest affected tool result. Appending it
+            // to every new user turn would also move the following pixels.
+            note_at = self
+                .omitted
+                .iter()
+                .filter(|(scope, _)| visible(scope))
+                .map(|(scope, _)| {
+                    positions
+                        .get(scope)
+                        .copied()
+                        .filter(|_| scope.iteration != 0)
+                        .unwrap_or(messages.len())
+                })
+                .max()
+                .unwrap_or(messages.len());
+            add(note_at, &Content::Text { text }.into());
         }
         for (scope, id, pair) in &self.images {
             if visible(scope) {
@@ -193,10 +247,12 @@ impl ImageReplay {
                 }
             }
         }
+        offset.map(|n| (note_at, n))
     }
 }
 
 struct Candidate {
+    reopened: bool,
     scope: Scope,
     attachment: db::AttachmentMeta,
 }
@@ -241,6 +297,7 @@ fn replay(
                 restored.insert(
                     row.attachment.info.id.clone(),
                     Candidate {
+                        reopened: true,
                         scope,
                         attachment: row.attachment,
                     },
@@ -265,6 +322,7 @@ fn replay(
             && !restored.contains_key(&info.id)
         {
             result.push(Candidate {
+                reopened: false,
                 scope,
                 attachment: row.attachment,
             });
@@ -290,13 +348,23 @@ fn scope_label(scope: Scope) -> String {
 
 // The vision helper keys successful descriptions by the exact data URL it saw.
 // Keep the provider label and never issue another model request from the store.
-fn cached_description(dir: &Path, bytes: &[u8], media_type: &str) -> Option<String> {
-    use std::io::Read;
+fn scaled_url(bytes: &[u8], media_type: &str) -> Option<String> {
+    if vis_tools::native::file_image(bytes) != Some(media_type) {
+        return None;
+    }
+
     let scaled = crate::image_fit::fit(bytes).ok()?;
     let (bytes, media_type) = scaled
         .as_ref()
         .map_or((bytes, media_type), |s| (s.bytes.as_slice(), s.media_type));
-    let url = image_url(media_type, &vis_codec::base64::base64_encode(bytes));
+    Some(image_url(
+        media_type,
+        &vis_codec::base64::base64_encode(bytes),
+    ))
+}
+
+fn cached_description(dir: &Path, url: &str) -> Option<String> {
+    use std::io::Read;
     let key = vis_codec::etag::sha256_hex(url.as_bytes());
     let path = dir.join(key);
     let meta = fs::symlink_metadata(&path).ok()?;
@@ -334,11 +402,17 @@ fn select(
     descriptions: Option<&Path>,
 ) -> db::Result<ImageReplay> {
     let mut lookups = 0;
+    let generate = std::env::var_os("VIS_DESCRIBE_EVICTED_IMAGES").is_some_and(|v| v == "1");
     let mut descriptions = descriptions;
     let mut replay = ImageReplay::default();
     let mut used = 0_usize;
     let mut count = 0_usize;
-    for Candidate { scope, attachment } in candidates {
+    for Candidate {
+        scope,
+        attachment,
+        reopened,
+    } in candidates
+    {
         let info = attachment.info;
         let size = usize::try_from(info.size).unwrap_or(usize::MAX);
         let encoded_size = size.saturating_add(2).saturating_div(3).saturating_mul(4);
@@ -356,16 +430,20 @@ fn select(
         {
             // Bound reads even on cache misses. Selection is newest first.
             if lookups == 0 {
-                descriptions = descriptions.filter(|dir| dir.is_dir());
+                descriptions = descriptions.filter(|dir| generate || dir.is_dir());
             }
             if let Some(dir) = descriptions
                 && lookups < 4
             {
                 lookups += 1;
                 if let Ok(Some(bytes)) = db.attachment_bytes(&info.id)
-                    && let Some(note) = cached_description(dir, &bytes, &info.media_type)
+                    && let Some(url) = scaled_url(&bytes, &info.media_type)
                 {
-                    replay.descriptions.insert(info.id.clone(), note);
+                    if let Some(note) = cached_description(dir, &url) {
+                        replay.descriptions.insert(info.id.clone(), note);
+                    } else if generate && replay.caption.is_none() {
+                        replay.caption = Some((info.id.clone(), url));
+                    }
                 }
             }
             Some("image replay budget")
@@ -390,13 +468,26 @@ fn select(
                 let base64 = vis_codec::base64::base64_encode(&bytes);
                 used = used.saturating_add(base64.len());
                 count = count.saturating_add(1);
+                let url = image_url(media_type, &base64);
+                // Reinspection can evict a different picture. Preserve the earlier
+                // description so the model can check it against the original.
+                let source = if reopened {
+                    let prior = descriptions
+                        .and_then(|dir| cached_description(dir, &url))
+                        .unwrap_or_default();
+                    format!(
+                        "Reopened by show_attachment. The omission list applies only to this request. Reopening can displace another image.{prior} "
+                    )
+                } else {
+                    String::new()
+                };
                 replay.images.push((
                     scope,
                     info.id.clone(),
                     [
                         Content::Text {
                             text: format!(
-                                "Image {} ({}) from {}{}",
+                                "{source}Image {} ({}) from {}{}",
                                 info.id,
                                 vis_engine::context::inline(
                                     info.filename.as_deref().unwrap_or("image")
@@ -406,11 +497,7 @@ fn select(
                             ),
                         }
                         .into(),
-                        Content::Image {
-                            url: image_url(media_type, &base64),
-                            detail: None,
-                        }
-                        .into(),
+                        Content::Image { url, detail: None }.into(),
                     ],
                 ));
                 None
@@ -1022,6 +1109,31 @@ mod tests {
     }
 
     #[test]
+    fn omitted_image_note_stays_with_its_result() {
+        let (db, run) = setup();
+        append(
+            &db,
+            &run,
+            (0..17).map(|i| image(&format!("shot-{i}"))).collect(),
+        );
+        let mut result = vis_engine::transcript::text_message(Role::User, "ok");
+        result.parts.mark_result_scope(1, 1);
+        let messages = [
+            result,
+            vis_engine::transcript::text_message(Role::Assistant, "done"),
+            vis_engine::transcript::text_message(Role::User, "next"),
+        ];
+        let replay = plan(&db, &run, 2, &[]).freeze(&messages);
+        let mut notes = Vec::new();
+        replay.visit(&messages, |at, part| {
+            if matches!(&part.content,Content::Text{text} if text.starts_with("Images omitted:")) {
+                notes.push(at)
+            }
+        });
+        assert_eq!(notes, [1]);
+    }
+
+    #[test]
     fn newest_steps_win_and_each_omitted_image_has_one_session_entry() {
         let (db, run) = setup();
         append(
@@ -1225,6 +1337,7 @@ mod tests {
         let check = |db: &vis_store_sqlite::SqliteStore, step, expected: &str| {
             let replay = plan(db, &run, step, &[]);
             assert_eq!(labels(&replay).len(), 1);
+            assert!(labels(&replay)[0].contains("Reopened"));
             assert!(labels(&replay)[0].ends_with(expected));
         };
         check(&db, 3, "t1/i2");
