@@ -15,6 +15,7 @@ function ViewportProbe() {
   return (
     <div ref={shell} data-testid="shell">
       <textarea aria-label="Message" />
+      <input type="search" aria-label="Search" />
     </div>
   );
 }
@@ -255,4 +256,24 @@ describe('focusing a field in iOS Safari without a reveal pan', () => {
     expect(shell.style.height).toBe('474px');
     vi.useRealTimers();
   });
+});
+
+it('keeps the footer still on search focus until the keyboard reports its height', () => {
+  vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', maxTouchPoints: 5 });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+  viewport({ offsetTop: 0, pageTop: 0, scrollY: 0 });
+  Object.assign(window.visualViewport!, { height: 844 });
+  render(<ViewportProbe />);
+  const shell = screen.getByTestId('shell');
+  act(() => screen.getByRole('searchbox').focus());
+  expect(shell.style.height).toBe('');
+
+  Object.assign(window.visualViewport!, { height: 480 });
+  act(() => listeners.get('resize')?.());
+  expect(shell.style.height).toBe('480px');
 });

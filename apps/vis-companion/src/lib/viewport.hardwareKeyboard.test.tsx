@@ -45,6 +45,7 @@ function ViewportProbe() {
   return (
     <div ref={shell} data-testid="shell">
       <textarea aria-label="Message" />
+      <input type="search" aria-label="Search" />
       <div aria-label="Sessions">
         <input aria-label="Rename last session" />
       </div>
@@ -171,4 +172,16 @@ describe('focusing an editor with a keyboard already attached', () => {
     expect(shell).toHaveStyle({ height: '549px' });
     expect(reveal).toHaveBeenCalledWith({ block: 'nearest' });
   });
+});
+
+it('keeps the footer still on search focus until the keyboard reports its height', () => {
+  pointing('coarse');
+  window_(390, 844);
+  render(<ViewportProbe />);
+  const shell = screen.getByTestId('shell');
+  act(() => screen.getByRole('searchbox').focus());
+  expect(shell.style.height).toBe('');
+
+  act(() => native.keyboard.get('keyboardWillShow')?.({ keyboardHeight: 364 }));
+  expect(shell.style.height).toBe('480px');
 });

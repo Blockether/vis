@@ -1058,6 +1058,17 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     const onFocusIn = (event: FocusEvent) => {
       const el = event.target;
       if (!(el instanceof Element) || !isKeyboardInputElement(el)) return;
+      // Search opens at the top. Guessing a keyboard height here moves the footer
+      // even when autofocus raises no keyboard. Wait for the viewport or UIKit.
+      if (el instanceof HTMLInputElement && el.type === 'search') {
+        if (webKeyboard) {
+          webPrepinHeight = null;
+          const metrics = readViewportMetrics();
+          if (!isKeyboardCovering(metrics)) webFullHeight = layoutHeight(metrics);
+          sync();
+        }
+        return;
+      }
       // Capacitor's `keyboardWillShow` reaches this WebView after UIKit has
       // started moving. Once we know this orientation's keyboard height, pin in
       // the focus frame and let the event correct us if the layout changed. Native
