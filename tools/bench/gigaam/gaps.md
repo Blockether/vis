@@ -94,3 +94,15 @@ three short clips per language. It cannot certify conversational WER.
 All three runs returned zero. No clip lost a correct first or last
 word in isolation. No language regressed in total edit count on spaced
 speech. There were no word deliveries in the measured quiet tails.
+
+## Count word edits
+
+Add `--edits` to the report command to count insertions, deletions and
+substitutions against the offline draft. This measures agreement with
+the draft. A human transcript is needed to assess accuracy.
+
+Compare `base_edits` and `candidate_edits` over `continuous_reference_words`.
+Each recording starts a fresh alignment. Partial runs use the common
+prefix. Stream fragments join before tokenization so late words can
+match across windows. The `*_window_edits` totals score windows separately.
+`edit_improved` and `edit_worse` count windows with fewer or more edits.
