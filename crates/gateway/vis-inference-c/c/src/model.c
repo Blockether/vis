@@ -492,11 +492,17 @@ static tstt_model *init(tstt_model *m, int flags) {
     if (m->size < HDR_SIZE || memcmp(b, "TSTT", 4) != 0) { LOG_ERR("tstt: bad magic or truncated header\n"); tstt_free(m); return NULL; }
     uint32_t hdr[18];
     memcpy(hdr, b + 4, sizeof hdr);
+    if (hdr[0] != 1 && hdr[0] != 2
 #ifdef TSTT_COHERE
-    if (hdr[0] != 1 && hdr[0] != 2 && hdr[0] != 3 && hdr[0] != 4 && hdr[0] != 5) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
-#else
-    if (hdr[0] != 1 && hdr[0] != 2) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
+        && hdr[0] != 3
 #endif
+#ifdef TSTT_GIGAAM
+        && hdr[0] != 4
+#endif
+#ifdef TSTT_SUPERTONIC
+        && hdr[0] != 5
+#endif
+    ) { LOG_ERR("tstt: unsupported version %u\n", hdr[0]); tstt_free(m); return NULL; }
     if (hdr[1] < 1 || hdr[1] > (m->size - HDR_SIZE) / sizeof(tdir_t)) { LOG_ERR("tstt: bad tensor count %u\n", hdr[1]); tstt_free(m); return NULL; }
     m->n_tensors = (int)hdr[1];
     const uint32_t *hp = hdr + 2;

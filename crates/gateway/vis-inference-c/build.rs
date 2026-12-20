@@ -25,10 +25,19 @@ fn base() -> cc::Build {
         .std("c99")
         .opt_level(3)
         .warnings(false)
-        .define("TSTT_COHERE", None)
         .define("TSTT_GIGAAM", None)
-        .define("TSTT_SUPERTONIC", None)
         .define("TSTT_NO_SERVE", None);
+    // The mobile loader only needs GigaAM. Other decoders share its object file.
+    if matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("ios" | "android")
+    ) {
+        build.define("TSTT_NO_TDT", None);
+    } else {
+        build
+            .define("TSTT_COHERE", None)
+            .define("TSTT_SUPERTONIC", None);
+    }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         // The engine uses GCC atomic builtins; MSVC cl lacks them.
         build.compiler("clang-cl");
