@@ -154,6 +154,67 @@ fn next_event(stream: &mut events::ByteStream) -> Value {
     serde_json::from_str(&frame.data).unwrap()
 }
 
+// One delivery: admit a scope, subscribe, then consume one queued event.
+// A scope held before the trace also exercises dispatch after denied admission.
+#[test]
+fn scoped_event_delivery_follows_revocation_schedules() {
+    use vis_testkit::schedules::{Outcome, REVOCATION, Step};
+
+    for trace in REVOCATION {
+        let (gw, _source) = sessions();
+        let grant = Rc::new(Cell::new(true));
+        let current = {
+            let grant = grant.clone();
+            Rc::new(move || grant.get())
+        };
+        let scope = gw.extension_session(A, current.clone()).unwrap();
+        let mut stream = None;
+        for (step, expected) in trace {
+            let actual = match step {
+                Step::Queue => match gw.extension_session(A, current.clone()) {
+                    Ok(_) => Outcome::Allow,
+                    Err(error) if error.status == 401 => Outcome::Deny,
+                    Err(error) => panic!("admission: {error:?}"),
+                },
+                Step::Dispatch => match ready(scope.stream(0)) {
+                    Ok(mut subscription) => {
+                        assert_eq!(next_event(&mut subscription)["type"], "subscription.ready");
+                        publish_title(&gw, A, "queued");
+                        stream = Some(subscription);
+                        Outcome::Allow
+                    }
+                    Err(error) if error.status == 401 => Outcome::Deny,
+                    Err(error) => panic!("subscription: {error:?}"),
+                },
+                Step::Revoke => {
+                    grant.set(false);
+                    if let Some(mut subscription) = stream.take() {
+                        assert_eq!(
+                            subscription
+                                .as_mut()
+                                .poll_next(&mut Context::from_waker(Waker::noop())),
+                            Poll::Ready(None),
+                            "{trace:?}"
+                        );
+                        Outcome::Cancel
+                    } else {
+                        Outcome::Revoked
+                    }
+                }
+                Step::Finish => match stream.take() {
+                    Some(mut subscription) => {
+                        assert_eq!(next_event(&mut subscription)["seq"], 1, "{trace:?}");
+                        Outcome::Allow
+                    }
+                    None => Outcome::Withhold,
+                },
+                _ => unreachable!("not a revocation step"),
+            };
+            assert_eq!(actual, expected, "{step:?}: {trace:?}");
+        }
+    }
+}
+
 // A scoped extension can lose its grant while a separate owner HTTP stream
 // stays open. The HTTP denial below checks a new request, not a live lease.
 #[test]
