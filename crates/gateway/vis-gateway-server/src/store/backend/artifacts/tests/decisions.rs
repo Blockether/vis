@@ -59,6 +59,40 @@ fn publication_requires_source_and_scope_even_for_privileged_roles() {
     }
 }
 
+// Archive requests are single-use, not HTTP download links. Compare pending
+// and fresh reads against the same grant snapshot before and after reopening.
+#[test]
+fn reopening_preserves_the_snapshot_but_not_pending_reads() {
+    archive(|dir, mut db| {
+        let s = snapshot();
+        publish(&mut db, &s);
+        let d = s.descriptor();
+        let both = || vec![grant("alice", Fetch, d), grant("bob", Fetch, d)];
+        let survivor = || vec![grant("bob", Fetch, d)];
+        let pending = |db: &Archive, subject| db.admit(access(subject, Fetch)).unwrap();
+        let read = |db: &Archive, subject| fetch(db, pending(db, subject), d);
+        let original = Some(b"\0old".to_vec());
+
+        db.replace(both());
+        assert_eq!(read(&db, "alice"), original);
+        let revoked = pending(&db, "alice");
+        let before_removal = pending(&db, "alice");
+        db.replace(survivor());
+        assert_eq!(fetch(&db, revoked, d), None);
+        assert_eq!(read(&db, "alice"), None);
+        assert_eq!(read(&db, "bob"), original);
+
+        let before_restart = pending(&db, "bob");
+        drop(db);
+        let mut reopened = Archive::open(dir, "gateway").unwrap();
+        reopened.replace(survivor());
+        assert_eq!(fetch(&reopened, before_removal, d), None);
+        assert_eq!(fetch(&reopened, before_restart, d), None);
+        assert_eq!(read(&reopened, "alice"), None);
+        assert_eq!(read(&reopened, "bob"), original);
+    });
+}
+
 #[test]
 fn content_rights_are_independent_and_old_requests_stay_closed() {
     for case in cases() {
