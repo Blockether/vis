@@ -1063,6 +1063,24 @@ mod tests {
     }
 
     #[test]
+    fn sparse_retry_keeps_subwindow_offsets() {
+        let mut scores = vec![0.; 800];
+        scores[10..260].fill(1.);
+        scores[410..650].fill(1.);
+        let regions = crate::regions::Regions::from_scores(&scores);
+        let pcm = vec![0.1; 8 * RATE as usize];
+        let cuts = regions.retry_cuts(pcm.len());
+        assert_eq!(cuts.len(), 1);
+        let mut replies = ["Tak.", "Dalej."].into_iter();
+        let result = retry_sparse(&pcm, &regions, &mut |_| {
+            Ok(reading(replies.next().unwrap()))
+        })
+        .unwrap();
+        assert_eq!(result.text, "Tak. Dalej.");
+        assert_eq!(result.words[1].start_seconds, seconds(cuts[0], RATE) + 0.4);
+    }
+
+    #[test]
     fn retry_must_add_speech_not_just_spell_out_digits() {
         assert!(!recovered(
             "Bus 403 travels regularly",
@@ -1125,6 +1143,12 @@ mod tests {
             )
             .unwrap();
             assert_eq!(row.text, expected);
+            if active && windows.len() == 1 {
+                let cut = seconds(parts[1].start, RATE);
+                assert_eq!(row.words[2].text, "dupa");
+                assert!((row.words[2].start_seconds - (cut - 3.0 + 0.4)).abs() < 1e-9);
+                assert_eq!(row.words[3].start_seconds, cut + 0.4);
+            }
             assert_eq!(replies.len(), usize::from(!active || windows.len() > 1));
         }
     }
@@ -1174,6 +1198,7 @@ mod tests {
         });
         let recovered = recovered.unwrap();
         assert_eq!(recovered.text, repeat);
+        assert!((recovered.words[0].start_seconds - 0.28).abs() < 1e-9);
     }
 
     #[test]

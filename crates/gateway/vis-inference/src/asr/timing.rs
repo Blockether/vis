@@ -112,3 +112,35 @@ fn skip_tag(chars: &[(char, f64)], start: usize) -> Option<usize> {
         .filter(|&&(c, _)| c == ':')
         .map(|_| start + i + 1)
 }
+
+#[test]
+fn utf8_pieces_spaces_and_late_punctuation_keep_the_emission_clock() {
+    let mut text = String::new();
+    let mut tokens = Vec::new();
+    for (piece, time_ms) in [
+        ("[noise] Speaker 2: ", 0),
+        ("D", 120),
+        ("zie", 240),
+        ("ń", 320),
+        (" ", 400),
+        ("dobry", 520),
+        (",", 1200),
+        (" już", 1600),
+        ("!", 1600),
+    ] {
+        let start = text.len();
+        text.push_str(piece);
+        tokens.push(TokenEmission {
+            id: 1,
+            bytes: start..text.len(),
+            time_ms,
+        });
+    }
+    let result = from_tokens(&text, &tokens, 1620 * super::MS).unwrap();
+    assert_eq!(result.text, "Dzień dobry, już!");
+    assert_eq!(result.words[0].start_seconds, 0.12);
+    assert_eq!(result.words[0].end_seconds, 0.36);
+    assert_eq!(result.words[1].end_seconds, 0.56);
+    assert_eq!(result.words[2].end_seconds, 1.62);
+    assert_eq!(result.segments().len(), 2);
+}

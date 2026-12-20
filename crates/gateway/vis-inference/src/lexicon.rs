@@ -172,6 +172,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn learned_name_spans_both_spoken_words_without_moving_its_neighbors() {
+        let lex = Lexicon::default();
+        for phrase in [
+            "Testuję model DeepSeek na laptopie.",
+            "Czy model DeepSeek działa poprawnie?",
+            "Pobieram model DeepSeek z serwera.",
+        ] {
+            lex.readings
+                .lock()
+                .unwrap()
+                .observe(phrase, &phrase.replace("DeepSeek", "dip sik"));
+        }
+        let mut words = "Tutaj model dip sik, działa dobrze."
+            .split_whitespace()
+            .enumerate()
+            .map(|(i, text)| crate::TimedWord {
+                text: text.to_owned(),
+                start_seconds: i as f64,
+                end_seconds: i as f64 + 0.5,
+                confidence: None,
+            })
+            .collect();
+        lex.correct_words(&mut words);
+        assert_eq!(
+            crate::transcript::text(&words),
+            "Tutaj model DeepSeek, działa dobrze."
+        );
+        assert_eq!(words[1].end_seconds, 1.5);
+        assert_eq!(words[2].start_seconds, 2.);
+        assert_eq!(words[2].end_seconds, 3.5);
+        assert_eq!(words[3].start_seconds, 4.);
+    }
+
+    #[test]
     fn phonetic_alias_requires_known_name_language_and_context() {
         let lex = Lexicon::default();
         let phrase = "Sprawdzam teraz, jak działa model parakit w naszym systemie.";
