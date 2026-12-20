@@ -84,11 +84,8 @@ export function BadgeRow({ badges }: { badges: Array<Omit<LiveBadge, 'tone'> & {
   );
 }
 
-/**
- * The track shows the whole count, including work that has not started.
- * `inline` drops the count words when the head line already says them.
- */
-export function TallyBar({ segments, total, inline = false }: TallyDetail & { inline?: boolean }) {
+/** The track includes work that has not started. */
+export function TallyBar({ segments, total }: TallyDetail) {
   const counts = visibleTallySegments(segments);
   const sum = tallySum(segments);
   const remainder = (total ?? sum) - sum;
@@ -98,7 +95,7 @@ export function TallyBar({ segments, total, inline = false }: TallyDetail & { in
     ...(remainder > 0 ? [`minmax(0px, ${remainder}fr)`] : []),
   ];
   return (
-    <span data-view-tally className={inline ? 'flex w-[clamp(4rem,18vw,9rem)] min-w-0 items-center gap-(--layout-gap) self-center' : 'block min-w-0 space-y-(--layout-compact) face-app'}>
+    <span data-view-tally className="block min-w-0 space-y-(--layout-compact) face-app">
       <span
         data-tally-track
         aria-hidden="true"
@@ -110,17 +107,14 @@ export function TallyBar({ segments, total, inline = false }: TallyDetail & { in
         ))}
         {remainder > 0 && <span data-tally-remainder />}
       </span>
-      {(!inline || total !== undefined) && (
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) type-caption text-dialog-hint figures-table">
-          {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
-          {!inline &&
-            keyed(counts, (part) => part.label).map(({ item: { label, count, tone }, key }) => (
-              <span key={key} className="min-w-0 [overflow-wrap:anywhere]">
-                <span className={MARK_INK[tone]}>{count}</span> {label}
-              </span>
-            ))}
-        </span>
-      )}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-(--layout-md) gap-y-(--layout-xs) type-caption text-dialog-hint figures-table">
+        {total !== undefined && <span className="text-code-result">{sum} / {total}</span>}
+        {keyed(counts, (part) => part.label).map(({ item: { label, count, tone }, key }) => (
+          <span key={key} className="min-w-0 [overflow-wrap:anywhere]">
+            <span className={MARK_INK[tone]}>{count}</span> {label}
+          </span>
+        ))}
+      </span>
     </span>
   );
 }

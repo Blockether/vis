@@ -61,9 +61,9 @@ it('shows one test run as a Tests (JS) group with its counts, no framed card', (
   expect(row).not.toHaveAttribute('data-activity-rich');
   expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('23 passed · 31 failed');
   const head = screen.getByRole('button', { name: /JavaScript/ });
-  expect(head.querySelector('[data-tally-track]')).toBeInTheDocument();
+  expect(head.querySelector('[data-tally-track]')).toBeNull();
   fireEvent.click(head);
-  expect(row.querySelectorAll('[data-tally-track]')).toHaveLength(1);
+  expect(row.querySelector('[data-tally-track]')).toBeNull();
   expect(row.textContent).not.toContain('54 / 54');
   expect(row).toHaveTextContent('Failure details');
   expect(row.textContent!.split('31 failed')).toHaveLength(2);
@@ -116,9 +116,9 @@ it('names concurrent test tools and shows the language marks beside the results'
     const row = document.querySelector(`[data-activity-row="0:${id}"]`)!;
     expect(row.querySelector('[data-language-logo]')).not.toBeNull();
     expect(row.querySelector('button')).toBeNull();
-    expect(row.querySelector('[data-tally-track]')).toBeInTheDocument();
+    expect(row.querySelector('[data-tally-track]')).toBeNull();
   }
-  expect(document.querySelectorAll('[data-tally-track]')).toHaveLength(2);
+  expect(document.querySelectorAll('[data-activity-row] .vis-icon-circle-check')).toHaveLength(2);
   expect(document.body).not.toHaveTextContent('run_tests');
 });
 
@@ -130,13 +130,13 @@ it('keeps test targets while the tools run and respects explicit step titles', (
   expect(digestCaption('**Verify packages**', [row], [], []).title).toBe('Verify packages');
 });
 
-it('uses a distinct mark for every built-in language and no extra tally inset', () => {
+it('uses a distinct mark for every built-in language and shows only the count beside it', () => {
   const languages = ['rs', 'clj', 'py', 'js'];
   paint(languages.map((lang, i) => run(lang, lang + '.run_tests', 1, 0, i)));
   fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   for (const language of languages) {
     const row = document.querySelector(`[data-activity-row="0:${language}"]`)!;
     expect(row.querySelector('[data-language-logo]')).toHaveAttribute('data-language-logo', language);
-    expect(row.querySelector('[data-view-tally]')!.parentElement).not.toHaveClass('px-(--layout-md)');
+    expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('1 passed');
   }
 });

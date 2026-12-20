@@ -688,6 +688,7 @@ describe('what the iteration cost', () => {
     render(<ActivityTally parts={[{ icon: 'failure', text: '1 failed', tone: '' }]} />);
     const tally = screen.getByTitle('1 failed');
     expect(tally.firstChild).toBe(tally.querySelector('svg'));
+    expect(tally.firstElementChild).toHaveClass('vis-icon-circle-x', 'text-err');
     expect(tally.firstElementChild).not.toHaveClass('order-last');
   });
 

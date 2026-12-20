@@ -1,4 +1,5 @@
 import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
+import { tallySum } from '../lib/view-detail';
 import { iconSize } from './ui/classes';
 import rustLogo from './language-logos/rust.svg';
 import clojureLogo from './language-logos/clojure.svg';
@@ -35,7 +36,7 @@ import {
   type OperationGroup,
 } from '../lib/activity';
 import { rootRelativePath } from '../lib/path';
-import { AlertIcon, AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
+import { AppIcon, ArrowOutIcon, ImageIcon, PencilIcon, SearchIcon } from './icons';
 import { ReviewPathContext, useOpenPath } from '../lib/open-path';
 import { useSessionRoots } from '../lib/session-roots';
 import { type ActivityCostPart, ActivityAttachmentContext, ActivityHistoryContext, activityStatePart, activityCostParts } from './activity-parts';
@@ -97,7 +98,7 @@ export function ActivityTally({
                 style={{ gap: 'calc(var(--layout-gap) / 2)' }}
               >
                 {part.icon === 'failure'
-                  ? <AlertIcon />
+                  ? <CircleXIcon className="text-err" />
                   : part.icon === 'mutation'
                     ? <PencilIcon />
                     : <AppIcon name={tallyMarks[part.icon]} />}
@@ -1159,8 +1160,7 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   ) : name;
 }
 
-function stepDetailLayout({ testRun, labelGivesWay, rich }: StepDetails) {
-  if (testRun) return 'col-start-3';
+function stepDetailLayout({ labelGivesWay, rich }: StepDetails) {
   if (labelGivesWay) return 'shrink-0';
   return rich ? 'shrink-[10] justify-end' : '';
 }
@@ -1189,20 +1189,18 @@ function StepDetail({ row, step }: StepProps) {
         </>
       )}
       {!rich && !linkedSummary && !commandError && <StepCaption row={row} step={step} />}
-      {testRun && step.firstTally && (
-        <>
-          <TallyBar {...step.firstTally} total={step.running ? step.firstTally.total : undefined} inline />
-          <TestCounts rows={[row]} />
-        </>
+      {testRun && step.running && step.firstTally?.total !== undefined && (
+        <span className="shrink-0 text-dialog-hint figures-table">
+          {tallySum(step.firstTally.segments)} / {step.firstTally.total}
+        </span>
       )}
+      {testRun && <TestCounts rows={[row]} />}
       {(rich || !linkedSummary) && <StepMetadata step={step} />}
     </span>
   );
 }
 
-function stepTriggerLayout({ testRun, openable, groupedShell }: StepDetails, separateSummary: boolean) {
-  // Reserve the chevron column even when a test has no details.
-  if (testRun) return 'grid grid-cols-[8em_0.75rem_minmax(0,1fr)] gap-x-(--layout-compact)';
+function stepTriggerLayout({ openable, groupedShell }: StepDetails, separateSummary: boolean) {
   if (!openable) return 'flex gap-x-(--layout-gap)';
   if (separateSummary) return 'min-w-0 w-auto! max-w-[45%]';
   // Reserve the same space after every chevron, even for short commands.
