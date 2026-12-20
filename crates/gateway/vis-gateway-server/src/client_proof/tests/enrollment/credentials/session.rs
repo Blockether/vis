@@ -9,14 +9,14 @@ use vis_store_sqlite::SqliteStore;
 
 struct Pins(IdentityId, Vec<(IdentityId, String)>);
 impl Members for Pins {
-    fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<&str, Invalid> {
+    fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<String, Invalid> {
         if gateway != self.0 {
             return Err(Invalid);
         }
         self.1
             .iter()
             .find(|(id, _)| *id == human)
-            .map(|(_, pin)| pin.as_str())
+            .map(|(_, pin)| pin.clone())
             .ok_or(Invalid)
     }
 }
@@ -106,7 +106,7 @@ fn private_session_owner_survives_reopen_and_cannot_be_substituted() {
         let saved = sessions.resume(c, t, p, own).unwrap();
         assert_eq!(
             saved.owner_id.as_deref(),
-            Some(pins.owner(t.gateway, t.human).unwrap())
+            Some(pins.owner(t.gateway, t.human).unwrap().as_str())
         );
         for id in [foreign, &legacy] {
             assert!(sessions.resume(c, t, p, id).is_err());

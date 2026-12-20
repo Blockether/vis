@@ -12,7 +12,7 @@ use vis_store_sqlite::{
     ownership::session::{self, Binding},
 };
 
-fn label(gateway: IdentityId, human: IdentityId) -> String {
+pub(crate) fn label(gateway: IdentityId, human: IdentityId) -> String {
     let mut bytes = b"vis:session-owner\0".to_vec();
     bytes.extend_from_slice(gateway.as_bytes());
     bytes.extend_from_slice(human.as_bytes());
@@ -20,7 +20,7 @@ fn label(gateway: IdentityId, human: IdentityId) -> String {
 }
 
 /// Provision once on admission. Persist the returned pin in trusted host state.
-pub fn provision(
+pub(crate) fn provision(
     store: &SqliteStore,
     gateway: IdentityId,
     human: IdentityId,
@@ -30,7 +30,7 @@ pub fn provision(
 
 pub trait Members {
     /// Return the pinned row only for an active member of this gateway.
-    fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<&str, Invalid>;
+    fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<String, Invalid>;
 }
 
 pub struct Sessions<'a, R> {
@@ -46,7 +46,7 @@ impl<R> std::fmt::Debug for Sessions<'_, R> {
 }
 
 impl<R: Approved> Sessions<'_, R> {
-    fn binding(&self, target: Target) -> Result<Binding<'_>, Invalid> {
+    pub(crate) fn binding(&self, target: Target) -> Result<Binding, Invalid> {
         if target.client_purpose != ClientPurpose::Interactive {
             return Err(Invalid);
         }

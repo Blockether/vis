@@ -23,8 +23,9 @@ use vis_gateway_server::{
         authority::Authority,
         credentials::{Approved, provision, restore_approval},
         enrollment::{ClientPurpose, Enrollment, Parties, Registration, Registry, Surface, Target},
+        session::{Members, Sessions},
     },
-    identity_files::bootstrap::CredentialAnchor,
+    identity_files::bootstrap::{CredentialAnchor, SessionPins},
 };
 use vis_store_sqlite::credentials::Credentials;
 
@@ -147,7 +148,7 @@ pub(super) fn check(
     sid: &str,
     legacy: &[u8],
 ) {
-    for name in ["anchor", "ledger"] {
+    for name in ["anchor", "ledger", "pins"] {
         fs::DirBuilder::new()
             .mode(0o700)
             .create(root.join(name))
@@ -156,6 +157,7 @@ pub(super) fn check(
     let pair = activation.installation;
     CredentialAnchor::provision(&root.join("anchor"), pair.gateway).unwrap();
     let mut tickets = zeroize::Zeroizing::new([[0; 64]; 2]);
+    let mut created = [String::new(), String::new()];
     exercise(
         root,
         host,
@@ -164,6 +166,7 @@ pub(super) fn check(
             sid,
             legacy,
             tickets: &mut tickets,
+            created: &mut created,
         },
     );
     // No listener or shared-token file on restart. Only the test client
@@ -192,10 +195,15 @@ pub(super) fn check(
         (1, &tickets[1], sid, None),
         (0, &tickets[0], "missing", None),
         (0, &tickets[0], sid, Some("Kept")),
+        (0, &tickets[0], &created[0], Some("First")),
+        (1, &tickets[1], &created[1], Some("Second")),
+        (0, &tickets[0], &created[1], None),
+        (1, &tickets[1], &created[0], None),
     ] {
         client
             .write_all(&[
                 index,
+                u8::from(created.iter().any(|session| session == id)),
                 u8::try_from(ticket.len()).unwrap(),
                 u8::try_from(id.len()).unwrap(),
             ])
@@ -211,8 +219,21 @@ pub(super) fn check(
             assert_eq!(response, title.as_bytes());
         }
     }
-    client.write_all(&[255, 0, 0]).unwrap();
+    client.write_all(&[255, 0, 0, 0]).unwrap();
     assert!(worker.wait().unwrap().success());
+    // Only the parent that created the isolated directory can alter the pins.
+    let files: Vec<_> = fs::read_dir(root.join("pins"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 2);
+    let saved = fs::read(&files[0]).unwrap();
+    fs::write(&files[0], fs::read(&files[1]).unwrap()).unwrap();
+    fs::write(&files[1], saved).unwrap();
+    let pins = SessionPins::open(&root.join("pins"), pair.gateway, |_| true).unwrap();
+    for id in [pair.owner.unwrap(), Signer::fixture(Kind::Human, 20).0.id()] {
+        assert!(pins.owner(pair.gateway, id).is_err());
+    }
 }
 
 #[test]
@@ -249,6 +270,7 @@ enum Phase<'a> {
         sid: &'a str,
         legacy: &'a [u8],
         tickets: &'a mut [[u8; 64]; 2],
+        created: &'a mut [String; 2],
     },
     Restart(UnixStream),
 }
@@ -314,19 +336,32 @@ fn exercise(root: &Path, host: &Trial<'_>, activation: Activation, phase: Phase<
             (t, p)
         });
         let auth = Authority::new(db, registry);
+        let store = vis_store_sqlite::SqliteStore::open(root.join("sessions")).unwrap();
+        let active = std::cell::Cell::new(true);
+        let pins = SessionPins::open(&root.join("pins"), pair.gateway, |id| {
+            active.get() && people.iter().any(|person| person.0.id() == id)
+        })
+        .unwrap();
+        let sessions = Sessions {
+            authority: &auth,
+            store: &store,
+            members: &pins,
+        };
         let mut resumed = [false; 2];
-        let (sid, legacy, tickets) = match phase {
+        let (sid, legacy, tickets, created) = match phase {
             Phase::Login {
                 sid,
                 legacy,
                 tickets,
-            } => (sid, legacy, tickets),
+                created,
+            } => (sid, legacy, tickets, created),
             Phase::Restart(mut socket) => loop {
-                let mut header = [0; 3];
+                let mut header = [0; 4];
                 socket.read_exact(&mut header).unwrap();
-                let [index, n, m] = header;
+                let [index, fresh, n, m] = header;
                 if index == 255 {
                     assert_eq!(resumed, [true, true]);
+
                     return;
                 }
                 let (t, p) = &accounts[usize::from(index)];
@@ -339,7 +374,18 @@ fn exercise(root: &Path, host: &Trial<'_>, activation: Activation, phase: Phase<
                 if let Ok(bytes) = ticket.as_slice().try_into() {
                     resumed[usize::from(index)] |= auth.resume(*t, p, bytes).is_ok();
                 }
-                let result = source.rehearse_session(startup, &auth, *t, p, &ticket, sid);
+                let result = (|| {
+                    let credential =
+                        auth.resume(*t, p, ticket.as_slice().try_into().map_err(|_| Invalid)?)?;
+                    if fresh == 1 {
+                        return sessions
+                            .resume(&credential, *t, p, sid)
+                            .map(|saved| saved.title);
+                    }
+                    source
+                        .resume_session(startup, &sessions, *t, p, &ticket, sid)
+                        .map(|saved| saved.title)
+                })();
                 socket.write_all(&[u8::from(result.is_ok())]).unwrap();
                 if let Ok(Some(title)) = result {
                     socket.write_all(title.as_bytes()).unwrap();
@@ -354,15 +400,42 @@ fn exercise(root: &Path, host: &Trial<'_>, activation: Activation, phase: Phase<
             tickets[i].copy_from_slice(auth.finish(e, *t, p, &proof).unwrap().ticket());
         }
         for (i, (t, p)) in accounts.iter().enumerate() {
-            auth.resume(*t, p, &tickets[i]).unwrap();
+            let credential = auth.resume(*t, p, &tickets[i]).unwrap();
+            assert!(pins.owner(t.gateway, t.human).is_err());
+            assert!(
+                source
+                    .resume_session(startup, &sessions, *t, p, &tickets[i], sid)
+                    .is_err()
+            );
+            pins.provision(&store, t.human).unwrap();
+            assert!(pins.provision(&store, t.human).is_err());
+            created[i] = sessions
+                .create(
+                    &credential,
+                    *t,
+                    p,
+                    &vis_store::NewSession {
+                        root: root.join("project").to_str().unwrap().into(),
+                        title: Some(["First", "Second"][i].into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
             let read =
-                |ticket: &[u8], id| source.rehearse_session(startup, &auth, *t, p, ticket, id);
+                |ticket: &[u8], id| source.resume_session(startup, &sessions, *t, p, ticket, id);
             assert!(read(legacy, sid).is_err());
             assert!(read(&tickets[1 - i], sid).is_err());
             assert!(read(&tickets[i], "missing").is_err());
+            active.set(false);
+            assert!(read(&tickets[i], sid).is_err());
+            assert!(sessions.resume(&credential, *t, p, &created[i]).is_err());
+            active.set(true);
             let result = read(&tickets[i], sid);
             if i == 0 {
-                assert_eq!(result.unwrap().as_deref(), Some("Kept"));
+                let saved = result.unwrap();
+                assert_eq!(saved.owner, t.human);
+                assert!(saved.project.is_some() && saved.group.is_some());
+                assert_eq!(saved.title.as_deref(), Some("Kept"));
             } else {
                 assert!(result.is_err());
             }

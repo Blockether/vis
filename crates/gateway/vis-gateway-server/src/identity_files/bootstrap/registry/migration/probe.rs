@@ -2,18 +2,27 @@
 use super::super::{ActivationHost, Startup, StoragePlan};
 use super::{Activation, Conflict, Installation, Migration, StoreError};
 use crate::client_proof::{
-    authority::Authority,
     credentials::Approved,
-    enrollment::{ClientPurpose, Parties, Target},
+    enrollment::{Parties, Target},
+    session::Sessions,
 };
 use vis_crypto::jws::Invalid;
 use vis_store_sqlite::ownership::Owner;
+
+/// Verified metadata only, never a runtime grant or a rewrite of the source.
+#[derive(Debug)]
+pub struct MigratedSession {
+    pub owner: vis_crypto::IdentityId,
+    pub project: Option<String>,
+    pub group: Option<String>,
+    pub title: Option<String>,
+}
 
 struct Probe<'a> {
     source: &'a Migration<'a>,
     target: Target,
     session: &'a str,
-    title: std::cell::OnceCell<Option<String>>,
+    result: std::cell::OnceCell<MigratedSession>,
 }
 
 impl ActivationHost for Probe<'_> {
@@ -55,36 +64,45 @@ impl ActivationHost for Probe<'_> {
         {
             return Err(Conflict);
         }
-        self.title.set(snapshot.title).map_err(|_| Conflict)
+        self.result
+            .set(MigratedSession {
+                owner: self.target.human,
+                project: row.project.clone(),
+                group: row.group.clone(),
+                title: snapshot.title,
+            })
+            .map_err(|_| Conflict)
     }
 }
 
 impl Migration<'_> {
-    /// Read only the title of a migrated local session. The host pins the enrollment and
+    /// Resume metadata from an explicitly activated local session. The host pins the enrollment and
     /// freezes the home and roots through this call. No shared-token fallback.
-    pub fn rehearse_session(
+    pub fn resume_session(
         &self,
         startup: &Startup<'_>,
-        authority: &Authority<impl Approved>,
+        sessions: &Sessions<'_, impl Approved>,
         target: Target,
         parties: &Parties<'_>,
         ticket: &[u8],
         session: &str,
-    ) -> Result<Option<String>, Invalid> {
-        if target.client_purpose != ClientPurpose::Interactive {
-            return Err(Invalid);
-        }
+    ) -> Result<MigratedSession, Invalid> {
+        let authority = sessions.authority;
         let credential =
             authority.resume(target, parties, ticket.try_into().map_err(|_| Invalid)?)?;
         authority.dispatch(&credential, target, parties, || {
+            sessions
+                .binding(target)?
+                .verify(sessions.store)
+                .map_err(|_| Invalid)?;
             let probe = Probe {
                 source: self,
                 target,
                 session,
-                title: std::cell::OnceCell::new(),
+                result: std::cell::OnceCell::new(),
             };
             startup.activated(self.home, &probe).map_err(|_| Invalid)?;
-            Ok(move || probe.title.into_inner().ok_or(Invalid))
+            Ok(move || probe.result.into_inner().ok_or(Invalid))
         })
     }
 }

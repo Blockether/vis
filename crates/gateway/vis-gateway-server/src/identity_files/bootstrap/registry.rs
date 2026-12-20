@@ -19,10 +19,12 @@ mod anchor;
 mod client_log;
 mod migration;
 mod owner;
+mod session_pins;
 pub use anchor::CredentialAnchor;
 pub use client_log::ClientLog;
 pub use migration::Migration;
 pub use owner::Invitation;
+pub use session_pins::SessionPins;
 
 const INTENT: &CStr = c"installation.intent";
 const PINS: &CStr = c"installation.pins";

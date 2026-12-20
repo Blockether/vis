@@ -21,18 +21,21 @@ pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String
 }
 
 /// Host-pinned row and independently derived gateway/human label.
-pub struct Binding<'a> {
-    pub row: &'a str,
+pub struct Binding {
+    pub row: String,
     pub subject: String,
 }
-impl std::fmt::Debug for Binding<'_> {
+impl std::fmt::Debug for Binding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Binding(..)")
     }
 }
-impl Binding<'_> {
+impl Binding {
+    pub fn verify(&self, store: &SqliteStore) -> vis_store::Result<()> {
+        store.read(|db| self.check(db))
+    }
     fn check(&self, db: &Connection) -> crate::Result<()> {
-        if !vis_codec::id::is_uuid(self.row)
+        if !vis_codec::id::is_uuid(&self.row)
             || !db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM owner WHERE id=?1 AND name=?2 AND created_at>0)",
                 params![self.row, self.subject],
