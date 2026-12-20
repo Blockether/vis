@@ -38,16 +38,11 @@ async fn coordinate(cx: &CallContext, _: Empty) -> Result<Value> {
         vis_lang::wait_for_changes(cx, &changes.revision, Duration::from_millis(500)).await?;
     assert_eq!(notice.paths, ["new.rs"]);
     assert!(notice.sequence > changes.sequence);
-    let marker = vis_lang::try_warmup(cx).await?.unwrap();
-    vis_lang::finish_warmup(cx, &marker).await?;
-    vis_lang::acquire_build(cx, true).await?;
-    let status = vis_lang::build_status(cx).await?;
-    vis_lang::release_build(cx).await?;
-    Ok(json!([changes, status]))
+    Ok(json!(changes))
 }
 
 #[tokio::test]
-async fn language_services_use_the_bound_call() {
+async fn change_journal_uses_the_bound_call() {
     with_worker(
         Extension::new().tool(coordinate),
         TIMEOUT,
@@ -58,31 +53,23 @@ async fn language_services_use_the_bound_call() {
                 .unwrap();
             let call = host.call("one", "coordinate", json!({})).await.unwrap();
             let changes = json!({"revision":"r","sequence":1,"complete":true,"paths":["gone.rs"]});
-            let status = json!({"active":true,"waiting":0,"workers":2});
-            for (service, payload, answer) in [
-                ("language-affected", Value::Null, changes.clone()),
+            for (payload, answer) in [
+                (Value::Null, changes.clone()),
                 (
-                    "language-affected",
                     json!("r"),
                     json!({"revision":"r","sequence":1,"complete":true,"paths":[]}),
                 ),
                 (
-                    "language-affected",
                     json!({"since":"r","wait_ms":500}),
                     json!({"revision":"s","sequence":2,"complete":true,"paths":["new.rs"]}),
                 ),
-                ("language-build", json!("warmup"), json!("marker")),
-                ("language-build", json!({"warmed":"marker"}), Value::Null),
-                ("language-build", json!("interactive"), Value::Null),
-                ("language-build", json!("status"), status.clone()),
-                ("language-build", json!("release"), Value::Null),
             ] {
                 let request = host.receive_control().await.unwrap();
-                assert_eq!(request["service"], service);
+                assert_eq!(request["service"], "language-affected");
                 assert_eq!(request["payload"], payload);
                 host.answer(&request, answer).await.unwrap();
             }
-            assert_eq!(host.success(call).await.unwrap(), json!([changes, status]));
+            assert_eq!(host.success(call).await.unwrap(), changes);
             host.stop().await.unwrap();
         },
     )

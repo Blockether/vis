@@ -22,10 +22,7 @@ pub mod results;
 mod run;
 
 pub use changes::line_changes;
-pub use coordination::{
-    Affected, BuildStatus, acquire_build, affected, affected_since, build_status, finish_warmup,
-    freshness, release_build, try_warmup, wait_for_changes,
-};
+pub use coordination::{Affected, affected, affected_since, freshness, wait_for_changes};
 pub use present::present;
 pub use project::{IGNORED_DIRECTORIES, OneOrMany, project_root, real_path, source_files};
 pub use results::*;

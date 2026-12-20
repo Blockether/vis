@@ -770,9 +770,10 @@ pub fn serve(stream: TcpStream) -> io::Result<()> {
         }
         signal.store(active, Ordering::Release);
     });
-    if let Some(marker) = std::env::var_os("VIS_RS_WARMED").filter(|p| !p.is_empty()) {
+    // Background starts warm the worker before answering the first ping.
+    // A cold eval can compile its first cell and the worker in parallel.
+    if std::env::var("VIS_RS_PREHEAT").as_deref() == Ok("1") {
         engine.boot()?;
-        fs::File::create_new(marker)?;
     }
     let idle = std::env::var("VIS_LANG_IDLE_S")
         .ok()

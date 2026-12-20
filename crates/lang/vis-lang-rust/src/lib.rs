@@ -20,11 +20,10 @@ fn encoded<T: serde::Serialize>(result: T) -> vis_extension::Result<serde_json::
 
 pub fn extension() -> Extension {
     Extension::new()
-        .prompt("Use rs.repl_eval directly. For a low-priority preheat use rs.repl_start(background=True); it returns while the compiler warms. Bindings persist in this session. Use rs.workspace for Cargo members and rs.affected for changed packages. Use rs.run_tests(affected=True) to test changed packages and their dependents. For one target use paths from rs.workspace test_paths relative to the workspace root. keyword filters names in either scope. Check freshness separately from is_passed. rs.repl_refresh reports checkout freshness and preserves bindings by default. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Use rs.format to write named .rs files, dry=True to preview, or source to format text in memory. Print results directly. Only REPL evaluation warms the compiler automatically. Stop with rs.repl_stop.")
+        .prompt("Use rs.repl_eval directly. Use rs.repl_start(background=True) to warm the compiler in the background. Bindings persist in this session. Use rs.workspace for Cargo members and rs.affected for changed packages. Use rs.run_tests(affected=True) to test changed packages and their dependents. For one target use paths from rs.workspace test_paths relative to the workspace root. keyword filters names in either scope. Check freshness separately from is_passed. rs.repl_refresh reports checkout freshness and preserves bindings by default. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Use rs.format to write named .rs files, dry=True to preview, or source to format text in memory. Print results directly. Only REPL evaluation warms the compiler automatically. Stop with rs.repl_stop.")
         .tool(workspace::WorkspaceTool)
         .tool(affected::ToolImpl)
         .tool(affected::WatchTool)
-        .tool(tools::BuildStatusTool)
         .tool(cargo_tools::CheckTool)
         .tool(cargo_tools::TestTool)
         .tool(cargo_tools::BuildTool)
@@ -57,4 +56,36 @@ pub fn declaration() -> serde_json::Value {
 }
 pub fn driver() -> anyhow::Result<()> {
     Ok(live::serve(ipc::connect()?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rust_tools_expose_project_commands_and_session_repls() {
+        let declaration = super::declaration();
+        let mut tools: Vec<_> = declaration["groups"][0]["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["id"].as_str().unwrap())
+            .collect();
+        tools.sort_unstable();
+        assert_eq!(
+            tools,
+            [
+                "affected",
+                "build",
+                "check",
+                "format",
+                "repl_eval",
+                "repl_refresh",
+                "repl_start",
+                "repl_status",
+                "repl_stop",
+                "run_tests",
+                "watch_changes",
+                "workspace",
+            ]
+        );
+    }
 }

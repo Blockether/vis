@@ -23,7 +23,6 @@ pub(in crate::host) use relay::release_session;
 pub(super) use relay::{Relay, WorkerPeer};
 pub(in crate::host) use ui_media::reply as ui_media_fields;
 
-use crate::review::history;
 use crate::store::NativeStore;
 use serde_json::{Value, json};
 use std::{
@@ -89,7 +88,7 @@ impl CallProvider {
 }
 
 pub(super) struct Services {
-    language: Option<language::Worker>,
+    language: Option<Arc<language::Changes>>,
     store: NativeStore,
     owner: String,
     attachments: Option<AttachmentAccess>,
@@ -120,7 +119,6 @@ enum Service {
     SettingRoot,
     SessionRoot,
     Affected,
-    Build,
     VcFiles,
     TempDir,
     StateDir,
@@ -156,7 +154,6 @@ impl Service {
             "setting-root" => Self::SettingRoot,
             "session-root" | "project-root" => Self::SessionRoot,
             "language-affected" => Self::Affected,
-            "language-build" => Self::Build,
             "vc-files" => Self::VcFiles,
             "temp-dir" => Self::TempDir,
             "state-dir" => Self::StateDir,
@@ -373,7 +370,7 @@ impl HostCalls for Services {
                 .is_some_and(Bus::installed_services_enabled),
             Some(Service::Bus(bus::Door::ContextDetached)) => true,
             Some(Service::Bus(_)) => self.bus.is_some(),
-            Some(Service::Affected | Service::Build) => self.language.is_some(),
+            Some(Service::Affected) => self.language.is_some(),
             Some(Service::ToolCall) => self.nested.is_some(),
             Some(Service::TempDir) => self.scratch.is_some(),
             Some(Service::StateDir) => self.state_directory.is_some(),
@@ -394,9 +391,6 @@ impl HostCalls for Services {
     }
 
     fn close_extension_call(&self, call: Option<&CallId>) {
-        if let Some(worker) = &self.language {
-            worker.close(call);
-        }
         if let Some(scratch) = &self.scratch {
             scratch.close(call);
         }
@@ -506,12 +500,6 @@ impl HostCalls for Services {
                 .as_ref()
                 .ok_or(HostFailure)?
                 .affected(&payload, &cancel)?,
-            Service::Build => self.language.as_ref().ok_or(HostFailure)?.build(
-                &request.active_block,
-                &payload,
-                &cancel,
-                self.scratch.as_ref().map(scratch::Directories::root),
-            )?,
             Service::HostEnv => {
                 let name = payload.as_str().ok_or(HostFailure)?;
                 if !self.host_env.iter().any(|allowed| allowed == name) {

@@ -31,8 +31,9 @@ def main():
             with mcp["client_at"](root, db) as client:
                 run = mcp["session"](client)
                 try:
-                    start(run, 101)
-                    run("assert (await rs.repl_status())['is_running']")
+                    # A second MCP round trip can outlast the two-second idle limit.
+                    run("""r = await rs.repl_eval(code='let vis_session_counter = 101; vis_session_counter')
+assert r['is_running'] and r['value'] == '101', r""")
                     time.sleep(5)
                     run("assert not (await rs.repl_status())['is_running']")
                     error = run("print(await rs.repl_eval(code='vis_session_counter'))")
@@ -44,8 +45,14 @@ def main():
             left, right = mcp["session"](a), mcp["session"](b)
             try:
                 with ThreadPoolExecutor(2) as pool:
+                    preheat = "assert (await rs.repl_start(background=True))['state'] == 'warming'"
+                    warming = pool.submit(left, preheat)
+                    right(preheat)
+                    warming.result()
+                    left("assert (await rs.repl_start())['state'] == 'ready'")
                     first, second = pool.map(start, [left, right], [101, 202])
                 assert first != second
+                left("assert (await rs.repl_status())['is_running']")
                 assert evaluate(left, "vis_session_counter") == "101"
                 assert evaluate(right, "vis_session_counter") == "202"
                 left("print(await rs.repl_stop())")

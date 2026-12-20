@@ -870,10 +870,7 @@ impl Live {
         }
         let cancel = if let Some(active) = owner.and_then(|i| state.active.get_mut(i)) {
             active.start_callback(bound, &call)?
-        } else if !matches!(
-            service.as_str(),
-            "host-exec" | "language-build" | "language-affected"
-        ) {
+        } else if !matches!(service.as_str(), "host-exec" | "language-affected") {
             state
                 .binding
                 .clone()

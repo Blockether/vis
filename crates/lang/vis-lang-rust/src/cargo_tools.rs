@@ -75,7 +75,6 @@ impl CargoArgs {
 
     async fn run(&self, cx: &CallContext, argv: Vec<String>) -> Result<ToolRun, Error> {
         let cwd = directory(cx, &self.cwd).await?;
-        vis_lang::acquire_build(cx, false).await?;
         Ok(run(cx, argv).cwd(cwd).await?)
     }
 }
@@ -253,7 +252,6 @@ fn scope_args(argv: &mut Vec<String>, flags: impl IntoIterator<Item = String>) {
 async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
     let mut argv = args.argv()?;
     let cwd = directory(cx, &args.cargo.cwd).await?;
-    vis_lang::acquire_build(cx, false).await?;
     let (revision, complete, reason) = if args.affected {
         let plan = crate::affected::plan(cx, &cwd).await?;
         if !plan.workspace && plan.packages.is_empty() {
@@ -298,7 +296,6 @@ async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<Value, Error> {
         )
     };
     let done = run(cx, argv).cwd(cwd).await?;
-    vis_lang::release_build(cx).await?;
     let mut result = test_result(&done);
     result.freshness = vis_lang::freshness(cx, complete.then_some(revision.as_str())).await;
     let mut shown = crate::encoded(result)?;

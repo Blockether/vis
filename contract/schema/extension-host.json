@@ -76,13 +76,6 @@
       "phase": "service",
       "description": "Null lists changes against HEAD. A revision lists changes since that snapshot. Pass since and wait_ms to wait for a change. Incomplete results require a broad check."
     },
-    "language-build": {
-      "payload": {"$ref": "#/$defs/language-build_service/properties/payload"},
-      "result": {"$ref": "#/$defs/language-build_service/properties/result"},
-      "owner": "call",
-      "phase": "service",
-      "description": "Acquire a call-scoped build lease, release it or inspect aggregate queue counts."
-    },
     "vc-files": {
       "payload": {"$ref": "#/$defs/vc-files_service/properties/payload"},
       "result": {"$ref": "#/$defs/vc-files_service/properties/result"},
@@ -749,15 +742,6 @@
           {"type": "object", "properties": {"since": {"type": "string", "maxLength": 64}, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 30000}}, "required": ["since", "wait_ms"], "additionalProperties": false}
         ]},
         "result": {"type": "object", "properties": {"paths": {"type": "array", "items": {"type": "string"}, "maxItems": 4096}, "revision": {"type": "string"}, "sequence": {"type":"integer","minimum":0}, "complete": {"type": "boolean"}}, "required": ["paths", "revision", "sequence", "complete"], "additionalProperties": false}
-      },
-      "additionalProperties": false,
-      "required": ["payload", "result"]
-    },
-    "language-build_service": {
-      "type": "object",
-      "properties": {
-        "payload": {"oneOf":[{"enum": ["acquire", "interactive", "release", "status", "warmup"]},{"type":"object","properties":{"warmed":{"type":"string"}},"required":["warmed"],"additionalProperties":false}]},
-        "result": {"anyOf": [{"type": ["null","string"]}, {"type": "object", "properties": {"active": {"type": "boolean"}, "waiting": {"type": "integer", "minimum": 0}, "workers": {"type": "integer", "minimum": 0}}, "additionalProperties": false, "required": ["active", "waiting", "workers"]}]}
       },
       "additionalProperties": false,
       "required": ["payload", "result"]

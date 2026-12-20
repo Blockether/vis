@@ -14,9 +14,9 @@ struct Driver {
 }
 impl Driver {
     fn start(project: &Path, name: &str) -> Self {
-        Self::launch(project, name, None)
+        Self::launch(project, name, false)
     }
-    fn launch(project: &Path, name: &str, marker: Option<&Path>) -> Self {
+    fn launch(project: &Path, name: &str, preheat: bool) -> Self {
         let scratch = project.join(name);
         fs::create_dir_all(&scratch).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -28,16 +28,7 @@ impl Driver {
                 listener.local_addr().unwrap().port().to_string(),
             )
             .env("VIS_RS_SCRATCH", scratch)
-            .env("VIS_RS_WARMED", marker.unwrap_or(Path::new("")))
-            .env(
-                "VIS_RS_DEADLINE",
-                (std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    + 85)
-                    .to_string(),
-            )
+            .env("VIS_RS_PREHEAT", if preheat { "1" } else { "0" })
             .env("CARGO_BUILD_JOBS", "2")
             .env("CARGO_INCREMENTAL", "0")
             .envs(std::env::var("VIS_BENCH_OPT_LEVEL").map(|v| ("CARGO_PROFILE_DEV_OPT_LEVEL", v)))
@@ -88,18 +79,17 @@ impl Drop for Driver {
     }
 }
 #[test]
-fn preheat_reports_completion_without_a_request() {
+fn preheat_builds_the_worker_before_answering_ping() {
     let project = std::env::temp_dir().join(format!("vis-rs-warm-{}", std::process::id()));
     fs::create_dir(&project).unwrap();
-    let marker = project.join("warmed");
-    let mut driver = Driver::launch(&project, "warm", Some(&marker));
-    let start = Instant::now();
-    while !marker.is_file() {
-        assert!(start.elapsed() < Duration::from_secs(90));
-        assert!(driver.child.try_wait().unwrap().is_none());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let mut driver = Driver::launch(&project, "warm", true);
     assert_eq!(driver.call(Request::Ping), Reply::default());
+    let worker = project
+        .join("warm")
+        .join(format!("live-{}", driver.child.id()))
+        .join(format!("worker{}", std::env::consts::EXE_SUFFIX));
+    assert!(worker.is_file());
+    assert_eq!(driver.eval("40 + 2").value, "42");
     drop(driver);
     fs::remove_dir_all(project).unwrap();
 }

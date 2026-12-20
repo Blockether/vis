@@ -6,7 +6,7 @@ use vis_extension::{
     manifest::ExtensionArgs as ArgsSchema, schemars,
 };
 use vis_lang::{ReplResult, ReplSession};
-const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Background returns while warming, or stopped if the build slot is busy. Eval waits for readiness.";
+const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background to return while the compiler warms. Eval waits for readiness.";
 const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in this directory.";
 const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and discard its state.";
 const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Starts automatically on first use.";
@@ -35,7 +35,7 @@ struct DirectoryArgs {
 struct StartArgs {
     #[serde(default)]
     cwd: String,
-    /// Try a low-priority compiler preheat without waiting for readiness.
+    /// Return while the compiler warms.
     #[serde(default)]
     background: bool,
 }
@@ -130,53 +130,6 @@ impl Tool for ReplRefreshTool {
         Box::pin(async move {
             let args: RefreshArgs = vis_extension::decode_args(given)?;
             crate::encoded(repl::refresh(cx, &args.cwd, args.restart).await?)
-        })
-    }
-}
-
-#[expect(
-    clippy::empty_structs_with_brackets,
-    reason = "The wire carries an empty argument object."
-)]
-#[derive(Debug, Default, Deserialize, ExtensionArgs)]
-struct BuildStatusArgs {}
-
-#[derive(serde::Serialize, schemars::JsonSchema)]
-struct BuildStatus {
-    active: bool,
-    waiting: usize,
-    workers: usize,
-}
-
-pub struct BuildStatusTool;
-impl Tool for BuildStatusTool {
-    fn id(&self) -> &'static str {
-        "build_status"
-    }
-    fn namespace(&self) -> Option<&'static str> {
-        Some("rs")
-    }
-    fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<BuildStatusArgs, BuildStatus>(
-            self.id(),
-            "Show aggregate build queue counts for this checkout.",
-            json!({"label":"Inspect Rust build queue","presenter":"generic"}),
-            "observation",
-        )
-    }
-    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
-        Box::pin(async move {
-            let _: BuildStatusArgs = vis_extension::decode_args(given)?;
-            let vis_lang::BuildStatus {
-                active,
-                waiting,
-                workers,
-            } = vis_lang::build_status(cx).await?;
-            crate::encoded(BuildStatus {
-                active,
-                waiting,
-                workers,
-            })
         })
     }
 }

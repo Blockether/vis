@@ -47,7 +47,8 @@ struct Session {
     cmd: Vec<String>,
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
-    warmup: Option<String>,
+    /// A background start still needs its first successful ping.
+    warming: bool,
     revision: Option<String>,
 }
 
@@ -64,8 +65,8 @@ thread_local! {
 }
 
 /// The session is out of the map across awaits. Never launch another driver for its key.
-struct Lease(Key);
-impl Lease {
+struct SessionGuard(Key);
+impl SessionGuard {
     fn acquire(id: &Key) -> Result<Self, Error> {
         if !IN_USE.with(|keys| keys.borrow_mut().insert(id.clone())) {
             return Err(errors::failed(BUSY));
@@ -73,7 +74,7 @@ impl Lease {
         Ok(Self(id.clone()))
     }
 }
-impl Drop for Lease {
+impl Drop for SessionGuard {
     fn drop(&mut self) {
         IN_USE.with(|keys| keys.borrow_mut().remove(&self.0));
     }
@@ -256,7 +257,7 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
         command: session.cmd.clone(),
         state: if !is_running {
             "stopped"
-        } else if session.warmup.is_some() {
+        } else if session.warming {
             "warming"
         } else if session.stuck {
             "busy"
@@ -297,19 +298,14 @@ pub async fn warm(cx: &CallContext) -> Result<(), Error> {
 // A detached preheat may finish between calls. Poll only drivers that have
 // not yet accepted code; a cancelled poll must never discard user bindings.
 async fn poll_preheat(cx: &CallContext, id: &Key) -> Result<(), Error> {
-    let warming = SESSIONS.with(|sessions| {
-        sessions
-            .borrow()
-            .get(id)
-            .is_some_and(|s| s.warmup.is_some())
-    });
+    let warming = SESSIONS.with(|sessions| sessions.borrow().get(id).is_some_and(|s| s.warming));
     if warming && let Some(mut session) = take_live(id, cx) {
         if session
             .talk(cx, Request::Ping, Duration::from_millis(50))
             .await?
             .is_some()
         {
-            session.warmup = None;
+            session.warming = false;
         }
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id.to_owned(), session));
     }
@@ -323,42 +319,20 @@ async fn poll_preheat(cx: &CallContext, id: &Key) -> Result<(), Error> {
 pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = key(&owner, &dir);
-    let _lease = Lease::acquire(&id)?;
+    let _guard = SessionGuard::acquire(&id)?;
     if background {
         poll_preheat(cx, &id).await?;
     }
     let session = match take_live(&id, cx) {
         Some(mut session) => {
-            if !background && session.warmup.is_some() {
+            if !background && session.warming {
                 await_startup(cx, &mut session).await?;
             }
             session
         }
-        None if background => {
-            let deadline = std::time::SystemTime::now() + Duration::from_secs(85);
-            let Some(marker) = vis_lang::try_warmup(cx).await? else {
-                return Ok(idle_session(
-                    &owner,
-                    &dir,
-                    "build slot busy; no preheat started",
-                ));
-            };
-            match launch(cx, owner, dir, Some((&marker, deadline))).await {
-                Ok(session) => session,
-                Err(error) => {
-                    vis_lang::finish_warmup(cx, &marker).await?;
-                    return Err(error);
-                }
-            }
-        }
-        None => {
-            vis_lang::acquire_build(cx, true).await?;
-            let session = launch(cx, owner, dir, None).await?;
-            vis_lang::release_build(cx).await?;
-            session
-        }
+        None => launch(cx, owner, dir, background).await?,
     };
-    let detail = if session.warmup.is_some() {
+    let detail = if session.warming {
         "warming"
     } else {
         "running"
@@ -372,7 +346,7 @@ async fn launch(
     cx: &CallContext,
     owner: String,
     dir: PathBuf,
-    warmup: Option<(&str, std::time::SystemTime)>,
+    background: bool,
 ) -> Result<Session, Error> {
     let id = id_of(&owner, &dir);
     let snapshot = vis_lang::affected(cx).await?;
@@ -392,22 +366,13 @@ async fn launch(
     #[cfg(not(windows))]
     let shell = cx.bash("exec");
     let (listener, secret) = ipc::listen()?;
-    let (marker, deadline) = warmup.unwrap_or(("", std::time::UNIX_EPOCH));
     let mut started = shell
         .arg(exe.clone())
         .arg(DRIVER_ARG)
         .cwd(dir.to_string_lossy())
         .env("VIS_RS_PORT", listener.local_addr()?.port().to_string())
         .env("VIS_RS_SCRATCH", scratch)
-        .env("VIS_RS_WARMED", marker)
-        .env(
-            "VIS_RS_DEADLINE",
-            deadline
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs()
-                .to_string(),
-        )
+        .env("VIS_RS_PREHEAT", if background { "1" } else { "0" })
         .env("VIS_LANG_IDLE_S", limit.to_string())
         .stdin_open(true)
         .wait(Some(Duration::ZERO))
@@ -432,10 +397,10 @@ async fn launch(
         owner,
         cmd: vec![exe, DRIVER_ARG.to_owned()],
         stuck: false,
-        warmup: warmup.map(|(marker, _)| marker.to_owned()),
+        warming: background,
         revision: covered.then_some(snapshot.revision),
     };
-    if warmup.is_none() {
+    if !background {
         await_startup(cx, &mut session).await?;
     }
     Ok(session)
@@ -461,7 +426,7 @@ async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Er
         }
         return Err(errors::failed("Rust REPL startup timed out"));
     }
-    session.warmup = None;
+    session.warming = false;
     Ok(())
 }
 
@@ -485,7 +450,7 @@ fn idle_session(owner: &str, dir: &Path, detail: &str) -> ReplSession {
 pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = key(&owner, &dir);
-    let Ok(_lease) = Lease::acquire(&id) else {
+    let Ok(_guard) = SessionGuard::acquire(&id) else {
         return Ok(ReplSession {
             state: "busy".into(),
             is_running: true,
@@ -499,11 +464,11 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let pong = session.talk(cx, Request::Ping, STATUS_LIMIT).await;
     let detail = match pong {
         Ok(Some(_)) => {
-            session.warmup = None;
+            session.warming = false;
             session.stuck = false;
             "running"
         }
-        Ok(None) if session.warmup.is_some() => "warming",
+        Ok(None) if session.warming => "warming",
         Ok(None) => {
             session.stuck = true;
             BUSY
@@ -526,7 +491,7 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = key(&owner, &dir);
-    let _lease = Lease::acquire(&id)?;
+    let _guard = SessionGuard::acquire(&id)?;
     let found = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
     let Some(session) = found else {
         return Ok(idle_session(&owner, &dir, "not running"));
@@ -535,9 +500,6 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     if let Some(handle) = session.handle {
         let mut task = handle.attach(cx);
         task.cancel().await?;
-        if let Some(marker) = session.warmup {
-            vis_lang::finish_warmup(cx, &marker).await?;
-        }
     }
     Ok(answer)
 }
@@ -582,9 +544,8 @@ async fn checkout(cx: &CallContext, previous: Option<&str>) -> Result<vis_lang::
 pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<RefreshResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = key(&owner, &dir);
-    let _lease = Lease::acquire(&id)?;
+    let _guard = SessionGuard::acquire(&id)?;
     poll_preheat(cx, &id).await?;
-    // Leave bindings in the map while waiting for admission.
     let live = SESSIONS.with(|sessions| {
         let mut sessions = sessions.borrow_mut();
         let session = sessions.get_mut(&id)?;
@@ -599,19 +560,17 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
     });
     let restarted = restart && live.is_some();
     let (session, previous) = if restarted {
-        vis_lang::acquire_build(cx, true).await?;
         if let Some(old) = take_live(&id, cx)
             && let Some(handle) = old.handle
         {
             handle.attach(cx).cancel().await?;
         }
-        let session = launch(cx, owner, dir, None).await?;
+        let session = launch(cx, owner, dir, false).await?;
         let state = (
             session_of(&session, true, "restarted; previous bindings discarded"),
             session.revision.clone(),
         );
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
-        vis_lang::release_build(cx).await?;
         state
     } else {
         live.unwrap_or_else(|| (idle_session(&owner, &dir, "not running"), None))
@@ -639,17 +598,15 @@ pub async fn eval(
 ) -> Result<ReplResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = key(&owner, &dir);
-    let _lease = Lease::acquire(&id)?;
-    // Keep an existing session in the map until the queue admits this call.
-    vis_lang::acquire_build(cx, true).await?;
+    let _guard = SessionGuard::acquire(&id)?;
     let mut session = match take_live(&id, cx) {
         Some(session) => session,
-        None => launch(cx, owner, dir, None).await?,
+        None => launch(cx, owner, dir, false).await?,
     };
     if !session.is_alive(cx) {
         return Err(gone());
     }
-    if session.warmup.is_some() {
+    if session.warming {
         await_startup(cx, &mut session).await?;
     }
     let answer = evaluate(cx, &mut session, code, limit).await;
@@ -691,7 +648,6 @@ async fn run_code(
     let began = Instant::now();
     if !deps.is_empty() {
         // Compile dependencies before evaluating the cell.
-        // Never run the user's expression under the checkout-wide build lease.
         let answer = execute(cx, session, format!("{deps}\n()"), limit).await?;
         if !answer.error.is_empty() {
             return Ok(result_of(session, &answer, code, began));
@@ -701,7 +657,6 @@ async fn run_code(
             return Ok(result_of(session, &answer, code, began));
         }
     }
-    vis_lang::release_build(cx).await?;
     let remaining = limit
         .checked_sub(began.elapsed())
         .ok_or_else(|| errors::failed("Rust eval timed out loading dependencies"))?;
@@ -785,20 +740,20 @@ mod tests {
     }
 
     #[test]
-    fn lease_separates_owner_and_directory_even_when_their_concatenation_matches() {
+    fn guard_separates_owner_and_directory_even_when_their_concatenation_matches() {
         let a = key("agent", Path::new("/sub/project"));
         let b = key("agent/sub", Path::new("/project"));
-        let first = Lease::acquire(&a).unwrap();
-        assert!(Lease::acquire(&a).is_err());
-        let other = Lease::acquire(&b).unwrap();
+        let first = SessionGuard::acquire(&a).unwrap();
+        assert!(SessionGuard::acquire(&a).is_err());
+        let other = SessionGuard::acquire(&b).unwrap();
         drop(first);
-        assert!(Lease::acquire(&a).is_ok());
-        assert!(Lease::acquire(&b).is_err());
+        assert!(SessionGuard::acquire(&a).is_ok());
+        assert!(SessionGuard::acquire(&b).is_err());
         drop(other);
     }
 
     #[test]
-    fn lease_only_covers_dependency_commands() {
+    fn dependency_prefix_ends_before_the_first_expression() {
         let deps = "\n:dep a = \"1\"\n:dep b = \"2\"\n";
         let body = "loop {}\n:dep c";
         assert_eq!(dependency_prefix(&format!("{deps}{body}")), (deps, body));
@@ -833,11 +788,11 @@ mod tests {
 
     #[test]
     fn concurrent_calls_do_not_replace_the_driver() {
-        let a = Lease::acquire(&key("a", Path::new("/project"))).unwrap();
-        assert!(Lease::acquire(&key("a", Path::new("/project"))).is_err());
-        assert!(Lease::acquire(&key("b", Path::new("/project"))).is_ok());
+        let a = SessionGuard::acquire(&key("a", Path::new("/project"))).unwrap();
+        assert!(SessionGuard::acquire(&key("a", Path::new("/project"))).is_err());
+        assert!(SessionGuard::acquire(&key("b", Path::new("/project"))).is_ok());
         drop(a);
-        assert!(Lease::acquire(&key("a", Path::new("/project"))).is_ok());
+        assert!(SessionGuard::acquire(&key("a", Path::new("/project"))).is_ok());
     }
 
     #[test]

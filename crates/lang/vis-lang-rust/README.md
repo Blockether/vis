@@ -20,8 +20,8 @@ await rs.run_tests(cwd="crates/gateway/vis-gateway-server", paths="tests/start.r
 
 A path must name a test target root. All roots in one call must belong to one
 package. Cargo checks any required features. A keyword alone filters test names
-after Cargo builds the targets. Checks, builds and tests share the gateway build
-queue and the project's Cargo target directory.
+after Cargo builds the targets. Checks, builds and tests use the project's
+target directory. Cargo controls access to the build files across sessions.
 
 The workspace may set `cargo-source-graph = true` under `[workspace.metadata.vis]`
 only when all cross-package reads of Rust files in `src`, `tests`, `examples` and
