@@ -1,4 +1,5 @@
 import { Dialog, DialogContent } from './ui/dialog';
+import { useStepDisclosure } from '../lib/step-disclosure';
 import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
 import { TraceGrowthContext } from './trace-growth';
@@ -23,7 +24,7 @@ import {
 import { CODE_DEFAULT_CLASS, highlightSegments, type SyntaxSegment } from '../lib/syntax';
 import { fetchArtifact } from '../lib/artifact-fetch';
 import { useClock } from '../lib/clock';
-import { ChunkHoldContext, useChunkDisclosure, useHoldChunk } from '../lib/chunk-hold';
+import { ChunkHoldContext, useHoldChunk } from '../lib/chunk-hold';
 import { ArtifactLinkContext } from '../lib/artifact-links';
 import { councilRequestContent, councilSender } from '../lib/council-request';
 import { Tabs } from './ui/tabs';
@@ -3240,7 +3241,7 @@ function StepDigest({
   chunks: Chunk[];
   live: boolean;
   isOpen: boolean;
-  onToggle: () => void;
+  onToggle: (button: HTMLElement) => void;
   /** The live control follows the counts in both disclosure states. */
   children?: ReactNode;
 }) {
@@ -3304,7 +3305,7 @@ function StepDigest({
           .filter(Boolean)
           .join(': ')}
         data-step-digest
-        onClick={onToggle}
+        onClick={(event) => onToggle(event.currentTarget)}
       >
         {icon === 'image' ? <ImageIcon /> : icon === 'edit' ? <PencilIcon /> : <AppIcon name={icon} />}
         <span className="min-w-0 truncate text-code-duration">{title}</span>
@@ -3745,7 +3746,7 @@ const TraceSegment = memo(function TraceSegment({
   settled,
 }: TraceSegmentProps) {
 
-  const [open, setOpen] = useChunkDisclosure(`trace:${segment.key}`);
+  const { open, waiting, ready, toggle } = useStepDisclosure(`trace:${segment.key}`);
   // The running turn is never skipped, so without this each resize lays out and paints
   // every step of a long turn. Only the newest step still moves.
   const paintSkip = useMeasuredPaintSkip(!settled);
@@ -3762,6 +3763,8 @@ const TraceSegment = memo(function TraceSegment({
       // so the next note or queued message keeps the same one gap after either.
       // A bare digest already has 12px above its icon. Count that inset only once.
       className={traceSectionClass(segment, digest, open, enters)}
+      aria-busy={waiting || undefined}
+      data-search-wait={waiting || undefined}
       data-transcript-part
       data-search-parts={segment.items.map((entry) => entry.iteration.id).filter(Boolean).join(' ') || undefined}
     >
@@ -3773,14 +3776,14 @@ const TraceSegment = memo(function TraceSegment({
           chunks={chunks}
           live={live}
           isOpen={open}
-          onToggle={() => setOpen((value) => !value)}
+          onToggle={toggle}
         >
           {client && sid && (
             <DigestLive views={lives.views} records={lives.records} client={client} sid={sid} />
           )}
         </StepDigest>
       )}
-      {open && digest && (
+      {ready && digest && (
         <DigestPanels chunks={chunks} hasRun={Boolean(client && sid && hasRun)} thinking={thinking}>
           {(panel) => chunks.map((chunk) => {
             return (

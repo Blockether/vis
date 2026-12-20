@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import runs from '../../../../contract/fixtures/trace-runs.json';
 import { IterationTrace } from './ChatContent';
 import { renderOpenSteps } from './trace-harness';
@@ -24,6 +24,40 @@ describe('gateway runs', () => {
     }));
   };
   const digests = (root: HTMLElement) => root.querySelectorAll('button[data-step-digest]').length;
+
+  it('mounts visible steps first and cancels queued steps on close or unmount', () => {
+    vi.useFakeTimers();
+    const view = render(<IterationTrace whole iterations={Array.from({ length: 8 }, (_, index) => ({
+      id: String(index), assistant_prose: `Note ${index}`, thinking: `Details ${index}`,
+    }))} />);
+    try {
+      const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('button[data-step-digest]')];
+      expect(buttons).toHaveLength(8);
+      const positions = [2000, 10, 2200, 60, 110, 150, 180, 210];
+      buttons.forEach((button, index) => {
+        button.getBoundingClientRect = () => new DOMRect(0, positions[index], 160, 24);
+      });
+      const mounted = () => buttons.flatMap((button, i) =>
+        button.closest('[data-transcript-part]')?.querySelector('[data-slot="tabs"]') ? [i] : []);
+      act(() => buttons.forEach(button => button.click()));
+      expect(mounted()).toEqual([1]);
+      fireEvent.click(buttons[3]);
+      positions[2] = 50;
+      act(() => vi.advanceTimersToNextFrame());
+      expect(mounted()).toEqual([1, 2, 4, 5, 6]);
+      act(() => vi.advanceTimersToNextFrame());
+      expect(mounted()).toEqual([0, 1, 2, 4, 5, 6, 7]);
+      act(() => mounted().forEach(index => buttons[index].click()));
+      act(() => buttons.forEach(button => button.click()));
+      expect(view.container.querySelector('[data-search-wait]')).not.toBeNull();
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => vi.advanceTimersToNextFrame());
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
 
   it.each([false, true])('keeps the last complete summary heading beside the counts (live: %s)', (live) => {
     const trace = (thinking: string) => (

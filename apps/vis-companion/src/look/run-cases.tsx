@@ -11,6 +11,7 @@ export function RunCasesScene({ state, ready }: { state: string; ready: () => vo
       await frame();
       if (state === 'open' || state === 'expanded') document.querySelectorAll<HTMLElement>('button[data-step-digest]').forEach((b) => b.click());
       await frame();
+      while (document.querySelector('[data-transcript-part][aria-busy=true]')) await frame();
       if (state === 'expanded') {
         document.querySelectorAll<HTMLElement>('[data-tab-id="results"]').forEach((tab) => tab.click());
         await frame();
