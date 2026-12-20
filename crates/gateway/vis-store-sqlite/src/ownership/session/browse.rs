@@ -47,7 +47,7 @@ pub enum Item {
 
 // Only the latest state of claimed leaders. No inherited branches, imports,
 // external sessions, Council content or model reasoning.
-const VISIBLE: &str = "WITH visible AS (
+pub(super) const VISIBLE: &str = "WITH visible AS (
     SELECT s.id,s.created_at,s.project_id,s.group_id,st.title,st.id AS state
     FROM session_soul s JOIN session_state st ON st.id=(
         SELECT id FROM session_state WHERE session_soul_id=s.id ORDER BY version DESC LIMIT 1)

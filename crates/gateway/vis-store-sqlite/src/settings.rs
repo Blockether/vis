@@ -4,7 +4,7 @@ use crate::{Result, SqliteStore, json_col, rows};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
-trait ScopeRows: Sized {
+pub(crate) trait ScopeRows: Sized {
     fn read(self, db: &Connection, id: &str) -> Result<Settings>;
     fn write(self, db: &Connection, id: &str, key: &str, value: Option<&Value>) -> Result<()>;
 }

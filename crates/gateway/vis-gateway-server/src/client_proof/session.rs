@@ -1,5 +1,6 @@
 //! Private host only. The host serializes membership changes with dispatch,
 //! approves the root and runtime separately, and never accepts row IDs from peers.
+pub mod settings;
 use super::{
     IdentityId, Invalid,
     authority::Authority,

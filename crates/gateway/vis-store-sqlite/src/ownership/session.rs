@@ -1,5 +1,6 @@
 //! Private sessions. Never resolve a legacy row by name.
 pub mod browse;
+pub mod settings;
 use crate::{
     Error, SqliteStore, new_id, now_ms,
     sessions::get_session,
