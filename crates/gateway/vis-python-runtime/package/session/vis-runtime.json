@@ -67,7 +67,7 @@
     "tool": {
       "name": "py3",
       "source_parameter": "code",
-      "description": "Only tool: `py3`. Await Vis calls in Python. Print results for context. Last expression silent."
+      "description": "Only tool. Await Vis calls in Python. Print results. Context: stdout, stderr, errors."
     },
     "state": {
       "format_id": "vis-python-data",
