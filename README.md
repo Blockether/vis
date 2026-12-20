@@ -1,8 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="logo-dark.png">
-    <img src="logo.png" alt="Vis" width="240"/>
-  </picture>
+  <a href="logo.png#gh-light-mode-only"><img src="logo.png" alt="Vis" width="240"/></a>
+  <a href="logo-dark.png#gh-dark-mode-only"><img src="logo-dark.png" alt="Vis" width="240"/></a>
 </p>
 
 <div align="center">
