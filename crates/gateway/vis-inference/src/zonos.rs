@@ -255,7 +255,7 @@ mod tests {
             let pcm = crate::asr::resample(tts.speak(&spoken, &voice, 7).unwrap(), RATE);
             let row = model
                 .batch(
-                    crate::asr::Recording::Pcm(&pcm),
+                    crate::asr::Recording::pcm(&pcm),
                     std::slice::from_ref(&(0..pcm.len())),
                     crate::asr::Final {
                         mode: crate::TranscriptMode::Clean,

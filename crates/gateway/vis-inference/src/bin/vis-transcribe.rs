@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
-use vis_gateway_core::ports::ASR_LANGUAGES;
-use vis_inference::{AsrResult, ConfidenceMethod, Transcriber, TranscriptMode};
+use vis_inference::transcription::{self, Transcript, error, status};
+use vis_inference::{ConfidenceMethod, Transcriber, TranscriptMode};
 
 const USAGE: &str = "Usage:
   vis-transcribe status --models-dir DIR
@@ -20,10 +20,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn error(code: &str, message: &str) -> Value {
-    json!({"event": "error", "code": code, "error": message})
 }
 
 fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
@@ -59,24 +55,10 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
                 });
             }
             Some("--mode") if command == "transcribe" && mode.is_none() => {
-                mode = Some(match value.to_str() {
-                    Some("verbatim") => TranscriptMode::Verbatim,
-                    Some("clean") => TranscriptMode::Clean,
-                    _ => return Err(error("unsupported_mode", "Use verbatim or clean")),
-                });
+                mode = Some(transcription::mode(value.to_str().unwrap_or_default())?);
             }
             Some("--language") if command == "transcribe" && language.is_none() => {
-                let code = value.to_str().ok_or_else(usage)?;
-                if code != "auto" && !ASR_LANGUAGES.contains(&code) {
-                    return Err(error(
-                        "unsupported_language",
-                        &format!(
-                            "Use auto or one of these language codes: {}",
-                            ASR_LANGUAGES.join(", ")
-                        ),
-                    ));
-                }
-                language = Some(code);
+                language = Some(transcription::language(value.to_str().ok_or_else(usage)?)?);
             }
             _ => return Err(usage()),
         }
@@ -97,22 +79,13 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
         Some("transcribe") if !inputs.is_empty() => transcribe(
             dir,
             &inputs,
-            language.filter(|code| *code != "auto"),
+            language.flatten(),
             mode.unwrap_or_default(),
             confidence_method.unwrap_or_default(),
             emit,
         ),
         _ => Err(usage()),
     }
-}
-
-fn status(dir: &Path) -> Value {
-    let models = Transcriber::status(dir);
-    json!({
-        "event": "status",
-        "asr_model_installed": models.asr,
-        "vad_model_installed": models.vad,
-    })
 }
 
 fn transcribe(
@@ -164,50 +137,10 @@ fn transcribe(
     Ok(result.into_json())
 }
 
-/// Each input keeps its own clock. Only the caller knows the recording start offsets.
-#[derive(Default)]
-struct Transcript {
-    segments: Vec<Value>,
-    words: Vec<Value>,
-}
-
-impl Transcript {
-    fn append(&mut self, index: usize, result: AsrResult) {
-        let timed = |text: String, start: f64, end: f64| {
-            json!({
-                "input_index": index,
-                "start_ms": (start * 1000.0).round() as u64,
-                "end_ms": (end * 1000.0).round() as u64,
-                "text": text,
-            })
-        };
-        for segment in result.segments() {
-            self.segments.push(timed(
-                segment.text,
-                segment.start_seconds,
-                segment.end_seconds,
-            ));
-        }
-        for word in result.words {
-            let mut item = timed(word.text, word.start_seconds, word.end_seconds);
-            if let Some(confidence) = word.confidence {
-                item["confidence"] = json!(confidence);
-            }
-            self.words.push(item);
-        }
-    }
-
-    fn into_json(self) -> Value {
-        let mut result = json!({"event": "result"});
-        result["segments"] = Value::Array(self.segments);
-        result["words"] = Value::Array(self.words);
-        result
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vis_inference::AsrResult;
 
     #[test]
     fn overlapping_words_keep_their_input_clock_even_after_a_silent_track() {
