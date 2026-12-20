@@ -267,6 +267,7 @@ export function useProviderFleet(
   contextSessionId?: string,
   /** Ask every provider live on mount; a background sweep warmed only changed ones. */
   live = false,
+  enabled = true,
 ): ProviderFleet {
   // Paint whatever the shared router cache already holds (prefetched at
   // connect time) so a screen opens instantly; `reload` revalidates under it.
@@ -369,10 +370,11 @@ export function useProviderFleet(
   );
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     void reload(controller.signal, live ? { live } : undefined);
     return () => controller.abort();
-  }, [reload, live]);
+  }, [reload, live, enabled]);
 
   // An extension reload can add, change or remove a provider (#393). Paint the
   // fleet that the client read after it, without a second read here.

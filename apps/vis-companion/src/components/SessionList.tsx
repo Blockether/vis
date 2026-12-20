@@ -11,13 +11,12 @@ import {
   type ReactNode,
 } from 'react';
 import { Alert } from '@/components/ui/alert';
-import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ItemConfirm } from '@/components/ui/item';
 import { LIST_EDGE } from '@/components/ui/text';
 import { SessionHealth } from './SessionHealth';
-import { EditableNameField, HeaderActions, HeaderTitle, RowDisclosure, SectionHeader } from './SessionNavigator';
+import { EditableNameField, HeaderActions, HeaderTitle, SectionHeader } from './SessionNavigator';
 import { LIST_EDGE_END, sessionStatusTone } from './navigator-style';
 import { SwipeActions, type SwipeAction } from './SwipeActions';
 import {
@@ -32,7 +31,6 @@ import {
   PinIcon,
   TrashIcon,
 } from './icons';
-import { GatewayClient } from '../lib/gateway';
 import type { GatewayConn, Session, SessionGroup, SessionUsage } from '../lib/types';
 import { draftMessageHasUnsent, sessionTitle, type DraftMessage } from '../lib/draft-messages';
 import { unreadAfterVisit } from '../lib/unread';
@@ -203,7 +201,7 @@ function SessionRowSurface({
   const layout = cn(
     'flex session-row-height min-w-0 flex-1 items-center py-(--layout-xs) text-left mouse:py-0',
     inProject
-      ? 'pl-layout-rail-wide pr-(--layout-xs) mouse:pr-(--layout-sm) mouse:group-hover/session:pr-(--layout-xs) mouse:group-focus-within/session:pr-(--layout-xs)'
+      ? 'pl-layout-rail-wide pr-(--layout-lg) mouse:pr-(--layout-sm)'
       : 'pl-layout-rail-regular pr-(--layout-wide) mouse:pr-(--layout-lg)',
   );
   const [isPressed, setIsPressed] = useState(false);
@@ -511,13 +509,6 @@ export const SessionRow = memo(function SessionRow({
   const { title, unread, isPutAway, status, hasRail } = sessionRowStatus({
     renameBusy, renameDraft, session, hasUnsent, draft, isOpen, seenAnswers, group,
   });
-  // The right chevron is a real DISCLOSURE, not decoration: it opens this
-  // session's usage rollup in place. It stays a sibling of the open-session
-  // button, never nested inside it, so "tell me more" cannot navigate away.
-  // The rollup fetches on mount and aborts on unmount: `Fold` mounts it at the open
-  // and lets it go when the close motion ends.
-  const [statsOpen, setStatsOpen] = useState(false);
-  const toggleStats = useCallback(() => setStatsOpen((open) => !open), []);
   const {
     renameError, setRenameError, renameInputRef, skipRenameBlurRef, selectRenameOnFocusRef, beginRename,
     cancelRename, commitRename,
@@ -567,14 +558,6 @@ export const SessionRow = memo(function SessionRow({
   // A phone raises no drag events either, so a finger that RESTS on the row picks it
   // up instead (`lib/session-drag`); the row stays behind, dimmed, while it is out.
   const isCarried = useSessionLift(session.id, rowRef, Boolean(isDraggable));
-  const disclosure = (
-    <RowDisclosure
-      isOpen={statsOpen}
-      label={`${statsOpen ? 'Hide' : 'Show'} details for ${title}`}
-      onClick={toggleStats}
-    />
-  );
-
   const { actions } = useRowActions({
     onPick, isStarred, toggleFavorite, beginRename, commands, forkBusy, forkSession, session, conn,
     copySessionId, filing, archiving, requestDelete,
@@ -598,7 +581,7 @@ export const SessionRow = memo(function SessionRow({
       className={rowClass(inProject, isSelected, isOpen || isPreviewed, isCarried, Boolean(deletion))}
     >
       {/* Rename is direct manipulation: the row stays put and only its title becomes ink
-          with a caret. Metadata, status, and disclosure do not blink out around it. */}
+          with a caret. Metadata and status do not blink out around it. */}
       {deletion ? (
         <DeleteRow {...{ deletion, title, standingHeight }} />
       ) : (
@@ -609,9 +592,12 @@ export const SessionRow = memo(function SessionRow({
           isCurrent={isOpen || isPreviewed}
           isSelected={isSelected}
           actions={actions}
-          trailing={
-            <RowEnd {...{ onPick, disclosure, title, isSelected, session, inProject, statsOpen }} />
-          }
+          trailing={onPick && (
+            <span className={`flex shrink-0 items-center ${LIST_EDGE_END}`}>
+              <Checkbox variant="icon" aria-label={`Select ${title}`} checked={isSelected}
+                onCheckedChange={() => onPick(session.id)} />
+            </span>
+          )}
         >
           {/* Hover changes the title ink; status marks retain their own meaning. */}
           <div className={`group flex items-stretch ${hasRail ? '[--row-rail:0.25rem]' : ''}`}>
@@ -652,37 +638,10 @@ export const SessionRow = memo(function SessionRow({
         renameError, forkError, copyError, archiveError, deletion, setRenameError, setForkError,
         setCopyError, setArchiveError,
       }} />
-      <CollapsibleContent open={statsOpen}>{() => <SessionStats session={session} conn={conn} />}</CollapsibleContent>
     </div>
   );
 });
 
-// The expanded half of a session row: everything the list cannot afford to
-// carry for every session at once. It is fetched HERE only when the row opens,
-// and aborted if the row closes first; the gateway memoizes decoded tool tallies.
-function SessionStats({ session, conn }: { session: Session; conn: GatewayConn }) {
-  const [result, setResult] = useState<{ conn: GatewayConn; id: string; usage?: SessionUsage | null }>();
-  const current = result?.conn === conn && result.id === session.id ? result : null;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    new GatewayClient(conn)
-      .sessionUsage(session.id, controller.signal)
-      .then((next) => {
-        if (controller.signal.aborted) return;
-        setResult({ conn, id: session.id, usage: next });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResult({ conn, id: session.id });
-      });
-    return () => controller.abort();
-  }, [conn, session.id]);
-
-  return <SessionStatsPanel session={session} usage={current?.usage ?? null}
-    phase={!current ? 'loading' : current.usage === undefined ? 'error' : 'ready'} />;
-}
-
-/** The deterministic paint surface behind the row's on-demand usage read. */
 export function SessionStatsPanel({
   session,
   usage,
@@ -1503,34 +1462,6 @@ function DeleteRow({ deletion, title, standingHeight }: {
       onKeep={deletion.cancel}
       onConfirm={deletion.confirm}
     />
-  );
-}
-
-function RowEnd({ onPick, disclosure, title, isSelected, session, inProject, statsOpen }: {
-  onPick: ((id: string) => void) | undefined;
-  disclosure: React.JSX.Element;
-  title: string;
-  isSelected: boolean;
-  session: Session;
-  inProject: boolean;
-  statsOpen: boolean;
-}) {
-  return (
-    onPick ? (
-      <span className={`flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-hairline) ${LIST_EDGE_END}`}>
-        {disclosure}
-        <Checkbox
-          variant="icon"
-          aria-label={`Select ${title}`}
-          checked={isSelected}
-          onCheckedChange={() => onPick(session.id)}
-        />
-      </span>
-    ) : inProject ? (
-      <span className={cn('flex items-center pr-(--layout-sm)', !statsOpen && 'mouse:sr-only mouse:group-hover/session:not-sr-only mouse:group-focus-within/session:not-sr-only')}>
-        {disclosure}
-      </span>
-    ) : <HeaderActions align="center">{disclosure}</HeaderActions>
   );
 }
 

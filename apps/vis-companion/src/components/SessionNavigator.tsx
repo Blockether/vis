@@ -7,7 +7,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type MouseEvent,
   type MouseEventHandler,
@@ -523,34 +522,6 @@ export function HeaderActions({
 }) {
   return <span className={align === 'center' ? HEADER_TRAIL : LIST_TRAIL}>{children}</span>;
 }
-
-/**
- * "There is more inside this row", and there is only one of it.
- *
- * Quiet ink and an explicit expanded state keep it readable without hover.
- */
-export const RowDisclosure = forwardRef<
-  HTMLButtonElement,
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
-    /** It carries no word, so it names its row: `Show details for <session>`. */
-    label: string;
-    isOpen: boolean;
-  }
->(function RowDisclosure({ label, isOpen, className = '', ...props }, ref) {
-  return (
-    <Button
-      size="icon"
-      ref={ref}
-      aria-label={label}
-      variant="ghost"
-      aria-expanded={isOpen}
-      className={className}
-      {...props}
-    >
-      <ChevronIcon open={isOpen} className="size-3.5" />
-    </Button>
-  );
-});
 
 /**
  * The count beside a set or group label. Group bands use the small, muted voice; set

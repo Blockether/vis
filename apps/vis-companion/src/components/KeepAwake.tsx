@@ -17,7 +17,7 @@ const label = 'Keep computer awake';
 /** The last state per gateway. A new screen mounts a new control; it shows this until it reads again. */
 const lastStatus = new Map<string, GatewayStatus['keep_awake']>();
 
-export function KeepAwake({ client }: { client: GatewayClient }) {
+export function KeepAwake({ client, compact }: { client: GatewayClient; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<string>();
   const [status, setStatus] = useState<GatewayStatus['keep_awake']>(() => lastStatus.get(client.base));
@@ -28,8 +28,9 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
 
-  // Read the mode on mount and again on each open. Keep the last value meanwhile, so the menu never flickers.
+  // The phone list defers settings until the menu opens.
   useEffect(() => {
+    if (compact && !open) return;
     const controller = new AbortController();
     const { signal } = controller;
     void client.setting('keep_awake', signal).then(({ value, description }) => {
@@ -41,7 +42,7 @@ export function KeepAwake({ client }: { client: GatewayClient }) {
       if (!signal.aborted && open) setError('Sleep mode unavailable');
     });
     return () => controller.abort();
-  }, [client, open]);
+  }, [client, open, compact]);
 
   useEffect(() => {
     const controller = new AbortController();

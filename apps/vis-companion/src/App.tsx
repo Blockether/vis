@@ -637,8 +637,9 @@ function AppShell(state: ShellState) {
           )}
           <SessionDocks state={state} shellView={shellView} />
           <SessionWorkspace {...{ state, layout, stack }} />
-          {canSplit && client && sessionConn && (
+          {(canSplit || shellView === 'sessions') && client && sessionConn && (
             <UsageBar
+              compact={!canSplit}
               key={JSON.stringify([client.base, visibleSid])}
               client={client}
               sessionId={visibleSid}

@@ -110,10 +110,10 @@ describe('session row inline rename', () => {
     expect(screen.queryByText(`${STORY_SESSION_ROW.turn_count} turns`)).toBeNull();
     expect(screen.getByText('HITL')).toBeVisible();
     expect(
-      screen.getByRole('button', {
+      screen.queryByRole('button', {
         name: `Show details for ${STORY_SESSION_ROW.title}`,
       }),
-    ).toBeVisible();
+    ).toBeNull();
     // Regression, user report: the row's `⋯` menu disappeared while the title was edited.
     expect(
       screen.getByRole('button', { name: `Actions for ${STORY_SESSION_ROW.title}` }),

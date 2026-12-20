@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { GatewayClient } from '../lib/gateway';
+import { SessionStatistics } from '../components/SessionStatistics';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -13,7 +15,7 @@ afterEach(() => restore());
 // its number grid — two rankings nobody read, one of them the only warn-coloured ink
 // on the card. A gateway that still sends `top_tools`/`top_errors` must not bring
 // them back.
-describe('the expanded session card', () => {
+describe('session statistics', () => {
   const usage = {
     health: {
       last_request_tokens: 32_000,
@@ -67,7 +69,10 @@ describe('the expanded session card', () => {
     });
     restore = view.restore;
     await screen.findByText('Chat session');
-    await userEvent.click(screen.getByRole('button', { name: 'Show details for Chat session' }));
+    render(<SessionStatistics client={new GatewayClient(view.conns[0])} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Session statistics' }));
+    const dialog = screen.getByRole('dialog', { name: 'Session statistics' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: /Chat session/ }));
     return view;
   };
 
@@ -134,4 +139,22 @@ describe('the expanded session card', () => {
       withSubagents ? '$1.71' : '$0.71',
     );
   });
+});
+
+it('counts all pages and reads costs only on request', async () => {
+  const sessions = Array.from({ length: 51 }, (_, i) => listSession({ id: String(i), title: `Test ${i}`, turn_count: 2 }));
+  const routes = Object.fromEntries(sessions.map(row => [`/v1/sessions/${row.id}/usage`, { usage: { cost_usd: 1, total_cost_usd: 2 } }]));
+  const view = renderSessionsScreen({ machines: [{ sessions, routes }] });
+  restore = view.restore;
+  render(<SessionStatistics client={new GatewayClient(view.conns[0])} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Session statistics' }));
+  const panel = within(screen.getByRole('dialog', { name: 'Session statistics' }));
+  expect(await panel.findByText('102')).toBeVisible();
+  expect(view.requests.some(row => row.path.endsWith('/usage'))).toBe(false);
+  await userEvent.click(panel.getByText('Load token and cost totals'));
+  expect(await panel.findByText('$102.00')).toBeVisible();
+  await userEvent.type(panel.getByRole('searchbox'), 'Test 50');
+  await userEvent.click(panel.getByText('Test 50'));
+  await userEvent.click(panel.getByText('All sessions'));
+  expect(panel.getByRole('searchbox')).toHaveValue('Test 50');
 });

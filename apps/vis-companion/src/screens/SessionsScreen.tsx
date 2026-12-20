@@ -656,7 +656,7 @@ function MachineBar({ view }: { view: SessionsView }) {
   );
   if (!showStrip) return null;
   return (
-    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 pt-(--layout-control) pr-(--layout-sm) pb-(--layout-safe-bottom-plus-control) pl-(--layout-lg) mouse:pr-(--layout-control)">
+    <div role="group" aria-label="Machine bar" className="relative z-10 flex min-h-13 shrink-0 flex-wrap items-center gap-x-(--layout-gap) gap-y-(--layout-gap) border-t border-edge-strong bg-panel-2 pt-(--layout-control) pr-(--layout-sm) pb-(--layout-control) pl-(--layout-lg) mouse:pr-(--layout-control)">
       {machineSwitch}
       <div className="flex shrink-0 items-center gap-(--layout-gap)">
         {/* Only when no button can speak for it: a create started from this row's

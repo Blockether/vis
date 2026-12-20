@@ -1110,7 +1110,7 @@ describe('ProjectGroup groups', () => {
       fireEvent.click(menu.getByRole('button', { name: 'Select sessions' }));
     };
 
-    it('lets touch pick only the group rows, preserving the details button', async () => {
+    it('lets touch pick only the group rows, without a details button', async () => {
       const { open } = mount();
       await enter();
       expect(await screen.findByText('0 selected')).toBeVisible();
@@ -1120,9 +1120,7 @@ describe('ProjectGroup groups', () => {
       expect(within(row as HTMLElement).queryByRole('button', { name: /actions/i })).toBeNull();
       expect(surface(LOOSE.id).closest('[data-swipe-track]')).not.toBeNull();
 
-      const details = screen.getByRole('button', { name: `Show details for ${ROWS[0].title}` });
-      fireEvent.click(details);
-      expect(details).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.queryByRole('button', { name: `Show details for ${ROWS[0].title}` })).toBeNull();
       expect(checkbox(ROWS[0])).not.toBeChecked();
       fireEvent.click(surface(ROWS[0].id));
       expect(checkbox(ROWS[0])).toBeChecked();

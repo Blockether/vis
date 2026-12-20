@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { SessionStatistics } from './SessionStatistics';
 import { KeepAwake } from './KeepAwake';
 import { ProviderMark } from './ProviderMark';
 import { ResourcePanel } from './ResourcePanel';
@@ -33,13 +34,17 @@ function lowestRemaining(provider: RouterProvider) {
   return lowest;
 }
 
-export function UsageBar({ client, sessionId, onManage }: {
+export function UsageBar({ client, sessionId, onManage, compact = false }: {
+  compact?: boolean;
   client: GatewayClient;
   sessionId?: string;
   onManage: (providerId?: string) => void;
 }) {
-  const { providers, err, reload } = useProviderFleet(client, sessionId);
+  const [open, setOpen] = useState(false);
+  const enabled = !compact || open;
+  const { providers, err, reload } = useProviderFleet(client, sessionId, false, enabled);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const timer = window.setInterval(() => {
       void reload(controller.signal, { force: true });
@@ -48,8 +53,7 @@ export function UsageBar({ client, sessionId, onManage }: {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [reload]);
-  const [open, setOpen] = useState(false);
+  }, [reload, enabled]);
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   const now = useClock(open, 60_000);
@@ -64,7 +68,7 @@ export function UsageBar({ client, sessionId, onManage }: {
     onManage(id);
   };
   return (
-    <footer className="flex h-7 shrink-0 items-center gap-(--layout-lg) border-t border-edge bg-panel-2 px-(--layout-md) type-caption text-fg figures-table">
+    <footer className="flex h-[calc(2.5rem+var(--layout-safe-bottom))] pb-(--layout-safe-bottom) mouse:h-7 mouse:pb-0 shrink-0 items-center gap-(--layout-lg) border-t border-edge bg-panel-2 px-(--layout-md) type-caption text-fg figures-table">
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
         className="app-focus-ring flex h-full min-w-0 items-center gap-(--layout-md) overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
         onClick={() => setOpen(true)}>
@@ -75,10 +79,11 @@ export function UsageBar({ client, sessionId, onManage }: {
           </span>
         ))}
         {(err || failed.length > 0) && <AlertIcon className="size-3.5 text-warn" />}
-        {!rows.some(({ lowest }) => lowest) && !err && <span>{providers ? '—' : '…'}</span>}
+        {!rows.some(({ lowest }) => lowest) && !err && <span>{compact ? 'Usage' : providers ? '—' : '…'}</span>}
       </ButtonBase>
+      <SessionStatistics client={client} sessionId={sessionId} />
       <ResourcePanel client={client} />
-      <KeepAwake client={client} />
+      <KeepAwake client={client} compact={compact} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
           at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] type-detail text-fg outline-none">
