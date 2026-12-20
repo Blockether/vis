@@ -98,7 +98,7 @@ export function TallyBar({ segments, total, inline = false }: TallyDetail & { in
     ...(remainder > 0 ? [`minmax(0px, ${remainder}fr)`] : []),
   ];
   return (
-    <span data-view-tally className={inline ? 'flex min-w-0 flex-1 items-center gap-(--layout-gap) self-center' : 'block min-w-0 space-y-(--layout-compact) face-app'}>
+    <span data-view-tally className={inline ? 'flex w-36 min-w-0 items-center gap-(--layout-gap) self-center' : 'block min-w-0 space-y-(--layout-compact) face-app'}>
       <span
         data-tally-track
         aria-hidden="true"

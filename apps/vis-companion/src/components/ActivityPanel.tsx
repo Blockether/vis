@@ -1151,7 +1151,7 @@ function StepDetail({ row, step, labelGivesWay }: StepProps & { labelGivesWay: b
   const { rich, object, argumentOnly, patch, linkedSummary, commandError, testRun } = step;
   return (
     <span
-      className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
+      className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${testRun ? 'col-start-3 justify-self-start' : labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
     >
       {object && (
         <>
@@ -1194,6 +1194,8 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
   const label = <StepLabel row={row} step={step} labelGivesWay={labelGivesWay} />;
   const detail = <StepDetail row={row} step={step} labelGivesWay={labelGivesWay} />;
   const separateSummary = linkedSummary && !rich;
+  // Reserve the chevron column even when a test has no details.
+  const testLayout = 'grid grid-cols-[8em_0.75rem_minmax(0,1fr)] gap-x-(--layout-compact)';
   return (
     <Headline
       className={`min-w-0 type-compact-control text-code-result ${rich ? 'py-(--layout-sm)' : ''} ${
@@ -1206,7 +1208,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
           variant="execution"
           size="sm"
           inlineChevron
-          className={`rhythm-trace after:inset-y-0 ${stepTriggerLayout(step.groupedShell, separateSummary)}`}
+          className={`rhythm-trace after:inset-y-0 ${step.testRun ? testLayout : stepTriggerLayout(step.groupedShell, separateSummary)}`}
           tally={argumentOnly ? undefined : detail}
           onClick={onToggle}
         >
@@ -1214,7 +1216,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
         </CollapsibleTrigger>
       ) : (
         <div
-          className={`flex min-h-6 items-center gap-x-(--layout-gap) ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
+          className={`min-h-6 items-center ${step.testRun ? testLayout : 'flex gap-x-(--layout-gap)'} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
         >
           {!argumentOnly && label}
           {detail}
