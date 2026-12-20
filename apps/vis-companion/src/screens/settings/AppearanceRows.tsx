@@ -10,6 +10,16 @@ import { FONT_PAIRS } from '../../lib/fonts';
 import { ACCENTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
+const fontOptions = FONT_PAIRS.map(({ value, label, text, code }) => ({
+  value,
+  label,
+  content: (
+    <span data-font={value}>
+      <span className="face-app">{text}</span> + <span className="face-code">{code}</span>
+    </span>
+  ),
+}));
+
 const palettes = [
   { value: AUTO_THEME_PREF, label: 'Auto' },
   ...THEMES.map(({ id, label }) => ({ value: id, label })),
@@ -47,7 +57,7 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
       )}
       {show.font && (
         <GeneralRow label="Fonts" hint="Text + code. All five pairs work offline." status={status.font}>
-          <Select aria-label="Fonts" className={`w-72 ${picker}`} disabled={busy} options={FONT_PAIRS} value={value.font}
+          <Select aria-label="Fonts" className={`w-72 ${picker}`} disabled={busy} options={fontOptions} value={value.font}
             onValueChange={(font) => onChange('font', font)} />
         </GeneralRow>
       )}

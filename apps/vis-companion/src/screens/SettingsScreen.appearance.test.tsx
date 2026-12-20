@@ -47,3 +47,15 @@ it('uses the winning pair by default and keeps the accent from old settings', ()
   expect(appearance('{"font":"inter","codeFont":"mono","accent":"mint"}'))
     .toEqual({ font: 'dm-sans', accent: 'mint' });
 });
+
+it('previews both faces in the font picker and the selected value', async () => {
+  const user = userEvent.setup();
+  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
+  const picker = screen.getByRole('combobox', { name: 'Fonts' });
+  await user.click(picker);
+  const option = screen.getByRole('option', { name: 'Rubik + Fira Code' });
+  expect(option.querySelector('[data-font="rubik"] .face-app')).toHaveTextContent('Rubik');
+  expect(option.querySelector('.face-code')).toHaveTextContent('Fira Code');
+  await user.click(option);
+  await waitFor(() => expect(picker.querySelector('.face-code')).toHaveTextContent('Fira Code'));
+});

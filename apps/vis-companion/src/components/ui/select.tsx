@@ -6,6 +6,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
@@ -20,7 +21,8 @@ import { showOption, useAnchoredLayer } from './use-anchored-layer';
 const SELECT_LIST_HEIGHT = 320;
 
 /** One row of an open list. A `null` value is the filter's none row, which clears every choice. */
-type SelectRow = { key: string; value: string | null; label: string; disabled: boolean; isChosen: boolean };
+type SelectOption = { value: string; label: string; content?: ReactNode; disabled?: boolean };
+type SelectRow = { key: string; value: string | null; label: string; content: ReactNode; disabled: boolean; isChosen: boolean };
 
 /** The row that takes the focus when a list opens: the first chosen row, else the first available row. */
 function openingOption(list: HTMLElement) {
@@ -51,7 +53,7 @@ function openingOption(list: HTMLElement) {
 export const Select = forwardRef<
   HTMLButtonElement,
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'value'> & {
-    options: readonly { value: string; label: string; disabled?: boolean }[];
+    options: readonly SelectOption[];
     variant?: 'default';
     size?: 'default';
     asChild?: boolean;
@@ -113,7 +115,7 @@ export const Select = forwardRef<
   const listboxId = `${generatedId}-listbox`;
   const unavailable = disabled || options.length === 0;
   const multiple = noneLabel !== undefined;
-  const { label, rows } = selectOptions({ value, options, placeholder, noneLabel });
+  const { label, content, rows } = selectOptions({ value, options, placeholder, noneLabel });
   if (unavailable && open) setOpen(false);
   const isOpen = open && !unavailable;
 
@@ -279,7 +281,7 @@ export const Select = forwardRef<
       >
         {asChild ? children : (
           <>
-            <span className="min-w-0 truncate text-left">{label}</span>
+            <span className="min-w-0 truncate text-left">{content}</span>
             <DropdownChevronIcon className={cn('size-3.5 shrink-0 text-dialog-hint transition-transform duration-150 motion-reduce:transition-none', isOpen && 'rotate-180')} />
           </>
         )}
@@ -319,7 +321,7 @@ export const Select = forwardRef<
                   onClick={(event) => commit(row, event.currentTarget)}
                   className={cn(dropdownRow, 'aria-selected:bg-accent aria-selected:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:text-muted [&:not([data-disabled],[aria-selected=true])]:hover:text-accent-ink')}
                 >
-                  <span className="min-w-0 flex-1 break-words">{row.label}</span>
+                  <span className="min-w-0 flex-1 break-words">{row.content}</span>
                 </div>
               ))}
             </div>
@@ -333,7 +335,7 @@ Select.displayName = 'Select';
 
 function selectOptions({ value, options, placeholder, noneLabel }: {
   value: string | readonly string[];
-  options: readonly { value: string; label: string; disabled?: boolean; }[];
+  options: readonly SelectOption[];
   placeholder: string;
   noneLabel: string | undefined;
 }) {
@@ -350,14 +352,15 @@ function selectOptions({ value, options, placeholder, noneLabel }: {
         ? chosen.map((option) => option.label).join(', ')
         : `${value.length} selected`;
   const rows: SelectRow[] = [
-    ...(multiple ? [{ key: 'none', value: null, label: noneLabel, disabled: false, isChosen: value.length === 0 }] : []),
+    ...(multiple ? [{ key: 'none', value: null, label: noneLabel, content: noneLabel, disabled: false, isChosen: value.length === 0 }] : []),
     ...options.map((option) => ({
       key: `option:${option.value}`,
       value: option.value,
       label: option.label,
+      content: option.content ?? option.label,
       disabled: option.disabled ?? false,
       isChosen: isChosen(option.value),
     })),
   ];
-  return { label, rows };
+  return { label, content: multiple ? label : (chosen[0]?.content ?? label), rows };
 }

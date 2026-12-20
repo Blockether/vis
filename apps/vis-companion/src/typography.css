@@ -22,8 +22,10 @@
 @import '@fontsource/ibm-plex-mono/400-italic.css';
 @import '@fontsource/ibm-plex-mono/600.css';
 @theme {
-  --font-sans: 'DM Sans Variable', 'Inter Variable', system-ui, sans-serif;
-  --font-mono: 'DM Mono', 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
+  --font-sans: var(--font-dm-sans);
+  --font-mono: var(--font-dm-mono);
+  --font-dm-sans: 'DM Sans Variable', 'Inter Variable', system-ui, sans-serif;
+  --font-dm-mono: 'DM Mono', 'JetBrains Mono Variable', 'SFMono-Regular', Consolas, monospace;
 }
 
 /* Size and baseline pairs. Use the named roles below in components. */
@@ -225,19 +227,23 @@
   --preview-badge-line: 1;
 }
 
-:root[data-font='schibsted-grotesk'] {
+[data-font='dm-sans'] {
+  --font-sans: var(--font-dm-sans);
+  --font-mono: var(--font-dm-mono);
+}
+[data-font='schibsted-grotesk'] {
   --font-sans: 'Schibsted Grotesk Variable', 'Inter Variable', system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', 'JetBrains Mono Variable', monospace;
 }
-:root[data-font='manrope'] {
+[data-font='manrope'] {
   --font-sans: 'Manrope Variable', 'Inter Variable', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', monospace;
 }
-:root[data-font='rubik'] {
+[data-font='rubik'] {
   --font-sans: 'Rubik Variable', 'Inter Variable', system-ui, sans-serif;
   --font-mono: 'Fira Code Variable', 'JetBrains Mono Variable', monospace;
 }
-:root[data-font='nunito'] {
+[data-font='nunito'] {
   --font-sans: 'Nunito Variable', 'Inter Variable', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', 'JetBrains Mono Variable', monospace;
 }
