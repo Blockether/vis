@@ -205,7 +205,7 @@ impl ImageReplay {
             .collect::<Vec<_>>();
         if !rows.is_empty() {
             let text = format!(
-                "Images omitted: {}. Do not infer pixels. Use show_attachment or read_attachment by ID.",
+                "Images omitted: {}. Do not infer pixels. show_attachment(id) returns metadata and restores the original image in your next model request. Inspect the pixels then if you need exact details. Use read_attachment(id) for bytes.",
                 rows.join("; ")
             );
             // Keep the note beside the latest affected tool result. Appending it
@@ -673,6 +673,7 @@ mod tests {
         assert_eq!(after.snapshot(), before.snapshot());
         assert!(prompt(&after).contains(note));
         assert!(prompt(&after).contains("show_attachment"));
+        assert!(prompt(&after).contains("next model request"));
         drop(store);
         worker.join().unwrap();
     }
