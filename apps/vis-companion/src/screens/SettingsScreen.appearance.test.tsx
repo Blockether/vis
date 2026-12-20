@@ -43,9 +43,10 @@ it('keeps theme, font and accent in General and restores them on launch', async 
 });
 
 it('uses the winning pair by default and keeps the accent from old settings', () => {
-  expect(appearance(null).font).toBe('dm-sans');
+  expect(appearance(null).font).toBe('dm-fira');
+  expect(appearance('{"font":"dm-sans"}').font).toBe('dm-sans');
   expect(appearance('{"font":"inter","codeFont":"mono","accent":"mint"}'))
-    .toEqual({ font: 'dm-sans', accent: 'mint' });
+    .toEqual({ font: 'dm-fira', accent: 'mint' });
 });
 
 it('previews both faces in the font picker and the selected value', async () => {
@@ -53,11 +54,16 @@ it('previews both faces in the font picker and the selected value', async () => 
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   await user.click(picker);
+  expect(screen.getAllByRole('option').slice(0, 3).map((row) => row.textContent)).toEqual([
+    'Ember · DM Sans + Fira Code',
+    'Orbit · DM Sans + JetBrains Mono',
+    'Atlas · DM Sans + IBM Plex Mono',
+  ]);
   const option = screen.getByRole('option', { name: 'Arcade · Rubik + Fira Code' });
   expect(option.querySelector('[data-font="rubik"] .face-app')).toHaveTextContent('Rubik');
   expect(option.querySelector('.face-code')).toHaveTextContent('Fira Code');
   await user.click(option);
-  await waitFor(() => expect(picker.querySelector('.face-code')).toHaveTextContent('Fira Code'));
+  await waitFor(() => expect(picker).toHaveTextContent('Arcade · Rubik + Fira Code'));
 });
 
 it('previews one preset at a time in a transcript and only applies it on confirmation', async () => {
@@ -74,7 +80,7 @@ it('previews one preset at a time in a transcript and only applies it on confirm
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Close Font preview' }));
-  expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Studio');
+  expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Ember · DM Sans + Fira Code');
   await user.click(open);
   await user.click(screen.getByRole('combobox', { name: 'Preview preset' }));
   await user.click(screen.getByRole('option', { name: /Nunito/ }));

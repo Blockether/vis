@@ -3,6 +3,9 @@ function pair(value: string, name: string, text: string, code: string) {
 }
 
 export const FONT_PAIRS = [
+  pair('dm-fira', 'Ember', 'DM Sans', 'Fira Code'),
+  pair('dm-jetbrains', 'Orbit', 'DM Sans', 'JetBrains Mono'),
+  pair('dm-plex', 'Atlas', 'DM Sans', 'IBM Plex Mono'),
   pair('dm-sans', 'Studio', 'DM Sans', 'DM Mono'),
   pair('schibsted-grotesk', 'Gazette', 'Schibsted Grotesk', 'Geist Mono'),
   pair('manrope', 'Terminal', 'Manrope', 'JetBrains Mono'),
