@@ -1741,7 +1741,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
             aria-description={title}
             onClick={() => setExpanded((open) => !open)}
           >
-            <AppIcon name={icon} className="size-3 shrink-0" />
+            <AppIcon name={icon} />
             <span className="truncate">{title}</span>
             {stop}
           </CollapsibleTrigger>
@@ -3167,10 +3167,10 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
     }
   }
   const choices = [
-    { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon className="size-3.5" /> },
-    { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon className="size-3.5" /> },
-    { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon className="size-3.5" /> },
-    { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon className="size-3.5" /> },
+    { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon /> },
+    { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon /> },
+    { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon /> },
+    { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
   const tabbed = tabs.length > 1 || code || results || failures.length > 0;
@@ -3285,7 +3285,7 @@ function StepDigest({
         alignsWithMarks
         size="lg"
         open={isOpen}
-        className={`relative flex-1 min-h-6 rhythm-trace [&>svg:first-child]:size-(--layout-icon) after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
+        className={`relative flex-1 min-h-6 rhythm-trace after:absolute after:inset-x-0 after:-inset-y-2.5 after:-z-10 after:content-[""] mouse:after:inset-y-0 ${failed ? 'text-err-ink!' : ''}`}
         inlineChevron
         tally={parts.length > 0 && (
           <span className="ml-auto max-w-[65%] shrink-0 pl-(--layout-sm) text-right [&>span>span]:whitespace-nowrap">
@@ -3310,7 +3310,7 @@ function StepDigest({
       {/* The live control continues the counts, so only the time stands at the right. */}
       {duration && (
         <span className="ml-auto inline-flex shrink-0 items-center gap-(--layout-xs) border-l border-code-duration/40 pl-(--layout-sm) face-app type-digest-time figures-table text-code-duration">
-          <AppIcon name="clock" className="size-3" />
+          <AppIcon name="clock" />
           {duration}
         </span>
       )}

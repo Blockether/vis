@@ -1,3 +1,4 @@
+import { iconSize } from './ui/classes';
 /**
  * App icon vocabulary backed by Lucide. Screens import these semantic names,
  * never `lucide-react`, raw SVGs or font glyphs as controls. Lucide has no brand
@@ -209,7 +210,7 @@ function Mark({
 }) {
   return (
     <Drawn
-      className={classes('shrink-0', !NAMES_A_SIZE.test(className ?? '') && 'size-3.5', className)}
+      className={classes('shrink-0', !NAMES_A_SIZE.test(className ?? '') && iconSize.md, className)}
       fill={fill ?? 'none'}
       aria-hidden="true"
     />

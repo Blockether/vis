@@ -1,3 +1,4 @@
+import { iconSize } from './classes';
 import { Slottable } from '@radix-ui/react-slot';
 import {
   forwardRef,
@@ -70,9 +71,9 @@ export const CollapsibleTrigger = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
       }}
       {...props}
     >
-      {!trailingChevron && <ChevronIcon open={open} className="size-3 shrink-0 opacity-70" />}
+      {!trailingChevron && <ChevronIcon open={open} className={`${iconSize.sm} shrink-0 opacity-70`} />}
       {asChild ? <Slottable>{children}</Slottable> : children}
-      {trailingChevron && <ChevronIcon open={open} className="size-3 shrink-0" />}
+      {trailingChevron && <ChevronIcon open={open} className={`${iconSize.sm} shrink-0`} />}
       {tally}
     </ButtonBase>
   );

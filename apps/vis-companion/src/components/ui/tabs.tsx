@@ -51,7 +51,7 @@ export function Tabs({ label, choices, selected, onSelect, children, className, 
                 ? 'bg-accent text-accent-foreground'
                 : 'text-dialog-hint'
               : cn('border-b border-transparent text-dialog-hint', !digest && 'py-(--layout-sm)', index === selectedAt && 'border-accent text-fg'),
-            digest && 'min-h-6 flex-none flex-row gap-(--layout-xs) whitespace-nowrap @lg:min-h-7 p-0 type-digest-tab rhythm-tab [&_svg]:size-3 @lg:[&_svg]:size-3.5',
+            digest && 'min-h-6 flex-none flex-row gap-(--layout-xs) whitespace-nowrap @lg:min-h-7 p-0 type-digest-tab rhythm-tab',
             digest && index === selectedAt && 'border-current',
             digest && choice.id === 'failures' && 'text-err-ink',
             digest && index < choices.length - 1 &&

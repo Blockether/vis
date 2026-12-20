@@ -1,3 +1,4 @@
+import { iconSize } from './ui/classes';
 import rustLogo from './language-logos/rust.svg';
 import clojureLogo from './language-logos/clojure.svg';
 import pythonLogo from './language-logos/python.svg';
@@ -95,10 +96,10 @@ export function ActivityTally({
                 style={{ gap: 'calc(var(--layout-gap) / 2)' }}
               >
                 {part.icon === 'failure'
-                  ? <AlertIcon className="size-3" />
+                  ? <AlertIcon />
                   : part.icon === 'mutation'
-                    ? <PencilIcon className="size-3" />
-                    : <AppIcon name={tallyMarks[part.icon]} className="size-3" />}
+                    ? <PencilIcon />
+                    : <AppIcon name={tallyMarks[part.icon]} />}
                 {part.text.slice(0, split)}
                 <span className="sr-only">{part.text.slice(split)}</span>
               </span>
@@ -1088,7 +1089,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
           aria-label={`Duration ${duration}`}
           className={`ml-auto inline-flex shrink-0 items-center gap-(--layout-xs) emphasis-regular figures-table text-code-duration ${aside ? 'sm:ml-0' : ''}`}
         >
-          <AppIcon name="clock" className="size-3" />
+          <AppIcon name="clock" />
           {duration}
         </time>
       )}
@@ -1113,9 +1114,9 @@ function LanguageLogo({ language }: { language: string }) {
   const src = logosByLanguage.get(language);
   if (!src) return null;
   return language === 'rs'
-    ? <span data-language-logo={language} aria-hidden="true" className="size-4 shrink-0 bg-code-result"
+    ? <span data-language-logo={language} aria-hidden="true" className={`${iconSize.lg} shrink-0 bg-code-result`}
         style={{ mask: `url("${src}") center / contain no-repeat` }} />
-    : <img data-language-logo={language} aria-hidden="true" alt="" className="size-4 shrink-0" src={src} />;
+    : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.lg} shrink-0`} src={src} />;
 }
 
 function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
@@ -1602,7 +1603,7 @@ function ActivityGroup({
 function OperationIcon({ row }: { row: ActivityRow }) {
   const tone = row.signal === 'mutation' ? 'text-accent-ink'
     : row.signal === 'observation' ? 'text-code-syntax-keyword' : 'text-code-syntax-special';
-  const size = `size-3.5 ${tone}`;
+  const size = `${iconSize.md} ${tone}`;
   if (row.presenter === 'shell') return <AppIcon name={operationIcon(row)} className={size} />;
   if (row.operation === 'grep' || row.operation === 'search') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;

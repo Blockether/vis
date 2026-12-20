@@ -1,3 +1,5 @@
+export const iconSize = { sm: 'size-3', md: 'size-3.5', lg: 'size-4' } as const;
+
 // The button owns the whole hit area, including the ink of its icon.
 export const buttonControlClass =
   'cursor-pointer disabled:cursor-not-allowed aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none';

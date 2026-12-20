@@ -88,6 +88,22 @@ function trace(turn: RunningTurn) {
   );
 }
 
+it('keeps step icons at one size across the header and tabs', () => {
+  const view = renderOpenSteps(<IterationTrace whole iterations={[{
+    id: 'step', thinking: 'Testing the gateway.',
+    forms: [{ source: 'check()', duration_ms: 100, error: { message: 'Failed' }, activity: snapshot('failed') }],
+  }]} />);
+  const digest = view.container.querySelector('[data-step-digest]')!;
+  expect(digest.className).not.toContain('svg:first-child]:size-');
+  expect(digest.querySelector('svg')).toHaveClass('size-3.5');
+  expect(digest.querySelector('.lucide-triangle-alert')).toHaveClass('size-3.5');
+  expect(view.container.querySelector('[data-digest-row] .lucide-clock')).toHaveClass('size-3.5');
+  for (const tab of screen.getAllByRole('tab')) {
+    expect(tab.className).not.toContain('svg]:size-');
+    expect(tab.querySelector('svg')).toHaveClass('size-3.5');
+  }
+});
+
 it('drops empty tabs when a step loses its content', () => {
   const step = (filled: boolean) => {
     const activity = snapshot('failed');
