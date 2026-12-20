@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -43,6 +44,32 @@ it('separates device pairing and resets local storage consent on replacement', a
   expect(next.onClose).toHaveBeenCalledOnce();
   view.rerender(<Enrollment {...first} prompt={{ ...first.prompt, mode: 'device' }} />);
   expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('keeps keyboard focus and the live region through submission and expiry', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const user = userEvent.setup();
+  const props = invitation();
+  render(<Enrollment {...props} />);
+  const status = screen.queryByRole('status');
+  await user.tab();
+  await user.keyboard(' ');
+  await user.tab();
+  expect(document.activeElement).toBe(button('Join'));
+  await user.keyboard('{Enter}');
+  expect(document.activeElement).toBe(screen.getByRole('heading'));
+  expect(screen.getByRole('status')).toBe(status);
+  expect(status?.textContent).toContain('Alice');
+  expect(screen.getByText(/does not withdraw/)).toBeTruthy();
+  await user.tab();
+  expect(document.activeElement).toBe(button('Close'));
+  vi.setSystemTime(props.prompt.expiresAt);
+  await screen.findByText(/Invitation expired/, {}, { timeout: 2000 });
+  expect(document.activeElement).toBe(button('Close'));
+  expect(screen.getByRole('status')).toBe(status);
+  expect(status?.textContent).toContain('expired');
+  await user.keyboard('{Enter}');
+  expect(props.onClose).toHaveBeenCalledOnce();
 });
 
 it('shows only the pending code after consent and removes it at expiry', async () => {
@@ -104,6 +131,19 @@ it('does not render a code or allow reuse on failure', async () => {
   expect(screen.getByRole('alert')).toBeTruthy();
   expect(screen.queryByRole('img')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+});
+
+it.each(['checkbox', 'Join', 'outside', 'Not now'])('preserves keyboard focus at expiry from %s', target => {
+  vi.useFakeTimers();
+  render(<><button type="button">outside</button><Enrollment {...invitation()} /></>);
+  const consent = screen.getByRole('checkbox');
+  if (target === 'Join') fireEvent.click(consent);
+  const control = target === 'checkbox' ? consent : button(target);
+  control.focus();
+  expect(document.activeElement).toBe(control);
+  act(() => vi.advanceTimersByTime(1000));
+  const removed = target === 'checkbox' || target === 'Join';
+  expect(document.activeElement).toBe(removed ? screen.getByRole('heading') : control);
 });
 
 it('never renders a device link as an approval code', async () => {
