@@ -1,6 +1,7 @@
 //! Private QR payload, not a transport or a login. Route separately over an
 //! authenticated connection pinned to the gateway fingerprint. Never rebuild
 //! host state from a scan. Restart drops all outstanding invitations.
+pub mod admission;
 use super::{
     History, IdentityId, Invalid, Kind, LIFETIME, Pending,
     enrollment::{self, ClientPurpose, Enrollment, Parties, Registry, Surface, Target},
@@ -176,8 +177,9 @@ pub struct Claim {
 /// Not membership or host authority. Admission must bind owner approval to
 /// this exact applicant and enforce its own deadline and durable consumption.
 pub struct Applicant {
-    target: Target,
-    link: String,
+    record: enrollment::Registration,
+    offer: Offer,
+    qr: String,
 }
 
 impl std::fmt::Debug for Applicant {
@@ -187,11 +189,16 @@ impl std::fmt::Debug for Applicant {
 }
 
 impl Applicant {
+    #[cfg(test)]
+    pub(crate) fn expire(&mut self) {
+        self.offer.issued -= LIFETIME;
+    }
+
     pub fn target(&self) -> Target {
-        self.target
+        self.record.target
     }
     pub fn link(&self) -> &str {
-        &self.link
+        &self.offer.link
     }
 }
 
@@ -221,12 +228,15 @@ impl Claim {
         if !matches!(self.offer.mode, Mode::Person(_)) {
             return Err(Invalid);
         }
-        self.enrollment
-            .verify(self.target, parties, registry, human_proof, client_proof)?;
+        let qr = admission::return_qr(self.document()?, human_proof, client_proof);
+        let record =
+            self.enrollment
+                .verify(self.target, parties, registry, human_proof, client_proof)?;
         self.offer.fresh()?;
         Ok(Applicant {
-            target: self.target,
-            link: self.offer.link,
+            record,
+            offer: self.offer,
+            qr,
         })
     }
 

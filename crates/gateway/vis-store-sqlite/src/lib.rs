@@ -1,5 +1,7 @@
 //! Synchronous native storage. Call on the host's store thread.
 mod activity;
+#[cfg(feature = "authority")]
+pub mod admission;
 mod agents;
 mod aggregates;
 pub mod artifacts;

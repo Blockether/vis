@@ -1,3 +1,4 @@
+mod admission;
 use super::*;
 use crate::client_proof::invitation::{Claim, Invitation, Mode, PairingRegistry};
 
