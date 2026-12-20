@@ -77,6 +77,10 @@ function activityStepHeadline(row: ActivityRow): string {
 
 const tallyMarks = { observation: 'files', verification: 'checklist', command: 'terminal', external: 'globe' } as const;
 
+// Activity and test counts share the same right-aligned columns.
+const countPair = 'inline-flex items-center gap-0.5 type-compact-control emphasis-regular spacing-default figures-table';
+const countNumber = 'min-w-[0.7em] text-center';
+
 export function ActivityTally({
   parts,
   placement,
@@ -94,15 +98,14 @@ export function ActivityTally({
               {index > 0 && <span className="sr-only"> · </span>}
               <span
                 title={part.text}
-                className={`inline-flex items-center align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
-                style={{ gap: 'calc(var(--layout-gap) / 2)' }}
+                className={`${countPair} align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
               >
                 {part.icon === 'failure'
                   ? <CircleXIcon className="text-err" />
                   : part.icon === 'mutation'
                     ? <PencilIcon />
                     : <AppIcon name={tallyMarks[part.icon]} />}
-                {part.text.slice(0, split)}
+                <span className={countNumber}>{part.text.slice(0, split)}</span>
                 <span className="sr-only">{part.text.slice(split)}</span>
               </span>
             </Fragment>
@@ -923,14 +926,14 @@ function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
     }
   }
   return (
-    <span data-activity-tally className="ml-auto flex shrink-0 items-center gap-(--layout-gap) emphasis-regular figures-table">
+    <span data-activity-tally className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
       {[...totals.values()].map(({ label, count, tone }, index) => {
         const Icon = Object.hasOwn(testMarks, label) ? testMarks[label as keyof typeof testMarks] : null;
         return (
-          <span key={label} title={label} className="inline-flex items-center gap-0.5">
+          <span key={label} title={label} className={countPair}>
             {index > 0 && <span className="sr-only"> · </span>}
             {Icon && <Icon className={MARK_INK[tone]} />}
-            <span className="min-w-[0.7em] text-center">{count}</span>
+            <span className={countNumber}>{count}</span>
             <span className={Icon ? 'sr-only' : undefined}> {label}</span>
           </span>
         );
