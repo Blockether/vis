@@ -1,3 +1,4 @@
+mod events;
 use super::*;
 use crate::client_proof::{
     authority::Authority,

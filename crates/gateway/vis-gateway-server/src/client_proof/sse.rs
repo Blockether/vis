@@ -1,6 +1,7 @@
 //! Private host transport, not an HTTP route. Bytes accepted by the kernel
 //! before revocation cannot be recalled. Never queue authorized bytes for a
 //! later write or hold the authority lock while waiting for the peer.
+pub mod session;
 use super::{
     Invalid,
     authority::Authority,
