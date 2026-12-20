@@ -52,10 +52,8 @@ unsafe extern "C" {
         model: *mut RawModel,
         audio: *const f32,
         n: c_int,
-        out: *mut c_char,
-        cap: usize,
-        latin: *mut c_char,
-        latin_cap: usize,
+        primary: RawOutput,
+        latin: RawOutput,
     ) -> c_int;
     fn tstt_transcribe_chunked(
         model: *mut RawModel,
@@ -77,13 +75,12 @@ unsafe extern "C" {
     fn tstt_set_mode(model: *mut RawModel, mode: *const c_char) -> c_int;
     fn tstt_info(model: *const RawModel) -> *const c_char;
     fn tstt_stream_new(model: *const RawModel, chunk_ms: c_int, threads: c_int) -> *mut RawStream;
-    fn tstt_stream_feed(
+    fn tstt_stream_decode(
         stream: *mut RawStream,
         pcm: *const f32,
         n: c_int,
         last: c_int,
-        out: *mut c_char,
-        cap: usize,
+        output: RawOutput,
     ) -> c_int;
     fn tstt_stream_free(stream: *mut RawStream);
     fn tstt_wav_open(path: *const c_char, len: *mut c_int) -> *mut c_void;
@@ -246,6 +243,58 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>, Error> {
     Ok(std::mem::take(&mut wav.buffer))
 }
 
+/// One non-blank prediction on the encoder clock. Multiple tokens can share a frame.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TokenEmission {
+    pub id: u32,
+    /// UTF-8 bytes contributed to the reading, including any leading space.
+    pub bytes: Range<usize>,
+    /// Frame start relative to this window or stream, not the acoustic onset.
+    pub time_ms: u64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub text: String,
+    pub tokens: Vec<TokenEmission>,
+}
+
+#[repr(C)]
+struct RawOutput {
+    text: *mut c_char,
+    cap: usize,
+    context: *mut c_void,
+    emit: unsafe extern "C" fn(*mut c_void, c_int, usize, usize, u64),
+}
+
+impl Reading {
+    fn output(&mut self, text: *mut c_char, cap: usize) -> RawOutput {
+        RawOutput {
+            text,
+            cap,
+            context: std::ptr::from_mut(self).cast(),
+            emit: record_token,
+        }
+    }
+}
+
+unsafe extern "C" fn record_token(
+    context: *mut c_void,
+    id: c_int,
+    start: usize,
+    end: usize,
+    time_ms: u64,
+) {
+    // SAFETY: the decoder invokes this synchronously with the unique Reading supplied for this pass.
+    let reading = unsafe { &mut *context.cast::<Reading>() };
+    let base = reading.text.len();
+    reading.tokens.push(TokenEmission {
+        id: id as u32,
+        bytes: base + start..base + end,
+        time_ms,
+    });
+}
+
 /// One loaded speech model. Clones share the mapped weights.
 #[derive(Clone)]
 pub struct Model(Arc<Shared>);
@@ -381,29 +430,36 @@ impl Model {
 
     /// Decode one window and, for mixed-script GigaAM AUTO, offer a second
     /// reading of the same encoder rows. An absent or truncated alternative is empty.
-    pub fn transcribe_auto(&self, samples: &[f32]) -> Result<(String, String), Error> {
+    pub fn transcribe_auto(&self, samples: &[f32]) -> Result<(Reading, Reading), Error> {
         let n = check(samples)?;
         self.with(|m| {
-            let mut latin = [0u8; 4096];
-            let primary = text(|out, cap| {
-                // SAFETY: samples holds n finite floats and the two output buffers are disjoint.
+            let mut primary = Reading::default();
+            let mut latin = Reading::default();
+            let mut alt = [0u8; 4096];
+            primary.text = text(|out, cap| {
+                // A larger text buffer repeats the entire decode.
+                primary.tokens.clear();
+                latin.tokens.clear();
+                // SAFETY: both readings and their disjoint buffers live for this synchronous call.
                 unsafe {
                     tstt_transcribe_auto(
                         m,
                         samples.as_ptr(),
                         n,
-                        out,
-                        cap,
-                        latin.as_mut_ptr().cast(),
-                        latin.len(),
+                        primary.output(out, cap),
+                        latin.output(alt.as_mut_ptr().cast(), alt.len()),
                     )
                 }
             })?;
-            let alternative = CStr::from_bytes_until_nul(&latin)
+            latin.text = CStr::from_bytes_until_nul(&alt)
                 .ok()
                 .and_then(|s| s.to_str().ok())
-                .unwrap_or_default();
-            Ok((primary, alternative.to_owned()))
+                .unwrap_or_default()
+                .to_owned();
+            if latin.text.is_empty() {
+                latin.tokens.clear();
+            }
+            Ok((primary, latin))
         })
     }
 
@@ -463,7 +519,7 @@ impl Model {
         Ok(Stream {
             raw,
             _model: self.clone(),
-            out: String::new(),
+            out: Reading::default(),
         })
     }
 }
@@ -478,40 +534,66 @@ impl fmt::Debug for Model {
 pub struct Stream {
     raw: NonNull<RawStream>,
     _model: Model,
-    out: String,
+    out: Reading,
 }
 
 // SAFETY: a stream is used by one owner at a time (`&mut self`); its model weights are immutable.
 unsafe impl Send for Stream {}
 
 impl Stream {
-    fn call(&mut self, samples: &[f32], last: bool) -> Result<String, Error> {
-        let n = check(samples)?;
-        let raw = self.raw.as_ptr();
-        // SAFETY: raw is a live stream; samples holds n finite floats; out has cap bytes.
-        text(|out, cap| unsafe {
-            tstt_stream_feed(raw, samples.as_ptr(), n, c_int::from(last), out, cap)
-        })
+    fn call(&mut self, samples: &[f32], last: bool) -> Result<(), Error> {
+        let mut buf = [0u8; 4096];
+        let previous = self.out.tokens.len();
+        // SAFETY: feed checks samples and limits each call to one second. The decoder
+        // writes into buf and only borrows self.out during this call.
+        let n = unsafe {
+            tstt_stream_decode(
+                self.raw.as_ptr(),
+                samples.as_ptr(),
+                samples.len() as c_int,
+                c_int::from(last),
+                self.out.output(buf.as_mut_ptr().cast(), buf.len()),
+            )
+        };
+        let Some(text) = usize::try_from(n)
+            .ok()
+            .filter(|&n| n + 1 < buf.len())
+            .and_then(|n| std::str::from_utf8(&buf[..n]).ok())
+        else {
+            self.out.tokens.truncate(previous);
+            return Err(Error::Decode);
+        };
+        self.out.text.push_str(text);
+        Ok(())
     }
 
-    /// Feeds audio; returns only text recognised since the last call.
+    /// Feeds audio and returns only the new text. A stateful decoder cannot replay a full buffer.
     pub fn feed(&mut self, samples: &[f32]) -> Result<String, Error> {
-        let new = self.call(samples, false)?;
-        self.out.push_str(&new);
-        Ok(new)
+        check(samples)?;
+        let start = self.out.text.len();
+        for part in samples.chunks(SAMPLE_RATE as usize) {
+            self.call(part, false)?;
+        }
+        Ok(self.out.text[start..].to_owned())
     }
 
-    /// Flushes buffered audio; returns the remaining text. Feeding after this starts a new utterance.
+    /// Flushes buffered audio and returns the remaining text.
     pub fn finish(&mut self) -> Result<String, Error> {
-        let new = self.call(&[], true)?;
-        self.out.push_str(&new);
-        Ok(new)
+        let start = self.out.text.len();
+        self.call(&[], true)?;
+        Ok(self.out.text[start..].to_owned())
     }
 
     /// All text of this stream so far.
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.out
+        &self.out.text
+    }
+
+    /// Emission offsets refer to the full stream text across all feeds.
+    #[must_use]
+    pub fn tokens(&self) -> &[TokenEmission] {
+        &self.out.tokens
     }
 }
 
@@ -900,7 +982,7 @@ impl fmt::Debug for VadStream {
 impl fmt::Debug for Stream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Stream")
-            .field("chars", &self.out.len())
+            .field("chars", &self.out.text.len())
             .finish()
     }
 }

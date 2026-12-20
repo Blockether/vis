@@ -30,7 +30,7 @@ STAGES = list(dict.fromkeys(stage for _, stage in MARKS))
 
 def instrument(src):
     start = src.index("static int giga_stream_chunk(")
-    end = src.index("int tstt_stream_feed(", start)
+    end = src.index("int tstt_stream_decode(", start)
     chunk = src[start:end]
     positions = []
     for marker, _stage in MARKS:

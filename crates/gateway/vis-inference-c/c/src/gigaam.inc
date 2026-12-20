@@ -496,7 +496,7 @@ enum giga_pass { GIGA_FINAL, GIGA_LATIN, GIGA_PREVIEW, GIGA_STREAM };
 
 /* Greedy RNN-T over T encoder rows (projected), from and into the carried state dec; text appends at out + n */
 static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const float *ep, int T, float *dec,
-                          char *out, size_t cap, size_t n, int any, enum giga_pass pass) {
+                          tstt_output output, size_t n, int any, enum giga_pass pass, uint64_t frame_base) {
     const int H = g->H, J = g->J, V = hp->V;
     float *hh = dec, *cc = hh + H, *gates = cc + H, *pp = gates + 4 * H, *z = pp + J, *lo = z + J;
     int reps = 0, pending = -1, token = 0;
@@ -534,7 +534,10 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
             }
         }
         if (best == V) { t++; reps = 0; continue; }
-        n = giga_put(hp->vocab[best], out, cap, n, any);
+        const size_t start = n;
+        n = giga_put(hp->vocab[best], output.text, output.cap, n, any);
+        if (output.emit)
+            output.emit(output.context, best, start, n, (frame_base + (uint64_t)t) * 40);
         giga_lstm(g, st, hp, best, hh, cc, gates);
         linear(st, &hp->pred, hh, 1, pp);
         if (++reps >= g->maxsym) { t++; reps = 0; }
@@ -542,7 +545,7 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
     return n;
 }
 
-static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, char *out, size_t out_cap, char *latin, size_t latin_cap) {
+static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const float *audio, int n_samples, tstt_output primary, tstt_output latin) {
     const giga_model_t *g = m->giga;
     giga_plan_t pl;
     const int lr = giga_plan(m, n_samples, st->nthreads, &pl);
@@ -662,17 +665,16 @@ static int giga_transcribe_state(const tstt_model *m, tstt_state *st, const floa
     const giga_head_t *hp = &g->head[st->giga_raw ? 0 : 1];
     linear(st, &hp->enc, B[GB_ENC], T3, B[GB_EP]);
     giga_dec_start(g, st, hp, misc);
-    if (out_cap) out[0] = 0;
-    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, out, out_cap, 0, 0, GIGA_FINAL);
+    const size_t n = giga_decode(g, st, hp, B[GB_EP], T3, misc, primary, 0, 0, GIGA_FINAL, 0);
     /* Only the predictor needs to restart. Keep the primary text and projected encoder rows. */
-    if (latin && !slot && !st->giga_raw && !st->err && n && n < out_cap && giga_cyrillic(out) &&
-        strpbrk(out, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
+    if (latin.text && !slot && !st->giga_raw && !st->err && n && n < primary.cap && giga_cyrillic(primary.text) &&
+        strpbrk(primary.text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
         giga_dec_start(g, st, hp, misc);
-        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, latin_cap, 0, 0, GIGA_LATIN);
-        if (len + 1 >= latin_cap) latin[0] = 0;
+        size_t len = giga_decode(g, st, hp, B[GB_EP], T3, misc, latin, 0, 0, GIGA_LATIN, 0);
+        if (len + 1 >= latin.cap) latin.text[0] = 0;
     }
     if (st->err) return -1;
-    return (int)(n < out_cap ? n : (out_cap ? out_cap - 1 : 0));
+    return (int)n;
 }
 /* ------------------------------------------------------------------ streaming
  * Chunked attention with a 32-frame left window and carried caches, as GigaAM's own stream: each chunk of
@@ -686,6 +688,7 @@ struct tstt_stream {
     const tstt_model *m;
     tstt_state *st;
     int chunk, size, done, any;
+    uint64_t frames;
     float *wave, *mel;
     int nwave, cwave, nmel, cmel;
     float *c1c, *c2c, *c3c, *dwc;
@@ -806,7 +809,7 @@ static void giga_zero_rows(float *x, int from, int to, size_t width) {
 }
 
 /* One chunk of count (<= size) mel frames; appends text at out + *pos. */
-static int giga_stream_chunk(tstt_stream *s, const float *mel, int count, char *out, size_t cap, size_t *pos) {
+static int giga_stream_chunk(tstt_stream *s, const float *mel, int count, tstt_output output, size_t *pos) {
     const giga_model_t *g = s->m->giga;
     tstt_state *st = s->st;
     tstt_pool *pool = st->ctx.pool;
@@ -940,11 +943,14 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, int count, char *
     /* Only the 320 ms preview uses onset bias. Keep the wide fallback
      * independent so it can recover words when full context returns blanks. */
     const enum giga_pass pass = s->chunk * 40 == 320 ? GIGA_PREVIEW : GIGA_STREAM;
-    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, out, cap, *pos, s->any, pass);
+    *pos = giga_decode(g, st, hp, s->ep, len3, s->dec, output, *pos, s->any, pass, s->frames);
+    s->frames += (uint64_t)len3;
     return st->err ? -1 : 0;
 }
 
-int tstt_stream_feed(tstt_stream *s, const float *pcm, int n, int final, char *out, size_t cap) {
+int tstt_stream_decode(tstt_stream *s, const float *pcm, int n, int final, tstt_output output) {
+    char *out = output.text;
+    size_t cap = output.cap;
     if (out && cap) out[0] = 0;
     if (!s || s->done || n < 0 || (!pcm && n > 0) || (!out && cap)) return -1;
     for (int i = 0; i < n; i++)
@@ -975,8 +981,8 @@ int tstt_stream_feed(tstt_stream *s, const float *pcm, int n, int final, char *o
     }
     size_t pos = 0;
     int r = 0, off = 0;
-    for (; r == 0 && s->nmel - off >= s->size; off += s->size) r = giga_stream_chunk(s, s->mel + (size_t)off * 64, s->size, out, cap, &pos);
-    if (r == 0 && final && s->nmel > off) { r = giga_stream_chunk(s, s->mel + (size_t)off * 64, s->nmel - off, out, cap, &pos); off = s->nmel; }
+    for (; r == 0 && s->nmel - off >= s->size; off += s->size) r = giga_stream_chunk(s, s->mel + (size_t)off * 64, s->size, output, &pos);
+    if (r == 0 && final && s->nmel > off) { r = giga_stream_chunk(s, s->mel + (size_t)off * 64, s->nmel - off, output, &pos); off = s->nmel; }
     if (off > s->nmel) off = s->nmel;
     memmove(s->mel, s->mel + (size_t)off * 64, sizeof(float) * (size_t)(s->nmel - off) * 64);
     s->nmel -= off;

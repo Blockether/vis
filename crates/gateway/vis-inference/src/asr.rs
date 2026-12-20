@@ -115,7 +115,7 @@ impl Model {
             windows,
             context,
             |part| {
-                let primary = recognize(&self.0, part)?;
+                let primary = recognize(&self.0, part)?.text;
                 if std::mem::take(&mut opening)
                     && let Some(language) = hint
                     && part.len() <= 6000 * MS
@@ -348,9 +348,9 @@ fn same_sound(word: &str, mut latin: &str) -> bool {
 fn recognize(
     model: &vis_inference_c::Model,
     pcm: &[f32],
-) -> Result<String, vis_inference_c::Error> {
+) -> Result<vis_inference_c::Reading, vis_inference_c::Error> {
     let (primary, alternative) = model.transcribe_auto(pcm)?;
-    Ok(if polish_reading(&primary, &alternative) {
+    Ok(if polish_reading(&primary.text, &alternative.text) {
         alternative
     } else {
         primary
@@ -712,7 +712,7 @@ impl Stream {
             Recording::Pcm(&self.pcm),
             std::slice::from_ref(&(0..self.pcm.len())),
             context,
-            |part| recognize(&self.model, part),
+            |part| recognize(&self.model, part).map(|reading| reading.text),
             |part| stream_reading(&self.model, part),
             &mut |_| {},
         )
@@ -1191,7 +1191,7 @@ mod tests {
             .chunks_exact(2)
             .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.)
             .collect();
-        let text = recognize(&model.0, &pcm).unwrap();
+        let text = recognize(&model.0, &pcm).unwrap().text;
         assert!(text.to_lowercase().starts_with("w tym raście"), "{text}");
         model.0.set_language(Some("pl")).unwrap();
         let mut reference = model.0.stream(320, threads()).unwrap();
