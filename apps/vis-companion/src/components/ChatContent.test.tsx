@@ -1271,7 +1271,11 @@ describe('Activity follows the combined Python source', () => {
       expect(painted.container.textContent).not.toContain('RESULT');
       expect(painted.container.textContent).toContain('18 matches');
       fireEvent.click(painted.getByRole('tab', { name: 'Output' }));
+      const result = painted.container.querySelector('[data-code-result]');
+      expect(result).toHaveClass('my-(--layout-xs)');
       fireEvent.click(painted.getByRole('button', { name: 'Expand code' }));
+      expect(painted.container.querySelector('[data-code-body]')).not.toHaveClass('mb-(--layout-xs)');
+      expect(result).toHaveClass('my-(--layout-xs)');
       expect(painted.container.textContent).toContain('result body');
       for (const band of painted.container.querySelectorAll(
         '[data-execution-code], [data-code-result], [data-execution-activity]',

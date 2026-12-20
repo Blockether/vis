@@ -1749,7 +1749,7 @@ function FormCode({ value, language, interrupted, title, action, icon }: {
         {action}
       </header>
       <CollapsibleContent open={expanded}>{() => (
-        <div data-code-body className="mb-(--layout-xs) border-b border-edge">
+        <div data-code-body className="border-b border-edge">
           <SyntaxCodeBlock value={value} language={language} compact bare frameless />
         </div>
       )}</CollapsibleContent>
@@ -1804,7 +1804,7 @@ const ExecutionResult = memo(function ExecutionResult({ form }: { form: Transcri
       {stdout && (
         <pre
           data-code-result
-          className={`mx-(--layout-sm) mb-(--layout-xs) overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
+          className={`mx-(--layout-sm) my-(--layout-xs) overflow-clip whitespace-pre-wrap face-app type-trace-caption rhythm-tab text-code-result [overflow-wrap:anywhere] ${full ? '' : 'max-h-[5lh]'}`}
         >
           <span ref={bodyRef} className="block">{full ? stdout : preview}</span>
         </pre>
