@@ -204,16 +204,28 @@ fn rehearse(prior: Option<&Path>) {
     let (daemon, port) = super::start_command(original(), &test.root, &project);
     test.daemon = Some(daemon);
     let pid = ensure(port)["id"].as_str().unwrap().to_owned();
-    let gid = send_json(
+    let create = |name, color| {
+        send_json(
+            port,
+            "POST",
+            "/v1/session-groups",
+            json!({"project_id":pid,"name":name,"color":color}),
+            201,
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let gid = create("Original", "blue");
+    let empty = create("Empty", "green");
+    let archived = create("Archived", "amber");
+    send_json(
         port,
-        "POST",
-        "/v1/session-groups",
-        json!({"project_id":pid,"name":"Original"}),
-        201,
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+        "PATCH",
+        &format!("/v1/session-groups/{archived}"),
+        json!({"archived":true}),
+        200,
+    );
     let session = send_json(
         port,
         "POST",
@@ -234,19 +246,53 @@ fn rehearse(prior: Option<&Path>) {
         assert_eq!(saved["project_id"], pid);
         assert_eq!(saved["group_id"], gid);
         assert_eq!(saved["title"], "Kept");
-        let groups = send_json(
-            port,
-            "GET",
-            &format!("/v1/session-groups?project={pid}"),
-            Value::Null,
-            200,
+        let list = |filter: &str| {
+            let page = send_json(
+                port,
+                "GET",
+                &format!("/v1/session-groups?project={pid}{filter}"),
+                Value::Null,
+                200,
+            );
+            page["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    assert_eq!(row["project_id"], pid);
+                    json!([row["id"], row["name"], row["color"], row["session_count"]])
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            list(""),
+            [
+                json!([empty, "Empty", "green", 0]),
+                json!([gid, "Original", "blue", 1])
+            ]
         );
-        assert_eq!(groups["groups"][0]["id"], gid);
-        assert_eq!(groups["groups"][0]["session_count"], 1);
+        assert_eq!(
+            list("&archived=only"),
+            [json!([archived, "Archived", "amber", 0])]
+        );
         assert_eq!(ensure(port)["id"], pid);
     };
     check(port);
     stop(&mut test);
+    // These slots cannot be opened as files. Local navigation must still work.
+    let unavailable =
+        ["identity.sealed", "installation.pins", "activation.pending"].map(|name| home.join(name));
+    for path in &unavailable {
+        fs::create_dir(path).unwrap();
+    }
+    let (daemon, port) = start_ready(&test.root, &project);
+    test.daemon = Some(daemon);
+    check(port);
+    stop(&mut test);
+    for path in unavailable {
+        fs::remove_dir(path).unwrap();
+    }
+    assert!(fs::read_dir(&owner).unwrap().next().is_none());
     let token_digest = legacy_access(&mut test, &project, sid, original());
     let pending = home.join("activation.pending");
     let keys = [home.join("identity.sealed"), owner.join("identity.sealed")];
@@ -361,7 +407,12 @@ fn rehearse(prior: Option<&Path>) {
     let token = legacy.trim().as_bytes();
     assert_eq!(vis_codec::etag::sha256(token), token_digest);
     assert!(!data.windows(token.len()).any(|window| window == token));
+    let authority = || {
+        [&pins, &keys[0], &keys[1], &path].map(|p| vis_codec::etag::sha256(&fs::read(p).unwrap()))
+    };
+    let before = authority();
     clients::check(&root, &host, committed, sid, token);
+    assert_eq!(authority(), before);
     assert!(!token_path.exists());
     assert_eq!(trial(&mut host, false), Ok(committed));
     let mut wrong = committed;
