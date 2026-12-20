@@ -568,37 +568,37 @@ dialog p {
 .rating .quiet {
   font-size: 12px;
 }
-.placebar {
+.rail {
   position: sticky;
   top: 0;
-  z-index: 3;
-  background: var(--bg);
-  padding: 14px 0;
-  display: grid;
-  gap: 5px;
-}
-.sheets {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
-  gap: 20px;
-  padding-bottom: 40px;
-}
-.sheets article {
-  background: var(--panel);
-  min-width: 0;
-  border: 1px solid var(--line);
-}
-.seat {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 12px 6px;
-  border-bottom: 1px solid var(--line);
+  gap: 6px;
+  padding: 14px 0;
+  background: var(--bg);
+  z-index: 3;
 }
-.seat .scale {
+.rail button {
   flex: 1;
+  min-width: 0;
+  padding: 0;
+  height: 54px;
+  font-size: 18px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  background: var(--panel);
 }
-.seat button[aria-pressed='true'] {
+.rail button[aria-pressed='true'] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.rail .moving[aria-pressed='true'] {
+  z-index: 1;
+  cursor: grabbing;
   background: var(--mint);
   color: var(--bg);
+}
+.rail[aria-busy='true'] {
+  border-bottom: 1px solid var(--mint);
 }

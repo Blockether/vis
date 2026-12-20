@@ -46,9 +46,9 @@ test('minimum rating beats mean, then mean beats wins', () => {
   assert.deepEqual(runoffRanking(cards), []);
 });
 
-test('places are unique and can be reassigned before and after completion', () => {
-  assert.deepEqual(placeEntry([1, 0, 0, 0, 0], 2, 1), [0, 0, 1, 0, 0]);
-  assert.deepEqual(placeEntry([1, 2, 3, 4, 5], 4, 1), [5, 2, 3, 4, 1]);
+test('dragging inserts an entry and shifts its neighbours', () => {
+  assert.deepEqual(placeEntry([1, 0, 0, 0, 0], 2, 1), [2, 3, 1, 4, 5]);
+  assert.deepEqual(placeEntry([1, 2, 3, 4, 5], 4, 1), [2, 3, 4, 5, 1]);
   assert.equal(placeEntry([1, 2, 3, 4, 5], 5, 1), null);
   assert.equal(placeEntry([1, 2, 3, 4, 5], 0, 6), null);
 });

@@ -13,6 +13,7 @@ import {
   ballot,
   ranking,
   placeEntry,
+  placementOrder,
   runoffSchedule,
   runoffRanking,
 } from './tournament.mjs';
@@ -235,6 +236,7 @@ function placementState(card) {
     sample: { note, activity, thinking, code },
     pairs: JSON.parse(card.entries).map((id) => anonymous[id]),
     places: JSON.parse(card.places),
+    order: placementOrder(JSON.parse(card.places)),
   };
 }
 

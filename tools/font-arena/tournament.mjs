@@ -174,9 +174,17 @@ export function placeEntry(places, slot, rank) {
     rank > places.length
   )
     return null;
-  const next = [...places];
-  const previous = next.indexOf(rank);
-  if (previous !== -1) next[previous] = next[slot];
-  next[slot] = rank;
-  return next;
+  const order = placementOrder(places);
+  order.splice(order.indexOf(slot), 1);
+  order.splice(rank - 1, 0, slot);
+  return places.map((_, i) => order.indexOf(i) + 1);
+}
+
+export function placementOrder(places) {
+  const order = Array(places.length).fill(null);
+  places.forEach((rank, i) => {
+    if (rank) order[rank - 1] = i;
+  });
+  const unused = places.map((_, i) => i).filter((i) => !places[i]);
+  return order.map((i) => i ?? unused.shift());
 }

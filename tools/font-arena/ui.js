@@ -287,48 +287,87 @@ function finalView() {
   if (starting || (!closed && invite)) refreshTimer = setTimeout(() => load(), starting ? 1500 : 10000);
 }
 function placementView() {
-  const labels = 'ABCDE';
-  app.innerHTML = `<div class="places"><div class="placebar"><strong id="summary" aria-live="polite"></strong><small>1 = najlepsza · zajęte miejsca się zamieniają</small></div>
- <div id="saved">Ładowanie…</div>
- <div class="sheets">${state.pairs.map((_, slot) => `<article><div class="seat"><strong>${labels[slot]}</strong><div class="scale">${[1, 2, 3, 4, 5].map((rank) => `<button disabled data-vote="${slot}" data-rank="${rank}" aria-label="${labels[slot]} · miejsce ${rank}">${rank}</button>`).join('')}</div></div>${sample(slot)}</article>`).join('')}</div></div>`;
-  const buttons = document.querySelectorAll('[data-rank]');
-  function paint() {
-    const order = [1, 2, 3, 4, 5].map((rank) => labels[state.places.indexOf(rank)] || '–');
-    $('#summary').textContent =
-      (state.places.includes(0) ? 'Miejsca 1–5' : 'Zapisano') + '　' + order.join(' · ');
-    buttons.forEach((b) =>
-      b.setAttribute('aria-pressed', String(state.places[+b.dataset.vote] === +b.dataset.rank)),
-    );
+  const ids = state.pairs.map((_, i) => i);
+  app.innerHTML = `<div class="daily"><div class="rail" aria-label="Przeciągnij najlepszą próbkę w lewo">${ids.map((i) => `<button data-vote="${i}" disabled>${String.fromCharCode(65 + i)}</button>`).join('')}</div>
+  <div id="saved">Ładowanie…</div><div id="preview"></div></div>`;
+  const buttons = [...document.querySelectorAll('.rail button')];
+  let drag;
+  function paint(order) {
+    buttons.forEach((b, i) => (b.style.order = order.indexOf(i)));
   }
-  paint();
-  buttons.forEach(
-    (b) =>
-      (b.onclick = async () => {
-        if (busy || !ready) return;
-        busy = true;
-        buttons.forEach((x) => (x.disabled = true));
-        $('#summary').textContent = 'Zapisywanie…';
-        try {
-          state = await request('place', {
-            places: state.places,
-            slot: +b.dataset.vote,
-            rank: +b.dataset.rank,
-          });
-        } catch {
-          message('Sprawdź zapis po odświeżeniu strony.');
-          try {
-            state = await request();
-          } catch {
-            location.reload();
-          }
-        } finally {
-          paint();
-          buttons.forEach((x) => (x.disabled = false));
-          busy = false;
-        }
-      }),
-  );
-  waitForFonts([0, 1, 2, 3, 4], generation);
+  function select(slot) {
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === slot)));
+    $('#preview').innerHTML = sample(slot);
+  }
+  async function move(slot, index) {
+    if (busy || state.order[index] === slot) return;
+    busy = true;
+    const rail = $('.rail');
+    rail.setAttribute('aria-busy', 'true');
+    try {
+      state = await request('place', { places: state.places, slot, rank: index + 1 });
+    } catch {
+      message('Nie potwierdzono zapisu. Sprawdź kolejność.');
+      try {
+        state = await request();
+      } catch {
+        location.reload();
+      }
+    } finally {
+      paint(state.order);
+      rail.removeAttribute('aria-busy');
+      busy = false;
+    }
+  }
+  paint(state.order);
+  select(state.order[0]);
+  buttons.forEach((b, slot) => {
+    b.onclick = () => select(slot);
+    b.onkeydown = (e) => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || busy || drag) return;
+      e.preventDefault();
+      const index = state.order.indexOf(slot) + (e.key === 'ArrowLeft' ? -1 : 1);
+      if (index >= 0 && index < ids.length) {
+        select(slot);
+        move(slot, index);
+      }
+    };
+    b.onpointerdown = (e) => {
+      if (!ready || busy || drag || e.button !== 0) return;
+      select(slot);
+      b.setPointerCapture(e.pointerId);
+      const centers = state.order.map((i) => {
+        const r = buttons[i].getBoundingClientRect();
+        return r.left + r.width / 2;
+      });
+      const index = state.order.indexOf(slot);
+      drag = { id: e.pointerId, index, centers, offset: e.clientX - centers[index] };
+      b.classList.add('moving');
+    };
+    b.onpointermove = (e) => {
+      if (drag?.id !== e.pointerId) return;
+      const { centers, offset } = drag;
+      const x = Math.max(centers[0], Math.min(centers.at(-1), e.clientX - offset));
+      drag.index = Math.round((x - centers[0]) / (centers[1] - centers[0]));
+      const order = state.order.filter((i) => i !== slot);
+      order.splice(drag.index, 0, slot);
+      paint(order);
+      b.style.transform = 'translateX(' + (x - centers[drag.index]) + 'px)';
+    };
+    b.onpointerup =
+      b.onpointercancel =
+      b.onlostpointercapture =
+        (e) => {
+          if (drag?.id !== e.pointerId) return;
+          const { index } = drag;
+          drag = null;
+          b.classList.remove('moving');
+          b.style.transform = '';
+          if (e.type === 'pointerup') move(slot, index);
+          else paint(state.order);
+        };
+  });
+  waitForFonts(ids, generation);
 }
 function render() {
   ready = false;
