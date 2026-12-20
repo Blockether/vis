@@ -215,6 +215,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn supplied_word_times_survive_segmentation_without_rounding_the_pause() {
+        let word = |text: &str, start_seconds, end_seconds| TimedWord {
+            text: text.into(),
+            start_seconds,
+            end_seconds,
+            confidence: Some(0.9),
+        };
+        let result = AsrResult::from_words(
+            vec![word("Tak", 0.1, 0.4), word("dalej", 1.2001, 1.8)],
+            Some("pl".into()),
+        );
+        assert_eq!(result.text, "Tak dalej");
+        assert_eq!(result.language.as_deref(), Some("pl"));
+        assert_eq!(result.words[1].confidence, Some(0.9));
+        let segments = result.segments();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[1].start_seconds, 1.2001);
+    }
+
+    #[test]
     fn boundary_preserves_repetition_and_earlier_punctuation() {
         let text = "Słuchaj! To to to to jest mój dom. Bardzo bardzo lubię to.";
         let row = AsrResult::from_windows(&[(0., 6., text.into())]);
@@ -244,5 +264,7 @@ mod tests {
         let row =
             AsrResult::from_windows(&[(0.0, 3.0, "Um, you know, I mean, we we did it!".into())]);
         assert_eq!(row.text, "we we did it!");
+        assert!(row.words.iter().all(|word| word.confidence.is_none()));
+        assert!(row.language.is_none());
     }
 }

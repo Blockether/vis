@@ -419,6 +419,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_only_recognition_has_no_synthetic_segments_or_speech_spans() {
+        let result = AsrResult::text_only("Dzień dobry.".into());
+        assert_eq!(
+            result.into_gateway(),
+            json!({"text":"Dzień dobry.", "segments":[]})
+        );
+    }
+
+    #[test]
     fn imported_recordings_reach_asr_as_mono_16khz() {
         for bytes in [
             include_bytes!("../tests/fixtures/tone.mp3").as_slice(),
