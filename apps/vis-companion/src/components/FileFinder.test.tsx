@@ -99,9 +99,9 @@ it('shows the last tree immediately on return while checking for changes', async
 it('groups paths under closed folders and opens the full nested path', async () => {
   const { onOpen } = setup();
   const folder = await screen.findByRole('button', { name: 'src' });
-  expect(folder.querySelector('.lucide-folder')).toBeInTheDocument();
+  expect(folder.querySelector('.vis-icon-folder')).toBeInTheDocument();
   fireEvent.click(folder);
-  expect(folder.querySelector('.lucide-folder-open')).toBeInTheDocument();
+  expect(folder.querySelector('.vis-icon-folder-open')).toBeInTheDocument();
   expect(screen.queryByText('path.ts')).toBeNull();
   fireEvent.click(await screen.findByText('lib'));
   fireEvent.click(await screen.findByText('path.ts'));

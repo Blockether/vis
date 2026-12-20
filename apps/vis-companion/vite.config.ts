@@ -77,7 +77,12 @@ function inlineExportPage(): Plugin {
       if (left.length > 0 || /<script[^>]+src=|<link[^>]+stylesheet/.test(html)) {
         throw new Error(`export build: files are not inlined: ${left.join(', ')}`);
       }
-      page.source = html;
+      // The standalone export travels without the public assets.
+      const notices = readFileSync(resolve(import.meta.dirname, 'public/THIRD_PARTY_NOTICES.txt'), 'utf8');
+      page.source = html.replace('</head>', () => `<!--
+${notices}
+-->
+</head>`);
     },
   };
 }

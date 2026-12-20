@@ -41,10 +41,10 @@ describe('gateway runs', () => {
     view.rerender(trace(first + '\n\n**Bumping'));
     const digest = view.getByRole('button', { name: /Expand steps: Checking the SDK.*1 command/ });
     expect(digest.closest('[data-digest-row]')).toHaveClass('py-(--layout-fixed-7)', 'mouse:py-(--layout-fixed-5)');
-    expect(digest.querySelector('svg.lucide-square-terminal')).toBeTruthy();
+    expect(digest.querySelector('svg.vis-icon-square-terminal')).toBeTruthy();
     expect(digest.parentElement).toHaveTextContent('49ms');
     expect(digest.nextElementSibling).toHaveClass('border-l');
-    expect(digest.nextElementSibling?.querySelector('svg.lucide-clock')).toBeTruthy();
+    expect(digest.nextElementSibling?.querySelector('svg.vis-icon-clock')).toBeTruthy();
     view.rerender(trace(first + '\n\n**Bumping the SDK version**\n\nCheck the release.'));
     expect(digest).toHaveTextContent('Bumping the SDK version');
     expect(view.container).not.toHaveTextContent('Check the release.');
@@ -99,12 +99,12 @@ describe('gateway runs', () => {
     };
     const view = render(<IterationTrace whole iterations={[step]} />);
     const digest = view.getByRole('button', { name: /Edited lib.rs.*1 mutation/ });
-    expect(digest.querySelector('svg.lucide-pencil')).toBeTruthy();
+    expect(digest.querySelector('svg.vis-icon-pencil')).toBeTruthy();
     expect(view.container).not.toHaveTextContent('Ordinary prose');
     const attachments = [{ index: 0, media_type: 'image/png', filename: 'preview.png' }];
     view.rerender(<IterationTrace whole iterations={[{ ...step, attachments }]} />);
     const updated = view.getByRole('button', { name: /Attached preview.png.*1 mutation/ });
-    expect(updated.querySelector('svg.lucide-image')).toBeTruthy();
+    expect(updated.querySelector('svg.vis-icon-image')).toBeTruthy();
   });
 
   it('paints one digest per run of the gateway', () => {

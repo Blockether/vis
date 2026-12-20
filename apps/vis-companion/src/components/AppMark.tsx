@@ -2,10 +2,10 @@
  * THE MARK OF EACH APP THAT CAN OPEN A FILE ON THE GATEWAY HOST.
  *
  * Brand marks are Simple Icons paths (CC0), one 24x24 path each, in the ink of
- * the row. Lucide has no brand marks. The file manager, the terminal and the
- * reader's own editor get the Lucide mark of what they do.
+ * the row. The file manager, the terminal and the
+ * reader's own editor get the mark of what they do.
  */
-import { Folder, SquarePen, SquareTerminal } from 'lucide-react';
+import { Folder, SquarePen, SquareTerminal } from './glyphs';
 
 import { cn } from '@/lib/utils';
 
@@ -36,5 +36,5 @@ export function AppMark({ id, className }: { id: string; className?: string }) {
     );
   }
   const Drawn = DOING[id as keyof typeof DOING] ?? SquarePen;
-  return <Drawn aria-hidden="true" fill="none" className={box} />;
+  return <Drawn aria-hidden="true" className={box} />;
 }

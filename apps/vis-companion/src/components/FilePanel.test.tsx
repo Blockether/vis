@@ -169,7 +169,7 @@ describe("FilePanel", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(toggle.closest('[role="tablist"]')).toBeNull();
     const tab = screen.getByRole("tab", { name: "NOTES.md" });
-    expect(tab.querySelector(".lucide-file-text")).toBeVisible();
+    expect(tab.querySelector(".vis-icon-file-text")).toBeVisible();
     fireEvent.click(await screen.findByLabelText("Mark line 1"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Draft" } });
     fireEvent.click(toggle);

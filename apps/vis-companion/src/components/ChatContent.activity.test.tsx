@@ -96,8 +96,8 @@ it('keeps step icons at one size across the header and tabs', () => {
   const digest = view.container.querySelector('[data-step-digest]')!;
   expect(digest.className).not.toContain('svg:first-child]:size-');
   expect(digest.querySelector('svg')).toHaveClass('size-3.5');
-  expect(digest.querySelector('.lucide-triangle-alert')).toHaveClass('size-3.5');
-  expect(view.container.querySelector('[data-digest-row] .lucide-clock')).toHaveClass('size-3.5');
+  expect(digest.querySelector('.vis-icon-triangle-alert')).toHaveClass('size-3.5');
+  expect(view.container.querySelector('[data-digest-row] .vis-icon-clock')).toHaveClass('size-3.5');
   for (const tab of screen.getAllByRole('tab')) {
     expect(tab.className).not.toContain('svg]:size-');
     expect(tab.querySelector('svg')).toHaveClass('size-3.5');

@@ -530,7 +530,7 @@ describe('ProjectGroup groups', () => {
     await user.click(await screen.findByRole('button', { name: `Actions for ${STORY_NEWER_PROJECT.name}` }));
     await user.click(within(sheet(STORY_NEWER_PROJECT.name)).getByText('Manage project'));
     const project = within(sheet(STORY_NEWER_PROJECT.name)).getByRole('button', { name: 'Settings' });
-    expect(project.querySelector('svg.lucide-settings')).toBeInTheDocument();
+    expect(project.querySelector('svg.vis-icon-settings')).toBeInTheDocument();
     await user.click(project);
     expect(await screen.findByRole('dialog', { name: 'Project settings' })).toBeInTheDocument();
     await waitFor(() =>
@@ -539,7 +539,7 @@ describe('ProjectGroup groups', () => {
     await user.click(screen.getByRole('button', { name: 'Close Project settings' }));
     await user.click(screen.getByRole('button', { name: 'Actions for Wallet work' }));
     const group = within(sheet(`Private Spaces in ${ROOT}`)).getByRole('button', { name: 'Settings' });
-    expect(group.querySelector('svg.lucide-settings')).toBeInTheDocument();
+    expect(group.querySelector('svg.vis-icon-settings')).toBeInTheDocument();
     const groupMenu = sheet(`Private Spaces in ${ROOT}`);
     expect(within(groupMenu).getAllByRole('button').slice(-2)).toEqual([
       group,
@@ -569,10 +569,10 @@ describe('ProjectGroup groups', () => {
     const dots = await screen.findByRole('button', { name: `Actions for ${name}` });
     if (!expanded) await user.click(screen.getByRole('button', { name: `Collapse ${name}` }));
     const header = dots.closest('header')!;
-    const selector = expanded ? 'svg.lucide-folder-open' : 'svg.lucide-folder';
+    const selector = expanded ? 'svg.vis-icon-folder-open' : 'svg.vis-icon-folder';
     const folder = header.querySelector(selector)!;
     expect(folder).toBeVisible();
-    expect(header.querySelector('svg.lucide-square-pen')).toBeVisible();
+    expect(header.querySelector('svg.vis-icon-square-pen')).toBeVisible();
     const mark = folder.outerHTML;
 
     await user.click(dots);
@@ -681,8 +681,8 @@ describe('ProjectGroup groups', () => {
     await user.click(within(sheet(name)).getByText('Manage project'));
     // A group is not a folder: the two verbs must not share the project's folder mark.
     const icon = (title: string) => within(sheet(name)).getByText(title).closest('button')!.querySelector('svg');
-    expect(icon('Change folder')).toHaveClass('lucide-folder');
-    expect(icon('New Private Space')).toHaveClass('lucide-layout-list');
+    expect(icon('Change folder')).toHaveClass('vis-icon-folder');
+    expect(icon('New Private Space')).toHaveClass('vis-icon-layout-list');
     await user.click(within(sheet(name)).getByText('Change folder'));
     expect(actions.move).toHaveBeenCalledWith(conn, expect.objectContaining({ root: ROOT }), expect.anything());
 

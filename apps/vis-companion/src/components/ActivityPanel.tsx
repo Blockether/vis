@@ -1,3 +1,4 @@
+import { CircleCheckIcon, CircleSlashIcon, CircleXIcon } from './icons';
 import { iconSize } from './ui/classes';
 import rustLogo from './language-logos/rust.svg';
 import clojureLogo from './language-logos/clojure.svg';
@@ -7,7 +8,7 @@ import { keyed } from '../lib/keyed';
 import { Fragment, useContext, useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
-import { TONE_WORD } from '../lib/view-ink';
+import { MARK_INK, TONE_WORD } from '../lib/view-ink';
 import { InlineMarkdown, Markdown, SyntaxCodeBlock } from './ChatContent';
 import { InlineButton, LoadMore } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
@@ -905,23 +906,34 @@ function rowTally(row: ActivityRow): Extract<ActivityContent, { type: 'tally' }>
   );
 }
 
-/** A test run's counts as words, failures first: `31 failed · 23 passed`. */
-function TestCounts({ row }: { row: ActivityRow }) {
-  const tally = rowTally(row);
-  if (!tally) return null;
-  const segments = [...tally.segments]
-    .filter((segment) => segment.count > 0)
-    .sort((a, b) => Number(b.tone === 'error') - Number(a.tone === 'error'));
+const testMarks = {
+  passed: CircleCheckIcon,
+  failed: CircleXIcon,
+  skipped: CircleSlashIcon,
+};
+
+function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
+  const totals = new Map<string, NonNullable<ReturnType<typeof rowTally>>['segments'][number]>();
+  for (const row of rows) {
+    for (const part of rowTally(row)?.segments ?? []) {
+      if (part.count > 0) {
+        totals.set(part.label, { ...part, count: part.count + (totals.get(part.label)?.count ?? 0) });
+      }
+    }
+  }
   return (
-    <span data-activity-tally className="ml-auto shrink-0 emphasis-regular text-dialog-hint figures-table">
-      {segments.map((segment, index) => (
-        <Fragment key={segment.label}>
-          {index ? ' · ' : null}
-          <span className={segment.tone === 'error' ? 'text-err-ink' : undefined}>
-            {segment.count} {segment.label}
+    <span data-activity-tally className="ml-auto flex shrink-0 items-center gap-(--layout-gap) emphasis-regular figures-table">
+      {[...totals.values()].map(({ label, count, tone }, index) => {
+        const Icon = Object.hasOwn(testMarks, label) ? testMarks[label as keyof typeof testMarks] : null;
+        return (
+          <span key={label} title={label} className="inline-flex items-center gap-0.5">
+            {index > 0 && <span className="sr-only"> · </span>}
+            {Icon && <Icon className={MARK_INK[tone]} />}
+            <span className="min-w-[0.7em] text-center">{count}</span>
+            <span className={Icon ? 'sr-only' : undefined}> {label}</span>
           </span>
-        </Fragment>
-      ))}
+        );
+      })}
     </span>
   );
 }
@@ -1148,7 +1160,7 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
 }
 
 function stepDetailLayout({ testRun, labelGivesWay, rich }: StepDetails) {
-  if (testRun) return 'col-start-3 justify-self-start';
+  if (testRun) return 'col-start-3';
   if (labelGivesWay) return 'shrink-0';
   return rich ? 'shrink-[10] justify-end' : '';
 }
@@ -1180,7 +1192,7 @@ function StepDetail({ row, step }: StepProps) {
       {testRun && step.firstTally && (
         <>
           <TallyBar {...step.firstTally} total={step.running ? step.firstTally.total : undefined} inline />
-          <TestCounts row={row} />
+          <TestCounts rows={[row]} />
         </>
       )}
       {(rich || !linkedSummary) && <StepMetadata step={step} />}
@@ -1522,8 +1534,8 @@ function GroupTally({ group, lone }: { group: OperationGroup; lone?: ActivityRow
   // The counts ride in the disclosure's tally, after the chevron, so the mark that opens
   // this group stands beside the group's own name and keeps its secondary ink.
   const failedLone = lone && (lone.state === 'failed' || lone.presentation?.verdict === 'failed');
-  return lone && rowTally(lone) ? (
-    <TestCounts row={lone} />
+  return group.rows.every((row) => isTestRun(row) && rowTally(row)) ? (
+    <TestCounts rows={group.rows} />
   ) : facts && (
     <span className={`ml-auto min-w-0 break-words text-right type-trace-caption ${failedLone ? 'text-err-ink' : 'text-dialog-hint'}`}>
       {facts}

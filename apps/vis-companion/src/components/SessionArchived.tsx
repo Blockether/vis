@@ -1,4 +1,4 @@
-import { ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react';
+import { ArchiveIcon, ArchiveRestoreIcon } from './glyphs';
 import { Button } from '@/components/ui/button';
 
 type ArchivedProps = {

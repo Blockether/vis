@@ -1,11 +1,4 @@
 import { iconSize } from './ui/classes';
-/**
- * App icon vocabulary backed by Lucide. Screens import these semantic names,
- * never `lucide-react`, raw SVGs or font glyphs as controls. Lucide has no brand
- * marks, so `GitHubMark` is the one drawn here. Icon boxes scale with
- * adjacent type while Lucide stroke width stays unchanged; status columns use the
- * shared circular family. Terminal choice marks and the text spinner remain text.
- */
 import {
   AudioLines,
   CornerDownLeft,
@@ -67,7 +60,7 @@ import {
   FileBraces,
   FileCode2,
   FileCog,
-  FileDiff as FileDiffMark,
+  FileDiffMark,
   FileKey,
   FileLock,
   FileSpreadsheet,
@@ -129,7 +122,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   Logs,
-  type LucideIcon,
+  type Glyph,
   MessageSquareMore,
   Maximize2,
   Box,
@@ -149,6 +142,7 @@ import {
   Pencil,
   Save,
   Pin,
+  PinFilled,
   Play,
   ListFilter,
   Plus,
@@ -170,7 +164,7 @@ import {
   Undo2,
   X,
   Zap,
-} from 'lucide-react';
+} from './glyphs';
 import { appIconName, type AppIconName } from '../lib/view';
 
 /** One class list from parts, so an absent one leaves no hole behind. */
@@ -178,7 +172,7 @@ const classes = (...parts: (string | false | undefined)[]) =>
   parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 
 /** Does this class list already say how big the mark is? */
-const slashIcons: Partial<Record<string, LucideIcon>> = {
+const slashIcons: Partial<Record<string, Glyph>> = {
   '/goal': Crosshair, '/plan': ListTree, '/review': ScanSearch, '/compact': Minimize2,
   '/clear': Eraser, '/reload': RefreshCw, '/rename': Pencil, '/cd': FolderOpen,
   '/new-session': MessageSquarePlus,
@@ -190,31 +184,9 @@ export function SlashIcon({ name, className }: { name: string; className: string
 
 const NAMES_A_SIZE = /(?:^|\s)(?:size|[hw])-/;
 
-/**
- * Every mark on the same terms: this app's size floor, and `aria-hidden`,
- * because an icon inside an already-labelled control is decoration. Everything
- * else — grid, stroke, caps, joins — is the library's, untouched.
- *
- * `fill` defaults to the library's own "none" HERE, never to `undefined`: Lucide
- * spreads the caller's props after its defaults, so an undefined fill erased the
- * attribute and every outline mark shipped as a filled silhouette (build 5395).
- */
-function Mark({
-  icon: Drawn,
-  className,
-  fill = 'none',
-}: {
-  icon: LucideIcon;
-  className?: string;
-  fill?: 'none' | 'currentColor';
-}) {
-  return (
-    <Drawn
-      className={classes('shrink-0', !NAMES_A_SIZE.test(className ?? '') && iconSize.md, className)}
-      fill={fill ?? 'none'}
-      aria-hidden="true"
-    />
-  );
+/** Keep the SVG's native fill and view box. */
+function Mark({ icon: Draw, className }: { icon: Glyph; className?: string }) {
+  return <Draw className={classes('shrink-0', !NAMES_A_SIZE.test(className ?? '') && iconSize.md, className)} />;
 }
 
 /**
@@ -321,7 +293,7 @@ export function CalendarIcon({ className }: { className?: string }) {
 }
 
 /**
- * A disclosure: the same Lucide path points right when closed and down when open.
+ * A disclosure: the same path points right when closed and down when open.
  * Rotate the path inside its fixed SVG viewport, not the viewport itself, so
  * the icon box stays the same size throughout the transition.
  *
@@ -528,25 +500,12 @@ export function RedoIcon({ className }: { className?: string }) {
   return <Mark icon={Redo2} className={className} />;
 }
 
-// Match the pen's 20-unit ink span and 2-unit stroke in a 24-unit view box.
-// The pointer, T and sliders have different built-in margins in Lucide.
-function EditorGlyph({ icon: Icon, span, center = 12, className }: {
-  icon: LucideIcon;
-  span: number;
-  center?: number;
-  className?: string;
-}) {
-  const size = span * 24 / 20;
-  const start = center - size / 2;
-  return <Icon aria-hidden="true" className={className} viewBox={`${start} ${start} ${size} ${size}`} strokeWidth={span / 10} />;
-}
-
 export function EditorAdjustmentsIcon({ className }: { className?: string }) {
-  return <EditorGlyph icon={SlidersHorizontal} span={18} className={className} />;
+  return <Mark icon={SlidersHorizontal} className={className} />;
 }
 
 export function SelectToolIcon({ className }: { className?: string }) {
-  return <EditorGlyph icon={MousePointer2} span={17} center={12.5} className={className} />;
+  return <Mark icon={MousePointer2} className={className} />;
 }
 
 /** The editor pen. */
@@ -556,7 +515,7 @@ export function PenToolIcon({ className }: { className?: string }) {
 
 /** The editor tool that writes text on a picture. */
 export function TextToolIcon({ className }: { className?: string }) {
-  return <EditorGlyph icon={Type} span={16} className={className} />;
+  return <Mark icon={Type} className={className} />;
 }
 
 /** The editor tool that draws a rectangle. */
@@ -610,9 +569,8 @@ export function TrashIcon({ className }: { className?: string }) {
 export function PinIcon({ filled = false, className }: { filled?: boolean; className?: string }) {
   return (
     <Mark
-      icon={Pin}
-      fill={filled ? 'currentColor' : 'none'}
-      className={classes(filled ? 'text-accent stroke-accent-edge' : 'stroke-current', className)}
+      icon={filled ? PinFilled : Pin}
+      className={classes(filled && 'text-accent', className)}
     />
   );
 }
@@ -622,7 +580,7 @@ export function PinIcon({ filled = false, className }: { filled?: boolean; class
  * explicit for native webviews, as on the filled favorite.
  */
 export function DotIcon({ className }: { className?: string }) {
-  return <Mark icon={Circle} fill="currentColor" className={classes('text-accent', className)} />;
+  return <Mark icon={Circle} className={classes('text-accent', className)} />;
 }
 
 /** Which way a table is sorted, and that it can be sorted at all. */
@@ -889,13 +847,7 @@ export function CheckIcon({ className }: { className?: string }) {
   return <Mark icon={Check} className={className} />;
 }
 
-/**
- * THE STATUS COLUMN — one ring, six interiors. These six are a SET and are used
- * as one: a live view paints a column of them, and the column is legible because
- * every mark is the same 20-unit circle and only what sits inside it changes.
- * They are the only marks in this file chosen for each other rather than for the
- * control they lead, and the TUI paints their glyph twins in the same order.
- */
+/** Status marks share a circular silhouette. */
 export function CircleCheckIcon({ className }: { className?: string }) {
   return <Mark icon={CircleCheck} className={className} />;
 }
@@ -915,11 +867,7 @@ export function CircleDashedIcon({ className }: { className?: string }) {
   return <Mark icon={CircleDashed} className={className} />;
 }
 
-/**
- * Stopped before it finished — cancelled, or interrupted. The ring struck
- * through, because the work is neither done nor wrong and a cross would call it
- * a failure the reader then has to go and disprove.
- */
+/** A minus marks skipped or interrupted work. */
 export function CircleSlashIcon({ className }: { className?: string }) {
   return <Mark icon={CircleSlash} className={className} />;
 }
@@ -949,7 +897,7 @@ export function TestFilesIcon({ className }: { className?: string }) {
 }
 
 /** The mark of a file type, from the end of its name. */
-function fileTypeMark(path: string): LucideIcon {
+function fileTypeMark(path: string): Glyph {
   if (path.endsWith('/')) return Folder;
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
   if (/^(dockerfile|containerfile)$|^docker-compose\.|^compose\.ya?ml$|\.dockerfile$/.test(name)) return Container;
@@ -986,7 +934,7 @@ export function FileTypeIcon({ path, className }: { path: string; className?: st
   return <Mark icon={fileTypeMark(path)} className={className} />;
 }
 
-const MODALITY_MARKS: Record<string, LucideIcon> = { text: Type, image: Image, pdf: FileText, audio: AudioLines, video: Video };
+const MODALITY_MARKS: Record<string, Glyph> = { text: Type, image: Image, pdf: FileText, audio: AudioLines, video: Video };
 
 /** One kind of input a model reads: text, image, pdf, audio or video. Nothing for another kind. */
 export function ModalityIcon({ kind, className }: { kind: string; className?: string }) {
@@ -1000,7 +948,7 @@ export function WebLinkIcon({ className }: { className?: string }) {
 }
 
 /**
- * The GitHub mark (Octicons `mark-github`, MIT). Lucide has no brand marks. It sits
+ * The GitHub mark (Octicons `mark-github`, MIT). It sits
  * in a link to GitHub, which already names the target, so it is decoration.
  */
 export function GitHubMark({ className }: { className?: string }) {
@@ -1021,7 +969,7 @@ export function RenameArrowIcon({ className }: { className?: string }) {
 }
 
 /** Pictures for app declarations; names and defaults come from the contract. */
-const APP_MARKS: Record<AppIconName, LucideIcon> = {
+const APP_MARKS: Record<AppIconName, Glyph> = {
   app: LayoutGrid,
   review: FileDiff,
   code: CodeXml,

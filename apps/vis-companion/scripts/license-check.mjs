@@ -187,6 +187,7 @@ function installed(issues, root, packages, path) {
 
 // Vis assets are covered by the repository LICENSE. Justice's MIT notice is vendored.
 const publicFiles = {
+  'THIRD_PARTY_NOTICES.txt': ['MIT', 'c5fe48c1ef22848d5b1563bdf432b541cf309e8d295d11a7215e8d5598ed1c8e'],
   'assets/apple-touch-icon.png': ['Apache-2.0', '6c43051fe301d1fbed0d9afe15968d46bd564a17711b17d220fa8f5f2f9258cf'],
   'assets/vis-icon.svg': ['Apache-2.0', 'd5c2831368b7c3a76c84fb65b45210fdc98c3f190bf4b616a5a8b77ed7cd901e'],
   'assets/vis.svg': ['Apache-2.0', 'bdf063fe558e22c0800c3e8091fc262482b5e7b031c6f8eddf1f646bf4913c06'],

@@ -28,12 +28,12 @@ it('keeps a label that the writer chose, and other sites as they are', () => {
   expect(screen.getByRole('link', { name: 'the repo' }).querySelector('svg')).not.toBeNull();
   // Another site gets a globe, not the GitHub mark.
   const other = screen.getByRole('link', { name: 'https://example.com/a' });
-  expect(other.querySelector('svg.lucide-globe')).not.toBeNull();
+  expect(other.querySelector('svg.vis-icon-globe')).not.toBeNull();
 });
 
 it('shows a link to a folder with a folder mark, and a home path as ~', () => {
   render(<p><FileUrlLink path="/Users/ana/vis/look/" label="look" openPath={() => {}} /></p>);
   const link = screen.getByRole('button', { name: 'look' }).closest('label')!;
-  expect(link.querySelector('svg.lucide-folder')).not.toBeNull();
+  expect(link.querySelector('svg.vis-icon-folder')).not.toBeNull();
   expect(link.getAttribute('title')).toBe('~/vis/look/');
 });

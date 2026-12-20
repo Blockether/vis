@@ -53,13 +53,13 @@ it('shows one test run as a Tests (JS) group with its counts, no framed card', (
   js.presentation!.content!.push({ type: 'text', text: 'Failure details' });
   paint([js]);
   const group = screen.getByRole('button', { name: /^Tests \(JS\)/ });
-  expect(group).toHaveTextContent('31 failed · 23 passed');
+  expect(group).toHaveTextContent('23 passed · 31 failed');
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
   expect(document.querySelector('[data-tally-track]')).toBeNull();
   fireEvent.click(group);
   const row = document.querySelector<HTMLElement>('[data-activity-row="0:js"]')!;
   expect(row).not.toHaveAttribute('data-activity-rich');
-  expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('31 failed · 23 passed');
+  expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('23 passed · 31 failed');
   const head = screen.getByRole('button', { name: /JavaScript/ });
   expect(head.querySelector('[data-tally-track]')).toBeInTheDocument();
   fireEvent.click(head);
@@ -72,7 +72,10 @@ it('shows one test run as a Tests (JS) group with its counts, no framed card', (
 it('joins runs of several languages into one Tests group', () => {
   paint([run('js', 'js.run_tests', 23, 31, 1), run('rs', 'rs.run_tests', 41, 0, 2)]);
   const group = screen.getByRole('button', { name: /^Tests \(JS, RUST\) ×2/ });
-  expect(group).toHaveTextContent('1 failed');
+  expect(group.querySelector('[title="passed"]')).toHaveTextContent('64 passed');
+  expect(group.querySelector('[title="failed"]')).toHaveTextContent('31 failed');
+  expect(group.querySelector('.vis-icon-circle-check')).toBeInTheDocument();
+  expect(group.querySelector('.vis-icon-circle-x')).toBeInTheDocument();
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
 });
 

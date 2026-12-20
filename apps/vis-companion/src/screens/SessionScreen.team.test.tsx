@@ -89,7 +89,7 @@ describe('the Tasks tab', () => {
     renderSessionScreen({ session, subscriptions: { tasks: () => rows } });
     fireEvent.click(await screen.findByRole('button', { name: 'Right sidebar' }));
     const tab = await screen.findByRole('tab', processes);
-    expect(tab.querySelector('svg.lucide-activity')).toBeInTheDocument();
+    expect(tab.querySelector('svg.vis-icon-activity')).toBeInTheDocument();
     fireEvent.click(tab);
     expect(screen.getByRole('tabpanel', processes)).toHaveTextContent('npx vitest run');
     expect(screen.queryByText(/in background/i)).toBeNull();

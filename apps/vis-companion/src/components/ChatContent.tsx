@@ -1716,7 +1716,7 @@ function outputPreview(text: string) {
 }
 
 // Rotating each SVG path invalidates layout on every frame when a run opens.
-const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
+const traceChevron = '[&>.vis-icon-chevron-right>path]:transition-none';
 
 function FormCode({ value, language, interrupted, title, action, icon }: {
   icon: 'code' | ReturnType<typeof operationIcon>;

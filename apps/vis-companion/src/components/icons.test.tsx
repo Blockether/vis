@@ -6,10 +6,10 @@ import { FileTypeIcon } from './icons';
 afterEach(cleanup);
 
 it.each([
-  ['media/photo.PNG', 'lucide-image'],
-  ['clip.mp4', 'lucide-video'],
-  ['voice.wav', 'lucide-music'],
-  ['main.ts', 'lucide-file-code-2'],
+  ['media/photo.PNG', 'vis-icon-image'],
+  ['clip.mp4', 'vis-icon-video'],
+  ['voice.wav', 'vis-icon-music'],
+  ['main.ts', 'vis-icon-file-code-2'],
 ])('shows a distinct mark for %s at the requested size', (path, mark) => {
   const { container } = render(<FileTypeIcon path={path} className="size-3" />);
   const icon = container.querySelector('svg');
