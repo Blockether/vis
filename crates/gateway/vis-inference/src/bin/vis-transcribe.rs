@@ -223,10 +223,14 @@ mod tests {
         for args in [
             "install",
             "install --models-dir models --input a.wav",
+            "install --models-dir models --language pl",
+            "status --models-dir models --language auto",
             "status --models-dir models --input a.wav",
             "status --models-dir models --models-dir other",
             "transcribe --input a.wav",
             "transcribe --models-dir models",
+            "transcribe --models-dir models --input a.wav --language",
+            "transcribe --models-dir models --input a.wav --language auto --language pl",
         ] {
             let args = args
                 .split_whitespace()
@@ -234,5 +238,16 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(run(&args, |_| {}).unwrap_err()["code"], "invalid_arguments");
         }
+    }
+
+    #[test]
+    fn unsupported_language_fails_before_opening_models_or_audio() {
+        let args = "transcribe --models-dir missing --input recording.wav --language xx"
+            .split_whitespace()
+            .map(OsString::from)
+            .collect::<Vec<_>>();
+        let failure = run(&args, |_| panic!("unexpected progress")).unwrap_err();
+        assert_eq!(failure["code"], "unsupported_language");
+        assert!(failure["error"].as_str().unwrap().contains("pl"));
     }
 }
