@@ -98,3 +98,10 @@ paired confidence intervals by resampling sessions. Require median stable
 correct word time at most 500 ms with no quality regression. Repeat after
 Q8 export through the live gateway in Chromium and WebKit. Measure time
 from actual speech to displayed text and check complete final transcripts.
+
+## Native experiments
+
+- [Language detection from the current utterance](lid.md)
+- [Earlier token and character previews](early.md)
+- [Structured FFN pruning and distillation](distill.md)
+- [Attention masks and workspace measurements](profile.md#stream-workspace-and-masking)

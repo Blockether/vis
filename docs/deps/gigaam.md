@@ -26,3 +26,4 @@ install these packages separately. Model files stay outside the workspace.
 | pyarrow | Read LibriSpeech audio from Parquet | 124.07 |
 | Soniqo Nemotron FP16 | External ONNX reference graphs and weights | 1246.77 |
 | Soniqo Nemotron INT8 | Quantized ONNX comparison graphs and weights | 720.17 |
+| scikit-learn | Fit language probes on frozen native features | 31.25 |

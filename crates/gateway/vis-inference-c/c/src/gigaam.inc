@@ -737,11 +737,20 @@ tstt_stream *tstt_stream_new(const tstt_model *m, int chunk_ms, int threads) {
 #define A(f, n) ok &= (s->f = giga_salloc(s, (size_t)(n))) != NULL
     A(c1c, 2 * 64); A(c2c, 64 * 16); A(c3c, 31 * 64); A(dwc, 2 * 15 * 128);
     A(melj, (2 + size) * 64); A(a1j, (1 + size) * 64 * 16);
-    A(col, T2 * 31 * 144 > T * 15 * 576 ? T2 * 31 * 144 : T * 15 * 576);
-    A(a2j, (1 + T2) * 31 * 64); A(a3j, (2 + T) * 15 * 128); A(dw, T * 15 * 128); A(p1, T * 15 * 384);
+    /* Attention starts after the frontend consumes col and p1. Reuse both
+     * scratch buffers for the history plus the current chunk. */
+    const size_t col = T2 * 31 * 144 > T * 15 * 576 ? T2 * 31 * 144 : T * 15 * 576;
+    const size_t history = NK * dmax;
+    A(col, col > history ? col : history);
+    A(a2j, (1 + T2) * 31 * 64); A(a3j, (2 + T) * 15 * 128); A(dw, T * 15 * 128); A(p1, T * 15 * 384 > history ? T * 15 * 384 : history);
     A(x, T * 1024); A(h, T * dmax); A(res, T * dmax); A(qn, T * dmax); A(by, T * dmax); A(y, T * dmax);
-    A(hid, T * hmax); A(qk, T * 2 * dmax); A(vg, T * 3 * dmax); A(kh, NK * dmax); A(vh, NK * dmax); A(o, T * dmax);
-    A(ct, T * 2 * dmax); A(mean, T * dmax); A(sc, nt * NK); A(lh, T * (size_t)g->lf_hidden); A(enc, T * 1024);
+    A(hid, T * hmax); A(qk, T * 2 * dmax); A(vg, T * 3 * dmax); A(o, T * dmax);
+    s->kh = s->col;
+    s->vh = s->p1;
+    /* The convolution follows the attention barrier and needs no Q/K or gates. */
+    s->ct = s->qk;
+    s->mean = s->vg;
+    A(sc, nt * NK); A(lh, T * (size_t)g->lf_hidden); A(enc, T * 1024);
     A(ep, T * (size_t)g->J); A(misc, 3 * dmax + (size_t)g->lf_hidden); A(dec, 6 * (size_t)g->H + 2 * (size_t)g->J + vmax + 2);
     for (int si = 0, li = 0; si < 3; si++)
         for (int j = 0; j < g->s[si].n; j++, li++) {
@@ -766,10 +775,11 @@ static void giga_satt_head(void *a, int hd, int th) {
     float *sc = j->sc + (size_t)th * nk;
     for (int t = 0; t < j->T; t++) {
         const float *q = j->q + (size_t)t * 2 * Wd + hd * GIGA_HD;
+        /* Valid keys form one interval, including all real rows in this chunk. */
+        const int left = j->np + t - GIGA_LEFT / j->ds;
+        const int begin = left > 0 ? left : 0, end = j->np + j->Tv;
         float mx = -1e30f;
-        for (int s = 0; s < nk; s++) {
-            const int ok = s < j->np ? (j->np - s + t) * j->ds <= GIGA_LEFT : s - j->np < j->Tv;
-            if (!ok) { sc[s] = -1e30f; continue; }
+        for (int s = begin; s < end; s++) {
             const float *k = j->k + (size_t)s * Wd + hd * GIGA_HD;
             float d = 0.f;
             for (int i = 0; i < GIGA_HD; i++) d += q[i] * k[i];
@@ -777,10 +787,10 @@ static void giga_satt_head(void *a, int hd, int th) {
             if (sc[s] > mx) mx = sc[s];
         }
         float sum = 0.f;
-        for (int s = 0; s < nk; s++) { sc[s] = sc[s] <= -1e29f ? 0.f : tstt_fexp(sc[s] - mx); sum += sc[s]; }
+        for (int s = begin; s < end; s++) { sc[s] = sc[s] <= -1e29f ? 0.f : tstt_fexp(sc[s] - mx); sum += sc[s]; }
         const float inv = 1.f / sum;
         float acc[GIGA_HD] = {0};
-        for (int s = 0; s < nk; s++) {
+        for (int s = begin; s < end; s++) {
             if (sc[s] == 0.f) continue;
             const float *v = j->v + (size_t)s * Wd + hd * GIGA_HD, w = sc[s] * inv;
             for (int i = 0; i < GIGA_HD; i++) acc[i] += w * v[i];
@@ -885,12 +895,11 @@ static int giga_stream_chunk(tstt_stream *s, const float *mel, int count, char *
             for (int t = 0; t < T; t++) {
                 float *mu = s->mean + (size_t)t * d;
                 memset(mu, 0, sizeof(float) * d);
-                int cnt = 0;
-                for (int k = 0; k < nk; k++) {
-                    if (k < np ? (np - k + t) * ds > GIGA_LEFT : k - np >= Tv) continue;
+                const int begin = np + t > L ? np + t - L : 0;
+                const int cnt = np + Tv - begin;
+                for (int k = begin; k < np + Tv; k++) {
                     const float *r = mh + (size_t)k * d;
                     for (int ch = 0; ch < d; ch++) mu[ch] += r[ch];
-                    cnt++;
                 }
                 const float inv = 1.f / (float)(cnt > 0 ? cnt : 1);
                 for (int ch = 0; ch < d; ch++) mu[ch] *= inv * l->cwm[ch];

@@ -73,3 +73,52 @@ initial prefetch trial with an interrupted clip. Do not equate faster
 feed calls with earlier emissions. The optimized kernel matched all
 729 text events and sample positions across 94 additional prompt and
 audio combinations in the [language comparison](compare.md).
+
+## Stream workspace and masking
+
+The frontend finishes before attention. Store key and value history
+scratch in the frontend column and projection buffers, reserving the
+larger size for each. After attention returns, convolution reuses the
+query/key and value/gate buffers. No cache that survives a chunk shares
+this storage. The valid attention interval starts at
+`max(0, history + query - 32 / downsampling)` and ends just before
+`history + valid_rows`. Skip masked keys in both attention and the
+convolution mean. Preserve the order of every valid sum.
+
+Native Q8 on M4 Max. Bytes count requested float storage in
+`giga_salloc` per stream. They exclude mapped weights, allocator overhead,
+the model state and dynamic audio buffers. They are not process RSS.
+
+| Chunk ms | Before bytes | After bytes | Saved KiB | Text events |
+| --- | ---: | ---: | ---: | ---: |
+| 160 | 9,556,272 | 9,259,824 | 289.5 | 708 |
+| 320 | 10,449,776 | 9,937,776 | 500 | 430 |
+| 640 | 12,236,784 | 11,499,504 | 720 | 247 |
+
+Replay each of the 52 [comparison inputs](compare.md) once per model
+and context with automatic language, four threads and 10 ms packets.
+All 1,385 emitted pieces and sample positions matched. Median paired
+candidate/baseline feed ratios excluding the first clip were 1.002,
+0.977 and 0.991 respectively. Single passes under concurrent host load
+support no speed claim.
+
+A separate check rotated all three contexts and 113/160/770/2200 sample
+packets across 21 original Vis files from the same groups and two
+English recordings from the local dictation archive. The 98 seconds
+of audio produced 204 identical events. Fingerprints of valid encoder
+rows before language fusion matched on all 23 inputs.
+
+Run the reference mask test from the repository root with LIB_DIR set
+as above. It covers both downsampling factors, every valid tail length
+and history size and all three supported chunks.
+
+```sh
+SRC=crates/gateway/vis-inference-c/c/src
+OUT=$(mktemp -d)
+clang -O2 -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -DTSTT_COHERE -DTSTT_GIGAAM -DTSTT_SUPERTONIC -DTSTT_NO_SERVE \
+  -DTSTT_DISPATCH_ARM64 -I"$SRC" -I"$SRC/../d3-headers" \
+  tools/bench/gigaam/attention_test.c "$LIB_DIR"/libtstt*.a \
+  -framework Accelerate -o "$OUT/attention"
+"$OUT/attention"
+```
