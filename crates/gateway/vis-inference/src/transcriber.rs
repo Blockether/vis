@@ -1,0 +1,177 @@
+//! File transcription shares model weights with live speech on the gateway.
+
+use crate::{
+    asr,
+    assets::{self, Assets},
+    lexicon::Lexicon,
+    live::Decoder,
+    live_language::DictationLanguages,
+    regions::Regions,
+    resident::{ModelIdle, expired},
+    vad,
+};
+use serde_json::Value;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+
+#[derive(Debug)]
+struct VadWeights {
+    model: vis_inference_c::Vad,
+    used: Mutex<Instant>,
+}
+
+/// Pin the shared weights for a batch detection or a live detector's lifetime.
+#[derive(Debug)]
+struct VadUse(Arc<VadWeights>);
+
+impl Drop for VadUse {
+    fn drop(&mut self) {
+        if let Ok(mut used) = self.0.used.lock() {
+            *used = Instant::now();
+        }
+    }
+}
+
+/// Speech probability detector for a live audio stream.
+#[derive(Debug)]
+pub struct SpeechDetector {
+    stream: vad::SpeechDetector,
+    _weights: VadUse,
+}
+
+impl SpeechDetector {
+    pub fn push(&mut self, pcm: &[i16]) -> Result<Vec<f32>, String> {
+        self.stream.push(pcm)
+    }
+
+    pub fn reset(&mut self) {
+        self.stream.reset();
+    }
+}
+
+/// Reuse one recognizer and speech detector across recordings.
+pub struct Transcriber {
+    pub(crate) assets: Arc<Assets>,
+    pub(crate) state: Mutex<Decoder>,
+    pub(crate) languages: DictationLanguages,
+    /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
+    vad: Mutex<Option<Arc<VadWeights>>>,
+}
+
+impl std::fmt::Debug for Transcriber {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Transcriber").finish_non_exhaustive()
+    }
+}
+
+impl Transcriber {
+    pub(crate) fn new(assets: Arc<Assets>) -> Self {
+        Self {
+            assets,
+            state: Mutex::default(),
+            languages: DictationLanguages::default(),
+            vad: Mutex::default(),
+        }
+    }
+
+    /// Install the recognizer and speech detector from the pinned speech manifest.
+    pub fn install(models_dir: &Path) -> Result<(), String> {
+        let store = Assets::at(models_dir.to_owned());
+        for asset in store.required(asr::ENGINE)? {
+            let dir = store.dir(asset);
+            assets::install(asset, &dir, |_, _| {})
+                .map_err(|err| format!("Could not install {}: {err}", dir.display()))?;
+        }
+        Ok(())
+    }
+
+    /// Load both models from an explicit directory without opening a Vis profile.
+    pub fn open(models_dir: &Path) -> Result<Self, String> {
+        let transcriber = Self::new(Arc::new(Assets::at(models_dir.to_owned())));
+        transcriber.vad_model()?;
+        transcriber.prepare()?;
+        Ok(transcriber)
+    }
+
+    /// Decode mono 16 kHz samples. Progress is a percentage and segment times are in seconds.
+    pub fn transcribe(&self, pcm: &[f32], mut progress: impl FnMut(u32)) -> Result<Value, String> {
+        self.transcribe_with(pcm, false, &Lexicon::default(), None, &mut progress)
+    }
+
+    pub(crate) fn transcribe_with(
+        &self,
+        pcm: &[f32],
+        preserve_audio: bool,
+        lexicon: &Lexicon,
+        hint: Option<&str>,
+        progress: &mut impl FnMut(u32),
+    ) -> Result<Value, String> {
+        let detector = self.vad_model()?;
+        let regions = Regions::detect(&detector.0.model, pcm)?;
+        let windows = regions.windows(pcm.len(), preserve_audio);
+        let mut row = self.batch(
+            pcm,
+            &windows,
+            asr::Final {
+                lexicon,
+                speech: &|part| Regions::detect(&detector.0.model, part).unwrap_or_default(),
+            },
+            hint,
+            progress,
+        )?;
+        row.as_object_mut()
+            .ok_or("Invalid transcript")?
+            .insert("speech_spans".into(), regions.intervals());
+        Ok(row)
+    }
+
+    pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle, pressure: bool) {
+        self.sweep_decoder(now, idle.for_model(asr::ASSET), pressure);
+        if let Ok(mut slot) = self.vad.try_lock()
+            && slot.as_ref().is_some_and(|weights| {
+                Arc::strong_count(weights) == 1
+                    && weights
+                        .used
+                        .lock()
+                        .is_ok_and(|used| expired(now, *used, idle.for_model(vad::ASSET), pressure))
+            })
+        {
+            *slot = None;
+        }
+    }
+
+    /// Loads the detector weights on the first call.
+    pub(crate) fn speech_detector(&self) -> Result<SpeechDetector, String> {
+        let weights = self.vad_model()?;
+        Ok(SpeechDetector {
+            stream: vad::SpeechDetector::new(&weights.0.model)?,
+            _weights: weights,
+        })
+    }
+
+    pub(crate) fn speech_regions(&self, pcm: &[f32]) -> Regions {
+        self.vad_model()
+            .and_then(|vad| Regions::detect(&vad.0.model, pcm))
+            .unwrap_or_default()
+    }
+
+    fn vad_model(&self) -> Result<VadUse, String> {
+        let mut slot = self.vad.lock().map_err(|_| "The speech detector failed")?;
+        if let Some(weights) = slot.as_ref() {
+            return Ok(VadUse(Arc::clone(weights)));
+        }
+        let asset = self.assets.entry(vad::ASSET);
+        if !self.assets.installed(asset) {
+            return Err("The FireRedVAD speech detector is not installed".into());
+        }
+        let weights = Arc::new(VadWeights {
+            model: vad::open(&self.assets.dir(asset))?,
+            used: Mutex::new(Instant::now()),
+        });
+        *slot = Some(Arc::clone(&weights));
+        Ok(VadUse(weights))
+    }
+}

@@ -20,8 +20,12 @@ pub(crate) struct Assets {
 
 impl Assets {
     pub(crate) fn new(home: &Path) -> Self {
+        Self::at(env_path("VIS_SPEECH_MODELS_DIR").unwrap_or_else(|| home.join("models")))
+    }
+
+    pub(crate) fn at(root: PathBuf) -> Self {
         Self {
-            root: env_path("VIS_SPEECH_MODELS_DIR").unwrap_or_else(|| home.join("models")),
+            root,
             manifest: crate::catalog::speech(),
             downloads: Mutex::default(),
         }

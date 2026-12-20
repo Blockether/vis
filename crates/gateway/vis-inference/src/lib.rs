@@ -32,10 +32,11 @@ mod zonos;
 pub use resident::{Limits as SpeechLimits, ModelIdle};
 mod regions;
 mod speech;
+mod transcriber;
 mod transcript;
 mod tts;
 mod vad;
-pub use speech::SpeechDetector;
+pub use transcriber::{SpeechDetector, Transcriber};
 mod voice;
 
 use jobs::Jobs;
@@ -220,7 +221,7 @@ impl NativeInference {
 
     /// One detector for each live session. `prepare_live` loads the shared weights.
     pub fn speech_detector(&self) -> Result<SpeechDetector, ApiError> {
-        self.work.speech_detector().map_err(failure)
+        self.work.asr.speech_detector().map_err(failure)
     }
 
     /// The completion receiver is ready only after the native synth has returned.
@@ -645,14 +646,9 @@ impl Inference for NativeInference {
         session: vis_gateway_core::ports::DictationSession,
     ) -> ApiFuture<'_, String> {
         let worker = self.work.clone();
-        Box::pin(async move {
-            blocking(move || {
-                worker
-                    .asr
-                    .dictation(&worker.assets, id, offset, &pcm, &session)
-            })
-            .await
-        })
+        Box::pin(
+            async move { blocking(move || worker.asr.dictation(id, offset, &pcm, &session)).await },
+        )
     }
 
     fn live(&self, id: String, work: LiveWork) -> ApiFuture<'_, LiveUpdates> {

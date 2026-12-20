@@ -1,29 +1,14 @@
-use std::{
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use vis_gateway_core::ports::{DictationSession, LiveReadiness, LiveUpdate, LiveWork};
 
-use crate::{asr, assets::Assets, speech::Worker};
+use crate::{Transcriber, asr, assets::Assets, speech::Worker};
 
 const MAX_SAMPLES: usize = 720_000;
 
 #[derive(Default)]
 pub(crate) struct Decoder {
-    state: Mutex<State>,
-    pub(crate) languages: crate::live_language::DictationLanguages,
-}
-
-impl std::fmt::Debug for Decoder {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.debug_struct("Decoder").finish_non_exhaustive()
-    }
-}
-
-#[derive(Default)]
-struct State {
     model: Option<asr::Model>,
     used: Option<Instant>,
     active: Option<(String, asr::Stream)>,
@@ -75,7 +60,7 @@ struct Preview {
     used: Instant,
 }
 
-impl State {
+impl Decoder {
     fn expire_previews(&mut self, now: Instant) {
         self.previews.retain(|_, preview| {
             now.saturating_duration_since(preview.used) < Duration::from_secs(30)
@@ -127,17 +112,17 @@ impl Worker {
     }
 }
 
-impl Decoder {
-    pub(crate) fn prepare(&self, assets: &Assets) -> Result<(), String> {
+impl Transcriber {
+    pub(crate) fn prepare(&self) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if state.model.is_none() {
-            state.model(assets)?.warm_dictation()?;
+            state.model(&self.assets)?.warm_dictation()?;
         }
         state.used = Some(Instant::now());
         Ok(())
     }
 
-    pub(crate) fn sweep(&self, now: Instant, limit: Option<Duration>, pressure: bool) {
+    pub(crate) fn sweep_decoder(&self, now: Instant, limit: Option<Duration>, pressure: bool) {
         let Ok(mut state) = self.state.try_lock() else {
             return;
         };
@@ -167,7 +152,6 @@ impl Decoder {
     // Only the socket owns the recording. The decoder holds a disposable cache.
     pub(crate) fn dictation(
         &self,
-        assets: &Assets,
         id: String,
         offset: usize,
         pcm: &[i16],
@@ -191,7 +175,7 @@ impl Decoder {
                     .ok_or("Missing dictation stream")?;
                 state.previews.remove(&oldest);
             }
-            let stream = state.model(assets)?.dictation(hint.as_deref())?;
+            let stream = state.model(&self.assets)?.dictation(hint.as_deref())?;
             state.previews.insert(
                 id.clone(),
                 Preview {
@@ -232,38 +216,35 @@ impl Decoder {
 
     pub(crate) fn batch(
         &self,
-        worker: &Worker,
         pcm: &[f32],
         windows: &[std::ops::Range<usize>],
-        session: Option<&DictationSession>,
+        context: asr::Final<'_>,
+        hint: Option<&str>,
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
-        let hint = session.and_then(|s| self.languages.hint(s));
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if state.active.is_some() {
             return Err("Local ASR stream is busy".into());
         }
-        let result = state.model(&worker.assets)?.batch(
-            pcm,
-            windows,
-            asr::Final {
-                lexicon: &worker.lexicon,
-                speech: &|part| worker.speech_regions(part),
-            },
-            hint.as_deref(),
-            progress,
-        );
+        let result = state
+            .model(&self.assets)?
+            .batch(pcm, windows, context, hint, progress);
         state.used = Some(Instant::now());
         result
     }
 
-    fn run(&self, worker: &Worker, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
+    fn run(
+        &self,
+        lexicon: &crate::lexicon::Lexicon,
+        id: String,
+        work: LiveWork,
+    ) -> Result<Vec<LiveUpdate>, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
         if let LiveWork::OpenAsr { language, .. } = &work {
             if state.active.is_some() {
                 return Err("Local ASR stream is busy".into());
             }
-            let stream = state.model(&worker.assets)?.start(language.as_deref());
+            let stream = state.model(&self.assets)?.start(language.as_deref());
             state.used = Some(Instant::now());
             state.active = Some((id, stream?));
             return Ok(vec![LiveUpdate::Opened]);
@@ -296,8 +277,8 @@ impl Decoder {
             }
             LiveWork::FinishAsr => stream
                 .finish(asr::Final {
-                    lexicon: &worker.lexicon,
-                    speech: &|part| worker.speech_regions(part),
+                    lexicon,
+                    speech: &|part| self.speech_regions(part),
                 })
                 .map(|value| {
                     vec![LiveUpdate::Final {
@@ -382,7 +363,7 @@ impl Worker {
     }
 
     pub(crate) fn live_asr(&self, id: String, work: LiveWork) -> Result<Vec<LiveUpdate>, String> {
-        self.asr.run(self, id, work)
+        self.asr.run(&self.lexicon, id, work)
     }
 }
 
@@ -391,14 +372,12 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
     let Some(home) = crate::env_path("VIS_DICTATION_TEST_HOME") else {
         return;
     };
-    let assets = Assets::new(&home);
-    let decoder = Decoder::default();
+    let decoder = Transcriber::new(std::sync::Arc::new(Assets::new(&home)));
     let session = DictationSession {
         id: "session".into(),
         title: None,
     };
-    let feed =
-        |id: &str, offset| decoder.dictation(&assets, id.to_owned(), offset, &[0; 5120], &session);
+    let feed = |id: &str, offset| decoder.dictation(id.to_owned(), offset, &[0; 5120], &session);
     assert!(feed("cut", 0).is_ok());
     assert!(decoder.take_preview("cut", 5000).is_none());
     assert!(feed("cut", 0).is_ok());
@@ -416,7 +395,7 @@ fn dictation_rejects_gaps_and_duplicates_without_advancing() {
         assert!(feed(id, 0).is_ok());
     }
     assert!(feed("first", 10240).is_err());
-    decoder.sweep(Instant::now() + Duration::from_secs(31), None, false);
+    decoder.sweep_decoder(Instant::now() + Duration::from_secs(31), None, false);
     assert!(feed("six", 5120).is_err());
 }
 

@@ -22,41 +22,6 @@ pub(crate) fn model_bytes(dir: &Path) -> u64 {
 }
 
 #[derive(Debug)]
-struct VadWeights {
-    model: vis_inference_c::Vad,
-    used: Mutex<Instant>,
-}
-
-/// Pin the shared weights for a batch detection or a live detector's lifetime.
-#[derive(Debug)]
-struct VadUse(Arc<VadWeights>);
-
-impl Drop for VadUse {
-    fn drop(&mut self) {
-        if let Ok(mut used) = self.0.used.lock() {
-            *used = Instant::now();
-        }
-    }
-}
-
-/// Speech probability detector for a live audio stream.
-#[derive(Debug)]
-pub struct SpeechDetector {
-    stream: crate::vad::SpeechDetector,
-    _weights: VadUse,
-}
-
-impl SpeechDetector {
-    pub fn push(&mut self, pcm: &[i16]) -> Result<Vec<f32>, String> {
-        self.stream.push(pcm)
-    }
-
-    pub fn reset(&mut self) {
-        self.stream.reset();
-    }
-}
-
-#[derive(Debug)]
 pub(crate) struct Worker {
     pub(crate) assets: Arc<Assets>,
     /// Loaded Supertonic models, unloaded when idle or under memory pressure.
@@ -65,26 +30,24 @@ pub(crate) struct Worker {
     preloading: std::sync::atomic::AtomicBool,
     batch: Mutex<()>,
     pub(crate) lexicon: crate::lexicon::Lexicon,
-    pub(crate) asr: crate::live::Decoder,
+    pub(crate) asr: crate::Transcriber,
     pub(crate) voices: crate::voice::Voices,
     pub(crate) zonos: Mutex<Option<(vis_inference_c::Zonos, Instant)>>,
-    /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
-    vad: Mutex<Option<Arc<VadWeights>>>,
 }
 
 impl Worker {
     pub(crate) fn new(home: &Path) -> Self {
+        let assets = Arc::new(Assets::new(home));
         Self {
-            assets: Arc::new(Assets::new(home)),
+            asr: crate::Transcriber::new(Arc::clone(&assets)),
+            assets,
             models: Resident::default(),
             limits: Mutex::default(),
             preloading: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::new(()),
             lexicon: crate::lexicon::Lexicon::open(home),
-            asr: crate::live::Decoder::default(),
             voices: crate::voice::Voices::new(home),
             zonos: Mutex::default(),
-            vad: Mutex::default(),
         }
     }
 
@@ -117,13 +80,14 @@ impl Worker {
         session: Option<&vis_gateway_core::ports::DictationSession>,
         progress: &mut impl FnMut(u32),
     ) -> Result<Value, String> {
-        let regions = crate::regions::Regions::detect(&self.vad_model()?.0.model, pcm)?;
-        let windows = regions.windows(pcm.len(), preserve_audio);
-        let mut row = self.asr.batch(self, pcm, &windows, session, progress)?;
-        row.as_object_mut()
-            .ok_or("Invalid transcript")?
-            .insert("speech_spans".into(), regions.intervals());
-        Ok(row)
+        let hint = session.and_then(|s| self.asr.languages.hint(s));
+        self.asr.transcribe_with(
+            pcm,
+            preserve_audio,
+            &self.lexicon,
+            hint.as_deref(),
+            progress,
+        )
     }
 
     pub(crate) fn limits(&self) -> Limits {
@@ -151,7 +115,7 @@ impl Worker {
         let started = std::thread::Builder::new()
             .name("vis-speech-preload".into())
             .spawn(move || {
-                let _ = worker.asr.prepare(&worker.assets);
+                let _ = worker.asr.prepare();
                 worker.preloading.store(false, Ordering::Release);
             });
         if started.is_err() {
@@ -163,21 +127,10 @@ impl Worker {
     pub(crate) fn sweep(&self, now: Instant, idle: &ModelIdle) {
         let pressure = crate::pressure::now();
         self.models.sweep(now, |id| idle.for_model(id), pressure);
-        self.asr
-            .sweep(now, idle.for_model(crate::asr::ASSET), pressure);
+        self.asr.sweep(now, idle, pressure);
         if let Ok(mut slot) = self.zonos.try_lock()
             && slot.as_ref().is_some_and(|(_, used)| {
                 expired(now, *used, idle.for_model(crate::zonos::ASSET), pressure)
-            })
-        {
-            *slot = None;
-        }
-        if let Ok(mut slot) = self.vad.try_lock()
-            && slot.as_ref().is_some_and(|weights| {
-                Arc::strong_count(weights) == 1
-                    && weights.used.lock().is_ok_and(|used| {
-                        expired(now, *used, idle.for_model(crate::vad::ASSET), pressure)
-                    })
             })
         {
             *slot = None;
@@ -219,46 +172,14 @@ impl Worker {
     /// Load what a live session uses. A provider engine replaces its local model.
     pub(crate) fn prepare_live(&self, local_asr: bool, local_tts: bool) -> Result<(), String> {
         if local_asr {
-            self.asr.prepare(&self.assets)?;
+            self.asr.prepare()?;
         }
-        self.speech_detector()?;
+        self.asr.speech_detector()?;
         if local_tts {
             // Load the model now and keep it for the first sentence.
             self.live_tts()?;
         }
         Ok(())
-    }
-
-    /// Loads the detector weights on the first call.
-    pub(crate) fn speech_detector(&self) -> Result<SpeechDetector, String> {
-        let weights = self.vad_model()?;
-        Ok(SpeechDetector {
-            stream: crate::vad::SpeechDetector::new(&weights.0.model)?,
-            _weights: weights,
-        })
-    }
-
-    pub(crate) fn speech_regions(&self, pcm: &[f32]) -> crate::regions::Regions {
-        self.vad_model()
-            .and_then(|vad| crate::regions::Regions::detect(&vad.0.model, pcm))
-            .unwrap_or_default()
-    }
-
-    fn vad_model(&self) -> Result<VadUse, String> {
-        let mut slot = self.vad.lock().map_err(|_| "The speech detector failed")?;
-        if let Some(weights) = slot.as_ref() {
-            return Ok(VadUse(Arc::clone(weights)));
-        }
-        let asset = self.assets.entry(crate::vad::ASSET);
-        if !self.assets.installed(asset) {
-            return Err("The FireRedVAD speech detector is not installed".into());
-        }
-        let weights = Arc::new(VadWeights {
-            model: crate::vad::open(&self.assets.dir(asset))?,
-            used: Mutex::new(Instant::now()),
-        });
-        *slot = Some(Arc::clone(&weights));
-        Ok(VadUse(weights))
     }
 
     /// An imported clip plays as its own sample.
