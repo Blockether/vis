@@ -286,7 +286,6 @@ function useSettingsDialog({
   const [speechPrefs, setSpeechPrefs] = useState<SpeechPrefs>(DEFAULT_SPEECH_PREFS);
   const themeSave = useSaveStatus();
   const fontSave = useSaveStatus();
-  const accentSave = useSaveStatus();
   const [err, setErr] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(startOnMachines && gateways.length === 0);
   const addRef = useRef<HTMLDivElement | null>(null);
@@ -443,7 +442,7 @@ function useSettingsDialog({
     gateways, primaryUrl, providerMachineUrl, providerId, startOnMachines, notice, onDismissNotice,
     onAddMachine, onMakePrimary, onRename, onRemove, onSelectAddress, onClose, contextSession,
     local, appearance, setAppearance, pref, speechPrefs, themeSave, fontSave,
-    accentSave, err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
+    err, setErr, isAdding, setIsAdding, addRef, search, setSearch, searchInput, needle,
     clearSearch, clearSearchText, chooseTheme, changeSpeech, selected, expandedId, setExpandedId,
     page, isPageShown, setIsPageShown, setMachineGroups, expandedGroups, failedUrl, setFailedUrl,
     diagOpen, setDiagOpen, health, retry, hiddenMachines, shownMachines, thinkingSave, appRows,
@@ -590,7 +589,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
 
 function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
   const {
-    gateways, local, appearance, setAppearance, pref, themeSave, fontSave, accentSave,
+    gateways, local, appearance, setAppearance, pref, themeSave, fontSave,
     err, setErr, search, chooseTheme, thinkingSave, appRows, isEngineShown, shown, hasAppearance,
     isAppEmpty,
   } = model;
@@ -608,15 +607,16 @@ function GeneralPreferences({ model }: { model: SettingsDialogModel }) {
       )}
       {hasAppearance && (
         <AppearanceRows
+          key={search.trim() ? 'search' : 'general'}
+          searching={Boolean(search.trim())}
           show={shown}
           theme={pref}
-          status={{ theme: themeSave.status, font: fontSave.status, accent: accentSave.status }}
+          status={{ theme: themeSave.status, font: fontSave.status }}
           value={appearance}
           onTheme={chooseTheme}
-          onChange={(key, value) => {
-            const next = { ...appearance, [key]: value };
-            const save = { font: fontSave, accent: accentSave }[key];
-            void save.track(async () => {
+          onFont={(font) => {
+            const next = { font };
+            void fontSave.track(async () => {
               setAppearance(next);
               paintAppearance(next);
               await saveAppearance(next);

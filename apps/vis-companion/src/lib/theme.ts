@@ -100,9 +100,6 @@ export function paintStoredTheme(): ThemeChoice {
 }
 
 
-export function paintAppearance({ font, accent }: Appearance): void {
-  const { dataset } = document.documentElement;
-  dataset.font = font;
-  if (accent === 'default' || currentBrand().theme) delete dataset.accent;
-  else dataset.accent = accent;
+export function paintAppearance({ font }: Appearance): void {
+  document.documentElement.dataset.font = font;
 }

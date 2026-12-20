@@ -2,12 +2,12 @@ import { SaveIndicator } from '@/components/ui/save-status';
 import { type SaveStatus } from '@/components/ui/use-save-status';
 import { useState, type ReactNode } from 'react';
 import { SettingInfo } from '@/components/ui/setting-info';
-import { Button } from '@/components/ui/button';
+import { CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Select } from '@/components/ui/select';
+import { FONT_PAIRS } from '@/lib/fonts';
 import { Text } from '@/components/ui/text';
-import { FontGrid, FontPreview } from './FontPreview';
-import { MinusIcon, VisibilityIcon } from '../../components/icons';
-import { ACCENTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
+import { FontPreview } from './FontPreview';
+import type { Appearance, appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
 const palettes = [
@@ -15,7 +15,14 @@ const palettes = [
   ...THEMES.map(({ id, label }) => ({ value: id, label })),
 ];
 
+const fonts = FONT_PAIRS.map(({ value, label }) => ({
+  value,
+  label,
+  content: <span data-font={value} className="face-app">{label}</span>,
+}));
+
 const picker = 'max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
+
 export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
@@ -29,57 +36,39 @@ export function GeneralRow({ label, hint, status, children }: { status?: SaveSta
   );
 }
 
-export function AppearanceRows({ show, theme, value, status, onTheme, onChange }: {
+export function AppearanceRows({ searching, show, theme, value, status, onTheme, onFont }: {
+  searching: boolean;
   show: ReturnType<typeof appearanceMatches>;
   theme: string;
   value: Appearance;
-  status: Record<'theme' | 'font' | 'accent', SaveStatus>;
+  status: Record<'theme' | 'font', SaveStatus>;
   onTheme: (theme: string) => void;
-  onChange: (key: keyof Appearance, value: string) => void;
+  onFont: (font: string) => void;
 }) {
-  const [preview, setPreview] = useState(false);
-  const busy = status.font === 'saving' || status.accent === 'saving';
+  const [open, setOpen] = useState(searching);
   return (
-    <div className="min-w-0">
-      {show.theme && (
-        <GeneralRow label="Theme" status={status.theme}>
-          <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme} disabled={status.theme === 'saving'} onValueChange={onTheme} />
-        </GeneralRow>
-      )}
-      {show.font && (
-        <div>
-          <GeneralRow label="Fonts" status={status.font}>
-            <Button size="icon" variant="ghost" disabled={busy} aria-label="Preview fonts" title="Preview fonts"
-              aria-haspopup="dialog" aria-expanded={preview} onClick={() => setPreview(true)}>
-              <VisibilityIcon shown className="size-4" />
-            </Button>
-          </GeneralRow>
-          <FontGrid value={value.font} disabled={busy} onChange={(font) => onChange('font', font)} />
-        </div>
-      )}
-      {preview && (
-        <FontPreview initial={value.font} onClose={() => setPreview(false)}
-          onApply={(font) => { onChange('font', font); setPreview(false); }} />
-      )}
-      {show.accent && (
-        <GeneralRow label="Accent" status={status.accent}>
-          <div role="group" aria-label="Accent color" className="-mr-(--layout-xs) flex min-w-0 flex-wrap justify-end">
-            {ACCENTS.map(({ label, value: color }) => (
-              <Button key={color} disabled={busy} variant="plain" aria-label={label} title={label}
-                aria-pressed={value.accent === color}
-                className="group grid min-h-(--layout-row) w-6 place-items-center focus-visible:outline-none focus-visible:opacity-70"
-                onClick={() => onChange('accent', color)}>
-                {color === 'default' ? (
-                  <span className="grid size-4 place-items-center text-dialog-hint group-hover:text-accent-ink group-aria-pressed:text-foreground">
-                    <MinusIcon className="size-4 -rotate-45" />
-                  </span>
-                ) : (
-                  <span data-accent={color} className="size-4 bg-(--swatch) group-aria-pressed:h-7 pointer-fine:group-aria-pressed:h-5" />
-                )}
-              </Button>
-            ))}
-          </div>
-        </GeneralRow>
+    <div className="min-w-0 bg-panel">
+      <CollapsibleTrigger open={open} onOpenChange={setOpen} inlineChevron size="lg"
+        className="min-h-(--layout-row) w-full gap-(--layout-gap) px-(--layout-gutter) text-foreground">
+        <Text variant="label" ink="inherit" className="flex-1">Appearance</Text>
+        <span className="text-accent-ink">Customize</span>
+      </CollapsibleTrigger>
+      {open && (
+        <>
+          <FontPreview font={value.font} />
+          {show.theme && (
+            <GeneralRow label="Theme" status={status.theme}>
+              <Select aria-label="Theme" className={`w-44 ${picker}`} options={palettes} value={theme}
+                disabled={status.theme === 'saving'} onValueChange={onTheme} />
+            </GeneralRow>
+          )}
+          {show.font && (
+            <GeneralRow label="Fonts" status={status.font}>
+              <Select aria-label="Fonts" className={`w-44 ${picker}`} options={fonts} value={value.font}
+                disabled={status.font === 'saving'} onValueChange={onFont} />
+            </GeneralRow>
+          )}
+        </>
       )}
     </div>
   );

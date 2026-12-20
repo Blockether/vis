@@ -5,13 +5,13 @@ import { dropdownMenuContentVariants, dropdownRow, dropdownSurface } from './com
 const read = (file: string) => readFileSync(file, 'utf8');
 const catalog = read('src/colors.css');
 const sources = globSync(['src/**/*.{ts,tsx,css}'], {
-  exclude: ['**/*.test.*', 'src/colors.css', 'src/lib/themes.generated.css', 'src/lib/appearance.css'],
+  exclude: ['**/*.test.*', 'src/colors.css', 'src/lib/themes.generated.css'],
 });
 
 it('loads the colour roles and the theme palettes from a single entry point', () => {
   expect(read('src/index.css')).toContain("@import './colors.css'");
   expect(catalog).toContain("@import './lib/themes.generated.css'");
-  expect(catalog).toContain("@import './lib/appearance.css'");
+  expect(catalog).not.toContain('--user-accent-ink');
   expect(catalog).toContain('--color-menu:');
 });
 

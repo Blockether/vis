@@ -1,7 +1,6 @@
 /* Every theme and the session-group hues. The gateway serves no colours; this file
    IS the app's colour catalog. */
 @import './lib/themes.generated.css';
-@import './lib/appearance.css';
 
 /* Monochrome pages keep their own two inks in a diff: the bar and the words tell
    an addition from a removal, not a hue. */
@@ -45,7 +44,7 @@
      text takes accent-ink, amber paper under it accent-surface, amber fills
      accent; and since a fill's own foreground clears 4.5:1 at 10px in only
      three of those six palettes, a band that must be LOUD takes the pair. */
-  --color-accent-ink: var(--user-accent-ink, var(--warning));
+  --color-accent-ink: var(--warning);
   --color-accent-surface: var(--warning-bg);
   /* The favorite is a FILLED accent mark on its own 15% tint, and a fill has no edge
      of its own: #ffc420 on #fcf0d3 measures 1.37:1, so the star is carried by shape
