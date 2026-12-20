@@ -181,7 +181,7 @@ export function QueuedTurnsTray({
                         <span className="shrink-0 type-caption text-accent-ink">next iter</span>
                       )}
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-(--layout-lg)">
+                    <div className="ml-auto flex shrink-0 items-center icon-row">
                       {/* No boxes: the row gap spaces the icons. The trash leads, far from Send: a slip must not remove a message. */}
                       <Button
                         size="icon"

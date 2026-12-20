@@ -146,7 +146,7 @@ function renderButtonContent(
   isComposer: boolean,
   children: ReactNode,
 ) {
-  if (isComposer) return <span className="relative grid place-items-center">{children}</span>;
+  if (isComposer) return <span className="relative grid place-items-center [&>svg]:size-4">{children}</span>;
   if (variant === 'band' || variant === 'band-primary') {
     return (
       <span className={cn(

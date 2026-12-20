@@ -82,6 +82,9 @@
     --layout-menu-control: calc(var(--layout-menu-row) - 2 * var(--layout-menu-padding));
 
     --layout-field: var(--layout-action);
+    --layout-field-inset: var(--layout-gutter);
+    --layout-field-block: var(--layout-compact);
+    --layout-icon-gap: var(--layout-md);
     --layout-header: var(--layout-field);
     @variant mouse {
       --layout-menu-row: --spacing(6);
@@ -149,7 +152,7 @@
   display: flex;
   align-items: center;
   gap: var(--layout-gap);
-  padding-inline: var(--layout-gutter);
+  padding-inline: var(--layout-field-inset);
 }
 
 @utility rail-icon {
@@ -160,23 +163,17 @@
   height: var(--layout-icon);
 }
 
+/* Adjacent icons split the gap. Keep the full vertical touch target. */
+@utility icon-row {
+  column-gap: var(--layout-icon-gap);
+
+  & > .icon-control::after {
+    width: calc(100% + var(--layout-icon-gap));
+  }
+}
+
 @utility search-actions {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: var(--layout-control-wide);
-
-  @variant pointer-fine {
-    gap: var(--layout-control);
-  }
-
-  /* Keep adjacent hit areas from covering each other or the input. */
-  & > button::after {
-    width: var(--layout-action);
-    @variant pointer-fine {
-      width: var(--layout-xxl);
-    }
-  }
+  @apply flex shrink-0 items-center icon-row;
 }
 
 @utility project-list {
@@ -209,13 +206,5 @@
 
   @variant pointer-fine {
     min-height: --spacing(6.5);
-  }
-}
-
-@utility gap-layout-tools {
-  gap: clamp(var(--layout-md), calc(14cqw - var(--layout-xxl)), var(--layout-rail));
-
-  @variant mouse {
-    gap: var(--layout-xl);
   }
 }

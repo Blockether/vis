@@ -556,13 +556,13 @@ describe('the search dialog opens on the recent sessions', () => {
     restore = view.restore;
     await settle();
     const trigger = screen.getByRole('button', { name: 'Search sessions' });
-    expect(trigger).toHaveClass('min-h-(--layout-field)', 'type-search', 'rail-list-row');
+    expect(trigger).toHaveClass('min-h-(--layout-field)', 'type-field', 'rail-list-row');
     view.openSearch();
     await settle();
     const field = screen.getByRole('searchbox');
     expect(field.parentElement).toHaveClass('h-(--layout-field)', 'rail-list-row');
     expect(field).toHaveAttribute('placeholder', trigger.textContent);
-    expect(field).toHaveClass('type-search');
+    expect(field).toHaveClass('type-field');
     for (const row of [trigger, field.parentElement]) {
       expect(row?.querySelector('svg')).toHaveClass('size-3.5');
     }

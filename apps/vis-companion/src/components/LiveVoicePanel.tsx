@@ -378,7 +378,7 @@ function VoiceActions({
   onCancelTask: (turnId: string) => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-(--layout-lg)">
+    <div className="flex shrink-0 items-center icon-row">
       {toolbar && <span className="sr-only" role="status">{[face.title, ...details].join('. ')}</span>}
       {live ? (
         <Button

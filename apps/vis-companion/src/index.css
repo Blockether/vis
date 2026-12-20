@@ -766,14 +766,6 @@ iframe[data-scaled-preview] {
   color: var(--dialog-hint);
   white-space: nowrap;
 }
-.diff-toolbar button:not(:where(.sr-only, [data-view-control] button)) {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 44px;
-  height: 32px;
-  color: var(--dialog-hint);
-}
 .diff-commands {
   display: flex;
   min-width: 0;
@@ -822,14 +814,9 @@ iframe[data-scaled-preview] {
   .diff-toolbar {
     min-height: 28px;
   }
-  .diff-toolbar button:not(:where(.sr-only, [data-view-control] button)),
   .pane-header button:not([data-app-header] button, [data-diff-band] button) {
     width: 28px;
     height: 28px;
-  }
-  .diff-layout button {
-    width: 32px;
-    height: 26px;
   }
   .diff-toolbar button.diff-command {
     height: 24px;
@@ -1130,7 +1117,7 @@ iframe[data-scaled-preview] {
   display: flex;
   min-width: 0;
   flex-shrink: 0;
-  gap: var(--layout-xs);
+  min-height: var(--layout-field);
   align-items: center;
 }
 /* The app's menus are toolbar controls, not fields: no frame, the height of the row. */

@@ -119,7 +119,7 @@
 @utility type-document-caption { @apply text-meta; }
 @utility type-document-copy { @apply text-body; }
 @utility type-document-detail { @apply text-ui; }
-@utility type-form-input { @apply text-[16px] mouse:text-ui; }
+@utility type-field { @apply text-ui; }
 @utility type-icon-button { @apply text-ui lg:text-meta; }
 @utility type-media-badge { @apply text-chip; }
 @utility type-media-caption { @apply text-meta; }
@@ -140,7 +140,6 @@
 @utility type-picture-count { @apply text-body; }
 @utility type-reply-sender { @apply max-sm:text-[0.95em]; }
 @utility type-review-note { @apply text-body; }
-@utility type-search { @apply text-message pointer-fine:text-ui; }
 @utility type-secondary { @apply text-meta lg:text-ui; }
 @utility type-session-badge { @apply text-chip; }
 @utility type-session-caption { @apply text-meta; }
@@ -297,11 +296,6 @@ code.bg-result-path:not(pre code) { font: inherit; }
 .diff-toolbar button.diff-command {
   font-weight: 500;
 }
-.diff-threads p,
-.diff-threads textarea {
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-}
 .diff-file-path {
   font-size: 12px;
   line-height: 16px;
@@ -333,10 +327,6 @@ code.bg-result-path:not(pre code) { font: inherit; }
 .diff-no-changes {
   font-size: 12px;
   line-height: 16px;
-}
-.diff-draft textarea {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui--line-height);
 }
 .diff-threads p {
   font-size: var(--text-body);

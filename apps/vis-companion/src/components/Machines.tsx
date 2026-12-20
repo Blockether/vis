@@ -501,7 +501,7 @@ export function MachineRows({
 
         if (renderNavigation) {
           const controls = (
-            <div className="flex shrink-0 items-center gap-(--layout-xxl) pointer-fine:gap-(--layout-lg) [&_svg]:size-(--layout-icon)">
+            <div className="flex shrink-0 items-center icon-row [&_svg]:size-(--layout-icon)">
               {onMakePrimary && conn.url === primaryUrl && (
                 <Button variant="default" size="icon" disabled aria-label={`Primary machine ${name}`} title="Primary machine"
                   className="disabled:text-accent-ink after:size-9 pointer-fine:after:size-7 mouse:after:size-7">
@@ -1109,7 +1109,7 @@ export function AddMachine({
           autoCapitalize="none"
           autoCorrect="off"
         />
-        <div className="flex items-center gap-(--layout-rail)">
+        <div className="flex items-center icon-row">
           <Button
             variant="ghost"
             size="icon"

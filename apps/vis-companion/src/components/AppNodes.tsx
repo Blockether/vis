@@ -1596,7 +1596,7 @@ function DiffCommand({ node, commands }: { node: LiveNode; commands?: DiffComman
       type="button"
       nativeClick
       // A command with a label can shrink and truncate in the diff toolbar.
-      {...(Icon ? { variant: 'diff-action' } : { variant: 'plain', className: 'diff-command app-focus-ring' })}
+      {...(Icon ? { variant: 'ghost', size: 'icon' } : { variant: 'plain', className: 'diff-command app-focus-ring' })}
       data-node-id={node.id}
       data-variant={node.variant}
       aria-label={Icon ? node.label : undefined}
@@ -1665,7 +1665,7 @@ function FoldAll({ allFolded, onFold }: Pick<DiffToolbarProps, 'allFolded' | 'on
   return (
     <Button
       type="button"
-      variant="diff-action"
+      variant="ghost" size="icon"
       aria-label={label}
       title={label}
       onClick={onFold}
@@ -1751,7 +1751,7 @@ function DiffToolbar({
     <div ref={bar} className="diff-toolbar" role="toolbar" aria-label="Diff display">
       {isInBand && createPortal(reviewCommands, band)}
       {hasSummary && <ToolbarSummary {...{ stat, isInBand, heading, count, reviewCommands }} />}
-      <div className="diff-toolbar-controls">
+      <div className="diff-toolbar-controls icon-row">
         <Button variant="plain" nativeClick
           type="button"
           className="sr-only"
@@ -1762,17 +1762,17 @@ function DiffToolbar({
           onClick={onFind}
         />
         {actionsSlot ? createPortal(
-          <div className="flex items-center gap-(--layout-gap) text-dialog-hint [&_button]:grid [&_button]:size-8 [&_button]:place-items-center [&_button]:border-0 [&_button]:p-0 [&_button:enabled:hover]:bg-hover [&_button:enabled:hover]:text-white">
+          <div className="flex items-center icon-row text-dialog-hint">
             {[...iconActions, ...iconMenus].map((node) => <DiffCommand key={node.id} node={node} commands={commands} />)}
           </div>, actionsSlot,
         ) : iconActions.map((node) => (
           <DiffCommand key={node.id} node={node} commands={commands} />
         ))}
         <FoldAll {...{ allFolded, onFold }} />
-        <div className="diff-layout flex shrink-0" role="group" aria-label="Diff layout">
+        <div className="diff-layout flex shrink-0 icon-row" role="group" aria-label="Diff layout">
           <Button
             type="button"
-            variant="diff-action"
+            variant="ghost" size="icon"
             aria-label="Unified"
             title="Stacked"
             aria-pressed={!split}
@@ -1782,7 +1782,7 @@ function DiffToolbar({
           </Button>
           <Button
             type="button"
-            variant="diff-action"
+            variant="ghost" size="icon"
             aria-label="Split"
             title="Split"
             aria-pressed={split}
@@ -1793,7 +1793,7 @@ function DiffToolbar({
         </div>
         <Button
           type="button"
-          variant="diff-action"
+          variant="ghost" size="icon"
           aria-label="Wrap"
           title="Wrap lines"
           aria-pressed={wrap}
@@ -1803,7 +1803,7 @@ function DiffToolbar({
         </Button>
         <Button
           type="button"
-          variant="diff-action"
+          variant="ghost" size="icon"
           aria-label="Hide whitespace changes"
           title={hideWhitespace ? 'Show whitespace changes' : 'Hide whitespace changes'}
           aria-pressed={hideWhitespace}
@@ -1813,7 +1813,7 @@ function DiffToolbar({
         </Button>
         <Button
           type="button"
-          variant="diff-action"
+          variant="ghost" size="icon"
           aria-label="Hide test files"
           title={hideTests ? 'Show test files' : 'Hide test files'}
           aria-pressed={hideTests}
@@ -1823,7 +1823,7 @@ function DiffToolbar({
         </Button>
         <Button
           type="button"
-          variant="diff-action"
+          variant="ghost" size="icon"
           aria-label="Files"
           title="File tree"
           aria-pressed={tree}

@@ -56,14 +56,14 @@ type SelectionProps = {
 
 function SelectionActions({ prepare, picking, picks, togglePicking }: SelectionProps) {
   return (
-    <div className="flex">
+    <div className="flex icon-row">
       {prepare && (
         <>
-          <Button variant="ghost" size="icon" className="size-8 after:size-8"
+          <Button variant="ghost" size="icon"
             aria-label="Add to prompt" title="Add to prompt" onClick={prepare} disabled={picking && !picks.length}>
             <MessageIcon className="size-3.5" />
           </Button>
-          <Button variant="ghost" size="icon" className="size-8 after:size-8 aria-pressed:text-accent-ink"
+          <Button variant="ghost" size="icon" className="aria-pressed:text-accent-ink"
             aria-label="Select elements" title="Select elements" aria-pressed={picking} onClick={togglePicking}>
             <SelectIcon className="size-3.5" />
           </Button>
@@ -88,7 +88,7 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
   const count = view.variants.length;
   const single = view.groups.length === 1 ? view.groups[0] : undefined;
   const reset = (group: number) => (
-    <Button variant="ghost" size="icon" className="size-8 after:size-8" aria-label="Reset" title="Reset"
+    <Button variant="ghost" size="icon" aria-label="Reset" title="Reset"
       onClick={() => edit({ group, reset: true })}>
       <UndoIcon className="size-3.5" />
     </Button>
@@ -97,11 +97,11 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
   if (!view.groups.length && count < 2 && !prepare && !expand) return null;
   return (
     <div role="group" aria-label="Visualization controls" className={`max-h-[45dvh] w-full shrink-0 border-t border-edge ${open ? 'overflow-auto' : 'overflow-clip'}`}>
-      <div className="grid min-h-8 grid-cols-[1fr_minmax(0,auto)_1fr] items-center">
+      <div className="grid min-h-8 px-(--layout-sm) grid-cols-[1fr_minmax(0,auto)_1fr] items-center">
         <SelectionActions prepare={prepare} picking={picking} picks={picks} togglePicking={togglePicking} />
         {count > 1 && (
-          <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center">
-            <Button variant="ghost" size="icon" className="size-8 after:size-8" aria-label="Previous variant" onClick={() => move(-1)}>
+          <nav aria-label="Variant" className="col-start-2 row-start-1 flex min-w-0 items-center justify-center icon-row">
+            <Button variant="ghost" size="icon" aria-label="Previous variant" onClick={() => move(-1)}>
               <ChevronIcon back className="size-3" />
             </Button>
             <DropdownMenu
@@ -115,21 +115,21 @@ export function VisualizationControls({ view, edit, prepare, expand, picking, pi
               items={view.variants.map((label, index) => ({ id: String(index), label, checked: index === view.active }))}
               onSelect={id => edit({ variant: Number(id) })}
             />
-            <Button variant="ghost" size="icon" className="size-8 after:size-8" aria-label="Next variant" onClick={() => move(1)}>
+            <Button variant="ghost" size="icon" aria-label="Next variant" onClick={() => move(1)}>
               <ChevronIcon className="size-3" />
             </Button>
           </nav>
         )}
-        <div className="col-start-3 row-start-1 flex justify-end">
+        <div className="col-start-3 row-start-1 flex icon-row justify-end">
           {open && single && reset(single.id)}
           {view.groups.length > 0 && (
-            <Button variant="ghost" size="icon" className="size-8 after:size-8 aria-expanded:text-accent-ink"
+            <Button variant="ghost" size="icon" className="aria-expanded:text-accent-ink"
               onClick={() => setOpen(!open)} aria-label="Design settings" aria-expanded={open} title="Design settings">
               <ViewOptionsIcon className="size-3.5" />
             </Button>
           )}
           {expand && (
-            <Button variant="ghost" size="icon" className="size-8 after:size-8"
+            <Button variant="ghost" size="icon"
               aria-label="Expand visualization" title="Expand visualization" onClick={expand}>
               <FullScreenIcon className="size-3.5" />
             </Button>

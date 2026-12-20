@@ -839,7 +839,7 @@ function ShapePicker({ tool, onTool, shapesOpen, onShapes }: ToolPickerProps) {
 export function ToolPicker(props: ToolPickerProps) {
   const { tool, onTool } = props;
   return (
-    <div role="group" aria-label="Drawing tools" className="flex items-center gap-layout-tools">
+    <div role="group" aria-label="Drawing tools" className="flex items-center icon-row">
       {TOOLS.map((item) => item.tool === 'shape' ? (
         <ShapePicker key={item.tool} {...props} />
       ) : (
@@ -874,7 +874,7 @@ export function HistoryButtons({
   onRedo: () => void;
 }) {
   return (
-    <div className="flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg)" role="group" aria-label="History">
+    <div className="flex items-center icon-row" role="group" aria-label="History">
       <Button
         type="button"
         size="icon"

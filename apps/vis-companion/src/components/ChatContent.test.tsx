@@ -133,7 +133,7 @@ it('puts copy in the request header and copy and fork icons under the answer', a
       expect(header).toHaveClass('face-app', 'type-turn-meta');
       if (footer) expect(footer).toHaveClass('face-app', 'type-turn-meta');
     }
-    expect(requestActions).toHaveClass('gap-(--layout-lg)');
+    expect(requestActions).toHaveClass('icon-row');
 
     const answerHeader = answer.firstElementChild as HTMLElement;
     expect(within(answerHeader).queryAllByRole('button', { name: /Copy message|Fork from this turn/ })).toEqual([]);

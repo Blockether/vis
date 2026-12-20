@@ -97,9 +97,9 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
   return (
     <>
       {/* No control carries a box of its own: one gap spaces both groups. */}
-      <div className="flex items-center gap-(--layout-lg)">
+      <div className="flex items-center icon-row">
         {/* +, microphone and live voice carry no box of their own: the gap spaces them. */}
-        <div className="flex items-center gap-(--layout-lg)">
+        <div className="flex items-center icon-row">
           <ComposerAttachmentPicker
             accept={attachmentIntake.accept}
             disabled={attachmentIntake.disabled}
@@ -128,7 +128,7 @@ function ComposerActions({ model }: { model: SessionViewModel }) {
         {/* Stop shows only while a turn runs; the draft has its own row, so the
         rail may change width without moving the caret. */}
         {activeWork && !runningTurn?.cancelling && (
-          <div className="grid shrink-0 place-items-center">
+          <div className="grid shrink-0 place-items-center icon-row">
             <Button variant="composer-stop" onMouseDown={keepKeyboard} onClick={cancel} aria-label="Stop response">
               <StopIcon className="text-err" />
             </Button>

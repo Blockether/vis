@@ -47,7 +47,7 @@ export function ModelPriorityEditor({ label, value, presets, available, labels, 
         <>
           <ol aria-label="Model priority">
             {models.map(({ provider, model }, index) => (
-              <li key={JSON.stringify([provider, model])} className="flex items-center gap-(--layout-gap) px-(--layout-gutter) py-(--layout-sm)">
+              <li key={JSON.stringify([provider, model])} className="flex items-center icon-row px-(--layout-gutter) py-(--layout-sm)">
                 <Text variant="meta" className="w-5 text-center">{index + 1}</Text>
                 <span className="grid min-w-0 flex-1">
                   <Text variant="option" className="break-all">{model}</Text>

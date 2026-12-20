@@ -433,7 +433,7 @@ export function Pager({
     <nav
       aria-label={`Pages of ${label}`}
       aria-disabled={disabled || undefined}
-      className="flex shrink-0 items-center justify-end gap-(--layout-gap) whitespace-nowrap mouse:gap-(--layout-xs)"
+      className="flex shrink-0 items-center justify-end icon-row whitespace-nowrap"
     >
       <span aria-live="polite" className="sr-only">
         Page {page} of {pageCount}

@@ -78,7 +78,7 @@ export function ComposerAttachmentPicker({
       />
 
       <div
-        className="relative shrink-0"
+        className="relative shrink-0 icon-row"
         onKeyDown={(event) => {
           if (event.key === 'Escape' && menuOpen) {
             event.preventDefault();

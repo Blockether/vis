@@ -24,7 +24,7 @@ export function SearchTrigger({ onPress, label }: { onPress: (() => void) | null
       aria-keyshortcuts="/"
       title={label}
       onClick={() => onPress?.()}
-      className={cn(searchRow, 'min-h-(--layout-field) w-full bg-panel text-left face-app type-search active:bg-hover pointer-fine:hover:bg-hover')}
+      className={cn(searchRow, 'min-h-(--layout-field) w-full bg-panel text-left face-app type-field active:bg-hover pointer-fine:hover:bg-hover')}
     >
       <SearchMark />
       Search
@@ -62,7 +62,7 @@ export function SearchInput({
         autoCorrect="off"
         autoCapitalize="none"
         spellCheck={false}
-        className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent p-0 face-app type-search text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
+        className="h-full min-w-0 flex-1 appearance-none rounded-none border-0 bg-transparent px-0 py-(--layout-field-block) face-app type-field text-dialog-foreground caret-accent-ink outline-none placeholder:text-dialog-hint [&::-webkit-search-cancel-button]:hidden"
         value={value}
         {...props}
       />

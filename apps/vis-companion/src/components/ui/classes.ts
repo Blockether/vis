@@ -27,4 +27,4 @@ export const THINKING_LABEL = `face-app type-control-detail ${BAND_NAME} text-di
 export const BAND_EDGE_CLASS = `${iconControlClass} grid w-[calc(2.75rem+env(safe-area-inset-left))] shrink-0 place-items-center bg-transparent [&>svg]:ml-(--layout-safe-left) text-white transition-colors duration-150 enabled:hover:text-accent-ink motion-reduce:transition-none mouse:w-[calc(2.5rem+env(safe-area-inset-left))]`;
 
 // The frame and focus ring are the same for single-line and multiline fields.
-export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-(--layout-sm) face-app type-control-detail text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';
+export const fieldClass = 'block w-full min-w-0 rounded-none border-0 bg-input px-(--layout-field-inset) face-app type-field text-white placeholder:text-dialog-hint caret-accent-ink focus:outline-none disabled:text-muted';

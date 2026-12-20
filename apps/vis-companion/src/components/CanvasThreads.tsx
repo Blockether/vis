@@ -424,7 +424,7 @@ function ThreadActions({ hasDraft, setConflictSeq, setEdit, actions, draft, stat
   remove: () => Promise<void>;
 }) {
   return (
-    <div className="flex items-center gap-(--layout-xs)">
+    <div className="flex items-center icon-row">
       <Button
         size="icon"
         variant="outline"

@@ -51,7 +51,7 @@ export function Input(field: FieldProps) {
       {icon && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-dialog-hint sm:left-3"
+          className="pointer-events-none absolute inset-y-0 left-(--layout-field-inset) rail-icon my-auto text-dialog-hint"
         >
           {icon}
         </span>
@@ -81,7 +81,7 @@ export const CommitInput = forwardRef<HTMLInputElement, CommitInputProps>(functi
     setPending(undefined);
     if (valid && next !== value) onCommit(next);
   };
-  return <Input {...props} ref={ref} data-slot="commit-input" size="lg" htmlSize={size} value={draft}
+  return <Input {...props} ref={ref} data-slot="commit-input" htmlSize={size} value={draft}
     onChange={(event) => setPending({ base: value, text: event.currentTarget.value })}
     onBlur={(event) => commit(event.currentTarget)}
     onKeyDown={(event) => {

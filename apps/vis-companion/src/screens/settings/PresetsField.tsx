@@ -181,7 +181,7 @@ function PresetPicker({ model }: { model: PresetEditorModel }) {
     choices,
   } = model;
   return (
-    <div className="flex min-w-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
+    <div className="flex min-w-0 items-center icon-row">
       <Select
         className="min-w-0 flex-1"
         aria-label={toggle.label}
@@ -193,7 +193,7 @@ function PresetPicker({ model }: { model: PresetEditorModel }) {
           if (active !== value.active) void save({ ...value, active });
         }}
       />
-      <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
+      <div role="group" aria-label={`Actions for ${toggle.label}`} className="flex items-center icon-row">
         <Button
           size="icon"
           type="button"

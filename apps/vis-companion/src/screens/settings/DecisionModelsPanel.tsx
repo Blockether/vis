@@ -150,9 +150,9 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
                   </Text>
                   {hasLicense && !isConfirming && <SettingInfo label={model.model_ref} hint={licence} />}
                   <Text variant="meta" aria-live="polite" className="ml-auto pl-(--layout-sm) text-right">{status}</Text>
-                  <div className="-mr-(--layout-action-inset) flex shrink-0">
+                  <div className="flex shrink-0 icon-row">
                     {model.residency !== 'ready' && !isConfirming && (
-                      <Button variant="plain" className="grid size-8 place-items-center hover:text-accent-ink"
+                      <Button variant="ghost" size="icon"
                         aria-label={`${loadLabel} ${model.model_ref}`} title={loadLabel}
                         aria-busy={kind === 'load'} disabled={busy} onClick={() => {
                           if (needsConsent) updateActivity(model.model_ref, { confirmLicense: true });
@@ -163,7 +163,7 @@ export function DecisionModelsPanel({ defaultOpen = false, client, search }: {
                       </Button>
                     )}
                     {model.installed && (
-                      <Button variant="plain" className="grid size-8 place-items-center hover:text-accent-ink"
+                      <Button variant="ghost" size="icon"
                         aria-label={`Test ${model.model_ref}`} title="Test"
                         aria-busy={kind === 'test'} disabled={busy} onClick={() => void test(model.model_ref)}>
                         {kind === 'test' ? <LoadingIcon className="size-4" /> : <TestModelIcon className="size-4" />}

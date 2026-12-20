@@ -188,7 +188,7 @@ function SetHeader({
       </span>
       {isArchived && <span className="face-app type-caption text-dialog-hint">Archived</span>}
       {(action || navigation) && (
-        <span className={`ml-auto flex shrink-0 items-center gap-(--layout-gap) self-stretch mouse:gap-(--layout-xs) ${LIST_EDGE_END}`}>
+        <span className={`ml-auto flex shrink-0 items-center icon-row self-stretch ${LIST_EDGE_END}`}>
           {navigation}
           {action && (
             <Button
@@ -537,7 +537,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           }}
         />
       )}
-      <span className="flex shrink-0 items-center gap-(--layout-lg) pr-(--layout-gutter)">
+      <span className="flex shrink-0 items-center icon-row pr-(--layout-gutter)">
         <Button
           size="icon"
           variant="ghost"

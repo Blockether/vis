@@ -698,7 +698,7 @@ function ImageActions({
   return (
     <div
       data-slot="viewer-bar"
-      className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center gap-(--layout-xl) mouse:gap-(--layout-lg) [&>*]:pointer-events-auto"
+      className="pointer-events-none absolute inset-x-5 top-[calc(1.25rem+env(safe-area-inset-top))] flex items-center icon-row [&>*]:pointer-events-auto"
     >
       <Button size="icon" variant="ghost"
         aria-label={redrawing ? 'Cancel redraw' : `Close ${shown.name}`}
@@ -717,7 +717,7 @@ function ImageActions({
       <h2 className="sr-only">{shown.name}</h2>
       <div className="ml-auto" />
       {gallery && (
-        <div className="flex items-center gap-(--layout-xl) type-picture-count figures-table mouse:gap-(--layout-lg)" role="group" aria-label="Pictures">
+        <div className="flex items-center icon-row type-picture-count figures-table" role="group" aria-label="Pictures">
           <Button size="icon" variant="ghost" aria-label="Previous picture" title="Previous picture" onClick={() => stepTo(step - 1)} disabled={hasEdits || step === 0}>
             <ChevronIcon back />
           </Button>
@@ -736,7 +736,7 @@ function ImageActions({
         </Button>
       )}
       <div hidden={panel !== 'files'} className="absolute top-full right-0 mt-(--layout-xxl)">
-        <div data-slot="viewer-file-actions" className="flex items-center gap-(--layout-xxl)">
+        <div data-slot="viewer-file-actions" className="flex items-center icon-row">
           <Button size="icon" variant="ghost" aria-label="Copy image" title="Copy image"
             onClick={() => run('copy', 'Could not copy image', (blob) => copyImage(blob, shown.name))}
             disabled={busy !== null}>
@@ -782,7 +782,7 @@ function ImageTools({ editor, widthSlider, zoomShare, zoomTo, scale, reset, labe
           </DropdownMenuContent>
         )}
       </div>
-      <div data-slot="viewer-island" className="flex items-center gap-layout-tools">
+      <div data-slot="viewer-island" className="flex items-center icon-row">
         {editable && (
           <>
             <ToolPicker

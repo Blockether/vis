@@ -338,7 +338,7 @@ function AutomationHeader({ automation, pendingEnabled, onBack, busy, run, clien
           {automation.name}
         </h2>
       </div>
-      <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center gap-(--layout-gap) mouse:gap-(--layout-xs)">
+      <div role="group" aria-label="Automation actions" className="flex shrink-0 items-center icon-row">
         <Button
           size="icon"
           aria-label="Run now"

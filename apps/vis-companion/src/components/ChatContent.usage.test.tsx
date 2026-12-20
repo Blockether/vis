@@ -108,9 +108,9 @@ describe('goal usage footer', () => {
     expect(groups[0].parentElement).toHaveClass('flex', 'items-center');
     expect(groups[0].parentElement).not.toHaveClass('flex-col');
     // User request 2026-12-18: no box around the icons; the row gap spaces them.
-    expect(groups[0]).toHaveClass('gap-(--layout-lg)');
+    expect(groups[0]).toHaveClass('icon-row');
     for (const button of groups[0].querySelectorAll('button')) {
-      expect(button).toHaveClass('size-auto', 'hover:bg-transparent', 'after:-inset-x-2');
+      expect(button).toHaveClass('size-auto', 'hover:bg-transparent', 'icon-control');
       expect(button).not.toHaveClass('size-6', 'hover:bg-hover');
     }
   });
