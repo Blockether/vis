@@ -46,8 +46,8 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
         </GeneralRow>
       )}
       {show.font && (
-        <GeneralRow label="Font pair" hint="Text + code. All five pairs work offline." status={status.font}>
-          <Select aria-label="Font pair" className={`w-72 ${picker}`} disabled={busy} options={FONT_PAIRS} value={value.font}
+        <GeneralRow label="Fonts" hint="Text + code. All five pairs work offline." status={status.font}>
+          <Select aria-label="Fonts" className={`w-72 ${picker}`} disabled={busy} options={FONT_PAIRS} value={value.font}
             onValueChange={(font) => onChange('font', font)} />
         </GeneralRow>
       )}

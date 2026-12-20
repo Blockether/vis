@@ -24,9 +24,9 @@ it('keeps theme, font and accent in General and restores them on launch', async 
     await user.click(screen.getByRole('option', { name: option }));
   };
   await select('Theme', 'Tokyo Night');
-  await select('Font pair', 'Manrope + JetBrains Mono');
+  await select('Fonts', 'Manrope + JetBrains Mono');
   await user.click(screen.getByRole('button', { name: 'Blue' }));
-  for (const label of ['Theme', 'Font pair', 'Accent']) {
+  for (const label of ['Theme', 'Fonts', 'Accent']) {
     expect(await screen.findByRole('status', { name: `${label}: Saved` })).toBeVisible();
   }
   const root = document.documentElement;
