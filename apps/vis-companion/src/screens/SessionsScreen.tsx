@@ -2,6 +2,9 @@ import { ExportChoices } from '../components/SessionExportMenu';
 import { SessionImport } from '../components/SessionImport';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Button } from '@/components/ui/button';
+import { menuPosition } from '../lib/anchored-menu';
+import { PANEL_SIZES } from '@/components/ui/menu-sizes';
 import { Alert } from '@/components/ui/alert';
 import { overlayLayer } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
@@ -553,7 +556,7 @@ function ProjectsList({ view }: { view: SessionsView }) {
   return (
     <div
       ref={listRef}
-      className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable]'}`}
+      className={`@container min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:auto] [scrollbar-color:color-mix(in_srgb,var(--dialog-hint)_12%,transparent)_transparent] ${showStrip ? 'pb-(--layout-md)' : 'pb-(--layout-safe-bottom-plus-md)'} ${isDesk ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-gutter:stable_both-edges]'}`}
     >
       {/* The caption over every project, with the plus that adds one. Above it, the
           one verb a person opens this list for: start a session, no menu in the way. */}
@@ -685,7 +688,7 @@ function ProjectFolder({ view }: { view: SessionsView }) {
       at={projectFolder.at}
       client={clientFor(projectFolder.conn)}
       // A move opens beside the project's own folder; an add, beside the current one.
-      startAt={projectFolder.project?.root ?? machineProject(folderMachine)?.path ?? null}
+      startAt={projectFolder.fromHome ? null : projectFolder.project?.root ?? machineProject(folderMachine)?.path ?? null}
       knownRoots={
         new Set(
           projectGroups(folderMachine.overview, folderMachine.sessions ?? [])
@@ -709,6 +712,11 @@ export function SessionsScreen(props: Props) {
   const view = useSessionsView(props);
   const { onDiscardShare, share = null } = view.props;
   const { fleetState, createError, setCreateError } = view.fleet;
+  const failedMachine = createError?.missingRoot
+    ? view.fleet.machines.find((machine) => machineKey(machine.conn) === createError.key)
+    : undefined;
+  const failedProject = failedMachine && projectGroups(failedMachine.overview, failedMachine.sessions ?? [])
+    .find((group) => group.root === createError?.missingRoot && group.projectId);
   const { hintRef, pullPhase } = view.scroll;
   const { notices, sessionImport, sessionExport } = view.commands;
   const loadError = fleetError(view.fleet.machines);
@@ -783,7 +791,17 @@ export function SessionsScreen(props: Props) {
         {createError && (
           <div className="border-b border-edge bg-panel-2 px-(--layout-gutter) py-(--layout-sm)">
             <Alert variant="destructive" dismiss={{ label: 'Dismiss message', onClick: () => setCreateError(null) }}>
-              {createError.message}
+              <span className="wrap-anywhere">{createError.message}</span>
+              {failedMachine && (
+                <Button variant="plain" className="block underline" onClick={(event) => {
+                  const at = menuPosition(event.currentTarget.getBoundingClientRect(), PANEL_SIZES.browse.width);
+                  if (!at) return;
+                  view.projectUpdates.setProjectFolder({ conn: failedMachine.conn, at, project: failedProject, fromHome: true });
+                  setCreateError(null);
+                }}>
+                  {failedProject ? 'Change folder' : 'New project'}
+                </Button>
+              )}
             </Alert>
           </div>
         )}

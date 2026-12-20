@@ -472,7 +472,7 @@ function SettingsNavigation({ model, showPage }: { model: SettingsDialogModel; s
     const open = expandedId === id && (!unavailable || hasIdentity);
     return (
       <>
-        <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-gutter)">
+        <div className="flex project-row-height items-center gap-(--layout-md) px-(--layout-control) sm:px-(--layout-gutter)">
           {(!unavailable || hasIdentity) && (
             <Button variant="plain" nativeClick aria-label={label} title={label} aria-expanded={open}
               onClick={() => setExpandedId(open ? undefined : id)}

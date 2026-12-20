@@ -537,7 +537,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
           }}
         />
       )}
-      <span className="flex shrink-0 items-center gap-(--layout-lg) pr-(--layout-lg)">
+      <span className="flex shrink-0 items-center gap-(--layout-lg) pr-(--layout-gutter)">
         <Button
           size="icon"
           variant="ghost"

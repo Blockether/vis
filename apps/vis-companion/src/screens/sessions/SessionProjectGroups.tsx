@@ -102,7 +102,7 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
   };
   return (
     <section aria-label="Pinned" className={isOpen ? 'pb-(--layout-sm)' : undefined}>
-      <div className="group/header relative flex min-h-10 items-center bg-panel pr-(--layout-lg) pl-(--layout-sm) mouse:min-h-8 mouse:hover:bg-hover">
+      <div className="group/header relative flex min-h-10 items-center bg-panel px-(--layout-gutter) mouse:min-h-8 mouse:hover:bg-hover">
         <Button
           variant="plain"
           nativeClick

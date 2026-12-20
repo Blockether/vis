@@ -86,7 +86,7 @@ export function useFleet(
   // `machineRead` of that machine; see `MachineRead` for the rule it states.
   const fleetState = fleetRead(machines, scope);
   // A failed create belongs to its machine: removing that machine drops the message.
-  const [createError, setCreateError] = useState<{ key: string; message: string } | null>(null);
+  const [createError, setCreateError] = useState<{ key: string; message: string; missingRoot?: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const refreshAnchorRef = useRef<ListAnchor | null>(null);
   const connsRef = useRef(conns);

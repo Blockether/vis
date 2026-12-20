@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { GatewayClient, GatewayError } from '../lib/gateway';
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
 let restore = () => {};
@@ -346,4 +347,34 @@ describe('the machine strip', () => {
     expect(tabs.map((tab) => tab.firstChild?.textContent)).toEqual(['alpha']);
     expect(tabs[0]!.getAttribute('aria-pressed')).toBe('true');
   });
+});
+
+it('matches project action padding to the folder gutter', async () => {
+  restore = renderSessionsScreen({ machines: alpha() }).restore;
+  const actions = await screen.findByRole('button', { name: 'Actions for project' });
+  expect(actions.closest('.overflow-y-auto')).toHaveClass('[scrollbar-gutter:stable_both-edges]');
+  expect(actions.parentElement).toHaveClass('pr-(--layout-gutter)');
+});
+
+it('names the unavailable folder and offers a way to change it', async () => {
+  restore = renderSessionsScreen({
+    machines: [{
+      ...alpha()[0]!,
+      projects: [{
+        root: '/Users/dev/project', project_id: 'p1', name: 'project',
+        session_count: 1, live_count: 0, awaiting_count: 0, last_activity_ms: 0,
+      }],
+    }],
+  }).restore;
+  const create = vi.spyOn(GatewayClient.prototype, 'createSession').mockRejectedValueOnce(
+    new GatewayError(400, 'root must be an existing directory', { error: { type: 'not-a-directory' } }),
+  );
+  try {
+    await startSession();
+    expect(await screen.findByText(/Folder unavailable/)).toHaveTextContent('/Users/dev/project');
+    await userEvent.click(screen.getByRole('button', { name: 'Change folder' }));
+    expect(await screen.findByLabelText('Change folder on alpha')).toBeVisible();
+  } finally {
+    create.mockRestore();
+  }
 });

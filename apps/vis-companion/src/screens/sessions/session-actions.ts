@@ -12,7 +12,7 @@ import { useCommands } from '../../lib/command-registry';
 import { machineKey, projectPath, type FleetMachine, type ProjectGroupView } from '../../lib/fleet';
 import { createAttempt, creationKey } from './creation-key';
 import { clientFor, type useFleet, type useReadMarks } from './fleet-state';
-import type { GatewayClient, ProjectWindows } from '../../lib/gateway';
+import { GatewayError, type GatewayClient, type ProjectWindows } from '../../lib/gateway';
 import type { GatewayConn, Session } from '../../lib/types';
 import type { useMachineReader } from './fleet-reader';
 import type { usePollReader } from './fleet-polling';
@@ -98,6 +98,7 @@ export function useProjectUpdates(
     at: MenuPosition;
     /** The project that moves; absent when the chosen folder becomes a new project. */
     project?: ProjectGroupView;
+    fromHome?: boolean;
   } | null>(null);
   // The create key of a new session whose request failed, by machine, project and group.
   // A retry reuses it, so a create that reached the gateway is not made twice.
@@ -136,7 +137,10 @@ export function useProjectUpdates(
         if (session.id) await onOpen(on, session.id, true);
         void load();
       } catch (cause) {
-        setCreateError({ key: machineKey(on), message: (cause as Error).message });
+        const body = cause instanceof GatewayError ? cause.body as { error?: { type?: string } } | null : null;
+        setCreateError(body?.error?.type === 'not-a-directory' && root
+          ? { key: machineKey(on), message: `Folder unavailable: ${root}`, missingRoot: root }
+          : { key: machineKey(on), message: (cause as Error).message });
       }
       setCreating(null);
     },
