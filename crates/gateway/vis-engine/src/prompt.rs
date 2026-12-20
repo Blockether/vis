@@ -651,8 +651,9 @@ mod tests {
         let inspected = assemble(&input, &runtime, Audience::Leader, true);
         assert_eq!(projected, inspected[0]);
         assert_eq!(request, messages(&inspected));
-        assert_eq!(projected.parts[2].label, "Turn rules (goal, voice)");
-        assert_eq!(projected.parts[3].label, "Config system_prompt");
+        assert_eq!(projected.parts[2].label, "Communication");
+        assert_eq!(projected.parts[3].label, "Turn rules (goal, voice)");
+        assert_eq!(projected.parts[4].label, "Config system_prompt");
         assert!(crate::goal::inspected_prompt(false, None).is_some());
         assert!(crate::goal::inspected_prompt(true, None).is_none());
     }

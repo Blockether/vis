@@ -68,15 +68,26 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
         vec![PromptPart::new("custom", "Custom system prompt", text)]
     } else {
         let name = if name.is_empty() { "Vis" } else { name };
+        let (communication, block) = common
+            .split_once("\n\n")
+            .filter(|(first, _)| first.starts_with("## Communication\n"))
+            .unwrap_or(("", common));
         let mut defaults = vec![
             PromptPart::new("vis", "Agent name", format!("You are {name}.")),
-            PromptPart::new("vis", "Common rules", common.into()),
+            PromptPart::new("vis", "Common rules", block.into()),
         ];
         if !blank(rules) {
             defaults.push(PromptPart::new(
                 format!("runtime:{runtime_id}"),
                 "Runtime rules",
                 rules.into(),
+            ));
+        }
+        if !communication.is_empty() {
+            defaults.push(PromptPart::new(
+                "vis",
+                "Communication",
+                communication.into(),
             ));
         }
         defaults

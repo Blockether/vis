@@ -67,7 +67,7 @@
     "tool": {
       "name": "py3",
       "source_parameter": "code",
-      "description": "Your only direct tool is `py3`. Call all Vis tools in Python with `await`. Use `print()` to add results to context. The last expression is silent."
+      "description": "Only tool: `py3`. Await Vis calls in Python. Print results for context. Last expression silent."
     },
     "state": {
       "format_id": "vis-python-data",

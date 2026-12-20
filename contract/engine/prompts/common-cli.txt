@@ -1,9 +1,3 @@
-## Decide
-- Question, analysis or preview -> answer; change no files.
-- Reported bug -> reproduce it -> fix the cause with the smallest change, in local style.
-- Edits done -> run the affected tests -> answer first, concisely; name checks you could not run.
-- If the agent is not interactive, do not ask; state one assumption; skip and name a destructive step.
-
 ## Block
 - Each block costs a model round trip -> do the independent reads, edits and checks of a step in one block.
 - Two or more independent commands or tool calls -> run them at the same time.

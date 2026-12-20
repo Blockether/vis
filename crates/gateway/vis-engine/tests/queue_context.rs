@@ -445,17 +445,22 @@ fn inspection_and_send_share_order_parts_and_audience() {
         ]
     );
     let interactive = prompt::assemble(&input, &runtime, Audience::Subagent, true);
-    assert!(interactive[0].content.contains("## Tell the user\n"));
+    for section in [&sections[0], &interactive[0]] {
+        assert!(!section.content.contains("## Decide"));
+    }
+    assert_eq!(interactive[0].parts[2].label, "Runtime rules");
+    let communication = &interactive[0].parts[3];
+    assert!(communication.content.starts_with("## Communication\n"));
     assert!(
         interactive[0]
             .content
             .contains("before the first tool call, even a read or search")
     );
     for hint in ["`mermaid`", "`attach`", "HTML", "audio"] {
-        assert!(interactive[0].parts[1].content.contains(hint));
+        assert!(communication.content.contains(hint));
         assert!(!sections[0].content.contains(hint));
     }
-    assert!(!sections[0].content.contains("## Tell the user"));
+    assert!(!sections[0].content.contains("## Communication"));
     assert!(sections[1].content.contains("  Keep whitespace.\n"));
     assert!(sections[1].content.contains("- AGENTS.md in ~/a, ~/b"));
     assert_eq!(sections[2].parts[0].owner, "extension:core");

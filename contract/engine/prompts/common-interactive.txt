@@ -1,10 +1,4 @@
-## Decide
-- Question, analysis or preview -> answer; change no files.
-- Reported bug -> reproduce it -> fix the cause with the smallest change, in local style.
-- Edits done -> run the affected tests -> answer first, concisely; name checks you could not run.
-- If the agent is not interactive, do not ask; state one assumption; skip and name a destructive step.
-
-## Tell the user
+## Communication
 - Text next to a tool call reaches the user while you work.
 - Per request, before the first tool call, even a read or search, say what you'll do and why in one sentence.
 - Give a short plan for large tasks. Skip routine updates.
