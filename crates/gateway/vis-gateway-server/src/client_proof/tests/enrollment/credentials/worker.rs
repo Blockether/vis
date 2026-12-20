@@ -2,7 +2,7 @@ use super::*;
 use crate::client_proof::{
     authority::Authority,
     session::{Members, Sessions, provision as owner_row},
-    worker::{Caller, Grant, Policy, Worker},
+    worker::{Caller, Grant, Policy, Source, Start, Worker},
 };
 use std::{
     cell::Cell,
@@ -10,7 +10,21 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use vis_guest::jail::Jail;
+use vis_guest::{
+    CallId,
+    jail::Jail,
+    runtime::{Call, CallKind},
+};
+fn call(target: String) -> Call {
+    Call {
+        package: None,
+        call: CallId("test".into()),
+        target,
+        kind: CallKind::Tool,
+        arguments: Default::default(),
+        context: Default::default(),
+    }
+}
 use vis_store::NewSession;
 use vis_store_sqlite::SqliteStore;
 struct HostPolicy {
@@ -34,7 +48,7 @@ impl Members for HostPolicy {
     }
 }
 impl Policy for HostPolicy {
-    fn execution(&self, t: Target, _: &str) -> Result<Grant, Invalid> {
+    fn execution(&self, t: Target, _: &str, source: Source) -> Result<Grant, Invalid> {
         if !self.active.get() {
             return Err(Invalid);
         }
@@ -43,7 +57,15 @@ impl Policy for HostPolicy {
         } else {
             "11111111-2222-4333-8444-555555555556"
         };
+        let slot = match source {
+            Source::Direct if self.moved.get() && t.human == self.owners[0].0 => "moved",
+            Source::Direct if t.human == self.owners[0].0 => "left",
+            Source::Direct => "right",
+            Source::Agent(id) if id == [2; 32] && t.human == self.owners[0].0 => "agent",
+            _ => return Err(Invalid),
+        };
         Ok(Grant {
+            checkpoint: self.entry.with_file_name(slot),
             project: project.into(),
             generation: [self.revision.get(); 32],
             entry: self.entry.clone(),
@@ -146,43 +168,135 @@ fn exercise(resources: Option<PathBuf>) {
     };
     let sid = sessions.create(&first, a, &alice, &input).unwrap();
     let other = sessions.create(&second, b, &bob, &input).unwrap();
+    for slot in ["left", "right", "agent", "moved"] {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(dir.join(slot))
+            .unwrap();
+    }
     let left = Caller {
+        source: Source::Direct,
         target: a,
         credential: &first,
         parties: &alice,
     };
     let right = Caller {
+        source: Source::Direct,
         target: b,
         credential: &second,
         parties: &bob,
     };
-    assert!(Worker::bind(&sessions, &policy, &left, &sid).is_err());
+    let bind = |who: &Caller<'_>, id: &str, mode| Worker::bind(&sessions, &policy, who, id, mode);
+    assert!(bind(&left, &sid, Start::Create).is_err());
     policy.active.set(true);
-    assert!(Worker::bind(&sessions, &policy, &right, &sid).is_err());
-    assert!(Worker::bind(&sessions, &policy, &left, &other).is_err());
-    let mut l = Worker::bind(&sessions, &policy, &left, &sid).unwrap();
-    let mut r = Worker::bind(&sessions, &policy, &right, &other).unwrap();
+    assert!(bind(&right, &sid, Start::Create).is_err());
+    assert!(bind(&left, &other, Start::Create).is_err());
+    assert!(bind(&left, &sid, Start::Resume).is_err());
+    let agent = Caller {
+        source: Source::Agent([2; 32]),
+        ..left
+    };
+    assert!(
+        bind(
+            &Caller {
+                source: Source::Agent([3; 32]),
+                ..left
+            },
+            &sid,
+            Start::Create
+        )
+        .is_err()
+    );
+    let mut child = bind(&agent, &sid, Start::Create).unwrap();
+    let mut l = bind(&left, &sid, Start::Create).unwrap();
+    let mut r = bind(&right, &other, Start::Create).unwrap();
+    assert!(bind(&left, &sid, Start::Resume).is_err());
+    assert!(l.binding(&agent).is_err());
+    assert!(l.binding(&right).is_err());
+    let ac = call(l.binding(&left).unwrap().tool);
+    let bc = call(r.binding(&right).unwrap().tool);
+    let cc = call(child.binding(&agent).unwrap().tool);
+    assert_ne!(ac.target, bc.target);
+    assert_ne!(ac.target, cc.target);
     assert!(Jail::load(&dir, &dir).is_err());
     if let Some(resources) = resources {
         probe(&dir, &policy.entry);
         let jail = Jail::load(&resources, &dir).unwrap();
-        assert_eq!(&**l.step(&left, &jail).unwrap(), b"x");
-        assert!(l.step(&right, &jail).is_err());
-        assert!(r.step(&left, &jail).is_err());
-        assert_eq!(&**l.step(&left, &jail).unwrap(), b"xx");
-        assert_eq!(&**r.step(&right, &jail).unwrap(), b"x");
+        for name in ["shell", "session.task_operation", "council", "extension"] {
+            assert!(l.invoke(&call(name.into()), &left, &jail).is_err());
+        }
+        for bad in [
+            Call {
+                kind: CallKind::Callback,
+                ..ac.clone()
+            },
+            Call {
+                arguments: serde_json::Map::from_iter([("path".into(), "outside".into())]),
+                ..ac.clone()
+            },
+            Call {
+                context: serde_json::Map::from_iter([("session".into(), other.clone().into())]),
+                ..ac.clone()
+            },
+            Call {
+                package: Some("external".into()),
+                ..ac.clone()
+            },
+        ] {
+            assert!(l.invoke(&bad, &left, &jail).is_err());
+        }
+        assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"x");
+        assert!(l.invoke(&ac, &right, &jail).is_err());
+        assert!(r.invoke(&bc, &left, &jail).is_err());
+        assert!(r.invoke(&ac, &right, &jail).is_err());
+        assert!(child.invoke(&ac, &agent, &jail).is_err());
+        assert_eq!(&**child.invoke(&cc, &agent, &jail).unwrap(), b"x");
+        drop(l);
+        assert!(bind(&left, &sid, Start::Create).is_err());
+        let mut l = bind(&left, &sid, Start::Resume).unwrap();
+        assert!(l.invoke(&ac, &left, &jail).is_err());
+        let ac = call(l.binding(&left).unwrap().tool);
+        assert_eq!(&**l.invoke(&ac, &left, &jail).unwrap(), b"xx");
+        assert_eq!(&**r.invoke(&bc, &right, &jail).unwrap(), b"x");
         let start = std::time::Instant::now();
-        assert!(l.step(&left, &jail).is_err());
+        assert!(l.invoke(&ac, &left, &jail).is_err());
         assert!(start.elapsed() < std::time::Duration::from_secs(4));
         policy.moved.set(true);
-        assert!(l.step(&left, &jail).is_err());
-        let mut moved = Worker::bind(&sessions, &policy, &left, &sid).unwrap();
-        assert_eq!(&**moved.step(&left, &jail).unwrap(), b"x");
+        assert!(l.invoke(&ac, &left, &jail).is_err());
+        let mut moved = bind(&left, &sid, Start::Create).unwrap();
+        let mc = call(moved.binding(&left).unwrap().tool);
+        assert_eq!(&**moved.invoke(&mc, &left, &jail).unwrap(), b"x");
         policy.revision.set(2);
-        assert!(moved.step(&left, &jail).is_err());
+        assert!(moved.invoke(&mc, &left, &jail).is_err());
+        drop(moved);
+        assert!(bind(&left, &sid, Start::Resume).is_err());
+        policy.revision.set(1);
+        assert!(bind(&left, &sid, Start::Resume).is_ok());
+        fs::copy(
+            dir.join("left/worker.state"),
+            dir.join("moved/worker.state"),
+        )
+        .unwrap();
+        assert!(bind(&left, &sid, Start::Resume).is_err());
         policy.active.set(false);
-        assert!(r.step(&right, &jail).is_err());
+        assert!(r.invoke(&bc, &right, &jail).is_err());
     }
+    drop(r);
+    policy.active.set(true);
+    policy.moved.set(false);
+    policy.revision.set(1);
+    // Bob keeps the same directory: only the project ID changes.
+    policy.moved.set(true);
+    assert!(bind(&right, &other, Start::Resume).is_err());
+    policy.moved.set(false);
+    assert!(bind(&right, &other, Start::Resume).is_ok());
+    fs::copy(
+        dir.join("left/worker.state"),
+        dir.join("right/worker.state"),
+    )
+    .unwrap();
+    assert!(bind(&right, &other, Start::Resume).is_err());
     drop(store);
     drop(auth);
     fs::remove_dir_all(dir).unwrap();

@@ -6,15 +6,33 @@ use super::{
     enrollment::{Parties, Target},
     session::Sessions,
 };
+use crate::identity_files::worker_state::{MAX, State};
 use std::{
     io::{Read, Write},
     path::PathBuf,
     time::{Duration, Instant},
 };
-use vis_guest::jail::Jail;
+use vis_codec::etag::sha256;
+use vis_guest::{
+    jail::Jail,
+    runtime::{Call, CallKind, ToolBinding, services::binding},
+};
 use zeroize::Zeroizing;
 
-const MAX: usize = 4096;
+/// The host establishes the source, never the runtime call. A delegated
+/// agent needs its own independent grant, not its parent's identity alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub enum Source {
+    Direct,
+    Agent([u8; 32]),
+}
+
+/// The host knows whether this is first use. Never retry a failed resume as new.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Start {
+    Create,
+    Resume,
+}
 
 /// Supplied only by the trusted host. The entry is an immutable, verified
 /// native snapshot, never a project path or interpreter. Rotate generation
@@ -24,6 +42,8 @@ pub struct Grant {
     pub project: String,
     pub generation: [u8; 32],
     pub entry: PathBuf,
+    /// Dedicated private directory per binding, outside all guest roots.
+    pub checkpoint: PathBuf,
 }
 impl std::fmt::Debug for Grant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,10 +55,11 @@ impl std::fmt::Debug for Grant {
 /// execute permission and resource reservation. Serialize changes with dispatch.
 /// No implicit permission from membership, session ownership or project ID.
 pub trait Policy {
-    fn execution(&self, target: Target, session: &str) -> Result<Grant, Invalid>;
+    fn execution(&self, target: Target, session: &str, source: Source) -> Result<Grant, Invalid>;
 }
 
 pub struct Caller<'a> {
+    pub source: Source,
     pub credential: &'a Credential,
     pub target: Target,
     pub parties: &'a Parties<'a>,
@@ -49,7 +70,7 @@ impl std::fmt::Debug for Caller<'_> {
     }
 }
 
-/// A single in-memory checkpoint. Never deserialize a handle or accept
+/// A single exclusively leased checkpoint. Never deserialize a handle or accept
 /// caller-selected bindings, workspace paths or checkpoint identifiers.
 pub struct Worker<'a, R> {
     sessions: &'a Sessions<'a, R>,
@@ -58,7 +79,9 @@ pub struct Worker<'a, R> {
     session: String,
     owner: String,
     grant: Grant,
-    state: Zeroizing<Vec<u8>>,
+    source: Source,
+    tool: String,
+    state: State,
 }
 impl<R> std::fmt::Debug for Worker<'_, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -71,6 +94,7 @@ fn resolve<R: Approved>(
     policy: &dyn Policy,
     target: Target,
     id: &str,
+    source: Source,
 ) -> Result<(String, Grant), Invalid> {
     let binding = sessions.binding(target)?;
     let row = binding
@@ -80,7 +104,10 @@ fn resolve<R: Approved>(
     if row.archived_at.is_some() || row.id != id {
         return Err(Invalid);
     }
-    let grant = policy.execution(target, id)?;
+    if source == Source::Agent([0; 32]) {
+        return Err(Invalid);
+    }
+    let grant = policy.execution(target, id, source)?;
     if !vis_codec::id::is_uuid(&grant.project) || grant.generation == [0; 32] {
         return Err(Invalid);
     }
@@ -100,12 +127,34 @@ impl<'a, R: Approved> Worker<'a, R> {
         policy: &'a dyn Policy,
         caller: &Caller<'_>,
         id: &str,
+        start: Start,
     ) -> Result<Self, Invalid> {
         let target = caller.target;
         sessions
             .authority
             .dispatch(caller.credential, target, caller.parties, || {
-                let (owner, grant) = resolve(sessions, policy, target, id)?;
+                let (owner, grant) = resolve(sessions, policy, target, id, caller.source)?;
+                let scope = sha256(
+                    &serde_json::to_vec(&(
+                        "vis:private-worker",
+                        target.gateway.as_bytes(),
+                        target.human.as_bytes(),
+                        target.client.as_bytes(),
+                        target.surface,
+                        target.client_purpose,
+                        caller.source,
+                        id,
+                        &owner,
+                        &grant.project,
+                        grant.generation,
+                        &grant.entry,
+                        &grant.checkpoint,
+                    ))
+                    .map_err(|_| Invalid)?,
+                );
+                let mut nonce = [0u8; 16];
+                getrandom::fill(&mut nonce).map_err(|_| Invalid)?;
+                let tool = format!("private_{:032x}", u128::from_be_bytes(nonce));
                 Ok(move || {
                     Ok(Self {
                         sessions,
@@ -113,8 +162,10 @@ impl<'a, R: Approved> Worker<'a, R> {
                         target,
                         session: id.to_owned(),
                         owner,
+                        state: State::open(&grant.checkpoint, scope, start == Start::Create)?,
+                        source: caller.source,
+                        tool,
                         grant,
-                        state: Zeroizing::default(),
                     })
                 })
             })
@@ -125,14 +176,19 @@ impl<'a, R: Approved> Worker<'a, R> {
         caller: &Caller<'_>,
         commit: impl FnOnce() -> Result<T, Invalid>,
     ) -> Result<T, Invalid> {
-        if self.target != caller.target {
+        if self.target != caller.target || self.source != caller.source {
             return Err(Invalid);
         }
         self.sessions
             .authority
             .dispatch(caller.credential, self.target, caller.parties, || {
-                let (owner, grant) =
-                    resolve(self.sessions, self.policy, self.target, &self.session)?;
+                let (owner, grant) = resolve(
+                    self.sessions,
+                    self.policy,
+                    self.target,
+                    &self.session,
+                    self.source,
+                )?;
                 if owner != self.owner || grant != self.grant {
                     return Err(Invalid);
                 }
@@ -140,13 +196,35 @@ impl<'a, R: Approved> Worker<'a, R> {
             })
     }
 
+    /// Advertise only this leaf. Never append host or subagent services.
+    pub fn binding(&self, caller: &Caller<'_>) -> Result<ToolBinding, Invalid> {
+        self.checked(caller, || {
+            Ok(binding(
+                &self.tool,
+                &[],
+                &[],
+                "Run the approved private operation.",
+            ))
+        })
+    }
+
     /// The reviewed leaf reads its previous opaque state to EOF. Only a
     /// successful, bounded stdout replaces it. Output never dispatches a tool.
-    pub fn step(
+    pub fn invoke(
         &mut self,
+        call: &Call,
         caller: &Caller<'_>,
         jail: &Jail,
     ) -> Result<Zeroizing<Vec<u8>>, Invalid> {
+        if call.target != self.tool
+            || call.kind != CallKind::Tool
+            || call.package.is_some()
+            || !call.arguments.is_empty()
+            || !call.context.is_empty()
+        {
+            return Err(Invalid);
+        }
+        let state = self.checked(caller, || self.state.load())?;
         let scratch = self.checked(caller, || {
             crate::host::runtime::scratch::create("vis-turn-")
                 .map(|(_, path)| Scratch(path))
@@ -158,7 +236,7 @@ impl<'a, R: Approved> Worker<'a, R> {
         })?;
         let mut pipes = child.take_control().ok_or(Invalid)?;
         self.checked(caller, || {
-            pipes.write.write_all(&self.state).map_err(|_| Invalid)
+            pipes.write.write_all(&state).map_err(|_| Invalid)
         })?;
         drop(pipes.write);
         let start = Instant::now();
@@ -185,8 +263,7 @@ impl<'a, R: Approved> Worker<'a, R> {
         if output.len() > MAX {
             return Err(Invalid);
         }
-        let result = self.checked(caller, || Ok(output.clone()))?;
-        self.state = output;
-        Ok(result)
+        self.checked(caller, || self.state.publish(&output))?;
+        Ok(output)
     }
 }

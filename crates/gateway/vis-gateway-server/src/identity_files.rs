@@ -4,6 +4,8 @@
 #[cfg(feature = "identity-bootstrap")]
 pub mod bootstrap;
 pub mod protection;
+#[cfg(all(feature = "identity-bootstrap", target_os = "macos"))]
+pub(crate) mod worker_state;
 mod wrapping;
 use StoreError::{Corrupt, Unreadable};
 use std::{
