@@ -101,25 +101,24 @@ fn retried(error: &Failed) -> bool {
     )
 }
 
-/// The saved cursor and the end of its encoded prefix, when this request extends it.
-fn continuation<'a>(
-    socket: &'a Saved,
+/// The engine stamps a reply with its route, finish reason and local
+/// provenance after the driver saves it. Only accept that exact reply.
+fn continuation(
+    socket: &Saved,
     request: &CanonicalRequest,
     facts: &ProviderFacts,
-    form: &CodexSocketRequest,
-    generation: u64,
-) -> Option<(&'a CodexCursor, usize)> {
+) -> Option<CodexSocketRequest> {
     let cursor = socket.cursor.as_ref()?;
-    if !request.messages.starts_with(&socket.history)
-        || request.messages.len() <= socket.history.len()
+    let (saved, prefix) = socket.history.split_last()?;
+    let next = request.messages.strip_prefix(prefix)?.first()?;
+    if next.role != Role::Assistant
+        || next.parts[..] != saved.parts[..]
+        || (next.origin.is_some() && next.origin != saved.origin)
+        || (next.finish.is_some() && next.finish != saved.finish)
     {
         return None;
     }
-    let mut prefix = request.clone();
-    prefix.messages.clone_from(&socket.history);
-    // Compare exact encoded input, not a byte count guessed from messages.
-    let prefix = CodexSocketRequest::new(&prefix, facts, generation)?;
-    Some((cursor, form.prefix_len(&prefix)?))
+    CodexSocketRequest::resume(request, facts, cursor, prefix.len())
 }
 
 impl ModelDriver {
@@ -141,7 +140,9 @@ impl ModelDriver {
         let mut retries = 0;
         loop {
             let now = self.now();
-            let (generation, form) = self.socket_form(&mut existing, request, facts, now)?;
+            let (generation, form, resumed) =
+                self.socket_form(&mut existing, request, facts, now)?;
+            slot.encoded(self.now().saturating_sub(now));
             let mut socket = match existing.take() {
                 Some(socket) => socket,
                 None => match self
@@ -158,11 +159,19 @@ impl ModelDriver {
                 socket.turn.clone_from(&call.run.turn_id);
                 socket.turn_state = None;
             }
-            let frame = form.frame(
-                continuation(&socket, request, facts, &form, generation),
+            let started = self.now();
+            let frame = form.cached_frame(
+                socket.cursor.as_ref().filter(|_| resumed).map(|c| (c, 0)),
                 socket.turn_state.as_deref(),
                 false,
+                &mut self.0.fields.borrow_mut(),
             );
+            slot.encoded(self.now().saturating_sub(started));
+            if let Some(stats) = &slot.traffic {
+                stats
+                    .borrow_mut()
+                    .request(true, &frame, frame.len(), self.now());
+            }
             let result = self
                 .socket_reply(&mut socket.socket, request, facts, slot, frame, timeout)
                 .await;
@@ -189,13 +198,16 @@ impl ModelDriver {
         request: &CanonicalRequest,
         facts: &ProviderFacts,
         now: u64,
-    ) -> Option<(u64, CodexSocketRequest)> {
+    ) -> Option<(u64, CodexSocketRequest, bool)> {
         if let Some(entry) = existing.as_ref()
             && now.saturating_sub(entry.opened) < SOCKET_AGE
         {
-            let form = CodexSocketRequest::new(request, facts, entry.generation)?;
+            let delta = continuation(entry, request, facts);
+            let resumed = delta.is_some();
+            let form =
+                delta.or_else(|| CodexSocketRequest::new(request, facts, entry.generation))?;
             if entry.url == form.url() && entry.headers == *form.headers() {
-                return Some((entry.generation, form));
+                return Some((entry.generation, form, resumed));
             }
         }
         *existing = None;
@@ -207,6 +219,7 @@ impl ModelDriver {
         Some((
             generation,
             CodexSocketRequest::new(request, facts, generation)?,
+            false,
         ))
     }
 
@@ -236,9 +249,12 @@ impl ModelDriver {
         socket.turn_state = reply.continuation.turn_state.clone().or(socket.turn_state);
         socket.cursor = form.cursor(reply);
         socket.history = request.messages.clone();
-        socket
-            .history
-            .push(Message::new(Role::Assistant, reply.parts.clone()));
+        socket.history.push(Message {
+            role: Role::Assistant,
+            parts: reply.parts.clone().into(),
+            origin: reply.route.clone(),
+            finish: reply.finish.clone(),
+        });
         self.0
             .sockets
             .borrow_mut()
@@ -395,6 +411,7 @@ impl ModelDriver {
                 .map_err(|()| self.timeout(phase, timeout, reached))?
                 .ok_or_else(|| self.no_wire(reached))?
                 .map_err(|error| lost(error, !received, reached))?;
+            slot.received(data.len());
             received = true;
             watchdog.received(self.now());
             for event in decoder.feed(socket_event(&data).map_err(|_| self.no_wire(reached))?) {

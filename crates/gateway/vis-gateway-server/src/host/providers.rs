@@ -584,6 +584,20 @@ fn set_provider(providers: &mut Vec<Value>, id: &str, key: &str, value: Option<S
 
 struct Journal(Rc<NativeEvents>);
 impl Observer for Journal {
+    fn traffic_detail(&self) -> Option<bool> {
+        match std::env::var("VIS_LLM_METRICS").as_deref() {
+            Ok("1") => Some(false),
+            Ok("detail") => Some(true),
+            _ => None,
+        }
+    }
+
+    fn traffic(&self, run: &Run, iteration: u64, mut data: Value) {
+        data["turn_id"] = json!(run.turn_id);
+        data["iteration"] = json!(iteration);
+        glog!(session = run.session_id; "LLM transport {data}");
+    }
+
     fn retry(&self, run: &Run, iteration: u64, notice: Notice) {
         let journal = self.0.clone();
         let sid = run.session_id.clone();

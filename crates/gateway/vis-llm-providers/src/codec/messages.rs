@@ -178,7 +178,8 @@ fn shape(request: &CanonicalRequest, facts: &ProviderFacts) -> Value {
             content.push(wire);
         }
     }
-    let mut body = json!({"model":request.model,"messages":content});
+    let mut body = json!({"model":request.model});
+    body["messages"] = Value::Array(content);
     body["max_tokens"] = json!(request.max_tokens.unwrap_or(4096));
     if stream_requested(request, facts) {
         body["stream"] = json!(true);
@@ -277,7 +278,7 @@ fn has_long_cache(v: &Value) -> bool {
     }
 }
 
-fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> HttpRequest {
+fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> (HttpRequest, Value) {
     let mut body = shape(request, facts);
     let extended = has_long_cache(&body);
     let fallback = body.get("fallbacks").is_some();
@@ -317,7 +318,7 @@ fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> Http
             )
         });
     }
-    inference_post(
+    let wire = inference_post_bytes(
         request,
         facts,
         if count {
@@ -325,17 +326,33 @@ fn build(request: &CanonicalRequest, facts: &ProviderFacts, count: bool) -> Http
         } else {
             "/messages"
         },
-        body,
+        Vec::new(),
         !count && stream_requested(request, facts),
         headers,
-    )
+    );
+    (wire, body)
+}
+
+/// Thread selection must run before serialization so a delta never encodes the history.
+pub fn prepare_request(request: &CanonicalRequest, facts: &ProviderFacts) -> (HttpRequest, Value) {
+    build(request, facts, false)
+}
+
+pub fn encode_body(body: &Value, cache: &mut FieldCache) -> Vec<u8> {
+    body.as_object()
+        .and_then(|fields| cache.encode(fields).ok())
+        .unwrap_or_else(|| body.to_string().into_bytes())
 }
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
-    build(request, facts, false)
+    let (mut wire, body) = build(request, facts, false);
+    wire.body = body.to_string().into_bytes();
+    wire
 }
 pub fn build_count_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
-    build(request, facts, true)
+    let (mut wire, body) = build(request, facts, true);
+    wire.body = body.to_string().into_bytes();
+    wire
 }
 pub fn parse_count_response(status: u16, body: &[u8]) -> Option<u64> {
     if status != 200 {

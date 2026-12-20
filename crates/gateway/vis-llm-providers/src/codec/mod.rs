@@ -1,5 +1,7 @@
 //! Pure request builders and stream reducers.
 mod cache_key;
+mod fields;
+pub use fields::FieldCache;
 pub mod chat;
 pub mod cloud_code;
 pub mod gemini;
@@ -141,24 +143,6 @@ pub fn requires_stream(facts: &ProviderFacts) -> bool {
                 )
             })
     })
-}
-
-fn inference_post(
-    request: &CanonicalRequest,
-    facts: &ProviderFacts,
-    path: &str,
-    body: Value,
-    stream: bool,
-    defaults: Headers,
-) -> HttpRequest {
-    inference_post_bytes(
-        request,
-        facts,
-        path,
-        body.to_string().into_bytes(),
-        stream,
-        defaults,
-    )
 }
 
 fn inference_post_bytes(

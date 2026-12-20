@@ -3,6 +3,7 @@ mod prompt_cache;
 #[cfg(any(test, feature = "websocket"))]
 mod socket;
 pub(crate) mod thread;
+mod traffic;
 mod vision;
 mod warm;
 
@@ -29,7 +30,9 @@ use vis_llm_providers::{
         StreamEvent, StreamFailure, TerminalKind,
     },
     catalog::{Catalog, Model},
-    codec::{ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses},
+    codec::{
+        FieldCache, ProviderFacts, StreamCodec, chat, cloud_code, gemini, messages, responses,
+    },
     context::{self, ContextOverflow},
     error::{Category, Classification, Evidence, FailureKind, Repair, classify, request_repair},
     limits::{RateWindow, rate_windows},
@@ -265,6 +268,11 @@ pub struct WatchdogNotice {
 
 /// The host maps these notices onto the current turn journal.
 pub trait Observer {
+    /// Enable aggregate payload counters. Detailed mode also measures JSON fields.
+    fn traffic_detail(&self) -> Option<bool> {
+        None
+    }
+    fn traffic(&self, _run: &Run, _iteration: u64, _data: Value) {}
     fn retry(&self, _run: &Run, _iteration: u64, _notice: Notice) {}
 }
 impl Observer for () {}
@@ -299,6 +307,7 @@ struct Driver {
     socket: Option<Rc<dyn vis_llm_providers::ports::WebSocketPort>>,
     #[cfg(any(test, feature = "websocket"))]
     sockets: RefCell<socket::Pool>,
+    fields: RefCell<FieldCache>,
     threads: RefCell<thread::Pool>,
     observer: Rc<dyn Observer>,
     timeouts: Timeouts,
@@ -440,6 +449,7 @@ impl ModelDriver {
             socket: None,
             #[cfg(any(test, feature = "websocket"))]
             sockets: RefCell::default(),
+            fields: RefCell::default(),
             threads: RefCell::default(),
             observer: Rc::new(()),
             timeouts: Timeouts::default(),
@@ -723,6 +733,7 @@ impl Credentials for ScopedCredentials {
 
 #[derive(Default)]
 struct Slot {
+    traffic: Option<RefCell<traffic::Traffic>>,
     frame: RefCell<Option<ProviderFrame>>,
     observer: std::cell::OnceCell<InputObserver>,
     warm_generation: Option<u64>,
@@ -796,11 +807,26 @@ impl Provider for ModelDriver {
         let driver = self.clone();
         Box::pin(async move {
             let slot = Rc::new(Slot {
+                traffic: driver
+                    .0
+                    .observer
+                    .traffic_detail()
+                    .map(|detail| RefCell::new(traffic::Traffic::new(detail))),
                 warm_generation: driver.warm_generation(),
                 ..Slot::default()
             });
             let output = slot.clone();
-            let work = Box::pin(async move { driver.run(&call, &output).await });
+            let work = Box::pin(async move {
+                let result = driver.run(&call, &output).await;
+                if let Some(stats) = &output.traffic {
+                    driver.0.observer.traffic(
+                        &call.run,
+                        call.iteration,
+                        stats.borrow().report(result.is_ok()),
+                    );
+                }
+                result
+            });
             Ok(Box::pin(Frames {
                 slot,
                 work: Some(work),
@@ -1941,9 +1967,27 @@ impl ModelDriver {
                 code,
             )
         };
+        let started = self.now();
+        let mut plan = None;
         let wire = match style {
             ApiStyle::Chat => chat::build_request_with_history(request, facts, chat_history),
-            ApiStyle::Messages => messages::build_request(request, facts),
+            ApiStyle::Messages => {
+                let (mut wire, body) = messages::prepare_request(request, facts);
+                if facts.provider == "anthropic"
+                    && facts.anthropic_identity.is_none()
+                    && !session_id.is_empty()
+                    && body["messages"].is_array()
+                {
+                    plan =
+                        self.0
+                            .threads
+                            .borrow_mut()
+                            .plan_body(session_id, &wire, body, self.now());
+                } else {
+                    wire.body = messages::encode_body(&body, &mut self.0.fields.borrow_mut());
+                }
+                wire
+            }
             ApiStyle::Responses => responses::build_request(request, facts),
             ApiStyle::Gemini => gemini::build_request(request, facts),
             ApiStyle::CloudCode => {
@@ -1958,18 +2002,7 @@ impl ModelDriver {
                 cloud_code::build_request(request, facts, project, turn_id)
             }
         };
-        let plan = if style == ApiStyle::Messages
-            && facts.provider == "anthropic"
-            && facts.anthropic_identity.is_none()
-            && !session_id.is_empty()
-        {
-            self.0
-                .threads
-                .borrow_mut()
-                .plan(session_id, &wire, self.now())
-        } else {
-            None
-        };
+        slot.encoded(self.now().saturating_sub(started));
         let Some(mut pending) = plan else {
             return self
                 .send_wire(wire, style, request, facts, slot, timeouts)
@@ -1985,8 +2018,11 @@ impl ModelDriver {
             ));
         }
         let result = loop {
+            let started = self.now();
+            let next = pending.encode(&wire, &mut self.0.fields.borrow_mut());
+            slot.encoded(self.now().saturating_sub(started));
             let result = self
-                .send_wire(pending.wire(&wire), style, request, facts, slot, timeouts)
+                .send_wire(next, style, request, facts, slot, timeouts)
                 .await;
             if let Err(failed) = &result
                 && !failed.failure.reached_output
@@ -2042,8 +2078,41 @@ impl ModelDriver {
         let now = self.now();
         let wall = deadline(now, timeout.wall);
         let headers = deadline(now, timeout.headers);
+        let packed = traffic::compressed(&wire, &facts.provider);
+        slot.encoded(self.now().saturating_sub(now));
         let mut body = self
             .read_before(wall.min(headers), async {
+                if let Some(bytes) = packed {
+                    if let Some(stats) = &slot.traffic {
+                        stats
+                            .borrow_mut()
+                            .request(false, &wire.body, bytes.len(), self.now());
+                    }
+                    let mut headers = wire.headers.clone();
+                    headers.insert("content-encoding".into(), "zstd".into());
+                    let reply = self
+                        .0
+                        .http
+                        .send(HttpRequest {
+                            method: wire.method,
+                            url: wire.url.clone(),
+                            headers,
+                            body: bytes,
+                        })
+                        .await?;
+                    if reply.status != 415 {
+                        return Ok(Body(reply));
+                    }
+                    // Unsupported encoding: retry plain JSON once within the same deadline.
+                    if let Ok(raw) = Body(reply).bytes().await {
+                        slot.received(raw.len());
+                    }
+                }
+                if let Some(stats) = &slot.traffic {
+                    stats
+                        .borrow_mut()
+                        .request(false, &wire.body, wire.body.len(), self.now());
+                }
                 self.0.http.send(wire).await.map(Body)
             })
             .await
@@ -2082,6 +2151,7 @@ impl ModelDriver {
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default();
+            slot.received(raw.len());
             let text = String::from_utf8_lossy(&raw);
             let json = serde_json::from_slice::<Value>(&raw).unwrap_or_default();
             let error_type = json
@@ -2161,6 +2231,7 @@ impl ModelDriver {
                     ));
                 }
                 Ok(Some(Ok(chunk))) if !chunk.is_empty() => {
+                    slot.received(chunk.len());
                     watchdog.received(self.now());
                     if sse {
                         let framed =
@@ -2240,6 +2311,9 @@ impl ModelDriver {
         headers: &Headers,
         reached: &mut bool,
     ) -> Result<(), Failed> {
+        if slot.traffic.is_some() {
+            slot.output(&event, self.now());
+        }
         match &event {
             StreamEvent::Error { failure } => {
                 let evidence = Evidence {

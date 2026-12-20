@@ -97,8 +97,18 @@ impl Pool {
         self.durable.as_ref().map(|(store, _)| store.clone())
     }
 
-    pub(super) fn plan(&mut self, session: &str, wire: &HttpRequest, now: u64) -> Option<Plan> {
-        let mut body: Value = serde_json::from_slice(&wire.body).ok()?;
+    #[cfg(test)]
+    fn plan(&mut self, session: &str, wire: &HttpRequest, now: u64) -> Option<Plan> {
+        self.plan_body(session, wire, serde_json::from_slice(&wire.body).ok()?, now)
+    }
+
+    pub(super) fn plan_body(
+        &mut self,
+        session: &str,
+        wire: &HttpRequest,
+        mut body: Value,
+        now: u64,
+    ) -> Option<Plan> {
         let flags = body.as_object_mut()?.remove("thread");
         let bypass = flags == Some(Value::Null) || body.get("fallbacks").is_some();
         if bypass {
@@ -399,24 +409,48 @@ impl Plan {
         self.bypass
     }
 
-    pub(super) fn wire(&self, original: &HttpRequest) -> HttpRequest {
+    #[cfg(test)]
+    fn wire(&self, original: &HttpRequest) -> HttpRequest {
+        self.encode(original, &mut FieldCache::default())
+    }
+
+    pub(super) fn encode(&self, original: &HttpRequest, cache: &mut FieldCache) -> HttpRequest {
         let mut wire = original.clone();
-        let mut body = self.body.clone();
+        let mut body = if let Some((count, cursor)) = &self.delta {
+            let mut fields = serde_json::Map::new();
+            for (key, value) in self.body.as_object().into_iter().flatten() {
+                match key.as_str() {
+                    "system" | "tools" => continue,
+                    "messages" => {
+                        fields.insert(
+                            key.clone(),
+                            Value::Array(
+                                value
+                                    .as_array()
+                                    .and_then(|rows| rows.get(*count..))
+                                    .unwrap_or_default()
+                                    .to_vec(),
+                            ),
+                        );
+                    }
+                    _ => {
+                        fields.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            fields.insert(
+                "thread".into(),
+                serde_json::json!({"type":"continue","previous_message_id":cursor.id}),
+            );
+            Value::Object(fields)
+        } else {
+            self.body.clone()
+        };
         // `plan` accepts only an object body with a message array.
         let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
             return wire;
         };
-        if let Some((count, cursor)) = &self.delta {
-            messages.drain(..*count);
-            if let Some(fields) = body.as_object_mut() {
-                fields.remove("system");
-                fields.remove("tools");
-                fields.insert(
-                    "thread".into(),
-                    serde_json::json!({"type":"continue", "previous_message_id":cursor.id}),
-                );
-            }
-        } else if !self.bypass {
+        if self.delta.is_none() && !self.bypass {
             let invalid_thinking = self.invalid_thinking;
             let refused = &self.refused;
             let original = &self.starting_history;
@@ -464,7 +498,7 @@ impl Plan {
                 beta.push_str(BETA);
             }
         }
-        wire.body = body.to_string().into_bytes();
+        wire.body = messages::encode_body(&body, cache);
         wire
     }
 

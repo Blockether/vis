@@ -67,6 +67,16 @@ fn reasoning_item(text: &str, signature: Option<String>, stateless: bool) -> Opt
 }
 
 pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpRequest {
+    let (mut http, body) = request_parts(request, facts, None);
+    http.body = body.to_string().into_bytes();
+    http
+}
+
+fn request_parts(
+    request: &CanonicalRequest,
+    facts: &ProviderFacts,
+    tail: Option<Vec<Message>>,
+) -> (HttpRequest, Value) {
     let path = facts.responses_path.as_deref().unwrap_or("/responses");
     let codex = facts.codex
         || facts.provider == "openai-codex"
@@ -74,7 +84,7 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
         || path.contains("/codex/responses");
     let model_version = version(&request.model);
     let explicit = !codex && !facts.disable_explicit_cache && model_version >= (5, 6);
-    let mut messages = replay(request, facts, Style::Responses);
+    let mut messages = tail.unwrap_or_else(|| replay(request, facts, Style::Responses));
     if explicit
         && let Some(message) = messages
             .iter_mut()
@@ -190,7 +200,8 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
         input.extend(calls);
         input.extend(outputs);
     }
-    let mut body = json!({"model":request.model,"input":input});
+    let mut body = json!({"model":request.model});
+    body["input"] = Value::Array(input);
     optional(
         &mut body,
         "instructions",
@@ -289,7 +300,10 @@ pub fn build_request(request: &CanonicalRequest, facts: &ProviderFacts) -> HttpR
     if codex && let Some(key) = cache_key::cache_key(request) {
         defaults.insert("session-id".into(), key);
     }
-    inference_post(request, facts, path, body, stream, defaults)
+    (
+        inference_post_bytes(request, facts, path, Vec::new(), stream, defaults),
+        body,
+    )
 }
 
 const TURN_STATE: &str = "x-codex-turn-state";
@@ -309,6 +323,8 @@ struct SocketScope {
     account: String,
     session: String,
     generation: u64,
+    disable_reasoning_echo: bool,
+    input_override: bool,
 }
 
 pub struct CodexCursor {
@@ -335,7 +351,90 @@ impl CodexSocketRequest {
         if !facts.codex && facts.provider != "openai-codex" {
             return None;
         }
-        let http = build_request(request, facts);
+        Self::from_parts(
+            request,
+            facts,
+            generation,
+            request_parts(request, facts, None),
+        )
+    }
+
+    /// The caller has verified the canonical prefix, including the last assistant.
+    /// Normalize its calls together with the new results. Encoding the prefix
+    /// alone would synthesize errors for every still outstanding call.
+    pub fn resume(
+        request: &CanonicalRequest,
+        facts: &ProviderFacts,
+        cursor: &CodexCursor,
+        assistant: usize,
+    ) -> Option<Self> {
+        if facts.stateless_items
+            || facts.extra_body.contains_key("input")
+            || (!facts.codex && facts.provider != "openai-codex")
+        {
+            return None;
+        }
+        let tail = request.messages.get(assistant..)?;
+        let (reply, new) = tail.split_first()?;
+        if reply.role != Role::Assistant || reply.parts.is_empty() || new.is_empty() {
+            return None;
+        }
+        let mut pending = HashSet::new();
+        for part in &reply.parts {
+            if let Content::ToolCall(call) = &part.content
+                && !pending.insert(call.id.as_str())
+            {
+                return None;
+            }
+        }
+        for message in new {
+            if message.role != Role::User {
+                return None;
+            }
+            for part in &message.parts {
+                if let Content::ToolResult { id, .. } = &part.content
+                    && !pending.remove(id.as_str())
+                {
+                    return None;
+                }
+                if matches!(part.content, Content::ToolCall(_)) {
+                    return None;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            return None;
+        }
+        let mut messages = replay_slice(tail, &request.model, facts, Style::Responses);
+        if messages.first()?.role != Role::Assistant {
+            return None;
+        }
+        messages.remove(0);
+        // Earlier models require the instructions on every request.
+        if version(&request.model) < (6, 2)
+            && let Some(system) = request
+                .messages
+                .iter()
+                .find(|m| m.role == Role::System && !m.parts.is_empty())
+        {
+            messages.insert(0, system.clone());
+        }
+        let form = Self::from_parts(
+            request,
+            facts,
+            cursor.scope.generation,
+            request_parts(request, facts, Some(messages)),
+        )?;
+        (form.scope == cursor.scope && form.stable == cursor.stable && !form.input.is_empty())
+            .then_some(form)
+    }
+
+    fn from_parts(
+        request: &CanonicalRequest,
+        facts: &ProviderFacts,
+        generation: u64,
+        (http, body): (HttpRequest, Value),
+    ) -> Option<Self> {
         let url = if let Some(tail) = http.url.strip_prefix("https://") {
             format!("wss://{tail}")
         } else {
@@ -356,9 +455,13 @@ impl CodexSocketRequest {
             url,
             account: header(&headers, "chatgpt-account-id")?.to_owned(),
             session: header(&headers, "session-id")?.to_owned(),
+            disable_reasoning_echo: facts.disable_reasoning_echo,
+            input_override: facts.extra_body.contains_key("input"),
             generation,
         };
-        let mut stable: Object = serde_json::from_slice(&http.body).ok()?;
+        let Value::Object(mut stable) = body else {
+            return None;
+        };
         let Value::Array(input) = stable.remove("input")? else {
             return None;
         };
@@ -386,14 +489,6 @@ impl CodexSocketRequest {
         &self.headers
     }
 
-    /// Return the exact length of a compatible encoded input prefix.
-    pub fn prefix_len(&self, prefix: &Self) -> Option<usize> {
-        (self.scope == prefix.scope
-            && self.stable == prefix.stable
-            && self.input.starts_with(&prefix.input))
-        .then_some(prefix.input.len())
-    }
-
     /// `suffix_start` is the index of the first new item in the encoded input.
     /// The host supplies it only after it has verified the canonical history.
     /// A reset, changed request or new socket sends the full history instead.
@@ -403,6 +498,16 @@ impl CodexSocketRequest {
         continuation: Option<(&CodexCursor, usize)>,
         turn_state: Option<&str>,
         warmup: bool,
+    ) -> Vec<u8> {
+        self.cached_frame(continuation, turn_state, warmup, &mut FieldCache::default())
+    }
+
+    pub fn cached_frame(
+        &self,
+        continuation: Option<(&CodexCursor, usize)>,
+        turn_state: Option<&str>,
+        warmup: bool,
+        cache: &mut FieldCache,
     ) -> Vec<u8> {
         let mut body = self.stable.clone();
         let mut input = self.input.as_slice();
@@ -432,7 +537,7 @@ impl CodexSocketRequest {
             clippy::expect_used,
             reason = "a JSON map with string keys always serializes"
         )]
-        serde_json::to_vec(&body).expect("JSON response.create frame")
+        cache.encode(&body).expect("JSON response.create frame")
     }
 
     pub fn cursor(&self, result: &FinalResponse) -> Option<CodexCursor> {

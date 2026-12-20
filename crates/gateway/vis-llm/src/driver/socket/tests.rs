@@ -114,6 +114,8 @@ struct Mock {
     handshakes: Cell<usize>,
     reject: Cell<bool>,
     reject_cursor: Cell<bool>,
+    reject_encoding: Cell<bool>,
+    sent_bodies: RefCell<Vec<Vec<u8>>>,
     connect_errors: RefCell<VecDeque<PortError>>,
     send_errors: Rc<RefCell<VecDeque<PortError>>>,
     read_errors: Rc<RefCell<VecDeque<PortError>>>,
@@ -195,6 +197,19 @@ impl WebSocketPort for Mock {
 impl HttpPort for Mock {
     fn send(&self, request: HttpRequest) -> LocalFuture<'_, Result<HttpResponse, PortError>> {
         self.http.set(self.http.get() + 1);
+        let mut status = 200;
+        if self.reject_encoding.get() {
+            if self.http.get() == 1 {
+                assert_eq!(request.headers["content-encoding"], "zstd");
+                self.sent_bodies
+                    .borrow_mut()
+                    .push(vis_codec::compression::decompress(&request.body, 200_000).unwrap());
+                status = 415;
+            } else {
+                assert!(!request.headers.contains_key("content-encoding"));
+                self.sent_bodies.borrow_mut().push(request.body.clone());
+            }
+        }
         if self.http.get() == 1
             && let Some(time) = &self.late_headers
         {
@@ -223,7 +238,7 @@ impl HttpPort for Mock {
         };
         Box::pin(async move {
             Ok(HttpResponse {
-                status: 200,
+                status,
                 headers: if self.untyped_body.get() {
                     Headers::new()
                 } else {
@@ -1294,4 +1309,140 @@ fn request_too_large_for_the_websocket_goes_to_http_at_once() {
         assert_eq!(mock.http.get(), 2);
         assert!(sleeps.is_empty(), "{sleeps:?}");
     }
+}
+
+#[test]
+fn paired_result_continues_the_stamped_assistant_reply() {
+    let mock = Rc::new(Mock::default());
+    let driver = driver(mock.clone());
+    let mut history = vec![text_message(Role::User, "one")];
+    let mut reply = terminal("first");
+    reply["response"]["output"] = json!([{"type":"function_call","name":"py3","id":"fc_1","call_id":"call_1","arguments":"{}"}]);
+    mock.response
+        .borrow_mut()
+        .push_back(serde_json::to_vec(&reply).unwrap());
+    let parts = run(&driver, history.clone());
+    mock.response.borrow_mut().clear();
+    let Content::ToolCall(call) = &parts[0].content else {
+        panic!("expected a tool call")
+    };
+    let id = call.id.clone();
+    let mut answer = Message::new(Role::Assistant, parts)
+        .with_kind(vis_llm_providers::canonical::MessageKind::ToolCall);
+    answer.origin = Some(Route {
+        provider: "openai-codex".into(),
+        model: "gpt-6.2-sol".into(),
+    });
+    answer.finish = Some(FinishReason::ToolCalls);
+    history.push(answer);
+    history.push(Message::new(
+        Role::User,
+        vec![
+            Content::ToolResult {
+                id,
+                text: "42".into(),
+                is_error: false,
+            }
+            .into(),
+        ],
+    ));
+    run(&driver, history);
+    let sent = mock.sent.borrow();
+    assert_eq!(sent[1]["previous_response_id"], "resp_first");
+    assert_eq!(
+        sent[1]["input"],
+        json!([{"type":"function_call_output","call_id":"call_1","output":"42"}])
+    );
+}
+
+#[test]
+fn http_unsupported_encoding_retries_identical_plain_body_once() {
+    let mock = Rc::new(Mock::default());
+    mock.reject.set(true);
+    mock.reject_encoding.set(true);
+    let driver = driver(mock.clone());
+    run(&driver, vec![text_message(Role::User, "abc".repeat(4096))]);
+    assert_eq!(mock.http.get(), 2);
+    let bodies = mock.sent_bodies.borrow();
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+#[test]
+fn changed_history_replays_the_whole_transcript() {
+    let mock = Rc::new(Mock::default());
+    let driver = driver(mock.clone());
+    let answer = run(&driver, vec![text_message(Role::User, "one")]);
+    run(
+        &driver,
+        vec![
+            text_message(Role::User, "folded"),
+            Message::new(Role::Assistant, answer),
+            text_message(Role::User, "next"),
+        ],
+    );
+    let sent = mock.sent.borrow();
+    assert!(sent[1].get("previous_response_id").is_none());
+    assert_eq!(sent[1]["input"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn partial_or_duplicate_tool_results_never_advance_the_cursor() {
+    use vis_llm_providers::canonical::ToolCall;
+    let facts = ProviderFacts {
+        codex: true,
+        provider: "openai-codex".into(),
+        base_url: "https://chatgpt.com/backend-api".into(),
+        headers: Headers::from([("chatgpt-account-id".into(), "account".into())]),
+        ..ProviderFacts::default()
+    };
+    let mut request = CanonicalRequest {
+        model: "gpt-5.5".into(),
+        cache_key: Some("session".into()),
+        messages: vec![
+            text_message(Role::System, "stay"),
+            text_message(Role::User, "hi"),
+        ],
+        ..CanonicalRequest::default()
+    };
+    let first = CodexSocketRequest::new(&request, &facts, 1).unwrap();
+    let mut reply = FinalResponse::default();
+    reply.continuation.terminal_kind = Some(TerminalKind::Finished);
+    reply.continuation.response_id = Some("resp_1".into());
+    let cursor = first.cursor(&reply).unwrap();
+    let tool = |id: &str| {
+        Part::from(Content::ToolCall(ToolCall {
+            id: id.into(),
+            name: "py3".into(),
+            input: json!({}),
+        }))
+    };
+    let output = |id: &str| {
+        Part::from(Content::ToolResult {
+            id: id.into(),
+            text: "OK".into(),
+            is_error: false,
+        })
+    };
+    request
+        .messages
+        .push(Message::new(Role::Assistant, vec![tool("a"), tool("b")]));
+    for parts in [
+        vec![output("a")],
+        vec![output("a"), output("a")],
+        vec![output("a"), output("other")],
+    ] {
+        request.messages.push(Message::new(Role::User, parts));
+        assert!(CodexSocketRequest::resume(&request, &facts, &cursor, 2).is_none());
+        request.messages.pop();
+    }
+    request
+        .messages
+        .push(Message::new(Role::User, vec![output("b"), output("a")]));
+    let next = CodexSocketRequest::resume(&request, &facts, &cursor, 2).unwrap();
+    let frame: Value =
+        serde_json::from_slice(&next.frame(Some((&cursor, 0)), None, false)).unwrap();
+    assert_eq!(frame["instructions"], "stay");
+    assert_eq!(frame["input"].as_array().unwrap().len(), 2);
+    request.messages[0] = text_message(Role::System, "changed");
+    assert!(CodexSocketRequest::resume(&request, &facts, &cursor, 2).is_none());
 }
