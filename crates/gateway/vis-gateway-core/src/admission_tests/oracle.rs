@@ -215,6 +215,76 @@ fn scoped_event_delivery_follows_revocation_schedules() {
     }
 }
 
+// The fixture supplies the grant generation and the new replay floor. This
+// checks stream lifetime, not issuance or server selection of that floor.
+#[test]
+fn readmission_starts_a_new_subscription_after_the_gap() {
+    for ((label, role, _), check) in ROLES.into_iter().zip(VERIFIERS) {
+        for (direction, subject, proof, sid, owner) in [
+            ("alice_to_bob", "alice", "a", B, "bob"),
+            ("bob_to_alice", "bob", "b", A, "alice"),
+        ] {
+            let id = format!("sse.readmit.{label}.{direction}");
+            let (mut gw, source) = sessions();
+            gw.verify_actor = Some(check);
+            let generation = Rc::new(Cell::new(1));
+            let current = |expected| {
+                let generation = generation.clone();
+                Rc::new(move || generation.get() == expected)
+            };
+            let old = gw.extension_session(sid, current(1)).unwrap();
+            let mut ended = ready(old.stream(0)).unwrap();
+            assert_eq!(next_event(&mut ended)["type"], "subscription.ready", "{id}");
+            publish_title(&gw, sid, "before");
+            assert_eq!(next_event(&mut ended)["seq"], 1, "{id}");
+
+            // Do not poll between removal and readmission.
+            generation.set(0);
+            assert_eq!(publish_title(&gw, sid, "gap"), 2, "{id}");
+            generation.set(2);
+            let fresh = gw.extension_session(sid, current(2)).unwrap();
+            let mut live = ready(fresh.stream(2)).unwrap();
+            assert_eq!(next_event(&mut live)["type"], "subscription.ready", "{id}");
+            publish_title(&gw, sid, "after");
+            assert_eq!(next_event(&mut live)["seq"], 3, "{id}");
+            assert_eq!(
+                ended
+                    .as_mut()
+                    .poll_next(&mut Context::from_waker(Waker::noop())),
+                Poll::Ready(None),
+                "{id}"
+            );
+
+            // The new scoped subscription confers no private HTTP read.
+            let members = role.map(|r| (subject, r)).into_iter().collect();
+            assert!(
+                !allows(
+                    "local",
+                    &members,
+                    Actor::User {
+                        audience: "local",
+                        subject
+                    },
+                    Action::ReadPrivate {
+                        gateway: "local",
+                        owner
+                    }
+                ),
+                "policy: {id}"
+            );
+            let before = source.reads.get();
+            let path = format!("/v1/sessions/{sid}/events-since?cursor=1");
+            assert_eq!(
+                ready(gw.handle(event_request("GET", &path, proof))).status,
+                401,
+                "HTTP: {id}"
+            );
+            assert_eq!(source.reads.get(), before, "effect: {id}");
+            eprintln!("policy-case: {id}");
+        }
+    }
+}
+
 // A scoped extension can lose its grant while a separate owner HTTP stream
 // stays open. The HTTP denial below checks a new request, not a live lease.
 #[test]
