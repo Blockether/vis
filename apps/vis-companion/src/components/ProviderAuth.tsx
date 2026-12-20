@@ -771,6 +771,7 @@ function ApiKeyFields({ auth, flow }: {
     <div className="space-y-(--layout-sm)">
       <FormLabel label="API key">
         <Input
+          inputClassName={providerField}
           id="provider-api-key"
           type="password"
           value={auth.apiKey}
@@ -785,6 +786,7 @@ function ApiKeyFields({ auth, flow }: {
         <div key={field.id} className="space-y-(--layout-sm)">
           <FormLabel label={field.optional ? `${field.label} (optional)` : field.label}>
             <Input
+              inputClassName={providerField}
               id={`provider-field-${field.id}`}
               type={field.secret ? 'password' : 'text'}
               value={auth.fieldValues[field.id] ?? ''}
@@ -848,7 +850,7 @@ function validEndpoint(chosen: ProviderPreset, url: string, id: string, models: 
   return /^[a-z][a-z0-9-]{0,63}$/.test(id) && models.length > 0 && !taken.some(row => row.id === id);
 }
 
-const endpointField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-1 focus:ring-accent-ink';
+const providerField = 'w-full border border-dialog-hint/65 bg-ink focus:border-accent-ink focus:ring-1 focus:ring-accent-ink';
 
 function ProviderEndpoint({auth, chosen, onBack, onClose}: {
   auth: ProviderAuth;
@@ -871,26 +873,26 @@ function ProviderEndpoint({auth, chosen, onBack, onClose}: {
 
   return (
     <AddProviderBand>
-      <div className="space-y-(--layout-md) px-(--layout-gutter) pb-(--layout-md)">
+      <div className="space-y-(--layout-md) pl-(--layout-gutter) pr-(--layout-md) pb-(--layout-md)">
         <div className="space-y-(--layout-sm)">
           {custom && <>
             <FormLabel label="Provider ID">
-              <Input inputClassName={endpointField} placeholder="my-provider" value={id} autoCapitalize="off" onChange={event => setId(event.target.value)} />
+              <Input inputClassName={providerField} placeholder="my-provider" value={id} autoCapitalize="off" onChange={event => setId(event.target.value)} />
             </FormLabel>
             <FormLabel label="API format">
-              <Select className={`${endpointField} enabled:hover:bg-ink aria-expanded:border-accent-ink`} aria-label="API format" value={style} onValueChange={setStyle} options={[
+              <Select className={`${providerField} enabled:hover:bg-ink aria-expanded:border-accent-ink`} aria-label="API format" value={style} onValueChange={setStyle} options={[
                 {value: 'openai-compatible-chat', label: 'OpenAI Chat Completions'},
                 {value: 'openai-compatible-responses', label: 'OpenAI Responses'},
                 {value: 'anthropic', label: 'Anthropic Messages'},
               ]} />
             </FormLabel>
             <FormLabel label="Model IDs, separated by commas">
-              <Input inputClassName={endpointField} placeholder="org/model, another-model" value={models} autoCapitalize="off" onChange={event => setModels(event.target.value)} />
+              <Input inputClassName={providerField} placeholder="org/model, another-model" value={models} autoCapitalize="off" onChange={event => setModels(event.target.value)} />
             </FormLabel>
           </>}
           <FormLabel label={custom ? 'Base URL' : cloudflare ? 'Cloudflare gateway URL' : `Where ${chosen.label} listens on that machine`}>
             <Input
-              inputClassName={endpointField}
+              inputClassName={providerField}
               id="add-provider-base-url"
               value={baseUrl}
               inputMode="url"

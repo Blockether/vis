@@ -713,3 +713,10 @@ it('outlines all four custom provider fields before entry and highlights focus',
     expect(screen.getByLabelText(label)).toHaveClass('border', 'border-dialog-hint/65', 'focus:border-accent-ink');
   }
 });
+
+it('keeps the masked API key field visible before typing and on focus', () => {
+  render(<ProviderNotice auth={state({ flow: apiKeyFlow('my-gateway') })} provider={provider('my-gateway')} />);
+  const key = screen.getByLabelText('API key');
+  expect(key).toHaveAttribute('type', 'password');
+  expect(key).toHaveClass('border', 'border-dialog-hint/65', 'focus:border-accent-ink');
+});
