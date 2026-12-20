@@ -116,6 +116,79 @@ fn publish(db: &SqliteStore, n: usize) -> i64 {
         .entry_id
 }
 
+// The caller supplies the group and join cursor. Check storage pagination,
+// not how a membership policy chooses either value.
+#[test]
+fn thread_pages_respect_group_and_history_floor() {
+    let db = SqliteStore::memory().unwrap();
+    let before_join = publish(&db, 0);
+    let question = NewCouncilEntry {
+        group_id: Some("g".into()),
+        author_session_id: "publisher".into(),
+        activation_id: "active".into(),
+        source: "host".into(),
+        content: "question".into(),
+        title: Some("topic".into()),
+        reply_required: true,
+        idempotency_key: "question".into(),
+        fingerprint: "question".into(),
+        ..Default::default()
+    };
+    let root = db
+        .council_insert(&question, &["reader".into()], false)
+        .unwrap()
+        .entry
+        .entry_id;
+    let other = publish(&db, 1);
+    let separate = NewCouncilEntry {
+        group_id: Some("other".into()),
+        idempotency_key: "separate".into(),
+        fingerprint: "separate".into(),
+        ..question.clone()
+    };
+    let separate_id = db
+        .council_insert(&separate, &["reader".into()], false)
+        .unwrap()
+        .entry
+        .entry_id;
+    let reply = NewCouncilEntry {
+        author_session_id: "reader".into(),
+        content: "answer".into(),
+        title: None,
+        thread_id: Some(root),
+        reply_to: Some(root),
+        reply_required: false,
+        idempotency_key: "answer".into(),
+        fingerprint: "answer".into(),
+        ..question
+    };
+    let answer = db.council_insert(&reply, &[], false).unwrap().entry;
+    assert_eq!(answer.reply_to, Some(root));
+    let page = |group: &str, thread, after, limit| {
+        let CouncilPage::Entries(rows) =
+            db.council_page(group, thread, false, after, limit).unwrap()
+        else {
+            panic!("expected entries")
+        };
+        rows.into_iter().map(|row| row.entry_id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        page("g", None, 0, 5),
+        [before_join, root, other, answer.entry_id]
+    );
+    assert_eq!(
+        page("g", None, before_join, 5),
+        [root, other, answer.entry_id]
+    );
+    assert!(page("g", Some(before_join), before_join, 1).is_empty());
+    assert_eq!(page("g", Some(root), before_join, 1), [root]);
+    assert_eq!(page("g", Some(root), root, 1), [answer.entry_id]);
+    assert!(page("g", Some(root), answer.entry_id, 1).is_empty());
+    assert_eq!(page("other", None, 0, 5), [separate_id]);
+    assert!(page("other", Some(root), 0, 5).is_empty());
+    assert!(page("g", Some(separate_id), 0, 5).is_empty());
+}
+
 // Independent prefix oracle: a transfer needs uninterrupted authority since
 // enqueue. A new membership must not revive an old ticket.
 fn allowed(prefix: &[Step]) -> bool {
