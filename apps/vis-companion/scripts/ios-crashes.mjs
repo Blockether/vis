@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { inSequence } from './in-sequence.mjs';
 import { fileURLToPath } from 'node:url';
 import { appIdFor, asc, ascToken } from './asc.mjs';
 import { ascCredentials } from './keychain.mjs';
@@ -112,7 +113,7 @@ const collectAscFeedback = async ({ bundleId, cutoff, limit, outDir }) => {
     ...feedbackEntries(screenshotResponse, 'screenshot', cutoff),
   ].sort((a, b) => Date.parse(b.createdDate) - Date.parse(a.createdDate));
 
-  for (const entry of entries) {
+  await inSequence(entries, async (entry) => {
     const stem = feedbackStem(entry);
     entry.files = [];
 
@@ -138,8 +139,8 @@ const collectAscFeedback = async ({ bundleId, cutoff, limit, outDir }) => {
       }
     }
 
-    for (const [index, screenshot] of entry.screenshots.entries()) {
-      if (!screenshot.url) continue;
+    await inSequence(entry.screenshots, async (screenshot, index) => {
+      if (!screenshot.url) return;
       const extension = extname(new URL(screenshot.url).pathname) || '.jpg';
       const name = `${stem}-screenshot-${index + 1}${extension}`;
       try {
@@ -151,8 +152,8 @@ const collectAscFeedback = async ({ bundleId, cutoff, limit, outDir }) => {
           `screenshot ${index + 1}: ${error.message}`,
         ];
       }
-    }
-  }
+    });
+  });
 
   const persisted = entries.map(({ screenshots: _signedUrls, ...entry }) => entry);
   writeJson(join(outDir, 'feedback.json'), persisted);

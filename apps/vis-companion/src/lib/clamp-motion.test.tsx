@@ -41,6 +41,7 @@ describe('useClampMotion', () => {
       played.push(frames);
       return {
         cancel: vi.fn(),
+        removeEventListener: vi.fn(),
         addEventListener: (type: string, listener: () => void) => {
           if (type === 'finish') finish.push(listener);
         },

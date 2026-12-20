@@ -63,3 +63,20 @@ it.each(['paste', 'comment'])('dictates into the selected range of the %s', asyn
   fireEvent.click(submit);
   expect(save).toHaveBeenCalledWith('one three');
 });
+
+it('opens a native dialog inside the session and leaves dismissal to its owner', () => {
+  const close = vi.fn();
+  render(<PasteEditor paste={paste} onSave={vi.fn()} onDismiss={close} />);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toBeInstanceOf(HTMLDialogElement);
+  expect(dialog).toHaveAttribute('open');
+  const field = screen.getByRole('textbox');
+  expect(field).toHaveFocus();
+  fireEvent.mouseDown(field);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+  expect(dialog).toHaveAttribute('open');
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss paste editor' }));
+  expect(close).toHaveBeenCalledTimes(2);
+});

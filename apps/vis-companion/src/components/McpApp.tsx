@@ -127,13 +127,13 @@ export function McpAppFrame({
         style={mode === 'inline' ? { height } : undefined}
       />
       {consent && (
-        <div role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-(--layout-gap) border-t border-edge-strong px-(--layout-sm) py-(--layout-compact)">
+        <dialog open role="alertdialog" aria-label="The app wants to send a message" className="flex min-w-0 flex-wrap items-center gap-(--layout-gap) border-t border-edge-strong px-(--layout-sm) py-(--layout-compact)">
           <span className="min-w-0 flex-1 truncate face-app type-detail text-muted" title={consent.text}>
             Send “{consent.text}”?
           </span>
           <Button variant="link" onClick={() => consent.decide(true)}>Send</Button>
           <Button variant="link" onClick={() => consent.decide(false)}>Deny</Button>
-        </div>
+        </dialog>
       )}
     </div>
   );

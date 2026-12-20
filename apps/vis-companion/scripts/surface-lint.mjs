@@ -4,8 +4,7 @@
 // The app is flat. Structure uses 1px `edge` lines, controls use 1px `field-edge`,
 // a selected thing is filled, and only a floating layer casts `shadow-float`.
 // This check fails on the utilities that broke that rule before: soft shadows,
-// 2px and 4px borders and rounded corners. A line that must keep one (a camera
-// viewfinder) ends with the comment `surface-lint: allow <reason>`.
+// 2px and 4px borders and rounded corners.
 import { readFile, glob } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
@@ -28,7 +27,6 @@ function lineOf(source, index) {
 
 async function lintFile(file) {
   const source = await readFile(file, 'utf8');
-  const lines = source.split('\n');
   for (const match of source.matchAll(LEXEME)) {
     if (!match[2]) continue;
     const literal = match[2].slice(1, -1).replace(/\$\{/g, ' ').replace(/}/g, ' ');
@@ -39,7 +37,6 @@ async function lintFile(file) {
       const rule = FORBIDDEN.find(([pattern]) => pattern.test(utility));
       if (!rule) continue;
       const line = lineOf(source, match.index + match[2].indexOf(token));
-      if (lines[line - 1].includes('surface-lint: allow')) continue;
       failures.push(`${path.relative(ROOT, file)}:${line}: \`${token}\`: ${rule[1]}`);
     }
   }

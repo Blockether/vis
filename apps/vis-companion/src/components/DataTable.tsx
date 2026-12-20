@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useId, useMemo, useState } from 'react';
 import { useFitRows, type ListGeometry } from '../lib/fit-rows';
 import { CheckIcon, SortIcon } from './icons';
 import { Button } from '@/components/ui/button';
@@ -31,23 +31,22 @@ type Cell = { row: number; col: number } | null;
 const SHEET_FIT: ListGeometry = { row: ROW_H, chrome: HEAD_H, fraction: VIEW_FRACTION, min: 4 };
 
 /** Sheet metrics: the `Fit` page size, and whether it really scrolls sideways. */
-function useSheet(): [{ rows: number; overflowX: boolean }, (node: HTMLDivElement | null) => void] {
+function useSheet() {
   // The page is the SCREEN's answer (`lib/fit-rows`); this observer is asked one
   // thing only — whether the grid runs off its own box sideways.
   const rows = useFitRows(SHEET_FIT);
   const [overflowX, setOverflowX] = useState(false);
-  const observer = useRef<ResizeObserver | null>(null);
-  const ref = useCallback((node: HTMLDivElement | null) => {
-    observer.current?.disconnect();
-    observer.current = null;
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
     if (!node) return;
     const measure = () => setOverflowX(node.scrollWidth > node.clientWidth + 1);
     const ro = new ResizeObserver(measure);
     ro.observe(node);
-    observer.current = ro;
     measure();
+    return () => ro.disconnect();
   }, []);
-  return [{ rows, overflowX }, ref];
+  return [{ rows, overflowX }, ref] as const;
 }
 
 function TableHead({ header, aligns, sort, toggleSort, toggleAll, hasSelection }: {
@@ -367,6 +366,11 @@ export const DataTable = memo(function DataTable({
             role="grid"
             tabIndex={0}
             onKeyDown={onKey}
+            onClick={(event) => {
+              if (!(event.target instanceof Element)) return;
+              const target = event.target.closest<HTMLElement>('td[data-cell-row]');
+              if (target) toggleCell(Number(target.dataset.cellRow), Number(target.dataset.cellCol));
+            }}
             aria-label={label}
             aria-rowcount={ordered.length + 1}
             aria-colcount={header.length + 1}
@@ -409,7 +413,8 @@ export const DataTable = memo(function DataTable({
                         <td
                           key={index}
                           id={cellId(row.key, index)}
-                          onClick={() => toggleCell(row.key, index)}
+                          data-cell-row={row.key}
+                          data-cell-col={index}
                           className={`${BODY_CELL} ${index > 0 ? COLUMN_RULE : ''} ${
                             here ? 'bg-panel-2 ring-2 ring-accent ring-inset' : ''
                           }`}

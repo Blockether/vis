@@ -68,11 +68,10 @@ pub fn proxy_browser_available() -> bool {
     cfg!(any(not(target_os = "macos"), feature = "macos-proxy"))
 }
 
-/// Open `url` in the browser window, through the gateway proxy for the allowed domains.
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn proxy_browser_open(
-    app: tauri::AppHandle,
+/// The desktop command receives the same options as the phone plugin.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyBrowserOptions {
     url: String,
     proxy_host: String,
     proxy_port: u16,
@@ -80,9 +79,25 @@ pub async fn proxy_browser_open(
     allowed_domains: Vec<String>,
     denied_domains: Vec<String>,
     ports: Vec<u16>,
+}
+
+/// Open `url` in the browser window, through the gateway proxy for the allowed domains.
+#[tauri::command]
+pub async fn proxy_browser_open(
+    app: tauri::AppHandle,
+    options: ProxyBrowserOptions,
 ) -> Result<(), String> {
     use tauri::Manager;
 
+    let ProxyBrowserOptions {
+        url,
+        proxy_host,
+        proxy_port,
+        token,
+        allowed_domains,
+        denied_domains,
+        ports,
+    } = options;
     if !proxy_browser_available() {
         return Err("This build cannot send a window through a proxy.".into());
     }

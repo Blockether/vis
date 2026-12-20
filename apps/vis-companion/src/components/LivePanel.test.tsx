@@ -2,11 +2,11 @@
 // Live views outside the transcript: inputs and cards, and the side panel.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LIVE_CHANGE_DEBOUNCE_MS, LiveView as LiveViews, LiveViewPanel } from './LiveView';
+import { LiveView as LiveViews, LiveViewPanel } from './LiveView';
 import { LivePanel, ResizablePanel } from './LivePanel';
 import { initialPanelWidth } from './panel-width';
 import type { GatewayClient } from '../lib/gateway';
-import { liveInputNodes, liveViewFromWire, livePlacement, type LiveView } from '../lib/live-view';
+import { LIVE_CHANGE_DEBOUNCE_MS, liveInputNodes, liveViewFromWire, livePlacement, type LiveView } from '../lib/live-view';
 
 afterEach(() => {
   cleanup();

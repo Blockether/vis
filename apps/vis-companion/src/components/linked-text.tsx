@@ -152,7 +152,7 @@ export function WebLink({
  */
 export function LinkedText({ text, openPath }: { text: string; openPath: OpenPath | null }) {
   const occurrences = new Map<string, number>();
-  return messageLinkParts(text).map((part) => {
+  const links = messageLinkParts(text).map((part) => {
     if (typeof part === "string") return part;
     const occurrence = occurrences.get(part.url) ?? 0;
     occurrences.set(part.url, occurrence + 1);
@@ -168,4 +168,5 @@ export function LinkedText({ text, openPath }: { text: string; openPath: OpenPat
     }
     return <WebLink key={key} href={part.url} label={part.url} isShortened={false} />;
   });
+  return <>{links}</>;
 }

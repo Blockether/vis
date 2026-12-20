@@ -161,6 +161,11 @@ function ItemMedia({ media }: { media: LiveCanvasMedia }) {
   return <MediaPlayer key={JSON.stringify([media.kind, media.url])} media={media} />;
 }
 
+function startPlayback(player: HTMLMediaElement | null) {
+  // If the device blocks playback, the native controls stay available.
+  if (player?.paused) void player.play()?.catch(() => undefined);
+}
+
 function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
   const [isStarted, setIsStarted] = useState(false);
   const isVideo = media.kind === 'video';
@@ -173,11 +178,11 @@ function MediaPlayer({ media }: { media: LiveCanvasMedia }) {
         aria-label={media.alt}
         className={cn('block', frame)}
         controls
-        autoPlay
+        ref={startPlayback}
         playsInline
       />
     ) : (
-      <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={cn('block', frame)} controls autoPlay />
+      <audio data-canvas-control="" src={media.url} aria-label={media.alt} className={cn('block', frame)} controls ref={startPlayback} />
     );
   }
   const playFrame = cn(frame, isVideo ? 'justify-center text-media-overlay' : ['gap-(--layout-gap) px-(--layout-sm)', TEXT]);

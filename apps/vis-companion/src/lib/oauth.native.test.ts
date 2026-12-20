@@ -123,9 +123,14 @@ it('never binds for device/API-key flows or non-loopback redirects', () => {
     expect(clientAuthFlow(other, remote).callback_mode).not.toBe('loopback');
   }
 });
-it('fails closed before opening when the authorization URL substitutes a different redirect', async () => {
+it.each([
+  ['substitutes a different redirect', 'redirect_uri', 'http://10.0.0.5/callback'],
+  ['repeats the redirect', 'redirect_uri', redirect],
+  ['repeats the state', 'state', 'test-state'],
+])('fails closed before opening when the authorization URL %s', async (_label, field, value) => {
   const url = new URL(flow.url!);
-  url.searchParams.set('redirect_uri', 'http://10.0.0.5/callback');
+  if (value !== redirect && field === 'redirect_uri') url.searchParams.delete(field);
+  url.searchParams.append(field, value);
   const client = transport();
   const verdict = vi.fn();
   const watcher = watchAuth(

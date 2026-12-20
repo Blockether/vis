@@ -2,6 +2,8 @@ import { testTitle, type ActivityRow } from './activity';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { IterationAttachment, TranscriptForm } from './types';
 
+const testNames = new Intl.ListFormat('en');
+
 // Only a standalone heading can leave the folded summary. Keep the last
 // complete heading while the next paragraph streams in.
 function summaryHeading(text: string): string {
@@ -112,7 +114,7 @@ export function digestCaption(
   if (!title && row && testTitle(row)) {
     const active = rows.filter((item) => item.state === 'running');
     const tests = [...new Set((active.length ? active : rows).map(testTitle).filter((test): test is string => Boolean(test)))];
-    return { icon: 'terminal', title: 'Testing ' + new Intl.ListFormat('en').format(tests) };
+    return { icon: 'terminal', title: 'Testing ' + testNames.format(tests) };
   }
   const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');

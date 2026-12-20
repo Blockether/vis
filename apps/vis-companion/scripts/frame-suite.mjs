@@ -120,7 +120,7 @@ async function findCheckpoints(page, legacy) {
       await page.keyboard.press('Escape');
     } else {
       await section.getByRole('button').first().click();
-      await page.waitForFunction((id) => !document.querySelector('[role="dialog"]') &&
+      await page.waitForFunction((id) => !document.querySelector('dialog[open], [role="dialog"]') &&
         [...document.querySelectorAll('[data-turn-id]')].some((node) => node.dataset.turnId === id), expected);
       await page.waitForTimeout(600);
     }

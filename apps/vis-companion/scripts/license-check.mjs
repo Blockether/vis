@@ -45,7 +45,9 @@ function files(root, dir = root) {
 
 // Use only the global project allowlist, not Cargo's crate-specific exceptions.
 const policy = readFileSync(join(app, '../../deny.toml'), 'utf8');
-const allowed = new Set([...policy.match(/\[licenses\][\s\S]*?^allow = \[([^\]]+)\]/m)[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+const section = policy.match(/\[licenses\][\s\S]*?^allow = \[([^\]]+)\]/m);
+if (!section) throw new Error('Missing license allow list');
+const allowed = new Set([...section[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]));
 
 export function permitted(expression) {
   if (!text(expression)) return false;

@@ -36,6 +36,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { inSequence } from './in-sequence.mjs';
 import { fileURLToPath } from 'node:url';
 import { appIdFor, asc, ascToken, waitForBuild } from './asc.mjs';
 import { ascCredentials } from './keychain.mjs';
@@ -321,8 +322,9 @@ export const distribute = async ({
     // Public was on 0.1.32 (build 3774).
     const everyGroup =
       (await api('GET', `/v1/betaGroups?filter[app]=${appId}&limit=200`))?.data ?? [];
-    for (const id of linkTargets(everyGroup, grp.id)) {
-      const name = everyGroup.find((g) => g.id === id)?.attributes?.name ?? id;
+    const names = new Map(everyGroup.map((group) => [group.id, group.attributes?.name]));
+    await inSequence(linkTargets(everyGroup, grp.id), async (id) => {
+      const name = names.get(id) ?? id;
       // Linking is idempotent server-side, but a duplicate POST still 409s on some paths.
       try {
         await api('POST', `/v1/betaGroups/${id}/relationships/builds`, {
@@ -333,7 +335,7 @@ export const distribute = async ({
         if (!isDuplicate(err)) throw err;
         log(`build ${build} was already in "${name}"`);
       }
-    }
+    });
 
     const fresh = await api('GET', `/v1/betaGroups/${grp.id}`);
     return {

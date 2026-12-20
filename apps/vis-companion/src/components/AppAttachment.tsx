@@ -45,7 +45,7 @@ import { DialogContent, DialogHeader, Dialog, DialogPaneHeader } from '@/compone
 import { Item } from '@/components/ui/item';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
-import { closeWith } from '@/components/ui/layers';
+import { closeWith, DIALOG_SELECTOR } from '@/components/ui/layers';
 import { Text } from '@/components/ui/text';
 import { type AppViewState, AppRevealContext, useAppView, SessionAppViewsContext, SessionAppsReadContext } from './app-view';
 export type { AppViewState } from './app-view';
@@ -380,7 +380,7 @@ export function AppSurface({
       // transcript, only a focus inside the app gives it the key, so the page keeps
       // its scroll keys and two open apps never share one press.
       const target = event.target;
-      const frame = surface.current?.closest(isFramed ? '[data-app-frame]' : '[role="dialog"]') ?? null;
+      const frame = surface.current?.closest(isFramed ? '[data-app-frame]' : DIALOG_SELECTOR) ?? null;
       if (isFramed ? !(target instanceof Node && frame?.contains(target)) : !isAppKeyTarget(target, frame, opener.current))
         return;
       // Enter and Space on a focused control press that control, as they always do.
@@ -709,6 +709,8 @@ function AppBody({
   return (
     <div
       ref={attachSurface}
+      role="group"
+      aria-label="App content"
       tabIndex={-1}
       className={`min-w-0 focus:outline-none ${isInline ? '' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain'}`}
       data-app-surface={viewId}

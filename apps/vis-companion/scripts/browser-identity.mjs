@@ -12,8 +12,9 @@ const origins = ['https://client.invalid', 'https://other.invalid'];
 async function open(page, origin) {
   await page.goto(`${origin}/`);
   await page.evaluate(async () => {
-    const storage = await import('/store.js');
-    const module = await WebAssembly.compile(await (await fetch('/client.wasm')).arrayBuffer());
+    const [storage, response] = await Promise.all([import('/store.js'), fetch('/client.wasm')]);
+    if (!response.ok) throw new Error(`Client failed: ${response.status}`);
+    const module = await WebAssembly.compile(await response.arrayBuffer());
     let input;
     let output;
     const bytes = (ptr, size) => new Uint8Array(instance.exports.memory.buffer, ptr, size);
@@ -74,8 +75,9 @@ async function probe(engine) {
     const [page, other] = pages;
     assert.equal(await page.evaluate(() => load()), null);
     const attempts = await Promise.allSettled(pages.map(tab => tab.evaluate(() => enroll())));
-    assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
-    const first = attempts.find(result => result.status === 'fulfilled').value;
+    const enrolled = attempts.filter(result => result.status === 'fulfilled');
+    assert.equal(enrolled.length, 1);
+    const [{ value: first }] = enrolled;
     assert.equal(first.length, 32);
     await open(page, origins[0]);
     assert.deepEqual(await page.evaluate(() => load()), first);

@@ -1,3 +1,4 @@
+import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
 import { TraceGrowthContext } from './trace-growth';
 import { flushSync } from 'react-dom';
@@ -3427,7 +3428,7 @@ function useDeliveredPictures(
   useEffect(() => {
     if (!client || !sid || !tid || expected === 0) return undefined;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timer = createTimer();
     const read = async (attempt: number) => {
       const rows = await client
         .fetchTurnAttachments(sid, tid, controller.signal)
@@ -3438,12 +3439,12 @@ function useDeliveredPictures(
         .filter((att) => (att.source ?? 'user') === 'user' && att.media_type.startsWith('image/'));
       if (found.length > 0) setPictures(found);
       if (found.length < expected && attempt + 1 < DELIVERED_PICTURE_READS)
-        timer = setTimeout(() => void read(attempt + 1), 1000 * (attempt + 1));
+        timer.schedule(() => void read(attempt + 1), 1000 * (attempt + 1));
     };
     void read(0);
     return () => {
       controller.abort();
-      if (timer !== undefined) clearTimeout(timer);
+      timer.cancel();
     };
   }, [client, sid, tid, expected]);
   return pictures;
@@ -3741,7 +3742,6 @@ const TraceSegment = memo(function TraceSegment({
   appViews,
   settled,
 }: TraceSegmentProps) {
-  'use no memo'; // The comparator and useMemo cache the derived data.
 
   const [open, setOpen] = useChunkDisclosure(`trace:${segment.key}`);
   // The running turn is never skipped, so without this each resize lays out and paints
@@ -4858,6 +4858,24 @@ function rememberSkips(box: Element): void {
   }
 }
 
+function observeTurnContent(box: HTMLElement, unarm: () => void) {
+  // Attributes are left out on purpose: arming writes two of this box's
+  // own, and a turn nobody is painting is a turn nobody can toggle. A
+  // picture that finishes loading mutates no DOM at all, so its `load`
+  // is caught on the way through instead.
+  const content = new MutationObserver(unarm);
+  content.observe(box, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
+  box.addEventListener('load', unarm, true);
+  return () => {
+    content.disconnect();
+    box.removeEventListener('load', unarm, true);
+  };
+}
+
 function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
   const ref = useRef<HTMLElement | null>(null);
 
@@ -4873,8 +4891,8 @@ function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
     let seen: (Size & { at: number }) | null = null;
     /** The width reported under an ARMED skip while it was still moving, and when. */
     let moving: { width: number; at: number } | null = null;
-    let recheck: number | null = null;
-    let content: MutationObserver | null = null;
+    const recheck = createTimer();
+    let stopWatching: (() => void) | null = null;
 
     /** True while this turn is within a screenful of what the reader sees. */
     let near = false;
@@ -4884,17 +4902,15 @@ function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
 
     /** Look again after the quiet period: nothing else will report stillness. */
     const soon = () => {
-      if (recheck !== null || typeof window === 'undefined') return;
-      recheck = window.setTimeout(() => {
-        recheck = null;
+      if (recheck.pending || typeof window === 'undefined') return;
+      recheck.schedule(() => {
         scheduleBoxes([box]);
       }, PAINT_SKIP_QUIET_MS);
     };
 
     const unwatch = () => {
-      content?.disconnect();
-      content = null;
-      box.removeEventListener('load', unarm, true);
+      stopWatching?.();
+      stopWatching = null;
     };
 
     const drop = () => {
@@ -4915,18 +4931,8 @@ function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
     };
 
     const watchContent = () => {
-      if (content || typeof MutationObserver === 'undefined') return;
-      // Attributes are left out on purpose: arming writes two of this box's
-      // own, and a turn nobody is painting is a turn nobody can toggle. A
-      // picture that finishes loading mutates no DOM at all, so its `load`
-      // is caught on the way through instead.
-      content = new MutationObserver(unarm);
-      content.observe(box, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-      });
-      box.addEventListener('load', unarm, true);
+      if (stopWatching || typeof MutationObserver === 'undefined') return;
+      stopWatching = observeTurnContent(box, unarm);
     };
 
     if (live) {
@@ -5029,7 +5035,7 @@ function useMeasuredPaintSkip(live: boolean, memoryKey?: string) {
     const stop = observeBox(box, measure);
     scheduleBoxes([box]);
     return () => {
-      if (recheck !== null && typeof window !== 'undefined') window.clearTimeout(recheck);
+      recheck.cancel();
       stop();
       unwatchNear();
       drop();
@@ -5484,7 +5490,6 @@ function TurnTrace(props: TurnTraceProps) {
 }
 
 function WindowedTurnTrace({ turn, searching, ...props }: TurnTraceProps) {
-  'use no memo'; // Keep history state, not a render cache for every trace.
 
   // A trace that an earlier visit read paints the whole turn at once, so the turn never grows in view.
   const [history, setHistory] = useState(() =>
@@ -6303,7 +6308,6 @@ function UserMessageParts({
   sid?: string;
   turnId?: string;
 }) {
-  'use no memo'; // Plain requests need no cache of the intermediate render data.
 
   const openPath = useOpenPath();
   // A composer marker such as `[IMAGE #1]` becomes the chip of the picture it names, in place.
@@ -6867,7 +6871,6 @@ type UserMessageProps = {
  * bytes: on 2 000 turns those hooks were a tenth of the fibers and state of a turn.
  */
 export const UserMessage = memo(function UserMessage(props: UserMessageProps) {
-  'use no memo'; // UserMessage is already memoized by its props.
 
   const { children, attachments, position, createdAt, sid, turnId } = props;
   const hasUserAttachments = attachments?.some((a) => (a.source ?? 'user') === 'user') ?? false;
@@ -6893,7 +6896,6 @@ function RichUserMessage({
   sid,
   turnId,
 }: UserMessageProps) {
-  'use no memo'; // UserMessage is already memoized by its props.
 
   const parts = parseUserMessage(children);
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');

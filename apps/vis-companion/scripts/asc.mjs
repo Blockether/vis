@@ -8,6 +8,7 @@
 // `asc` a MINT (`() => ascToken(credentials)`) so any attempt can sign a fresh JWT.
 
 import { createPrivateKey, sign as cryptoSign } from 'node:crypto';
+import { storeResponse } from './store-response.mjs';
 
 const base64url = (buf) =>
   Buffer.from(buf).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -47,15 +48,6 @@ const BACKOFF_MS = [1_000, 4_000, 10_000];
 const RETRYABLE = new Set([401, 408, 425, 429, 500, 502, 503, 504]);
 const RETRY_AFTER_CAP_MS = 60_000;
 
-/** Apple's edge answers some 5xx with an HTML page; its status is then the only fact in it. */
-const parseJson = (text) => {
-  try {
-    return text ? JSON.parse(text) : {};
-  } catch {
-    return {};
-  }
-};
-
 /** How long Apple asked us to wait, when it bothered to say. */
 const retryAfterMs = (res) => {
   const seconds = Number(res.headers?.get?.('retry-after'));
@@ -67,9 +59,8 @@ const retryAfterMs = (res) => {
 /** One round trip. Transport failure and non-2xx come back as DATA, so the loop can decide. */
 const attempt = async (mint, method, path, body) => {
   let res;
-  let text;
   try {
-    res = await fetch(`${API}${path}`, {
+    res = await storeResponse(`${API}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${mint()}`,
@@ -77,7 +68,7 @@ const attempt = async (mint, method, path, body) => {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    text = await res.text();
+    if (res.ok) return { json: res.json };
   } catch (cause) {
     // `fetch` throws only for the transport itself — DNS, TLS, a socket that went away.
     const code = cause.cause?.code ? ` (${cause.cause.code})` : '';
@@ -85,8 +76,7 @@ const attempt = async (mint, method, path, body) => {
     err.cause = cause;
     return { err, retryable: true };
   }
-  const json = parseJson(text);
-  if (res.ok) return { json };
+  const { json, text } = res;
   const detail =
     json.errors?.map((e) => `${e.title}: ${e.detail}`).join('; ') ||
     text.trim().slice(0, 200) ||

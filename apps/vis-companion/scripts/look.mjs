@@ -54,9 +54,10 @@ try {
   const known = await list.evaluate(() => window.__lookScenes ?? []);
   await list.close();
   step('list');
+  const available = new Set(known);
   const scenes = positionals.length ? positionals : known;
   for (const scene of scenes) {
-    if (!known.includes(scene)) throw new Error(`Unknown scene ${scene}. Scenes: ${known.join(', ')}`);
+    if (!available.has(scene)) throw new Error(`Unknown scene ${scene}. Scenes: ${known.join(', ')}`);
   }
   const shoot = async ([device, theme]) => {
     const context = await browser.newContext(DEVICES[device]);

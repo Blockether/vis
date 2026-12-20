@@ -557,7 +557,7 @@ function useCardMeasurements({ readWorld, setMeasures, node, flow }: {
   node: LiveCanvasNode;
   flow: ReturnType<typeof canvasFlow>;
 }) {
-  const sizes = useRef<{ observer: ResizeObserver; bodies: Set<HTMLElement> } | null>(null);
+  const sizes = useRef<((bodies: Set<HTMLElement>) => void) | null>(null);
   const measureCards = useCallback(() => {
     const cards = readWorld()?.querySelectorAll<HTMLElement>('[data-canvas-card]') ?? [];
     const bodies = new Set<HTMLElement>();
@@ -575,12 +575,7 @@ function useCardMeasurements({ readWorld, setMeasures, node, flow }: {
         ...(caption ? { caption: caption.offsetHeight } : {}),
       });
     }
-    const watch = sizes.current;
-    if (watch) {
-      for (const body of watch.bodies) if (!bodies.has(body)) watch.observer.unobserve(body);
-      for (const body of bodies) if (!watch.bodies.has(body)) watch.observer.observe(body);
-      watch.bodies = bodies;
-    }
+    sizes.current?.(bodies);
     setMeasures((held) => {
       const isSame =
         next.size === held.size &&
@@ -593,10 +588,15 @@ function useCardMeasurements({ readWorld, setMeasures, node, flow }: {
   }, [readWorld, setMeasures]);
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
-    const watch = { observer: new ResizeObserver(() => measureCards()), bodies: new Set<HTMLElement>() };
-    sizes.current = watch;
+    const observer = new ResizeObserver(() => measureCards());
+    let watched = new Set<HTMLElement>();
+    sizes.current = (bodies) => {
+      for (const body of watched) if (!bodies.has(body)) observer.unobserve(body);
+      for (const body of bodies) if (!watched.has(body)) observer.observe(body);
+      watched = bodies;
+    };
     return () => {
-      watch.observer.disconnect();
+      observer.disconnect();
       sizes.current = null;
     };
   }, [measureCards]);

@@ -5,6 +5,7 @@
 // we send it on every request. A 401 surfaces as GatewayError so the UI can
 // prompt a re-pair.
 
+import { ObjectUrl } from './object-url';
 import { hasPasteFence } from './paste';
 import { getSpeechPrefs } from './storage';
 import { privateLinkRoute, type PrivateLinkRoute, type ProxyAnswer } from './private-links';
@@ -2118,14 +2119,12 @@ function attachmentPayloadBlob(attachment: InlineAttachmentPayload): Blob {
   return new Blob([bytes], { type: attachment.media_type });
 }
 
-type AttachmentSource = { blob: Blob; url: string };
-
 // Older gateways stored WAV recordings as binary files, including in the device cache.
-async function playableSource(blob: Blob): Promise<AttachmentSource> {
+async function playableSource(blob: Blob): Promise<ObjectUrl> {
   if ((!blob.type || blob.type === 'application/octet-stream') && hasWaveHeader(await blob.slice(0, 12).arrayBuffer())) {
     blob = blob.slice(0, blob.size, 'audio/wav');
   }
-  return { blob, url: URL.createObjectURL(blob) };
+  return new ObjectUrl(blob);
 }
 
 export type SessionAppLauncher = {
@@ -2188,7 +2187,7 @@ export class GatewayClient {
   // (session, iteration, index) → the produced artifact's downloaded Blob and its
   // object URL. Text readers consume the Blob directly; media elements consume the
   // URL. One source owns both so neither path downloads or re-reads the other.
-  private readonly attachmentSources = new Map<string, Promise<AttachmentSource>>();
+  private readonly attachmentSources = new Map<string, Promise<ObjectUrl>>();
   // What each of those rows actually COSTS, learned when its bytes land. A bound
   // counted in entries alone cannot tell 24 thumbnails from 24 video clips.
   private readonly attachmentSizes = new Map<string, number>();
@@ -6595,7 +6594,7 @@ export class GatewayClient {
     sid: string,
     iterationId: string,
     index: number,
-  ): Promise<AttachmentSource> {
+  ): Promise<ObjectUrl> {
     const key = GatewayClient.attachmentKey(sid, iterationId, index);
     const cached = this.attachmentSources.get(key);
     if (cached) {
@@ -6810,7 +6809,7 @@ export class GatewayClient {
       const stale = this.attachmentSources.get(key);
       this.attachmentSources.delete(key);
       this.attachmentSizes.delete(key);
-      void stale?.then((source) => URL.revokeObjectURL(source.url)).catch(() => undefined);
+      void stale?.then((source) => source.dispose()).catch(() => undefined);
     }
   }
 

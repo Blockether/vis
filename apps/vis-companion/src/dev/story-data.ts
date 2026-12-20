@@ -31,6 +31,7 @@ import type { PendingAttachment } from '../lib/attachments';
 import { GatewayClient, type SessionMatch } from '../lib/gateway';
 import type { SessionSubscriptionHub } from '../lib/subscriptions';
 import { liveViewFromWire, type LiveView } from '../lib/live-view';
+import STORY_DOC_HTML from './story-coverage.html?raw';
 import liveViewWire from '../lib/live-view.fixture.json';
 import livePrimitivesWire from '../../../../contract/fixtures/live-primitives.json';
 import { createComposerPaste, type ComposerPaste } from '../lib/paste';
@@ -157,8 +158,8 @@ export const ACTIVITY_SETTLED = projection({
           text: 'src/components/ui.tsx',
           lines: [
             { kind: 'header', text: 'src/components/ui.tsx' },
-            { kind: 'deletion', text: "  const face = 'rounded-none';" },
-            { kind: 'addition', text: "  const face = 'rounded-control';" },
+            { kind: 'deletion', text: "  const face = 'bg-page';" },
+            { kind: 'addition', text: "  const face = 'bg-result';" },
           ],
           additions: 1,
           deletions: 1,
@@ -275,7 +276,7 @@ export const ACTIVITY_CHRONOLOGY = projection({
             { kind: 'deletion', text: '  className="border-t border-code-edge bg-result"' },
             {
               kind: 'addition',
-              text: '  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-1.5"',
+              text: '  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-(--layout-gap)"',
             },
             { kind: 'addition', text: '  data-activity-row={row.id}' },
           ],
@@ -1414,27 +1415,6 @@ export const STORY_DEVICE_AUTH: ProviderAuth = {
  * so the story draws the quarantine itself — the sandbox, the paper, the fitted
  * box — and two frames of it compare.
  */
-const STORY_DOC_HTML = [
-  '<!doctype html>',
-  '<meta charset="utf-8">',
-  '<title>Coverage report</title>',
-  '<style>',
-  '  body { font: 14px ui-monospace, monospace; margin: 24px; color: #1c1c1c; }',
-  '  h1 { font-size: 18px; margin: 0 0 12px; }',
-  '  table { border-collapse: collapse; width: 100%; }',
-  '  th, td { border-bottom: 1px solid #d8d8d8; padding: 6px 8px; text-align: left; }',
-  '  td.n { text-align: right; font-variant-numeric: tabular-nums; }',
-  '</style>',
-  '<h1>Coverage &mdash; apps/vis-companion</h1>',
-  '<table>',
-  '  <tr><th>file</th><th>lines</th><th>covered</th></tr>',
-  '  <tr><td>src/components/ui.tsx</td><td class="n">2412</td><td class="n">98%</td></tr>',
-  '  <tr><td>src/screens/SessionScreen.tsx</td><td class="n">6412</td><td class="n">91%</td></tr>',
-  '  <tr><td>src/lib/live-view.ts</td><td class="n">318</td><td class="n">100%</td></tr>',
-  '</table>',
-  '<p><a href="https://example.org/coverage">Full report</a></p>',
-].join('\n');
-
 export const STORY_DOC_URL = `data:text/html;charset=utf-8,${encodeURIComponent(STORY_DOC_HTML)}`;
 
 /** A client-shaped value for views whose shown state performs no gateway operation. */
@@ -2593,7 +2573,16 @@ export function storySettingsFetch(populated = false): typeof fetch {
     if (url.pathname === '/v1/mcp/servers') body = { servers };
     const enable = url.pathname.match(/^\/v1\/mcp\/servers\/([^/]+)\/actions\/enable$/);
     if (enable && init?.method === 'POST') {
-      const { enabled } = JSON.parse(String(init.body));
+      let enabled: boolean;
+      try {
+        const payload: unknown = JSON.parse(String(init.body));
+        if (!payload || typeof payload !== 'object' || !('enabled' in payload) || typeof payload.enabled !== 'boolean') {
+          return new Response(null, { status: 400 });
+        }
+        enabled = payload.enabled;
+      } catch {
+        return new Response(null, { status: 400 });
+      }
       servers = servers.map((server) =>
         server.name === decodeURIComponent(enable[1]) ? { ...server, enabled } : server,
       );

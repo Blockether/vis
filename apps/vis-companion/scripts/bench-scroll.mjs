@@ -64,8 +64,9 @@ export async function probeFastScroll(page, cdp, transcript, viewport, { reportO
     const canvas = new OffscreenCanvas(144, 160);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const result = {};
-    for (const [index, { phase, data }] of frames.entries()) {
-      const image = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${data}`)).blob());
+    await Array.fromAsync(frames, async ({ phase, data }, index) => {
+      const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
       const x = image.width / viewport.width;
       const y = image.height / viewport.height;
       // Stay inside the transcript, away from sticky controls and its scrollbar.
@@ -90,7 +91,7 @@ export async function probeFastScroll(page, cdp, transcript, viewport, { reportO
       if (ink <= 3) entry.blank.push(index);
       // The dense fixture has no gap spanning 70% of the crop.
       if (longest >= 112) entry.band.push(index);
-    }
+    });
     return result;
   }, { frames, box, viewport });
   console.error('Transcript scroll frames:', JSON.stringify(summary));

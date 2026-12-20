@@ -4,7 +4,7 @@
  * `draft` action. Without an app the threads are read only.
  */
 
-import { Fragment, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
 import type { AppActionResult, AppActionStatus } from '../lib/app-actions';
@@ -1194,6 +1194,16 @@ function useDiffSelection(nodeId: string, sourceFiles: Parameters<typeof lineOrd
   const drag = useRef<LineDrag | null>(null);
   // The click that follows a press is part of the drag, not a second action.
   const isClickSkipped = useRef(false);
+  const clickTimer = useRef<number | undefined>(undefined);
+  const skipClick = useCallback(() => {
+    window.clearTimeout(clickTimer.current);
+    isClickSkipped.current = true;
+    clickTimer.current = window.setTimeout(() => {
+      isClickSkipped.current = false;
+    });
+  }, []);
+  // The pending click outlives the drag listeners.
+  useEffect(() => () => window.clearTimeout(clickTimer.current), []);
   const [isDragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -1216,10 +1226,7 @@ function useDiffSelection(nodeId: string, sourceFiles: Parameters<typeof lineOrd
       const range = anchorRange(held.pivot, lineAt(event, held) ?? held.current, orders);
       setSelected(range);
       if (held.kind === 'comment') setOpened(range);
-      isClickSkipped.current = true;
-      setTimeout(() => {
-        isClickSkipped.current = false;
-      });
+      skipClick();
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', end);
@@ -1229,7 +1236,7 @@ function useDiffSelection(nodeId: string, sourceFiles: Parameters<typeof lineOrd
       document.removeEventListener('pointerup', end);
       document.removeEventListener('pointercancel', end);
     };
-  }, [isDragging, setSelected, setOpened, orders]);
+  }, [isDragging, setSelected, setOpened, orders, skipClick]);
 
   const press = (line: AppDiffLine, kind: LineDrag['kind'], event: ReactPointerEvent) => {
     event.preventDefault();
@@ -1321,6 +1328,8 @@ export function DiffNodeView({ node, heading, actions, commands }: DiffNodeViewP
   return (
     <div
       ref={container}
+      role="region"
+      aria-label="File differences"
       tabIndex={0}
       className="app-diff min-w-0 space-y-(--layout-md) app-focus-ring"
       data-wrap={wrap}

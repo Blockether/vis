@@ -23,7 +23,9 @@ async function probe(engine) {
     await page.goto(origin);
     const result = await page.evaluate(async () => {
       if (!globalThis.isSecureContext) throw new Error('Expected secure context');
-      const module = await WebAssembly.compile(await (await fetch('/probe.wasm')).arrayBuffer());
+      const response = await fetch('/probe.wasm');
+      if (!response.ok) throw new Error(`Probe failed: ${response.status}`);
+      const module = await WebAssembly.compile(await response.arrayBuffer());
       let calls = 0;
       let source;
       function random(ptr, len) {

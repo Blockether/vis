@@ -81,7 +81,8 @@ try {
       if (state === 'expanded') {
         await page.waitForSelector('[role="tabpanel"] [data-code-body]');
       }
-      const boxes = await page.evaluate((notes) => {
+      const boxes = await page.evaluate((texts) => {
+        const notes = new Set(texts);
         const boxes = [];
         const ink = (node) => {
           const range = document.createRange();
@@ -106,7 +107,7 @@ try {
             }
             const box = el.getBoundingClientRect();
             if (!box.height) continue;
-            const note = notes.includes(el.textContent.trim());
+            const note = notes.has(el.textContent.trim());
             add(note ? 'prose' : 'panel', el, note ? ink(el) : box);
           }
         }

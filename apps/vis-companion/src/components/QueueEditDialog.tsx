@@ -36,7 +36,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
 }) {
   const { item, sid, token } = edit;
   const tid = item.turnId;
-  const frame = useRef<HTMLElement>(null);
+  const frame = useRef<HTMLDialogElement>(null);
   const editor = useRef<ComposerEditorElement>(null);
   const inner = useRef<HTMLTextAreaElement>(null);
   const [initial] = useState(() => queuedPastes(item.request, item.preview));
@@ -191,7 +191,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
   const fieldClass = 'block w-full max-h-[60dvh] overflow-y-auto whitespace-pre-wrap break-words bg-input p-(--layout-lg) pr-(--layout-touch) type-composer-copy rhythm-editor outline-none';
   return (
     <Dialog variant="fit" onOpenChange={cancel} className="items-center bg-black/55 px-(--layout-md)" paneClassName="max-w-2xl sm:max-w-2xl">
-      <section ref={frame} tabIndex={-1} inert={saving} role="dialog" aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
+      <dialog open ref={frame} tabIndex={-1} inert={saving} aria-modal="true" aria-label={paste ? 'Edit paste' : 'Edit queued message'}
         className="relative w-full border border-dialog-edge bg-panel face-app text-dialog-foreground shadow-float outline-none [@media(max-height:400px)]:overflow-y-auto"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
@@ -250,7 +250,7 @@ export function QueueEditDialog({ client, edit, limits, onSaved, onClose }: {
           <Button variant="ghost" size="icon" className="text-accent-ink" aria-label={paste ? 'Apply' : 'Save'}
             disabled={!paste && blocked} onClick={apply}><SendIcon className="size-4" /></Button>
         </footer>
-      </section>
+      </dialog>
     </Dialog>
   );
 }

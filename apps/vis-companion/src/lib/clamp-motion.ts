@@ -55,12 +55,14 @@ export function useClampMotion(
       { duration: CLAMP_MOTION_MS, easing: EASE, fill: 'forwards' },
     );
     motion.current = animation;
-    animation.addEventListener('finish', () => {
+    const finish = () => {
       if (motion.current !== animation) return;
       motion.current = null;
       if (!isOpen) flushSync(() => setClamped(true));
       animation.cancel();
-    });
+    };
+    animation.addEventListener('finish', finish);
+    return () => animation.removeEventListener('finish', finish);
   }, [body, content, isOpen]);
 
   useLayoutEffect(() => () => motion.current?.cancel(), []);

@@ -314,6 +314,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 onPointerUpCapture={(event) => {
                   if (event.button === 0) openBand();
                 }}
+                onKeyDownCapture={(event) => {
+                  if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) openBand();
+                }}
                 onClickCapture={openBand}
               >
                 {action}

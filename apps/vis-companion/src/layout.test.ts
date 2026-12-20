@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
-  exclude: ['**/*.test.*', 'src/dev/story-data.ts'],
+  exclude: ['**/*.test.*'],
 }).map((file) => ({ file, source: readFileSync(file, 'utf8') }));
 
 it('defines shared layout values in layout.css', () => {

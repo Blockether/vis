@@ -354,12 +354,11 @@ export function ImageViewer({
   const { host, position } = within === 'session' ? sessionLayer() : overlayLayer();
   const { widthSlider, sampleColour, colours } = useAnnotationControls({ editor, editable, setError });
   const viewer = (
-    <div
+    <dialog open
       // The editor covers the session pane, not the window: the session list
       // stays in reach. The pane is the size container, so the picture's cap
       // reads the pane's size, not the screen's.
       className={`${position} inset-0 z-[100] isolate bg-panel text-white [container-type:size]`}
-      role="dialog"
       aria-modal="true"
       aria-label={`${shown.name} image viewer`}
     >
@@ -401,7 +400,7 @@ export function ImageViewer({
           </>
         )}
       </div>
-    </div>
+    </dialog>
   );
 
   return createPortal(viewer, host);

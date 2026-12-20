@@ -93,18 +93,27 @@ function authorizationState(
 ): string | undefined {
   try {
     const authorization = new URL(url ?? '');
-    const state = authorization.searchParams.get('state');
     if (
-      !state ||
       authorization.protocol !== 'https:' ||
       authorization.username ||
       authorization.password ||
-      authorization.hash ||
-      authorization.searchParams.getAll('state').length !== 1 ||
-      authorization.searchParams.getAll('redirect_uri').length !== 1 ||
-      authorization.searchParams.get('redirect_uri') !== redirect
+      authorization.hash
     )
       return;
+
+    // Repeated fields are ambiguous even when the first value matches.
+    let state: string | undefined;
+    let matchedRedirect = false;
+    for (const [name, value] of authorization.searchParams) {
+      if (name === 'state') {
+        if (state !== undefined || !value) return;
+        state = value;
+      } else if (name === 'redirect_uri') {
+        if (matchedRedirect || value !== redirect) return;
+        matchedRedirect = true;
+      }
+    }
+    if (!matchedRedirect) return;
     return state;
   } catch {
     return;

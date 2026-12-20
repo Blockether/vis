@@ -93,7 +93,7 @@ describe('ImageViewer', () => {
     pane.setAttribute('data-session-surface', '');
     document.body.append(pane);
     act(() => root.render(<ImageViewer src="blob:one" name="one.png" onClose={() => undefined} />));
-    const dialog = document.querySelector('[role="dialog"]');
+    const dialog = document.querySelector('dialog[open]');
     expect(dialog?.parentElement).toBe(pane);
     expect(dialog?.className).toMatch(/\babsolute\b/);
     act(() => root.render(<></>));
@@ -183,7 +183,7 @@ describe('ImageViewer', () => {
   });
 
   it('undoes and redoes a crop with the regular history controls', async () => {
-    const image = document.querySelector<HTMLImageElement>('[role="dialog"] img')!;
+    const image = document.querySelector<HTMLImageElement>('dialog[open] img')!;
     Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
     act(() => image.dispatchEvent(new Event('load')));
     const original = image.src;
@@ -223,7 +223,7 @@ describe('ImageViewer', () => {
 
   it('uses square corners and bare icons, including active tools and crop actions', () => {
     const check = () => {
-      const dialog = document.querySelector('[role="dialog"]')!;
+      const dialog = document.querySelector('dialog[open]')!;
       for (const element of dialog.querySelectorAll('[class]')) {
         expect(element.getAttribute('class')).not.toMatch(/(?:^|[ :])rounded(?!-none)(?:-| |$)/);
       }
@@ -275,7 +275,7 @@ describe('ImageViewer', () => {
   // The footer has no text line: entering drawing mode leaves its hidden
   // announcement empty, and Apply appears only where there is somewhere to apply it.
   it('keeps the footer free of text, and only offers Apply when there is somewhere to apply it', () => {
-    expect(document.querySelector('[role="dialog"] .border-t [aria-live]')).toBeNull();
+    expect(document.querySelector('dialog[open] .border-t [aria-live]')).toBeNull();
     expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('');
     act(() => control('Pen').click());
     expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('');
@@ -315,7 +315,7 @@ describe('ImageViewer', () => {
     const toBlob = vi
       .spyOn(HTMLCanvasElement.prototype, 'toBlob')
       .mockImplementation((callback) => callback(blob));
-    const picture = document.querySelector<HTMLImageElement>('[role="dialog"] img');
+    const picture = document.querySelector<HTMLImageElement>('dialog[open] img');
     if (!picture) throw new Error('no picture in the viewer');
     Object.defineProperties(picture, {
       naturalWidth: { configurable: true, value: 4 },
@@ -327,7 +327,7 @@ describe('ImageViewer', () => {
       expect(write).toHaveBeenCalledOnce();
       const announcement = document.querySelector<HTMLElement>('[aria-live="polite"]');
       expect(announcement?.textContent).toBe('Image copied. Paste it into your next message.');
-      expect(document.querySelector('[role="dialog"] .border-t [aria-live]')).toBeNull();
+      expect(document.querySelector('dialog[open] .border-t [aria-live]')).toBeNull();
       expect(document.querySelector('[role="alert"]')).toBeNull();
     } finally {
       native.mockRestore();
@@ -381,7 +381,7 @@ it('claims the Escape that closes it', () => {
 // while a finger was dragging the picture every frame, fighting the direct
 // pointer-driven transform and reading as pinch/pan stutter and lag.
 it('suspends the snap transition while a pinch or pan is live, and restores it on lift', () => {
-  const surface = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+  const surface = document.querySelector<HTMLDivElement>('dialog[open] .cursor-grab');
   const transformed = document.querySelector<HTMLDivElement>('.origin-center');
   if (!surface || !transformed) throw new Error('viewer surface not found');
   Element.prototype.setPointerCapture = vi.fn();
@@ -434,7 +434,7 @@ it('still pinch-zooms with a second finger while a stroke is in progress', () =>
   Element.prototype.setPointerCapture = vi.fn();
   setZoom(1.35);
   act(() => control('Pen').click());
-  const stage = document.querySelector<HTMLElement>('[role="dialog"] .transform-gpu');
+  const stage = document.querySelector<HTMLElement>('dialog[open] .transform-gpu');
   expect(stage?.style.transform).toMatch(/scale\(1\.35\)$/);
 
   const canvas = document.querySelector('canvas');
@@ -537,7 +537,7 @@ it('abandons the stroke in progress when a second finger starts a pinch', () => 
 it('draws a stroke that starts beside the picture and crosses onto it', () => {
   Element.prototype.setPointerCapture = vi.fn();
   act(() => control('Pen').click());
-  const viewport = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+  const viewport = document.querySelector<HTMLDivElement>('dialog[open] .cursor-grab');
   const canvas = document.querySelector('canvas');
   if (!viewport || !canvas) throw new Error('viewer surface not found');
   canvas.width = 400;
@@ -573,7 +573,7 @@ it('draws a stroke that starts beside the picture and crosses onto it', () => {
 describe('a mouse while the pen is out', () => {
   const surface = () => {
     const viewport = document.querySelector<HTMLDivElement>('[data-slot="viewer-stage"]');
-    const stage = document.querySelector<HTMLDivElement>('[role="dialog"] .transform-gpu');
+    const stage = document.querySelector<HTMLDivElement>('dialog[open] .transform-gpu');
     if (!viewport || !stage) throw new Error('viewer surface not found');
     // The picture is at 100..500 x 100..400; all around it is margin.
     stage.getBoundingClientRect = () =>
@@ -704,7 +704,7 @@ describe('a mouse while the pen is out', () => {
     act(() => control('Selection actions').click());
     act(() => control('Custom colour').click());
     act(() => control('Pick colour from image').click());
-    const image = document.querySelector<HTMLImageElement>('[role="dialog"] img')!;
+    const image = document.querySelector<HTMLImageElement>('dialog[open] img')!;
     image.getBoundingClientRect = stage.getBoundingClientRect;
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce({
       drawImage: vi.fn(),
@@ -969,7 +969,7 @@ describe('a mouse while the pen is out', () => {
     );
     act(() => control('Next picture').click());
     drawStroke();
-    const image = document.querySelector('[role="dialog"] img');
+    const image = document.querySelector('dialog[open] img');
     expect(image).toHaveAttribute('src', 'blob:two');
     Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
     const drawImage = vi.fn();
@@ -1048,7 +1048,7 @@ describe('a mouse while the pen is out', () => {
 // the open picture. Every event also moved the picture a fixed 15%, so one flick of a
 // trackpad — sixty events a second — hit the 6x ceiling instantly.
 it('takes the wheel itself, and moves by the distance scrolled', () => {
-  const surface = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+  const surface = document.querySelector<HTMLDivElement>('dialog[open] .cursor-grab');
   if (!surface) throw new Error('viewer surface not found');
 
   const notch = new WheelEvent('wheel', {
@@ -1084,7 +1084,7 @@ it('takes the wheel itself, and moves by the distance scrolled', () => {
 // INSTEAD of the ctrl+wheel every other browser sends, so on Safari the viewer's own
 // pinch never ran and the page zoomed instead.
 it("zooms with Safari's own trackpad pinch", () => {
-  const surface = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+  const surface = document.querySelector<HTMLDivElement>('dialog[open] .cursor-grab');
   if (!surface) throw new Error('viewer surface not found');
 
   const gesture = (type: string, scale: number) =>
@@ -1114,7 +1114,7 @@ it("zooms with Safari's own trackpad pinch", () => {
 // A phone sends no double click for a double tap on a surface that keeps every touch,
 // so the viewer reads the two taps itself — the same way a PDF page does.
 it('zooms in and back out with a double tap of a finger', () => {
-  const surface = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+  const surface = document.querySelector<HTMLDivElement>('dialog[open] .cursor-grab');
   if (!surface) throw new Error('viewer surface not found');
   Element.prototype.setPointerCapture = vi.fn();
   const tap = () => {
@@ -1166,15 +1166,15 @@ describe('a gallery in the viewer', () => {
       ),
     );
 
-  const title = () => document.querySelector('[role="dialog"] h2')?.textContent;
-  const shownSrc = () => document.querySelector('[role="dialog"] img')?.getAttribute('src');
+  const title = () => document.querySelector('dialog[open] h2')?.textContent;
+  const shownSrc = () => document.querySelector('dialog[open] img')?.getAttribute('src');
   const press = (key: string) =>
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key }));
     });
-  const stage = () => document.querySelector<HTMLElement>('[role="dialog"] .transform-gpu');
+  const stage = () => document.querySelector<HTMLElement>('dialog[open] .transform-gpu');
   const finger = (type: string, x: number, y = 300) => {
-    const glass = document.querySelector<HTMLDivElement>('[role="dialog"] .cursor-grab');
+    const glass = document.querySelector<HTMLDivElement>('dialog[open] .cursor-grab');
     if (!glass) throw new Error('viewer surface not found');
     act(() => {
       glass.dispatchEvent(
@@ -1301,7 +1301,7 @@ it('dismisses the composer keyboard when opening a transcript image', () => {
   composer.focus();
   expect(document.activeElement).toBe(composer);
   act(() => control('Open chart.png full screen').click());
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.querySelector('dialog[open]')).not.toBeNull();
   expect(document.activeElement).not.toBe(composer);
 });
 
@@ -1330,7 +1330,7 @@ describe('the grid is the gallery', () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
     });
-    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('pic-1.png');
+    expect(document.querySelector('dialog[open] h2')?.textContent).toBe('pic-1.png');
     expect(document.querySelector('[aria-label="Pen"]')).toBeNull();
   });
 
@@ -1361,7 +1361,7 @@ describe('the grid is the gallery', () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
     });
-    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('edit-0.png');
+    expect(document.querySelector('dialog[open] h2')?.textContent).toBe('edit-0.png');
   });
 });
 

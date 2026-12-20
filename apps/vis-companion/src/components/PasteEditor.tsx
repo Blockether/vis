@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 
 import { designLabel, type ComposerPaste } from '../lib/paste';
 import { useSafeBottomStyle } from '../lib/viewport';
+import { ButtonBase } from './ui/button';
 import { DraftActions } from './ui/draft-actions';
 
 export function PasteEditor({
@@ -32,13 +33,16 @@ export function PasteEditor({
   return (
     <div
       className="absolute inset-0 z-50 flex h-full items-stretch justify-center p-0 pl-(--layout-safe-left) pr-(--layout-safe-right) transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none sm:items-center sm:p-(--layout-xl)"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onDismiss();
-      }}
     >
-      <section
-        className="flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
-        role="dialog"
+      <ButtonBase
+        type="button"
+        aria-label="Dismiss paste editor"
+        tabIndex={-1}
+        className="absolute inset-0"
+        onClick={onDismiss}
+      />
+      <dialog open
+        className="relative flex h-full w-full max-w-3xl flex-col overflow-hidden border-dialog-edge bg-panel pt-(--layout-safe-top) sm:pt-0 pb-layout-bottom transition-[opacity,transform,translate,scale,rotate] duration-200 starting:translate-y-6 starting:opacity-0 motion-reduce:transition-none sm:h-[70%] sm:max-h-[calc(100%-2rem)] sm:border sm:shadow-float sm:starting:translate-y-2"
         aria-modal="true"
         aria-label={design ?? 'Edit paste'}
         style={safeBottomStyle}
@@ -56,7 +60,6 @@ export function PasteEditor({
       >
         <textarea
           ref={field}
-          // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
@@ -77,7 +80,7 @@ export function PasteEditor({
           disabled={voiceBusy}
           onSave={save}
         />
-      </section>
+      </dialog>
     </div>
   );
 }

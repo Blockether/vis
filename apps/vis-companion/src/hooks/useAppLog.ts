@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useState, type RefObject } from 'react';
+import { DIALOG_SELECTOR } from '@/components/ui/layers';
 
 import type { LiveLogEntry } from '../lib/live-view';
 
@@ -24,7 +25,7 @@ export function useAppLog(
     if (!isOpen) return;
     function onKey(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      const frame = surface.current?.closest(isFramed ? '[data-app-frame]' : '[role="dialog"]') ?? null;
+      const frame = surface.current?.closest(isFramed ? '[data-app-frame]' : DIALOG_SELECTOR) ?? null;
       const target = event.target;
       if (target !== document.body && !(target instanceof Node && frame?.contains(target))) return;
       event.preventDefault();

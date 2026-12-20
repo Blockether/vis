@@ -3,7 +3,6 @@ import { PDF_RANGE_CHUNK, rangeTask, type PdfRangeSource } from './pdf-annotate'
 
 /** The legacy worker of pdf.js, which runs in this process when the test sets it. */
 async function legacyWorker(): Promise<unknown> {
-  // @ts-expect-error pdfjs-dist ships no types for its legacy worker module.
   return import('pdfjs-dist/legacy/build/pdf.worker.mjs');
 }
 

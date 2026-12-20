@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react';
+import { DIALOG_SELECTOR } from '@/components/ui/layers';
 
 import { useCommandRegistry, useCommands, type CommandRegistry } from '../lib/command-registry';
 import {
@@ -93,7 +94,7 @@ export function CommandSurface() {
       if (step.kind === 'start') {
         if (event.defaultPrevented || event.repeat) return;
         const at = document.activeElement;
-        if (at?.closest('[role="dialog"]') && !at.closest('[data-command-popover]')) return;
+        if (at?.closest(DIALOG_SELECTOR) && !at.closest('[data-command-popover]')) return;
         if (fieldHasSelection(at)) return;
       }
       // Each key of a chord belongs to the chord, never to the field under it.

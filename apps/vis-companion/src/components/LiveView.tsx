@@ -79,6 +79,7 @@ import {
   liveFraction,
   livePercent,
   livePlacement,
+  LIVE_CHANGE_DEBOUNCE_MS,
   nestedLiveNodes,
   orderedRows,
   timelineGeometry,
@@ -1660,9 +1661,6 @@ function NodeKey({ shortcut }: { shortcut?: LiveShortcut }) {
   return <Kbd keyName={shortcut.key} pointerOnly className="ml-(--layout-sm) align-middle" />;
 }
 
-/** Wait this long after the last keystroke before a `change` goes out. */
-export const LIVE_CHANGE_DEBOUNCE_MS = 400;
-
 /** What an input shows: the typed value, the view's value, or the field's default. */
 function liveInputValue(node: LiveInputNode, typed: Record<string, HumanInputValue>): HumanInputValue {
   if (Object.hasOwn(typed, node.id)) return typed[node.id];
@@ -2520,7 +2518,7 @@ export function LiveView({
       <LiveViewPanel key={view.id} {...panel} embedded />
     );
   });
-  return panels;
+  return <>{panels}</>;
 }
 
 function LogSearchResults({ search, isSearching, result, load, node, searchError, find, clearSearch, previous, next }: {

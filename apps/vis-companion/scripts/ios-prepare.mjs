@@ -412,7 +412,8 @@ if (sceneManifestAt >= 0) {
   }
   if (end < 0) die('Info.plist has an unclosed UIApplicationSceneManifest');
   const start = preparedPlist.lastIndexOf('\n', sceneManifestAt) + 1;
-  const manifest = plistEntries.find(([key]) => key === 'UIApplicationSceneManifest')[1];
+  const manifest = plistEntries.find(([key]) => key === 'UIApplicationSceneManifest')?.[1];
+  if (!manifest) die('Missing UIApplicationSceneManifest template');
   preparedPlist = preparedPlist.slice(0, start) + manifest + preparedPlist.slice(end);
 }
 

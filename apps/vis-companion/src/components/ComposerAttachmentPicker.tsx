@@ -95,47 +95,45 @@ export function ComposerAttachmentPicker({
               onMouseDown={keepKeyboard}
               onClick={() => setMenuOpen(false)}
             />
-            <div
-              role="dialog"
+            <dialog open
               aria-label="Attach"
-              onMouseDown={keepKeyboard}
               className="absolute bottom-full left-0 z-30 mb-(--layout-compact) w-max min-w-40 overflow-hidden border border-edge bg-input py-(--layout-xs) [&>*]:border-b-0 [&>*]:pb-(--layout-sm) [&>*]:enabled:hover:bg-hover transition-[opacity,transform,translate,scale,rotate] duration-150 starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none"
             >
               {isNative ? (
                 <>
-                  <DropdownMenuItem
+                  <DropdownMenuItem onMouseDown={keepKeyboard}
                     title="Take a photo"
                     icon={<CameraIcon />}
                     onSelect={() => pickNative('camera')}
                   />
-                  <DropdownMenuItem
+                  <DropdownMenuItem onMouseDown={keepKeyboard}
                     title="Photos or videos"
                     icon={<ImageIcon />}
                     onSelect={() => pickNative('media')}
                   />
-                  <DropdownMenuItem title="Choose file" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
+                  <DropdownMenuItem onMouseDown={keepKeyboard} title="Choose file" icon={<ClipIcon />} onSelect={() => pickNative('files')} />
                 </>
               ) : (
-                <DropdownMenuItem title="Choose file" icon={<ClipIcon />} onSelect={() => {
+                <DropdownMenuItem onMouseDown={keepKeyboard} title="Choose file" icon={<ClipIcon />} onSelect={() => {
                   setMenuOpen(false);
                   inputRef.current?.click();
                 }} />
               )}
               {commands.record && commands.recordAudio && (
-                <DropdownMenuItem title="Record audio" icon={<MicIcon />} disabled={commands.recordingDisabled}
+                <DropdownMenuItem onMouseDown={keepKeyboard} title="Record audio" icon={<MicIcon />} disabled={commands.recordingDisabled}
                   onSelect={() => record('audio')} />
               )}
               {commands.record && commands.recordVideo && (
                 <>
-                  <DropdownMenuItem title="Record video" icon={<RecordVideoIcon />} disabled={commands.recordingDisabled}
+                  <DropdownMenuItem onMouseDown={keepKeyboard} title="Record video" icon={<RecordVideoIcon />} disabled={commands.recordingDisabled}
                     onSelect={() => record('camera')} />
                   {typeof navigator.mediaDevices?.getDisplayMedia === 'function' && (
-                    <DropdownMenuItem title="Record screen" icon={<RecordScreenIcon />} disabled={commands.recordingDisabled}
+                    <DropdownMenuItem onMouseDown={keepKeyboard} title="Record screen" icon={<RecordScreenIcon />} disabled={commands.recordingDisabled}
                       onSelect={() => record('screen')} />
                   )}
                 </>
               )}
-            </div>
+            </dialog>
           </>
         )}
 

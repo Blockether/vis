@@ -34,7 +34,10 @@ try {
       Object.defineProperty(navigator, 'share', { value: undefined });
       let downloaded;
       HTMLAnchorElement.prototype.click = function () {
-        downloaded = fetch(this.href).then((response) => response.text());
+        downloaded = fetch(this.href).then((response) => {
+        if (!response.ok) throw new Error(`Download failed: ${response.status}`);
+        return response.text();
+      });
       };
       window.exportLog = async () => {
         const { exportDiagnostics } = await import(`${location.origin}/src/lib/diagnostics.ts`);

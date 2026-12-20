@@ -316,18 +316,23 @@ describe('a canvas', () => {
     }
   });
 
-  it('asks for no video and no sound before the person presses Play', () => {
+  it('asks for no video and no sound before the person presses Play', ({ onTestFinished }) => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    onTestFinished(() => { play.mockRestore(); });
     render(<LiveViewPanel view={board()} />);
     expect(screen.getByRole('img', { name: 'A blue, purple and pink gradient' })).toBeVisible();
     expect(document.querySelector('video, audio')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Play the video: A recorded run of the release' }));
+    expect(play).toHaveBeenCalledOnce();
     expect(document.querySelector('video')?.getAttribute('src')).toBe(
       'https://example.com/vis/canvas-demo.mp4',
     );
     expect(document.querySelector('audio')).toBeNull();
   });
 
-  it('waits for Play again when the media of the same item changes', () => {
+  it('waits for Play again when the media of the same item changes', ({ onTestFinished }) => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    onTestFinished(() => { play.mockRestore(); });
     const canvas = fixture.nodes.find((n) => n.id === 'canvas')!;
     const mediaView = (kind: 'audio' | 'video', url: string, alt = 'A run') => liveViewFromWire({
       ...fixture,
@@ -341,6 +346,7 @@ describe('a canvas', () => {
     expect(player?.getAttribute('src')).toBe(first);
     rerender(<LiveViewPanel view={mediaView('audio', first, 'First run')} />);
     expect(document.querySelector('audio')).toBe(player);
+    expect(play).toHaveBeenCalledOnce();
     rerender(<LiveViewPanel view={mediaView('audio', second)} />);
     expect(document.querySelector('audio, video')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Play the sound: A run' }));
@@ -349,6 +355,7 @@ describe('a canvas', () => {
     expect(document.querySelector('audio, video')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Play the video: A run' }));
     expect(document.querySelector('video')?.getAttribute('src')).toBe(second);
+    expect(play).toHaveBeenCalledTimes(3);
   });
 
   it.each(['text', 'shape', 'frame'])('shows the details and progress of a %s item', (kind) => {

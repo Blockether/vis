@@ -4,9 +4,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, webkit } from 'playwright';
 import { benchmarkGateway, deltaToken, history, LIVE, MACHINE, TITLE } from './bench.mjs';
 
-const [build = 'dist-web', ...engines] = process.argv.slice(2);
+const [build = 'dist-web', ...names] = process.argv.slice(2);
+const engines = new Set(names);
 for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
-  if (engines.length && !engines.includes(engine)) continue;
+  if (engines.size && !engines.has(engine)) continue;
   const browser = await launcher.launch();
   try {
     for (const parked of [true, false]) {

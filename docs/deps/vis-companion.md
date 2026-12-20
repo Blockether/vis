@@ -39,3 +39,9 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `@fontsource-variable/schibsted-grotesk@5.3.1` | Offline text face for the Schibsted Grotesk preset | 140 KB of font files |
 | `@fontsource/dm-mono@5.3.1` | Offline code face for the DM Mono preset | 133 KB of font files |
 | `@fontsource/ibm-plex-mono@5.3.2` | Offline code face for the IBM Plex Mono preset | 326 KB of font files |
+
+## Build types
+
+| Name | Reason | Size cost |
+| --- | --- | --- |
+| `@types/babel__core@7.20.5` | Check the Babel plugin and React Compiler declarations with TypeScript | 236 KiB on disk including three transitive type packages, zero bundled bytes |

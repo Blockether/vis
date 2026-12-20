@@ -568,7 +568,9 @@ describe('typed hands-free records', () => {
     const first = reduceRunningTurnEvent(runningTurn, frame);
     expect(first?.content).toEqual([block]);
     expect(reduceRunningTurnEvent(first, frame)).toBe(first);
-    const restored = JSON.parse(JSON.stringify(first)) as RunningTurn;
+    const snapshot = JSON.stringify(first);
+    const restored = JSON.parse(snapshot) as RunningTurn;
+    expect(restored.content).toEqual([block]);
     expect(reduceRunningTurnEvent(restored, frame)?.content).toEqual([block]);
     expect(reduceRunningTurnEvent(first, event({
       type: 'content.block.delta', block_id: block.id, field: 'text', text: 'changed', offset: 0,

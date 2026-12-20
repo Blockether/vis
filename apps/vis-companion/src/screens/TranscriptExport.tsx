@@ -252,15 +252,15 @@ const FILL_PASSES = 16;
 
 /**
  * Draws a box when it comes near the reader, after `prepare`, or at once when it is in view.
- * `sees` tells whether a box is near the reader now.
+ * `registerCode` highlights code in view before the first paint.
  */
 type NearRows = {
-  observe: (box: Element, onNear: () => void, prepare: () => Promise<void>) => () => void;
-  sees: (box: Element) => boolean;
+  register: (box: Element, onNear: () => void, prepare: () => Promise<void>) => () => void;
+  registerCode: (box: Element, highlight: () => void) => () => void;
 };
 
 /**
- * One observer for every turn of a transcript. `observe` calls `onNear`, which must draw its turn
+ * One observer for every turn of a transcript. `register` calls `onNear`, which must draw its turn
  * synchronously, one time: when `box` comes within `NEAR_MARGIN` of the scroller and `prepare`
  * has read what the draw needs, and at once in an engine without `IntersectionObserver`. The
  * observer reports after a frame, so it draws the turns ahead of the reader, and their reads stay
@@ -310,40 +310,45 @@ function useNearRows(
       }
       return due;
     };
+    function register(box: Element, onNear: () => void, prepare: () => Promise<void>) {
+      if (typeof IntersectionObserver === 'undefined') {
+        onNear();
+        return () => {};
+      }
+      observer = observer ?? new IntersectionObserver(
+        (entries) => {
+          for (const { target, isIntersecting } of entries) {
+            const ready = isIntersecting ? preparations.get(target) : undefined;
+            if (!ready) continue;
+            preparations.delete(target);
+            observer?.unobserve(target);
+            void ready().then(() => draw([take(target) ?? []].flat()));
+          }
+        },
+        { root: scrollRef.current, rootMargin: NEAR_MARGIN },
+      );
+      calls.set(box, onNear);
+      preparations.set(box, prepare);
+      observer.observe(box);
+      return () => {
+        calls.delete(box);
+        preparations.delete(box);
+        observer?.unobserve(box);
+      };
+    }
     return {
-      observe(box: Element, onNear: () => void, prepare: () => Promise<void>) {
-        if (typeof IntersectionObserver === 'undefined') {
-          onNear();
-          return () => {};
-        }
-        observer = observer ?? new IntersectionObserver(
-          (entries) => {
-            for (const { target, isIntersecting } of entries) {
-              const ready = isIntersecting ? preparations.get(target) : undefined;
-              if (!ready) continue;
-              preparations.delete(target);
-              observer?.unobserve(target);
-              void ready().then(() => draw([take(target) ?? []].flat()));
-            }
-          },
-          { root: scrollRef.current, rootMargin: NEAR_MARGIN },
-        );
-        calls.set(box, onNear);
-        preparations.set(box, prepare);
-        observer.observe(box);
-        return () => {
-          calls.delete(box);
-          preparations.delete(box);
-          observer?.unobserve(box);
-        };
-      },
-      sees(box: Element) {
+      register,
+      registerCode(box: Element, highlight: () => void) {
         const scroller = scrollRef.current;
-        if (!scroller) return true;
-        const view = scroller.getBoundingClientRect();
-        const rect = box.getBoundingClientRect();
-        const margin = NEAR_SCREENS * view.height;
-        return rect.bottom >= view.top - margin && rect.top <= view.bottom + margin;
+        if (scroller) {
+          const view = scroller.getBoundingClientRect();
+          const rect = box.getBoundingClientRect();
+          const margin = NEAR_SCREENS * view.height;
+          if (rect.bottom < view.top - margin || rect.top > view.bottom + margin)
+            return register(box, highlight, () => Promise.resolve());
+        }
+        highlight();
+        return () => {};
       },
       /** Draws each waiting box in view, until no box is in view. */
       fill() {
@@ -467,11 +472,7 @@ function FailureCode({ near, code, language }: { near: NearRows; code: string; l
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (isNear || !box) return;
-    if (near.sees(box)) {
-      setNear(true);
-      return;
-    }
-    return near.observe(box, () => setNear(true), () => Promise.resolve());
+    return near.registerCode(box, () => setNear(true));
   }, [isNear, near]);
   return (
     <div ref={boxRef} className="mt-(--layout-xs) max-h-72 overflow-auto bg-code px-(--layout-md) py-(--layout-sm)">
@@ -516,7 +517,7 @@ function ExportTurnRow({
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (steps || !box) return;
-    return near.observe(
+    return near.register(
       box,
       () => {
         try {

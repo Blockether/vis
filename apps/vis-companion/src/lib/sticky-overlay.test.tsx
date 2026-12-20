@@ -36,7 +36,7 @@ const paint = (settled: boolean) =>
     ),
   );
 
-const viewer = () => document.querySelector('[role="dialog"]');
+const viewer = () => document.querySelector('dialog[open]');
 
 // Regression, user report: with an artifact open full screen from a still-live
 // answer, issuing the answer closed the viewer and dumped the reader back onto

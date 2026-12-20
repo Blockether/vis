@@ -1,3 +1,6 @@
+/** Native dialog panels and popovers with dialog semantics. */
+export const DIALOG_SELECTOR = 'dialog[open], [role="dialog"]';
+
 /**
  * Mount full-screen layers inside the app shell. On iOS and mobile web the
  * keyboard pins the shell to the visible area. A layer fixed to the body

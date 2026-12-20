@@ -312,7 +312,7 @@ describe('a queued message delivered into the turn', () => {
       expect(document.body.querySelector('[data-image-body] img')).not.toBeNull();
       expect(document.body.querySelector('[aria-modal="true"]')).toBeNull();
       fireEvent.click(chip);
-      const panel = document.body.querySelector('[role="dialog"][aria-modal="true"]') as HTMLElement;
+      const panel = document.body.querySelector('dialog[open][aria-modal="true"]') as HTMLElement;
       expect(document.body.querySelector('[data-image-body]')).toBeNull();
       expect(panel.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAYYAAANMCAYAAAA=');
       fireEvent.keyDown(panel, { key: 'Escape' });

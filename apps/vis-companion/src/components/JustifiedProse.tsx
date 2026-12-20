@@ -3,6 +3,7 @@ import {
   cloneElement,
   Fragment,
   isValidElement,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -759,7 +760,10 @@ export function JustifiedProse({
 
   // Keyed by the signature: a parent render that repeats the same prose with new
   // elements keeps its lines instead of reading them again.
+  // Equal signatures share line breaks even when React recreates the children.
+  const readContent = useEffectEvent(() => content);
   useLayoutEffect(() => {
+    const content = readContent();
     const element = ref.current;
     if (!element || content === null || signature === null) return;
     /** Width and fonts the standing lines were read for; empty until the first read. */
@@ -879,7 +883,6 @@ export function JustifiedProse({
       // The next signature reads native markup, even one that repeats an old one.
       setComposition(null);
     };
-    // `content` changes whenever its signature does; the signature alone keys the work.
   }, [signature]);
 
   const lines = composition?.signature === signature ? composition?.lines : null;

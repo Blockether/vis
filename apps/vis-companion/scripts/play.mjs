@@ -15,6 +15,7 @@
 // one build.
 
 import { createPrivateKey, sign as cryptoSign } from 'node:crypto';
+import { storeResponse } from './store-response.mjs';
 
 const SCOPE = 'https://www.googleapis.com/auth/androidpublisher';
 const API = 'https://androidpublisher.googleapis.com/androidpublisher/v3';
@@ -57,9 +58,8 @@ export const playToken = async (serviceAccount, { scope = SCOPE, wait = sleep } 
 
   for (let n = 0; ; n += 1) {
     let res;
-    let json;
     try {
-      res = await fetch(sa.token_uri ?? 'https://oauth2.googleapis.com/token', {
+      res = await storeResponse(sa.token_uri ?? 'https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -67,7 +67,10 @@ export const playToken = async (serviceAccount, { scope = SCOPE, wait = sleep } 
           assertion,
         }),
       });
-      json = parseJson(await res.text());
+      if (res.ok) {
+        const { access_token } = res.json;
+        return { token: access_token, account: sa.client_email };
+      }
     } catch (cause) {
       const code = cause.cause?.code ? ` (${cause.cause.code})` : '';
       if (n >= BACKOFF_MS.length)
@@ -75,20 +78,11 @@ export const playToken = async (serviceAccount, { scope = SCOPE, wait = sleep } 
       await wait(BACKOFF_MS[n]);
       continue;
     }
-    if (res.ok) return { token: json.access_token, account: sa.client_email };
     const err = new Error(
-      `Google OAuth → ${res.status} ${json.error_description ?? json.error ?? ''}`,
+      `Google OAuth → ${res.status} ${res.json.error_description ?? res.json.error ?? ''}`,
     );
     if (!RETRYABLE.has(res.status) || n >= BACKOFF_MS.length) throw err;
     await wait(BACKOFF_MS[n]);
-  }
-};
-
-const parseJson = (text) => {
-  try {
-    return text ? JSON.parse(text) : {};
-  } catch {
-    return {};
   }
 };
 
@@ -108,9 +102,8 @@ export const playCall = async (
 ) => {
   for (let n = 0; ; n += 1) {
     let res;
-    let text;
     try {
-      res = await fetch(`${base}${path}`, {
+      res = await storeResponse(`${base}${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
@@ -120,7 +113,7 @@ export const playCall = async (
           ? {}
           : { body: contentType === 'application/json' ? JSON.stringify(body) : body }),
       });
-      text = await res.text();
+      if (res.ok) return res.json;
     } catch (cause) {
       const code = cause.cause?.code ? ` (${cause.cause.code})` : '';
       const err = new Error(`Play ${method} ${path} → ${cause.message}${code}`, { cause });
@@ -129,8 +122,7 @@ export const playCall = async (
       continue;
     }
 
-    const json = parseJson(text);
-    if (res.ok) return json;
+    const { json, text } = res;
     const detail = json.error?.message ?? text.trim().slice(0, 200) ?? res.statusText;
     const err = new Error(`Play ${method} ${path} → ${res.status} ${detail}`);
     err.status = res.status;
@@ -194,10 +186,12 @@ export const parseTracks = (values, available = PLAY_TRACKS) => {
   if (!asked.length || asked.includes(ALL_TRACKS))
     return (known ?? PLAY_TRACKS).filter((t) => t !== 'production');
   if (!known) return inPlayOrder(asked);
-  const unknown = asked.find((t) => !known.includes(t));
+  const availableTracks = new Set(known);
+  const unknown = asked.find((t) => !availableTracks.has(t));
   if (unknown)
     throw new Error(`unknown track "${unknown}" (${[ALL_TRACKS, ...known].join(' | ')})`);
-  return known.filter((t) => asked.includes(t));
+  const requested = new Set(asked);
+  return known.filter((t) => requested.has(t));
 };
 
 /**

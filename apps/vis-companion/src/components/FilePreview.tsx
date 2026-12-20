@@ -43,8 +43,7 @@ export function FilePreview({
   return (
     <Dialog within="session" onOpenChange={onClose}>
       {/* The same file view as the side panel: the path row, then the lines. */}
-      <section
-        role="dialog"
+      <dialog open
         aria-modal="true"
         aria-label={name}
         data-slot="dialog-content"
@@ -64,7 +63,7 @@ export function FilePreview({
           read={read}
           onClose={onClose}
         />
-      </section>
+      </dialog>
     </Dialog>
   );
 }

@@ -2421,13 +2421,13 @@ describe('durable presentation history', () => {
   const answer = { id: 'answer', type: 'conversation' as const, phase: 'answer' as const, text: 'The result is complete.' };
 
   it('restores progress and visuals and deduplicates final canonical ids', () => {
-    const turn = JSON.parse(JSON.stringify({
+    const turn = {
       turn_id: 'history', status: 'completed', content: [answer],
       iterations: [
         { position: 0, presentation_content: [progress, visual], assistant_prose: 'RAW JSON MUST NOT DISPLAY' },
-        { position: 1, presentation_content: [progress, answer], answer: 'RAW FINAL MUST NOT DISPLAY' },
+        { position: 1, presentation_content: [{ ...progress }, { ...answer }], answer: 'RAW FINAL MUST NOT DISPLAY' },
       ],
-    }));
+    };
     const view = render(<AssistantMessage turn={turn} whole />);
     expect(view.getAllByText(progress.text)).toHaveLength(1);
     expect(view.getAllByText(answer.text)).toHaveLength(1);

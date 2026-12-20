@@ -19,6 +19,7 @@
  * `touchmove` stutters on exactly the phones this gesture exists for.
  */
 
+import { createTimer } from './timers';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 /** A finger, in client coordinates. */
@@ -285,14 +286,13 @@ export function useSessionLift(
 
     let origin: LiftPoint | null = null;
     let at: LiftPoint = { x: 0, y: 0 };
-    let waiting: ReturnType<typeof setTimeout> | null = null;
+    const waiting = createTimer();
     let ghost: Ghost | null = null;
     let scroller: HTMLElement | null = null;
     let frame: number | null = null;
 
     const stopWaiting = () => {
-      if (waiting !== null) clearTimeout(waiting);
-      waiting = null;
+      waiting.cancel();
       origin = null;
     };
 
@@ -320,7 +320,6 @@ export function useSessionLift(
     };
 
     const pickUp = () => {
-      waiting = null;
       ghost = carryGhost(element, at);
       scroller = scrollerOf(element);
       holdStill(true);
@@ -344,7 +343,7 @@ export function useSessionLift(
       }
       origin = landed;
       at = landed;
-      waiting = setTimeout(pickUp, LIFT_DELAY_MS);
+      waiting.schedule(pickUp, LIFT_DELAY_MS);
     };
 
     const onMove = (event: Event) => {

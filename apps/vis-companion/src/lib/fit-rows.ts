@@ -1,3 +1,4 @@
+import { createTimer } from './timers';
 import { useEffect, useState } from 'react';
 
 import { isSoftKeyboardUp, onViewportRotation } from './viewport';
@@ -70,7 +71,7 @@ const SETTLE_MS = 120;
 export function useFitRows(geometry: ListGeometry): number {
   const [height, setHeight] = useState(screenHeight);
   useEffect(() => {
-    let timer: number | undefined;
+    const timer = createTimer();
     const measure = () => {
       // A KEYBOARD IS NOT A SMALLER DEVICE. Android resizes the webview under
       // its keyboard, so a list recut here would lose half its rows the moment
@@ -83,8 +84,7 @@ export function useFitRows(geometry: ListGeometry): number {
       });
     };
     const settle = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(measure, SETTLE_MS);
+      timer.schedule(measure, SETTLE_MS);
     };
     window.addEventListener('resize', settle);
     // Every intermediate frame of a rotation is real layout at the wrong shape;
@@ -93,7 +93,7 @@ export function useFitRows(geometry: ListGeometry): number {
       if (phase === 'end') settle();
     });
     return () => {
-      window.clearTimeout(timer);
+      timer.cancel();
       window.removeEventListener('resize', settle);
       stopRotation();
     };

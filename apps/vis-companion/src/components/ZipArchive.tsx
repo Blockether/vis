@@ -6,6 +6,7 @@
  * an entry is inflated only when the person selects it.
  */
 
+import { ObjectUrl } from '../lib/object-url';
 import { useEffect, useState } from 'react';
 import { attachmentBytes } from '../lib/artifacts';
 import {
@@ -63,14 +64,14 @@ function EntryPreview({ buffer, entry }: { buffer: ArrayBuffer; entry: ZipEntry 
 function ExtractedPreview({ buffer, entry, media }: { buffer: ArrayBuffer; entry: ZipEntry; media: string }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   useEffect(() => {
-    let live = true;
-    let url = '';
+    let closed = false;
+    let image: ObjectUrl | undefined;
     extractZipEntry(buffer, entry)
       .then((bytes) => {
-        if (!live) return;
+        if (closed) return;
         if (media.startsWith('image/')) {
-          url = URL.createObjectURL(new Blob([bytes], { type: media }));
-          setPreview({ kind: 'image', url });
+          image = new ObjectUrl(new Blob([bytes], { type: media }));
+          setPreview({ kind: 'image', url: image.url });
           return;
         }
         const truncated = bytes.byteLength > TEXT_PREVIEW_BYTES;
@@ -78,11 +79,11 @@ function ExtractedPreview({ buffer, entry, media }: { buffer: ArrayBuffer; entry
         setPreview({ kind: 'text', text, truncated });
       })
       .catch((error: unknown) => {
-        if (live) setPreview({ kind: 'none', reason: error instanceof Error ? error.message : 'This entry could not be read.' });
+        if (!closed) setPreview({ kind: 'none', reason: error instanceof Error ? error.message : 'This entry could not be read.' });
       });
     return () => {
-      live = false;
-      if (url) URL.revokeObjectURL(url);
+      closed = true;
+      image?.dispose();
     };
   }, [buffer, entry, media]);
 

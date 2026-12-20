@@ -386,21 +386,14 @@ export function HumanInputSheet({
   );
 }
 
-function HumanInputFieldLabel({ field }: { field: HumanInputField }) {
+function RequiredMark({ field }: { field: HumanInputField }) {
+  if (!field.is_required) return null;
   return (
     <>
-      {field.label}
-      {/* The web's own mark, and the TUI band now draws the same one: a red `*`,
-          not the word REQUIRED shouted beside every label. Screen readers still
-          get the word. */}
-      {field.is_required && (
-        <>
-          <span aria-hidden="true" className="ml-(--layout-xs) text-err">
-            *
-          </span>
-          <span className="sr-only">, required</span>
-        </>
-      )}
+      <span aria-hidden="true" className="ml-(--layout-xs) text-err">
+        *
+      </span>
+      <span className="sr-only">, required</span>
     </>
   );
 }
@@ -449,12 +442,12 @@ function FieldShell({
       {!labelInControl &&
         (controlId ? (
           <label className={labelClass} htmlFor={controlId}>
-            <HumanInputFieldLabel field={field} />
+            {field.label}<RequiredMark field={field} />
           </label>
         ) : (
           !isInline && (
             <span className={labelClass}>
-              <HumanInputFieldLabel field={field} />
+              {field.label}<RequiredMark field={field} />
             </span>
           )
         ))}
@@ -887,6 +880,8 @@ function OtpBoxes({
       <div
         ref={row}
         data-otp-row=""
+        role="group"
+        aria-label="Verification code"
         className="relative flex max-w-md cursor-text flex-wrap justify-between gap-(--layout-compact) sm:max-w-sm"
         // A double tap still sends a mouse down, and that took the focus.
         onPointerDown={(event) => {
@@ -1112,7 +1107,7 @@ function CheckboxField({ field, value, controlId, error, disabled, describedBy, 
         aria-describedby={describedBy}
         onCheckedChange={(checked) => onChange(field.id, checked)}
       >
-        <HumanInputFieldLabel field={field} />
+        {field.label}<RequiredMark field={field} />
       </Checkbox>
     </FieldShell>
   );

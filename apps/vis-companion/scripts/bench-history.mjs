@@ -217,22 +217,20 @@ export async function transcriptDOM(page, transcript, turns, capture) {
     await capture(state, position, html);
     return { bytes: html.length, sha256: createHash('sha256').update(html).digest('hex') };
   }
-  const closed = {};
-  for (const position of positions) {
+  // All visits share a scroll position. Finish each phase in order.
+  const closed = await Array.fromAsync(positions, async (position) => {
     await visit(position);
-    closed[position] = await read('closed', position);
-  }
-  for (const position of positions) {
+    return [position, await read('closed', position)];
+  });
+  await Array.fromAsync(positions, async (position) => {
     const row = await visit(position);
     await row.getByRole('button', { name: /^Expand steps/ }).click();
     await row.getByRole('button', { name: /^Collapse steps/ }).waitFor();
-  }
-  const expanded = {};
-  for (const position of positions) {
+  });
+  const expanded = await Array.fromAsync(positions, async (position) => {
     const row = await visit(position);
-    const button = row.getByRole('button', { name: /^Collapse steps/ });
-    await button.waitFor();
-    expanded[position] = await read('expanded', position);
-  }
-  return { closed, expanded };
+    await row.getByRole('button', { name: /^Collapse steps/ }).waitFor();
+    return [position, await read('expanded', position)];
+  });
+  return { closed: Object.fromEntries(closed), expanded: Object.fromEntries(expanded) };
 }

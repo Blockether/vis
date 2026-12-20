@@ -445,6 +445,8 @@ function FolderSearch({
 }) {
   return (
     <div
+      role="group"
+      aria-label="Folder search and filters"
       className="flex shrink-0 flex-col gap-(--layout-gap) border-b border-edge-strong bg-panel-2 py-(--layout-sm)"
       onMouseDown={holdField}
     >
@@ -542,6 +544,8 @@ function FolderResults({
 }) {
   return (
     <div
+      role="group"
+      aria-label="Folder results"
       className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [&>*:last-child]:border-b-0 [&>div>*:last-child]:border-b-0"
       onMouseDown={holdField}
     >

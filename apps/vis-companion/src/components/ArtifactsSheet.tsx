@@ -639,8 +639,7 @@ function DetailOverlay({
       : null,
   );
   return (
-    <div
-      role="dialog"
+    <dialog open
       aria-modal="true"
       aria-label={name}
       className="absolute inset-0 z-40 flex flex-col bg-ink"
@@ -674,7 +673,7 @@ function DetailOverlay({
         {file.notice}
         {children}
       </div>
-    </div>
+    </dialog>
   );
 }
 

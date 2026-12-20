@@ -324,7 +324,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   onKeyDown,
   ...props
 }, ref) {
-  const frame = useRef<HTMLElement>(null);
+  const frame = useRef<HTMLDialogElement>(null);
   useImperativeHandle(ref, () => frame.current as HTMLElement, []);
   const subtitleId = useId();
   const description = describeWithSubtitle && subtitle ? subtitleId : undefined;
@@ -333,8 +333,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
   const isContentSheet = useContext(IsContentSheet);
   const isScreen = useContext(IsScreen);
   return (
-    <section
-      role="dialog"
+    <dialog open
       aria-modal="true"
       aria-label={title}
       aria-describedby={description}
@@ -374,7 +373,7 @@ export const DialogContent = forwardRef<HTMLElement, DialogContentProps>(functio
           {footer}
         </footer>
       )}
-    </section>
+    </dialog>
   );
 });
 DialogContent.displayName = 'DialogContent';

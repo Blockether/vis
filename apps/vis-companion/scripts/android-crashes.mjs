@@ -20,6 +20,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { inSequence } from './in-sequence.mjs';
 import { secret } from './keychain.mjs';
 import { playToken } from './play.mjs';
 
@@ -230,9 +231,15 @@ const call = async (token, method, path, { query, body } = {}) => {
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const text = await res.text();
-  const json = text ? JSON.parse(text) : {};
   if (!res.ok) {
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // A proxy can return a plain text error instead of Google's JSON.
+      json = {};
+    }
     const err = new Error(
       `Reporting ${method} ${path} → ${res.status} ${json.error?.message ?? text}`,
     );
@@ -240,7 +247,8 @@ const call = async (token, method, path, { query, body } = {}) => {
     err.details = json.error?.details ?? [];
     throw err;
   }
-  return json;
+  const text = await res.text();
+  return text ? JSON.parse(text) : {};
 };
 
 const flag = (argv, name, fallback) => {
@@ -331,7 +339,7 @@ export const main = async (argv = process.argv.slice(2)) => {
 
   mkdirSync(join(outDir, 'reports'), { recursive: true });
   let reports = 0;
-  for (const issue of issues.slice(0, limit)) {
+  await inSequence(issues.slice(0, limit), async (issue) => {
     try {
       const entries = reportEntries(
         await call(token, 'GET', `/apps/${pkg}/errorReports:search`, {
@@ -347,14 +355,15 @@ export const main = async (argv = process.argv.slice(2)) => {
     } catch (error) {
       manifest.errors.push({ source: `errorReports/${issue.id}`, message: error.message });
     }
-  }
+  });
   manifest.reports = reports;
   console.log(`✓ ${reports} sample report(s) with stack traces`);
 
-  for (const [name, metrics] of [
+  const queries = [
     ['crash-rate', ['crashRate', 'userPerceivedCrashRate', 'distinctUsers']],
     ['anr-rate', ['anrRate', 'userPerceivedAnrRate', 'distinctUsers']],
-  ]) {
+  ];
+  await inSequence(queries, async ([name, metrics]) => {
     const set = name === 'crash-rate' ? 'crashRateMetricSet' : 'anrRateMetricSet';
     try {
       const rows = metricRows(
@@ -369,7 +378,7 @@ export const main = async (argv = process.argv.slice(2)) => {
       manifest.errors.push({ source: set, message: error.message });
       console.error(`✗ ${set}: ${error.message}`);
     }
-  }
+  });
 
   writeJson(join(outDir, 'manifest.json'), manifest);
   console.log(`\n${outDir}`);

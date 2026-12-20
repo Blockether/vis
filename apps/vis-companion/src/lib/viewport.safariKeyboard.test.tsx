@@ -277,3 +277,26 @@ it('keeps the footer still on search focus until the keyboard reports its height
   act(() => listeners.get('resize')?.());
   expect(shell.style.height).toBe('480px');
 });
+
+it('cancels the pending blur reset when the shell unmounts', () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', maxTouchPoints: 5 });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    viewport({ offsetTop: 0, pageTop: 0, scrollY: 0 });
+    Object.assign(window.visualViewport!, { height: 844 });
+    const { unmount } = render(<ViewportProbe />);
+    const field = screen.getByLabelText('Message');
+    field.focus();
+    field.blur();
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

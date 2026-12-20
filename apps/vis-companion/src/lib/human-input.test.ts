@@ -284,7 +284,7 @@ describe('initialHumanInputValues', () => {
     expect(Object.prototype.hasOwnProperty.call(values, '__proto__')).toBe(true);
     const answered = humanInputFormChange(humanInputFormStart(request), '__proto__', 'typed');
     expect(answered.values['__proto__']).toBe('typed');
-    expect(JSON.parse(JSON.stringify(answered.values))['__proto__']).toBe('typed');
+    expect(JSON.stringify(answered.values)).toContain('"__proto__":"typed"');
   });
 });
 

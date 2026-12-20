@@ -91,7 +91,7 @@ describe('Escape over a running turn', () => {
 
   it('leaves the turn running under a modal surface that is not a registered layer', async () => {
     const cancelTurn = renderRunning();
-    render(<div role="dialog" aria-modal="true" aria-label="Picture" />);
+    render(<div role="dialog" aria-modal="true" aria-label="Attachment preview" />);
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await act(async () => {});

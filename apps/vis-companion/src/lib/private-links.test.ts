@@ -120,7 +120,17 @@ it('opens a private link in the desktop browser window through the gateway', asy
   await setPrivateLinkRoute(route, invoke);
 
   click('http://corp.internal/');
-  expect(invoke).toHaveBeenCalledWith('proxy_browser_open', expect.objectContaining({ url: 'http://corp.internal/', proxyPort: 7891 }));
+  expect(invoke).toHaveBeenCalledWith('proxy_browser_open', {
+    options: {
+      url: 'http://corp.internal/',
+      proxyHost: route.host,
+      proxyPort: route.port,
+      token: route.token,
+      allowedDomains: route.allowed_domains,
+      deniedDomains: route.denied_domains,
+      ports: route.ports,
+    },
+  });
   click('https://example.com/');
   expect(invoke).toHaveBeenCalledWith('plugin:shell|open', { path: 'https://example.com/' });
   expect(phone.open).not.toHaveBeenCalled();

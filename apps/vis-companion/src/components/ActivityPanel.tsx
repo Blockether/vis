@@ -4,7 +4,7 @@ import clojureLogo from './language-logos/clojure.svg';
 import pythonLogo from './language-logos/python.svg';
 import javascriptLogo from './language-logos/javascript.svg';
 import { keyed } from '../lib/keyed';
-import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
+import { Fragment, useContext, useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
 import { BadgeRow, CompareGrid, NumberedCode, StepsRows, TallyBar } from './ViewDetail';
 import { TONE_WORD } from '../lib/view-ink';
@@ -1119,9 +1119,9 @@ function LanguageLogo({ language }: { language: string }) {
     : <img data-language-logo={language} aria-hidden="true" alt="" className={`${iconSize.lg} shrink-0`} src={src} />;
 }
 
-function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
-  const { presentation, lead, rich, groupedShell, headline, cancelled, testRun, tone } = step;
-  const name = presentation?.trail?.length ? (
+function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
+  const { presentation, lead, rich, groupedShell, headline } = step;
+  return presentation?.trail?.length ? (
     <ActivityHeadline headline={lead} trail={presentation.trail} className={labelGivesWay ? 'shrink-[100]' : ''} />
   ) : (
     <span
@@ -1131,6 +1131,11 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
       {lead}
     </span>
   );
+}
+
+function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
+  const { rich, cancelled, testRun, tone } = step;
+  const name = <StepName row={row} step={step} labelGivesWay={labelGivesWay} />;
   // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
   return marked || languageKind(row) ? (
@@ -1720,6 +1725,9 @@ function ActivityHistoryThread({
     [attempt, historyKey, incomplete, isOpen, source],
   );
   const busy = request !== null && result?.request !== request;
+  const readPages = useEffectEvent((signal: AbortSignal) =>
+    Promise.all(activities.map((_, index) => read(index, signal))),
+  );
   const error = result?.request === request ? result.error : '';
   useEffect(() => {
     if (!request) return;
@@ -1727,7 +1735,7 @@ function ActivityHistoryThread({
     const settle = (message: string) => {
       if (!controller.signal.aborted) setResult({ request, error: message });
     };
-    void Promise.all(activities.map((_, index) => read(index, controller.signal))).then(
+    void readPages(controller.signal).then(
       () => settle(''),
       (cause) => settle(cause instanceof Error ? cause.message : 'Activity could not be loaded.'),
     );

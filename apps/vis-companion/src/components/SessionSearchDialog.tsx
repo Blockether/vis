@@ -85,8 +85,7 @@ export function SessionSearchDialog({
   return (
     // Cover both rail rows without moving the list underneath.
     // A non-modal dialog: the transcript beside it stays usable.
-    <section
-      role="dialog"
+    <dialog open
       aria-label="Search sessions"
       data-slot="sidebar-search"
       className="absolute inset-x-0 bottom-0 top-[calc(0px-var(--rail-heading,0px)-var(--rail-band,0px))] z-30 flex min-h-0 flex-col overflow-hidden bg-panel face-app"
@@ -112,6 +111,6 @@ export function SessionSearchDialog({
       >
         {results}
       </div>
-    </section>
+    </dialog>
   );
 }

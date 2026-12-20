@@ -26,6 +26,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { inSequence } from './in-sequence.mjs';
 import { fileURLToPath } from 'node:url';
 import { appIdFor, asc, ascToken } from './asc.mjs';
 import { ascCredentials } from './keychain.mjs';
@@ -113,7 +114,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
   }
 
   let failed = 0;
-  for (const b of targets) {
+  await inSequence(targets, async (b) => {
     try {
       await expireBuild(mint, b.id);
       console.log(`· expired ${b.version} (${b.build})`);
@@ -121,7 +122,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
       failed += 1;
       console.error(`✗ ${b.version} (${b.build}): ${err.message}`);
     }
-  }
+  });
   console.log(
     failed
       ? `\n✗ ${failed} of ${targets.length} failed.\n`

@@ -372,8 +372,7 @@ async function scrollThrough(page, cdp, transcript) {
   // A wheel, not a script write: the transcript tells the reader's scroll from its own.
   const box = await transcript.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  const before = await metrics(cdp);
-  const start = await page.evaluate(() => performance.now());
+  const [before, start] = await Promise.all([metrics(cdp), page.evaluate(() => performance.now())]);
   let most = 0;
   let steps = 0;
   for (let stuck = 0; stuck < 10 && steps < 10_000; steps++) {
@@ -951,7 +950,8 @@ export async function benchmarkGateway(directory, { turns = history(false), titl
   const properties = schema.$defs.handshake.properties;
   const protocol = { protocol: properties.protocol.const, min_client: properties.min_client.const,
     min_gateway: properties.min_gateway.const, version: '0.0.0-bench', build: null };
-  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span').log;
+  const templates = attach.compactions.find(({ name }) => name === 'text deltas merge within one span')?.log;
+  if (!templates) throw new Error('Missing text delta fixture');
   return { files, gateway: makeGateway(protocol, gatewayAnswers.answers['GET /v1/capabilities'], templates, files,
     { turns, title, preloaded, time, transcriptSearch }) };
 }

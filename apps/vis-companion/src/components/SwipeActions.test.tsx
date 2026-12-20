@@ -247,6 +247,19 @@ describe('the slide', () => {
     expect(offset()).toBe('');
   });
 
+  it.each(['Enter', ' '])('dismisses the open row on %j without navigating', (key) => {
+    const onOpen = vi.fn();
+    render(row('first', onOpen));
+    drag(track(), WIDTH);
+    later();
+    const button = screen.getByRole('button', { name: 'first' });
+    expect(fireEvent.keyDown(button, { key })).toBe(false);
+    expect(offset()).toBe('');
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
   it('closes on Escape, and the row is a navigation again at once', () => {
     const onOpen = vi.fn();
     render(row('first', onOpen));

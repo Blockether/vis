@@ -73,14 +73,15 @@ export function ProviderLimitMeters({
               </Text>
             </span>
             {left !== undefined && (
-              <span
-                role="meter"
-                aria-label={`${label} left`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={left}
-                className="meter-track mt-(--layout-xs) block h-1.5 w-full bg-edge"
-              >
+              <span className="meter-track mt-(--layout-xs) block h-1.5 w-full bg-edge">
+                <meter
+                  className="sr-only"
+                  aria-label={`${label} left`}
+                  min={0}
+                  max={100}
+                  value={left}
+                  aria-valuenow={left}
+                />
                 <span
                   className={`block h-full ${meterFill(left)}`}
                   style={{ width: `${left}%` }}

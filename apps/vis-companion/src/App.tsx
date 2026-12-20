@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { DIALOG_SELECTOR } from '@/components/ui/layers';
 import { OpenMachineSettings, OpenScopedSettings } from './lib/open-settings';
 import { useFindKey } from './lib/find-key';
 import { normalizeBase } from './lib/gateway';
@@ -763,7 +764,7 @@ export function Header({ onSearch, globalApps }: HeaderProps) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== '/' || event.metaKey || event.altKey || event.ctrlKey || event.defaultPrevented) return;
       const at = document.activeElement as HTMLElement | null;
-      if (at?.closest('[role="dialog"]')) return;
+      if (at?.closest(DIALOG_SELECTOR)) return;
       const isField =
         !!at &&
         (at.isContentEditable ||

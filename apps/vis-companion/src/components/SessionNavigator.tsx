@@ -612,7 +612,7 @@ export function ProjectStatusCounts({
     { label: 'NEW', count: Math.max(0, unread - stopped) },
   ].filter((status) => status.count > 0);
 
-  return statuses.map((status, index) => {
+  const counts = statuses.map((status, index) => {
     const label = (
       <span className={`emphasis-strong ${sessionStatusTone(status.label)}`}>
         {status.count} {status.label}
@@ -627,6 +627,7 @@ export function ProjectStatusCounts({
       </span>
     );
   });
+  return <>{counts}</>;
 }
 
 /**

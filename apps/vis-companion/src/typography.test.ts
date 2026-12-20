@@ -4,8 +4,7 @@ import { iconSize } from './components/ui/classes';
 
 const catalog = readFileSync('src/typography.css', 'utf8');
 const sources = globSync(['index.html', 'src/**/*.{ts,tsx,css}'], {
-  // Story data includes sample HTML files shown in the document viewer.
-  exclude: ['**/*.test.*', 'src/typography.css', 'src/dev/story-data.ts'],
+  exclude: ['**/*.test.*', 'src/typography.css'],
 }).map((file) => ({ file, source: readFileSync(file, 'utf8') }));
 
 const scale = Array.from(catalog.matchAll(/^\s*--text-([a-z0-9-]+):/gm), ([, name]) => name);

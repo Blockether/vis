@@ -1,3 +1,4 @@
+import { createTimer } from './timers';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { CSSProperties, RefObject } from 'react';
 import { App } from '@capacitor/app';
@@ -797,6 +798,35 @@ export function isAppForeground(): boolean {
   return nativeForeground;
 }
 
+function nativeViewportListeners() {
+  const handles = new Set<PluginListenerHandle>();
+  let disposed = false;
+  function track(subscription: Promise<PluginListenerHandle>) {
+    void subscription.then((handle) => {
+      if (disposed) return handle.remove();
+      handles.add(handle);
+    }).catch(() => undefined);
+  }
+  return {
+    keyboard(show: (info: KeyboardInfo) => void, hide: () => void, hidden: () => void) {
+      track(Keyboard.addListener('keyboardWillShow', show));
+      track(Keyboard.addListener('keyboardWillHide', hide));
+      track(Keyboard.addListener('keyboardDidHide', hidden));
+    },
+    app(resume: () => void, background: () => void) {
+      track(App.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) resume();
+        else background();
+      }));
+    },
+    dispose() {
+      disposed = true;
+      for (const handle of handles) void Promise.resolve(handle.remove()).catch(() => undefined);
+      handles.clear();
+    },
+  };
+}
+
 /**
  * Is the software keyboard on screen right now?
  *
@@ -877,22 +907,28 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     // iOS rotation uniquely reports `didHide` before `willHide`. Hold that
     // out-of-order `did` briefly: its matching `will` can identify the synthetic
     // pair without delaying the normal will→did keyboard dismissal path.
-    let outOfOrderDidHideTimer: number | null = null;
+    const outOfOrderDidHideTimer = createTimer();
     // Assigned only by the native driver below; no-ops elsewhere.
     let repinKeyboard: () => boolean = () => false;
     let prepinKeyboard: (duringRotation?: boolean) => boolean = () => false;
-    let timers: number[] = [];
+    const blurReset = createTimer();
+    const timers = new Set<ReturnType<typeof createTimer>>();
+    const schedule = (task: () => void, delay: number) => {
+      const timer = createTimer();
+      timers.add(timer);
+      timer.schedule(() => {
+        timers.delete(timer);
+        task();
+      }, delay);
+    };
     const clearTimers = () => {
-      for (const t of timers) window.clearTimeout(t);
-      timers = [];
+      for (const timer of timers) timer.cancel();
+      timers.clear();
     };
 
     const reclaimAfterExternalNavigation = () => {
       clearTimers();
-      if (outOfOrderDidHideTimer !== null) {
-        window.clearTimeout(outOfOrderDidHideTimer);
-        outOfOrderDidHideTimer = null;
-      }
+      outOfOrderDidHideTimer.cancel();
       softKeyboardUp = false;
       keyboardExpectedAfterRotation = false;
       keyboardPinned = false;
@@ -1035,7 +1071,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         setBox(null);
       }
       sync();
-      for (const delay of WAKE_RESYNC_MS) timers.push(window.setTimeout(sync, delay));
+      for (const delay of WAKE_RESYNC_MS) schedule(sync, delay);
     };
 
     const onVisible = () => {
@@ -1081,16 +1117,14 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       }
       const prepinned = prepinWebKeyboard();
       resync();
-      timers.push(window.setTimeout(() => revealFocusedEditor(el), 350));
+      schedule(() => revealFocusedEditor(el), 350);
       // No keyboard came up (a hardware keyboard, or focus left early): drop the guess.
       if (prepinned)
-        timers.push(
-          window.setTimeout(() => {
-            if (webPrepinHeight === null) return;
-            webPrepinHeight = null;
-            sync();
-          }, 1000),
-        );
+        schedule(() => {
+          if (webPrepinHeight === null) return;
+          webPrepinHeight = null;
+          sync();
+        }, 1000);
     };
 
     // iOS Safari scrolls the page about 200 ms after the keyboard is up, even when
@@ -1133,7 +1167,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     // for the late viewport events hangs 172 px down with a band below it (trace).
     const onFocusOut = () => {
       if (!webKeyboard) return;
-      window.setTimeout(() => {
+      blurReset.schedule(() => {
         if (isKeyboardInputElement(document.activeElement)) return;
         webPrepinHeight = null;
         pinnedShellHeight = null;
@@ -1197,9 +1231,8 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
     // `resize: 'none'` keeps WKWebView geometry stable while `setScroll` disables
     // native scroll-to-reveal. The absolute shell therefore has exactly one
     // geometry update and does not enter WebKit's lagging fixed-position layer.
-    let disposeKeyboard = () => {};
+    const listeners = nativeViewportListeners();
     if (nativeKeyboard) {
-      const subs: Promise<PluginListenerHandle>[] = [];
       const pin = (height: number, physicalLimit?: number) => {
         clearTimers();
         cancelAnimationFrame(frame);
@@ -1267,15 +1300,13 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         // A hardware keyboard can focus the field without ever raising the
         // software keyboard. Undo the speculative pin unless Capacitor confirms
         // it; `onWillShow` calls `pin`, which clears this timer.
-        timers.push(
-          window.setTimeout(() => {
-            if (softKeyboardUp || !keyboardPinned) return;
-            keyboardPinned = false;
-            pinnedShellHeight = null;
-            setBox(null);
-            sync();
-          }, 500),
-        );
+        schedule(() => {
+          if (softKeyboardUp || !keyboardPinned) return;
+          keyboardPinned = false;
+          pinnedShellHeight = null;
+          setBox(null);
+          sync();
+        }, 500);
         return true;
       };
       const finishKeyboardHide = () => {
@@ -1320,10 +1351,8 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         // same reversed pair while leaving the field focused, so the order alone
         // is not proof of rotation. Preserve the pin briefly, then require an
         // actual rotation signal; otherwise reclaim the full shell.
-        if (outOfOrderDidHideTimer !== null && isKeyboardInputElement(document.activeElement)) {
-          window.clearTimeout(outOfOrderDidHideTimer);
-          outOfOrderDidHideTimer = window.setTimeout(() => {
-            outOfOrderDidHideTimer = null;
+        if (outOfOrderDidHideTimer.pending && isKeyboardInputElement(document.activeElement)) {
+          outOfOrderDidHideTimer.schedule(() => {
             // The CSS root can expose the flip before matchMedia/orientationchange.
             if (prepinKeyboardFromPhysicalRoot()) return;
             if (isViewportRotating() || keyboardExpectedAfterRotation) return;
@@ -1367,9 +1396,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         // `onWillHide`; seeing it still set means this may be iOS's reversed
         // rotation pair, so hold briefly for the matching will event.
         if (softKeyboardUp && isKeyboardInputElement(document.activeElement)) {
-          if (outOfOrderDidHideTimer !== null) window.clearTimeout(outOfOrderDidHideTimer);
-          outOfOrderDidHideTimer = window.setTimeout(() => {
-            outOfOrderDidHideTimer = null;
+          outOfOrderDidHideTimer.schedule(() => {
             if (isViewportRotating() || keyboardExpectedAfterRotation) return;
             softKeyboardUp = false;
             finishKeyboardHide();
@@ -1379,11 +1406,7 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         finishKeyboardHide();
       };
       try {
-        subs.push(
-          Keyboard.addListener('keyboardWillShow', onWillShow),
-          Keyboard.addListener('keyboardWillHide', onWillHide),
-          Keyboard.addListener('keyboardDidHide', onDidHide),
-        );
+        listeners.keyboard(onWillShow, onWillHide, onDidHide);
         void Keyboard.setScroll({ isDisabled: true }).catch(() => undefined);
         // THE GRAY BAR OVER THE COMPOSER. UIKit hangs a form accessory bar —
         // field arrows and a Done key — off every focused web field. When a
@@ -1397,10 +1420,6 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       } catch {
         /* plugin unavailable */
       }
-      disposeKeyboard = () => {
-        if (outOfOrderDidHideTimer !== null) window.clearTimeout(outOfOrderDidHideTimer);
-        for (const sub of subs) void sub.then((handle) => handle.remove()).catch(() => undefined);
-      };
     }
 
     // Native background: `appStateChange` reaches JS from
@@ -1440,24 +1459,8 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
         reclaimViewportForExternalNavigation();
       resync();
     };
-    let disposeNative = () => {};
     try {
-      const handles: Array<{ remove: () => void }> = [];
-      let removed = false;
-      const track = (sub: { remove: () => void }) => {
-        if (removed) sub.remove();
-        else handles.push(sub);
-      };
-      void App.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) onNativeResume();
-        else onNativeBackground();
-      })
-        .then(track)
-        .catch(() => undefined);
-      disposeNative = () => {
-        removed = true;
-        for (const sub of handles.splice(0)) sub.remove();
-      };
+      listeners.app(onNativeResume, onNativeBackground);
     } catch {
       /* plugin unavailable */
     }
@@ -1475,13 +1478,14 @@ export function useVisualViewportShell(shellRef: RefObject<HTMLElement | null>):
       window.removeEventListener('resize', sync);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
+      blurReset.cancel();
       document.removeEventListener('touchstart', onTouchStart, true);
       document.removeEventListener('touchend', onTouchEnd, true);
       window.removeEventListener('scroll', resetLayoutScroll);
       window.removeEventListener('scroll', onPageScroll, true);
       stopRotation();
-      disposeNative();
-      disposeKeyboard();
+      listeners.dispose();
+      outOfOrderDidHideTimer.cancel();
       pinnedShellHeight = null;
       setBox(null);
     };

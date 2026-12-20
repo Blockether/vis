@@ -226,7 +226,7 @@ export function Calendar({
         {weeks.map((days) => (
           <div key={days.find(Boolean)} role="row" className="grid grid-cols-7">
             {days.map((day, column) => {
-              if (!day) return <span key={column} role="gridcell" className="h-10 mouse:h-8" />;
+              if (!day) return <span key={column} role="gridcell" aria-label="Outside this month" className="h-10 mouse:h-8" />;
               const isChosen = day === value;
               const isToday = day === today;
               const isUnavailable = isBefore(day);

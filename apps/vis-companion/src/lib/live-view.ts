@@ -2950,3 +2950,6 @@ export function orderedRows(node: Pick<LiveTableNode, 'rows' | 'columns' | 'orde
     return { row, value: cell?.trim() ? cell : null };
   }).sort((a, b) => compareSortKeys(a.value, b.value, dir === 'desc')).map(({ row }) => row);
 }
+
+/** Wait this long after the last keystroke before a `change` goes out. */
+export const LIVE_CHANGE_DEBOUNCE_MS = 400;

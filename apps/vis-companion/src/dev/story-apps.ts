@@ -444,7 +444,8 @@ export const TODO: StoryApp<TodoState> = {
       return { state: next, answer: todoNodes(next) };
     }
     const toggle = (ids: string[]) => {
-      const next = { ...state, items: state.items.map((item) => (ids.includes(item.id) ? { ...item, done: !item.done } : item)) };
+      const selected = new Set(ids);
+      const next = { ...state, items: state.items.map((item) => (selected.has(item.id) ? { ...item, done: !item.done } : item)) };
       return { state: next, answer: todoNodes(next) };
     };
     if (action.action === 'select') return toggle(action.item_ids);

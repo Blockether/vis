@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { DIALOG_SELECTOR } from '@/components/ui/layers';
 import { flushSync } from 'react-dom';
 import { CONTEXT_TRIGGER } from './SessionNavigator';
 import { LIST_EDGE_END } from './navigator-style';
@@ -182,7 +183,7 @@ function RowActionMenu({
 
   useLayoutEffect(() => {
     if (!at) return;
-    const panel = panelRef.current?.closest('[role="dialog"]');
+    const panel = panelRef.current?.closest(DIALOG_SELECTOR);
     const anchor = anchorRef.current ?? triggerRef.current?.getBoundingClientRect();
     const height = panel?.getBoundingClientRect().height;
     if (!height) return;
@@ -235,6 +236,12 @@ function RowActionMenu({
         <DropdownMenu open onOpenChange={dismiss}><DropdownMenuContent label={label ? `${label} actions` : 'Row actions'} at={compact ? { ...at, width } : at}>
           <div
             ref={panelRef}
+        onKeyDownCapture={(event) => {
+          if (!open || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
@@ -489,6 +496,13 @@ export function SwipeActions({
     <div
       ref={trackRef}
       data-swipe-track=""
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || !hasHardwarePointer() || event.target instanceof HTMLInputElement) return;
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        menuRef.current?.openAt({ x: rect.left, y: rect.bottom });
+      }}
       onPointerDown={(event) => {
         if (event.pointerType === 'mouse' || !event.isPrimary) return;
         // A text field in the row keeps its own drag for the caret and the selection.
@@ -559,6 +573,12 @@ export function SwipeActions({
           one slot inside it, the two cells every header in the list uses. */}
       <div
         ref={panelRef}
+        onKeyDownCapture={(event) => {
+          if (!open || (event.key !== 'Enter' && event.key !== ' ')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
         className={`grid w-full shrink-0 grid-cols-[minmax(0,1fr)_auto] mouse:contents ${isSelected ? 'bg-accent/15' : isCurrent ? 'bg-standing' : paper === 'set-sessions' ? 'bg-set-sessions' : 'bg-panel'} ${ROW_PRESS_PAPER}`}
         onClickCapture={(event) => {
           // While the drawer is open the row itself is a dismiss target, never a

@@ -209,17 +209,17 @@ function useFirstCount(count: number) {
  * One card of a repeated editor. It starts folded to one row that names it, with an
  * `n / total` count on the right when there are several; a card that the person adds starts open.
  */
-function Entry({ index, count, name, detail, isAdded, children }: {
+function Entry({ index, count, name, detail, defaultOpen, children }: {
   index: number;
   count: number;
   /** What the folded row names in bold, such as the folder. */
   name: string;
   /** What the folded row adds in italic, such as the access. */
   detail: string;
-  isAdded: boolean;
+  defaultOpen: boolean;
   children: ReactNode;
 }) {
-  const [isOpen, setOpen] = useState(isAdded);
+  const [isOpen, setOpen] = useState(() => defaultOpen);
   const bodyId = useId();
   return (
     <div className="overflow-hidden">
@@ -478,7 +478,7 @@ function RootsEditor({ setting, value, disabled, onChange }: FieldProps) {
             count={rows.length}
             name={path || 'New folder'}
             detail={ROOT_ACCESS[enumValue(rootProperties.access, access)] ?? access}
-            isAdded={index >= first}
+            defaultOpen={index >= first}
           >
             <CardField
               path={`${index}.path`} label="Folder"
@@ -667,7 +667,7 @@ function NetworkRules({
             count={rows.length}
             name={String(row.host ?? '') || 'New host'}
             detail={RULE_ACCESS[ruleAccess] ?? ruleAccess}
-            isAdded={index >= first}
+            defaultOpen={index >= first}
           >
             <CardField
               path={`rules.${index}.host`} label="Host"

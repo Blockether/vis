@@ -79,3 +79,37 @@ surface tests. They check source patterns, including unknown tokens, local
 sizes, state-dependent weights and nested gutters. They cannot infer every
 computed class or measured dimension. Run `npm run test:spacing` for the
 rendered transcript at phone, tablet and desktop widths.
+
+## Removing old suppressions
+
+At `17eb91feb`, 25 overrides covered 43 file and rule pairs. Fifteen
+pairs no longer matched anything. The other 28 covered 33 findings.
+Two global switches hid 10 dialog findings and three export findings.
+The scan also caught two unrelated changes, in ActivityPanel and
+digest-caption. Adding gallery sources, tests and scripts exposed two,
+four and 30 more findings respectively. These scans ran during edits.
+
+Some warnings pointed to behavior. The Safari keyboard fix cancels a
+pending blur timer on unmount. Keyboard users can open a row menu with
+Shift+F10. Other warnings reflected ownership the scanner could not
+follow. The gateway cache must keep a preview URL alive until eviction.
+The owner now disposes the URL explicitly. A shared dialog uses native markup
+and keeps the app's focus stack so adjacent panes can stay interactive.
+Browser probes still visit a shared viewport in order. Store clients
+still read error bodies to report failures and decide when to retry.
+
+The lint command checks for inline suppressions and compiler opt-outs.
+The five explicit memoization opt-outs and the empty compiler skip file
+are gone. React Doctor scans tests and scripts as well as the app.
+Native wrappers and build outputs remain outside its scope. The lint
+command does not audit dependencies. The separate Fast Refresh check
+targets TSX loaded by the app. Design checks read tokens from their
+catalogs and check their use in screens, controls and gallery code.
+
+TypeScript checks dependency declarations in both projects. The app
+passed without changes. The Node tooling needed Babel's type package
+for the Rolldown plugin and React Compiler.
+
+Two Clippy attributes lived in the desktop host templates. The shell
+encoder now builds for Windows and tests. The browser command receives
+one typed options object with the same fields as the phone plugin.

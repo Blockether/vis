@@ -273,7 +273,7 @@ export function QrScannerView({
             className="pointer-events-none absolute inset-0 grid place-items-center"
             aria-hidden="true"
           >
-            <div className="aspect-square w-[68vmin] border-2 border-accent/80 shadow-[0_0_0_100vmax_rgb(0_0_0/0.45)]" /> {/* surface-lint: allow camera viewfinder */}
+            <div className="aspect-square w-[68vmin] border border-accent/80 shadow-[0_0_0_100vmax_rgb(0_0_0/0.45)]" />
           </div>
         )}
 

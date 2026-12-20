@@ -368,7 +368,7 @@ fn task_shell(script: &str) -> Command {
 }
 
 /// Base64 of the UTF-16LE text, as `powershell.exe -EncodedCommand` reads it.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 fn encoded_command(script: &str) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();

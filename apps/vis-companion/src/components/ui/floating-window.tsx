@@ -68,7 +68,7 @@ export function FloatingWindow({
   const desk = useMediaMatch(ROOM);
   const room = useRoom(host);
   const [box, setBox] = useState<Box | null>(null);
-  const frame = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDialogElement>(null);
   // A window that is dragged keeps what the person gave it; until then it opens centred.
   // Reading it back through `inside` clamps it on both paths — a drag past the edge and a
   // pane that shrank under the window end at the pane, and the footer stays in view.
@@ -141,9 +141,8 @@ export function FloatingWindow({
       // pane has to stand at z-30 or its own footer lands under the composer.
       className={cn('z-30 flex min-h-0', position === 'absolute' ? 'absolute inset-0' : 'fixed inset-0')}
     >
-      <div
+      <dialog open
         ref={frame}
-        role="dialog"
         aria-label={label ?? title}
         tabIndex={-1}
         data-slot="floating-window"
@@ -186,7 +185,7 @@ export function FloatingWindow({
             </svg>
           </div>
         )}
-      </div>
+      </dialog>
     </div>,
     host,
   );

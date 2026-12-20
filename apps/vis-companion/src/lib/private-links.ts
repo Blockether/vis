@@ -119,7 +119,7 @@ async function findOpener(invoke: HostInvoke | undefined): Promise<Opener | null
   if (invoke) {
     const available = await invoke('proxy_browser_available').catch(() => false);
     return available === true
-      ? { open: (options) => invoke('proxy_browser_open', options) }
+      ? { open: (options) => invoke('proxy_browser_open', { options }) }
       : null;
   }
   if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('ProxyBrowser')) return null;

@@ -82,18 +82,17 @@ function ScopedSettingsContent({ client, target, onClose }: ScopedSettingsProps)
       if (reading || saving.current) return;
       reading = true;
       const version = epoch.current;
-      try {
-        const next = await client.settings(controller.signal, owner);
-        if (!controller.signal.aborted) {
-          if (version === epoch.current) {
-            setData(next);
-            // A slow gateway that answers again ends the failure it reported.
-            setError(null);
-          }
-        }
-      } catch (err) {
-        if (!controller.signal.aborted && version === epoch.current) setError((err as Error).message);
-      }
+      const current = () => !controller.signal.aborted && version === epoch.current;
+      await client.settings(controller.signal, owner).then(
+        (next) => {
+          if (!current()) return;
+          setData(next);
+          setError(null);
+        },
+        (err: Error) => {
+          if (current()) setError(err.message);
+        },
+      );
       reading = false;
     };
     // No timer: only this dialog or another client changes these settings, and a

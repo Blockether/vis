@@ -133,18 +133,19 @@ export function installFrameProbe(node, { liveId, liveText, history }) {
     },
     async settle(minQuietMs) {
       await document.fonts.ready;
-      const next = () => new Promise(requestAnimationFrame);
+      async function* frames() {
+        for (let i = 0; i < 180; i++) yield new Promise(requestAnimationFrame);
+      }
       const stamp = () => `${version}/${quietKey()}`;
       let last = stamp(), stable = 0, since = performance.now();
-      for (let i = 0; i < 180; i++) {
-        await next();
+      for await (const now of frames()) {
         const current = stamp();
         if (current === last) stable++;
         else {
           stable = 0;
           since = performance.now();
         }
-        if (stable >= 4 && performance.now() - since >= minQuietMs) return;
+        if (stable >= 4 && now - since >= minQuietMs) return;
         last = current;
       }
       throw new Error(`Transcript never settled: ${last}`);
