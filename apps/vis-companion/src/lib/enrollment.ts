@@ -2,6 +2,33 @@
 // A scan is not proof of identity, membership, or permission to browse the host.
 type Mode = 'person' | 'device';
 
+// Only the trusted local signer supplies these bytes, never the remote peer.
+// Resolve after the pinned gateway acknowledges this exact pending application.
+type Submission = { mode: 'device' } | {
+  mode: 'person';
+  document: Uint8Array;
+  humanProof: Uint8Array;
+  clientProof: Uint8Array;
+};
+
+function hex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Same byte order and domain as invitation::admission::return_qr.
+async function returnQr(sent: Extract<Submission, { mode: 'person' }>): Promise<string> {
+  const prefix = new TextEncoder().encode('vis:admission:return\0');
+  const bytes = new Uint8Array(prefix.length + 3 * 32);
+  bytes.set(prefix);
+  const parts = [sent.document, sent.humanProof, sent.clientProof];
+  const hashes = await Promise.all(parts.map(part => {
+    if (!(part instanceof Uint8Array) || !part.length) throw new Error('Missing local proof');
+    return crypto.subtle.digest('SHA-256', new Uint8Array(part));
+  }));
+  hashes.forEach((hash, i) => bytes.set(new Uint8Array(hash), prefix.length + i * 32));
+  return `vis://applicant#${hex(await crypto.subtle.digest('SHA-256', bytes))}`;
+}
+
 // The caller authenticates the remote gateway and verifies the offer on that
 // connection. No route, label, expiry, or storage choice comes from the QR.
 export interface VerifiedOffer {
@@ -12,7 +39,7 @@ export interface VerifiedOffer {
   readonly machine: string;
   readonly expiresAt: number;
   // Bound to the verified offer and connection. The gateway consumes it once.
-  begin(): Promise<void>;
+  begin(): Promise<Submission>;
 }
 
 export interface EnrollmentPrompt {
@@ -20,6 +47,7 @@ export interface EnrollmentPrompt {
   readonly inviter: string;
   readonly machine: string;
   dismiss(): void;
+  pendingQr(): string | null;
   join(consent: { enroll: boolean; storeLocally: boolean }): Promise<boolean>;
 }
 
@@ -36,22 +64,36 @@ export async function prepareEnrollment(
   const begin = offer.begin.bind(offer);
   if (!inviter.trim() || !machine.trim() || !Number.isSafeInteger(expiresAt)) return null;
   const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(offer.gatewayId));
-  const pin = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const pin = hex(digest);
   if (pin !== match[2] || Date.now() >= expiresAt) return null;
 
   let open = true;
+  let dismissed = false;
+  let qr: string | null = null;
   return Object.freeze({
     mode: action,
     inviter,
     machine,
-    dismiss() { open = false; },
+    dismiss() {
+      open = false;
+      dismissed = true;
+      qr = null;
+    },
+    pendingQr() {
+      if (Date.now() >= expiresAt) qr = null;
+      return qr;
+    },
     async join({ enroll, storeLocally }: { enroll: boolean; storeLocally: boolean }) {
       if (!open || enroll !== true || storeLocally !== true) return false;
       open = false;
       if (Date.now() >= expiresAt) return false;
       // Success means submission only. Approval and access are separate.
       try {
-        await begin();
+        const sent = await begin();
+        if (sent.mode !== action || dismissed || Date.now() >= expiresAt) return false;
+        const result = sent.mode === 'person' ? await returnQr(sent) : null;
+        if (dismissed || Date.now() >= expiresAt) return false;
+        qr = result;
         return true;
       } catch {
         return false;

@@ -77,6 +77,49 @@ fn review(p: &Parties<'_>, db: &Host) -> (Review, Head) {
     (offer.scan(applicant, &qr, db).unwrap(), id)
 }
 
+// Rust signs the fixture. The browser computes the return payload without
+// access to either private key or the expected QR.
+#[test]
+#[ignore = "requires Companion dependencies and Playwright Chromium and WebKit"]
+fn companion_return_qr() {
+    use std::process::{Command, Stdio};
+    let cwd = std::env::current_dir().unwrap();
+    let root = cwd
+        .ancestors()
+        .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("apps/vis-companion").is_dir())
+        .unwrap();
+    with_store(|p, db, open| {
+        let (offer, mut slot) =
+            Offer::issue(p.gateway, db, None, Surface::Browser, Role::Member).unwrap();
+        let scan = slot.link().unwrap().to_owned();
+        let claim = slot
+            .begin(&scan, Mode::Person(None), p, db, [8; 32])
+            .unwrap();
+        let (human, client) = proofs(p, &claim);
+        let signed: serde_json::Value = serde_json::from_slice(claim.document().unwrap()).unwrap();
+        let fixture = serde_json::json!({
+            "gatewayId": p.gateway.id().as_bytes(), "scan": scan,
+            "document": claim.document().unwrap(), "humanProof": human, "clientProof": client,
+            "expiresAt": signed["client_invitation"]["expires_at"],
+        });
+        let pending = claim.apply(p, db, &human, &client).unwrap();
+        let mut child = Command::new("node")
+            .current_dir(root)
+            .arg("apps/vis-companion/scripts/browser-enrollment.mjs")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(child.stdin.take().unwrap(), &fixture).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let qr = std::str::from_utf8(&output.stdout).unwrap();
+        let review = offer.scan(pending, qr, db).unwrap();
+        review.preview(p, db, &open()).unwrap();
+        assert!(db.rows.is_empty());
+    });
+}
+
 #[test]
 fn exact_two_way_scan_and_explicit_choice() {
     with_store(|p, db, open| {

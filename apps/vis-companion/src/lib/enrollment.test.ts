@@ -13,7 +13,9 @@ function offer(mode: VerifiedOffer['mode'] = 'person') {
   return {
     scan: `vis://invite/${mode}/${pin}#${nonce}`,
     gatewayId, mode, inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 60_000,
-    begin: vi.fn(async () => {}),
+    begin: vi.fn<VerifiedOffer['begin']>(async () => mode === 'device' ? { mode } : {
+      mode, document: Uint8Array.of(1), humanProof: Uint8Array.of(2), clientProof: Uint8Array.of(3),
+    }),
   };
 }
 
@@ -26,11 +28,32 @@ describe('private enrollment entry', () => {
     const prompt = await prepareEnrollment(remote.scan, mode, remote);
     expect(prompt).toMatchObject({ mode, inviter: 'Alice', machine: 'Studio' });
     expect(JSON.stringify(prompt)).not.toContain(nonce);
+    expect(prompt!.pendingQr()).toBeNull();
     expect(await prompt!.join({ ...consent, enroll: false })).toBe(false);
     expect(await prompt!.join({ ...consent, storeLocally: false })).toBe(false);
     expect(remote.begin).not.toHaveBeenCalled();
     expect(await Promise.all([prompt!.join(consent), prompt!.join(consent)])).toEqual([true, false]);
     expect(remote.begin).toHaveBeenCalledTimes(1);
+    if (mode === 'person') {
+      expect(prompt!.pendingQr()).toMatch(/^vis:\/\/applicant#[a-f0-9]{64}$/);
+      expect(parsePairing(prompt!.pendingQr()!)).toBeNull();
+      expect(JSON.stringify(prompt)).not.toContain('applicant');
+      vi.spyOn(Date, 'now').mockReturnValue(remote.expiresAt);
+    }
+    expect(prompt!.pendingQr()).toBeNull();
+  });
+
+  it('rejects mismatched acknowledgments and suppresses late replies after dismissal', async () => {
+    const remote = offer();
+    remote.begin.mockResolvedValueOnce({ mode: 'device' });
+    const wrong = await prepareEnrollment(remote.scan, 'person', remote);
+    expect(await wrong!.join(consent)).toBe(false);
+    expect(wrong!.pendingQr()).toBeNull();
+    const late = await prepareEnrollment(remote.scan, 'person', remote);
+    const request = late!.join(consent);
+    late!.dismiss();
+    expect(await request).toBe(false);
+    expect(late!.pendingQr()).toBeNull();
   });
 
   it('leaves legacy QR and bare addresses to the current Vis parser', async () => {
