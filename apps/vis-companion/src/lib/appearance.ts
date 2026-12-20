@@ -29,7 +29,7 @@ export function appearanceMatches(search: string, branded: boolean) {
   const match = (text: string) => text.toLowerCase().includes(search);
   return {
     theme: !branded && (match('Appearance Theme Auto Follows the system') || THEMES.some((item) => match(item.label))),
-    font: match('Appearance Fonts Text font Code font') || FONT_PAIRS.some((item) => match(item.label)),
+    font: match('Appearance Fonts Text font Code font') || FONT_PAIRS.some(({ label, text, code }) => [label, text, code].some(match)),
     accent: !branded && (match('Appearance Accent color') || ACCENTS.slice(1).some((item) => match(item.label))),
   };
 }

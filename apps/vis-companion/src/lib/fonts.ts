@@ -1,5 +1,5 @@
-function pair(value: string, name: string, text: string, code: string) {
-  return { value, name, text, code, label: `${name} · ${text} + ${code}` };
+function pair(value: string, label: string, text: string, code: string) {
+  return { value, label, text, code };
 }
 
 export const FONT_PAIRS = [

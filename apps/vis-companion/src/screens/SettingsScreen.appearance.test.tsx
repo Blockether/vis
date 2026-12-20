@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it } from 'vitest';
 import { SettingsDialog } from './SettingsScreen';
-import { appearance } from '../lib/appearance';
+import { appearance, appearanceMatches } from '../lib/appearance';
 import { paintStoredTheme } from '../lib/theme';
 
 afterEach(() => {
@@ -24,7 +24,7 @@ it('keeps theme, font and accent in General and restores them on launch', async 
     await user.click(screen.getByRole('option', { name: option }));
   };
   await select('Theme', 'Tokyo Night');
-  await select('Fonts', 'Terminal · Manrope + JetBrains Mono');
+  await select('Fonts', 'Terminal');
   await user.click(screen.getByRole('button', { name: 'Blue' }));
   for (const label of ['Theme', 'Fonts', 'Accent']) {
     expect(await screen.findByRole('status', { name: `${label}: Saved` })).toBeVisible();
@@ -49,21 +49,20 @@ it('uses the winning pair by default and keeps the accent from old settings', ()
     .toEqual({ font: 'dm-fira', accent: 'mint' });
 });
 
-it('previews both faces in the font picker and the selected value', async () => {
+it('shows only preset names but still finds fonts by family', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   await user.click(picker);
-  expect(screen.getAllByRole('option').slice(0, 3).map((row) => row.textContent)).toEqual([
-    'Ember · DM Sans + Fira Code',
-    'Orbit · DM Sans + JetBrains Mono',
-    'Atlas · DM Sans + IBM Plex Mono',
+  expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([
+    'Ember', 'Orbit', 'Atlas', 'Studio', 'Gazette', 'Terminal', 'Arcade', 'Journal',
   ]);
-  const option = screen.getByRole('option', { name: 'Arcade · Rubik + Fira Code' });
-  expect(option.querySelector('[data-font="rubik"] .face-app')).toHaveTextContent('Rubik');
-  expect(option.querySelector('.face-code')).toHaveTextContent('Fira Code');
+  expect(appearanceMatches('fira code', false).font).toBe(true);
+  expect(appearanceMatches('dm sans', false).font).toBe(true);
+  const option = screen.getByRole('option', { name: 'Arcade' });
+  expect(option.querySelector('[data-font="rubik"]')).toHaveTextContent('Arcade');
   await user.click(option);
-  await waitFor(() => expect(picker).toHaveTextContent('Arcade · Rubik + Fira Code'));
+  await waitFor(() => expect(picker).toHaveTextContent('Arcade'));
 });
 
 it('previews one preset at a time in a transcript and only applies it on confirmation', async () => {
@@ -74,16 +73,16 @@ it('previews one preset at a time in a transcript and only applies it on confirm
   const preview = await screen.findByRole('dialog', { name: 'Font preview' });
   expect(within(preview).getAllByRole('combobox')).toHaveLength(1);
   await user.click(within(preview).getByRole('combobox', { name: 'Preview preset' }));
-  await user.click(screen.getByRole('option', { name: /Manrope/ }));
+  await user.click(screen.getByRole('option', { name: 'Terminal' }));
   const feed = await within(preview).findByRole('feed');
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'manrope');
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Close Font preview' }));
-  expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Ember · DM Sans + Fira Code');
+  expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Ember');
   await user.click(open);
   await user.click(screen.getByRole('combobox', { name: 'Preview preset' }));
-  await user.click(screen.getByRole('option', { name: /Nunito/ }));
+  await user.click(screen.getByRole('option', { name: 'Journal' }));
   await user.click(screen.getByRole('button', { name: 'Apply preset' }));
   await waitFor(() => expect(document.documentElement.dataset.font).toBe('nunito'));
 });

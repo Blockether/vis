@@ -11,14 +11,10 @@ import { FONT_PAIRS } from '../../lib/fonts';
 import { ACCENTS, type Appearance, type appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
 
-const fontOptions = FONT_PAIRS.map(({ value, name, label, text, code }) => ({
+const fontOptions = FONT_PAIRS.map(({ value, label }) => ({
   value,
   label,
-  content: (
-    <span data-font={value}>
-      <span className="emphasis-heading">{name}</span> · <span className="face-app">{text}</span> + <span className="face-code">{code}</span>
-    </span>
-  ),
+  content: <span data-font={value} className="face-app">{label}</span>,
 }));
 
 const palettes = [
@@ -65,7 +61,7 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
               <VisibilityIcon shown className="size-4" />
             </Button>
         }>
-          <Select aria-label="Fonts" className={`w-72 ${picker}`} disabled={busy} options={fontOptions} value={value.font}
+          <Select aria-label="Fonts" className={`w-32 ${picker}`} disabled={busy} options={fontOptions} value={value.font}
             onValueChange={(font) => onChange('font', font)} />
         </GeneralRow>
       )}
