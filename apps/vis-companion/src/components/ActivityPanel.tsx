@@ -920,7 +920,20 @@ const testMarks = {
   skipped: CircleSlashIcon,
 };
 
+function ActivityDuration({ duration, className }: { duration: string; className?: string }) {
+  return (
+    <time aria-label={`Duration ${duration}`}
+      className={cn('inline-flex shrink-0 items-center gap-(--layout-xs) emphasis-regular figures-table text-code-duration', className)}>
+      <AppIcon name="clock" />
+      {duration}
+    </time>
+  );
+}
+
 function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
+  const duration = rows.every((row) => row.state !== 'running' && row.duration_ms !== undefined)
+    ? formatActivityDuration(rows.reduce((sum, row) => sum + row.duration_ms!, 0))
+    : null;
   const totals = new Map<string, NonNullable<ReturnType<typeof rowTally>>['segments'][number]>();
   for (const row of rows) {
     for (const part of rowTally(row)?.segments ?? []) {
@@ -930,7 +943,7 @@ function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
     }
   }
   return (
-    <span data-activity-tally className="ml-auto flex shrink-0 items-center gap-(--layout-gap)">
+    <span data-activity-tally className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-(--layout-gap)">
       {[...totals.values()].map(({ label, count, tone }, index) => {
         const Icon = Object.hasOwn(testMarks, label) ? testMarks[label as keyof typeof testMarks] : null;
         return (
@@ -942,6 +955,7 @@ function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
           </span>
         );
       })}
+      {duration && <ActivityDuration duration={duration} />}
     </span>
   );
 }
@@ -993,7 +1007,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // A failed command says why on its own line: the reason is the news, and the head is full.
   const commandError = row.presenter === 'shell' && tone === 'error' && captionIsOutcome && !rich;
   const delta = activityStepDelta(row);
-  const duration = formatActivityDuration(row.duration_ms);
+  const duration = testRun ? null : formatActivityDuration(row.duration_ms);
   // One Shell handle is ONE command: its receipt already joins every call on that handle,
   // so listing the calls again showed the same command two or three times.
   const shellHandle = row.presenter === 'shell' && row.handle_id !== undefined;
@@ -1105,13 +1119,7 @@ function StepMetadata({ step }: { step: StepDetails }) {
         </span>
       )}
       {duration && (
-        <time
-          aria-label={`Duration ${duration}`}
-          className={`ml-auto inline-flex shrink-0 items-center gap-(--layout-xs) emphasis-regular figures-table text-code-duration ${aside ? 'sm:ml-0' : ''}`}
-        >
-          <AppIcon name="clock" />
-          {duration}
-        </time>
+        <ActivityDuration duration={duration} className={cn('ml-auto', aside && 'sm:ml-0')} />
       )}
       {!duration && running && (
         <span
@@ -1201,8 +1209,8 @@ function StepDetail({ row, step }: StepProps) {
           {tallySum(step.firstTally.segments)} / {step.firstTally.total}
         </span>
       )}
-      {testRun && <TestCounts rows={[row]} />}
       {(rich || !linkedSummary) && <StepMetadata step={step} />}
+      {testRun && <TestCounts rows={[row]} />}
     </span>
   );
 }
@@ -1643,6 +1651,7 @@ function OperationIcon({ row }: { row: ActivityRow }) {
   const tone = row.signal === 'mutation' ? 'text-accent-ink'
     : row.signal === 'observation' ? 'text-code-syntax-keyword' : 'text-code-syntax-special';
   const size = `${iconSize.md} ${tone}`;
+  if (isTestRun(row)) return <AppIcon name="checklist" className={size} />;
   if (row.presenter === 'shell') return <AppIcon name={operationIcon(row)} className={size} />;
   if (row.operation === 'grep' || row.operation === 'search') return <SearchIcon className={size} />;
   if (row.operation === 'attach') return <ImageIcon className={size} />;

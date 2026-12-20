@@ -2,6 +2,8 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { openStepDigests } from '../components/trace-harness';
 import { SettingsDialog } from './SettingsScreen';
 import { appearance, appearanceMatches } from '../lib/appearance';
 import { paintStoredTheme } from '../lib/theme';
@@ -66,6 +68,25 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   const feed = await screen.findByRole('feed', { name: 'Session turns' });
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
+  openStepDigests(feed);
+  const activity = await screen.findByRole('tab', { name: 'Activity' });
+  const tests = screen.getByRole('button', { name: /^Tests \(JS\)/ });
+  expect(tests).toHaveTextContent('12 passed');
+  const settingsCss = readFileSync('src/screens/settings/settings.css', 'utf8');
+  const style = document.createElement('style');
+  style.textContent = '[role="tab"] { padding-inline: 0; border-bottom: 1px solid; } ' +
+    settingsCss.replaceAll('var(--layout-gutter)', '12px');
+  document.head.append(style);
+  try {
+    expect(getComputedStyle(activity).paddingInline).not.toBe('12px');
+    expect(getComputedStyle(activity).borderBottomWidth).toBe('1px');
+    expect(screen.getByRole('tab', { name: 'Thinking' })).toBeVisible();
+    expect(screen.queryAllByRole('button', { name: /^Copy / })).toHaveLength(0);
+    await user.click(screen.getByRole('tab', { name: 'Output' }));
+    expect(screen.queryAllByRole('button', { name: /^Copy / })).toHaveLength(0);
+  } finally {
+    style.remove();
+  }
   await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
   await user.click(await screen.findByRole('option', { name: 'Journal' }));
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'nunito');

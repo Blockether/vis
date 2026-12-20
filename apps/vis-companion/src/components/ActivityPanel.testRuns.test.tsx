@@ -157,3 +157,31 @@ it('sizes the result columns for single, double and triple digit counts', () => 
   expect([...counts].map((node) => [node.textContent, node.getAttribute('data-count-digits')]))
     .toEqual([['123', '3'], ['12', '2'], ['3', '1']]);
 });
+
+it('ends each test tally with its duration and sums the group before rounding', () => {
+  paint([
+    { ...run('js', 'js.run_tests', 8, 1, 1), duration_ms: 625 },
+    { ...run('rs', 'rs.run_tests', 4, 0, 2), duration_ms: 875 },
+  ]);
+  const group = screen.getByRole('button', { name: /^Tests/ });
+  expect(group.querySelector('[data-activity-tally]')).toHaveTextContent('12 passed · 1 failed');
+  fireEvent.click(group);
+  for (const [element, duration] of [
+    [group, '1.5s'],
+    [document.querySelector('[data-activity-row="0:js"]')!, '625ms'],
+    [document.querySelector('[data-activity-row="0:rs"]')!, '875ms'],
+  ] as const) {
+    expect(element.querySelectorAll('time')).toHaveLength(1);
+    const tally = element.querySelector('[data-activity-tally]')!;
+    expect(tally).toHaveClass('ml-auto');
+    expect(tally.lastElementChild).toHaveAttribute('aria-label', `Duration ${duration}`);
+  }
+});
+
+it('omits a partial total when a run has no duration', () => {
+  paint([
+    { ...run('js', 'js.run_tests', 8, 1, 1), duration_ms: 625 },
+    { ...run('rs', 'rs.run_tests', 4, 0, 2), duration_ms: undefined },
+  ]);
+  expect(screen.getByRole('button', { name: /^Tests/ }).querySelector('time')).toBeNull();
+});

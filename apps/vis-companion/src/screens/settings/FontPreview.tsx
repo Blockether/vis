@@ -16,18 +16,24 @@ const turn: TranscriptTurn = {
     id: 'check-file-list',
     thinking: 'Check the filter against a file name with Polish letters.',
     forms: [{
-      source: "await bash('npm test -- files.test.ts')",
+      source: "await js.run_tests(cwd='.')",
       stdout: '12 tests passed',
       activity: {
         state: 'succeeded',
         counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
         rows: [{
-          id: 'files-test', sequence: 1, operation: 'suite', presenter: 'tests',
-          signal: 'verification', state: 'succeeded', summary: 'Tested files.test.ts',
+          id: 'files-test', sequence: 1, operation: 'js.run_tests', presenter: 'tests',
+          signal: 'verification', state: 'succeeded', summary: 'JavaScript',
           duration_ms: 125, result_summary: '12 tests passed', resources: [], evidence: [],
           presentation: {
-            headline: 'Tested files.test.ts', summary: '12 tests passed',
-            content: [{ type: 'text', text: '12 tests passed' }],
+            headline: 'JavaScript', summary: '12 passed', verdict: 'passed',
+            content: [{
+              type: 'tally', total: 12,
+              segments: [
+                { label: 'passed', count: 12, tone: 'ok' },
+                { label: 'failed', count: 0, tone: 'error' },
+              ],
+            }],
           },
         }],
       },
@@ -47,7 +53,7 @@ const turn: TranscriptTurn = {
 
 export function FontPreview({ font }: { font: string }) {
   return (
-    <div data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink face-app`} role="region" aria-label="Transcript">
+    <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink face-app`} role="region" aria-label="Transcript">
       <Suspense fallback={<p role="status" className="p-(--layout-gutter) type-description">Loading transcript…</p>}>
         <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
           <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />

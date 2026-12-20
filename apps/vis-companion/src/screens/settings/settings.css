@@ -1,29 +1,33 @@
 /* Shared controls keep their normal style outside the settings dialogs. */
-.settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea),
-.settings-view .divide-y > * {
+.settings-view :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="alert"], [data-slot="item-choice"], button, textarea):not([data-transcript-preview] *),
+.settings-view .divide-y > :not([data-transcript-preview] *) {
   border-width: 0;
   border-radius: 0;
 }
 
-.settings-view :is([data-slot="item"], [data-slot="item-choice"], [data-slot="item-choice-cell"]) {
+.settings-view :is([data-slot="item"], [data-slot="item-choice"], [data-slot="item-choice-cell"]):not([data-transcript-preview] *) {
   min-height: var(--layout-row);
   padding-block: 0;
 }
 
-.settings-view [data-slot="select-trigger"] {
+.settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *) {
   background: transparent;
   box-shadow: none;
 }
 
-.settings-view [data-slot="select-trigger"]:focus-visible {
+.settings-view [data-slot="select-trigger"]:not([data-transcript-preview] *):focus-visible {
   text-decoration: underline;
 }
 
-.settings-view [role="tab"] {
+.settings-view [role="tab"]:not([data-transcript-preview] *) {
   padding-inline: var(--layout-gutter);
 }
 
 .settings-view > [data-slot="dialog-header"] [data-slot="close-button"] svg {
   width: 1rem;
   height: 1rem;
+}
+
+[data-transcript-preview] :is([data-message-actions], [data-slot="copy-button"]) {
+  display: none;
 }
