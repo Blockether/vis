@@ -100,7 +100,7 @@ it('shows the original commands and arguments inside a Shell group', () => {
   ];
   activity.rows = commands.map((command, index) => ({
     ...activity.rows[0], id: `shell-${index}`, operation: 'bash', presenter: 'shell',
-    state: 'succeeded', summary: command.join(' '),
+    state: 'succeeded', summary: command.join(' '), duration_ms: [335, 1300, 136000, 78][index],
     presentation: {
       headline: command.join(' '), summary: '',
       content: [{ type: 'terminal', command, lines: [] }],
@@ -108,7 +108,11 @@ it('shows the original commands and arguments inside a Shell group', () => {
   }));
   paintActivity({ activity });
   fireEvent.click(screen.getByRole('button', { name: /Shell ×4/ }));
-  for (const command of commands) expect(screen.getByText(command.join(' '))).toBeVisible();
+  for (const command of commands) {
+    const label = screen.getByText(command.join(' '));
+    expect(label).toBeVisible();
+    expect(label.closest('button')).toHaveClass('grid-cols-[minmax(0,1fr)_auto_6em]');
+  }
 });
 
 it('keeps chained shell commands short, with one rail and a clock before the time', () => {
@@ -680,6 +684,13 @@ describe('what the iteration cost', () => {
     if (text) expect(within(band).getByTitle(text).querySelector('svg')).toBeInTheDocument();
   });
 
+  it('puts the failure count after its icon', () => {
+    render(<ActivityTally parts={[{ icon: 'failure', text: '1 failed', tone: '' }]} />);
+    const tally = screen.getByTitle('1 failed');
+    expect(tally.firstChild).toBe(tally.querySelector('svg'));
+    expect(tally.firstElementChild).not.toHaveClass('order-last');
+  });
+
   it('leaves the failures to the marks and the state word', () => {
     const projection = activityProjection();
     const [first, ...rest] = projection.rows;
@@ -949,7 +960,9 @@ describe('what the axis does while the work is still moving', () => {
     expect(screen.queryByText(/search-6 · running/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Search ×7/ }));
     expect(document.querySelector('[data-activity-row="0:live-6"]')).toBeVisible();
-    const step = screen.getByRole('button', { name: /Searched.*search-4/ });
+    const groupRows = screen.getByRole('list', { name: 'Search ×7 operations' });
+    expect(groupRows).not.toHaveTextContent(/Searched|Searching/);
+    const step = within(groupRows).getByRole('button', { name: /search-4/ });
     fireEvent.click(step);
     expect(screen.getByText('result-4')).toBeVisible();
     rerender(

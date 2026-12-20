@@ -90,7 +90,7 @@ export function ActivityTally({
                 style={{ gap: 'calc(var(--layout-gap) / 2)' }}
               >
                 {part.icon === 'failure'
-                  ? <AlertIcon className="order-last size-3" />
+                  ? <AlertIcon className="size-3" />
                   : part.icon === 'mutation'
                     ? <PencilIcon className="size-3" />
                     : <AppIcon name={tallyMarks[part.icon]} className="size-3" />}
@@ -1007,8 +1007,9 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
     Boolean(error) ||
     hasChildren;
 
+  const searchVerb = groupLabel === 'Search' && (lead === 'Searched' || lead === 'Searching');
   const argumentOnly =
-    groupLabel === lead && !rich && !linkedSummary && !cancelled && !testRun &&
+    (groupLabel === lead || searchVerb) && !rich && !linkedSummary && !cancelled && !testRun &&
     Boolean(object || (caption && !captionIsOutcome));
   // A command can be longer than the row. When the head ends in an outcome or only in
   // metadata, the command gives way first. For rich results, the title takes priority.
@@ -1151,6 +1152,13 @@ function StepDetail({ row, step, labelGivesWay }: StepProps & { labelGivesWay: b
   );
 }
 
+function stepTriggerLayout(groupedShell: boolean, separateSummary: boolean) {
+  if (separateSummary) return 'min-w-0 w-auto! max-w-[45%]';
+  // Reserve the same space after every chevron, even for short commands.
+  if (groupedShell) return 'grid grid-cols-[minmax(0,1fr)_auto_6em]';
+  return 'min-w-0 max-w-full';
+}
+
 function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean; onToggle: () => void }) {
   const { Headline, rich, linkedSummary, nested, openable, argumentOnly, labelGivesWay } = step;
   const label = <StepLabel row={row} step={step} labelGivesWay={labelGivesWay} />;
@@ -1168,7 +1176,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
           variant="execution"
           size="sm"
           inlineChevron
-          className={`rhythm-trace after:inset-y-0 ${separateSummary ? 'min-w-0 w-auto! max-w-[45%]' : 'min-w-0 max-w-full'}`}
+          className={`rhythm-trace after:inset-y-0 ${stepTriggerLayout(step.groupedShell, separateSummary)}`}
           tally={argumentOnly ? undefined : detail}
           onClick={onToggle}
         >
