@@ -94,6 +94,31 @@ describe('a finished turn handed to its persisted row', () => {
     iterations: [{ position: 0, thinking: 'weighing it up' }],
   };
 
+  it('goes directly to history when the finished request has attachments', async () => {
+    const events = subscriptionHub();
+    const turnForSettle = vi.fn(async () => null);
+    const attachments = [{ filename: 'report.gz', media_type: 'application/gzip', base64: 'YQ==' }];
+    const transcript = vi.fn(async () => [] as TranscriptTurn[]);
+    renderSessionScreen({
+      client: {
+        cachedRunningTurn: () => ({ turn: { ...bubble, attachments }, seq: 5 }),
+        cachedTranscript: () => [],
+        transcript,
+        turnForSettle,
+      },
+      subscriptions: { subscribeSession: events.subscribeSession },
+    });
+    expect(await screen.findByText(bubble.request)).toBeInTheDocument();
+    transcript.mockClear();
+    transcript.mockResolvedValue([{ ...settledRow, attachments } as TranscriptTurn]);
+    await act(async () => events.emit({
+      type: 'turn.completed', turn_id: bubble.id, seq: 11, status: 'completed',
+    } as unknown as SseEvent));
+    await waitFor(() => expect(transcript).toHaveBeenCalled());
+    expect(turnForSettle).not.toHaveBeenCalled();
+    expect(await screen.findByText('THE FINAL ANSWER')).toBeInTheDocument();
+  });
+
   it('keeps one canonical answer through terminal handover', async () => {
     const events = subscriptionHub();
     let finished = false;

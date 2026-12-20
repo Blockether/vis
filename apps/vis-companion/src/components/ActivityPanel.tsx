@@ -1147,11 +1147,17 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   ) : name;
 }
 
-function StepDetail({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
+function stepDetailLayout({ testRun, labelGivesWay, rich }: StepDetails) {
+  if (testRun) return 'col-start-3 justify-self-start';
+  if (labelGivesWay) return 'shrink-0';
+  return rich ? 'shrink-[10] justify-end' : '';
+}
+
+function StepDetail({ row, step }: StepProps) {
   const { rich, object, argumentOnly, patch, linkedSummary, commandError, testRun } = step;
   return (
     <span
-      className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${testRun ? 'col-start-3 justify-self-start' : labelGivesWay ? 'shrink-0' : rich ? 'shrink-[10] justify-end' : ''}`}
+      className={`flex min-w-0 flex-auto items-baseline gap-x-(--layout-gap) ${stepDetailLayout(step)}`}
     >
       {object && (
         <>
@@ -1182,7 +1188,10 @@ function StepDetail({ row, step, labelGivesWay }: StepProps & { labelGivesWay: b
   );
 }
 
-function stepTriggerLayout(groupedShell: boolean, separateSummary: boolean) {
+function stepTriggerLayout({ testRun, openable, groupedShell }: StepDetails, separateSummary: boolean) {
+  // Reserve the chevron column even when a test has no details.
+  if (testRun) return 'grid grid-cols-[8em_0.75rem_minmax(0,1fr)] gap-x-(--layout-compact)';
+  if (!openable) return 'flex gap-x-(--layout-gap)';
   if (separateSummary) return 'min-w-0 w-auto! max-w-[45%]';
   // Reserve the same space after every chevron, even for short commands.
   if (groupedShell) return 'grid grid-cols-[minmax(0,1fr)_auto_6em]';
@@ -1192,10 +1201,9 @@ function stepTriggerLayout(groupedShell: boolean, separateSummary: boolean) {
 function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean; onToggle: () => void }) {
   const { Headline, rich, linkedSummary, nested, openable, argumentOnly, labelGivesWay } = step;
   const label = <StepLabel row={row} step={step} labelGivesWay={labelGivesWay} />;
-  const detail = <StepDetail row={row} step={step} labelGivesWay={labelGivesWay} />;
+  const detail = <StepDetail row={row} step={step} />;
   const separateSummary = linkedSummary && !rich;
-  // Reserve the chevron column even when a test has no details.
-  const testLayout = 'grid grid-cols-[8em_0.75rem_minmax(0,1fr)] gap-x-(--layout-compact)';
+  const layout = stepTriggerLayout(step, separateSummary);
   return (
     <Headline
       className={`min-w-0 type-compact-control text-code-result ${rich ? 'py-(--layout-sm)' : ''} ${
@@ -1208,7 +1216,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
           variant="execution"
           size="sm"
           inlineChevron
-          className={`rhythm-trace after:inset-y-0 ${step.testRun ? testLayout : stepTriggerLayout(step.groupedShell, separateSummary)}`}
+          className={`rhythm-trace after:inset-y-0 ${layout}`}
           tally={argumentOnly ? undefined : detail}
           onClick={onToggle}
         >
@@ -1216,7 +1224,7 @@ function StepHeading({ row, step, open, onToggle }: StepProps & { open: boolean;
         </CollapsibleTrigger>
       ) : (
         <div
-          className={`min-h-6 items-center ${step.testRun ? testLayout : 'flex gap-x-(--layout-gap)'} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
+          className={`min-h-6 items-center ${layout} ${separateSummary ? 'min-w-0 max-w-[45%]' : ''}`}
         >
           {!argumentOnly && label}
           {detail}

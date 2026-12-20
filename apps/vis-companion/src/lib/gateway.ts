@@ -5610,7 +5610,7 @@ export class GatewayClient {
   private async readSessionOpen(sid: string, epoch: unknown, signal: AbortSignal): Promise<SessionOpenSnapshot> {
     const archivedAt = this.cachedSession(sid)?.archived_at;
     const sections = 'queued,transcript,live_views,input_views,model';
-    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=8&summary=true`;
+    const path = `/v1/sessions/${encodeURIComponent(sid)}?include=${sections}&limit=${FIRST_PAINT_TURNS}&iteration_limit=8&attachments=descriptors&summary=true`;
     const answer = await this.request<Session & SessionViewsAnswer & {
       attach: AttachFloor; queued_turns: SubmittedTurn[]; queue_paused: unknown;
       transcript: { turns: TranscriptTurn[]; total: number; offset: number; has_more: boolean };
@@ -6178,6 +6178,7 @@ export class GatewayClient {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) search.set(key, String(value));
     search.set('iteration_limit', '8');
+    search.set('attachments', 'descriptors');
     const suffix = search.toString();
     const response = await this.request<{
       turns?: TranscriptTurn[];
@@ -6379,8 +6380,8 @@ export class GatewayClient {
     };
     let { turns, windowOffset } = compose();
     // A 'running' row we hold from BEFORE this page is a placeholder that no newest
-    // page covers again: the byte cap can answer with ONE large newest turn (an
-    // inlined screenshot is ~250 KB). Kept, it told the screen that turn never
+    // page covers again: the byte cap can answer with ONE large newest turn (a
+    // long trace can fill the page). Kept, it told the screen that turn never
     // ended, so the finished answer painted as an empty row below everything.
     // Read each such row by its own index; one row always comes back.
     const stale = [...turns.entries()].filter(

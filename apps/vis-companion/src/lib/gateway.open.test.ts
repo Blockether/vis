@@ -57,6 +57,7 @@ it('shares one cold response between the screen and both view consumers', async 
   const request = new URL(fetcher.mock.calls[0]![0]);
   expect(request.pathname).toBe('/v1/sessions/opened');
   expect(request.searchParams.get('limit')).toBe('2');
+  expect(request.searchParams.get('attachments')).toBe('descriptors');
   expect(request.searchParams.get('include')).toBe('queued,transcript,live_views,input_views,model');
 });
 
@@ -114,4 +115,20 @@ it('settles an adjoining turn and its trace without re-reading history', async (
   expect(client.rememberSettledTurn(sid, { ...row!, turn_id: 'fourth', position: 4 })).toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(new URL(fetcher.mock.calls[0]![0]).searchParams.get('include')).toBe('trace');
+});
+
+it('keeps file bytes out of both the latest and earlier transcript pages', async () => {
+  const attachment = { id: 'a1', filename: 'archive.gz', media_type: 'application/gzip', size: 196608 };
+  const fetcher = vi.fn(async (input: string) => {
+    const query = new URL(input).searchParams;
+    const offset = Number(query.get('offset') ?? 1);
+    const file = query.get('attachments') === 'descriptors' ? attachment : { ...attachment, base64: 'AAAA' };
+    return json({ total: 2, offset, turns: [{ turn_id: 't' + offset, attachments: [file] }] });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const client = new GatewayClient({ url });
+  await client.transcript('files');
+  const pages = await client.transcriptEarlier('files');
+  expect(pages?.map(row => row.attachments)).toEqual([[attachment], [attachment]]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });

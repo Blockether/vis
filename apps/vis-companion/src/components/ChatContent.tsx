@@ -1,3 +1,4 @@
+import { Dialog, DialogContent } from './ui/dialog';
 import { createTimer } from '../lib/timers';
 import { keyed } from '../lib/keyed';
 import { TraceGrowthContext } from './trace-growth';
@@ -169,9 +170,6 @@ import { wavePeaks } from '../lib/waveform';
 import type { SpokenTrack } from '../lib/speech';
 import { ExpandableImage, ImageViewer } from './ImageViewer';
 import {
-  blobPictureSize,
-  inlinePictureSize,
-  type PictureSize,
   mediaContentClass,
   mediaGroupLayout,
   mediaPendingClass,
@@ -3280,7 +3278,7 @@ function StepDigest({
   const duration = measured > 0 ? formatDuration(measured) : null;
   const failed = counts.failed > 0 || counts.cancelled > 0;
   return (
-    <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-sm) mouse:py-(--layout-compact)" data-digest-row>
+    <div className="isolate flex min-w-0 items-center gap-x-(--layout-gap) py-(--layout-fixed-7) mouse:py-(--layout-fixed-5)" data-digest-row>
       <CollapsibleTrigger
         variant="chronology"
         alignsWithMarks
@@ -5836,12 +5834,12 @@ function attachmentKey(att: TranscriptAttachment, index: number): string {
   return `${index}:${att.media_type}:${att.filename}:${att.size ?? att.base64?.length ?? 0}`;
 }
 
-/** Clips and files of at most this size load with their rows. Recordings always wait for Play. */
-const AUTO_LOAD_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+/** Larger clips wait for an explicit request. */
+const AUTO_LOAD_CLIP_BYTES = 8 * 1024 * 1024;
 
 type StoredBytesState = 'loading' | 'failed';
 
-type StoredAttachment = { blob: Blob; url: string; pictureSize: PictureSize | null };
+type StoredAttachment = { blob: Blob; url: string };
 type AttachmentRead = {
   controller: AbortController;
   result: Promise<StoredAttachment>;
@@ -5866,7 +5864,7 @@ function isStoredAttachment(att: TranscriptAttachment): boolean {
   return !!att.id && (!att.base64 || att.media_type.startsWith('audio/'));
 }
 
-/** A picture and a small file load with their row. A recording only reads its metadata. */
+/** Request previews near the viewport. A file without a preview waits for Save. */
 function useStoredBytes(
   attachments: TranscriptAttachment[],
   client: GatewayClient | undefined,
@@ -5918,12 +5916,11 @@ function useStoredBytes(
       };
       const controller = new AbortController();
       const result = source.client.fetchAttachmentBlob(source.sid, source.turnId, id, controller.signal, size)
-        .then(async (blob) => {
-          const pictureSize = blob.type.startsWith('image/') ? await blobPictureSize(blob) : null;
+        .then((blob) => {
           controller.signal.throwIfAborted();
           const url = URL.createObjectURL(blob);
           entry.url = url;
-          const asset = { blob, url, pictureSize };
+          const asset = { blob, url };
           show(asset);
           return asset;
         })
@@ -5955,29 +5952,13 @@ function useStoredBytes(
     return url ? mediaStreamSrc(url) : (await read(att.id, att.size ?? 0)).url;
   };
   const canLoad = (att: TranscriptAttachment) => !!source && isStoredAttachment(att);
-  const isEager = (att: TranscriptAttachment) =>
-    !att.media_type.startsWith('audio/') &&
-    (att.media_type.startsWith('image/') || (att.size ?? 0) <= AUTO_LOAD_ATTACHMENT_BYTES);
-  const eager = attachments
-    .filter((att) => canLoad(att) && isEager(att))
-    .map((att) => `${att.id}:${att.size ?? 0}`)
-    .join('|');
-  useEffect(() => {
-    if (!eager) return;
-    for (const row of eager.split('|')) {
-      const at = row.lastIndexOf(':');
-      void read(row.slice(0, at), Number(row.slice(at + 1))).catch(() => {});
-    }
-  }, [eager, read]);
-
   const row = (att: TranscriptAttachment) =>
     att.id && isStoredAttachment(att) && snapshot?.source === source ? snapshot?.rows.get(att.id) : undefined;
   return {
     canLoad,
     state: (att) => {
       const current = row(att);
-      if (typeof current === 'string') return current;
-      return !current && canLoad(att) && isEager(att) ? 'loading' : undefined;
+      return typeof current === 'string' ? current : undefined;
     },
     asset: (att) => {
       const current = row(att);
@@ -6003,8 +5984,33 @@ function StoredBytesCue({
   stored: StoredBytes;
 }) {
   const state = stored.state(attachment);
-  if (state === 'loading') {
-    return <div role="status" aria-label={`Loading ${noun}`} className="h-11 w-full animate-pulse bg-thinking-surface" />;
+  const placeholder = useRef<HTMLDivElement>(null);
+  const isPicture = noun === 'picture';
+  const automatic = stored.canLoad(attachment) && (isPicture || (attachment.size ?? 0) <= AUTO_LOAD_CLIP_BYTES);
+  const load = stored.load;
+  useEffect(() => {
+    if (!automatic || state) return;
+    const start = () => { void load(attachment).catch(() => {}); };
+    // A picture cue mounts only inside the open preview. Clips also appear in history.
+    if (isPicture || !placeholder.current || typeof IntersectionObserver === 'undefined') {
+      start();
+      return;
+    }
+    let watching = true;
+    const observer = new IntersectionObserver((entries) => {
+      if (!watching || !entries.some((entry) => entry.isIntersecting)) return;
+      watching = false;
+      observer.disconnect();
+      start();
+    }, { rootMargin: '400px 0px' });
+    observer.observe(placeholder.current);
+    return () => {
+      watching = false;
+      observer.disconnect();
+    };
+  }, [attachment, automatic, isPicture, load, state]);
+  if (state === 'loading' || (!state && automatic)) {
+    return <div ref={placeholder} role="status" aria-label={`Loading ${noun}`} className="h-11 w-full animate-pulse bg-thinking-surface" />;
   }
   return (
     <div className="flex min-h-11 w-full items-center px-(--layout-sm)">
@@ -6620,12 +6626,13 @@ function PasteChip({ summary, content }: { summary: string; content: string }) {
  * names it; the panel shows it, and a press on it opens the full-screen viewer.
  */
 function ImageChip({
-  label, src, alt, overlayId, cue,
+  label, src, alt, overlayId, cue, canLoad,
 }: {
   label: string;
   src: string | null;
   alt: string;
   overlayId?: string;
+  canLoad?: boolean;
   /** What the panel shows while the bytes are not read yet. */
   cue?: ReactNode;
 }) {
@@ -6638,7 +6645,7 @@ function ImageChip({
         kind="image"
         label={label}
         icon={<ImageIcon className={CHIP_ICON} />}
-        onOpen={src ? () => setOpen(true) : undefined}
+        onOpen={src || canLoad ? () => setOpen(true) : undefined}
       >
         <div data-image-body className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-(--layout-md) pb-(--layout-md) pt-(--layout-row)">
           {src ? (
@@ -6648,6 +6655,11 @@ function ImageChip({
           )}
         </div>
       </InlineChip>
+      {open && !src && canLoad && (
+        <Dialog open onOpenChange={setOpen}>
+          <DialogContent title={alt} manageFocus onClose={() => setOpen(false)}>{cue}</DialogContent>
+        </Dialog>
+      )}
       {open && src && <ImageViewer src={src} name={alt} onClose={() => setOpen(false)} />}
     </>
   );
@@ -6673,18 +6685,17 @@ function StoredImageChip({
       src={src}
       alt={attachment?.filename || summary}
       overlayId={attachment?.id && sid && turnId ? `${sid}/${turnId}/${attachment.id}` : undefined}
+      canLoad={attachment && stored?.canLoad(attachment)}
       cue={attachment && stored ? <StoredBytesCue attachment={attachment} noun="picture" stored={stored} /> : undefined}
     />
   );
 }
 
 function UserAttachments({
-  attachments, stored, sid, turnId,
+  attachments, stored,
 }: {
   attachments: TranscriptAttachment[];
   stored: StoredBytes;
-  sid?: string;
-  turnId?: string;
 }) {
   // Pictures are chips in the message line; clips, recordings and files stay below it.
   const media = attachments.filter((att) =>
@@ -6694,7 +6705,7 @@ function UserAttachments({
   return (
     <>
       <UserFileAttachments files={files} stored={stored} />
-      <UserMediaAttachments attachments={media} stored={stored} sid={sid} turnId={turnId} />
+      <UserMediaAttachments attachments={media} stored={stored} />
     </>
   );
 }
@@ -6719,47 +6730,14 @@ function UserFileAttachments({ files, stored }: { files: TranscriptAttachment[];
 }
 
 function UserMediaAttachments({
-  attachments: mediaAttachments, stored, sid, turnId,
+  attachments: mediaAttachments, stored,
 }: {
   attachments: TranscriptAttachment[];
   stored: StoredBytes;
-  sid?: string;
-  turnId?: string;
 }) {
   if (!mediaAttachments.length) return null;
-  // The very rule the assistant rail follows (`mediaGroupLayout`): ONE picture
-  // is a plate with its own caption, several are a gallery. A clip always keeps
-  // the plate, since the platform's controls do not fit a gallery tile, and a
-  // recording is a row of its own because it has nothing to paint.
   const recordings = mediaAttachments.filter((a) => Boolean(a.media_type?.startsWith('audio/')));
   const clips = mediaAttachments.filter((a) => Boolean(a.media_type?.startsWith('video/')));
-  const pictures = mediaAttachments.filter(
-    (a) => !a.media_type?.startsWith('video/') && !a.media_type?.startsWith('audio/'),
-  );
-  const layout = mediaGroupLayout(pictures.length);
-  // These bytes are inline, so there is no pulse to swap out — but a picture
-  // whose box is its own decoded size still reserves NOTHING until it decodes,
-  // and on iOS that decode happens as the bubble nears the viewport, i.e.
-  // mid-scroll. Same reserved frame as a produced artifact, for the same
-  // reason — and the frame is the PLATE's, never a class list on the zoom
-  // trigger, which spells `border-0 bg-transparent` on itself. Inline bytes also
-  // carry their header, so a wide picture's plate takes the picture's own ratio
-  // before anything decodes (`inlinePictureSize`).
-  const picture = (att: TranscriptAttachment, index: number, fill: boolean) => {
-    const src = stored.asset(att)?.url ?? (hasAttachmentBytes(att) ? attachmentSrc(att) : null);
-    return src ? (
-      <ExpandableImage
-        src={src}
-        overlayId={att.id && sid && turnId ? `${sid}/${turnId}/${att.id}` : undefined}
-        alt={att.filename ?? 'attachment'}
-        galleryAt={index}
-        frameClassName="h-full w-full"
-        className={fill ? mediaTileContentClass : mediaContentClass}
-      />
-    ) : (
-      <StoredBytesCue attachment={att} noun="picture" stored={stored} />
-    );
-  };
   return (
     <div className="mt-(--layout-control) min-w-0">
       {/* The clip the user sent replays from the SAME DB-owned bytes as a
@@ -6796,24 +6774,6 @@ function UserMediaAttachments({
           </MediaPlate>
         );
       })}
-      {layout === 'grid' ? (
-        <MediaGrid summary={mediaSummary(pictures)}>
-          {pictures.map((att, index) => (
-            <MediaTile key={att.id ?? attachmentKey(att, index)}>{picture(att, index, true)}</MediaTile>
-          ))}
-        </MediaGrid>
-      ) : (
-        pictures.map((att, index) => (
-          <MediaPlate
-            key={att.id ?? attachmentKey(att, index)}
-            name={att.filename}
-            meta={mediaMeta(att)}
-            size={att.base64 ? inlinePictureSize(att.base64) : stored.asset(att)?.pictureSize}
-          >
-            {picture(att, index, false)}
-          </MediaPlate>
-        ))
-      )}
     </div>
   );
 }
@@ -6899,9 +6859,7 @@ function RichUserMessage({
 
   const parts = parseUserMessage(children);
   const words = parts.some((part) => part.type !== 'text' || part.text.trim() !== '');
-  // Persisted user images re-render from DB-owned base64 (survives a restart even
-  // after the original clipboard/temp source file is gone). Tool artifacts render
-  // in the assistant trace, so only the `user` rail belongs in the user bubble.
+  // Tool artifacts render in the assistant trace.
   const userAttachments = useMemo(
     () => (attachments ?? []).filter((a) => (a.source ?? 'user') === 'user'),
     [attachments],
@@ -6927,7 +6885,7 @@ function RichUserMessage({
         </div>
       ) : null}
       {userAttachments.length > 0 && (
-        <UserAttachments attachments={userAttachments} stored={stored} sid={sid} turnId={turnId} />
+        <UserAttachments attachments={userAttachments} stored={stored} />
       )}
     </article>
   );

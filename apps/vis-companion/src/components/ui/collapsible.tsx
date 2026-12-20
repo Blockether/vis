@@ -160,16 +160,30 @@ export const CollapsibleContent = forwardRef<HTMLDivElement, Omit<HTMLAttributes
     if (!open || !fold || !body || typeof ResizeObserver === 'undefined') return;
     const openedAt = performance.now();
     let height = body.getBoundingClientRect().height;
-    const observer = new ResizeObserver(() => {
-      const next = body.getBoundingClientRect().height;
+    // Changing the fold during delivery resizes an already measured transcript row.
+    // Read the latest target once per frame, before the next layout.
+    let frame: number | undefined;
+    const retarget = () => {
+      frame = undefined;
+      if (fold.inert || !fold.isConnected) return;
+      const from = fold.getBoundingClientRect().height;
+      if (Math.abs(height - from) < 1 && !motion.current) return;
+      const wasMoving = !!motion.current;
+      if (!move(from, height, true) && wasMoving) opened.current?.();
+    };
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.borderBoxSize?.[0]?.blockSize ?? body.getBoundingClientRect().height;
       const isSettling = performance.now() - openedAt < FOLD_SETTLE_MS;
       if (Math.abs(next - height) >= 1 && (motion.current || (isSettling && next > height))) {
-        move(fold.getBoundingClientRect().height, next, true);
+        if (frame === undefined) frame = requestAnimationFrame(retarget);
       }
       height = next;
     });
-    observer.observe(body);
-    return () => observer.disconnect();
+    observer.observe(body, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [open, move]);
   useLayoutEffect(() => {
     if (!isMounted) {

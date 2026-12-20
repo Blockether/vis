@@ -18,6 +18,20 @@ try {
   })) {
     const context = await browser.newContext(options);
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.resizeErrors = [];
+      window.addEventListener('error', (event) => {
+        if (event.message?.includes('ResizeObserver')) window.resizeErrors.push(event.message);
+      });
+    });
+    const checkResize = async (state) => {
+      // Delivery follows animation callbacks. Wait through the last layout before navigating.
+      const errors = await page.evaluate(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return window.resizeErrors;
+      });
+      assert.deepEqual(errors, [], `${device}/${state}: ${errors.join(', ')}`);
+    };
     await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=messages&theme=blockether-dark`);
     await page.waitForSelector('body[data-look-ready="messages"]');
     await page.evaluate(() => document.fonts.ready);
@@ -41,6 +55,7 @@ try {
     assert.deepEqual(samples.block, ['11px', '16px']);
     assert.deepEqual(samples.request, ['14px', '22px']);
     assert.deepEqual(samples.answer, ['14px', '22px']);
+    await checkResize('messages');
     const expected = 16;
     for (const state of ['closed', 'open', 'expanded', 'live']) {
       await page.goto(`${server.resolvedUrls.local[0]}look.html?scene=RunCases&state=${state}&theme=blockether-dark`);
@@ -125,6 +140,7 @@ try {
       }
       assert.ok(checked >= 7, `${device}/${state}: missing transcript parts`);
       assert.ok(boxes[0].left >= 14, `${device}/${state}: no left gutter`);
+      await checkResize(state);
       console.log(`${device}/${state}: ${checked} boundaries, ${expected}px gap`);
     }
     await context.close();

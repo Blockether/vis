@@ -24,3 +24,41 @@ it('keeps the dock tall until the closing animation takes over', () => {
   expect(fold).toHaveClass('h-0');
   expect(fold).not.toHaveTextContent('Team');
 });
+
+it('retargets an opening fold outside resize delivery and cancels pending work on close', () => {
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.useFakeTimers();
+  try {
+    const view = render(<CollapsibleContent open={false}>Output</CollapsibleContent>);
+    const fold = view.container.firstElementChild as HTMLElement;
+    const body = fold.firstElementChild!;
+    let height = 60;
+    body.getBoundingClientRect = () => new DOMRect(0, 0, 300, height);
+    fold.getBoundingClientRect = () => new DOMRect(0, 0, 300, 20);
+    const cancel = vi.fn();
+    fold.animate = vi.fn(() => Object.assign(new EventTarget(), { cancel }) as unknown as Animation);
+    view.rerender(<CollapsibleContent open>Output</CollapsibleContent>);
+    const report = (size: number) => {
+      height = size;
+      resize([{ target: body, borderBoxSize: [{ blockSize: size }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    };
+    report(90);
+    report(120);
+    expect(cancel).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersToNextFrame());
+    expect(fold.animate).toHaveBeenCalledTimes(2);
+    expect(fold.animate).toHaveBeenLastCalledWith([{ blockSize: '20px' }, { blockSize: '120px' }], expect.anything());
+    report(150);
+    view.rerender(<CollapsibleContent open={false}>Output</CollapsibleContent>);
+    act(() => vi.advanceTimersToNextFrame());
+    expect(fold.animate).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

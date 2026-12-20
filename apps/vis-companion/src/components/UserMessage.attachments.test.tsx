@@ -7,6 +7,7 @@ import type { GatewayClient } from '../lib/gateway';
 
 vi.mock('../lib/artifact-share', () => ({
   artifactShareVerb: () => 'Save',
+  canShareArtifactFiles: () => false,
   shareArtifact: vi.fn(async () => 'Artifact saved.'),
 }));
 const log = {
@@ -298,7 +299,7 @@ it('aborts an outstanding download and ignores its result after unmount', async 
   const fetchAttachmentBlob = vi.fn((_sid: string, _tid: string, _id: string, _signal: AbortSignal) => download);
   const view = render(
     <UserMessage
-      attachments={[{ id: 'a1', filename: 'shot.png', media_type: 'image/png' }]}
+      attachments={[{ id: 'abort-picture', filename: 'shot.png', media_type: 'image/png' }]}
       client={{ fetchAttachmentBlob } as unknown as GatewayClient}
       sid="s1"
       turnId="t1"
@@ -307,10 +308,48 @@ it('aborts an outstanding download and ignores its result after unmount', async 
     </UserMessage>,
   );
 
+  expect(fetchAttachmentBlob).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: 'Image #1' }));
   const signal = fetchAttachmentBlob.mock.calls[0]?.[3];
   expect(signal?.aborted).toBe(false);
   view.unmount();
   expect(signal?.aborted).toBe(true);
   await act(async () => complete(new Blob(['late'], { type: 'image/png' })));
   expect(create).not.toHaveBeenCalled();
+});
+
+it('keeps a small download in the store until Save and reuses the bytes', async () => {
+  stubObjectUrls();
+  const blob = new Blob(['log'], { type: log.media_type });
+  const { client, fetchAttachmentBlob } = storeOf({ a1: blob });
+  const file = { id: 'a1', filename: log.filename, media_type: log.media_type, size: blob.size };
+  const view = render(<UserMessage attachments={[file]} client={client} sid="s1" turnId="t1">{''}</UserMessage>);
+  expect(fetchAttachmentBlob).not.toHaveBeenCalled();
+  const save = view.getByRole('button', { name: `Save ${log.filename}` });
+  fireEvent.click(save);
+  await waitFor(() => expect(shareArtifact).toHaveBeenCalledWith(blob, log.filename, log.media_type));
+  fireEvent.click(save);
+  await waitFor(() => expect(shareArtifact).toHaveBeenCalledTimes(2));
+  expect(fetchAttachmentBlob).toHaveBeenCalledOnce();
+});
+
+it('loads a stored clip once when its request approaches the viewport', async () => {
+  stubObjectUrls();
+  let deliver!: IntersectionObserverCallback;
+  const disconnect = vi.fn();
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { deliver = callback; }
+    observe() {}
+    disconnect = disconnect;
+  });
+  const { client, fetchAttachmentBlob } = storeOf({ movie: new Blob(['clip'], { type: 'video/mp4' }) });
+  const clip = { id: 'movie', filename: 'clip.mp4', media_type: 'video/mp4', size: 7 };
+  render(<UserMessage attachments={[clip]} client={client} sid="s1" turnId="t1">{''}</UserMessage>);
+  expect(fetchAttachmentBlob).not.toHaveBeenCalled();
+  const report = (isIntersecting: boolean) => deliver([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+  act(() => report(false));
+  expect(fetchAttachmentBlob).not.toHaveBeenCalled();
+  await act(async () => report(true));
+  expect(fetchAttachmentBlob).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalled();
 });

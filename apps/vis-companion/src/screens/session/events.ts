@@ -232,13 +232,12 @@ export function useSessionEvents({
       const signal = attachmentReads.signal;
       const coveringRow = (turns: TranscriptTurn[] | null) => settledTurnRow(turns, finishedId);
       let next = client.cachedTranscript(sid);
-      if (readDetail && !coveringRow(next)) {
+      // Detail omits request attachments. Go straight to the page that can replace the bubble.
+      const needsAttachments = ownsTerminal(streamedTurn) && !!streamedTurn?.attachments?.length;
+      if (readDetail && !needsAttachments && !coveringRow(next)) {
         const row = await client.turnForSettle(sid, finishedId, signal).catch(() => null);
         if (disposed || signal.aborted) return;
-        // Request attachments are not part of the detail reply. Those turns, and a
-        // window that missed other turns, still need the history page to hand over.
-        const hasAttachments = ownsTerminal(streamedTurn) && !!streamedTurn?.attachments?.length;
-        next = row && !hasAttachments ? client.rememberSettledTurn(sid, row) : null;
+        next = row ? client.rememberSettledTurn(sid, row) : null;
       }
       if (!coveringRow(next)) {
         const cached = client.cachedTranscript(sid);
