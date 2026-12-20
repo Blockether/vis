@@ -85,6 +85,21 @@ export function isTestRun(row: ActivityRow): boolean {
   return languageKind(row) === 'tests';
 }
 
+const TEST_TOOLS = new Map([
+  ['rs.run_tests', 'Rust'], ['clj.run_tests', 'Clojure'],
+  ['js.run_tests', 'JavaScript'], ['py.run_tests', 'Python'],
+]);
+
+/** Older test receipts used the operation as the whole title or its prefix. */
+export function testTitle(row: ActivityRow): string | undefined {
+  const language = TEST_TOOLS.get(row.operation);
+  if (!language || !isTestRun(row)) return undefined;
+  const title = row.presentation?.headline.trim();
+  if (!title || title === row.operation) return language;
+  if (title.startsWith(row.operation + ' · ')) return language + title.slice(row.operation.length);
+  return title;
+}
+
 function languageLabel(kind: LanguageKind, rows: readonly ActivityRow[]): string {
   const languages = [
     ...new Set(

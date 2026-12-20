@@ -59,6 +59,9 @@ pub(super) async fn invoke(
     let activity = worker
         .activity
         .begin(&call, &export.target, &export.declaration);
+    if let Some(step) = &activity {
+        step.show_tests(&input).await;
+    }
     let nested = !ancestors.is_empty();
     let parent = ancestors
         .iter()

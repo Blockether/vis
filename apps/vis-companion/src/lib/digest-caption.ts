@@ -1,4 +1,4 @@
-import type { ActivityRow } from './activity';
+import { testTitle, type ActivityRow } from './activity';
 import { attachmentIsArtifact, isVisualization } from './artifacts';
 import type { IterationAttachment, TranscriptForm } from './types';
 
@@ -108,6 +108,11 @@ export function digestCaption(
   if (attempt === 'attach') return { icon: 'image', title: step || 'Attaching file' };
   if (file || operation === 'attach') {
     return { icon: 'image', title: title || (file?.filename ? `Attached ${file.filename}` : 'Attachment') };
+  }
+  if (!title && row && testTitle(row)) {
+    const active = rows.filter((item) => item.state === 'running');
+    const tests = [...new Set((active.length ? active : rows).map(testTitle).filter((test): test is string => Boolean(test)))];
+    return { icon: 'terminal', title: 'Testing ' + new Intl.ListFormat('en').format(tests) };
   }
   const edit = row?.presenter === 'patch' || operation === 'patch' || operation === 'edit' ||
     (row?.signal === 'mutation' && row.presenter !== 'shell');

@@ -43,6 +43,7 @@ struct Row {
     operation: String,
     presenter: String,
     state: State,
+    preview: Option<Value>,
     presentation: Option<Value>,
     bytes: usize,
 }
@@ -50,6 +51,24 @@ struct Row {
 pub(in super::super) struct Scope<'a>(&'a Activity, &'a CallId);
 
 impl Scope<'_> {
+    /// Show the selection before the worker starts. A worker's own card always wins.
+    pub(in super::super) async fn show_tests(&self, args: &vis_guest::runtime::Object) {
+        {
+            let mut slot = self.0.projection.borrow_mut();
+            let Some(row) = slot
+                .as_mut()
+                .and_then(|p| p.rows.iter_mut().find(|r| r.call == *self.1))
+            else {
+                return;
+            };
+            let Some(label) = row.test_label(args) else {
+                return;
+            };
+            row.preview = Some(json!({"headline": label, "summary": "", "content": []}));
+        }
+        let _ = self.0.emit(self.1, State::Running, None).await;
+    }
+
     pub(in super::super) async fn finish(&self, state: State, result: Option<&Value>) {
         let card = result.and_then(|value| {
             let slot = self.0.projection.borrow();
@@ -64,6 +83,40 @@ impl Scope<'_> {
 }
 
 impl Row {
+    fn shown(&self) -> Option<&Value> {
+        self.presentation.as_ref().or(self.preview.as_ref())
+    }
+
+    fn test_label(&self, args: &vis_guest::runtime::Object) -> Option<String> {
+        if self.presenter != "tests" {
+            return None;
+        }
+        let language = match self.operation.as_str() {
+            "rs.run_tests" => "Rust",
+            "clj.run_tests" => "Clojure",
+            "js.run_tests" => "JavaScript",
+            "py.run_tests" => "Python",
+            _ => return None,
+        };
+        let mut label = language.to_owned();
+        if let Some(target) = ["package", "cwd"]
+            .into_iter()
+            .filter_map(|key| args.get(key)?.as_str())
+            .map(str::trim)
+            .find(|s| !s.is_empty() && *s != ".")
+        {
+            let name = target
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()?;
+            if !name.is_empty() && !name.contains(char::is_control) {
+                label.push_str(" · ");
+                label.extend(name.chars().take(96));
+            }
+        }
+        Some(label)
+    }
+
     // Decode by reference. Grouped findings expand back into one message per site.
     fn result_card(&self, value: &Value) -> Option<(Value, usize)> {
         use serde::Deserialize;
@@ -91,7 +144,11 @@ impl Row {
                 .sum::<usize>();
             budget = budget.checked_sub(copies.checked_mul(bytes)?)?;
         }
-        let label = &self.operation;
+        let label = self
+            .preview
+            .as_ref()
+            .and_then(|p| p["headline"].as_str())
+            .unwrap_or(&self.operation);
         let card = match self.presenter.as_str() {
             "tests" => view::test_presentation(label, &Deserialize::deserialize(value).ok()?),
             "format" => view::format_presentation(label, &Deserialize::deserialize(value).ok()?),
@@ -158,6 +215,7 @@ impl Activity {
             operation: operation.into(),
             presenter: presenter.into(),
             state: State::Running,
+            preview: None,
             presentation: None,
             bytes: 0,
         });
@@ -201,7 +259,7 @@ impl Activity {
                 return Ok(false);
             };
             row.state = state;
-            let changed = new.is_some() || row.presentation.is_some();
+            let changed = new.is_some() || row.shown().is_some();
             if let Some((new, bytes)) = new {
                 let size = p.bytes - row.bytes + bytes;
                 if bytes > MAX_PRESENTATION || size > 2 * MAX_PRESENTATION {
@@ -281,7 +339,7 @@ impl Projection {
     }
 
     fn wire(&self, native: Option<&mut Value>) -> Option<Value> {
-        if !self.rows.iter().any(|row| row.presentation.is_some()) {
+        if !self.rows.iter().any(|row| row.shown().is_some()) {
             return None;
         }
         let mut rows = Vec::new();
@@ -298,7 +356,7 @@ impl Projection {
         }
         let offset = rows.len();
         rows.extend(self.rows.iter().enumerate().filter_map(|(idx, row)| {
-            let presentation = row.presentation.as_ref()?;
+            let presentation = row.shown()?;
             let state = row.state as usize;
             if let Some(count) = counts.get_mut(state) {
                 *count += 1;
@@ -336,6 +394,7 @@ mod tests {
             operation: "run_tests".into(),
             presenter: "tests".into(),
             state: State::Running,
+            preview: None,
             presentation: None,
             bytes: 0,
         };
@@ -382,6 +441,26 @@ mod tests {
             provider: None,
         });
         let call = CallId("tests".into());
+        let declared = json!({"activity":{"presenter":"tests"}});
+        let rust = activity.begin(&call, "rs.run_tests", &declared).unwrap();
+        rust.show_tests(json!({"package":"vis-lang"}).as_object().unwrap())
+            .await;
+        let other = CallId("other".into());
+        let clj = activity.begin(&other, "clj.run_tests", &declared).unwrap();
+        clj.show_tests(json!({"cwd":"/private/work/project"}).as_object().unwrap())
+            .await;
+        {
+            let slot = activity.projection.borrow();
+            let rows = &slot.as_ref().unwrap().rows;
+            assert_eq!(rows[0].shown().unwrap()["headline"], "Rust · vis-lang");
+            assert_eq!(rows[1].shown().unwrap()["headline"], "Clojure · project");
+            assert!(vis_guest::runtime::services::activity_presentation(
+                rows[0].shown().unwrap()
+            ));
+        }
+        let live = activity.projection.borrow().as_ref().unwrap().wire(None);
+        activity.finish(&mut None);
+        assert_eq!(live.unwrap()["counts"]["running"], 2);
         let run_tests = || {
             activity
                 .begin(
@@ -392,11 +471,15 @@ mod tests {
                 .unwrap()
         };
         let result = json!({"language":"js","passed":3,"total":3,"failed":0,"skipped":0,"failures":[],"duration_ms":10,"is_passed":true});
-        run_tests().finish(State::Succeeded, Some(&result)).await;
+        let started = run_tests();
+        started.show_tests(&vis_guest::runtime::Object::new()).await;
+        started.finish(State::Succeeded, Some(&result)).await;
         let mut only = None;
         activity.finish(&mut only);
         assert_eq!(only.unwrap()["rows"][0]["id"], "tests");
-        run_tests().finish(State::Succeeded, Some(&result)).await;
+        let started = run_tests();
+        started.show_tests(&vis_guest::runtime::Object::new()).await;
+        started.finish(State::Succeeded, Some(&result)).await;
         let mut receipt = Some(
             json!({"state":"failed","counts":{"running":0,"failed":1,"succeeded":0,"cancelled":0},
             "rows":[{"id":"call-1","sequence":1,"operation":"patch","presenter":"patch","signal":"mutation","state":"failed","summary":"","resources":[],"evidence":[]}]}),
@@ -404,6 +487,7 @@ mod tests {
         activity.finish(&mut receipt);
         let receipt = receipt.unwrap();
         assert_eq!(receipt["rows"][1]["presentation"]["summary"], "3 passed");
+        assert_eq!(receipt["rows"][1]["presentation"]["headline"], "JavaScript");
         assert_eq!(receipt["rows"][1]["sequence"], 2);
         assert_eq!(receipt["rows"][0]["id"], "call-1");
         assert_eq!(receipt["state"], "failed");
@@ -433,6 +517,7 @@ mod tests {
             operation: "tool".into(),
             presenter: "observation".into(),
             state,
+            preview: None,
             presentation: Some(presentation.clone()),
             bytes: 0,
         };

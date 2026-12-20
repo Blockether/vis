@@ -2,6 +2,7 @@
 // Regression, session 9824ba74: a js.run_tests receipt drew a framed card below the
 // Read, Search and Shell groups. Test runs are one group, Tests (JS, RUST), of plain rows.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { digestCaption } from '../lib/digest-caption';
 import { afterEach, expect, it } from 'vitest';
 import { ActivityPanel } from './ActivityPanel';
 import type { ActivityProjection, ActivityRow } from '../lib/activity';
@@ -58,7 +59,7 @@ it('shows one test run as a Tests (JS) group with its counts, no framed card', (
   expect(row).not.toHaveAttribute('data-activity-rich');
   expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('31 failed · 23 passed');
   // The full bar is detail: it opens with the row, and a finished run drops 54 / 54.
-  fireEvent.click(screen.getByRole('button', { name: /js\.run_tests/ }));
+  fireEvent.click(screen.getByRole('button', { name: /JavaScript/ }));
   expect(row.querySelector('[data-tally-track]')).not.toBeNull();
   expect(row.textContent).not.toContain('54 / 54');
   // The head already says the counts; the open bar does not say them again.
@@ -98,4 +99,38 @@ it('groups language checks and formats by language, as plain rows', () => {
   fireEvent.click(checks);
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
   expect(document.querySelector('[data-activity-row="0:py"]')).toHaveTextContent('2 errors in 3 files');
+});
+
+it('names concurrent test tools and shows the language marks beside the results', () => {
+  const rows = [run('r', 'rs.run_tests', 1, 0, 1), run('c', 'clj.run_tests', 1, 0, 2)];
+  expect(digestCaption('', rows, [], []).title).toBe('Testing Rust and Clojure');
+  paint(rows);
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
+  for (const language of ['Rust', 'Clojure']) {
+    const button = screen.getByRole('button', { name: new RegExp('^' + language) });
+    expect(button.querySelector('[data-language-logo]')).not.toBeNull();
+    fireEvent.click(button);
+  }
+  expect(document.querySelectorAll('[data-tally-track]')).toHaveLength(2);
+  expect(document.body).not.toHaveTextContent('run_tests');
+});
+
+it('keeps test targets while the tools run and respects explicit step titles', () => {
+  const row = run('r', 'rs.run_tests', 0, 0, 1);
+  row.state = 'running';
+  row.presentation = { headline: 'Rust · vis-lang', summary: '', content: [] };
+  expect(digestCaption('', [row], [], []).title).toBe('Testing Rust · vis-lang');
+  expect(digestCaption('**Verify packages**', [row], [], []).title).toBe('Verify packages');
+});
+
+it('uses a distinct mark for every built-in language and no extra tally inset', () => {
+  const languages = ['rs', 'clj', 'py', 'js'];
+  paint(languages.map((lang, i) => run(lang, lang + '.run_tests', 1, 0, i)));
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
+  for (const language of languages) {
+    const row = document.querySelector(`[data-activity-row="0:${language}"]`)!;
+    expect(row.querySelector('[data-language-logo]')).toHaveAttribute('data-language-logo', language);
+    fireEvent.click(row.querySelector('button')!);
+    expect(row.querySelector('[data-view-tally]')!.parentElement).not.toHaveClass('px-(--layout-md)');
+  }
 });

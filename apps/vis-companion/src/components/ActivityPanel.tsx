@@ -1,3 +1,7 @@
+import rustLogo from './language-logos/rust.svg';
+import clojureLogo from './language-logos/clojure.svg';
+import pythonLogo from './language-logos/python.svg';
+import javascriptLogo from './language-logos/javascript.svg';
 import { keyed } from '../lib/keyed';
 import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
 import { commandLabel, operationIcon } from '../lib/digest-caption';
@@ -22,6 +26,7 @@ import {
   argumentGroups,
   failedVerdicts,
   isTestRun,
+  testTitle,
   languageKind,
   operationGroups,
   mergeActivity,
@@ -926,7 +931,7 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   const running = row.state === 'running';
   const cancelled = row.state === 'cancelled';
   const presentation = row.presentation;
-  const headline = presentation?.headline ?? row.fallback?.headline ?? row.operation;
+  const headline = testTitle(row) ?? presentation?.headline ?? row.fallback?.headline ?? row.operation;
   const error = stepError(row);
   const body = presentation && activityContentWithoutError(presentation.content, error?.text);
   // Keep the first tally visible without opening the details.
@@ -1100,6 +1105,20 @@ function StepMetadata({ step }: { step: StepDetails }) {
   );
 }
 
+// Devicon v2.17.0, original SVGs. See language-logos/LICENSE.
+const logosByLanguage = new Map([
+  ['rs', rustLogo], ['clj', clojureLogo], ['py', pythonLogo], ['js', javascriptLogo],
+]);
+
+function LanguageLogo({ language }: { language: string }) {
+  const src = logosByLanguage.get(language);
+  if (!src) return null;
+  return language === 'rs'
+    ? <span data-language-logo={language} aria-hidden="true" className="size-4 shrink-0 bg-code-result"
+        style={{ mask: `url("${src}") center / contain no-repeat` }} />
+    : <img data-language-logo={language} aria-hidden="true" alt="" className="size-4 shrink-0" src={src} />;
+}
+
 function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
   const { presentation, lead, rich, groupedShell, headline, cancelled, testRun, tone } = step;
   const name = presentation?.trail?.length ? (
@@ -1114,8 +1133,9 @@ function StepLabel({ row, step, labelGivesWay }: StepProps & { labelGivesWay: bo
   );
   // No row draws a state icon. The outcome caption says how it ended; a screen reader hears the word.
   const marked = row.presenter !== 'shell' && (rich || cancelled || testRun);
-  return marked ? (
+  return marked || languageKind(row) ? (
     <span className="flex min-w-0 max-w-full items-center gap-(--layout-gap)">
+      {languageKind(row) && <LanguageLogo language={row.operation.split('.')[0]} />}
       {name}
       <span className="sr-only">, {stepWord(row, tone)}</span>
     </span>
@@ -1232,7 +1252,7 @@ function StepBody({ row, step, depth }: StepProps & { depth: number }) {
         </p>
       )}
       {testRun && firstTally && (
-        <div className={`py-(--layout-xs) ${ACTIVITY_TEXT_INSET}`}>
+        <div className="py-(--layout-xs)">
           {/* The head says the counts. A finished run has no remainder, so its sum / total says nothing. */}
           <TallyBar {...firstTally} total={running ? firstTally.total : undefined} isBare />
         </div>
@@ -1520,6 +1540,9 @@ function ActivityGroup({
       }
     : undefined;
   const expanded = singleton || open;
+  const logos = group.language
+    ? [...new Set(group.rows.map((row) => row.operation.split('.')[0]))] : [];
+  const useLogos = logos.length > 0 && logos.every((lang) => logosByLanguage.has(lang));
   const title = lone ? group.label : `${group.label} ×${group.rows.length}`;
   // Even live steps stay folded: the group's tally already reports running work.
   return (
@@ -1543,12 +1566,18 @@ function ActivityGroup({
           tally={<GroupTally group={group} lone={lone} />}
           onClick={() => setOpen((value) => !value)}
         >
-          <span className="min-w-0 break-words emphasis-heading">{title}</span>
+          {useLogos ? <>
+            <span className="sr-only">{title}</span>
+            <span aria-hidden="true" className="flex items-center gap-(--layout-xs) emphasis-heading">
+              {group.label.split(' (')[0]} {logos.map((lang) => <LanguageLogo key={lang} language={lang} />)}
+              {!lone && ` ×${group.rows.length}`}
+            </span>
+          </> : <span className="min-w-0 break-words emphasis-heading">{title}</span>}
         </CollapsibleTrigger>
       )}
       <CollapsibleContent open={expanded}>{() => (
         <ol
-          className="min-w-0"
+          className={group.language === 'tests' ? 'min-w-0 divide-y-0 [&>li]:border-0' : 'min-w-0'}
           aria-label={singleton ? undefined : `${title} operations`}
         >
           {repeated || group.language
