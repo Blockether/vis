@@ -1,3 +1,4 @@
+import { TeamView } from '../../components/team-view';
 import { ExportChoices } from '../../components/SessionExportMenu';
 import type { ReactNode } from 'react';
 import { ActivityHistoryContext } from '../../components/activity-parts';
@@ -262,9 +263,10 @@ export function SessionLayout({ model }: { model: SessionViewModel }) {
                 >
                   <SessionTopBar model={model} />
 
-                  <TranscriptPane model={model} />
-
-                  <SessionFooter model={model} />
+                  <TeamView.Provider value="mix">
+                    <TranscriptPane model={model} />
+                    <SessionFooter model={model} />
+                  </TeamView.Provider>
                 </section>
                 <SessionPanels model={model} />
               </div>

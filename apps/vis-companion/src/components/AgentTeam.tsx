@@ -1,4 +1,6 @@
-import { type CSSProperties, type ReactNode, useId } from 'react';
+import { TeamArrows, TeamView } from './team-view';
+import { Ban, Check, CircleX, Clock, Hourglass, LoaderCircle, Lock, Users } from 'lucide-react';
+import { type CSSProperties, type ReactNode, useContext, useId } from 'react';
 import type { Subagent, TeamClock } from '../lib/types';
 import { councilMarkdown } from '../lib/council-markdown';
 import { useChunkDisclosure } from '../lib/chunk-hold';
@@ -8,7 +10,7 @@ import { InlineMarkdown, Markdown } from './ChatContent';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
-import { CollapsibleContent } from '@/components/ui/collapsible';
+import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   LEADER_INK,
   LEADER_ROLE,
@@ -80,19 +82,75 @@ function StatusDots({ agents }: { agents: readonly Subagent[] }) {
   );
 }
 
-/**
- * A team on one line: a status dot for each agent, `TEAM ●●● +2 more`, then its time at the right, like the time of a
- * digest row. `action` stands after the time, at the end of the line. `labelId` names the word and the time `${labelId}-team` and `${labelId}-time`, so a control can
- * take them as its name.
- */
+function TeamProgress({ agents }: { agents: readonly Subagent[] }) {
+  const states = spawnOrder(agents).map(agent => agentStatus(agent).text);
+  const done = states.filter(state => state === 'done').length;
+  return <span className="flex items-center gap-(--layout-gap) text-dialog-hint">
+    <span className="flex gap-(--layout-hairline)" aria-hidden="true">
+      {states.slice(0, 10).map((state, index) =>
+        <span key={index} className={`h-1 w-3 ${STATUS_DOT[state]}`} />)}
+    </span>
+    <span className={done === states.length ? 'text-ok-ink' : ''}>{done}/{states.length} done</span>
+  </span>;
+}
+
+function StateIcon({ state }: { state: string }) {
+  const Icon = state === 'done' ? Check : state === 'running' ? LoaderCircle :
+    state === 'failed' ? CircleX : state === 'cancelled' ? Ban :
+    state === 'blocked' ? Lock : state === 'queued' ? Clock : Hourglass;
+  return <Icon aria-hidden="true" className={state === 'running' ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />;
+}
+
+function MixProgress({ agents }: { agents: readonly Subagent[] }) {
+  const states = agents.map(agentStatus);
+  return (
+    <span className="flex items-center gap-(--layout-md) figures-table">
+      {[...new Map(states.map(status => [status.text, status])).values()].map(({ text, ink }) => (
+        <span key={text} data-count-pair title={text} className={`inline-flex items-center gap-(--layout-xs) ${ink}`}>
+          <StateIcon state={text} />
+          {states.filter(status => status.text === text).length}
+          <span className="sr-only"> {text}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function TeamDigest({ agents, open, body, onToggle }: {
+  agents: readonly Subagent[];
+  open: boolean;
+  body: string;
+  onToggle: () => void;
+}) {
+  return (
+    <div data-digest-row data-team-line className={`isolate -mx-(--layout-md) flex h-8 min-w-0 items-center gap-x-(--layout-gap) px-(--layout-md) ${open ? 'border-b border-edge-strong' : ''}`}>
+      <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
+        aria-controls={body} onClick={onToggle} data-step-digest
+        className="relative min-h-6 flex-1 rhythm-trace"
+        tally={!open && <span className="ml-auto pl-(--layout-sm)"><MixProgress agents={agents} /></span>}>
+        <Users className="size-3.5 shrink-0 text-code-duration" />
+        <span className="text-code-duration">Team</span>
+      </CollapsibleTrigger>
+    </div>
+  );
+}
+
 export function TeamLine({ agents, clock, action, labelId }: { agents: readonly Subagent[]; clock?: TeamClock; action?: ReactNode; labelId?: string }) {
   const now = useClock(clock?.busy_started_at !== undefined);
+  const view = useContext(TeamView);
   const time = teamClockTime(clock, now);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-x-(--layout-md) sm:min-h-5" data-team-line>
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-(--layout-md) max-sm:flex-nowrap">
         <span id={labelId && `${labelId}-team`} className="emphasis-strong casing-heading text-white">team</span>
-        <StatusDots agents={agents} />
+        {view === 'codex' || view === 'claude' ? (
+          <span className="flex items-center gap-(--layout-gap) whitespace-nowrap figures-table text-dialog-hint">
+            <span className={agents.every(a => agentStatus(a).text === 'done') ? 'text-ok-ink' : 'text-white'}>
+              {agents.filter(a => agentStatus(a).text === 'done').length}/{agents.length} done
+            </span>
+            <StatusDots agents={agents} />
+          </span>
+        ) : view === 'original' ? <StatusDots agents={agents} /> : <TeamProgress agents={agents} />}
       </span>
       {time !== undefined && (
         <span id={labelId && `${labelId}-time`} className="shrink-0 whitespace-nowrap text-dialog-hint figures-table" data-team-time>
@@ -224,8 +282,266 @@ function RowNote({ children }: { children?: string }) {
 // each agent beside its title. The time bars of the team on one axis show on every screen.
 // The table shows the leader only with a note: its time and status alone tell nothing that the
 // session does not show (user decision). The chart always draws its lane.
+function FocusTable({ rows, leader, onSelect, now }: TableProps) {
+  const active = rows.filter(agent => agentStatus(agent).text !== 'done');
+  const done = rows.filter(agent => agentStatus(agent).text === 'done');
+  return <div className="space-y-(--layout-sm) px-(--layout-md) py-(--layout-sm)">
+    {leader?.note && <div className="flex items-baseline gap-(--layout-md)">
+      <b className={LEADER_INK}>LEADER</b>
+      <span className="min-w-0"><RowNote>{leader.note}</RowNote></span>
+    </div>}
+    {active.map(agent => {
+      const time = agentTime(agent, now);
+      return <Button variant="plain" nativeClick key={agent.session_id} disabled={!hasStarted(agent)} onClick={() => onSelect(agent.session_id)}
+        className="grid w-full grid-cols-[auto_1fr_auto] items-baseline gap-x-(--layout-md) border-l border-accent-ink pl-(--layout-sm) text-left hover:bg-panel">
+        <b>{agentLabel(agent, rows)}</b><StatusWord status={agentStatus(agent)}/>
+        <span className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</span>
+        <span className="col-span-full text-dialog-hint"><RowNote>{agentUpdate(agent, rows)}</RowNote></span>
+      </Button>;
+    })}
+    {done.length > 0 && <details className="border-t border-edge-strong pt-(--layout-sm)">
+      <summary className="cursor-pointer text-ok-ink">Done · {done.map(agent => agentLabel(agent, rows)).join(' · ')}</summary>
+      {done.map(agent => <Button variant="plain" nativeClick key={agent.session_id} className="block w-full py-(--layout-xs) text-left" onClick={() => onSelect(agent.session_id)}>
+        <b>{agentLabel(agent, rows)} </b><RowNote>{agentUpdate(agent, rows)}</RowNote>
+      </Button>)}
+    </details>}
+  </div>;
+}
+
+function ActivityRows({ rows, leader, onSelect, now, tree }: TableProps & { tree: boolean }) {
+  const note = leader?.note && (
+    <div className="flex items-baseline gap-(--layout-gap) py-(--layout-xs)">
+      <span className={`shrink-0 emphasis-strong casing-heading ${LEADER_INK}`}>{tree ? '✳ ' : ''}{LEADER_ROLE}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></span>
+    </div>
+  );
+  return (
+    <div className="py-(--layout-sm) sm:px-(--layout-md)">
+      {tree && note}
+      <ul className={tree ? 'ml-(--layout-xs)' : 'ml-(--layout-xs) border-l border-edge-strong pl-(--layout-md)'}>
+        {rows.map((agent, index) => {
+          const status = agentStatus(agent);
+          const time = agentTime(agent, now);
+          const done = status.text === 'done';
+          const running = status.text === 'running';
+          const update = agentUpdate(agent, rows);
+          return (
+            <li key={agent.session_id} className={tree ? 'relative pl-(--layout-indent)' : ''}>
+              {tree && <span aria-hidden="true" className={`absolute left-0 top-0 w-3 border-l border-edge-strong ${index === rows.length - 1 ? 'h-3' : 'h-full'}`}>
+                <span className="absolute top-3 left-0 w-3 border-t border-edge-strong" />
+              </span>}
+              <Button variant="agent-row" type="button" disabled={!hasStarted(agent)}
+                data-agent-row={agent.session_id} onClick={() => onSelect(agent.session_id)}
+                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-(--layout-gap)">
+                <span aria-hidden="true" className={status.ink}>
+                  {done ? '✓' : running ? (tree ? '✳' : '◉') : '·'}
+                </span>
+                <span className="min-w-0 truncate group-enabled:group-hover:underline">
+                  <span className={done ? 'text-dialog-hint' : 'emphasis-strong'}>{agentLabel(agent, rows)}</span>
+                  {tree && <span className="ml-(--layout-sm) hidden text-dialog-hint sm:inline">{agentRole(agent).text}</span>}
+                </span>
+                <span className="flex items-baseline gap-(--layout-gap) whitespace-nowrap figures-table">
+                  <span className={done && !tree ? 'sr-only' : status.ink}>{status.text}</span>
+                  <span className="text-dialog-hint">{time !== undefined && formatAgentTime(time)}</span>
+                </span>
+                {update && (!done || tree) && (
+                  <span className="col-start-2 col-end-4 line-clamp-1 min-w-0 text-dialog-hint [overflow-wrap:anywhere]">
+                    <RowNote>{update}</RowNote>
+                  </span>
+                )}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      {!tree && note}
+    </div>
+  );
+}
+
+function dependencyTracks(rows: readonly Subagent[]) {
+  const ends: number[] = [];
+  return rows.flatMap((agent, target) => {
+    const sources = rows.flatMap((source, i) =>
+      i !== target && source.parent_id === agent.parent_id && source.id && agent.after?.includes(source.id) ? [i] : []);
+    return sources.map((source, i) => {
+      const first = Math.min(source, target);
+      const last = Math.max(source, target);
+      const free = ends.findIndex(end => end <= first);
+      const lane = free < 0 ? ends.length : free;
+      ends[lane] = last;
+      const offset = (i - (sources.length - 1) / 2) * Math.min(10, 20 / sources.length);
+      return { source, target, first, last, lane, offset };
+    });
+  });
+}
+
+function DependencyLines({ tracks, index, rows }: {
+  tracks: ReturnType<typeof dependencyTracks>;
+  index: number;
+  rows: readonly Subagent[];
+}) {
+  const mode = useContext(TeamArrows);
+  return tracks.map(({ source, target, first, last, lane, offset }) => {
+    if (index < first || index > last) return null;
+    const end = index === target;
+    const arrow = mode === 'flow' ? end : index === source;
+    const branch = mode === 'fork' ? tracks.find(track => track.target === target)!.lane : lane;
+    const elbow = mode === 'fork' && arrow && !!rows[source].after?.length;
+    const startOffset = elbow ? 16 : rows[source].after?.length ? 13 : 0;
+    const joint = `calc(var(--layout-compact) + 0.625rem + ${end ? (mode === 'fork' ? 0 : offset) : startOffset}px)`;
+    const edge = `${rows[source].id}-${rows[target].id}`;
+    return (
+      <span key={edge} aria-hidden="true" className="pointer-events-none absolute inset-y-0 text-dialog-hint"
+        style={{ left: branch * 10, right: elbow ? `-${agentKey(rows[source], source).length / 2}ch` : 6 }}>
+        <span className="absolute left-0 border-l border-current"
+          style={{ top: index === first ? joint : 0, bottom: index === last ? `calc(100% - ${joint})` : 0 }} />
+        {(end || source === index) && (
+          <span className="absolute inset-x-0 border-t border-current" style={{ top: joint }}>
+            {elbow ? (
+              <svg data-edge={`${rows[target].id}-${rows[source].id}`} className="absolute -right-[4px] -top-[7.5px]" width="8" height="8">
+                <path d="M4 8V1 M0.75 4.5L4 1L7.25 4.5" fill="none" stroke="currentColor" strokeWidth="1.25" />
+              </svg>
+            ) : arrow ? <svg data-edge={mode === 'flow' ? edge : `${rows[target].id}-${rows[source].id}`} className="absolute right-0 -top-[4.5px]" width="6" height="8">
+              <path d="M1 1L4 4L1 7" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            </svg> : <span className="absolute right-0 -top-[2.5px] size-1 bg-current" />}
+          </span>
+        )}
+      </span>
+    );
+  });
+}
+
+function DependencyMap({ rows, tracks, vertical }: {
+  rows: readonly Subagent[];
+  tracks: ReturnType<typeof dependencyTracks>;
+  vertical: boolean;
+}) {
+  // Start at the final tasks and follow each edge back to its prerequisites.
+  const levels = rows.map(() => 0);
+  for (let pass = 0; pass < rows.length; pass++) {
+    let changed = false;
+    for (const { source, target } of tracks) {
+      if (levels[source] <= levels[target]) {
+        levels[source] = levels[target] + 1;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const groups = levels.map(level => levels.flatMap((value, i) => value === level ? [i] : []));
+  const depth = Math.max(...levels, 0);
+  const breadth = Math.max(...groups.map(group => group.length), 1);
+  const width = Math.max(300, vertical ? breadth * 82 : depth * 92 + 60);
+  const height = vertical ? depth * 55 + 42 : breadth * 38 + 12;
+  const points = groups.map((group, i) => {
+    const along = levels[i] / Math.max(1, depth);
+    const across = (group.indexOf(i) + 0.5) / group.length;
+    return vertical ? { x: across * width, y: 21 + along * (height - 42) } :
+      { x: 30 + along * (width - 60), y: 6 + across * (height - 12) };
+  });
+  return (
+    <div className="overflow-x-auto border-y border-edge">
+      <svg data-graph aria-hidden="true" className="mx-auto block text-dialog-hint" width={width} height={height}>
+        {tracks.map(({ source, target }) => {
+          const a = points[target];
+          const b = points[source];
+          const x = b.x - (vertical ? 0 : 17);
+          const y = b.y - (vertical ? 13 : 0);
+          const mid = vertical ? (a.y + b.y) / 2 : (a.x + b.x) / 2;
+          const path = vertical
+            ? `M${a.x} ${a.y + 11} C${a.x} ${mid} ${x} ${mid} ${x} ${y} m -4 -5 l4 5 4 -5`
+            : `M${a.x + 16} ${a.y} C${mid} ${a.y} ${mid} ${y} ${x} ${y} m -5 -4 l5 4 -5 4`;
+          return <path key={target + '-' + source} data-link={target + '-' + source} d={path} fill="none" stroke="currentColor" strokeWidth="1.25" />;
+        })}
+        {rows.map((agent, i) => (
+          <text key={agent.session_id} x={points[i].x} y={points[i].y} textAnchor="middle" dominantBaseline="central"
+            fill="currentColor" className="face-app type-detail emphasis-strong text-white">
+            {agentKey(agent, i)}
+          </text>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function TeamTree({ rows, leader, now, onSelect }: TableProps) {
+  const mode = useContext(TeamArrows);
+  const map = mode === 'horizontal' || mode === 'vertical';
+  const lines = !map && mode !== 'inline';
+  const tracks = dependencyTracks(rows);
+  const gutter = 26 + Math.max(0, ...tracks.map(track => track.lane)) * 10;
+  const bars = agentBars(rows, now, leader);
+  return (
+    <div className="pb-(--layout-sm)">
+      {leader?.note && (
+        <div className="py-(--layout-sm) [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></div>
+      )}
+      {map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />}
+      <ul className="ml-(--layout-sm)">
+        {rows.map((agent, index) => {
+          const status = agentStatus(agent);
+          const running = status.text === 'running';
+          const done = status.text === 'done';
+          const update = running ? agentUpdate(agent, rows) : undefined;
+          const time = agentTime(agent, now);
+          return (
+            <li key={agent.session_id} className="relative" style={{ paddingLeft: lines ? gutter : 0 }}>
+              {lines && <span className="absolute inset-y-0 left-0" style={{ width: gutter }}>
+                <DependencyLines tracks={tracks} index={index} rows={rows} />
+              </span>}
+              <Button variant="agent-row" type="button" disabled={!hasStarted(agent)}
+                data-agent-row={agent.session_id} onClick={() => onSelect(agent.session_id)}
+                className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-(--layout-gap) py-(--layout-compact) enabled:hover:bg-transparent!">
+                <span className="text-dialog-hint figures-table">{agentKey(agent, index)}</span>
+                <span className={`truncate group-enabled:group-hover:underline ${done ? 'text-dialog-hint' : 'emphasis-strong'}`}>{agentLabel(agent, rows)}</span>
+                <span className="flex items-center gap-(--layout-gap) whitespace-nowrap figures-table">
+                  <span className="sr-only">{status.text}</span>
+                  <span aria-hidden="true" className="relative h-1.5 w-[clamp(3rem,16vw,12rem)] bg-edge">
+                    {bars.get(agent.session_id)?.map(part => (
+                      <LanePart key={`${part.start}-${part.isWaiting}`} bar={part} ink={BAR_INK[part.status ?? status.text]} />
+                    ))}
+                  </span>
+                  <span className={`min-w-[7ch] text-right ${running ? status.ink : 'text-dialog-hint'}`}>{time !== undefined && formatAgentTime(time)}</span>
+                  <span title={status.text} className={`flex h-5 w-4 items-center ${status.ink}`} aria-hidden="true">
+                    <StateIcon state={status.text} />
+                  </span>
+                </span>
+                {mode === 'inline' && !!agent.after?.length && (
+                  <span aria-hidden="true" className="col-start-2 col-end-4 text-left type-trace-caption text-dialog-hint">
+                    {agent.after.map(id => '→ ' + id.toUpperCase()).join('   ')}
+                  </span>
+                )}
+                {!!agent.after?.length && (
+                  <span className="sr-only">
+                    Depends on: {agent.after.map(id => {
+                      const parent = rows.find(row => row.parent_id === agent.parent_id && row.id === id);
+                      return parent ? agentLabel(parent, rows) : id;
+                    }).join(', ')}
+                  </span>
+                )}
+                {update && (
+                  <span className="col-start-2 col-end-4 min-w-0 whitespace-normal text-left type-trace-caption slant-aside text-dialog-hint [overflow-wrap:anywhere]">
+                    <RowNote>{update}</RowNote>
+                  </span>
+                )}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function AgentTable(props: TableProps) {
   const isWide = useWide();
+  const view = useContext(TeamView);
+  if (view === 'mix') return <TeamTree {...props} />;
+  if ((view === 'codex' || view === 'claude') && !props.isTimeline) {
+    return <ActivityRows {...props} tree={view === 'claude'} />;
+  }
+  if (view === 'focus' && !props.isTimeline) return <FocusTable {...props} />;
   if (props.isTimeline && hasTimeline(props.rows, props.leader)) return <TeamChart {...props} />;
   const table = { ...props, leader: props.leader?.note ? props.leader : undefined };
   return isWide ? <WideAgentTable {...table} /> : <PhoneAgentTable {...table} />;
@@ -479,17 +795,19 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
   /** The dock owns the timeline switch of its teams; the transcript owns its own. */
   isTimeline?: boolean;
 }) {
+  const view = useContext(TeamView);
+  const mix = view === 'mix';
+  const framed = view !== 'original';
   const [isOwnTimeline, setOwnTimeline] = useChunkDisclosure('team-timeline');
   const [isOpen, setOpen] = useChunkDisclosure('team-open');
   const body = useId();
   const line = useId();
-  const now = useClock(agents.some((agent) => agent.status === 'running') || (leader != null && leader.end == null));
+  const now = useClock(teamRunning(agents, leader));
   if (agents.length === 0) return null;
   const rows = spawnOrder(agents);
   const table = <AgentTable rows={rows} now={now} onSelect={onOpen} isTimeline={isTimeline ?? isOwnTimeline} leader={leader} />;
   const isTimelineOn = isOpen && isOwnTimeline;
-  // A folded team shows no Timeline control: it is a choice of the open table (user decision).
-  const toggle = isOpen && hasTimeline(rows, leader) ? (
+  const toggle = !mix && isOpen && hasTimeline(rows, leader) ? (
     <Button
       variant="team-timeline"
       aria-label="Timeline"
@@ -503,34 +821,51 @@ export function TurnAgents({ agents, onOpen, leader, clock, placement = 'transcr
       <TimelineIcon className="size-3.5" />
     </Button>
   ) : undefined;
-  return placement === 'transcript' ? (
+  if (placement === 'dock') return table;
+  const layout = teamLayout(mix, framed);
+  return (
     <section
       aria-label="Subagents"
       // The same 16px gap as between a note and its digest row, above and below the team. No frame: the
       // line reads like a digest row, and the open table hangs under its word.
-      className="my-(--layout-lg) face-app type-team text-white"
+      className={layout.section}
       data-transcript-part
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
-      <div className="relative flex min-w-0 items-baseline gap-(--layout-gap) py-(--layout-xs)">
-        <Button
-          type="button"
-          aria-expanded={isOpen}
-          aria-controls={body}
-          aria-labelledby={`${line}-team ${line}-time`}
-          onClick={() => setOpen((value) => !value)}
-          variant="team-fold"
-        />
-        <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
-          <ChevronIcon open={isOpen} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
-          <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
-        </span>
-      </div>
+      {mix ? (
+        <TeamDigest agents={rows} open={isOpen} body={body} onToggle={() => setOpen(value => !value)} />
+      ) : (
+        <div className={`relative flex min-w-0 items-baseline gap-(--layout-gap) py-(--layout-xs) ${framed ? "px-(--layout-md)" : ""}`}>
+          <Button
+            type="button"
+            aria-expanded={isOpen}
+            aria-controls={body}
+            aria-labelledby={`${line}-team ${line}-time`}
+            onClick={() => setOpen((value) => !value)}
+            variant="team-fold"
+          />
+          <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
+            <ChevronIcon open={isOpen} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
+            <TeamLine agents={rows} clock={clock} action={toggle} labelId={line} />
+          </span>
+        </div>
+      )}
       {/* Rows start under `TEAM`: past the chevron and its gap, less the own inset of a wide row. A phone
           chart cancels the inset on the left only; on the right it ends with the line. */}
-      <CollapsibleContent id={body} open={isOpen} className="pl-(--layout-indent) [&_[data-team-chart]]:mr-0">
+      <CollapsibleContent id={body} open={isOpen} className={layout.body}>
         {table}
       </CollapsibleContent>
     </section>
-  ) : table;
+  );
+}
+
+function teamLayout(mix: boolean, framed: boolean) {
+  return {
+    section: mix ? "w-full border border-edge-strong px-(--layout-md) face-app type-team text-white" : framed ? "border border-edge-strong bg-panel face-app type-team text-white" : "my-(--layout-lg) face-app type-team text-white",
+    body: mix ? "" : framed ? "border-t border-edge-strong px-(--layout-md) sm:px-0" : "pl-(--layout-indent) [&_[data-team-chart]]:mr-0",
+  };
+}
+
+function teamRunning(agents: TeamProps['agents'], leader: TeamProps['leader']) {
+  return agents.some((agent) => agent.status === 'running') || (leader != null && leader.end == null);
 }

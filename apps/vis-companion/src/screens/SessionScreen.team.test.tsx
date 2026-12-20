@@ -29,6 +29,23 @@ function turn(agents: Subagent[]) {
 // User report 2026-11-05: on open, the team block of a turn came after the rest of the
 // transcript. The block waited for a second read of the team; the transcript turn holds it.
 describe('the team of a stored turn', () => {
+  it('draws each dependency before the final answer and keeps the fork when reopened', async () => {
+    const session = sessionFixture({ team: { active: 0, total: 5 } });
+    const agents = [[], [], ['a1', 'a2'], [], ['a3', 'a4']].map((after, index) =>
+      child(session.id, { id: 'a' + (index + 1), session_id: 'child-' + index, after }));
+    renderSessionScreen({ session, client: { transcript: () => Promise.resolve([turn(agents)]) } });
+    const team = await screen.findByRole('region', { name: 'Subagents' });
+    const toggle = within(team).getByRole('button', { name: /^Team/, expanded: false });
+    expect(team.compareDocumentPosition(screen.getByText('Both reviews pass.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(toggle);
+    expect([...team.querySelectorAll('[data-edge]')].map(edge => edge.getAttribute('data-edge')))
+      .toEqual(['a3-a1', 'a3-a2', 'a5-a3', 'a5-a4']);
+    expect(within(team).queryByRole('button', { name: 'Timeline' })).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(team.querySelectorAll('[data-edge]')).toHaveLength(4);
+  });
+
   it('paints with its turn', async () => {
     const session = sessionFixture({ team: { active: 0, total: 1 } });
     renderSessionScreen({
@@ -37,7 +54,7 @@ describe('the team of a stored turn', () => {
     });
     expect(await screen.findByText('review the contract')).toBeInTheDocument();
     const team = screen.getByRole('region', { name: 'Subagents' });
-    fireEvent.click(within(team).getByRole('button', { name: /^team/, expanded: false }));
+    fireEvent.click(within(team).getByRole('button', { name: /^team/i, expanded: false }));
     expect(within(team).getAllByText('Contract review').length).toBeGreaterThan(0);
   });
 
@@ -55,7 +72,7 @@ describe('the team of a stored turn', () => {
     });
     expect(await screen.findByText('review the contract')).toBeInTheDocument();
     const team = screen.getByRole('region', { name: 'Subagents' });
-    fireEvent.click(within(team).getByRole('button', { name: /^team/, expanded: false }));
+    fireEvent.click(within(team).getByRole('button', { name: /^team/i, expanded: false }));
     expect(within(team).getAllByText('Contract review').length).toBeGreaterThan(0);
     expect(within(team).queryByText(/running/i)).not.toBeInTheDocument();
   });

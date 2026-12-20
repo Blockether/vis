@@ -1,8 +1,9 @@
-import { useId, useState } from 'react';
+import { useContext, useId, useState } from 'react';
 import { useClock } from '../lib/clock';
 import { useCommands } from '../lib/command-registry';
 import type { Subagent, TeamClock } from '../lib/types';
-import { TeamLine, TurnAgents, type TeamProps } from './AgentTeam';
+import { TeamView } from './team-view';
+import { TeamDigest, TeamLine, TurnAgents, type TeamProps } from './AgentTeam';
 import { currentTurn, dockTeams, hasTimeline, longestClock } from './agent-team';
 import { ChevronIcon, MARK_NUDGE, TimelineIcon } from './icons';
 import { Button } from '@/components/ui/button';
@@ -22,6 +23,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   runningTurnId?: string | null;
   clocks?: ReadonlyMap<string, TeamClock>;
 }) {
+  const mix = useContext(TeamView) === 'mix';
   const [open, setOpen] = useState(false);
   const [isTimeline, setTimeline] = useState(false);
   const body = useId();
@@ -38,7 +40,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   // C-x b a folds the dock; C-x t t opens it.
   useCommands({
     'toggle-agent-dock': teams.length > 0 && (() => setOpen((value) => !value)),
-    'toggle-agent-timeline': teams.length > 0 && switchTimeline,
+    'toggle-agent-timeline': !mix && teams.length > 0 && switchTimeline,
     'agent-team': teams.length > 0 && (() => setOpen(true)),
   });
   if (teams.length === 0) return null;
@@ -47,7 +49,7 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   const members = teams.flat();
   const clock = longestClock(times, now);
   const head = teams.some((team) => currentTurn(team[0]) === runningTurnId) ? leader : undefined;
-  const toggle = hasTimeline(members, head) ? (
+  const toggle = !mix && hasTimeline(members, head) ? (
     <Button variant="team-timeline" aria-label="Timeline" title="Timeline" aria-pressed={open && isTimeline} onClick={switchTimeline}>
       <TimelineIcon className="size-3.5" />
     </Button>
@@ -55,25 +57,29 @@ export function AgentDock({ agents, sid, runningTurnId, leader, clocks, ...team 
   return (
     <section
       aria-label="Subagents of this turn"
-      className="mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"
+      className={mix ? "w-full border border-edge-strong px-(--layout-md) face-app type-team text-white" : "mb-(--layout-compact) border border-edge-strong bg-panel face-app type-team text-white"}
       data-agent-dock
     >
       {/* The fold control lies under the whole line, so the timeline control can stand inside it. */}
-      <div className="relative flex min-w-0 items-baseline gap-(--layout-gap) px-(--layout-md) py-(--layout-xs)">
-        <Button
-          type="button"
-          aria-expanded={open}
-          aria-controls={body}
-          aria-labelledby={`${line}-team ${line}-time`}
-          onClick={() => setOpen((value) => !value)}
-          variant="team-fold"
-        />
-        <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
-          <ChevronIcon open={open} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
-          <TeamLine agents={members} clock={clock} action={toggle} labelId={line} />
-        </span>
-      </div>
-      <CollapsibleContent id={body} open={open} className="max-h-[40dvh] space-y-(--layout-sm) overflow-y-auto border-t border-edge-strong px-(--layout-md) sm:px-0">
+      {mix ? (
+        <TeamDigest agents={members} open={open} body={body} onToggle={() => setOpen(value => !value)} />
+      ) : (
+        <div className={"relative flex min-w-0 items-baseline gap-(--layout-gap) px-(--layout-md) py-(--layout-xs)"}>
+          <Button
+            type="button"
+            aria-expanded={open}
+            aria-controls={body}
+            aria-labelledby={`${line}-team ${line}-time`}
+            onClick={() => setOpen((value) => !value)}
+            variant="team-fold"
+          />
+          <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-(--layout-gap)">
+            <ChevronIcon open={open} className={`size-3 shrink-0 text-dialog-hint ${MARK_NUDGE}`} />
+            <TeamLine agents={members} clock={clock} action={toggle} labelId={line} />
+          </span>
+        </div>
+      )}
+      <CollapsibleContent id={body} open={open} className={mix ? "max-h-[55dvh] overflow-y-auto" : "max-h-[40dvh] space-y-(--layout-sm) overflow-y-auto border-t border-edge-strong px-(--layout-md) sm:px-0"}>
         <TurnAgents agents={members} placement="dock" isTimeline={isTimeline} leader={head} {...team} />
       </CollapsibleContent>
     </section>
