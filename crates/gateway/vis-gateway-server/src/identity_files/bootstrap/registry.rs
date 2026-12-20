@@ -19,6 +19,7 @@ mod anchor;
 mod client_log;
 mod migration;
 mod owner;
+pub mod personal;
 mod session_pins;
 pub use anchor::CredentialAnchor;
 pub use client_log::ClientLog;
