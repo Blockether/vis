@@ -69,8 +69,10 @@ export function AppearanceRows({ show, theme, value, status, onTheme, onChange }
             onValueChange={(font) => onChange('font', font)} />
         </GeneralRow>
       )}
-      {preview && <FontPreview initial={value.font} onClose={() => setPreview(false)}
-        onApply={(font) => { onChange('font', font); setPreview(false); }} />}
+      {preview && (
+        <FontPreview initial={value.font} options={fontOptions} onClose={() => setPreview(false)}
+          onApply={(font) => { onChange('font', font); setPreview(false); }} />
+      )}
       {show.accent && (
         <GeneralRow label="Accent" status={status.accent}>
           <div role="group" aria-label="Accent color" className="-mr-(--layout-xs) flex min-w-0 flex-wrap justify-end">

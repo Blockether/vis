@@ -1,64 +1,78 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState, type ComponentProps } from 'react';
+import { CheckIcon } from '@/components/icons';
+import { transcriptColumnClass } from '@/components/transcript-column';
+import { TRANSCRIPT_SCROLLER_CLASS } from '@/components/transcript-layout';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
-import { FONT_PAIRS } from '../../lib/fonts';
+import type { TranscriptTurn } from '@/lib/types';
 
-const presets = FONT_PAIRS.map(({ value, name }) => ({ value, label: name }));
-const textFaces = FONT_PAIRS.map(({ value, text }) => ({
-  value, label: text, content: <span data-font={value} className="face-app">{text}</span>,
-}));
-const codeFaces = FONT_PAIRS.map(({ value, code }) => ({
-  value, label: code, content: <span data-font={value} className="face-code">{code}</span>,
+const StoredTurnRow = lazy(async () => ({
+  default: (await import('@/components/TranscriptRows')).StoredTurnRow,
 }));
 
-export function FontPreview({ initial, onClose, onApply }: {
+const turn: TranscriptTurn = {
+  turn_id: 'font-preview',
+  position: 1,
+  status: 'completed',
+  request: 'Why does the file list skip żółw.ts? Add a regression test.',
+  iterations: [{
+    id: 'check-file-list',
+    thinking: 'Check the filter against a file name with Polish letters.',
+    forms: [{
+      source: "await bash('npm test -- files.test.ts')",
+      stdout: '12 tests passed',
+      activity: {
+        state: 'succeeded',
+        counts: { running: 0, succeeded: 1, failed: 0, cancelled: 0 },
+        rows: [{
+          id: 'files-test', sequence: 1, operation: 'suite', presenter: 'tests',
+          signal: 'verification', state: 'succeeded', summary: 'Tested files.test.ts',
+          duration_ms: 125, result_summary: '12 tests passed', resources: [], evidence: [],
+          presentation: {
+            headline: 'Tested files.test.ts', summary: '12 tests passed',
+            content: [{ type: 'text', text: '12 tests passed' }],
+          },
+        }],
+      },
+    }],
+  }],
+  content: [
+    { id: 'filter', type: 'prose', markdown: 'The filter only matched ASCII letters. I changed it to keep **Unicode file names** and added a test for `żółw.ts`.' },
+    { id: 'test', type: 'code', language: 'typescript', text: [
+      'const names = ["żółw.ts", "O0-lI1.ts"];',
+      'for (const name of names) {',
+      '  expect(files).toContain(name);',
+      '}',
+    ].join('\n') },
+    { id: 'result', type: 'prose', markdown: 'All 12 tests passed.' },
+  ],
+};
+
+export function FontPreview({ initial, options, onClose, onApply }: {
   initial: string;
+  options: ComponentProps<typeof Select>['options'];
   onClose: () => void;
   onApply: (font: string) => void;
 }) {
-  const [text, setText] = useState(initial);
-  const [code, setCode] = useState(initial);
-  const paired = text === code;
-  const choose = (value: string) => {
-    setText(value);
-    setCode(value);
-  };
+  const [preset, setPreset] = useState(initial);
   return (
-    <Dialog variant="fit" onOpenChange={onClose}>
+    <Dialog variant="wide" paneClassName="sm:h-auto" onOpenChange={onClose}>
       <DialogContent title="Font preview" onClose={onClose} manageFocus
-        footer={
-          <div className="flex items-center justify-between gap-(--layout-gap)">
-            <span>{paired ? 'Try another text or code font.' : 'Mixed fonts are for preview only.'}</span>
-            {paired
-              ? <Button disabled={initial === text} onClick={() => onApply(text)}>Use preset</Button>
-              : <Button variant="outline" onClick={() => choose(text)}>Match code</Button>}
-          </div>
+        band={<Select aria-label="Preview preset" options={options} value={preset}
+          className="min-w-0 max-w-full" onValueChange={setPreset} />}
+        actions={
+          <Button size="icon-band" variant="ghost" aria-label="Apply preset" title="Apply preset"
+            disabled={preset === initial} onClick={() => onApply(preset)}>
+            <CheckIcon className="size-4" />
+          </Button>
         }>
-        <div className="grid grid-cols-2 gap-(--layout-gap) p-(--layout-gutter)">
-          <div className="col-span-2 flex items-center justify-between type-label">
-            Preset
-            <Select aria-label="Preview preset" options={presets} value={paired ? text : ''}
-              placeholder="Custom" onValueChange={choose} />
-          </div>
-          <div className="grid min-w-0 gap-(--layout-xs) type-label">
-            Text
-            <Select aria-label="Preview text" options={textFaces} value={text} onValueChange={setText} />
-          </div>
-          <div className="grid min-w-0 gap-(--layout-xs) type-label">
-            Code
-            <Select aria-label="Preview code" options={codeFaces} value={code} onValueChange={setCode} />
-          </div>
-        </div>
-        <div data-font={text} className="grid gap-(--layout-md) border-t border-edge p-(--layout-gutter) face-app">
-          <p className="type-request bg-panel-2 p-(--layout-sm)">Why are some file names missing?</p>
-          <div className="type-thinking text-dialog-hint">
-            <div className="emphasis-heading">Activity</div>
-            <div data-font={code} className="face-code">Read src/files.ts · 28 lines</div>
-          </div>
-          <p className="type-answer">The filter dropped names with Polish letters. I added a test for
-            <code data-font={code}> żółw.ts</code> and kept the original spelling.</p>
-          <pre data-font={code} className="overflow-x-auto bg-panel-2 p-(--layout-sm) face-code type-trace-detail"><code><span className="text-dialog-hint">{'// Compare 0O · 1lI · []{}'}</span>{'\n'}<span className="text-accent-ink">const</span>{' id = "O0-lI1";\nexpect(files).toContain("żółw.ts");'}</code></pre>
+        <div data-font={preset} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink face-app`} role="region" aria-label="Transcript">
+          <Suspense fallback={<p role="status" className="p-(--layout-gutter) type-description">Loading transcript…</p>}>
+            <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
+              <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
+            </div>
+          </Suspense>
         </div>
       </DialogContent>
     </Dialog>

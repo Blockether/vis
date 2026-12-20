@@ -4,8 +4,8 @@ function pair(value: string, name: string, text: string, code: string) {
 
 export const FONT_PAIRS = [
   pair('dm-sans', 'Studio', 'DM Sans', 'DM Mono'),
-  pair('schibsted-grotesk', 'Editorial', 'Schibsted Grotesk', 'Geist Mono'),
+  pair('schibsted-grotesk', 'Gazette', 'Schibsted Grotesk', 'Geist Mono'),
   pair('manrope', 'Terminal', 'Manrope', 'JetBrains Mono'),
-  pair('rubik', 'Workshop', 'Rubik', 'Fira Code'),
-  pair('nunito', 'Notebook', 'Nunito', 'IBM Plex Mono'),
+  pair('rubik', 'Arcade', 'Rubik', 'Fira Code'),
+  pair('nunito', 'Journal', 'Nunito', 'IBM Plex Mono'),
 ];

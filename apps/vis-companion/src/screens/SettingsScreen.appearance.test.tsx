@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it } from 'vitest';
 import { SettingsDialog } from './SettingsScreen';
@@ -53,29 +53,31 @@ it('previews both faces in the font picker and the selected value', async () => 
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   await user.click(picker);
-  const option = screen.getByRole('option', { name: 'Workshop · Rubik + Fira Code' });
+  const option = screen.getByRole('option', { name: 'Arcade · Rubik + Fira Code' });
   expect(option.querySelector('[data-font="rubik"] .face-app')).toHaveTextContent('Rubik');
   expect(option.querySelector('.face-code')).toHaveTextContent('Fira Code');
   await user.click(option);
   await waitFor(() => expect(picker.querySelector('.face-code')).toHaveTextContent('Fira Code'));
 });
 
-it('isolates preview changes and applies only a chosen preset', async () => {
+it('previews one preset at a time in a transcript and only applies it on confirmation', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const open = screen.getByRole('button', { name: 'Preview fonts' });
   await user.click(open);
-  await user.click(screen.getByRole('combobox', { name: 'Preview code' }));
-  await user.click(screen.getByRole('option', { name: 'Fira Code' }));
-  const preview = screen.getByRole('dialog', { name: 'Font preview' });
-  expect(preview.querySelector('pre')).toHaveAttribute('data-font', 'rubik');
-  expect(preview.querySelector('.type-answer')?.closest('[data-font]')).toHaveAttribute('data-font', 'dm-sans');
-  expect(screen.queryByRole('button', { name: 'Use preset' })).toBeNull();
+  const preview = await screen.findByRole('dialog', { name: 'Font preview' });
+  expect(within(preview).getAllByRole('combobox')).toHaveLength(1);
+  await user.click(within(preview).getByRole('combobox', { name: 'Preview preset' }));
+  await user.click(screen.getByRole('option', { name: /Manrope/ }));
+  const feed = await within(preview).findByRole('feed');
+  expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'manrope');
+  expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
+  expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Close Font preview' }));
   expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Studio');
   await user.click(open);
   await user.click(screen.getByRole('combobox', { name: 'Preview preset' }));
-  await user.click(screen.getByRole('option', { name: 'Notebook' }));
-  await user.click(screen.getByRole('button', { name: 'Use preset' }));
+  await user.click(screen.getByRole('option', { name: /Nunito/ }));
+  await user.click(screen.getByRole('button', { name: 'Apply preset' }));
   await waitFor(() => expect(document.documentElement.dataset.font).toBe('nunito'));
 });
