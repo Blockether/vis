@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
 use vis_gateway_core::ports::ASR_LANGUAGES;
-use vis_inference::{AsrResult, Transcriber, TranscriptMode};
+use vis_inference::{AsrResult, ConfidenceMethod, Transcriber, TranscriptMode};
 
 const USAGE: &str = "Usage:
   vis-transcribe status --models-dir DIR
   vis-transcribe install --models-dir DIR
-  vis-transcribe transcribe --models-dir DIR [--language CODE] [--mode verbatim|clean] --input A.wav [--input B.wav ...]";
+  vis-transcribe transcribe --models-dir DIR [--language CODE] [--mode verbatim|clean] [--confidence-method geometric|arithmetic] --input A.wav [--input B.wav ...]";
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -32,6 +32,7 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
     let mut models_dir = None;
     let mut language = None;
     let mut mode = None;
+    let mut confidence_method = None;
     let mut inputs = Vec::new();
     for pair in options.chunks(2) {
         let [flag, value] = pair else {
@@ -43,6 +44,20 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
         match flag.to_str() {
             Some("--models-dir") if models_dir.is_none() => models_dir = Some(Path::new(value)),
             Some("--input") => inputs.push(Path::new(value)),
+            Some("--confidence-method")
+                if command == "transcribe" && confidence_method.is_none() =>
+            {
+                confidence_method = Some(match value.to_str() {
+                    Some("geometric") => ConfidenceMethod::Geometric,
+                    Some("arithmetic") => ConfidenceMethod::Arithmetic,
+                    _ => {
+                        return Err(error(
+                            "unsupported_confidence_method",
+                            "Use geometric or arithmetic",
+                        ));
+                    }
+                });
+            }
             Some("--mode") if command == "transcribe" && mode.is_none() => {
                 mode = Some(match value.to_str() {
                     Some("verbatim") => TranscriptMode::Verbatim,
@@ -84,6 +99,7 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
             &inputs,
             language.filter(|code| *code != "auto"),
             mode.unwrap_or_default(),
+            confidence_method.unwrap_or_default(),
             emit,
         ),
         _ => Err(usage()),
@@ -104,19 +120,22 @@ fn transcribe(
     inputs: &[&Path],
     language: Option<&str>,
     mode: TranscriptMode,
+    confidence_method: ConfidenceMethod,
     mut emit: impl FnMut(Value),
 ) -> Result<Value, Value> {
-    let transcriber = Transcriber::open(dir).map_err(|_| {
-        let models = Transcriber::status(dir);
-        if models.asr && models.vad {
-            error("model_load_failed", "Could not load the speech models")
-        } else {
-            error(
-                "models_missing",
-                "Install both speech models before transcribing",
-            )
-        }
-    })?;
+    let transcriber = Transcriber::open(dir)
+        .map_err(|_| {
+            let models = Transcriber::status(dir);
+            if models.asr && models.vad {
+                error("model_load_failed", "Could not load the speech models")
+            } else {
+                error(
+                    "models_missing",
+                    "Install both speech models before transcribing",
+                )
+            }
+        })?
+        .with_confidence_method(confidence_method);
     let mut result = Transcript::default();
     for (index, path) in inputs.iter().enumerate() {
         let failure = |code: &str, message: &str| {

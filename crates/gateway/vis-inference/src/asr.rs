@@ -10,7 +10,7 @@ pub(crate) use recording::Recording;
 
 use std::{borrow::Cow, path::Path};
 
-use crate::{AsrResult, TimedWord, TranscriptMode};
+use crate::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode};
 
 type DecodeResult = Result<AsrResult, vis_inference_c::Error>;
 
@@ -48,6 +48,7 @@ pub(crate) enum Language<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Final<'a> {
     pub(crate) mode: TranscriptMode,
+    pub(crate) confidence_method: ConfidenceMethod,
     pub(crate) lexicon: &'a crate::lexicon::Lexicon,
     pub(crate) speech: &'a dyn Fn(&[f32]) -> crate::regions::Regions,
 }
@@ -127,6 +128,10 @@ impl Model {
             None => (None, None),
         };
         self.0.set_language(selected).map_err(failed)?;
+        let method = context.confidence_method;
+        let aligned = |part: &[f32], language: &str, offset| {
+            aligned_stream(&self.0, part, method, language, offset)
+        };
         let mut opening = true;
         decode(
             pcm,
@@ -134,19 +139,18 @@ impl Model {
             selected,
             context,
             |part| {
-                let primary = recognize(&self.0, part)?;
+                let primary = recognize(&self.0, part, method)?;
                 if std::mem::take(&mut opening)
                     && let Some(language) = hint
                     && part.len() <= 6000 * MS
                     && onset_ms(part) >= RETRY_CHUNK_MS as usize
                     && crate::live_language::confident(&primary.text)
                         .is_none_or(|lang| lang == language)
-                    && let Ok(candidate) =
-                        aligned_stream(&self.0, part, language, RETRY_CHUNK_MS as usize / 2)
+                    && let Ok(candidate) = aligned(part, language, RETRY_CHUNK_MS as usize / 2)
                     && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
                     && (prefer_aligned_reading(&primary.text, &candidate.text, true)
                         || confirmed_extension(&primary.text, &candidate.text, || {
-                            aligned_stream(&self.0, part, language, RETRY_CHUNK_MS as usize * 3 / 4)
+                            aligned(part, language, RETRY_CHUNK_MS as usize * 3 / 4)
                                 .ok()
                                 .map(|r| r.text)
                         }))
@@ -158,7 +162,7 @@ impl Model {
                     && retry_language(&primary.text, language)
                 {
                     self.0.set_language(Some(language))?;
-                    let candidate = recognize(&self.0, part);
+                    let candidate = recognize(&self.0, part, method);
                     self.0.set_language(None)?;
                     if let Ok(reading) = candidate
                         && prefer_reading(&primary.text, &reading.text, language)
@@ -169,10 +173,10 @@ impl Model {
                 Ok(primary)
             },
             |part| {
-                let auto = stream_reading(&self.0, part)?;
+                let auto = stream_reading(&self.0, part, method)?;
                 if let Some(language) = hint
                     && part.len() <= 6000 * MS
-                    && let Ok(candidate) = aligned_stream(&self.0, part, language, 80)
+                    && let Ok(candidate) = aligned(part, language, 80)
                     && crate::live_language::confident(&candidate.text).as_deref() == Some(language)
                     && prefer_aligned_reading(&auto.text, &candidate.text, false)
                 {
@@ -198,6 +202,7 @@ fn onset_ms(part: &[f32]) -> usize {
 fn aligned_stream(
     model: &vis_inference_c::Model,
     part: &[f32],
+    method: ConfidenceMethod,
     language: &str,
     offset: usize,
 ) -> DecodeResult {
@@ -206,7 +211,7 @@ fn aligned_stream(
     let mut aligned = vec![0.; padding * MS];
     aligned.extend_from_slice(part);
     model.set_language(Some(language))?;
-    let result = stream_reading(model, &aligned);
+    let result = stream_reading(model, &aligned, method);
     model.set_language(None)?;
     result.map(|reading| timing::unpad(reading, padding * MS, part.len()))
 }
@@ -366,14 +371,18 @@ fn same_sound(word: &str, mut latin: &str) -> bool {
     latin.is_empty()
 }
 
-fn recognize(model: &vis_inference_c::Model, pcm: &[f32]) -> DecodeResult {
+fn recognize(
+    model: &vis_inference_c::Model,
+    pcm: &[f32],
+    method: ConfidenceMethod,
+) -> DecodeResult {
     let (primary, alternative) = model.transcribe_auto(pcm)?;
     let reading = if polish_reading(&primary.text, &alternative.text) {
         alternative
     } else {
         primary
     };
-    timing::from_tokens(&reading.text, &reading.tokens, pcm.len())
+    timing::from_tokens(&reading.text, &reading.tokens, pcm.len(), method)
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -548,13 +557,17 @@ fn retry_sparse(
 
 // Full-context recognition can return only blanks even with several seconds
 // of clear speech. The streaming decoder uses a different attention window.
-fn stream_reading(model: &vis_inference_c::Model, part: &[f32]) -> DecodeResult {
+fn stream_reading(
+    model: &vis_inference_c::Model,
+    part: &[f32],
+    method: ConfidenceMethod,
+) -> DecodeResult {
     let mut stream = model.stream(RETRY_CHUNK_MS, threads())?;
     for frame in part.chunks(20 * MS) {
         stream.feed(frame)?;
     }
     stream.finish()?;
-    timing::from_tokens(stream.text(), stream.tokens(), part.len())
+    timing::from_tokens(stream.text(), stream.tokens(), part.len(), method)
 }
 
 // A fast repetition can collapse into one word at a particular frame boundary.
@@ -735,8 +748,8 @@ impl Stream {
             std::slice::from_ref(&(0..self.pcm.len())),
             self.language.as_deref(),
             context,
-            |part| recognize(&self.model, part),
-            |part| stream_reading(&self.model, part),
+            |part| recognize(&self.model, part, context.confidence_method),
+            |part| stream_reading(&self.model, part, context.confidence_method),
             &mut |_| {},
         )
     }
@@ -894,6 +907,7 @@ mod tests {
             std::sync::LazyLock::new(Default::default);
         Final {
             mode: TranscriptMode::Clean,
+            confidence_method: ConfidenceMethod::default(),
             lexicon: &LEXICON,
             speech: &|pcm| {
                 crate::regions::Regions::from_scores(
@@ -1260,7 +1274,9 @@ mod tests {
             .chunks_exact(2)
             .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.)
             .collect();
-        let text = recognize(&model.0, &pcm).unwrap().text;
+        let text = recognize(&model.0, &pcm, ConfidenceMethod::default())
+            .unwrap()
+            .text;
         assert!(text.to_lowercase().starts_with("w tym raście"), "{text}");
         model.0.set_language(Some("pl")).unwrap();
         let mut reference = model.0.stream(320, threads()).unwrap();

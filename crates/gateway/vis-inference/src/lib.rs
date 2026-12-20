@@ -38,7 +38,7 @@ mod transcript;
 mod tts;
 mod vad;
 pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};
-pub use transcript::{AsrResult, TimedWord, TranscriptMode, TranscriptSegment};
+pub use transcript::{AsrResult, ConfidenceMethod, TimedWord, TranscriptMode, TranscriptSegment};
 mod voice;
 
 use jobs::Jobs;

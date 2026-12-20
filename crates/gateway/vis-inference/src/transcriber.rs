@@ -1,7 +1,7 @@
 //! File transcription shares model weights with live speech on the gateway.
 
 use crate::{
-    AsrResult, TranscriptMode, asr,
+    AsrResult, ConfidenceMethod, TranscriptMode, asr,
     assets::{self, Assets},
     lexicon::Lexicon,
     live::Decoder,
@@ -63,6 +63,7 @@ pub struct Transcriber {
     pub(crate) assets: Arc<Assets>,
     pub(crate) state: Mutex<Decoder>,
     pub(crate) languages: DictationLanguages,
+    pub(crate) confidence_method: ConfidenceMethod,
     /// FireRedVAD weights, shared by the detectors of recordings and live sessions.
     vad: Mutex<Option<Arc<VadWeights>>>,
 }
@@ -79,6 +80,7 @@ impl Transcriber {
             assets,
             state: Mutex::default(),
             languages: DictationLanguages::default(),
+            confidence_method: ConfidenceMethod::default(),
             vad: Mutex::default(),
         }
     }
@@ -124,6 +126,13 @@ impl Transcriber {
         transcriber.vad_model()?;
         transcriber.prepare()?;
         Ok(transcriber)
+    }
+
+    /// Select how this transcriber scores words across all recordings and retries.
+    #[must_use]
+    pub fn with_confidence_method(mut self, method: ConfidenceMethod) -> Self {
+        self.confidence_method = method;
+        self
     }
 
     /// Decode mono 16 kHz samples. Pass None for automatic language detection.
@@ -185,6 +194,7 @@ impl Transcriber {
             &windows,
             asr::Final {
                 mode,
+                confidence_method: self.confidence_method,
                 lexicon,
                 speech: &|part| Regions::detect(&detector.0.model, part).unwrap_or_default(),
             },

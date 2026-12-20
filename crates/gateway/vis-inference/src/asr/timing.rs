@@ -1,28 +1,29 @@
 //! GigaAM tokens cover UTF-8 byte ranges and one 40 ms encoder frame.
 use super::{RATE, seconds};
-use crate::{AsrResult, TimedWord};
+use crate::{AsrResult, ConfidenceMethod, TimedWord};
 use vis_inference_c::{Error, TokenEmission};
 
 pub(super) fn from_tokens(
     text: &str,
     tokens: &[TokenEmission],
     samples: usize,
+    method: ConfidenceMethod,
 ) -> Result<AsrResult, Error> {
     let mut chars = Vec::with_capacity(text.len());
     let mut offset = 0;
-    for token in tokens {
+    for (index, token) in tokens.iter().enumerate() {
         if token.bytes.start != offset {
             return Err(Error::Decode);
         }
         let piece = text.get(token.bytes.clone()).ok_or(Error::Decode)?;
-        let time = token.time_ms as f64 / 1000.;
-        chars.extend(piece.chars().map(|c| (c, time)));
+        chars.extend(piece.chars().map(|c| (c, index)));
         offset = token.bytes.end;
     }
     if offset != text.len() {
         return Err(Error::Decode);
     }
     let duration = seconds(samples, RATE);
+    let time = |index: usize| tokens[index].time_ms as f64 / 1000.;
     let mut words = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -50,12 +51,42 @@ pub(super) fn from_tokens(
             .unwrap_or(&word[word.len() - 1]);
         words.push(TimedWord {
             text: word.iter().map(|(c, _)| c).collect(),
-            start_seconds: first.1.min(duration),
-            end_seconds: (last.1 + 0.040).min(duration),
-            confidence: None,
+            start_seconds: time(first.1).min(duration),
+            end_seconds: (time(last.1) + 0.040).min(duration),
+            confidence: word_confidence(word, tokens, method),
         });
     }
     Ok(AsrResult::from_words(words, None))
+}
+
+// Count each emission once, even when it contains several letters or shares a frame.
+fn word_confidence(
+    word: &[(char, usize)],
+    tokens: &[TokenEmission],
+    method: ConfidenceMethod,
+) -> Option<f32> {
+    let mut sum = 0.;
+    let mut count = 0;
+    for piece in word.chunk_by(|a, b| a.1 == b.1) {
+        if !piece.iter().any(|(c, _)| c.is_alphanumeric()) {
+            continue;
+        }
+        let score = f64::from(tokens[piece[0].1].confidence);
+        sum += match method {
+            ConfidenceMethod::Arithmetic => score,
+            ConfidenceMethod::Geometric if score == 0. => return Some(0.),
+            ConfidenceMethod::Geometric => score.ln(),
+        };
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    let mean = sum / f64::from(count);
+    Some(match method {
+        ConfidenceMethod::Arithmetic => mean,
+        ConfidenceMethod::Geometric => mean.exp(),
+    } as f32)
 }
 
 /// Remove decoder-only silence before moving the reading onto the file clock.
@@ -77,7 +108,7 @@ pub(super) fn offset(words: &mut [TimedWord], samples: usize) {
     }
 }
 
-fn skip_tag(chars: &[(char, f64)], start: usize) -> Option<usize> {
+fn skip_tag(chars: &[(char, usize)], start: usize) -> Option<usize> {
     if chars[start].0 == '[' {
         return chars[start + 1..]
             .iter()
@@ -137,7 +168,8 @@ fn utf8_pieces_spaces_and_late_punctuation_keep_the_emission_clock() {
             confidence: 0.9,
         });
     }
-    let result = from_tokens(&text, &tokens, 1620 * super::MS).unwrap();
+    let decode = |method| from_tokens(&text, &tokens, 1620 * super::MS, method).unwrap();
+    let result = decode(ConfidenceMethod::default());
     assert_eq!(result.text, "Dzień dobry, już!");
     assert_eq!(result.words[0].start_seconds, 0.12);
     assert_eq!(result.words[0].end_seconds, 0.36);

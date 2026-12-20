@@ -12,6 +12,14 @@ pub enum TranscriptMode {
     Clean,
 }
 
+/// How to combine token scores for one word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConfidenceMethod {
+    #[default]
+    Geometric,
+    Arithmetic,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct AsrResult {
     pub text: String,
@@ -28,7 +36,7 @@ pub struct TimedWord {
     pub text: String,
     pub start_seconds: f64,
     pub end_seconds: f64,
-    /// Absent when the engine does not score individual words.
+    /// Absent if the engine has no score or a spelling correction replaced the word.
     pub confidence: Option<f32>,
 }
 

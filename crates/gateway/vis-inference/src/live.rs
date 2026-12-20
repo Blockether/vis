@@ -277,6 +277,7 @@ impl Transcriber {
             LiveWork::FinishAsr => stream
                 .finish(asr::Final {
                     mode: crate::TranscriptMode::Clean,
+                    confidence_method: self.confidence_method,
                     lexicon,
                     speech: &|part| self.speech_regions(part),
                 })

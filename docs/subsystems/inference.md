@@ -30,7 +30,9 @@ The CLI defaults to `--mode verbatim`. It keeps the words the recognizer returns
 
 Clean mode removes `uh`, `umm` and `uhh` in all languages. Polish also removes `hm`, `hmm`, `yyy`, `eee` and `ymm`. English also removes `um` and `erm`. An explicit language takes precedence. In automatic mode, the filter applies language rules only when fastText scores the window text at least 0.90 for that language.
 
-The CLI loads the models once and reads each 16 kHz WAV in input order. It writes one JSON event per line to stdout. After the `progress` events, a single `result` contains two arrays, `segments` and `words`. Both use `input_index` starting at zero, `text`, `start_ms` and `end_ms`. A word includes `confidence` only when the model supplies it. Silence produces no entries and keeps its input index. If any input fails, the CLI emits an `error` and exits with a nonzero status without returning a partial transcript.
+The CLI loads the models once and reads each 16 kHz WAV in input order. It writes one JSON event per line to stdout. After the `progress` events, a single `result` contains two arrays, `segments` and `words`. Both use `input_index` starting at zero, `text`, `start_ms` and `end_ms`. Silence produces no entries and keeps its input index. If any input fails, the CLI emits an `error` and exits with a nonzero status without returning a partial transcript.
+
+GigaAM reports a `confidence` score between 0 and 1 for each word. The default `--confidence-method geometric` uses the geometric mean of the token scores. Use `--confidence-method arithmetic` for the arithmetic mean. Both methods count each token once per word if it contributes a letter or digit. The CLI omits the score when no token qualifies or when a correction replaces or merges words. Changes to capitalization keep the score. Scores are uncalibrated.
 
 Times are relative to the start of each file. To assemble a conversation, add each track's start offset to both times on every word. Sort by adjusted start time, keep the original word order on ties, then group words by speaker and pause. Overlapping words on separate tracks can both be valid.
 

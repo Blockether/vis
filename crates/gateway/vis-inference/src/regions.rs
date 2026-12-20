@@ -191,6 +191,7 @@ mod tests {
                     &windows,
                     crate::asr::Final {
                         mode: crate::TranscriptMode::Clean,
+                        confidence_method: crate::ConfidenceMethod::default(),
                         lexicon: &crate::lexicon::Lexicon::default(),
                         speech: &|part| Regions::detect(&vad, part).unwrap(),
                     },

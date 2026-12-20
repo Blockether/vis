@@ -259,6 +259,7 @@ mod tests {
                     std::slice::from_ref(&(0..pcm.len())),
                     crate::asr::Final {
                         mode: crate::TranscriptMode::Clean,
+                        confidence_method: crate::ConfidenceMethod::default(),
                         lexicon: &lexicon,
                         speech: &|_| crate::regions::Regions::from_scores(&[1.; 5]),
                     },

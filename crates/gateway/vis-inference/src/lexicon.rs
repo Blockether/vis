@@ -82,6 +82,9 @@ impl Lexicon {
         }
         if words.len() == spellings.len() {
             for (word, spelling) in words.iter_mut().zip(spellings) {
+                if !word.text.eq_ignore_ascii_case(spelling) {
+                    word.confidence = None;
+                }
                 spelling.clone_into(&mut word.text);
             }
         }
