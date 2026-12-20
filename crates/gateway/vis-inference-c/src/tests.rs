@@ -130,6 +130,7 @@ fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usize) {
     for token in tokens {
         assert_eq!(token.bytes.start, end);
         assert!(text.get(token.bytes.clone()).is_some());
+        assert!((0.0..=1.0).contains(&token.confidence), "{token:?}");
         assert!(token.time_ms >= time);
         assert_eq!(token.time_ms % 40, 0);
         assert!(token.time_ms * 16 < samples as u64);
@@ -137,6 +138,13 @@ fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usize) {
         time = token.time_ms;
     }
     assert_eq!(end, text.len());
+    if !tokens.is_empty() {
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.confidence > 0. && t.confidence < 1.)
+        );
+    }
 }
 
 #[test]
@@ -148,18 +156,20 @@ fn real_token_emissions_follow_each_reading_and_the_stream_clock() {
     assert!(!main.tokens.is_empty());
     check_emissions(&main.text, &main.tokens, pcm.len());
     check_emissions(&latin.text, &latin.tokens, pcm.len());
-    let mut stream = model.stream(640, 4).unwrap();
-    for piece in pcm.chunks(3217) {
-        stream.feed(piece).unwrap();
+    for chunk_ms in [320, 640] {
+        let mut stream = model.stream(chunk_ms, 4).unwrap();
+        for piece in pcm.chunks(3217) {
+            stream.feed(piece).unwrap();
+        }
+        stream.finish().unwrap();
+        check_emissions(stream.text(), stream.tokens(), pcm.len());
+        let mut whole = model.stream(chunk_ms, 4).unwrap();
+        whole.feed(&pcm).unwrap();
+        whole.finish().unwrap();
+        assert_eq!(stream.text(), whole.text());
+        assert_eq!(stream.tokens(), whole.tokens());
+        assert!(stream.tokens().iter().any(|token| token.time_ms >= 640));
     }
-    stream.finish().unwrap();
-    check_emissions(stream.text(), stream.tokens(), pcm.len());
-    let mut whole = model.stream(640, 4).unwrap();
-    whole.feed(&pcm).unwrap();
-    whole.finish().unwrap();
-    assert_eq!(stream.text(), whole.text());
-    assert_eq!(stream.tokens(), whole.tokens());
-    assert!(stream.tokens().iter().any(|token| token.time_ms >= 640));
     let (quiet, alternate) = model.transcribe_auto(&[0.; 16_000]).unwrap();
     assert_eq!(quiet, Reading::default());
     assert_eq!(alternate, Reading::default());
