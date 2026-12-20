@@ -5,9 +5,9 @@ import { GatewayClient } from '../lib/gateway';
 import type { RouterProvider } from '../lib/types';
 import { UsageBar } from './UsageBar';
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function setup(supported = true, note?: string) {
+function setup(supported = true, note?: string, compact = false) {
   const client = new GatewayClient({ url: 'http://usage.example.com' });
   const provider: RouterProvider = {
     id: 'openai-codex', label: 'Codex', is_managed: false, models: [],
@@ -38,16 +38,89 @@ function setup(supported = true, note?: string) {
     return row;
   });
   const manage = vi.fn();
-  render(<UsageBar client={client} sessionId="test" onManage={manage} />);
-  return { router, manage, status, save };
+  render(<UsageBar client={client} sessionId="test" onManage={manage} compact={compact} />);
+  return { router, manage, status, save, provider };
 }
 
-it('keeps the percentage visible and marks the last known reading', async () => {
+it('keeps the bar free of alerts and dates the last known reading in the panel', async () => {
   setup(true, 'Showing the last known usage; the refresh failed.');
   await screen.findByText('40%');
-  fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+  const usage = screen.getByRole('button', { name: 'Usage' });
+  expect(usage.querySelector('svg')).toBeNull();
+  fireEvent.click(usage);
   expect(screen.getByText(/5m ago/)).toBeTruthy();
   expect(screen.getAllByText('40%')).toHaveLength(2);
+});
+
+it('keeps a visible phone reading current after the panel closes', async () => {
+  vi.useFakeTimers();
+  const { router } = setup(true, undefined, true);
+  const usage = screen.getByRole('button', { name: 'Usage' });
+  expect(router).not.toHaveBeenCalled();
+  fireEvent.click(usage);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(screen.getByText('40%')).toBeTruthy();
+  router.mockResolvedValue([]);
+  await act(async () => vi.advanceTimersByTimeAsync(179_999));
+  expect(router).toHaveBeenCalledTimes(2);
+  expect(usage.textContent).toBe('Usage');
+});
+
+it('refreshes a cached Claude reading on its original deadline after switching back', async () => {
+  vi.useFakeTimers();
+  const client = new GatewayClient({ url: 'http://usage-return.example.com' });
+  vi.spyOn(client, 'status').mockResolvedValue({});
+  const reading = (percent: number, note?: string) => new Response(JSON.stringify({ providers: [{
+    id: 'anthropic-coding-plan', label: 'Claude',
+    limits: { fetched_at: Date.now(), dynamic: {
+      note, limits: [{ presentation: { percent_left: percent } }],
+    } },
+  }] }));
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(reading(69, 'Showing the last known usage; the refresh failed.'))
+    .mockResolvedValueOnce(reading(68));
+  vi.stubGlobal('fetch', fetch);
+  await client.router(undefined, { contextSessionId: 'return' });
+  vi.advanceTimersByTime(120_000);
+  render(<UsageBar client={client} sessionId="return" compact onManage={vi.fn()} />);
+  await act(async () => vi.advanceTimersByTimeAsync(59_999));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('69%')).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('68%')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+  expect(screen.queryByText(/Last known/)).toBeNull();
+});
+
+it('catches up once on wake and starts the next three minutes there', async () => {
+  vi.useFakeTimers();
+  const { router } = setup();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  window.dispatchEvent(new Event('pagehide'));
+  await act(async () => vi.advanceTimersByTimeAsync(600_000));
+  expect(router).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event('pageshow'));
+  window.dispatchEvent(new Event('online'));
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(router).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(179_999));
+  expect(router).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(router).toHaveBeenCalledTimes(3);
+});
+
+it('only reports a failed provider inside the panel', async () => {
+  vi.useFakeTimers();
+  const { router, provider } = setup();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  router.mockResolvedValue([{ ...provider, limits: { status: 'error' } }]);
+  await act(async () => vi.advanceTimersByTimeAsync(180_000));
+  const usage = screen.getByRole('button', { name: 'Usage' });
+  expect(usage.querySelector('svg')).toBeNull();
+  fireEvent.click(usage);
+  expect(screen.getByText('Codex: usage unavailable')).toBeTruthy();
 });
 
 it('keeps the sleep control while a new screen mounts it', async () => {
@@ -126,6 +199,7 @@ it('keeps the previous percentage when the router fails', async () => {
   router.mockRejectedValueOnce(new Error('Offline'));
   await act(async () => vi.advanceTimersByTimeAsync(180_000));
   expect(screen.getByText('40%')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Usage' }).querySelector('svg')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
   expect(screen.getByText('Offline')).toBeTruthy();
   expect(screen.getAllByText('40%')).toHaveLength(2);

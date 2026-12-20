@@ -435,19 +435,18 @@ fn alibaba_token_plan_checks_key_without_claiming_quota() {
 
 #[test]
 fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
-    use vis_llm_providers::limits::{LIMITS_FRESH_MS, THROTTLED_FRESH_MS, settle};
+    use vis_llm_providers::limits::{RETRY_MS, settle};
     let good = json!({"status":"ok","dynamic":{"limits":[],"note":"live usage"}});
     let refused = |status: u16| {
         json!({"status":"error","dynamic":{"limits":[]},
                "error":{"type":"provider/limits-request-failed","data":{"status":status}}})
     };
-    let fresh = settle(good.clone(), 300_000, 1_000, None);
+    let fresh = settle(good.clone(), 1_000, None);
     assert_eq!(fresh.report, good);
-    assert_eq!(fresh.expires_at_ms, 301_000);
-    assert!(fresh.is_fresh(300_999) && !fresh.is_fresh(301_000));
+    assert!(fresh.is_fresh(180_999) && !fresh.is_fresh(181_000));
 
-    let throttled = settle(refused(429), 300_000, 400_000, fresh.last_good.clone());
-    assert_eq!(throttled.expires_at_ms, 400_000 + THROTTLED_FRESH_MS);
+    let throttled = settle(refused(429), 181_000, fresh.last_good.clone());
+    assert!(throttled.is_fresh(360_999) && !throttled.is_fresh(361_000));
     assert_eq!(throttled.report["status"], "ok");
     assert_eq!(
         throttled.report["dynamic"]["note"],
@@ -457,21 +456,21 @@ fn a_refused_usage_check_backs_off_behind_the_last_good_report() {
     assert_eq!(throttled.last_good, Some(good.clone()));
 
     // A refusal without a good report still backs off, and shows the refusal.
-    let cold = settle(refused(503), 15_000, 0, None);
+    let cold = settle(refused(503), 0, None);
     assert_eq!(cold.report, refused(503));
-    assert_eq!(cold.expires_at_ms, THROTTLED_FRESH_MS);
+    assert_eq!(cold.expires_at_ms, 180_000);
 
     // A rejected credential is no refusal: ask again soon, show it as it is.
     let mut rejected = refused(401);
     rejected["status"] = json!("unauthenticated");
-    let signed_out = settle(rejected.clone(), 300_000, 0, Some(good.clone()));
+    let signed_out = settle(rejected.clone(), 0, Some(good.clone()));
     assert_eq!(signed_out.report, rejected);
-    assert_eq!(signed_out.expires_at_ms, LIMITS_FRESH_MS);
+    assert_eq!(signed_out.expires_at_ms, RETRY_MS);
 
     // Another error is no refusal either: show it as it is and ask again soon.
-    let failed = settle(refused(400), 300_000, 0, Some(good.clone()));
+    let failed = settle(refused(400), 0, Some(good.clone()));
     assert_eq!(failed.report, refused(400));
-    assert_eq!(failed.expires_at_ms, LIMITS_FRESH_MS);
+    assert_eq!(failed.expires_at_ms, RETRY_MS);
     assert_eq!(failed.last_good, Some(good.clone()));
 }
 

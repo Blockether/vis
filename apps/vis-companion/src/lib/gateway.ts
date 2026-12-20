@@ -445,12 +445,8 @@ function sessionMatch(sessionId: string, m: RawSessionMatch): SessionMatch {
   };
 }
 
-/**
- * How long a `/v1/router` payload stays good. Assembling it costs the daemon a
- * live auth + limits probe per provider, so five minutes of reuse turns "open
- * the model picker" from a multi-second wait into an instant paint.
- */
-export const ROUTER_TTL_MS = 5 * 60 * 1000;
+/** Match the gateway's provider quota refresh interval. */
+export const ROUTER_TTL_MS = 3 * 60_000;
 
 /**
  * How long a machine's settings payloads stay warm after a sweep.
@@ -3807,10 +3803,14 @@ export class GatewayClient {
     );
   }
 
-  /** True when the cached rows are younger than the TTL. */
-  isRouterFresh(contextSessionId?: string): boolean {
+  /** Switching sessions must not restart the clock on a cached reading. */
+  routerRefreshAt(contextSessionId?: string): number {
     const entry = routerCache.get(routerKey(this.base, contextSessionId));
-    return !!entry && Date.now() - entry.at < ROUTER_TTL_MS;
+    return entry ? entry.at + ROUTER_TTL_MS : 0;
+  }
+
+  isRouterFresh(contextSessionId?: string): boolean {
+    return this.routerRefreshAt(contextSessionId) > Date.now();
   }
 
   /** Forget the cached fleet so the next read re-probes the daemon. */
@@ -3874,8 +3874,9 @@ export class GatewayClient {
     const context = opts?.contextSessionId;
     const key = routerKey(this.base, context);
     const changedOnly = opts?.probe === 'changed';
-    if (opts?.force) this.invalidateRouter();
-    else if (!changedOnly) {
+    // A refresh leaves the other sessions and the last good snapshot intact.
+    // Credential and fleet mutations invalidate them explicitly.
+    if (!opts?.force && !changedOnly) {
       const entry = routerCache.get(key);
       if (entry && Date.now() - entry.at < ROUTER_TTL_MS && (entry.live || !opts?.live))
         return entry.rows;
@@ -3885,8 +3886,9 @@ export class GatewayClient {
     // daemon one probe, and an aborted caller never cancels the others. A live
     // read does not join a partial one; it replaces it.
     let inflight = routerInflight.get(key);
-    if (inflight && opts?.live && !liveRouterReads.has(inflight)) inflight = undefined;
+    if (inflight && (opts?.live || opts?.force) && !liveRouterReads.has(inflight)) inflight = undefined;
     if (!inflight) {
+      const at = Date.now();
       const path = withContextSession(changedOnly ? '/v1/router?probe=changed' : '/v1/router', context);
       const read: Promise<RouterProvider[]> = this.request<{ providers: RouterProvider[] }>('GET', path)
         .then((response) => {
@@ -3894,7 +3896,7 @@ export class GatewayClient {
           if (!Array.isArray(rows)) throw new Error('Gateway returned no provider list.');
           // A newer read replaced this one, for example after an extension reload.
           if (routerInflight.get(key) !== read) return rows;
-          routerCache.set(key, { at: Date.now(), rows, live: !changedOnly });
+          routerCache.set(key, { at, rows, live: !changedOnly });
           // The cold-start seed holds machine rows only.
           if (!context) writeSnapshot(this.snapshotKey('router'), rows);
           return rows;
@@ -4140,12 +4142,14 @@ export class GatewayClient {
   }
 
   /** Add an account with the label the person gave it. It starts signed out, last in order. */
-  addProviderAccount(providerId: string, label: string): Promise<ProviderAccount> {
-    return this.request<ProviderAccount>(
+  async addProviderAccount(providerId: string, label: string): Promise<ProviderAccount> {
+    const account = await this.request<ProviderAccount>(
       'POST',
       `/v1/providers/${encodeURIComponent(providerId)}/accounts`,
       { label },
     );
+    this.invalidateRouter();
+    return account;
   }
 
   /** Sign one chosen account out. Other accounts of the provider keep their sign-in. */

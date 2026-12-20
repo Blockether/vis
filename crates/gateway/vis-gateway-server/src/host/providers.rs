@@ -130,14 +130,12 @@ fn native_options(home: PathBuf, config: &Config) -> NativeOptions {
 }
 
 async fn refresh_limits(routing: std::rc::Weak<dyn Routing>) {
-    let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        ticks.tick().await;
-        let Some(router) = routing.upgrade() else {
-            break;
-        };
+    let interval = std::time::Duration::from_millis(vis_llm_providers::limits::REFRESH_MS);
+    while let Some(router) = routing.upgrade() {
+        let next = tokio::time::sleep(interval);
         router.refresh_limits().await;
+        drop(router);
+        next.await;
     }
 }
 

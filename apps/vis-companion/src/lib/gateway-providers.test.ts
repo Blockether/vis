@@ -2,7 +2,7 @@
 // could only ever OPERATE providers the machine already had — there was no way
 // to list what could be added, add one, or remove one — so the URLs, the shape
 // they unwrap, and the router cache they must drop are all worth pinning.
-import { afterEach, beforeEach, expect, it, describe } from 'vitest';
+import { afterEach, beforeEach, expect, it, describe, vi } from 'vitest';
 import type { GatewayConn } from './types';
 
 // `gateway.ts` hydrates its snapshot cache and arms request timeouts the moment
@@ -63,6 +63,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   globalThis.fetch = realFetch;
 });
 
@@ -159,6 +160,37 @@ describe('fleet membership', () => {
 // Issue #410: machine settings opened from a session must reach the providers that
 // only that session's project registers, without replacing the machine rows.
 describe('provider reads with a session context', () => {
+  it('expires the reading after three minutes and shares concurrent refreshes', async () => {
+    vi.useFakeTimers();
+    const client = new GatewayClient(CONN);
+    client.invalidateRouter();
+    const contextSessionId = 'usage';
+    answerWith({ providers: [{ id: 'machine' }] }, { providers: [{ id: 'session' }] });
+    await client.router();
+    await client.router(undefined, { contextSessionId });
+    vi.advanceTimersByTime(179_999);
+    expect(client.isRouterFresh(contextSessionId)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(client.isRouterFresh(contextSessionId)).toBe(false);
+    await Promise.all([
+      client.router(undefined, { contextSessionId }),
+      client.router(undefined, { contextSessionId, force: true }),
+    ]);
+    expect(calls).toHaveLength(3);
+    expect(client.cachedRouter()?.[0].id).toBe('machine');
+  });
+
+  it('discards all cached sessions after adding an account', async () => {
+    const client = new GatewayClient(CONN);
+    client.invalidateRouter();
+    answerWith({ providers: [] }, { providers: [{ id: 'session' }] }, { account: 'new' });
+    await client.router();
+    await client.router(undefined, { contextSessionId: 'usage' });
+    await client.addProviderAccount('session', 'work');
+    expect(client.cachedRouter('usage')).toBeNull();
+    expect(client.cachedRouter()).toBeNull();
+  });
+
   it('names the session and keeps its rows apart from the machine rows', async () => {
     const client = new GatewayClient(CONN);
     // The router cache is shared by every client of one gateway, also across tests.

@@ -123,7 +123,7 @@ fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
             2000,
         ),
     ] {
-        let cached = limits::settle(next, 60000, 0, Some(good.clone()));
+        let cached = limits::settle(next, 0, Some(good.clone()));
         assert_eq!(
             cached.report["dynamic"]["limits"],
             good["dynamic"]["limits"]
@@ -131,19 +131,19 @@ fn alibaba_keeps_the_whole_snapshot_on_timeout_or_missing_windows() {
         assert_eq!(cached.report["fetched_at"], 1000);
         assert!(cached.report["dynamic"]["note"].is_string());
         assert_eq!(cached.last_good.as_ref(), Some(&good));
-        assert_eq!(cached.expires_at_ms, limits::LIMITS_FRESH_MS);
+        assert_eq!(cached.expires_at_ms, limits::RETRY_MS);
     }
     let fresh = report(
         json!({"per5HourPercentage":0.2,"per1WeekPercentage":0.3,"per5HourResetTime":10000}),
         3000,
     );
     assert_eq!(
-        limits::settle(fresh.clone(), 60000, 0, Some(good.clone())).last_good,
+        limits::settle(fresh.clone(), 0, Some(good.clone())).last_good,
         Some(fresh)
     );
     let denied = limits::console_report(id, Answer::SignedOut, 4000);
     assert_eq!(
-        limits::settle(denied, 60000, 0, Some(good)).report["status"],
+        limits::settle(denied, 0, Some(good)).report["status"],
         "unauthenticated"
     );
 }
@@ -155,8 +155,8 @@ fn the_console_report_goes_through_the_shared_cache() {
     let report = limits::console_report("alibaba-coding-plan", answer, 1_000);
     assert_eq!(report["status"], "ok");
     let presented = limits::present_report("Alibaba Coding Plan", report);
-    let cached = limits::settle(presented, alibaba_console::LIMITS_FRESH_MS, 0, None);
-    assert_eq!(cached.expires_at_ms, alibaba_console::LIMITS_FRESH_MS);
+    let cached = limits::settle(presented, 0, None);
+    assert_eq!(cached.expires_at_ms, 180_000);
     assert!(cached.last_good.is_some());
     assert_eq!(
         cached.report["dynamic"]["limits"].as_array().unwrap().len(),
@@ -165,13 +165,8 @@ fn the_console_report_goes_through_the_shared_cache() {
 
     // A throttled console serves the last good report and backs off.
     let throttled = limits::console_report("alibaba-coding-plan", Answer::Failed(429, None), 2_000);
-    let backed_off = limits::settle(
-        throttled,
-        alibaba_console::LIMITS_FRESH_MS,
-        0,
-        cached.last_good,
-    );
-    assert_eq!(backed_off.expires_at_ms, limits::THROTTLED_FRESH_MS);
+    let backed_off = limits::settle(throttled, 0, cached.last_good);
+    assert_eq!(backed_off.expires_at_ms, 180_000);
     assert_eq!(
         backed_off.report["dynamic"]["limits"]
             .as_array()

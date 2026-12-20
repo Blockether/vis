@@ -19,7 +19,7 @@ use vis_gateway_core::{
     store::{ModelPin, SessionFacts},
 };
 use vis_llm_providers::{
-    alibaba_console::{self, AccessKey, ConsoleToken},
+    alibaba_console::{AccessKey, ConsoleToken},
     catalog::{self, Model},
     limits::{self, empty_report, present_report},
     ports::{ClockPort, HttpPort, HttpRequest},
@@ -468,11 +468,8 @@ impl Routes {
         account: Option<&str>,
         budget: u64,
     ) -> limits::CachedReport {
-        let mut ttl = if def.id == "anthropic-coding-plan" {
-            limits::CLAUDE_LIMITS_FRESH_MS
-        } else {
-            limits::LIMITS_FRESH_MS
-        };
+        // A slow response must not push expiry past the next refresh.
+        let started_ms = self.time.monotonic_ms();
         let wall = self.time.wall_ms();
         let preset = def.preset_or_custom();
         // The console sign-in belongs to the primary account.
@@ -481,7 +478,6 @@ impl Routes {
             .then(|| self.console_access(def, preset.base_url))
             .flatten();
         let report = if let Some((site, access)) = console {
-            ttl = alibaba_console::LIMITS_FRESH_MS;
             self.console_usage(&def.id, site, &access, budget).await
         } else if let Some(resolved) = self.usage_credentials(def, account, None).await {
             self.subscription_usage(def, account, resolved, budget, wall)
@@ -495,12 +491,7 @@ impl Routes {
             .borrow()
             .get(&router::account_key(&def.id, account))
             .and_then(|entry| entry.last_good.clone());
-        limits::settle(
-            present_report(preset.label, report),
-            ttl,
-            self.time.monotonic_ms(),
-            last_good,
-        )
+        limits::settle(present_report(preset.label, report), started_ms, last_good)
     }
     /// Forget a provider's usage report and any fetch still in flight for it.
     fn forget_usage(&self, id: &str) {

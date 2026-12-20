@@ -411,8 +411,11 @@ mod tests {
             None,
             Value::Null,
         );
+        let started = routes.time.monotonic_ms();
         let ((), report) = tokio::join!(routes.refresh_limits(), read);
         assert_eq!(report.unwrap()["report"]["status"], "ok");
+        let expires = routes.reports.borrow()["openrouter"].expires_at_ms;
+        assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
         assert!(!driver.route_available("openrouter"));
         assert!(!routes.route_available("openrouter"));
         routes
@@ -479,6 +482,7 @@ mod tests {
             .unwrap()
             .expires_at_ms = 0;
         // The script panics on a third usage request.
+        let started = routes.time.monotonic_ms();
         for _ in 0..2 {
             let report = read().await.unwrap();
             assert_schema("gateway", "provider_limits", &report);
@@ -489,6 +493,8 @@ mod tests {
                 "Showing the last known usage; the provider's usage endpoint returned HTTP 429, so Vis is backing off."
             );
         }
+        let expires = routes.reports.borrow()["openrouter"].expires_at_ms;
+        assert!((started + 180_000..=routes.time.monotonic_ms() + 180_000).contains(&expires));
         assert!(script.0.borrow().is_empty());
     }
 

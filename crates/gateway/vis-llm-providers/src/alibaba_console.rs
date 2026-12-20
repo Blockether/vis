@@ -16,8 +16,6 @@ pub mod oauth;
 
 /// How long a minted token is used when it carries no expiry of its own.
 pub const TOKEN_TTL_MS: i64 = 30 * 60 * 1000;
-/// How long a good console report stays fresh. The console is not a quota API.
-pub const LIMITS_FRESH_MS: u64 = 60_000;
 pub const TIMEOUT_MS: u64 = 15_000;
 const TOKEN_ACTION: &str = "GenerateCLIAccessToken";
 const TOKEN_VERSION: &str = "2026-02-10";

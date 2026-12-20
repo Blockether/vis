@@ -9,9 +9,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub const LIMITS_FRESH_MS: u64 = 15_000;
-pub const CLAUDE_LIMITS_FRESH_MS: u64 = 300_000;
-pub const THROTTLED_FRESH_MS: u64 = 600_000;
+/// The gateway sweep and client reads share one quota report per account.
+pub const REFRESH_MS: u64 = 3 * 60_000;
+pub const RETRY_MS: u64 = 15_000;
 pub const FLEET_LIMITS_BUDGET_MS: u64 = 4000;
 
 /// Provider statuses that mean "ask later", not "this is your quota".
@@ -76,17 +76,9 @@ pub fn incomplete_console_read(report: &Value, previous: Option<&Value>) -> bool
 
 /// What one fetched `report` becomes in the cache.
 ///
-/// A good report lives for the provider budget `ok_ttl_ms`. A refusal backs off for
-/// [`THROTTLED_FRESH_MS`] and serves the last good report with a note. Incomplete
-/// Alibaba reads keep the previous snapshot for the short retry interval. Any other
-/// failure, such as a rejected credential or a bad request, is served as it is
-/// and asked again after [`LIMITS_FRESH_MS`], so a sign-in can clear it.
-pub fn settle(
-    report: Value,
-    ok_ttl_ms: u64,
-    now_ms: u64,
-    last_good: Option<Value>,
-) -> CachedReport {
+/// A refusal keeps the last good report until the next sweep. Incomplete
+/// console reads and sign-in failures allow an earlier manual retry.
+pub fn settle(report: Value, started_ms: u64, last_good: Option<Value>) -> CachedReport {
     let throttled = throttled_status(&report);
     if throttled.is_none()
         && matches!(
@@ -108,15 +100,15 @@ pub fn settle(
         }
         return CachedReport {
             report: served,
-            expires_at_ms: now_ms.saturating_add(LIMITS_FRESH_MS),
+            expires_at_ms: started_ms.saturating_add(RETRY_MS),
             last_good,
         };
     }
     let ok = report["status"] == "ok";
-    let ttl = match (throttled, ok) {
-        (Some(_), _) => THROTTLED_FRESH_MS,
-        (None, true) => ok_ttl_ms,
-        (None, false) => LIMITS_FRESH_MS,
+    let ttl = if ok || throttled.is_some() {
+        REFRESH_MS
+    } else {
+        RETRY_MS
     };
     let last_good = if ok { Some(report.clone()) } else { last_good };
     let report = match (throttled, &last_good) {
@@ -131,7 +123,7 @@ pub fn settle(
     };
     CachedReport {
         report,
-        expires_at_ms: now_ms.saturating_add(ttl),
+        expires_at_ms: started_ms.saturating_add(ttl),
         last_good,
     }
 }

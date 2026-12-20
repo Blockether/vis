@@ -4,9 +4,10 @@ import { KeepAwake } from './KeepAwake';
 import { ProviderMark } from './ProviderMark';
 import { ResourcePanel } from './ResourcePanel';
 import { useClock } from '../lib/clock';
-import type { GatewayClient } from '../lib/gateway';
+import { ROUTER_TTL_MS, type GatewayClient } from '../lib/gateway';
 import type { ProviderLimitRow, RouterProvider } from '../lib/types';
-import { AlertIcon, AppIcon, ChevronIcon } from './icons';
+import { onAway, onWake } from '../lib/wake';
+import { AppIcon, ChevronIcon } from './icons';
 import { legacyQuotaValue } from './provider-limits';
 import { useProviderFleet } from './provider-auth';
 import { ButtonBase } from './ui/button';
@@ -20,8 +21,6 @@ function resetIn(ms: number) {
   if (hours < 24) return `${hours}h` + (minutes % 60 ? ` ${minutes % 60}m` : '');
   return `${Math.floor(hours / 24)}d` + (hours % 24 ? ` ${hours % 24}h` : '');
 }
-
-const REFRESH_MS = 3 * 60_000;
 
 // Keep the reset and the percentage from the same window.
 function lowestRemaining(provider: RouterProvider) {
@@ -41,19 +40,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
   onManage: (providerId?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const enabled = !compact || open;
-  const { providers, err, reload } = useProviderFleet(client, sessionId, false, enabled);
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    const timer = window.setInterval(() => {
-      void reload(controller.signal, { force: true });
-    }, REFRESH_MS);
-    return () => {
-      window.clearInterval(timer);
-      controller.abort();
-    };
-  }, [reload, enabled]);
+  const { providers, err, reload } = useProviderFleet(client, sessionId, false, false);
   const panel = useRef<HTMLDivElement>(null);
   const keyDown = useDialogFocus(panel, () => setOpen(false), undefined, open);
   const now = useClock(open, 60_000);
@@ -63,6 +50,39 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
       provider, lowest: lowestRemaining(provider),
       stale: provider.limits?.dynamic?.note?.startsWith('Showing the last known usage') && provider.limits.fetched_at,
     }));
+  const hasReading = rows.some(({ lowest }) => lowest);
+  // Defer a cold phone read, but keep refreshing numbers visible outside the panel.
+  const polling = !compact || open || hasReading;
+  useEffect(() => {
+    if (!polling) return;
+    const controller = new AbortController();
+    const now = Date.now();
+    const expires = client.routerRefreshAt(sessionId);
+    let due = expires > now ? expires : now + ROUTER_TTL_MS;
+    let timer: number;
+    function pause() {
+      window.clearTimeout(timer);
+    }
+    function schedule() {
+      pause();
+      const current = Date.now();
+      if (current >= due) {
+        due = current + ROUTER_TTL_MS;
+        void reload(controller.signal, { force: true });
+      }
+      timer = window.setTimeout(schedule, due - current);
+    }
+    void reload(controller.signal);
+    schedule();
+    const offAway = onAway(pause, true);
+    const offWake = onWake(schedule);
+    return () => {
+      offAway();
+      offWake();
+      pause();
+      controller.abort();
+    };
+  }, [client, sessionId, reload, polling]);
   const manage = (id?: string) => {
     setOpen(false);
     onManage(id);
@@ -72,14 +92,12 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
       <ButtonBase type="button" aria-label="Usage" aria-haspopup="dialog" aria-expanded={open}
         className="app-focus-ring flex h-full min-w-0 items-center gap-(--layout-md) overflow-hidden transition-colors hover:text-white aria-expanded:text-white"
         onClick={() => setOpen(true)}>
-        {rows.map(({ provider, lowest, stale }) => lowest && (
+        {rows.map(({ provider, lowest }) => lowest && (
           <span key={provider.id} title={`${provider.label}: ${lowest.left}% left`} className="inline-flex items-center gap-(--layout-xs)">
             <ProviderMark provider={provider} />{lowest.left}%
-            {!!stale && <AlertIcon className="size-3.5 text-warn" />}
           </span>
         ))}
-        {(err || failed.length > 0) && <AlertIcon className="size-3.5 text-warn" />}
-        {!rows.some(({ lowest }) => lowest) && !err && <span>{compact ? 'Usage' : providers ? '—' : '…'}</span>}
+        {!hasReading && <span>{compact ? 'Usage' : providers ? '—' : '…'}</span>}
       </ButtonBase>
       <ResourcePanel client={client} />
       <KeepAwake client={client} compact={compact} />
@@ -92,7 +110,7 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
               <p key={provider.id} className="px-(--layout-lg) py-(--layout-sm) text-warn">{provider.label}: usage unavailable</p>
             ))}
             {err && <p role="alert" className="px-(--layout-lg) py-(--layout-md) text-err">{err.text}</p>}
-            {!rows.length && !err ? (
+            {!rows.length && !err && !failed.length ? (
               <p className="px-(--layout-lg) py-(--layout-md) text-muted">{providers ? 'No usage limits reported.' : 'Loading usage…'}</p>
             ) : rows.map(({ provider, lowest, stale }) => {
               const reset = lowest?.row.window?.resets_at;
