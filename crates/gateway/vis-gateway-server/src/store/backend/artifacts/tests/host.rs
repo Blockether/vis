@@ -80,11 +80,26 @@ fn identity(kind: Kind, seed: u8) -> Genesis {
 
 #[test]
 fn host_requires_current_person_and_session_in_the_same_space() {
-    crate::client_proof::tests::enrollment::credentials::council::with_clients(check_clients);
+    crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
+        check_clients(clients, Revocation::Logout)
+    });
+}
+
+#[test]
+fn cached_message_cannot_restore_access_after_session_rejoin() {
+    crate::client_proof::tests::enrollment::credentials::council::with_clients(|clients| {
+        check_clients(clients, Revocation::Session)
+    });
+}
+
+enum Revocation {
+    Logout,
+    Session,
 }
 
 fn check_clients(
     clients: crate::client_proof::tests::enrollment::credentials::council::Clients<'_>,
+    revocation: Revocation,
 ) {
     archive(|dir, unused| {
         drop(unused);
@@ -306,6 +321,29 @@ fn check_clients(
                 .is_err()
         );
         assert!(read(1, &to, &restricted, &mut out).is_err());
+        assert!(out.is_none());
+        if matches!(revocation, Revocation::Session) {
+            // A separate roster writer changes membership while the client stays logged in.
+            let mut writer = Spaces::open(dir, &gateway).unwrap();
+            change(&mut writer, Change::Remove(&target));
+            assert!(read(1, &to, &policy, &mut out).is_err());
+            assert!(out.is_none());
+            change(&mut writer, Change::Join(&target, Role::Member));
+            assert!(read(1, &to, &policy, &mut out).is_err());
+            assert!(out.is_none());
+            // Even a new approval for the same bytes cannot retarget the old message.
+            let current = Roster::load(&host, &writer).unwrap();
+            let owners = current.resolve(&host, &writer, assigned).unwrap();
+            let rejoined = owners.iter().find(|row| row.session == receiving).unwrap();
+            assert_ne!(rejoined.incarnation, rows[1].incarnation);
+            let mut renewed = Policy::default();
+            renewed
+                .replace(&host, [review(&rows[0], rejoined)])
+                .unwrap();
+            assert!(read(1, &to, &renewed, &mut out).is_err());
+            assert!(out.is_none());
+            return;
+        }
         clients.logout(1);
         assert!(read(1, &to, &policy, &mut out).is_err());
         assert!(out.is_none());
