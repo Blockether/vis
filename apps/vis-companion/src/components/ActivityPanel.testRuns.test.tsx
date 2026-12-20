@@ -49,7 +49,9 @@ function paint(rows: ActivityRow[]) {
 }
 
 it('shows one test run as a Tests (JS) group with its counts, no framed card', () => {
-  paint([run('js', 'js.run_tests', 23, 31, 1)]);
+  const js = run('js', 'js.run_tests', 23, 31, 1);
+  js.presentation!.content!.push({ type: 'text', text: 'Failure details' });
+  paint([js]);
   const group = screen.getByRole('button', { name: /^Tests \(JS\)/ });
   expect(group).toHaveTextContent('31 failed · 23 passed');
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
@@ -58,11 +60,12 @@ it('shows one test run as a Tests (JS) group with its counts, no framed card', (
   const row = document.querySelector<HTMLElement>('[data-activity-row="0:js"]')!;
   expect(row).not.toHaveAttribute('data-activity-rich');
   expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('31 failed · 23 passed');
-  // The full bar is detail: it opens with the row, and a finished run drops 54 / 54.
-  fireEvent.click(screen.getByRole('button', { name: /JavaScript/ }));
-  expect(row.querySelector('[data-tally-track]')).not.toBeNull();
+  const head = screen.getByRole('button', { name: /JavaScript/ });
+  expect(head.querySelector('[data-tally-track]')).toBeInTheDocument();
+  fireEvent.click(head);
+  expect(row.querySelectorAll('[data-tally-track]')).toHaveLength(1);
   expect(row.textContent).not.toContain('54 / 54');
-  // The head already says the counts; the open bar does not say them again.
+  expect(row).toHaveTextContent('Failure details');
   expect(row.textContent!.split('31 failed')).toHaveLength(2);
 });
 
@@ -106,10 +109,11 @@ it('names concurrent test tools and shows the language marks beside the results'
   expect(digestCaption('', rows, [], []).title).toBe('Testing Rust and Clojure');
   paint(rows);
   fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
-  for (const language of ['Rust', 'Clojure']) {
-    const button = screen.getByRole('button', { name: new RegExp('^' + language) });
-    expect(button.querySelector('[data-language-logo]')).not.toBeNull();
-    fireEvent.click(button);
+  for (const id of ['r', 'c']) {
+    const row = document.querySelector(`[data-activity-row="0:${id}"]`)!;
+    expect(row.querySelector('[data-language-logo]')).not.toBeNull();
+    expect(row.querySelector('button')).toBeNull();
+    expect(row.querySelector('[data-tally-track]')).toBeInTheDocument();
   }
   expect(document.querySelectorAll('[data-tally-track]')).toHaveLength(2);
   expect(document.body).not.toHaveTextContent('run_tests');
@@ -130,7 +134,6 @@ it('uses a distinct mark for every built-in language and no extra tally inset', 
   for (const language of languages) {
     const row = document.querySelector(`[data-activity-row="0:${language}"]`)!;
     expect(row.querySelector('[data-language-logo]')).toHaveAttribute('data-language-logo', language);
-    fireEvent.click(row.querySelector('button')!);
     expect(row.querySelector('[data-view-tally]')!.parentElement).not.toHaveClass('px-(--layout-md)');
   }
 });

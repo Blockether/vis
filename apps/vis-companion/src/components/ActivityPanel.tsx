@@ -1003,7 +1003,6 @@ function stepDetails(row: ActivityRow, depth: number, groupLabel?: string) {
   // with no content, no outcome, no paths, no patch, no error and no grouped
   // changes wears none and answers no press.
   const openable =
-    testRun ||
     Boolean(content?.length) ||
     sections.length > 0 ||
     showsOutcome ||
@@ -1166,7 +1165,12 @@ function StepDetail({ row, step, labelGivesWay }: StepProps & { labelGivesWay: b
         </>
       )}
       {!rich && !linkedSummary && !commandError && <StepCaption row={row} step={step} />}
-      {testRun && <TestCounts row={row} />}
+      {testRun && step.firstTally && (
+        <>
+          <TallyBar {...step.firstTally} total={step.running ? step.firstTally.total : undefined} inline />
+          <TestCounts row={row} />
+        </>
+      )}
       {(rich || !linkedSummary) && <StepMetadata step={step} />}
     </span>
   );
@@ -1238,7 +1242,7 @@ function RichStepSummary({ step }: { step: StepDetails }) {
 }
 
 function StepBody({ row, step, depth }: StepProps & { depth: number }) {
-  const { rich, aside, testRun, firstTally, running, content, sections, showsOutcome, outcome,
+  const { rich, aside, running, content, sections, showsOutcome, outcome,
     showsFiles, touched, diffs, hasChildren, error, children } = step;
   return (
     <div className={rich ? 'pb-(--layout-md)' : 'contents'}>
@@ -1250,12 +1254,6 @@ function StepBody({ row, step, depth }: StepProps & { depth: number }) {
         >
           {aside}
         </p>
-      )}
-      {testRun && firstTally && (
-        <div className="py-(--layout-xs)">
-          {/* The head says the counts. A finished run has no remainder, so its sum / total says nothing. */}
-          <TallyBar {...firstTally} total={running ? firstTally.total : undefined} isBare />
-        </div>
       )}
       {content && content.length > 0 && (
         <ActivityBody content={content} running={running} isRich={rich} />
