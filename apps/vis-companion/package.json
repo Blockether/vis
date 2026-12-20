@@ -12,6 +12,7 @@
     "gen:gateway-vocabulary": "node scripts/gen-gateway-vocabulary.mjs",
     "gen:live-vocabulary": "node scripts/gen-live-vocabulary.mjs",
     "dev": "vite",
+    "dev:enrollment": "node scripts/dev-enrollment.mjs",
     "predev": "node scripts/version.mjs",
     "build": "tsc -b && node scripts/license-check.mjs build-dist",
     "prebuild": "node scripts/version.mjs",

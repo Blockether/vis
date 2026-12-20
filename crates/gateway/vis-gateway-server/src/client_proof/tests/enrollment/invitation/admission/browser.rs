@@ -1,10 +1,20 @@
 //! Test-only framing on inherited pipes. No listener or grant to the renderer.
+mod preview;
 use super::*;
 use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Command, Stdio},
 };
+
+fn workspace() -> std::path::PathBuf {
+    std::env::current_dir()
+        .unwrap()
+        .ancestors()
+        .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("apps/vis-companion").is_dir())
+        .unwrap()
+        .to_owned()
+}
 
 #[test]
 fn browser_requires_unpinned_person_and_exact_scan() {
@@ -27,13 +37,8 @@ fn browser_requires_unpinned_person_and_exact_scan() {
 #[test]
 #[ignore = "requires browser_join WASM, Companion dependencies, Chromium and WebKit"]
 fn companion_private_gateway() {
-    let cwd = std::env::current_dir().unwrap();
-    let root = cwd
-        .ancestors()
-        .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("apps/vis-companion").is_dir())
-        .unwrap();
     let mut child = Command::new("node")
-        .current_dir(root)
+        .current_dir(workspace())
         .arg("apps/vis-companion/scripts/browser-gateway.mjs")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
