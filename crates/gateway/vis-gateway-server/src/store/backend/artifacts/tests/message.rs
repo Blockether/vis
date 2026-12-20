@@ -42,6 +42,7 @@ fn entry() -> NewCouncilEntry {
 
 fn session<'a>(db: &Archive, id: &'a str, subject: &str, action: Action) -> Session<'a> {
     Session {
+        current: &|| true,
         id,
         request: db.admit(access(subject, action)).unwrap(),
     }
@@ -246,7 +247,26 @@ fn only_the_addressed_session_can_use_the_message_reference() {
                 d,
             )
         };
+        let expired = Session {
+            current: &|| false,
+            ..session(&db, "sending", "owner", Publish)
+        };
+        assert!(
+            db.attach(&council, expired, receiver(&db), entry(), d)
+                .is_err()
+        );
+        assert!(council.council_replay("sending", "once").unwrap().is_none());
         let reference = send(&db).unwrap();
+        let expired = Session {
+            current: &|| false,
+            ..receiver(&db)
+        };
+        assert!(
+            db.read_attachment(&council, expired, reference, |_| panic!(
+                "expired credential"
+            ))
+            .is_err()
+        );
         let again = send(&db).unwrap();
         let message = council
             .council_replay("sending", "once")
@@ -300,6 +320,7 @@ fn only_the_addressed_session_can_use_the_message_reference() {
         )
         .unwrap();
         let rejoined = Session {
+            current: &|| true,
             id: "receiving",
             request: db
                 .admit(Access {

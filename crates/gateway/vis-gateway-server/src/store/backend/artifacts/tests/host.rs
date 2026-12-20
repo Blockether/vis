@@ -53,7 +53,7 @@ fn pair(seed: u8) -> SigningPair {
 
 fn identity(kind: Kind, seed: u8) -> Genesis {
     let keys = pair(seed);
-    let backup = pair(99);
+    let backup = pair(seed + 1);
     let doc = body(
         kind,
         &keys.public_keys().unwrap(),
@@ -80,12 +80,18 @@ fn identity(kind: Kind, seed: u8) -> Genesis {
 
 #[test]
 fn host_requires_current_person_and_session_in_the_same_space() {
+    crate::client_proof::tests::enrollment::credentials::council::with_clients(check_clients);
+}
+
+fn check_clients(
+    clients: crate::client_proof::tests::enrollment::credentials::council::Clients<'_>,
+) {
     archive(|dir, unused| {
         drop(unused);
         let host = identity(Kind::Gateway, 1);
         let gateway = key(host.id());
-        let owner = identity(Kind::Human, 2).human_id().unwrap();
-        let reader = identity(Kind::Human, 3).human_id().unwrap();
+        let owner = identity(Kind::Human, 3).human_id().unwrap();
+        let reader = identity(Kind::Human, 7).human_id().unwrap();
         let author = key(owner.id());
         let recipient = key(reader.id());
         let mut spaces = Spaces::open(dir, &gateway).unwrap();
@@ -170,6 +176,7 @@ fn host_requires_current_person_and_session_in_the_same_space() {
             .unwrap();
         let grants = || Ok(&policy);
         let receiver = |db: &Archive| Session {
+            current: &|| true,
             id: to.as_str(),
             request: db.admit(access(&recipient, 2, Fetch)).unwrap(),
         };
@@ -182,15 +189,17 @@ fn host_requires_current_person_and_session_in_the_same_space() {
         );
         rows[1].owner = reader;
         rows[1].membership = n(2);
-        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy| {
-            db.with_sessions(
+        let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
+            db.dispatch(
+                clients.client(client),
                 &host,
                 spaces,
                 &rows,
                 || Ok(policy),
-                |db| {
+                |db, proof| {
                     db.attach(
                         &council,
+                        proof,
                         (from.as_str(), access(&author, 1, Publish)),
                         (to.as_str(), access(&recipient, 2, Fetch)),
                         NewCouncilEntry {
@@ -219,41 +228,44 @@ fn host_requires_current_person_and_session_in_the_same_space() {
                 [(&rows[0], sender_grant()), (&previous, reader_grant())],
             )
             .unwrap();
-        assert!(send(&mut db, &mut spaces, &stale).is_err());
+        assert!(send(&mut db, &mut spaces, &stale, 0).is_err());
         let mut sender_only = Policy::default();
         sender_only
             .replace(&host, [(&rows[0], sender_grant())])
             .unwrap();
-        assert!(send(&mut db, &mut spaces, &sender_only).is_err());
+        assert!(send(&mut db, &mut spaces, &sender_only, 0).is_err());
+        assert!(send(&mut db, &mut spaces, &policy, 1).is_err());
         assert!(!db.db.contains(revision(scope, d)).unwrap());
-        let id = send(&mut db, &mut spaces, &policy).unwrap();
-        assert_eq!(send(&mut db, &mut spaces, &policy).unwrap(), id);
+        let id = send(&mut db, &mut spaces, &policy, 0).unwrap();
+        assert_eq!(send(&mut db, &mut spaces, &policy, 0).unwrap(), id);
         assert!(
             db.read_attachment(&council, receiver(&db), id, |_| panic!("retained access"))
                 .is_err()
         );
-        assert!(
-            db.with_sessions(&host, &mut spaces, &rows, grants, |attachments| {
-                attachments.read_attachment(
-                    &council,
-                    (from.as_str(), access(&recipient, 2, Fetch)),
-                    id,
-                    |_| panic!("wrong session"),
-                )
-            })
-            .is_err()
-        );
-        let mut out = None;
-        db.with_sessions(&host, &mut spaces, &rows, grants, |db| {
-            db.read_attachment(
-                &council,
-                (to.as_str(), access(&recipient, 2, Fetch)),
-                id,
-                |bytes| out = Some(bytes),
+        let mut read = |client, sid: &str, policy: &Policy, out: &mut Option<Vec<u8>>| {
+            db.dispatch(
+                clients.client(client),
+                &host,
+                &mut spaces,
+                &rows,
+                || Ok(policy),
+                |db, proof| {
+                    db.read_attachment(
+                        &council,
+                        proof,
+                        (sid, access(&recipient, 2, Fetch)),
+                        id,
+                        |bytes| *out = Some(bytes),
+                    )
+                },
             )
-        })
-        .unwrap();
-        assert_eq!(out.as_deref(), Some(snapshot.bytes()));
+        };
+        let mut out = None;
+        assert!(read(1, &from, &policy, &mut out).is_err());
+        assert!(read(0, &to, &policy, &mut out).is_err());
+        assert!(out.is_none());
+        read(1, &to, &policy, &mut out).unwrap();
+        assert_eq!(out.take().as_deref(), Some(snapshot.bytes()));
         let mut restricted = Policy::default();
         restricted
             .replace(&host, [(&rows[1], reader_grant())])
@@ -266,15 +278,10 @@ fn host_requires_current_person_and_session_in_the_same_space() {
                 )
                 .is_err()
         );
-        let revoked = || Ok(&restricted);
-        assert!(
-            db.with_sessions(&host, &mut spaces, &rows, revoked, |db| {
-                db.read_attachment(&council, (&to, access(&recipient, 2, Fetch)), id, |_| {
-                    panic!("revoked grant")
-                })
-            })
-            .is_err()
-        );
+        assert!(read(1, &to, &restricted, &mut out).is_err());
+        clients.logout(1);
+        assert!(read(1, &to, &policy, &mut out).is_err());
+        assert!(out.is_none());
         assert!(
             db.with_sessions(
                 &host,

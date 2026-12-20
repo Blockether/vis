@@ -19,6 +19,7 @@ pub(in crate::store) struct Binding {
 pub(in crate::store) struct Session<'a> {
     pub id: &'a str,
     pub request: Request,
+    pub current: &'a dyn Fn() -> bool,
 }
 
 // Hash the message once, even when the recipient can fetch many revisions.
@@ -161,8 +162,9 @@ impl Archive {
         {
             return Err(denied());
         }
-        let stored =
-            council.council_insert_guarded(&message, &recipients, false, || live(deadline))?;
+        let stored = council.council_insert_guarded(&message, &recipients, false, || {
+            live(deadline) && (author.current)()
+        })?;
         if stored.fingerprint != message.fingerprint
             || stored.entry.ping != recipients
             || stored.entry.group_id != message.group_id
@@ -184,7 +186,14 @@ impl Archive {
     ) -> Result<()> {
         let receiver = self.bind(&mut reader)?;
         let descriptor = self.resolve_attachment(council, &reader, entry, receiver)?;
-        self.fetch(reader.request, &descriptor, deliver)
+        let mut result = Err(denied());
+        self.fetch(reader.request, &descriptor, |bytes| {
+            if (reader.current)() {
+                deliver(bytes);
+                result = Ok(());
+            }
+        })?;
+        result
     }
 
     fn resolve_attachment(

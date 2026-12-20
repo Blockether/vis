@@ -1,4 +1,4 @@
-mod enrollment;
+pub(crate) mod enrollment;
 use super::*;
 use vis_crypto::{
     Algorithm, Material, SecretSeed,

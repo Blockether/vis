@@ -14,6 +14,33 @@ struct State<R> {
     registry: R,
 }
 
+pub(crate) struct Client<'a, R> {
+    pub authority: &'a Authority<R>,
+    pub credential: &'a Credential,
+    pub target: Target,
+    pub parties: &'a Parties<'a>,
+}
+
+/// Borrowed only for one synchronous operation under the authority lock.
+#[must_use]
+pub(crate) struct Interactive<'a> {
+    target: Target,
+    credential: &'a Credential,
+}
+
+impl Interactive<'_> {
+    pub(crate) fn target(&self) -> Target {
+        self.target
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        let Ok(wall) = super::millis(std::time::SystemTime::now()) else {
+            return false;
+        };
+        super::credentials::ticks().is_ok_and(|now| self.credential.current(false, wall, now))
+    }
+}
+
 pub struct Authority<R>(Mutex<State<R>>);
 
 impl<R> std::fmt::Debug for Authority<R> {
@@ -100,6 +127,21 @@ impl<R: Approved> Authority<R> {
             return Err(Invalid);
         }
         commit()
+    }
+
+    pub(crate) fn interactive<T>(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        operation: impl FnOnce(&Interactive<'_>) -> T,
+    ) -> Result<T, Invalid> {
+        self.dispatch(credential, target, parties, || {
+            if target.client_purpose != super::enrollment::ClientPurpose::Interactive {
+                return Err(Invalid);
+            }
+            Ok(|| Ok(operation(&Interactive { target, credential })))
+        })
     }
 
     pub fn logout(&self, credential: &Credential) -> Result<(), Invalid> {

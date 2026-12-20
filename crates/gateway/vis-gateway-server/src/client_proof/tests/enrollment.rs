@@ -1,4 +1,4 @@
-mod credentials;
+pub(crate) mod credentials;
 mod invitation;
 use super::{Head, Record, pair, with_keys};
 use crate::client_proof::{
