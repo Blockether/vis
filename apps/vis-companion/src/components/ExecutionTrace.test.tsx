@@ -81,7 +81,7 @@ describe('execution grouping', () => {
     }
     for (const tab of tabs.slice(0, -1)) expect(tab).toHaveClass('after:border-r');
     expect(tabs.at(-1)).not.toHaveClass('after:border-r');
-    expect(tabs[2].querySelector('svg.vis-icon-file-text')).toBeTruthy();
+    expect(tabs[2].querySelector('svg.lucide-file-text')).toBeTruthy();
     const results = view.getByRole('tab', { name: 'Output' });
     expect(results).not.toHaveTextContent(/\d/);
     expect(results).not.toHaveAttribute('title');
@@ -144,7 +144,7 @@ describe('execution grouping', () => {
     const row = view.getByRole('button', { name: 'Collapse steps: Attaching file: 1 failed' });
     expect(row).toHaveTextContent('Attaching file');
     expect(row).not.toHaveTextContent('private');
-    expect(row.querySelector('svg.vis-icon-image')).toBeTruthy();
+    expect(row.querySelector('svg.lucide-image')).toBeTruthy();
     expect(view.queryByText(/private.html/)).toBeNull();
   });
 
@@ -162,7 +162,7 @@ describe('execution grouping', () => {
     const view = renderOpenSteps(<IterationTrace whole iterations={iterations([
       { source: 'check()', activity: shell, stdout: 'done' },
     ])} />);
-    const mark = 'svg.vis-icon-' + icon;
+    const mark = 'svg.lucide-' + icon;
     expect(view.container.querySelector('[data-step-digest]')?.querySelector(mark)).toBeTruthy();
     expect(view.container.querySelector('[data-activity-chronology]')?.querySelector(mark)).toBeTruthy();
     fireEvent.click(view.getByRole('tab', { name: 'Output' }));

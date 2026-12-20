@@ -74,8 +74,8 @@ it('joins runs of several languages into one Tests group', () => {
   const group = screen.getByRole('button', { name: /^Tests \(JS, RUST\) ×2/ });
   expect(group.querySelector('[title="passed"]')).toHaveTextContent('64 passed');
   expect(group.querySelector('[title="failed"]')).toHaveTextContent('31 failed');
-  expect(group.querySelector('.vis-icon-circle-check')).toBeInTheDocument();
-  expect(group.querySelector('.vis-icon-circle-x')).toBeInTheDocument();
+  expect(group.querySelector('.lucide-circle-check')).toBeInTheDocument();
+  expect(group.querySelector('.lucide-circle-x')).toBeInTheDocument();
   expect(document.querySelector('[data-activity-rich]')).toBeNull();
 });
 
@@ -118,7 +118,7 @@ it('names concurrent test tools and shows the language marks beside the results'
     expect(row.querySelector('button')).toBeNull();
     expect(row.querySelector('[data-tally-track]')).toBeNull();
   }
-  expect(document.querySelectorAll('[data-activity-row] .vis-icon-circle-check')).toHaveLength(2);
+  expect(document.querySelectorAll('[data-activity-row] .lucide-circle-check')).toHaveLength(2);
   expect(document.body).not.toHaveTextContent('run_tests');
 });
 
@@ -139,4 +139,17 @@ it('uses a distinct mark for every built-in language and shows only the count be
     expect(row.querySelector('[data-language-logo]')).toHaveAttribute('data-language-logo', language);
     expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('1 passed');
   }
+});
+
+it('sizes the result columns for single, double and triple digit counts', () => {
+  const row = run('clj', 'clj.run_tests', 123, 12, 1);
+  const tally = row.presentation!.content![0];
+  if (tally.type !== 'tally') throw new Error('Expected test counts');
+  tally.total = 138;
+  tally.segments.push({ label: 'skipped', count: 3, tone: 'idle' });
+  paint([run('rs', 'rs.run_tests', 1, 0, 2), row]);
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
+  const counts = document.querySelectorAll('[data-activity-row="0:clj"] [data-count-digits]');
+  expect([...counts].map((node) => [node.textContent, node.getAttribute('data-count-digits')]))
+    .toEqual([['123', '3'], ['12', '2'], ['3', '1']]);
 });

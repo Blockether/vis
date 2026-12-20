@@ -120,7 +120,7 @@ describe('machine settings disclosures', () => {
     expect(band()).toHaveTextContent('Settings / tower / General');
     fireEvent.click(tower);
     const models = await within(machines).findByRole('button', { name: 'Models' });
-    expect(models.querySelector('svg')).toHaveClass('vis-icon-pin');
+    expect(models.querySelector('svg')).toHaveClass('lucide-pin');
     fireEvent.click(models);
     expect(band()).toHaveClass('rhythm-row');
     expect(within(band()).getByText('tower')).toHaveClass('truncate');
@@ -143,7 +143,7 @@ describe('machine settings disclosures', () => {
     const pinned = nav.getByRole('button', { name: 'Primary machine tower' });
     expect(pinned).toBeDisabled();
     expect(pinned).toHaveClass('icon-control');
-    expect(pinned.querySelector('svg')).toHaveClass('vis-icon-pin-filled');
+    expect(pinned.querySelector('svg')).toHaveClass('lucide-pin');
     fireEvent.click(nav.getByRole('button', { name: 'Make primary laptop' }));
     expect(primary).toHaveBeenCalledWith(laptop);
     expect(nav.queryByRole('button', { name: /Rename/ })).toBeNull();

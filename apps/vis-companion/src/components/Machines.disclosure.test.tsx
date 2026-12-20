@@ -45,7 +45,7 @@ describe('a machine hides its own settings under its own row', () => {
     const name = screen.getByText('tower');
     expect(name.closest('button')).toBeNull();
     expect(view.container.querySelector('[aria-expanded]')).toBeNull();
-    expect(view.container.querySelector('.vis-icon-chevron-right')).toBeNull();
+    expect(view.container.querySelector('.lucide-chevron-right')).toBeNull();
     await userEvent.click(name);
     expect(onPick).not.toHaveBeenCalled();
     expect(screen.getByText('settings of tower')).toBeVisible();
@@ -100,8 +100,8 @@ describe('a machine hides its own settings under its own row', () => {
       await userEvent.click(rowOf('tower'));
       expect(onPick).not.toHaveBeenCalled();
       expect(onRetry).toHaveBeenCalledTimes(state === 'checking' ? 0 : 1);
-      expect(rowOf('tower').querySelector('.vis-icon-refresh-cw')).toBeInTheDocument();
-      expect(rowOf('tower').querySelector('.vis-icon-chevron-right')).toBeNull();
+      expect(rowOf('tower').querySelector('.lucide-refresh-cw')).toBeInTheDocument();
+      expect(rowOf('tower').querySelector('.lucide-chevron-right')).toBeNull();
     },
   );
 

@@ -160,7 +160,7 @@ it('opens the editor from the name and keeps the switch independent', async () =
   const client = { ...gateway(SERVER), setMcpServerEnabled: vi.fn(async () => ({ ...SERVER, enabled: false })) };
   renderOpenBands(<McpServersPanel client={client as unknown as GatewayClient} target={PROJECT} />);
   const name = await screen.findByText('work');
-  expect(name.closest('button')?.querySelector('.vis-icon-chevron-right')).toBeVisible();
+  expect(name.closest('button')?.querySelector('.lucide-chevron-right')).toBeVisible();
   fireEvent.click(screen.getByRole('switch'));
   await waitFor(() => expect(client.setMcpServerEnabled).toHaveBeenCalledWith('work', false, PROJECT));
   expect(screen.queryByLabelText('Streamable HTTP endpoint')).toBeNull();
@@ -329,7 +329,7 @@ it('keeps auth beside the name and collapses the editor from the same row', asyn
   const row = await screen.findByRole('button', { name: 'Edit work' });
   const auth = screen.getByRole('button', { name: 'Sign in to work' });
   expect(auth).toHaveTextContent('Sign in required');
-  expect(auth.querySelector('.vis-icon-log-in')).toBeNull();
+  expect(auth.querySelector('.lucide-log-in')).toBeNull();
   expect(row).not.toContainElement(auth);
   expect(row).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(row);

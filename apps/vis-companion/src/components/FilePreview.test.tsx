@@ -87,11 +87,11 @@ it('switches the phone sheet between Markdown source and preview', async () => {
   }) });
   render(<FilePreview client={client} sid="session-1" path={path} onClose={vi.fn()} />);
   const preview = await screen.findByRole('button', { name: 'Markdown preview' });
-  expect(preview.querySelector('.vis-icon-eye-off')).toBeInTheDocument();
+  expect(preview.querySelector('.lucide-eye-off')).toBeInTheDocument();
   expect(preview.nextElementSibling).toHaveTextContent(path);
   fireEvent.click(preview);
   expect(await screen.findByRole('heading', { name: 'Changes' })).toBeVisible();
-  expect(preview.querySelector('.vis-icon-eye')).toBeInTheDocument();
+  expect(preview.querySelector('.lucide-eye')).toBeInTheDocument();
   fireEvent.click(preview);
   expect(screen.queryByRole('heading', { name: 'Changes' })).toBeNull();
   expect(client.readPath).toHaveBeenCalledTimes(1);

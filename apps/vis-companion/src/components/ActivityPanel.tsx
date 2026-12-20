@@ -79,7 +79,9 @@ const tallyMarks = { observation: 'files', verification: 'checklist', command: '
 
 // Activity and test counts share the same right-aligned columns.
 const countPair = 'inline-flex items-center gap-0.5 type-compact-control emphasis-regular spacing-default figures-table';
-const countNumber = 'min-w-[0.7em] text-center';
+function CountNumber({ value }: { value: string }) {
+  return <span data-count-digits={value.length} className="text-right">{value}</span>;
+}
 
 export function ActivityTally({
   parts,
@@ -97,6 +99,7 @@ export function ActivityTally({
             <Fragment key={part.text}>
               {index > 0 && <span className="sr-only"> · </span>}
               <span
+                data-count-pair
                 title={part.text}
                 className={`${countPair} align-middle ${index ? 'ml-(--layout-gap)' : ''} ${part.tone}`}
               >
@@ -105,7 +108,7 @@ export function ActivityTally({
                   : part.icon === 'mutation'
                     ? <PencilIcon />
                     : <AppIcon name={tallyMarks[part.icon]} />}
-                <span className={countNumber}>{part.text.slice(0, split)}</span>
+                <CountNumber value={part.text.slice(0, split)} />
                 <span className="sr-only">{part.text.slice(split)}</span>
               </span>
             </Fragment>
@@ -930,10 +933,10 @@ function TestCounts({ rows }: { rows: readonly ActivityRow[] }) {
       {[...totals.values()].map(({ label, count, tone }, index) => {
         const Icon = Object.hasOwn(testMarks, label) ? testMarks[label as keyof typeof testMarks] : null;
         return (
-          <span key={label} title={label} className={countPair}>
+          <span key={label} data-count-pair title={label} className={countPair}>
             {index > 0 && <span className="sr-only"> · </span>}
             {Icon && <Icon className={MARK_INK[tone]} />}
-            <span className={countNumber}>{count}</span>
+            <CountNumber value={String(count)} />
             <span className={Icon ? 'sr-only' : undefined}> {label}</span>
           </span>
         );

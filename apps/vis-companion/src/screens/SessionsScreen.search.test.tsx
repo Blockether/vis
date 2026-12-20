@@ -920,7 +920,7 @@ it('keeps close on the right when clearing or editing the query', async () => {
   const field = screen.getByRole('searchbox');
   const close = screen.getByRole('button', { name: 'Close search' });
   expect(Array.from(field.parentElement!.querySelectorAll('button')).at(-1)).toBe(close);
-  expect(close.querySelector('svg.vis-icon-x')).toBeInTheDocument();
+  expect(close.querySelector('svg.lucide-x')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Clear query' }));
   expect(field).toHaveValue('');
   expect(field).toHaveFocus();

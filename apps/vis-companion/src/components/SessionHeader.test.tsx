@@ -26,8 +26,8 @@ describe('SessionHeader', () => {
     const heading = screen.getByRole('heading', { name: model.title });
     const trigger = screen.getByRole('button', { name: /^Session actions/ });
     expect(heading.nextElementSibling).toBe(trigger);
-    expect(trigger.querySelector('svg')).toHaveClass('vis-icon-chevron-down');
-    expect(document.querySelector('.vis-icon-ellipsis-vertical')).toBeNull();
+    expect(trigger.querySelector('svg')).toHaveClass('lucide-chevron-down');
+    expect(document.querySelector('.lucide-ellipsis-vertical')).toBeNull();
     const title = within(heading).getByRole('button', { name: model.title });
     expect(title).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.click(title);
@@ -81,7 +81,7 @@ describe('SessionHeader', () => {
     // says so itself.
     expect(screen.getByRole('dialog', { name: 'Session actions' })).toBeInTheDocument();
     // The tick alone answers the press: no second "copied" word beside it.
-    await waitFor(() => expect(rows[1].querySelector('svg.vis-icon-check')).toBeInTheDocument());
+    await waitFor(() => expect(rows[1].querySelector('svg.lucide-check')).toBeInTheDocument());
     expect(rows[1]).not.toHaveTextContent(/copied/i);
     expect(screen.getByRole('status')).toHaveTextContent('Session id copied');
   });

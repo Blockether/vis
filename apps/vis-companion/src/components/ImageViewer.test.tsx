@@ -767,7 +767,7 @@ describe('a mouse while the pen is out', () => {
       });
     }
     const trigger = control('Selection actions');
-    expect(trigger.querySelector('svg')).toHaveAttribute('fill', 'currentColor');
+    expect(trigger.querySelector('svg')).toHaveAttribute('fill', 'none');
     expect(trigger).toHaveClass('ml-(--layout-compact)');
     // jsdom does not load the layout stylesheet.
     trigger.style.marginLeft = '6px';
@@ -876,7 +876,7 @@ describe('a mouse while the pen is out', () => {
     expect(control('Delete selection')).toHaveClass('text-err-ink');
     expect(tools!.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull();
     for (const icon of [trigger, control('Pen colour'), tools!].flatMap((element) => [...element.querySelectorAll('svg')])) {
-      expect(icon).toHaveAttribute('fill', 'currentColor');
+      expect(icon).toHaveAttribute('fill', 'none');
     }
     const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Stroke width"]')!;
     const range = width();

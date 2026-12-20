@@ -170,7 +170,7 @@ describe('code block copy controls', () => {
       fireEvent.click(button);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(source));
       await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Copied'));
-      expect(button.querySelector('svg.vis-icon-check')).toBeInTheDocument();
+      expect(button.querySelector('svg.lucide-check')).toBeInTheDocument();
     } finally {
       view.unmount();
       vi.unstubAllGlobals();

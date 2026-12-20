@@ -136,7 +136,7 @@ it('keeps chained shell commands short, with one rail and a clock before the tim
   expect(head).toHaveTextContent('Gh run cancel · Git tag · Git push …');
   expect(head).not.toHaveTextContent('50395172722');
   const time = within(head).getByLabelText('Duration 50.5s');
-  expect(time.firstElementChild).toHaveClass('vis-icon-clock');
+  expect(time.firstElementChild).toHaveClass('lucide-clock');
   fireEvent.click(head);
   const terminal = screen.getByRole('group', { name: 'Terminal' });
   expect(terminal).not.toHaveClass('border-l');
@@ -553,7 +553,7 @@ describe('joined Activity operation groups', () => {
     expect(screen.getByText(/Permission denied/)).toBeVisible();
     expect(screen.getByText(', Cancelled')).toBeInTheDocument();
     // A row says its state in words, never with a state ring.
-    expect(document.querySelector('[data-activity-row] svg[class*="vis-icon-circle"]')).toBeNull();
+    expect(document.querySelector('[data-activity-row] svg[class*="lucide-circle"]')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Collapse Activity/ }));
     expect(screen.getByRole('button', { name: /Expand Activity/ }).textContent).toContain(
       '1 failed',
@@ -688,7 +688,7 @@ describe('what the iteration cost', () => {
     render(<ActivityTally parts={[{ icon: 'failure', text: '1 failed', tone: '' }]} />);
     const tally = screen.getByTitle('1 failed');
     expect(tally.firstChild).toBe(tally.querySelector('svg'));
-    expect(tally.firstElementChild).toHaveClass('vis-icon-circle-x', 'text-err');
+    expect(tally.firstElementChild).toHaveClass('lucide-circle-x', 'text-err');
     expect(tally.firstElementChild).not.toHaveClass('order-last');
   });
 

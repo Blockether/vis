@@ -4,7 +4,7 @@ Sizes are minified and gzipped.
 
 | Name | Reason | Size cost |
 | --- | --- | --- |
-| `@openai/apps-sdk-ui` | Shared icons for controls, files and test results. Run `node scripts/openai-icons.mjs` to refresh the vendored icon entry. | About 55 KB for the mapped icons and wrappers, measured with Rolldown and gzip. |
+| `lucide-react` | Shared icons for controls, files, loading and test results. | About 40 KB for the mapped icons and wrappers, measured with Rolldown and gzip. |
 | `clsx` | `cn()` joins conditional class names. | About 0.3 KB. |
 | `tailwind-merge` | `cn()` removes a class when a later class sets the same property, so a caller can change a component class. | About 8 KB. |
 | `class-variance-authority` | `cva()` gives each component its `variant` and `size` classes. | About 0.5 KB. |

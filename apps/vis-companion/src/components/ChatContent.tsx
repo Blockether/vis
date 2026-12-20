@@ -68,6 +68,7 @@ import {
 import { digestCaption, operationIcon } from '../lib/digest-caption';
 import {
   AlertIcon,
+  CircleXIcon,
   AppIcon,
   NewGroupIcon,
   OutputIcon,
@@ -1716,7 +1717,7 @@ function outputPreview(text: string) {
 }
 
 // Rotating each SVG path invalidates layout on every frame when a run opens.
-const traceChevron = '[&>.vis-icon-chevron-right>path]:transition-none';
+const traceChevron = '[&>.lucide-chevron-right>path]:transition-none';
 
 function FormCode({ value, language, interrupted, title, action, icon }: {
   icon: 'code' | ReturnType<typeof operationIcon>;
@@ -3172,7 +3173,7 @@ function digestContent(chunks: Chunk[], hasRun: boolean, thinking: boolean) {
     { id: 'activity', label: 'Activity', available: activity, icon: <NewGroupIcon /> },
     { id: 'thinking', label: 'Thinking', available: thinking, icon: <ThinkingLevelIcon /> },
     { id: 'results', label: 'Output', available: code || results, icon: <OutputIcon /> },
-    { id: 'failures', label: 'Failures', available: failures.length, icon: <AlertIcon /> },
+    { id: 'failures', label: 'Failures', available: failures.length, icon: <CircleXIcon /> },
   ] as const;
   const tabs = choices.filter((choice) => choice.available);
   const tabbed = tabs.length > 1 || code || results || failures.length > 0;
