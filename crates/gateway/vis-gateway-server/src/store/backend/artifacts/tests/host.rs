@@ -1,8 +1,9 @@
 use super::super::{
-    host::{Assigned, Ownership, Policy, Roster, identity as key, policy::Review},
+    host::{Caller, Policy, policy::Review},
     message::Session,
 };
 use super::*;
+use crate::store::backend::council::{Assigned, Ownership, Roster, identity as key};
 use vis_crypto::{
     Algorithm, IdentityId, Material, SecretSeed,
     genesis::{Genesis, Kind, Participant, body},
@@ -180,7 +181,7 @@ fn check_clients(
         };
         let mut policy = Policy::default();
         policy.replace(&host, [review(&rows[0], &rows[1])]).unwrap();
-        let grants = || Ok(&policy);
+        let grants = |_: crate::store::backend::council::Locked<'_>| Ok(&policy);
         let receiver = |db: &Archive| Session {
             current: &|| true,
             id: to.as_str(),
@@ -196,21 +197,57 @@ fn check_clients(
             },
         ];
         assert!(
-            db.with_sessions(&host, &mut spaces, &wrong, grants, |_| Ok(()))
+            db.with_sessions(&host, &mut spaces, &wrong, grants, |_, _| Ok(()))
                 .is_err()
         );
+        let other_space = spaces.create_owned(owner).unwrap();
+        // Reject unrelated or stale callers before consulting resource policy.
+        for (client, requested, member, session_generation) in [
+            (1, scope, 1, 3),
+            (0, other_space.as_str(), 1, 3),
+            (0, "local-project", 1, 3),
+            (0, scope, 2, 3),
+            (0, scope, 1, 4),
+        ] {
+            assert!(
+                db.dispatch(
+                    (
+                        clients.client(client),
+                        Caller {
+                            session: &from,
+                            incarnation: n(session_generation),
+                            access: Access {
+                                scope: requested,
+                                ..access(&author, member, Publish)
+                            }
+                        }
+                    ),
+                    &host,
+                    &mut spaces,
+                    assigned,
+                    || panic!("loaded policy without current membership"),
+                    |_| -> Result<()> { panic!("admitted invalid caller") },
+                )
+                .is_err()
+            );
+        }
         let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
             db.dispatch(
-                clients.client(client),
+                (
+                    clients.client(client),
+                    Caller {
+                        session: &from,
+                        incarnation: n(3),
+                        access: access(&author, 1, Publish),
+                    },
+                ),
                 &host,
                 spaces,
                 assigned,
                 || Ok(policy),
-                |db, proof| {
+                |db| {
                     db.attach(
                         &council,
-                        proof,
-                        (from.as_str(), access(&author, 1, Publish)),
                         (to.as_str(), access(&recipient, 2, Fetch)),
                         NewCouncilEntry {
                             group_id: Some(scope.into()),
@@ -274,22 +311,58 @@ fn check_clients(
             db.read_attachment(&council, receiver(&db), id, |_| panic!("retained access"))
                 .is_err()
         );
+        // The same person has a separate generation in another space. A role
+        // change there must not interrupt this pair or revive the previous proof.
+        let other_change = |spaces: &mut Spaces, change| {
+            let admin = spaces
+                .membership(&other_space, &Address::person(owner))
+                .unwrap()
+                .unwrap();
+            spaces.change(&admin, change).unwrap();
+        };
+        other_change(&mut spaces, Change::Join(&person, Role::Member));
+        other_change(&mut spaces, Change::Join(&target, Role::Member));
+        assert_eq!(send(&mut db, &mut spaces, &policy, 0).unwrap(), id);
+        other_change(&mut spaces, Change::SetRole(&person, Role::Admin));
+        assert!(
+            db.dispatch(
+                (
+                    clients.client(1),
+                    Caller {
+                        session: &to,
+                        incarnation: n(3),
+                        access: Access {
+                            scope: other_space.as_str(),
+                            ..access(&recipient, 2, Fetch)
+                        }
+                    }
+                ),
+                &host,
+                &mut spaces,
+                assigned,
+                || panic!("stale person generation"),
+                |_| Ok(())
+            )
+            .is_err()
+        );
+        assert_eq!(send(&mut db, &mut spaces, &policy, 0).unwrap(), id);
+        other_change(&mut spaces, Change::Remove(&target));
+        let reader_generation = std::cell::Cell::new(4);
         let mut read = |client, sid: &str, policy: &Policy, out: &mut Option<Vec<u8>>| {
             db.dispatch(
-                clients.client(client),
+                (
+                    clients.client(client),
+                    Caller {
+                        session: sid,
+                        incarnation: n(reader_generation.get()),
+                        access: access(&recipient, 2, Fetch),
+                    },
+                ),
                 &host,
                 &mut spaces,
                 assigned,
                 || Ok(policy),
-                |db, proof| {
-                    db.read_attachment(
-                        &council,
-                        proof,
-                        (sid, access(&recipient, 2, Fetch)),
-                        id,
-                        |bytes| *out = Some(bytes),
-                    )
-                },
+                |db| db.read_attachment(&council, id, |bytes| *out = Some(bytes)),
             )
         };
         let mut out = None;
@@ -336,6 +409,7 @@ fn check_clients(
             let owners = current.resolve(&host, &writer, assigned).unwrap();
             let rejoined = owners.iter().find(|row| row.session == receiving).unwrap();
             assert_ne!(rejoined.incarnation, rows[1].incarnation);
+            reader_generation.set(rejoined.incarnation.get());
             let mut renewed = Policy::default();
             renewed
                 .replace(&host, [review(&rows[0], rejoined)])
@@ -352,14 +426,14 @@ fn check_clients(
                 &host,
                 &mut spaces,
                 &rows,
-                || Err(denied()),
-                |_| -> Result<()> { panic!("unavailable grants") }
+                |_| Err::<(), _>(denied()),
+                |_, _| -> Result<()> { panic!("unavailable grants") }
             )
             .is_err()
         );
         let reject = |db: &mut Archive, spaces: &mut Spaces, rows: &[Ownership<'_>]| {
             assert!(
-                db.with_sessions(&host, spaces, rows, grants, |_| -> Result<()> {
+                db.with_sessions(&host, spaces, rows, grants, |_, _| -> Result<()> {
                     panic!("stale roster")
                 })
                 .is_err()
@@ -380,6 +454,22 @@ fn check_clients(
         reject(&mut db, &mut spaces, &rows);
         change(&mut spaces, Change::Remove(&person));
         reject(&mut db, &mut spaces, &rows);
+    });
+}
+
+#[test]
+fn council_cannot_reenter_the_session_writer_through_an_alias() {
+    archive(|dir, _| {
+        let sessions_dir = dir.join("sessions");
+        let store = SqliteStore::open(&sessions_dir).unwrap();
+        let alias_dir = dir.join("alias");
+        std::fs::create_dir(&alias_dir).unwrap();
+        std::fs::hard_link(store.path().unwrap(), alias_dir.join("store.db")).unwrap();
+        for path in [&sessions_dir, &alias_dir] {
+            let alias = SqliteStore::open(path).unwrap();
+            assert!(super::super::host::separate_store(&store, &alias).is_err());
+        }
+        super::super::host::separate_store(&store, &SqliteStore::memory().unwrap()).unwrap();
     });
 }
 
@@ -438,8 +528,8 @@ fn one_hosted_session_has_one_owner_across_spaces() {
                 &host,
                 &mut spaces,
                 &rows,
-                || Ok(&policy),
-                |_| -> Result<()> { panic!("conflicting owners admitted") }
+                |_| Ok(&policy),
+                |_, _| -> Result<()> { panic!("conflicting owners admitted") }
             )
             .is_err()
         );
@@ -459,14 +549,20 @@ fn one_hosted_session_has_one_owner_across_spaces() {
             rows.iter()
                 .any(|row| row.space == &second && row.membership.get() == 3)
         );
-        db.with_sessions(&host, &mut spaces, &rows, || Ok(&policy), |_| Ok(()))
+        db.with_sessions(&host, &mut spaces, &rows, |_| Ok(&policy), |_, _| Ok(()))
             .unwrap();
         // Missing the second space must not retire its live assignment.
         assert!(
-            db.with_sessions(&host, &mut spaces, &rows[..1], || Ok(&policy), |_| Ok(()))
-                .is_err()
+            db.with_sessions(
+                &host,
+                &mut spaces,
+                &rows[..1],
+                |_| Ok(&policy),
+                |_, _| Ok(())
+            )
+            .is_err()
         );
-        db.with_sessions(&host, &mut spaces, &rows, || Ok(&policy), |_| Ok(()))
+        db.with_sessions(&host, &mut spaces, &rows, |_| Ok(&policy), |_, _| Ok(()))
             .unwrap();
     });
 }

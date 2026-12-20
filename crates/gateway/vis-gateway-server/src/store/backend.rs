@@ -11,6 +11,16 @@
 pub(super) mod artifacts;
 pub(crate) use artifacts::Handle;
 
+#[cfg(all(unix, feature = "identity-bootstrap"))]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Council membership stays private until authenticated routing is active"
+    )
+)]
+pub(super) mod council;
+
 use std::io;
 use vis_store as db;
 

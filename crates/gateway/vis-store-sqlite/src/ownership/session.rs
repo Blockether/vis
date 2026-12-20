@@ -97,19 +97,83 @@ impl Binding {
 
     /// Check the owner and load the session in the same read transaction.
     pub fn resume(&self, store: &SqliteStore, id: &str) -> vis_store::Result<Option<Session>> {
-        store.read(|db| {
-            self.check(db)?;
-            if !db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2
+        store.read(|db| self.resume_in(db, id))
+    }
+
+    fn resume_in(&self, db: &Connection, id: &str) -> crate::Result<Option<Session>> {
+        self.check(db)?;
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2
                 AND parent_state_id IS NULL AND forked_from_session_id IS NULL
                 AND project_id IS NULL AND group_id IS NULL AND imported_from IS NULL
                 AND external_id IS NULL AND claimed_at IS NOT NULL)",
-                params![id, self.row],
-                |r| r.get::<_, bool>(0),
-            )? {
-                return Ok(None);
+            params![id, self.row],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(None);
+        }
+        get_session(db, id)
+    }
+}
+
+/// Hold the session writer through one synchronous operation on separate stores.
+/// Never retry the callback: it may already have delivered content.
+pub fn with_pinned<T>(
+    store: &SqliteStore,
+    pins: &[(Binding, &str)],
+    operation: impl FnOnce() -> vis_store::Result<T>,
+) -> vis_store::Result<T> {
+    store
+        .try_write_maintenance(|db| {
+            for (binding, id) in pins {
+                if binding.resume_in(db, id)?.is_none() {
+                    return Err(Error::Invalid("unbound session owner"));
+                }
             }
-            get_session(db, id)
+            Ok(operation())
+        })?
+        .ok_or(vis_store::Error::Invalid("session writer unavailable"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_session_cannot_be_deleted_by_another_connection() {
+        let dir = crate::private::tests::Directory::new();
+        let store = SqliteStore::open(&dir.0).unwrap();
+        let binding = Binding {
+            row: provision(&store, "owner").unwrap(),
+            subject: "owner".into(),
+        };
+        let id = binding
+            .create(
+                &store,
+                &NewSession {
+                    root: "/private".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let other = Connection::open(store.path().unwrap()).unwrap();
+        other.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let delete = || other.execute("DELETE FROM session_soul WHERE id=?1", [&id]);
+        let pins = [(binding, id.as_str())];
+        with_pinned(&store, &pins, || {
+            assert_eq!(
+                delete().unwrap_err().sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            Ok(())
         })
+        .unwrap();
+        assert_eq!(delete().unwrap(), 1);
+        assert!(
+            with_pinned(&store, &pins, || -> vis_store::Result<()> {
+                panic!("deleted session")
+            })
+            .is_err()
+        );
     }
 }

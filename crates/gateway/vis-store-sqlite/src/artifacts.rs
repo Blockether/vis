@@ -56,6 +56,7 @@ impl Revision<'_> {
 
 /// A verified host assignment. Incarnations increase per gateway, scope and
 /// session ID. This ledger rejects rollback; it never grants access by itself.
+#[derive(Clone, Copy)]
 pub struct Assignment<'a> {
     pub scope: &'a str,
     pub session: &'a str,
@@ -140,7 +141,7 @@ impl Artifacts {
                     incarnation=excluded.incarnation, active=1
                 WHERE excluded.incarnation>incarnation OR
                     (excluded.incarnation=incarnation AND active=1
-                     AND excluded.subject=subject AND excluded.membership=membership)",
+                     AND excluded.subject=subject AND excluded.membership>=membership)",
                 params![gateway,row.scope,row.session,row.subject,row.membership.get(),row.incarnation.get()])?;
             if changed != 1 {
                 return Err(invalid());

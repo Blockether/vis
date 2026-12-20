@@ -10,6 +10,45 @@ impl Directory {
 }
 
 #[test]
+fn new_person_generation_does_not_block_unrelated_sessions() {
+    let dir = Directory::new();
+    let mut db = dir.open();
+    let alice = Assignment {
+        scope: "one",
+        session: "a",
+        subject: "alice",
+        membership: NonZeroU64::MIN,
+        incarnation: NonZeroU64::new(3).unwrap(),
+    };
+    let bob = Assignment {
+        session: "b",
+        subject: "bob",
+        ..alice
+    };
+    let renewed = Assignment {
+        membership: NonZeroU64::new(4).unwrap(),
+        ..alice
+    };
+    db.reconcile("host", &[alice, bob]).unwrap();
+    db.reconcile("host", &[renewed, bob]).unwrap();
+    assert!(db.reconcile("host", &[alice, bob]).is_err());
+    assert!(
+        db.reconcile(
+            "host",
+            &[
+                Assignment {
+                    subject: "other",
+                    ..renewed
+                },
+                bob
+            ]
+        )
+        .is_err()
+    );
+    db.reconcile("host", &[renewed, bob]).unwrap();
+}
+
+#[test]
 fn assignments_commit_as_one_gateway_snapshot() {
     let dir = Directory::new();
     let mut db = dir.open();

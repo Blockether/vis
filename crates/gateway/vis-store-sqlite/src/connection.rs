@@ -235,6 +235,15 @@ impl SqliteStore {
         self.0.as_ref()?.path.as_deref()
     }
 
+    /// Compare live backing files, including hard links. Memory stores share
+    /// a database only when they use the same pool.
+    #[cfg(all(unix, feature = "authority"))]
+    pub fn same_database(&self, other: &Self) -> Result<bool> {
+        let a = self.pool()?;
+        let b = other.pool()?;
+        Ok(std::ptr::eq(a, b) || (a.identity.is_some() && a.identity == b.identity))
+    }
+
     pub fn store_version(&self) -> Result<Option<StoreVersion>> {
         let pool = self.pool()?;
         let Some(reader) = pool.readers.first() else {
