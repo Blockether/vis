@@ -132,3 +132,45 @@ fn append_segments(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_keep_the_input_clock_even_after_a_silent_track() {
+        let row = json!({
+            "text": "Dzień dobry!",
+            "segments": [{"start": 0.1196, "end": 2.4001, "text": "Dzień dobry!"}]
+        });
+        let mut segments = Vec::new();
+        append_segments(&mut segments, 0, &row).unwrap();
+        append_segments(&mut segments, 1, &json!({"segments": []})).unwrap();
+        append_segments(&mut segments, 2, &row).unwrap();
+        assert_eq!(
+            segments,
+            [
+                json!({"input_index": 0, "start_ms": 120, "end_ms": 2400, "text": "Dzień dobry!"}),
+                json!({"input_index": 2, "start_ms": 120, "end_ms": 2400, "text": "Dzień dobry!"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn requires_a_model_directory_and_inputs_only_for_transcription() {
+        for args in [
+            "install",
+            "install --models-dir models --input a.wav",
+            "status --models-dir models --input a.wav",
+            "status --models-dir models --models-dir other",
+            "transcribe --input a.wav",
+            "transcribe --models-dir models",
+        ] {
+            let args = args
+                .split_whitespace()
+                .map(OsString::from)
+                .collect::<Vec<_>>();
+            assert_eq!(run(&args, |_| {}).unwrap_err()["code"], "invalid_arguments");
+        }
+    }
+}

@@ -586,6 +586,31 @@ mod tests {
     }
 
     #[test]
+    fn a_truncated_speech_model_needs_installation_even_with_its_license() {
+        let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
+        let store = Assets::at(scratch.0.clone());
+        let vad = store.entry(crate::vad::ASSET);
+        let dir = store.dir(vad);
+        fs::create_dir_all(&dir).unwrap();
+        for file in rows(&vad["sources"][0], "files") {
+            File::create(dir.join(field(file, "path")))
+                .unwrap()
+                .set_len(file["bytes"].as_u64().unwrap())
+                .unwrap();
+        }
+        assert!(store.installed(vad));
+        #[cfg(unix)]
+        {
+            let cached = scratch.0.join("cached.vvad");
+            fs::rename(dir.join(crate::vad::FILE), &cached).unwrap();
+            std::os::unix::fs::symlink(cached, dir.join(crate::vad::FILE)).unwrap();
+            assert!(store.installed(vad));
+        }
+        fs::write(dir.join(crate::vad::FILE), b"short").unwrap();
+        assert!(!store.installed(vad));
+    }
+
+    #[test]
     fn revisioned_pack_needs_its_receipt_and_both_pinned_sizes() {
         let scratch = Scratch(std::env::temp_dir().join(format!("vis-asset-{}", nonce().unwrap())));
         fs::create_dir(&scratch.0).unwrap();
