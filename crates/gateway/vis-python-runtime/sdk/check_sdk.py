@@ -47,17 +47,13 @@ REMOVED_DOC_NAMES = re.compile(
 )
 # The first-party repositories, each a directory under the home directory.
 SIBLINGS = (
-    "vis-music",
     "vis-optmem",
     "vis-reel",
     "vis-podcaster",
     "vis-decisions",
     "vis-everystate",
     "spel",
-    "vis-lang-clojure",
     "vis-lang-interface",
-    "vis-lang-python",
-    "Projects/blockether/vis-lang-javascript",
 )
 GATEWAY_SCOPES = {"global", "session", "extension"}
 LEGACY_FIXTURE = CONTRACTS.parent / "fixtures/sdk-legacy-v0.7.3.json"
@@ -129,14 +125,13 @@ def route_errors(op: dict[str, Any], route: str, meta: dict[str, Any]) -> Iterat
         if missing := set(derivation) - params:
             yield f"{field} derives from missing parameters: {', '.join(sorted(missing))}"
     body = op["body"] or []
-    for field in sorted(
-        {
-            *op["path"].values(),
-            *op["query"],
-            *body,
-            *([op["body_value"]] if "body_value" in op else []),
-        }
-    ):
+    fields: set[str] = {
+        *op["path"].values(),
+        *op["query"],
+        *body,
+        *([op["body_value"]] if "body_value" in op else []),
+    }
+    for field in sorted(fields):
         if field not in sources and not (
             op["kind"] == "method" and field.startswith("self.")
         ):

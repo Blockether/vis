@@ -315,10 +315,10 @@ test('SSR applies official and tag filters with matching counters and a usable s
   const items = JSON.parse(readFileSync('web/catalog.fixture.json', 'utf8'));
   const official = {
     ...items[0],
-    repository: 'Blockether/vis-lang-rust',
-    repository_url: 'https://github.com/Blockether/vis-lang-rust',
+    repository: 'Blockether/vis-everystate',
+    repository_url: 'https://github.com/Blockether/vis-everystate',
     subdirectory: '',
-    name: 'vis-lang-rust',
+    name: 'vis-everystate',
     description: 'Python editor tools',
     tags: ['python', 'development'],
   };
@@ -341,7 +341,7 @@ test('SSR applies official and tag filters with matching counters and a usable s
     const document = dom.window.document;
     expect(
       [...document.querySelectorAll('.extension-card')].map((card) => card.dataset.name),
-    ).toEqual(['blockether/vis-lang-rust']);
+    ).toEqual(['blockether/vis-everystate']);
     expect(document.querySelector('[data-catalog-filter="all"] .count').textContent).toBe('2');
     expect(document.querySelector('[data-catalog-filter="official"] .count').textContent).toBe('1');
     expect(document.querySelector('[data-tag="python"] .count').textContent).toBe('1');
@@ -703,17 +703,17 @@ test('live discovery includes only approved listings and shares the cached catal
 test('API details accept repository slugs without confusing monorepo projects', async () => {
   const base = JSON.parse(readFileSync('web/catalog.fixture.json', 'utf8'))[0];
   const items = [
-    { ...base, repository: 'Blockether/vis-lang-rust' },
+    { ...base, repository: 'Blockether/vis-everystate' },
     {
       ...base,
       id: 'b'.repeat(24),
-      repository: 'Blockether/vis-lang-rust',
+      repository: 'Blockether/vis-everystate',
       subdirectory: 'plugins/Greeting & tools',
     },
     {
       ...base,
       id: 'c'.repeat(24),
-      repository: 'Blockether/vis-lang-rust',
+      repository: 'Blockether/vis-everystate',
       subdirectory: 'plugins/greeting & tools',
     },
   ];
@@ -723,9 +723,9 @@ test('API details accept repository slugs without confusing monorepo projects', 
       .bind(item.id, JSON.stringify(item), item.added_at)
       .run();
   const paths = [
-    '/api/extensions/Blockether/vis-lang-rust',
-    '/api/extensions/blockether/vis-lang-rust/plugins/Greeting%20%26%20tools',
-    '/api/extensions/Blockether/vis-lang-rust/plugins/greeting%20%26%20tools',
+    '/api/extensions/Blockether/vis-everystate',
+    '/api/extensions/blockether/vis-everystate/plugins/Greeting%20%26%20tools',
+    '/api/extensions/Blockether/vis-everystate/plugins/greeting%20%26%20tools',
   ];
   for (const [index, path] of paths.entries()) {
     const response = await fixture.runtime.dispatchFetch('https://center.example.com' + path);
@@ -734,7 +734,7 @@ test('API details accept repository slugs without confusing monorepo projects', 
     expect((await response.json()).id).toBe(items[index].id);
   }
   for (const path of [
-    '/api/extensions/Blockether/vis-lang-rust/plugins/missing',
+    '/api/extensions/Blockether/vis-everystate/plugins/missing',
     '/api/extensions/Blockether/unknown',
   ]) {
     const response = await fixture.runtime.dispatchFetch('https://center.example.com' + path);

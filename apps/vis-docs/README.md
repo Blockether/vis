@@ -141,7 +141,7 @@ release stays the default after a backport. Prereleases are selectable.
 
 `GET /api/extensions/ID` and `GET /api/extensions/owner/repository[/folder]`
 return the default version, `latest_version` and approved `releases` summaries.
-For example, use `/api/extensions/Blockether/vis-lang-rust`. Owner and repo names
+For example, use `/api/extensions/Blockether/vis-everystate`. Owner and repo names
 ignore case. Folders keep case and need URL encoding per segment. Add
 `?version=1.2.0` for full metadata. Pending, rejected and unknown versions get 404.
 

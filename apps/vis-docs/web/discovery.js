@@ -23,13 +23,6 @@ export const firstPartyExtensions = [
     tagPrefix: 'vis-spel/v',
   },
   { repository: 'blockether/vis-everystate', subdirectory: '', name: 'vis-everystate' },
-  {
-    repository: 'blockether/vis-lang-clojure',
-    subdirectory: 'extension',
-    name: 'vis-lang-clojure',
-  },
-  { repository: 'blockether/vis-lang-rust', subdirectory: '', name: 'vis-lang-rust' },
-  { repository: 'blockether/vis-music', subdirectory: '', name: 'vis-music' },
   { repository: 'blockether/vis-optmem', subdirectory: '', name: 'vis-optmem' },
   { repository: 'blockether/vis-podcaster', subdirectory: '', name: 'vis-podcaster' },
   { repository: 'blockether/vis-reel', subdirectory: '', name: 'vis-reel' },
