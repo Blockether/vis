@@ -136,6 +136,7 @@ it('uses a distinct mark for every built-in language and shows only the count be
   fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
   for (const language of languages) {
     const row = document.querySelector(`[data-activity-row="0:${language}"]`)!;
+    expect(row.querySelector('.sr-only')).toHaveTextContent(/Rust|Clojure|Python|JavaScript/);
     expect(row.querySelector('[data-language-logo]')).toHaveAttribute('data-language-logo', language);
     expect(row.querySelector('[data-activity-tally]')).toHaveTextContent('1 passed');
   }
@@ -184,4 +185,13 @@ it('omits a partial total when a run has no duration', () => {
     { ...run('rs', 'rs.run_tests', 4, 0, 2), duration_ms: undefined },
   ]);
   expect(screen.getByRole('button', { name: /^Tests/ }).querySelector('time')).toBeNull();
+});
+
+it('keeps the test target visible beside its logo and the language accessible', () => {
+  const row = run('rust', 'rs.run_tests', 5, 0, 1);
+  row.presentation!.headline = 'Rust · vis-core';
+  paint([row]);
+  fireEvent.click(screen.getByRole('button', { name: /^Tests/ }));
+  expect(screen.getByText('Rust')).toHaveClass('sr-only');
+  expect(screen.getByText('vis-core')).toBeVisible();
 });

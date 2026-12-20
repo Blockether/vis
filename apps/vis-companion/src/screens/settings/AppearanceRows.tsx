@@ -5,7 +5,6 @@ import { SettingInfo } from '@/components/ui/setting-info';
 import { CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Select } from '@/components/ui/select';
 import { FONT_PAIRS } from '@/lib/fonts';
-import { Text } from '@/components/ui/text';
 import { FontPreview } from './FontPreview';
 import type { Appearance, appearanceMatches } from '../../lib/appearance';
 import { AUTO_THEME_PREF, THEMES } from '../../lib/themes.generated';
@@ -15,19 +14,24 @@ const palettes = [
   ...THEMES.map(({ id, label }) => ({ value: id, label })),
 ];
 
-const fonts = FONT_PAIRS.map(({ value, label }) => ({
+const fonts = FONT_PAIRS.map(({ value, label, spacing }) => ({
   value,
   label,
-  content: <span data-font={value} className="face-app">{label}</span>,
+  content: (
+    <span className="inline-flex max-w-full items-baseline gap-(--layout-gap)">
+      <span data-font={value} className="truncate face-app">{label}</span>
+      <span className="shrink-0 type-settings-detail">{spacing}</span>
+    </span>
+  ),
 }));
 
-const picker = 'max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
+const picker = 'type-appearance max-w-[65%] justify-end border-0 bg-transparent pr-0 focus-visible:underline focus-visible:ring-0';
 
 export function GeneralRow({ label, hint, status, children }: { status?: SaveStatus; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="flex min-h-(--layout-row) items-center justify-between gap-(--layout-gap) px-(--layout-gutter)">
       <div className="flex min-w-0 items-center">
-        <Text as="p" variant="label">{label}</Text>
+        <span className="type-appearance emphasis-label">{label}</span>
         <SaveIndicator status={status} label={label} />
         <SettingInfo label={label} hint={hint} />
       </div>
@@ -49,8 +53,8 @@ export function AppearanceRows({ searching, show, theme, value, status, onTheme,
   return (
     <div className="min-w-0 bg-panel">
       <CollapsibleTrigger open={open} onOpenChange={setOpen} inlineChevron size="lg"
-        className="min-h-(--layout-row) w-full gap-(--layout-gap) px-(--layout-gutter) text-foreground">
-        <Text variant="label" ink="inherit" className="flex-1">Appearance</Text>
+        className="type-appearance min-h-(--layout-row) w-full gap-(--layout-gap) px-(--layout-gutter) text-foreground">
+        <span className="flex-1 emphasis-label">Appearance</span>
         <span className="text-accent-ink">Customize</span>
       </CollapsibleTrigger>
       {open && (

@@ -30,6 +30,7 @@ import {
   argumentGroups,
   failedVerdicts,
   isTestRun,
+  testLanguage,
   testTitle,
   languageKind,
   operationGroups,
@@ -1149,6 +1150,14 @@ function LanguageLogo({ language }: { language: string }) {
 
 function StepName({ row, step, labelGivesWay }: StepProps & { labelGivesWay: boolean }) {
   const { presentation, lead, rich, groupedShell, headline } = step;
+  const language = testLanguage(row);
+  if (language && !presentation?.trail?.length && (lead === language || lead.startsWith(language + ' · '))) {
+    const target = lead.slice(language.length + 3);
+    return <>
+      <span className="sr-only">{language}</span>
+      {target && <span className="min-w-0 truncate" title={lead}>{target}</span>}
+    </>;
+  }
   return presentation?.trail?.length ? (
     <ActivityHeadline headline={lead} trail={presentation.trail} className={labelGivesWay ? 'shrink-[100]' : ''} />
   ) : (

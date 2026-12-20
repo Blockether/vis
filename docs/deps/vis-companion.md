@@ -32,6 +32,7 @@ The markdown renderer (`apps/vis-companion/src/lib/markdown-render.ts`) uses the
 | `@fontsource-variable/inter@5.3.2` | Fallback for missing glyphs | 453 KB of WOFF2 files |
 | `@fontsource-variable/dm-sans@5.3.1` | Offline text face for the DM Sans preset | 116 KB of font files |
 | `@fontsource-variable/fira-code@5.3.1` | Offline code face for the Fira Code preset | 110 KB of font files |
+| `@fontsource-variable/geist@5.3.1` | Offline text face for the Geist preset | 172 KB of font files |
 | `@fontsource-variable/geist-mono@5.3.1` | Offline code face for the Geist Mono preset | 148 KB of font files |
 | `@fontsource-variable/manrope@5.3.2` | Offline text face for the Manrope preset | 74 KB of font files |
 | `@fontsource-variable/nunito@5.3.1` | Offline text face for the Nunito preset | 288 KB of font files |

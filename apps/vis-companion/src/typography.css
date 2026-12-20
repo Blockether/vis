@@ -6,6 +6,8 @@
 @import '@fontsource-variable/dm-sans';
 @import '@fontsource-variable/dm-sans/wght-italic.css';
 @import '@fontsource-variable/fira-code';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist/wght-italic.css';
 @import '@fontsource-variable/geist-mono';
 @import '@fontsource-variable/geist-mono/wght-italic.css';
 @import '@fontsource-variable/manrope';
@@ -22,7 +24,8 @@
 @import '@fontsource/ibm-plex-mono/400-italic.css';
 @import '@fontsource/ibm-plex-mono/600.css';
 @theme {
-  --font-sans: var(--font-dm-sans);
+  --font-jetbrains: 'JetBrains Mono Variable', monospace;
+  --font-sans: var(--font-jetbrains);
   --font-mono: var(--font-fira-code);
   --font-dm-sans: 'DM Sans Variable', 'Inter Variable', system-ui, sans-serif;
   --font-fira-code: 'Fira Code Variable', 'JetBrains Mono Variable', monospace;
@@ -145,6 +148,7 @@
 @utility type-session-caption { @apply text-meta; }
 @utility type-session-copy { @apply text-body; }
 @utility type-session-detail { @apply text-ui; }
+.type-appearance { @apply text-message; }
 @utility type-settings-detail { @apply text-ui; }
 @utility type-swipe-action { @apply text-[7px]; }
 @utility type-team { @apply text-meta sm:text-ui; }
@@ -227,6 +231,10 @@
   --preview-badge-line: 1;
 }
 
+[data-font='jetbrains-fira'] {
+  --font-sans: var(--font-jetbrains);
+  --font-mono: var(--font-fira-code);
+}
 [data-font='dm-fira'],
 [data-font='dm-jetbrains'],
 [data-font='dm-plex'],
@@ -238,6 +246,12 @@
 }
 [data-font='schibsted-grotesk'] {
   --font-sans: 'Schibsted Grotesk Variable', 'Inter Variable', system-ui, sans-serif;
+}
+[data-font='geist'] {
+  --font-sans: 'Geist Variable', 'Inter Variable', system-ui, sans-serif;
+}
+[data-font='geist'],
+[data-font='schibsted-grotesk'] {
   --font-mono: 'Geist Mono Variable', 'JetBrains Mono Variable', monospace;
 }
 [data-font='manrope'] {
@@ -245,7 +259,7 @@
 }
 [data-font='dm-jetbrains'],
 [data-font='manrope'] {
-  --font-mono: 'JetBrains Mono Variable', monospace;
+  --font-mono: var(--font-jetbrains);
 }
 [data-font='rubik'] {
   --font-sans: 'Rubik Variable', 'Inter Variable', system-ui, sans-serif;

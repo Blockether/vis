@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { openStepDigests } from '../components/trace-harness';
 import { SettingsDialog } from './SettingsScreen';
@@ -23,7 +23,7 @@ it('groups theme and fonts in General and restores them on launch', async () => 
   await user.click(await screen.findByRole('option', { name: 'Tokyo Night' }));
   expect(await screen.findByRole('status', { name: 'Theme: Saved' })).toBeVisible();
   await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
-  await user.click(await screen.findByRole('option', { name: 'Terminal' }));
+  await user.click(await screen.findByRole('option', { name: /Terminal/ }));
   expect(await screen.findByRole('status', { name: 'Fonts: Saved' })).toBeVisible();
   const root = document.documentElement;
   await waitFor(() => expect(root.dataset.theme).toBe('tokyonight-night'));
@@ -34,25 +34,28 @@ it('groups theme and fonts in General and restores them on launch', async () => 
   expect(root.dataset.accent).toBeUndefined();
 });
 
-it('uses the winning pair by default and ignores the accent from old settings', () => {
-  expect(appearance(null).font).toBe('dm-fira');
+it('uses Main by default and ignores the accent from old settings', () => {
+  expect(appearance('{"font":"dm-fira"}').font).toBe('dm-fira');
+  expect(appearance(null).font).toBe('jetbrains-fira');
   expect(appearance('{"font":"dm-sans"}').font).toBe('dm-sans');
   expect(appearance('{"font":"inter","codeFont":"mono","accent":"mint"}'))
-    .toEqual({ font: 'dm-fira' });
+    .toEqual({ font: 'jetbrains-fira' });
 });
 
-it('shows only preset names but still finds fonts by family', async () => {
+it('marks text spacing in the preset menu and finds fonts by family', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   await user.click(screen.getByRole('button', { name: /Customize/ }));
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   await user.click(picker);
-  expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([
-    'Ember', 'Orbit', 'Atlas', 'Studio', 'Gazette', 'Terminal', 'Arcade', 'Journal',
-  ]);
+  expect(screen.getAllByRole('option')).toHaveLength(10);
+  expect(screen.getByRole('option', { name: /Geist.*Sans/ })).toBeVisible();
+  expect(appearanceMatches('geist sans', false).font).toBe(true);
+  expect(screen.getByRole('option', { name: /Main.*Mono/, selected: true })).toBeVisible();
+  expect(screen.getByRole('option', { name: /Ember.*Sans/ })).toBeVisible();
   expect(appearanceMatches('fira code', false).font).toBe(true);
   expect(appearanceMatches('dm sans', false).font).toBe(true);
-  const option = screen.getByRole('option', { name: 'Arcade' });
+  const option = screen.getByRole('option', { name: /Arcade/ });
   expect(option.querySelector('[data-font="rubik"]')).toHaveTextContent('Arcade');
   await user.click(option);
   await waitFor(() => expect(picker).toHaveTextContent('Arcade'));
@@ -63,9 +66,9 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const toggle = screen.getByRole('button', { name: /Customize/ });
   expect(screen.queryByRole('feed')).toBeNull();
+  expect(toggle).toHaveClass('type-appearance');
   await user.click(toggle);
-  await act(async () => { await vi.dynamicImportSettled(); });
-  const feed = await screen.findByRole('feed', { name: 'Session turns' });
+  const feed = screen.getByRole('feed', { name: 'Session turns' });
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   openStepDigests(feed);
@@ -88,7 +91,7 @@ it('updates the inline transcript and keeps the selected font when collapsed', a
     style.remove();
   }
   await user.click(screen.getByRole('combobox', { name: 'Fonts' }));
-  await user.click(await screen.findByRole('option', { name: 'Journal' }));
+  await user.click(await screen.findByRole('option', { name: /Journal/ }));
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'nunito');
   await user.click(toggle);
   expect(screen.queryByRole('feed')).toBeNull();

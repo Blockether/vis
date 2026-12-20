@@ -1,11 +1,7 @@
-import { lazy, Suspense } from 'react';
+import { StoredTurnRow } from '@/components/TranscriptRows';
 import { transcriptColumnClass } from '@/components/transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from '@/components/transcript-layout';
 import type { TranscriptTurn } from '@/lib/types';
-
-const StoredTurnRow = lazy(async () => ({
-  default: (await import('@/components/TranscriptRows')).StoredTurnRow,
-}));
 
 const turn: TranscriptTurn = {
   turn_id: 'font-preview',
@@ -54,11 +50,9 @@ const turn: TranscriptTurn = {
 export function FontPreview({ font }: { font: string }) {
   return (
     <div data-transcript-preview data-font={font} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink face-app`} role="region" aria-label="Transcript">
-      <Suspense fallback={<p role="status" className="p-(--layout-gutter) type-description">Loading transcript…</p>}>
-        <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
-          <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
-        </div>
-      </Suspense>
+      <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">
+        <StoredTurnRow turn={turn} feedPosition={1} feedSize={1} settled whole />
+      </div>
     </div>
   );
 }

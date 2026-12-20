@@ -90,10 +90,14 @@ const TEST_TOOLS = new Map([
   ['js.run_tests', 'JavaScript'], ['py.run_tests', 'Python'],
 ]);
 
+export function testLanguage(row: ActivityRow): string | undefined {
+  return isTestRun(row) ? TEST_TOOLS.get(row.operation) : undefined;
+}
+
 /** Older test receipts used the operation as the whole title or its prefix. */
 export function testTitle(row: ActivityRow): string | undefined {
-  const language = TEST_TOOLS.get(row.operation);
-  if (!language || !isTestRun(row)) return undefined;
+  const language = testLanguage(row);
+  if (!language) return undefined;
   const title = row.presentation?.headline.trim();
   if (!title || title === row.operation) return language;
   if (title.startsWith(row.operation + ' · ')) return language + title.slice(row.operation.length);

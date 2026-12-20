@@ -1,8 +1,10 @@
-function pair(value: string, label: string, text: string, code: string) {
-  return { value, label, text, code };
+function pair(value: string, label: string, text: string, code: string, spacing: 'Sans' | 'Mono' = 'Sans') {
+  return { value, label, text, code, spacing };
 }
 
 export const FONT_PAIRS = [
+  pair('jetbrains-fira', 'Main', 'JetBrains Mono', 'Fira Code', 'Mono'),
+  pair('geist', 'Geist', 'Geist Sans', 'Geist Mono'),
   pair('dm-fira', 'Ember', 'DM Sans', 'Fira Code'),
   pair('dm-jetbrains', 'Orbit', 'DM Sans', 'JetBrains Mono'),
   pair('dm-plex', 'Atlas', 'DM Sans', 'IBM Plex Mono'),
