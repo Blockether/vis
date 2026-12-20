@@ -9,7 +9,10 @@ use super::{
 use vis_store::{NewSession, Session};
 use vis_store_sqlite::{
     SqliteStore,
-    ownership::session::{self, Binding},
+    ownership::session::{
+        self, Binding,
+        browse::{Page, Query},
+    },
 };
 
 pub(crate) fn label(gateway: IdentityId, human: IdentityId) -> String {
@@ -66,6 +69,23 @@ impl<R: Approved> Sessions<'_, R> {
         self.authority.dispatch(credential, target, parties, || {
             let binding = self.binding(target)?;
             Ok(move || binding.create(self.store, input).map_err(|_| Invalid))
+        })
+    }
+
+    /// Read one page under live membership. A page is not a continuation grant.
+    pub fn browse(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        query: Query<'_>,
+    ) -> Result<Page, Invalid> {
+        self.authority.dispatch(credential, target, parties, || {
+            let page = self
+                .binding(target)?
+                .browse(self.store, query)
+                .map_err(|_| Invalid)?;
+            Ok(move || Ok(page))
         })
     }
 

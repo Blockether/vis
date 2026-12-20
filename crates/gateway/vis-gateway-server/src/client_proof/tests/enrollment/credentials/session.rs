@@ -112,6 +112,33 @@ fn private_session_owner_survives_reopen_and_cannot_be_substituted() {
             assert!(sessions.resume(c, t, p, id).is_err());
         }
     }
+    use vis_store_sqlite::ownership::session::browse::{Query, View};
+    let query = Query {
+        view: View::Sessions,
+        project: None,
+        group: None,
+        session: None,
+        text: "Private",
+        limit: 1,
+        offset: 0,
+    };
+    assert_eq!(sessions.browse(&first, a, &owner, query).unwrap().total, 1);
+    assert_eq!(
+        sessions
+            .browse(
+                &second,
+                b,
+                &member,
+                Query {
+                    session: Some(&sid),
+                    ..query
+                }
+            )
+            .unwrap()
+            .total,
+        0
+    );
+    assert!(sessions.browse(&second, a, &owner, query).is_err());
     assert!(sessions.resume(&second, a, &owner, &sid).is_err());
     pins.1[1].1 = pins.1[0].1.clone();
     let sessions = Sessions {
@@ -121,6 +148,7 @@ fn private_session_owner_survives_reopen_and_cannot_be_substituted() {
     };
     assert!(sessions.resume(&second, b, &member, &sid).is_err());
     assert!(sessions.create(&second, b, &member, &input).is_err());
+    assert!(sessions.browse(&second, b, &member, query).is_err());
     pins.1.clear();
     let sessions = Sessions {
         authority: &auth,
@@ -128,6 +156,7 @@ fn private_session_owner_survives_reopen_and_cannot_be_substituted() {
         members: &pins,
     };
     assert!(sessions.resume(&first, a, &owner, &sid).is_err());
+    assert!(sessions.browse(&first, a, &owner, query).is_err());
     drop(store);
     drop(auth);
     fs::remove_dir_all(db_dir).unwrap();
