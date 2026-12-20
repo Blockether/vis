@@ -38,8 +38,12 @@ export interface VerifiedOffer {
   readonly inviter: string;
   readonly machine: string;
   readonly expiresAt: number;
+  // Trusted channel lease for this exact offer and pending application.
+  // Invalidate permanently on suspension, disconnect or uncertain elapsed time.
+  // Browser clocks alone cannot measure sleep. Never infer this from a QR.
+  active(): boolean;
   // Bound to the verified offer and connection. The gateway consumes it once.
-  begin(): Promise<Submission>;
+  begin(current: () => boolean): Promise<Submission>;
 }
 
 export interface EnrollmentPrompt {
@@ -63,13 +67,27 @@ export async function prepareEnrollment(
   if (!match || offer.scan !== scan || match[1] !== action || offer.mode !== action || offer.gatewayId.length !== 32) return null;
   const { inviter, machine, expiresAt } = offer;
   const begin = offer.begin.bind(offer);
+  const active = offer.active.bind(offer);
+  const clock = performance.now();
+  const start = Date.now();
+  let dismissed = false;
+  function current() {
+    const now = Date.now();
+    const elapsed = performance.now() - clock;
+    if (now < start || now >= expiresAt || elapsed < 0 || elapsed >= expiresAt - start) dismissed = true;
+    try {
+      if (!dismissed && active() !== true) dismissed = true;
+    } catch {
+      dismissed = true;
+    }
+    return !dismissed;
+  }
   if (!inviter.trim() || !machine.trim() || !Number.isSafeInteger(expiresAt)) return null;
   const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(offer.gatewayId));
   const pin = hex(digest);
-  if (pin !== match[2] || Date.now() >= expiresAt) return null;
+  if (pin !== match[2] || expiresAt - start > 60_000 || !current()) return null;
 
   let open = true;
-  let dismissed = false;
   let qr: string | null = null;
   return Object.freeze({
     mode: action,
@@ -82,19 +100,19 @@ export async function prepareEnrollment(
       qr = null;
     },
     pendingQr() {
-      if (Date.now() >= expiresAt) qr = null;
+      if (!current()) qr = null;
       return qr;
     },
     async join({ enroll, storeLocally }: { enroll: boolean; storeLocally: boolean }) {
       if (!open || enroll !== true || storeLocally !== true) return false;
       open = false;
-      if (Date.now() >= expiresAt) return false;
+      if (!current()) return false;
       // Success means submission only. Approval and access are separate.
       try {
-        const sent = await begin();
-        if (sent.mode !== action || dismissed || Date.now() >= expiresAt) return false;
+        const sent = await begin(current);
+        if (sent.mode !== action || !current()) return false;
         const result = sent.mode === 'person' ? await returnQr(sent) : null;
-        if (dismissed || Date.now() >= expiresAt) return false;
+        if (!current()) return false;
         qr = result;
         return true;
       } catch {

@@ -1,0 +1,117 @@
+// Private, fresh browser enrollment only. The host supplies the audited local
+// module and a pinned channel. Neither comes from the invitation or the peer.
+import { localPair, type LocalSigner } from './browser-identity';
+import { prepareEnrollment, type VerifiedOffer } from './enrollment';
+
+type Evidence = { client: Uint8Array; human: Uint8Array; clientNonce: Uint8Array };
+type Signed = { document: Uint8Array; humanProof: Uint8Array; clientProof: Uint8Array };
+export interface PersonChannel extends Omit<VerifiedOffer, 'begin'> {
+  readonly mode: 'person';
+  readonly gatewayEpoch: number;
+  challenge(publicKeys: Evidence): Promise<Uint8Array>;
+  // Resolve only after acknowledgement of these exact bytes.
+  submit(proofs: Signed): Promise<void>;
+}
+
+function signer(module: WebAssembly.Module, human: boolean): LocalSigner {
+  function call(seeds: Uint8Array, evidence: Uint8Array, document = new Uint8Array()) {
+    let output: Uint8Array<ArrayBuffer> | undefined;
+    function bytes(ptr: number, size: number) {
+      return new Uint8Array((instance.exports.memory as WebAssembly.Memory).buffer, ptr, size);
+    }
+    function copy(ptr: number, size: number, data: Uint8Array) {
+      if (size !== data.length) throw new Error('Invalid input length');
+      bytes(ptr, size).set(data);
+    }
+    function write(ptr: number, size: number) { output = bytes(ptr, size).slice(); }
+    const instance: WebAssembly.Instance = new WebAssembly.Instance(module, { browser: {
+      random(ptr: number, size: number) { crypto.getRandomValues(bytes(ptr, size)); return 1; },
+      read_client(ptr: number, size: number, data: number, len: number) {
+        copy(ptr, size, seeds);
+        copy(data, len, evidence);
+        return 1;
+      },
+      read_document(ptr: number, size: number) { copy(ptr, size, document); return 1; },
+      write_client: write,
+      write_proof: write,
+    } });
+    try {
+      const apply = instance.exports.enrollment as (human: boolean, len: number, size: number) => number;
+      if (!apply(human, evidence.length, document.length)) throw new Error('Local identity mismatch');
+      return output;
+    } finally {
+      new Uint8Array((instance.exports.memory as WebAssembly.Memory).buffer).fill(0);
+    }
+  }
+  return {
+    create: seeds => call(seeds, new Uint8Array())!,
+    verify(seeds, evidence) { call(seeds, evidence); return true; },
+    sign: (seeds, evidence, document) => call(seeds, evidence, new Uint8Array(document))!,
+  };
+}
+
+async function identity(evidence: Uint8Array) {
+  const record: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(evidence));
+  if (!Array.isArray(record) || record.length !== 3 || typeof record[0] !== 'string') throw new Error('Invalid evidence');
+  const [genesis] = record;
+  const bytes = new TextEncoder().encode(`vis:identity:genesis\0${genesis}`);
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+}
+
+// Rebuild the gateway's exact document. No unknown fields, duplicate keys,
+// alternate encodings, different purposes or peer-selected human pins.
+function checkedDocument(raw: Uint8Array, invitation: object, gateway: number[], client: number[], expiry: number) {
+  if (!(raw instanceof Uint8Array) || raw.length > 4096) throw new Error('Invalid challenge');
+  const document = new Uint8Array(raw);
+  const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(document));
+  if (!parsed || typeof parsed !== 'object' || !('issued_at' in parsed) || !('nonce' in parsed) ||
+      typeof parsed.issued_at !== 'number') throw new Error('Invalid challenge');
+  const { issued_at, nonce } = parsed;
+  if (!Number.isSafeInteger(issued_at) || issued_at > Date.now() || issued_at < expiry - 60_000 ||
+      !Array.isArray(nonce) || nonce.length !== 32 || !nonce.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    throw new Error('Invalid challenge window or nonce');
+  }
+  const expected = new TextEncoder().encode(JSON.stringify({
+    action: 'enroll', client, client_invitation: invitation, epoch: 0,
+    expires_at: issued_at + 60_000, gateway, issued_at, nonce,
+  }));
+  if (expected.length !== document.length || expected.some((x, i) => document[i] !== x)) throw new Error('Wrong challenge');
+  return document;
+}
+
+export function prepareBrowserJoin(scan: string, channel: PersonChannel, module: WebAssembly.Module) {
+  const { gatewayEpoch, expiresAt, inviter, machine, mode } = channel;
+  const gatewayId = new Uint8Array(channel.gatewayId);
+  const challenge = channel.challenge.bind(channel);
+  const submit = channel.submit.bind(channel);
+  return prepareEnrollment(scan, 'person', {
+    active: channel.active.bind(channel),
+    scan: channel.scan, gatewayId, expiresAt, inviter, machine, mode,
+    async begin(current) {
+      function check() {
+        if (!current() || !Number.isSafeInteger(gatewayEpoch) || gatewayEpoch < 0) {
+          throw new Error('Inactive invitation');
+        }
+      }
+      check();
+      const pair = await localPair(signer(module, false), signer(module, true));
+      const clientNonce = crypto.getRandomValues(new Uint8Array(32));
+      const [client, human] = await Promise.all([identity(pair.clientEvidence), identity(pair.humanEvidence)]);
+      check();
+      const raw = await challenge({ client: pair.clientEvidence, human: pair.humanEvidence, clientNonce: clientNonce.slice() });
+      check();
+      const document = checkedDocument(raw, {
+        enrollment: {
+          client_nonce: Array.from(clientNonce), client_purpose: 'interactive', gateway_epoch: gatewayEpoch,
+          human, human_epoch: 0, surface: 'browser',
+        },
+        expires_at: expiresAt, link: scan, pinned_human: null,
+      }, Array.from(gatewayId), client, expiresAt);
+      const { humanProof, clientProof } = await pair.sign(document);
+      check();
+      await submit({ document: document.slice(), humanProof: humanProof.slice(), clientProof: clientProof.slice() });
+      check();
+      return { mode: 'person', document, humanProof, clientProof };
+    },
+  });
+}

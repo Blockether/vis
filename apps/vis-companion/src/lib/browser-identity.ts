@@ -19,7 +19,7 @@ interface Wrapped {
   evidence: Uint8Array<ArrayBuffer>;
 }
 
-function access(record?: Wrapped): Promise<unknown> {
+function access(record?: Wrapped & { human?: Wrapped }): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(database, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(table);
@@ -41,9 +41,9 @@ function access(record?: Wrapped): Promise<unknown> {
   });
 }
 
-function parameters(iv: Wrapped['iv']) {
+function parameters(iv: Wrapped['iv'], role: 'client' | 'human') {
   if (!globalThis.isSecureContext || location.origin === 'null') throw new Error('Secure origin required');
-  const additionalData = new TextEncoder().encode(`vis:client:${location.origin}`);
+  const additionalData = new TextEncoder().encode(`vis:${role}:${location.origin}`);
   return { name: 'AES-GCM', iv, additionalData };
 }
 
@@ -51,35 +51,81 @@ function validEvidence(value: unknown): value is Wrapped['evidence'] {
   return value instanceof Uint8Array && value.length > 0 && value.length <= 65536;
 }
 
-export async function enrollClient(backend: ClientBackend): Promise<Uint8Array> {
+type Role = 'client' | 'human';
+
+async function wrap(backend: ClientBackend, role: Role): Promise<Wrapped> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const params = parameters(iv);
+  const params = parameters(iv, role);
   const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const seeds = crypto.getRandomValues(new Uint8Array(64));
   try {
     const evidence = backend.create(seeds);
-    if (!validEvidence(evidence) || !backend.verify(seeds, evidence)) throw new Error('Invalid client');
+    if (!validEvidence(evidence) || !backend.verify(seeds, evidence)) throw new Error('Invalid identity');
     const ciphertext = await crypto.subtle.encrypt(params, key, seeds);
-    await access({ key, iv, ciphertext, evidence });
-    return evidence;
+    return { key, iv, ciphertext, evidence };
   } finally {
     seeds.fill(0);
   }
 }
 
-export async function loadClient(backend: ClientBackend): Promise<Uint8Array | null> {
-  const row = await access();
-  if (row === undefined) return null;
+async function useKey<T>(row: unknown, role: Role, backend: ClientBackend,
+  use: (seeds: Uint8Array, evidence: Wrapped['evidence']) => T): Promise<T> {
   const { key, iv, ciphertext, evidence } = row as Partial<Wrapped>;
   if (!(key instanceof CryptoKey) || key.extractable || key.type !== 'secret' ||
       key.algorithm.name !== 'AES-GCM' || (key.algorithm as AesKeyAlgorithm).length !== 256 ||
       !(iv instanceof Uint8Array) || iv.length !== 12 || !validEvidence(evidence) ||
       !(ciphertext instanceof ArrayBuffer) || ciphertext.byteLength !== 80) throw new Error('Invalid stored client');
-  const seeds = new Uint8Array(await crypto.subtle.decrypt(parameters(iv), key, ciphertext));
+  const seeds = new Uint8Array(await crypto.subtle.decrypt(parameters(iv, role), key, ciphertext));
   try {
     if (!backend.verify(seeds, evidence)) throw new Error('Client proof mismatch');
-    return evidence;
+    return use(seeds, evidence);
   } finally {
     seeds.fill(0);
   }
+}
+
+export async function enrollClient(backend: ClientBackend): Promise<Uint8Array> {
+  const client = await wrap(backend, 'client');
+  await access(client);
+  return client.evidence;
+}
+
+export async function loadClient(backend: ClientBackend): Promise<Uint8Array | null> {
+  const row = await access();
+  return row === undefined ? null : useKey(row, 'client', backend, (_, evidence) => evidence);
+}
+
+export interface LocalSigner extends ClientBackend {
+  sign(seeds: Uint8Array, evidence: Uint8Array, document: Uint8Array): Uint8Array;
+}
+
+// Fresh person only. Never upgrade a client-only row or replace a missing half.
+// A retry reopens the same two identities. No secrets live across a peer call.
+export async function localPair(client: LocalSigner, human: LocalSigner) {
+  let row = await access();
+  if (row === undefined) {
+    await access({ ...await wrap(client, 'client'), human: await wrap(human, 'human') });
+    row = await access();
+  }
+  const person = (row as { human?: Wrapped }).human;
+  if (!person) throw new Error('Missing local person');
+  // Decrypt one identity at a time; wipe its seeds before opening the other.
+  const { clientEvidence, humanEvidence } = await useKey(row, 'client', client, (_, bytes) => bytes)
+    .then(clientEvidence => useKey(person, 'human', human, (_, humanEvidence) => ({ clientEvidence, humanEvidence })));
+  return {
+    clientEvidence: clientEvidence.slice(), humanEvidence: humanEvidence.slice(),
+    async sign(document: Uint8Array) {
+      const current = await access();
+      const owner = (current as { human?: Wrapped }).human;
+      if (!owner) throw new Error('Missing local person');
+      const sign = (backend: LocalSigner, expected: Uint8Array) => (seeds: Uint8Array, evidence: Uint8Array) => {
+        if (expected.length !== evidence.length || expected.some((x, i) => evidence[i] !== x)) throw new Error('Identity changed');
+        return backend.sign(seeds, evidence, document);
+      };
+      return useKey(owner, 'human', human, sign(human, humanEvidence)).then(async humanProof => {
+        const clientProof = await useKey(current, 'client', client, sign(client, clientEvidence));
+        return { humanProof, clientProof };
+      });
+    },
+  };
 }

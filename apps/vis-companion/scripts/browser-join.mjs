@@ -1,0 +1,117 @@
+// Build the browser_join example for wasm32-unknown-unknown in release mode.
+// This is an offline signer test, not a gateway or transport test.
+import assert from 'node:assert/strict';
+import { createHash, verify } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { chromium, webkit } from 'playwright';
+import ts from 'typescript';
+
+const wasm = readFileSync(new URL('../../../target/wasm32-unknown-unknown/release/examples/browser_join.wasm', import.meta.url));
+const scripts = new Map(['browser-join', 'browser-identity', 'enrollment'].map(name => {
+  const source = readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8');
+  return [`/${name}`, ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText];
+}));
+
+// Independently check both components against the public genesis with Node's OpenSSL.
+function check(evidence, proof, document, typ) {
+  const [genesis] = JSON.parse(evidence);
+  const { identity } = JSON.parse(genesis);
+  const envelope = JSON.parse(proof);
+  assert.equal(envelope.payload, Buffer.from(document).toString('base64url'));
+  const keys = [ ['ML-DSA-65', '308207b2300b0609608648016503040312038207a100'], ['Ed25519', '302a300506032b6570032100'] ];
+  const id = createHash('sha256').update('vis:identity:genesis\0').update(genesis).digest();
+  const hash = createHash('sha256').update('vis:jws:ML-DSA-65+Ed25519\0').update(id).update(Buffer.alloc(8));
+  for (const [alg] of keys) hash.update(Buffer.from(identity[alg], 'base64url'));
+  const kid = hash.digest('base64url');
+  assert.equal(envelope.signatures.length, 2);
+  const signatures = new Map(envelope.signatures.map(item => [item.protected, item.signature]));
+  for (const [alg, prefix] of keys) {
+    const header = Buffer.from(JSON.stringify({ alg, kid, typ })).toString('base64url');
+    const signature = signatures.get(header);
+    const key = Buffer.concat([Buffer.from(prefix, 'hex'), Buffer.from(identity[alg], 'base64url')]);
+    assert(verify(null, Buffer.from(`${header}.${envelope.payload}`), { key, type: 'spki', format: 'der' }, Buffer.from(signature, 'base64url')));
+  }
+}
+
+async function exercise(change) {
+  const [{ prepareBrowserJoin }, response] = await Promise.all([import('/browser-join'), fetch('/join.wasm')]);
+  if (!response.ok) throw new Error('Missing local signer');
+  const module = await WebAssembly.compile(await response.arrayBuffer());
+  const enc = new TextEncoder();
+  const text = bytes => new TextDecoder().decode(bytes);
+  const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  const id = evidence => digest(enc.encode(`vis:identity:genesis\0${JSON.parse(text(evidence))[0]}`));
+  const gatewayId = new Uint8Array(32).fill(5);
+  const scan = `vis://invite/person/${(await digest(gatewayId)).map(n => n.toString(16).padStart(2, '0')).join('')}#${'af'.repeat(32)}`;
+  const expiresAt = Date.now() + 59000;
+  let sent, client, human;
+  const prompt = await prepareBrowserJoin(scan, {
+    scan, gatewayId, expiresAt, gatewayEpoch: 1, mode: 'person', inviter: 'Alice', machine: 'Home',
+    active: () => true,
+    async challenge(keys) {
+      client = text(keys.client);
+      human = text(keys.human);
+      const issued_at = Date.now();
+      const enrollment = { client_nonce: [...keys.clientNonce], client_purpose: 'interactive', gateway_epoch: 1,
+        human: await id(keys.human), human_epoch: 0, surface: 'browser' };
+      const document = { action: 'enroll', client: await id(keys.client),
+        client_invitation: { enrollment, expires_at: expiresAt, link: scan, pinned_human: null },
+        epoch: 0, expires_at: issued_at + 60000, gateway: [...gatewayId], issued_at, nonce: Array(32).fill(3) };
+      if (change === 'role') enrollment.client_purpose = 'service';
+      if (change === 'nonce') enrollment.client_nonce[0] ^= 1;
+      if (change === 'pin') document.gateway[0] ^= 1;
+      if (change === 'link') document.client_invitation.link += 'x';
+      if (change === 'human') enrollment.human = document.client;
+      if (change === 'client') document.client = enrollment.human;
+      if (change === 'epoch') enrollment.gateway_epoch++;
+      if (change === 'expiry') document.expires_at++;
+      if (change === 'surface') enrollment.surface = 'native';
+      if (change === 'dismiss') prompt.dismiss();
+      return enc.encode(JSON.stringify(document) + (change === 'space' ? ' ' : ''));
+    },
+    async submit({ document, humanProof, clientProof }) {
+      sent = { document: text(document), humanProof: text(humanProof), clientProof: text(clientProof) };
+      if (change === 'refuse') throw new Error('Rejected');
+    },
+  }, module);
+  const ok = await prompt.join({ enroll: true, storeLocally: change !== 'consent' });
+  return { ok, sent, human, client, qr: prompt.pendingQr() };
+}
+
+for (const engine of [chromium, webkit]) {
+  const browser = await engine.launch();
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    const unexpected = [];
+    await page.route('**/*', route => {
+      const { origin, pathname } = new URL(route.request().url());
+      if (origin === 'https://join.invalid') {
+        if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
+        if (scripts.has(pathname)) return route.fulfill({ contentType: 'text/javascript', body: scripts.get(pathname) });
+        if (pathname === '/join.wasm') return route.fulfill({ contentType: 'application/wasm', body: wasm });
+      }
+      unexpected.push(pathname);
+      return route.abort();
+    });
+    await page.goto('https://join.invalid/');
+    assert.equal((await page.evaluate(exercise, 'consent')).client, undefined);
+    const first = await page.evaluate(exercise, 'valid');
+    assert(first.ok);
+    assert.match(first.qr, /^vis:\/\/applicant#[a-f0-9]{64}$/);
+    check(first.client, first.sent.clientProof, first.sent.document, 'vis-client-proof+jws');
+    check(first.human, first.sent.humanProof, first.sent.document, 'vis-client-enrollment+jws');
+    await page.reload();
+    for (const change of ['role', 'nonce', 'pin', 'link', 'human', 'client', 'epoch', 'expiry', 'surface', 'dismiss', 'space', 'refuse']) {
+      const result = await page.evaluate(exercise, change);
+      assert.equal(result.ok, false, change);
+      assert.equal(result.qr, null);
+      assert.equal(Boolean(result.sent), change === 'refuse');
+      assert.equal(result.client, first.client);
+      assert.equal(result.human, first.human);
+    }
+    assert.deepEqual(unexpected, []);
+    console.log(`${engine.name()}: both hybrid signatures, reload and refusal checks passed`);
+  } finally {
+    await browser.close();
+  }
+}

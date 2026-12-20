@@ -64,6 +64,7 @@ async function probe(engine) {
       const offer = {
         mode: 'person', scan: data.scan, gatewayId: new Uint8Array(data.gatewayId),
         inviter: 'Owner', machine: 'Test', expiresAt: data.expiresAt,
+        active: () => Date.now() < data.expiresAt,
         async begin() {
           return {
             mode: 'person', document: new Uint8Array(data.document),

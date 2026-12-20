@@ -13,6 +13,7 @@ function offer(mode: VerifiedOffer['mode'] = 'person') {
   return {
     scan: `vis://invite/${mode}/${pin}#${nonce}`,
     gatewayId, mode, inviter: 'Alice', machine: 'Studio', expiresAt: Date.now() + 60_000,
+    active: () => true,
     begin: vi.fn<VerifiedOffer['begin']>(async () => mode === 'device' ? { mode } : {
       mode, document: Uint8Array.of(1), humanProof: Uint8Array.of(2), clientProof: Uint8Array.of(3),
     }),
@@ -22,6 +23,29 @@ function offer(mode: VerifiedOffer['mode'] = 'person') {
 afterEach(() => vi.restoreAllMocks());
 
 describe('private enrollment entry', () => {
+  it('discards the QR when channel freshness is lost during sleep', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(100_000);
+    vi.spyOn(performance, 'now').mockReturnValue(5);
+    const remote = { ...offer(), active: vi.fn(() => true) };
+    const prompt = await prepareEnrollment(remote.scan, 'person', remote);
+    expect(await prompt!.join(consent)).toBe(true);
+    remote.active.mockReturnValue(false);
+    expect(prompt!.pendingQr()).toBeNull();
+    remote.active.mockReturnValue(true);
+    expect(prompt!.pendingQr()).toBeNull();
+  });
+
+  it('expires the return QR even when the wall clock stalls', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(100_000);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(5);
+    const remote = offer();
+    const prompt = await prepareEnrollment(remote.scan, 'person', remote);
+    expect(await prompt!.join(consent)).toBe(true);
+    expect(prompt!.pendingQr()).not.toBeNull();
+    clock.mockReturnValue(60_005);
+    expect(prompt!.pendingQr()).toBeNull();
+  });
+
   it.each(['person', 'device'] as const)('keeps %s invitations separate from ordinary pairing', async mode => {
     const remote = offer(mode);
     expect(parsePairing(remote.scan)).toBeNull();
