@@ -82,7 +82,18 @@ fn review(p: &Parties<'_>, db: &Host) -> (Review, Head) {
 #[test]
 #[ignore = "requires Companion dependencies and Playwright Chromium and WebKit"]
 fn companion_return_qr() {
-    use std::process::{Command, Stdio};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
+    fn modules(payload: &str) -> Vec<bool> {
+        qrcode::QrCode::new(payload.as_bytes())
+            .unwrap()
+            .to_colors()
+            .into_iter()
+            .map(|color| color == qrcode::Color::Dark)
+            .collect()
+    }
     let cwd = std::env::current_dir().unwrap();
     let root = cwd
         .ancestors()
@@ -98,7 +109,7 @@ fn companion_return_qr() {
         let (human, client) = proofs(p, &claim);
         let signed: serde_json::Value = serde_json::from_slice(claim.document().unwrap()).unwrap();
         let fixture = serde_json::json!({
-            "gatewayId": p.gateway.id().as_bytes(), "scan": scan,
+            "gatewayId": p.gateway.id().as_bytes(), "scan": scan, "modules": modules(&scan),
             "document": claim.document().unwrap(), "humanProof": human, "clientProof": client,
             "expiresAt": signed["client_invitation"]["expires_at"],
         });
@@ -110,11 +121,18 @@ fn companion_return_qr() {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        serde_json::to_writer(child.stdin.take().unwrap(), &fixture).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success());
-        let qr = std::str::from_utf8(&output.stdout).unwrap();
-        let review = offer.scan(pending, qr, db).unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+        writeln!(input, "{fixture}").unwrap();
+        // Encode the actual browser result, not a second copy of the expected payload.
+        let payload = output.next().unwrap().unwrap();
+        writeln!(input, "{}", serde_json::json!(modules(&payload))).unwrap();
+        drop(input);
+        let decoded = output.next().unwrap().unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(sha256(decoded.as_bytes()), sha256(payload.as_bytes()));
+        let review = offer.scan(pending, &decoded, db).unwrap();
+
         review.preview(p, db, &open()).unwrap();
         assert!(db.rows.is_empty());
     });
