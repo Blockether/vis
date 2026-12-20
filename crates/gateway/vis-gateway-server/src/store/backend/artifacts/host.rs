@@ -1,6 +1,6 @@
 //! Private, synchronous host adapter. A client proof authenticates a key, not
 //! a session owner. Only the host can supply the reviewed ownership records.
-mod policy;
+pub(in crate::store) mod policy;
 use super::{message::Binding, *};
 use crate::client_proof::{
     authority::{Client, Interactive},
@@ -69,6 +69,7 @@ impl Roster {
 
 /// The host pins both generations when it verifies the assignment. Reassignment
 /// requires removing and re-admitting the session, not editing its owner in place.
+#[derive(Clone, Copy)]
 pub(in crate::store) struct Ownership<'a> {
     pub space: &'a SpaceId,
     pub owner: HumanId,
@@ -97,15 +98,14 @@ impl Attachments<'_> {
         &mut self,
         current: &'a dyn Fn() -> bool,
         (id, access): (&'a str, Access<'_>),
-    ) -> Result<message::Session<'a>> {
+    ) -> Result<(message::Session<'a>, NonZeroU64)> {
         let mut session = message::Session {
             id,
             current,
             request: self.0.admit(access)?,
         };
         let incarnation = self.0.bind(&mut session)?;
-        self.0.grants.extend(self.1.select(&session, incarnation));
-        Ok(session)
+        Ok((session, incarnation))
     }
 
     fn caller(client: &Interactive<'_>, access: &Access<'_>) -> Result<()> {
@@ -134,9 +134,13 @@ impl Attachments<'_> {
         use vis_store::CouncilStore;
         Self::caller(client, &author.1)?;
         let current = || client.current();
-        let mut author = self.admit(&current, author)?;
-        let mut recipient = self.admit(&current, recipient)?;
+        let (mut author, sender) = self.admit(&current, author)?;
+        let (mut recipient, receiver) = self.admit(&current, recipient)?;
         let descriptor = snapshot.descriptor();
+        self.0.grants.extend(
+            self.1
+                .pair((&author, sender), (&recipient, receiver), descriptor)?,
+        );
         let deadline = self
             .0
             .prepare(&mut author, &mut recipient, &mut entry, descriptor)?;
@@ -167,7 +171,8 @@ impl Attachments<'_> {
     ) -> Result<()> {
         Self::caller(client, &reader.1)?;
         let current = || client.current();
-        let reader = self.admit(&current, reader)?;
+        let (reader, incarnation) = self.admit(&current, reader)?;
+        self.0.grants.extend(self.1.reads(&reader, incarnation));
         self.0.read_attachment(council, reader, entry, deliver)
     }
 }

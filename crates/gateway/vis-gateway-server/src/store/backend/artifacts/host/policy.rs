@@ -2,68 +2,120 @@
 //! No recovery from messages, stored bytes, or space membership after restart.
 use super::*;
 
+/// A host review of one selected snapshot. Never construct from request fields.
+/// The publisher must have source access; the reader gets only the immutable copy.
+pub(in crate::store) struct Review<'a> {
+    pub author: &'a Ownership<'a>,
+    pub reader: &'a Ownership<'a>,
+    pub snapshot: &'a Snapshot,
+    pub source_read_until: u64,
+    pub publish_until: u64,
+    pub fetch_until: u64,
+}
+
 struct Approval {
     session: String,
     incarnation: NonZeroU64,
     grant: Grant,
 }
 
+impl Approval {
+    fn matches(&self, session: &message::Session<'_>, incarnation: NonZeroU64) -> bool {
+        let g = &self.grant;
+        self.session == session.id
+            && self.incarnation == incarnation
+            && g.subject == session.request.subject
+            && g.scope == session.request.scope
+            && g.membership == session.request.membership
+            && g.action == session.request.allowed
+            && live(g.expires_at)
+    }
+}
+
+struct Share {
+    publish: Approval,
+    fetch: Approval,
+}
+
 #[derive(Default)]
-pub(in crate::store) struct Policy(Vec<Approval>);
+pub(in crate::store) struct Policy(Vec<Share>);
 
 impl Policy {
-    /// Accept only host decisions, never wire input. Failure clears prior authority.
+    /// Replace the complete local policy. An invalid review clears old approvals.
     pub(in crate::store) fn replace<'a>(
         &mut self,
         host: &Genesis,
-        decisions: impl IntoIterator<Item = (&'a Ownership<'a>, Grant)>,
+        reviews: impl IntoIterator<Item = Review<'a>>,
     ) -> Result<()> {
         self.0.clear();
         let gateway = identity(host.id());
         let mut next = Vec::new();
-        for (row, mut grant) in decisions {
-            let session = row.session.local_id(host).map_err(|_| denied())?;
-            let (audience, publisher) = grant.descriptor.publisher();
-            if host.kind() != Kind::Gateway
-                || audience != gateway
-                || grant.scope != row.space.as_str()
-                || grant.subject != identity(row.owner.id())
-                || grant.membership != row.membership
-                || grant.action == Action::List
-                || (grant.action == Action::Publish && publisher != grant.subject)
+        for review in reviews {
+            let descriptor = review.snapshot.descriptor();
+            let (audience, publisher) = descriptor.publisher();
+            if audience != gateway
+                || publisher != identity(review.author.owner.id())
+                || review.author.space != review.reader.space
+                || review.author.session == review.reader.session
             {
                 return Err(denied());
             }
-            grant.expires_at = grant.expires_at.min(row.expires_at);
-            if grant.source_read && live(grant.expires_at) {
-                next.push(Approval {
-                    session: session.into(),
+            let approve = |row: &Ownership<'_>, action, deadline: u64| -> Result<Approval> {
+                Ok(Approval {
+                    session: row.session.local_id(host).map_err(|_| denied())?.into(),
                     incarnation: row.incarnation,
-                    grant,
-                });
+                    grant: Grant {
+                        subject: identity(row.owner.id()),
+                        scope: row.space.as_str().into(),
+                        membership: row.membership,
+                        descriptor: descriptor.clone(),
+                        source_read: true,
+                        action,
+                        expires_at: deadline.min(row.expires_at),
+                    },
+                })
+            };
+            let publish = approve(
+                review.author,
+                Action::Publish,
+                review.source_read_until.min(review.publish_until),
+            )?;
+            let fetch = approve(review.reader, Action::Fetch, review.fetch_until)?;
+            if live(fetch.grant.expires_at) {
+                next.push(Share { publish, fetch });
             }
         }
         self.0 = next;
         Ok(())
     }
 
-    pub(super) fn select(
+    /// Never combine the live halves of two different shares.
+    pub(super) fn pair(
         &self,
-        session: &message::Session<'_>,
+        author: (&message::Session<'_>, NonZeroU64),
+        reader: (&message::Session<'_>, NonZeroU64),
+        descriptor: &Descriptor,
+    ) -> Result<[Grant; 2]> {
+        let share = self
+            .0
+            .iter()
+            .find(|s| {
+                &s.publish.grant.descriptor == descriptor
+                    && s.publish.matches(author.0, author.1)
+                    && s.fetch.matches(reader.0, reader.1)
+            })
+            .ok_or_else(denied)?;
+        Ok([share.publish.grant.clone(), share.fetch.grant.clone()])
+    }
+
+    pub(super) fn reads(
+        &self,
+        reader: &message::Session<'_>,
         incarnation: NonZeroU64,
     ) -> impl Iterator<Item = Grant> {
         self.0
             .iter()
-            .filter(move |approval| {
-                let g = &approval.grant;
-                approval.session == session.id
-                    && approval.incarnation == incarnation
-                    && g.subject == session.request.subject
-                    && g.scope == session.request.scope
-                    && g.membership == session.request.membership
-                    && g.action == session.request.allowed
-                    && live(g.expires_at)
-            })
-            .map(|approval| approval.grant.clone())
+            .filter(move |s| s.fetch.matches(reader, incarnation))
+            .map(|s| s.fetch.grant.clone())
     }
 }

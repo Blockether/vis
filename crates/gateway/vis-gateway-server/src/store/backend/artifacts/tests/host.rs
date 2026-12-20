@@ -1,5 +1,5 @@
 use super::super::{
-    host::{Assigned, Ownership, Policy, Roster, identity as key},
+    host::{Assigned, Ownership, Policy, Roster, identity as key, policy::Review},
     message::Session,
 };
 use super::*;
@@ -155,22 +155,16 @@ fn check_clients(
         let snapshot =
             Snapshot::first(&gateway, publish.actor, "notes", "text/plain", b"shared").unwrap();
         let d = snapshot.descriptor();
-        let sender_grant = || Grant {
-            scope: scope.into(),
-            ..grant(&author, Publish, d)
-        };
-        let reader_grant = || Grant {
-            scope: scope.into(),
-            membership: n(2),
-            ..grant(&recipient, Fetch, d)
+        let review = |author, reader| Review {
+            author,
+            reader,
+            snapshot: &snapshot,
+            source_read_until: u64::MAX,
+            publish_until: u64::MAX,
+            fetch_until: u64::MAX,
         };
         let mut policy = Policy::default();
-        policy
-            .replace(
-                &host,
-                [(&rows[0], sender_grant()), (&rows[1], reader_grant())],
-            )
-            .unwrap();
+        policy.replace(&host, [review(&rows[0], &rows[1])]).unwrap();
         let grants = || Ok(&policy);
         let receiver = |db: &Archive| Session {
             current: &|| true,
@@ -178,14 +172,18 @@ fn check_clients(
             request: db.admit(access(&recipient, 2, Fetch)).unwrap(),
         };
         // Both humans are members, but the author does not own the receiving session.
-        rows[1].owner = owner;
-        rows[1].membership = n(1);
+        let wrong = [
+            rows[0],
+            Ownership {
+                owner,
+                membership: n(1),
+                ..rows[1]
+            },
+        ];
         assert!(
-            db.with_sessions(&host, &mut spaces, &rows, grants, |_| Ok(()))
+            db.with_sessions(&host, &mut spaces, &wrong, grants, |_| Ok(()))
                 .is_err()
         );
-        rows[1].owner = reader;
-        rows[1].membership = n(2);
         let send = |db: &mut Archive, spaces: &mut Spaces, policy: &Policy, client| {
             db.dispatch(
                 clients.client(client),
@@ -219,18 +217,40 @@ fn check_clients(
             incarnation: n(1),
             ..rows[1]
         };
-        stale
+        stale.replace(&host, [review(&rows[0], &previous)]).unwrap();
+        assert!(send(&mut db, &mut spaces, &stale, 0).is_err());
+        // Neither reviewed pair matches both current incarnations.
+        let old_sender = Ownership {
+            incarnation: n(1),
+            ..rows[0]
+        };
+        let mut crossed = Policy::default();
+        crossed
             .replace(
                 &host,
-                [(&rows[0], sender_grant()), (&previous, reader_grant())],
+                [review(&rows[0], &previous), review(&old_sender, &rows[1])],
             )
             .unwrap();
-        assert!(send(&mut db, &mut spaces, &stale, 0).is_err());
-        let mut sender_only = Policy::default();
-        sender_only
-            .replace(&host, [(&rows[0], sender_grant())])
-            .unwrap();
-        assert!(send(&mut db, &mut spaces, &sender_only, 0).is_err());
+        assert!(send(&mut db, &mut spaces, &crossed, 0).is_err());
+        for (source_read_until, publish_until, fetch_until) in [
+            (0, u64::MAX, u64::MAX),
+            (u64::MAX, 0, u64::MAX),
+            (u64::MAX, u64::MAX, 0),
+        ] {
+            let mut partial = Policy::default();
+            partial
+                .replace(
+                    &host,
+                    [Review {
+                        source_read_until,
+                        publish_until,
+                        fetch_until,
+                        ..review(&rows[0], &rows[1])
+                    }],
+                )
+                .unwrap();
+            assert!(send(&mut db, &mut spaces, &partial, 0).is_err());
+        }
         assert!(send(&mut db, &mut spaces, &policy, 1).is_err());
         assert!(!db.db.contains(revision(scope, d)).unwrap());
         let id = send(&mut db, &mut spaces, &policy, 0).unwrap();
@@ -265,13 +285,22 @@ fn check_clients(
         assert_eq!(out.take().as_deref(), Some(snapshot.bytes()));
         let mut restricted = Policy::default();
         restricted
-            .replace(&host, [(&rows[1], reader_grant())])
+            .replace(
+                &host,
+                [Review {
+                    source_read_until: 0,
+                    publish_until: 0,
+                    ..review(&rows[0], &rows[1])
+                }],
+            )
             .unwrap();
+        read(1, &to, &restricted, &mut out).unwrap();
+        assert_eq!(out.take().as_deref(), Some(snapshot.bytes()));
         assert!(
             restricted
                 .replace(
                     &host,
-                    [(&rows[1], reader_grant()), (&rows[0], reader_grant())]
+                    [review(&rows[0], &rows[1]), review(&rows[1], &rows[0])]
                 )
                 .is_err()
         );
