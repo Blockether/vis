@@ -38,6 +38,13 @@ fn threads() -> usize {
 
 pub(crate) struct Model(vis_inference_c::Model);
 
+pub(crate) enum Language<'a> {
+    /// Decode in auto mode and use the session language only for retries.
+    Hint(&'a str),
+    /// Use the caller's language for every window and retry.
+    Selected(&'a str),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Final<'a> {
     pub(crate) lexicon: &'a crate::lexicon::Lexicon,
@@ -108,10 +115,15 @@ impl Model {
         pcm: Recording<'_>,
         windows: &[std::ops::Range<usize>],
         context: Final<'_>,
-        hint: Option<&str>,
+        language: Option<Language<'_>>,
         report: &mut impl FnMut(u32),
     ) -> Result<AsrResult, String> {
-        self.0.set_language(None).map_err(failed)?;
+        let (selected, hint) = match language {
+            Some(Language::Selected(code)) => (Some(code), None),
+            Some(Language::Hint(code)) => (None, Some(code)),
+            None => (None, None),
+        };
+        self.0.set_language(selected).map_err(failed)?;
         let mut opening = true;
         decode(
             pcm,

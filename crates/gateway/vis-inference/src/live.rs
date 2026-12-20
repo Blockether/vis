@@ -218,7 +218,7 @@ impl Transcriber {
         pcm: asr::Recording<'_>,
         windows: &[std::ops::Range<usize>],
         context: asr::Final<'_>,
-        hint: Option<&str>,
+        language: Option<asr::Language<'_>>,
         progress: &mut impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         let mut state = self.state.lock().map_err(|_| "The ASR worker failed")?;
@@ -227,7 +227,7 @@ impl Transcriber {
         }
         let result = state
             .model(&self.assets)?
-            .batch(pcm, windows, context, hint, progress);
+            .batch(pcm, windows, context, language, progress);
         state.used = Some(Instant::now());
         result
     }
@@ -372,7 +372,7 @@ fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
     };
     let asr = Transcriber::open(&dir).unwrap();
     let speech = vis_inference_c::read_wav(&wav).unwrap();
-    let first = asr.transcribe(&speech, |_| {}).unwrap();
+    let first = asr.transcribe(&speech, None, |_| {}).unwrap();
     assert!(!first.words.is_empty());
 
     let lexicon = crate::lexicon::Lexicon::default();
@@ -384,11 +384,11 @@ fn file_transcription_respects_the_live_stream_and_resets_between_recordings() {
     .unwrap();
     let silence = vec![0.; asr::RATE as usize];
     assert_eq!(
-        asr.transcribe(&silence, |_| {}).unwrap_err(),
+        asr.transcribe(&silence, None, |_| {}).unwrap_err(),
         "Local ASR stream is busy"
     );
     live(LiveWork::Abort).unwrap();
-    let second = asr.transcribe(&silence, |_| {}).unwrap();
+    let second = asr.transcribe(&silence, None, |_| {}).unwrap();
     assert!(second.words.is_empty());
     assert_eq!(second.speech_spans_ms, Some(vec![]));
 }

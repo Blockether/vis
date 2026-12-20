@@ -105,7 +105,7 @@ impl Worker {
             crate::asr::Recording::Pcm(pcm),
             preserve_audio,
             &self.lexicon,
-            hint.as_deref(),
+            hint.as_deref().map(crate::asr::Language::Hint),
             progress,
         )
     }

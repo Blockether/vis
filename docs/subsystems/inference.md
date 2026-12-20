@@ -21,8 +21,10 @@ ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gate
 ## Offline transcription with vis-transcribe
 
 ```sh
-vis-transcribe transcribe --models-dir "$models" --input mic.wav --input system.wav
+vis-transcribe transcribe --models-dir "$models" --language pl --input mic.wav --input system.wav
 ```
+
+Use `--language pl` for a Polish conversation. The selected language applies to every input, including short replies and retries. Omit the option or pass `--language auto` for automatic detection. An unsupported code returns `unsupported_language` with the list of accepted codes before the CLI loads the models.
 
 The CLI loads the models once and reads each 16 kHz WAV in input order. It writes one JSON event per line to stdout. After the `progress` events, a single `result` contains two arrays, `segments` and `words`. Both use `input_index` starting at zero, `text`, `start_ms` and `end_ms`. A word includes `confidence` only when the model supplies it. Silence produces no entries and keeps its input index. If any input fails, the CLI emits an `error` and exits with a nonzero status without returning a partial transcript.
 

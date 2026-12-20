@@ -1,11 +1,12 @@
 use serde_json::{Value, json};
 use std::{env, ffi::OsString, path::Path, process::ExitCode};
+use vis_gateway_core::ports::ASR_LANGUAGES;
 use vis_inference::{AsrResult, Transcriber};
 
 const USAGE: &str = "Usage:
   vis-transcribe status --models-dir DIR
   vis-transcribe install --models-dir DIR
-  vis-transcribe transcribe --models-dir DIR --input A.wav [--input B.wav ...]";
+  vis-transcribe transcribe --models-dir DIR [--language CODE] --input A.wav [--input B.wav ...]";
 
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -29,17 +30,31 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
     let usage = || error("invalid_arguments", USAGE);
     let (command, options) = args.split_first().ok_or_else(usage)?;
     let mut models_dir = None;
+    let mut language = None;
     let mut inputs = Vec::new();
     for pair in options.chunks(2) {
-        let [flag, path] = pair else {
+        let [flag, value] = pair else {
             return Err(usage());
         };
-        if path.is_empty() || path.as_encoded_bytes().starts_with(b"--") {
+        if value.is_empty() || value.as_encoded_bytes().starts_with(b"--") {
             return Err(usage());
         }
         match flag.to_str() {
-            Some("--models-dir") if models_dir.is_none() => models_dir = Some(Path::new(path)),
-            Some("--input") => inputs.push(Path::new(path)),
+            Some("--models-dir") if models_dir.is_none() => models_dir = Some(Path::new(value)),
+            Some("--input") => inputs.push(Path::new(value)),
+            Some("--language") if command == "transcribe" && language.is_none() => {
+                let code = value.to_str().ok_or_else(usage)?;
+                if code != "auto" && !ASR_LANGUAGES.contains(&code) {
+                    return Err(error(
+                        "unsupported_language",
+                        &format!(
+                            "Use auto or one of these language codes: {}",
+                            ASR_LANGUAGES.join(", ")
+                        ),
+                    ));
+                }
+                language = Some(code);
+            }
             _ => return Err(usage()),
         }
     }
@@ -56,7 +71,9 @@ fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
             .map_err(|_| error("install_failed", "Could not install the speech models"))?;
             Ok(status(dir))
         }
-        Some("transcribe") if !inputs.is_empty() => transcribe(dir, &inputs, emit),
+        Some("transcribe") if !inputs.is_empty() => {
+            transcribe(dir, &inputs, language.filter(|code| *code != "auto"), emit)
+        }
         _ => Err(usage()),
     }
 }
@@ -70,7 +87,12 @@ fn status(dir: &Path) -> Value {
     })
 }
 
-fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
+fn transcribe(
+    dir: &Path,
+    inputs: &[&Path],
+    language: Option<&str>,
+    mut emit: impl FnMut(Value),
+) -> Result<Value, Value> {
     let transcriber = Transcriber::open(dir).map_err(|_| {
         let models = Transcriber::status(dir);
         if models.asr && models.vad {
@@ -102,7 +124,7 @@ fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Resu
             return Err(failure("invalid_wav", "The WAV contains no samples"));
         }
         let row = transcriber
-            .transcribe_wav(wav, &mut progress)
+            .transcribe_wav(wav, language, &mut progress)
             .map_err(|_| failure("transcription_failed", "Could not transcribe the recording"))?;
         result.append(index, row);
         progress(100);

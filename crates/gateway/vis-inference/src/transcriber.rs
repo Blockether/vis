@@ -126,17 +126,18 @@ impl Transcriber {
         Ok(transcriber)
     }
 
-    /// Decode mono 16 kHz samples. Progress is a percentage and segment times are in seconds.
+    /// Decode mono 16 kHz samples. Pass None for automatic language detection.
     pub fn transcribe(
         &self,
         pcm: &[f32],
+        language: Option<&str>,
         mut progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         self.transcribe_with(
             asr::Recording::Pcm(pcm),
             false,
             &Lexicon::default(),
-            None,
+            language.map(asr::Language::Selected),
             &mut progress,
         )
     }
@@ -145,13 +146,14 @@ impl Transcriber {
     pub fn transcribe_wav(
         &self,
         wav: vis_inference_c::Wav,
+        language: Option<&str>,
         mut progress: impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         self.transcribe_with(
             asr::Recording::Wav(wav),
             false,
             &Lexicon::default(),
-            None,
+            language.map(asr::Language::Selected),
             &mut progress,
         )
     }
@@ -161,7 +163,7 @@ impl Transcriber {
         mut pcm: asr::Recording<'_>,
         preserve_audio: bool,
         lexicon: &Lexicon,
-        hint: Option<&str>,
+        language: Option<asr::Language<'_>>,
         progress: &mut impl FnMut(u32),
     ) -> Result<AsrResult, String> {
         let detector = self.vad_model()?;
@@ -180,7 +182,7 @@ impl Transcriber {
                 lexicon,
                 speech: &|part| Regions::detect(&detector.0.model, part).unwrap_or_default(),
             },
-            hint,
+            language,
             &mut |percent| progress(detected + (100 - detected) * percent / 100),
         )?;
         row.speech_spans_ms = Some(regions.intervals());
