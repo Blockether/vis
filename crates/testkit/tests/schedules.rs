@@ -44,6 +44,44 @@ fn replay(
     restored.check(execute)
 }
 
+// Check the step orders separately from the outcomes. A duplicate valid
+// trace would pass replay while silently dropping another interleaving.
+#[test]
+fn shared_schedules_cover_each_legal_order_once() {
+    let admission = ADMISSION.map(|trace| trace.map(|(step, _)| step));
+    // Choose A's two slots. B takes the remaining slots in order.
+    for read in 0..3 {
+        for commit in read + 1..4 {
+            let mut b = [ReadB, CommitB].into_iter();
+            let order = std::array::from_fn(|i| {
+                if i == read {
+                    ReadA
+                } else if i == commit {
+                    CommitA
+                } else {
+                    b.next().unwrap()
+                }
+            });
+            assert_eq!(
+                admission.iter().filter(|&&s| s == order).count(),
+                1,
+                "{order:?}"
+            );
+        }
+    }
+
+    let revocation = REVOCATION.map(|trace| trace.map(|(step, _)| step));
+    for slot in 0..4 {
+        let mut order = [Queue, Dispatch, Finish, Revoke];
+        order[slot..].rotate_right(1);
+        assert_eq!(
+            revocation.iter().filter(|&&s| s == order).count(),
+            1,
+            "{order:?}"
+        );
+    }
+}
+
 // A and B each read once then attempt one atomic commit. The mutant trusts
 // the earlier read even if another transaction has since spent the invite.
 fn redeem(recheck: bool) -> impl FnMut(Step) -> Outcome {
