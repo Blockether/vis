@@ -427,43 +427,8 @@ class PosixRefusesWindowsOptionsTest(unittest.TestCase):
                 processes.ShellPopen(["prog"], **kwargs)
 
 
-class FileHintTest(unittest.TestCase):
-    def test_file_commands_get_the_hint(self):
-        for command in (
-            "cat src/lib.rs",
-            "sed -n '1,80p' src/lib.rs",
-            "sed -i 's/a/b/' src/lib.rs",
-            "sed -E -i 's/a/b/' src/lib.rs",
-            "cd ~/vis && rg -n 'fn main' crates",
-            "cd ~/vis && grep -rn 'fn main' crates | head -40",
-            "ls -R crates/lang | head -60",
-            "find src -name '*.rs'",
-            "f=src/lib.rs\ngrep -nE 'fn |struct' \"$f\"",
-            "awk 'NR>=40 && NR<=90' src/lib.rs",
-            "wc -l src/*.rs",
-            "git status; cat <<'EOF' > notes.md",
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(processes.file_hint(command), processes.FILE_HINT)
-
-    def test_git_cargo_and_filters_get_no_hint(self):
-        for command in (
-            "git fetch -q && git status --short",
-            "cargo test -p vis-engine",
-            "git log --oneline | rg fix",
-            "cargo test 2>&1 | grep FAILED | head",
-            "git ls-files | wc -l",
-            "grep-helper src",
-            "echo 'test; grep not a command'",
-            "sed 's/a/b/'",
-            "git grep -n cat",
-            "concatenate",
-            None,
-        ):
-            with self.subTest(command=command):
-                self.assertIsNone(processes.file_hint(command))
-
-    def test_shell_prints_the_hint_once_per_block(self):
+class ShellOutputTest(unittest.TestCase):
+    def test_shell_does_not_add_output_for_file_commands(self):
         shell = processes.Shell()
 
         async def block():
@@ -476,7 +441,4 @@ class FileHintTest(unittest.TestCase):
         ):
             for _ in range(2):
                 asyncio.run(block())
-                printed.assert_called_once_with(processes.FILE_HINT)
-                printed.reset_mock()
-        self.assertIn("await grep(", processes.FILE_HINT)
-        self.assertIn("await ls(", processes.FILE_HINT)
+                printed.assert_not_called()
