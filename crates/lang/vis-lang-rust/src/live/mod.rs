@@ -1,4 +1,4 @@
-//! Experimental persistent macOS driver. Only for local trusted-code tests.
+//! Persistent driver for trusted Rust code. Each session owns a child process.
 use crate::wire::{Reply, Request};
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use std::{
@@ -24,7 +24,64 @@ struct Cell {
     statements: String,
     tail: String,
     names: Names,
+    closures: BTreeMap<String, (usize, &'static str)>,
 }
+// A closure has a distinct anonymous type in every compilation. Store its
+// original instance behind the strongest callable interface rustc accepts.
+fn closure_arity(words: &[&str]) -> Option<usize> {
+    let args = match words {
+        ["let", "mut", _, "=", rest @ ..] | ["let", _, "=", rest @ ..] => rest,
+        _ => return None,
+    };
+    let args = args
+        .strip_prefix(&["move"])
+        .unwrap_or(args)
+        .strip_prefix(&["|"])?;
+    let (mut depth, mut count, mut pending) = (0, 0, false);
+    for &word in args {
+        match word {
+            "|" if depth == 0 => return Some(count + usize::from(pending)),
+            "," if depth == 0 => {
+                count += 1;
+                pending = false;
+                continue;
+            }
+            "(" | "[" | "{" | "<" => depth += 1,
+            ")" | "]" | "}" | ">" if depth > 0 => depth -= 1,
+            _ => {}
+        }
+        pending = true;
+    }
+    None
+}
+
+impl Cell {
+    fn saved_closures(&self, skip: &BTreeSet<String>) -> String {
+        let mut out = String::new();
+        for (name, (arity, kind)) in &self.closures {
+            if skip.contains(name) {
+                continue;
+            }
+            let args = vec!["_"; *arity].join(",");
+            let prefix = if self.names[name] { "mut " } else { "" };
+            out += &format!("let {prefix}{name}=Box::new({name}) as Box<dyn {kind}({args})->_>;\n");
+        }
+        out
+    }
+
+    fn retry_closure(&mut self, name: &str) -> bool {
+        let Some((_, kind)) = self.closures.get_mut(name) else {
+            return false;
+        };
+        *kind = match *kind {
+            "Fn" => "FnMut",
+            "FnMut" => "FnOnce",
+            _ => return false,
+        };
+        true
+    }
+}
+
 fn parse(code: &str) -> Cell {
     let mut c = Cell::default();
     let mut offset = 0;
@@ -110,6 +167,10 @@ fn parse(code: &str) -> Cell {
                         && w != "ref"
                         && w.starts_with(|ch: char| ch.is_lowercase() || ch == '_')
                     {
+                        c.closures.remove(w);
+                        if let Some(arity) = closure_arity(&words) {
+                            c.closures.insert(w.into(), (arity, "Fn"));
+                        }
                         c.names.insert(w.into(), mutable);
                         mutable = false;
                     }
@@ -174,12 +235,15 @@ impl Engine {
         if self.child.is_some() {
             return Ok(());
         }
-        let exe = self.dir.join("worker");
+        let exe = self
+            .dir
+            .join(format!("worker{}", std::env::consts::EXE_SUFFIX));
         if !exe.exists() {
             fs::write(self.dir.join("worker.rs"), include_str!("worker.txt"))?;
             let out = self
                 .compiler()
-                .args(["worker.rs", "-o", "worker"])
+                .args(["worker.rs", "-o"])
+                .arg(&exe)
                 .output()?;
             if !out.status.success() {
                 return Err(io::Error::other(
@@ -187,8 +251,31 @@ impl Engine {
                 ));
             }
         }
+        let mut worker = Command::new(exe);
+        // Windows has no rpath. Give this process the compiler's shared std.
+        #[cfg(windows)]
+        {
+            let output = Command::new("rustc")
+                .current_dir(&self.dir)
+                .args(["--print", "target-libdir"])
+                .output()?;
+            if !output.status.success() {
+                return Err(io::Error::other(
+                    String::from_utf8_lossy(&output.stderr).into_owned(),
+                ));
+            }
+            let lib = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let paths = [lib, self.dir.clone()]
+                .into_iter()
+                .chain(std::env::split_paths(&path));
+            worker.env(
+                "PATH",
+                std::env::join_paths(paths).map_err(io::Error::other)?,
+            );
+        }
         self.child = Some(
-            Command::new(exe)
+            worker
                 .arg(&self.dir)
                 .stdin(Stdio::piped())
                 .stdout(fs::File::create(self.dir.join("out"))?)
@@ -286,7 +373,7 @@ impl Engine {
         self.deps = next;
         Ok(Reply::default())
     }
-    fn source(&self, c: &Cell, skip: &BTreeSet<String>) -> String {
+    fn source(&self, c: &Cell, skip: &BTreeSet<String>) -> (String, BTreeMap<usize, String>) {
         let mut code = String::from("extern crate alloc;\n");
         for name in &self.items {
             code += &format!("use {name}::*;\n");
@@ -338,23 +425,39 @@ impl Engine {
                 c.tail
             );
         }
+        // Map compiler spans to generated lines only. Never retry a move
+        // or a failed cast in user code.
+        let mut lines = BTreeMap::new();
+        let mut line = code.lines().count() + 1;
+        for name in c.closures.keys().filter(|n| !skip.contains(*n)) {
+            lines.insert(line, name.clone());
+            line += 1;
+        }
+        code += &c.saved_closures(skip);
         for name in c.names.keys().filter(|n| !skip.contains(*n)) {
+            lines.insert(line, name.clone());
+            line += 1;
             code += &format!("__check({name:?},&{name})?;\n");
         }
         for name in c.names.keys().filter(|n| !skip.contains(*n)) {
+            lines.insert(line, name.clone());
+            line += 1;
             code += &format!("__put(__s,{name:?},{name});\n");
         }
         code += "Ok(__text)}));\n";
+        line += 1;
         for name in self
             .types
             .keys()
             .filter(|n| !skip.contains(*n) && !c.names.contains_key(*n))
         {
+            lines.insert(line, name.clone());
+            line += 1;
             code += &format!("__put(__s,{name:?},{name});\n");
         }
         code +=
             "match __r{Ok(r)=>r.map_err(|e|e.to_string()),Err(_)=>Err(String::from(\"panic\"))}}";
-        code
+        (code, lines)
     }
     fn eval(&mut self, code: &str, cancel: &AtomicU64, id: u64) -> io::Result<Reply> {
         if code.trim() == ":clear" {
@@ -369,11 +472,11 @@ impl Engine {
         }
         self.boot()?;
         self.seq += 1;
-        let c = parse(code);
+        let mut c = parse(code);
         let name = format!("cell_{}", self.seq);
         let mut skip = BTreeSet::new();
         loop {
-            let src = self.source(&c, &skip);
+            let (src, lines) = self.source(&c, &skip);
             fs::write(self.dir.join("cell.rs"), src)?;
             let mut cmd = self.compiler();
             cmd.args([
@@ -386,7 +489,9 @@ impl Engine {
                 ".",
             ]);
             for n in &self.items {
-                cmd.arg("--extern").arg(format!("{n}=lib{n}.dylib"));
+                use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+                cmd.arg("--extern")
+                    .arg(format!("{n}={DLL_PREFIX}{n}{DLL_SUFFIX}"));
             }
             for dir in &self.search {
                 cmd.arg("-L").arg(format!("dependency={}", dir.display()));
@@ -414,22 +519,22 @@ impl Engine {
                     continue;
                 };
                 text += msg["rendered"].as_str().unwrap_or("");
-                if msg["code"]["code"] == "E0382" {
-                    for span in msg["spans"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|s| s["is_primary"] == true)
+                let diagnostic = msg["code"]["code"].as_str().unwrap_or_default();
+                for span in msg["spans"].as_array().into_iter().flatten() {
+                    if span["file_name"] != "cell.rs" {
+                        continue;
+                    }
+                    if let Some(name) = span["line_start"]
+                        .as_u64()
+                        .and_then(|line| usize::try_from(line).ok())
+                        .and_then(|line| lines.get(&line))
                     {
-                        if let Some(n) = span["text"][0]["text"]
-                            .as_str()
-                            .and_then(|s| {
-                                s.strip_prefix("__put(__s,\"")
-                                    .or_else(|| s.strip_prefix("__check(\""))
-                            })
-                            .and_then(|s| s.split('"').next())
-                        {
-                            retry |= skip.insert(n.to_string());
+                        match diagnostic {
+                            "E0525" => retry |= c.retry_closure(name),
+                            "E0382" if span["is_primary"] == true => {
+                                retry |= skip.insert(name.clone())
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -460,6 +565,12 @@ impl Engine {
             .collect();
         if result.starts_with('+') {
             self.history += &c.statements;
+            // The first call can constrain otherwise unknown argument types.
+            // Keep it only inside the inference closure, which never runs.
+            if !c.closures.is_empty() && !c.tail.is_empty() {
+                self.history += &format!("let _=&({}\n);\n", c.tail);
+            }
+            self.history += &c.saved_closures(&skip);
             self.mutable.extend(c.names);
         }
         if self.types.is_empty() {

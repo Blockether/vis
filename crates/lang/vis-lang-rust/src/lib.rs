@@ -2,11 +2,11 @@
 mod affected;
 mod cargo_tools;
 mod checks;
-#[cfg(not(all(target_os = "macos", feature = "live-repl")))]
+#[cfg(not(all(feature = "live-repl", any(unix, windows))))]
 mod driver;
 mod errors;
 mod ipc;
-#[cfg(all(target_os = "macos", feature = "live-repl"))]
+#[cfg(all(feature = "live-repl", any(unix, windows)))]
 mod live;
 mod repl;
 mod tools;
@@ -59,12 +59,12 @@ pub fn declaration() -> serde_json::Value {
     vis_extension::manifest::declaration(&extension(), metadata).expect("valid Rust tools")
 }
 pub fn runtime_hook() {
-    #[cfg(not(all(target_os = "macos", feature = "live-repl")))]
+    #[cfg(not(all(feature = "live-repl", any(unix, windows))))]
     evcxr::runtime_hook();
 }
 pub fn driver() -> anyhow::Result<()> {
-    #[cfg(not(all(target_os = "macos", feature = "live-repl")))]
+    #[cfg(not(all(feature = "live-repl", any(unix, windows))))]
     return driver::run();
-    #[cfg(all(target_os = "macos", feature = "live-repl"))]
+    #[cfg(all(feature = "live-repl", any(unix, windows)))]
     Ok(live::serve(ipc::connect()?)?)
 }

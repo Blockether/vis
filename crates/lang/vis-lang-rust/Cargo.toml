@@ -7,7 +7,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [features]
-# Opt in to the in-tree compiler on macOS.
+# Opt in to the in-tree compiler on Unix and Windows.
 live-repl = []
 
 [dependencies]

@@ -1,11 +1,16 @@
 // Compiled by exactly the same rustc and target as every cell. Not a stable ABI.
+#[cfg(unix)]
+use std::ffi::{CStr, CString, c_char};
 use std::{
     any::Any,
     collections::BTreeMap,
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::c_void,
     fs,
     io::{self, BufRead, Write},
+    path::Path,
 };
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", link(name = "dl"))]
 unsafe extern "C" {
     fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -14,8 +19,10 @@ unsafe extern "C" {
 type Store = BTreeMap<String, (String, Box<dyn Any>)>;
 type Run = fn(&mut Store) -> Result<String, String>;
 
-fn load(path: &str) -> Result<Run, String> {
-    let file = CString::new(path).unwrap();
+#[cfg(unix)]
+fn load(path: &Path) -> Result<Run, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let file = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     // Only the session's own dylibs are loaded. Keep them mapped for the lifetime
     // of values, drop glue, vtables and callbacks held by this process.
     unsafe {
@@ -30,13 +37,37 @@ fn load(path: &str) -> Result<Run, String> {
         Ok(std::mem::transmute::<*mut c_void, Run>(symbol))
     }
 }
+#[cfg(windows)]
+fn load(path: &Path) -> Result<Run, String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(path: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    }
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // The path is absolute and terminated. Keep the module loaded for all
+    // stored values. The exported Rust function uses this same compiler.
+    unsafe {
+        let handle = LoadLibraryW(file.as_ptr());
+        if handle.is_null() {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        let symbol = GetProcAddress(handle, c"vis_live_cell".as_ptr().cast());
+        if symbol.is_null() {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        Ok(std::mem::transmute::<*mut c_void, Run>(symbol))
+    }
+}
 fn main() -> io::Result<()> {
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
     let dir = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
     let mut store = Store::new();
     for line in io::stdin().lock().lines() {
         let id = line?;
-        let path = dir.join(format!("libcell_{id}.dylib"));
-        let result = load(path.to_str().unwrap()).and_then(|run| run(&mut store));
+        let path = dir.join(format!("{DLL_PREFIX}cell_{id}{DLL_SUFFIX}"));
+        let result = load(&path).and_then(|run| run(&mut store));
         io::stdout().flush()?;
         io::stderr().flush()?;
         let names = store

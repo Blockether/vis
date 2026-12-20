@@ -127,17 +127,63 @@ fn errors_do_not_poison_later_cells_or_repeat_side_effects() {
     expect(&mut e, "struct Secret(u32);", "");
     expect(&mut e, "let secret=Secret(42);", "");
     expect(&mut e, "let mut calls=0; calls+=1;", "");
-    assert!(
-        run(&mut e, "let add=|n:i32| n+1;")
-            .error
-            .contains("closure")
-    );
+    expect(&mut e, "let add=|n:i32| n+1;", "");
     assert!(
         run(&mut e, "panic!(\"simulated\");")
             .error
             .contains("panic")
     );
+    expect(&mut e, "add(41)", "42");
     expect(&mut e, "(secret.0,calls)", "(42, 1)");
     expect(&mut e, "let calls=calls.to_string(); calls.len()", "1");
     expect(&mut e, "calls.as_str()", "\"1\"");
+}
+
+#[test]
+fn anonymous_closures_keep_captured_state_and_call_traits() {
+    let mut e = engine();
+    expect(&mut e, "let add = |x:i32| x+1;", "");
+    expect(&mut e, "add(41)", "42");
+    expect(&mut e, "let mut n=40; let mut inc=move || {n+=1; n};", "");
+    expect(&mut e, "inc()", "41");
+    expect(&mut e, "inc()", "42");
+    expect(
+        &mut e,
+        "let s=String::from(\"owned\");let take=move ||s;",
+        "",
+    );
+    expect(&mut e, "take()", "\"owned\"");
+    assert!(run(&mut e, "take()").error.contains("E0425"));
+    expect(&mut e, "let sum=|(a,b):(i32,i32), c:i32| a+b+c;", "");
+    expect(&mut e, "sum((10,20),12)", "42");
+}
+
+#[test]
+fn consuming_a_closure_in_its_first_cell_does_not_save_it() {
+    let mut e = engine();
+    expect(
+        &mut e,
+        "let text=String::from(\"abc\");let once=move || text;once()",
+        "\"abc\"",
+    );
+    assert!(run(&mut e, "once()").error.contains("E0425"));
+    expect(&mut e, "let offset=40;let add=move |n:i32|offset+n;", "");
+    expect(&mut e, "add(2)", "42");
+}
+
+#[test]
+fn closures_capture_once_and_survive_failed_cells() {
+    let mut e = engine();
+    expect(
+        &mut e,
+        "let mut values=vec![42,41];let mut pop=move ||values.pop();",
+        "",
+    );
+    expect(&mut e, "pop()", "Some(41)");
+    assert!(run(&mut e, "pop(123)").error.contains("E0057"));
+    expect(&mut e, "pop()", "Some(42)");
+    expect(&mut e, "pop()", "None");
+    expect(&mut e, "let inc=|n|n+1;inc(1)", "2");
+    expect(&mut e, "6*7", "42");
+    expect(&mut e, "inc(41)", "42");
 }
