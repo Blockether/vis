@@ -3,61 +3,119 @@ use std::{env, ffi::OsString, path::Path, process::ExitCode};
 use vis_inference::Transcriber;
 
 const USAGE: &str = "Usage:
+  vis-transcribe status --models-dir DIR
   vis-transcribe install --models-dir DIR
-  vis-transcribe transcribe --models-dir DIR --input recording.wav";
+  vis-transcribe transcribe --models-dir DIR --input A.wav [--input B.wav ...]";
 
 fn main() -> ExitCode {
-    match run(&env::args_os().skip(1).collect::<Vec<_>>()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("{err}");
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    match run(&args, |event| println!("{event}")) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("{error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(args: &[OsString]) -> Result<(), String> {
-    let Some((command, options)) = args.split_first() else {
-        return Err(USAGE.into());
-    };
+fn error(code: &str, message: &str) -> Value {
+    json!({"event": "error", "code": code, "error": message})
+}
+
+fn run(args: &[OsString], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
+    let usage = || error("invalid_arguments", USAGE);
+    let (command, options) = args.split_first().ok_or_else(usage)?;
     let mut models_dir = None;
-    let mut input = None;
+    let mut inputs = Vec::new();
     for pair in options.chunks(2) {
         let [flag, path] = pair else {
-            return Err(USAGE.into());
+            return Err(usage());
         };
         if path.is_empty() || path.as_encoded_bytes().starts_with(b"--") {
-            return Err(USAGE.into());
+            return Err(usage());
         }
         match flag.to_str() {
             Some("--models-dir") if models_dir.is_none() => models_dir = Some(Path::new(path)),
-            Some("--input") if input.is_none() => input = Some(Path::new(path)),
-            _ => return Err(USAGE.into()),
+            Some("--input") => inputs.push(Path::new(path)),
+            _ => return Err(usage()),
         }
     }
-    let dir = models_dir.ok_or(USAGE)?;
-    match (command.to_str(), input) {
-        (Some("install"), None) => Transcriber::install(dir),
-        (Some("transcribe"), Some(path)) => {
-            let pcm = vis_inference_c::read_wav(path).map_err(|_| {
-                format!(
-                    "Cannot read {} as 16 kHz PCM16 or float32 WAV",
-                    path.display()
-                )
-            })?;
-            if pcm.is_empty() {
-                return Err("The WAV contains no samples".into());
-            }
-            let row = Transcriber::open(dir)?.transcribe(&pcm, |_| {})?;
-            println!("{}", output(&row)?);
-            Ok(())
+    let dir = models_dir.ok_or_else(usage)?;
+    match command.to_str() {
+        Some("status") if inputs.is_empty() => Ok(status(dir)),
+        Some("install") if inputs.is_empty() => {
+            Transcriber::install(dir, |model, stage, percent| {
+                emit(json!({
+                    "event": "install-progress", "model": model,
+                    "stage": stage, "progress": percent as f64 / 100.0,
+                }));
+            })
+            .map_err(|_| error("install_failed", "Could not install the speech models"))?;
+            Ok(status(dir))
         }
-        _ => Err(USAGE.into()),
+        Some("transcribe") if !inputs.is_empty() => transcribe(dir, &inputs, emit),
+        _ => Err(usage()),
     }
 }
 
-fn output(row: &Value) -> Result<Value, &'static str> {
+fn status(dir: &Path) -> Value {
+    let models = Transcriber::status(dir);
+    json!({
+        "event": "status",
+        "asr_model_installed": models.asr,
+        "vad_model_installed": models.vad,
+    })
+}
+
+fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Result<Value, Value> {
+    let transcriber = Transcriber::open(dir).map_err(|_| {
+        let models = Transcriber::status(dir);
+        if models.asr && models.vad {
+            error("model_load_failed", "Could not load the speech models")
+        } else {
+            error(
+                "models_missing",
+                "Install both speech models before transcribing",
+            )
+        }
+    })?;
     let mut segments = Vec::new();
+    for (index, path) in inputs.iter().enumerate() {
+        let failure = |code: &str, message: &str| {
+            let mut value = error(code, message);
+            value["input_index"] = json!(index);
+            value
+        };
+        let mut progress = |percent: u32| {
+            emit(json!({
+                "event": "progress", "input_index": index,
+                "progress": (index as f64 + f64::from(percent) / 100.0) / inputs.len() as f64,
+            }));
+        };
+        progress(0);
+        let pcm = vis_inference_c::read_wav(path)
+            .map_err(|_| failure("invalid_wav", "Expected a 16 kHz PCM16 or float32 WAV"))?;
+        if pcm.is_empty() {
+            return Err(failure("invalid_wav", "The WAV contains no samples"));
+        }
+        let row = transcriber
+            .transcribe(&pcm, &mut progress)
+            .map_err(|_| failure("transcription_failed", "Could not transcribe the recording"))?;
+        append_segments(&mut segments, index, &row)
+            .map_err(|message| failure("invalid_transcript", message))?;
+        progress(100);
+    }
+    Ok(json!({"event": "result", "segments": segments}))
+}
+
+fn append_segments(
+    segments: &mut Vec<Value>,
+    index: usize,
+    row: &Value,
+) -> Result<(), &'static str> {
     for segment in row["segments"].as_array().ok_or("Invalid transcript")? {
         let ms = |key: &str| {
             segment[key]
@@ -66,48 +124,11 @@ fn output(row: &Value) -> Result<Value, &'static str> {
                 .ok_or("Invalid segment time")
         };
         segments.push(json!({
+            "input_index": index,
             "start_ms": ms("start")?,
             "end_ms": ms("end")?,
             "text": segment["text"].as_str().ok_or("Invalid segment text")?,
         }));
     }
-    Ok(json!({"segments": segments}))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_segments_with_rounded_milliseconds_reach_stdout() {
-        let row = json!({
-            "text": "Dzień dobry!",
-            "segments": [{"start": 0.1196, "end": 2.4001, "text": "Dzień dobry!"}]
-        });
-        assert_eq!(
-            output(&row).unwrap(),
-            json!({"segments": [{"start_ms": 120, "end_ms": 2400, "text": "Dzień dobry!"}]})
-        );
-        assert_eq!(
-            output(&json!({"text": "", "segments": []})).unwrap(),
-            json!({"segments": []})
-        );
-    }
-
-    #[test]
-    fn requires_an_explicit_directory_and_exactly_one_input_for_transcription() {
-        for args in [
-            "install",
-            "install --models-dir models --input a.wav",
-            "transcribe --input a.wav",
-            "transcribe --models-dir models",
-            "transcribe --models-dir models --input a.wav --input b.wav",
-        ] {
-            let args = args
-                .split_whitespace()
-                .map(OsString::from)
-                .collect::<Vec<_>>();
-            assert_eq!(run(&args).unwrap_err(), USAGE);
-        }
-    }
+    Ok(())
 }

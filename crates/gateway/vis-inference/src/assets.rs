@@ -135,13 +135,19 @@ fn rows<'a>(value: &'a Value, key: &str) -> &'a Vec<Value> {
 }
 
 pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
-    if let Some(revision) = asset["revision"].as_str() {
-        if !fs::read_to_string(dir.join(".vis-verified")).is_ok_and(|text| text.trim() == revision)
-        {
-            return false;
-        }
-        // A revisioned pack has one pinned file inventory. Its receipt is written
-        // only after verification, so readiness need not rehash large weights.
+    let revision = asset["revision"].as_str();
+    if let Some(revision) = revision
+        && !fs::read_to_string(dir.join(".vis-verified")).is_ok_and(|text| text.trim() == revision)
+    {
+        return false;
+    }
+    // Both transcription models have a fixed inventory but no revision receipt.
+    if revision.is_some()
+        || matches!(
+            asset["id"].as_str(),
+            Some(crate::asr::ASSET | crate::vad::ASSET)
+        )
+    {
         let files = rows(&asset["sources"][0], "files");
         return rows(asset, "requires").iter().all(|name| {
             let path = dir.join(name.as_str().expect("pinned path"));
@@ -149,7 +155,13 @@ pub(crate) fn complete(asset: &Value, dir: &Path) -> bool {
                 .iter()
                 .find(|file| file["path"] == *name)
                 .is_some_and(|file| {
-                    fs::symlink_metadata(path).is_ok_and(|metadata| {
+                    // Speech models may link to a shared cache. Revision receipts cover regular files only.
+                    let metadata = if revision.is_some() {
+                        fs::symlink_metadata(path)
+                    } else {
+                        fs::metadata(path)
+                    };
+                    metadata.is_ok_and(|metadata| {
                         metadata.is_file() && Some(metadata.len()) == file["bytes"].as_u64()
                     })
                 })

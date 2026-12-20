@@ -36,7 +36,7 @@ mod transcriber;
 mod transcript;
 mod tts;
 mod vad;
-pub use transcriber::{SpeechDetector, Transcriber};
+pub use transcriber::{SpeechDetector, Transcriber, TranscriptionStatus};
 mod voice;
 
 use jobs::Jobs;

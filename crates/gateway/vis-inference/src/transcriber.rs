@@ -52,6 +52,13 @@ impl SpeechDetector {
     }
 }
 
+/// Installation state without loading either model.
+#[derive(Debug)]
+pub struct TranscriptionStatus {
+    pub asr: bool,
+    pub vad: bool,
+}
+
 /// Reuse one recognizer and speech detector across recordings.
 pub struct Transcriber {
     pub(crate) assets: Arc<Assets>,
@@ -77,13 +84,37 @@ impl Transcriber {
         }
     }
 
-    /// Install the recognizer and speech detector from the pinned speech manifest.
-    pub fn install(models_dir: &Path) -> Result<(), String> {
+    pub fn status(models_dir: &Path) -> TranscriptionStatus {
+        let store = Assets::at(models_dir.to_owned());
+        TranscriptionStatus {
+            asr: store.installed(store.entry(asr::ASSET)),
+            vad: store.installed(store.entry(vad::ASSET)),
+        }
+    }
+
+    /// Report the model, phase and percentage for each installation.
+    pub fn install(
+        models_dir: &Path,
+        mut report: impl FnMut(&str, &str, u64),
+    ) -> Result<(), String> {
         let store = Assets::at(models_dir.to_owned());
         for asset in store.required(asr::ENGINE)? {
+            let model = match assets::field(asset, "id") {
+                asr::ASSET => "asr",
+                vad::ASSET => "vad",
+                _ => return Err("Unknown transcription model".into()),
+            };
             let dir = store.dir(asset);
-            assets::install(asset, &dir, |_, _| {})
-                .map_err(|err| format!("Could not install {}: {err}", dir.display()))?;
+            let mut last = 0;
+            report(model, "checking", 0);
+            assets::install(asset, &dir, |phase, percent| {
+                if percent > last {
+                    last = percent;
+                    report(model, phase, percent);
+                }
+            })
+            .map_err(|err| err.to_string())?;
+            report(model, "complete", 100);
         }
         Ok(())
     }

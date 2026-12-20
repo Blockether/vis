@@ -36,8 +36,6 @@ int tstt_read_wav(const char *path, float **samples, int *n_samples) {
             have_fmt = 1;
         } else if (!memcmp(ch, "data", 4)) {
             if (!have_fmt || rate != 16000 || nch < 1 || nch > 2 || !((fmt == 1 && bits == 16) || (fmt == 3 && bits == 32))) {
-                fprintf(stderr, "%s: need 16 kHz mono/stereo PCM16 or float32 (got fmt=%d ch=%d rate=%u bits=%d)\n",
-                        path, fmt, nch, rate, bits);
                 goto done;
             }
             const uint64_t bytes = sz < avail ? sz : avail; /* streaming headers / truncated files */

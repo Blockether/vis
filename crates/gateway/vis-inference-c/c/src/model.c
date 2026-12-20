@@ -683,10 +683,9 @@ tstt_model *tstt_load_ex(const char *path, int flags) {
     if (!m) return NULL;
 #ifdef TSTT_HAVE_MMAP
     int fd = open(path, O_RDONLY);
-    if (fd < 0) { perror(path); free(m); return NULL; }
+    if (fd < 0) { free(m); return NULL; }
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < HDR_SIZE || (uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
-        fprintf(stderr, "tstt: %s: not a model file\n", path);
         close(fd);
         free(m);
         return NULL;
@@ -703,7 +702,7 @@ tstt_model *tstt_load_ex(const char *path, int flags) {
     return m;
 #else
     FILE *f = fopen(path, "rb");
-    if (!f) { perror(path); free(m); return NULL; }
+    if (!f) { free(m); return NULL; }
     long n = -1;
     if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
     void *p = NULL;
