@@ -24,7 +24,7 @@ it('keeps theme, font and accent in General and restores them on launch', async 
     await user.click(screen.getByRole('option', { name: option }));
   };
   await select('Theme', 'Tokyo Night');
-  await select('Fonts', 'Manrope + JetBrains Mono');
+  await select('Fonts', 'Terminal · Manrope + JetBrains Mono');
   await user.click(screen.getByRole('button', { name: 'Blue' }));
   for (const label of ['Theme', 'Fonts', 'Accent']) {
     expect(await screen.findByRole('status', { name: `${label}: Saved` })).toBeVisible();
@@ -53,9 +53,29 @@ it('previews both faces in the font picker and the selected value', async () => 
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
   const picker = screen.getByRole('combobox', { name: 'Fonts' });
   await user.click(picker);
-  const option = screen.getByRole('option', { name: 'Rubik + Fira Code' });
+  const option = screen.getByRole('option', { name: 'Workshop · Rubik + Fira Code' });
   expect(option.querySelector('[data-font="rubik"] .face-app')).toHaveTextContent('Rubik');
   expect(option.querySelector('.face-code')).toHaveTextContent('Fira Code');
   await user.click(option);
   await waitFor(() => expect(picker.querySelector('.face-code')).toHaveTextContent('Fira Code'));
+});
+
+it('isolates preview changes and applies only a chosen preset', async () => {
+  const user = userEvent.setup();
+  render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
+  const open = screen.getByRole('button', { name: 'Preview fonts' });
+  await user.click(open);
+  await user.click(screen.getByRole('combobox', { name: 'Preview code' }));
+  await user.click(screen.getByRole('option', { name: 'Fira Code' }));
+  const preview = screen.getByRole('dialog', { name: 'Font preview' });
+  expect(preview.querySelector('pre')).toHaveAttribute('data-font', 'rubik');
+  expect(preview.querySelector('.type-answer')?.closest('[data-font]')).toHaveAttribute('data-font', 'dm-sans');
+  expect(screen.queryByRole('button', { name: 'Use preset' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Close Font preview' }));
+  expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Studio');
+  await user.click(open);
+  await user.click(screen.getByRole('combobox', { name: 'Preview preset' }));
+  await user.click(screen.getByRole('option', { name: 'Notebook' }));
+  await user.click(screen.getByRole('button', { name: 'Use preset' }));
+  await waitFor(() => expect(document.documentElement.dataset.font).toBe('nunito'));
 });
