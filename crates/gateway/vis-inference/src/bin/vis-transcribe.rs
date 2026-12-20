@@ -156,28 +156,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn segments_keep_the_input_clock_even_after_a_silent_track() {
-        let row = || {
-            AsrResult::from_words(
-                vec![vis_inference::TimedWord {
-                    text: "Tak!".into(),
-                    start_seconds: 0.1196,
-                    end_seconds: 2.4001,
-                    confidence: None,
-                }],
-                None,
-            )
+    fn overlapping_words_keep_their_input_clock_even_after_a_silent_track() {
+        let word = |text: &str, start_seconds, end_seconds, confidence| vis_inference::TimedWord {
+            text: text.into(),
+            start_seconds,
+            end_seconds,
+            confidence,
         };
         let mut result = Transcript::default();
-        result.append(0, row());
+        result.append(
+            0,
+            AsrResult::from_words(
+                vec![
+                    word("Dzień", 0.1196, 0.5, None),
+                    word("dobry!", 0.6, 1.1001, None),
+                ],
+                None,
+            ),
+        );
         result.append(1, AsrResult::default());
-        result.append(2, row());
+        result.append(
+            2,
+            AsrResult::from_words(vec![word("Tak.", 0.32, 0.68, Some(0.75))], None),
+        );
         assert_eq!(
-            result.segments,
-            [
-                json!({"input_index": 0, "start_ms": 120, "end_ms": 2400, "text": "Tak!"}),
-                json!({"input_index": 2, "start_ms": 120, "end_ms": 2400, "text": "Tak!"}),
-            ]
+            result.into_json(),
+            json!({
+                "event": "result",
+                "segments": [
+                    {"input_index": 0, "start_ms": 120, "end_ms": 1100, "text": "Dzień dobry!"},
+                    {"input_index": 2, "start_ms": 320, "end_ms": 680, "text": "Tak."}
+                ],
+                "words": [
+                    {"input_index": 0, "start_ms": 120, "end_ms": 500, "text": "Dzień"},
+                    {"input_index": 0, "start_ms": 600, "end_ms": 1100, "text": "dobry!"},
+                    {"input_index": 2, "start_ms": 320, "end_ms": 680, "text": "Tak.", "confidence": 0.75}
+                ]
+            })
         );
     }
 
