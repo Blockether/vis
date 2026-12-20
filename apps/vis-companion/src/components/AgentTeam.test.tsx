@@ -9,6 +9,7 @@ import { SessionEventsContext } from '../lib/session-events';
 import { SessionSubscriptionHub } from '../lib/subscriptions';
 import type { SseEvent, Subagent, TranscriptTurn } from '../lib/types';
 import { AgentDock } from './AgentDock';
+import { TeamView as TeamViewContext } from './team-view';
 import { TurnAgents } from './AgentTeam';
 import {
   agentLabel,
@@ -53,6 +54,21 @@ const renderOpen = (ui: ReactElement) => {
 const rowTexts = () => screen.getAllByRole('button').filter((row) => row.hasAttribute('data-agent-row')).map((row) => row.textContent);
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('shows the live leader note and leaves the final answer to the transcript', () => {
+  const team = (end?: number) => (
+    <TeamViewContext.Provider value="mix">
+      <TurnAgents {...props} agents={[{ ...child, status: 'completed', finished_at: T0 + 500 }]}
+        leader={{ start: T0, waits: [], end, note: 'Review complete.' }} />
+    </TeamViewContext.Provider>
+  );
+  const view = renderOpen(team());
+  expect(screen.getByText('Review complete.')).toBeInTheDocument();
+  view.rerender(team(T0 + 1000));
+  expect(screen.queryByText('Review complete.')).toBeNull();
+  expect(screen.getByRole('list')).toBeInTheDocument();
+  expect(view.container.querySelector('[data-team-line]')).toHaveClass('h-(--layout-header)');
+});
 
 describe('agent rows', () => {
   // A subagent asks only its leader. Its question or request is no status for a person.

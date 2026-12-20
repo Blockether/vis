@@ -123,7 +123,7 @@ export function TeamDigest({ agents, open, body, onToggle }: {
   onToggle: () => void;
 }) {
   return (
-    <div data-digest-row data-team-line className={`isolate -mx-(--layout-md) flex h-8 min-w-0 items-center gap-x-(--layout-gap) px-(--layout-md) ${open ? 'border-b border-edge-strong' : ''}`}>
+    <div data-digest-row data-team-line className={`isolate -mx-(--layout-md) flex h-(--layout-header) min-w-0 items-center gap-x-(--layout-gap) px-(--layout-md) ${open ? 'border-b border-edge-strong' : ''}`}>
       <CollapsibleTrigger variant="chronology" size="lg" open={open} inlineChevron
         aria-controls={body} onClick={onToggle} data-step-digest
         className="relative min-h-6 flex-1 rhythm-trace"
@@ -474,7 +474,7 @@ function TeamTree({ rows, leader, now, onSelect }: TableProps) {
   const bars = agentBars(rows, now, leader);
   return (
     <div className="pb-(--layout-sm)">
-      {leader?.note && (
+      {leader?.note && leader.end == null && (
         <div className="py-(--layout-sm) [overflow-wrap:anywhere]"><RowNote>{leader.note}</RowNote></div>
       )}
       {map && tracks.length > 0 && <DependencyMap rows={rows} tracks={tracks} vertical={mode === 'vertical'} />}
