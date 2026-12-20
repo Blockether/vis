@@ -212,7 +212,7 @@ impl Archive {
                 expires_at: row.expires_at,
             });
         }
-        spaces.with_memberships(&gateway, &selected, || {
+        spaces.with_session_roster(&gateway, host, &selected, || {
             // Read local policy only after the roster is locked. Never reuse prior grants.
             let policy = load_policy()?;
             self.replace_bound(Vec::new(), bindings)?;

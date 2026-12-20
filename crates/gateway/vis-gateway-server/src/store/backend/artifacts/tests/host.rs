@@ -379,5 +379,12 @@ fn one_hosted_session_has_one_owner_across_spaces() {
         rows[1] = assignment(&second, alice, 3);
         db.with_sessions(&host, &mut spaces, &rows, || Ok(&policy), |_| Ok(()))
             .unwrap();
+        // Missing the second space must not retire its live assignment.
+        assert!(
+            db.with_sessions(&host, &mut spaces, &rows[..1], || Ok(&policy), |_| Ok(()))
+                .is_err()
+        );
+        db.with_sessions(&host, &mut spaces, &rows, || Ok(&policy), |_| Ok(()))
+            .unwrap();
     });
 }

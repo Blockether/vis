@@ -200,11 +200,13 @@ impl Spaces {
         lookup(&self.db, &self.gateway, space, actor)
     }
 
-    /// Keep the selected non-guest memberships current through one synchronous
-    /// host operation. Never reenter this store or wait for network I/O inside it.
-    pub fn with_memberships<T>(
+    /// Reconciliation permanently retires absent assignments. Require every active
+    /// non-guest session hosted here, across all spaces, under the same write lock.
+    /// Never reenter this store or wait for network I/O inside the operation.
+    pub fn with_session_roster<T>(
         &mut self,
         gateway: &str,
+        host: &Genesis,
         selected: &[Membership],
         operation: impl FnOnce() -> T,
     ) -> Result<T> {
@@ -214,12 +216,32 @@ impl Spaces {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut prefix = vec![1];
+        prefix.extend_from_slice(host.id().as_bytes());
+        let mut sessions = std::collections::BTreeSet::new();
         for member in selected {
+            if member.actor.is_session()
+                && (!member.actor.0.starts_with(&prefix)
+                    || !sessions.insert((member.space.as_str(), &member.actor.0)))
+            {
+                return Err(denied());
+            }
             if member.role == Role::Guest
                 || lookup(&tx, gateway, &member.space, &member.actor)?.as_ref() != Some(member)
             {
                 return Err(denied());
             }
+        }
+        // Each selected session is distinct and live. Equal cardinality proves coverage.
+        let count: usize = tx.query_row(
+            "SELECT count(*) FROM space_member m JOIN space s ON s.id=m.space
+             WHERE s.gateway=?1 AND m.role IN ('owner','admin','member')
+             AND substr(m.participant,1,length(?2))=?2",
+            params![gateway, prefix],
+            |row| row.get(0),
+        )?;
+        if count != sessions.len() {
+            return Err(denied());
         }
         let result = operation();
         tx.commit()?;

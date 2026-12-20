@@ -82,6 +82,19 @@ fn only_the_owner_can_select_a_session_and_only_on_its_host() {
                 .is_err()
         );
         assert_eq!(member(&db, &session), current);
+        db.change(&member(&db, &home), Join(&other, Member))
+            .unwrap();
+        let local = member(&db, &session);
+        let remote = member(&db, &other);
+        let check =
+            |db: &mut Spaces, members: &[_]| db.with_session_roster("home", &first, members, || ());
+        assert!(check(&mut db, &[]).is_err());
+        assert!(check(&mut db, &[remote]).is_err());
+        assert!(check(&mut db, &[local.clone(), local.clone()]).is_err());
+        check(&mut db, &[local]).unwrap();
+        db.change(&member(&db, &home), SetRole(&session, Guest))
+            .unwrap();
+        check(&mut db, &[]).unwrap();
     });
 }
 
