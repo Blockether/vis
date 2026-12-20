@@ -1,0 +1,23 @@
+[package]
+name = "vis-lang-rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+getrandom = "0.4"
+ra-ap-rustc_lexer = "0.166"
+schemars = "1"
+tokio = { version = "1", features = ["sync", "time"] }
+toml = "1"
+evcxr = "=0.23.0"
+serde.workspace = true
+serde_json.workspace = true
+vis-extension = { path = "../../sdk/vis-extension" }
+vis-lang = { path = "../../sdk/vis-lang", features = ["manifest"] }
+
+[lints]
+workspace = true

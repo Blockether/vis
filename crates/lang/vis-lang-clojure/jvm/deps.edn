@@ -1,0 +1,16 @@
+{:aliases {:test {:extra-deps {io.github.noahtheduke/lazytest {:mvn/version "2.1.0"}}
+                  :extra-paths ["test"]
+                  :main-opts ["-m" "lazytest.main" "--dir" "test"]}}
+ :deps {com.blockether/parinferish {:mvn/version "0.2.4"}
+        clj-kondo/clj-kondo {:mvn/version "2026.07.24"}
+        ;; One JSON object per line is the whole protocol between the worker and
+        ;; this process.
+        com.cnuernber/charred {:mvn/version "1.041"}
+        ;; The conservative fallback formatter; zprint is canonical when a
+        ;; `.zprint.edn` is present.
+        dev.weavejester/cljfmt {:mvn/version "0.16.5"}
+        nrepl/nrepl {:mvn/version "1.7.0"}
+        org.clojure/clojure {:mvn/version "1.12.5"}
+        rewrite-clj/rewrite-clj {:mvn/version "1.2.50"}
+        zprint/zprint {:mvn/version "1.2.9"}}
+ :paths ["src"]}

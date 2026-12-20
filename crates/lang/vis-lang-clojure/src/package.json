@@ -1,0 +1,69 @@
+{
+  "alias": "clj",
+  "category": "tools",
+  "contract_version": 2,
+  "description": "Clojure tools: zprint and cljfmt formatting, clj-kondo and compiler checks, reader syntax checks, test runs and an nREPL.",
+  "hooks": [
+    {
+      "handler": "before_block",
+      "id": "before_block",
+      "ops": [
+        "py3"
+      ],
+      "phase": "before"
+    },
+    {
+      "handler": "after_edit",
+      "id": "after_edit",
+      "is_async": true,
+      "ops": [
+        "py3"
+      ],
+      "phase": "after"
+    }
+  ],
+  "name": "vis-lang-clojure",
+  "permissions": {
+    "env": [
+      "VIS_LANG_CLOJURE_COMMAND",
+      "MAVEN_LOCAL_REPO",
+      "GITLIBS",
+      "CLJ_CONFIG",
+      "XDG_CONFIG_HOME",
+      "JAVA_CMD",
+      "JAVA_HOME",
+      "SDKMAN_CANDIDATES_DIR",
+      "SDKMAN_DIR"
+    ],
+    "executables": {
+      "clojure": {
+        "reason": "Resolve the Clojure tools library."
+      },
+      "java": {
+        "reason": "Run the Clojure tools on the host JDK."
+      }
+    },
+    "files": [
+      {
+        "mode": "read_write",
+        "path": "${root}",
+        "reason": "Check and repair Clojure source files."
+      },
+      {
+        "mode": "read_write",
+        "path": "~/.m2/repository",
+        "reason": "Read and fill the Maven cache the person's Clojure CLI uses."
+      },
+      {
+        "mode": "read_write",
+        "path": "~/.gitlibs",
+        "reason": "Resolve Git dependencies of the Clojure tools library."
+      },
+      {
+        "mode": "read",
+        "path": "~/.clojure",
+        "reason": "Read the person's Clojure CLI configuration."
+      }
+    ]
+  }
+}

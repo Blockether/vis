@@ -1,6 +1,5 @@
-//! Language extensions built into the gateway. Each runs on a thread of the
-//! gateway, one per session, and reaches files only through a door that applies
-//! the policy its jail would.
+//! Language tools shipped in Vis. Workers with their own compiler or JVM
+//! run the gateway executable under the native package jail.
 use super::*;
 use crate::host::extensions::package::native;
 use std::ffi::OsString;
@@ -15,16 +14,18 @@ type Declaration = fn() -> Value;
 pub(super) type Make = fn() -> vis_extension::Extension;
 
 /// Each built-in package, by name.
-const PACKAGES: [(&str, Declaration, Make); 2] = [
+const PACKAGES: [(&str, Declaration, Option<Make>); 4] = [
+    ("vis-lang-clojure", vis_lang_clojure::declaration, None),
+    ("vis-lang-rust", vis_lang_rust::declaration, None),
     (
         "vis-lang-javascript",
         vis_lang_javascript::declaration,
-        vis_lang_javascript::extension,
+        Some(vis_lang_javascript::extension),
     ),
     (
         "vis-lang-python",
         vis_lang_python::declaration,
-        vis_lang_python::extension,
+        Some(vis_lang_python::extension),
     ),
 ];
 
@@ -210,7 +211,7 @@ fn snapshot(
     source: &PackageScope<'_>,
     name: &str,
     mut declaration: Value,
-    make: Make,
+    make: Option<Make>,
 ) -> io::Result<Snapshot> {
     let PackageScope {
         home,
@@ -239,8 +240,12 @@ fn snapshot(
         installed,
         declaration,
         implementation: ENTRY.into(),
-        native_entry: None,
-        built_in: Some(make),
+        native_entry: if make.is_none() {
+            Some(std::env::current_exe()?)
+        } else {
+            None
+        },
+        built_in: make,
         prepared: Object::new(),
         policy,
         session_root: session_root.map(Path::to_owned),
@@ -260,6 +265,21 @@ fn snapshot(
     })
 }
 
+/// Only gateway-owned workers get an internal command. Installed packages
+/// keep their original argv and launcher.
+pub(super) struct Worker(pub(super) loose_review::worker::Launch, pub(super) String);
+impl vis_guest::native::Launcher for Worker {
+    fn spawn(
+        &self,
+        mut command: std::process::Command,
+        purpose: vis_guest::native::LaunchPurpose,
+        stdio: vis_guest::native::LaunchStdio,
+    ) -> io::Result<Box<dyn vis_guest::native::WorkerProcess>> {
+        command.arg("--language-worker").arg(&self.1);
+        self.0.spawn(command, purpose, stdio)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,7 +297,7 @@ mod tests {
             grants::rows(&declaration).unwrap();
             assert!(reserved(name));
         }
-        assert!(!reserved("vis-lang-rust"));
+        assert!(!reserved("vis-lang-other"));
     }
 
     fn place(name: &str) -> PathBuf {

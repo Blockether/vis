@@ -1,0 +1,8 @@
+- Clojure format, check and test -> use these verbs, not shell.
+- Format -> clj.format (`dry=True` to preview without writing).
+- Check -> clj.check (clj-kondo and compiler warnings).
+- Test -> clj.run_tests (`coverage=True` lists gaps per file). `affected=True` uses a fresh runner.
+- Changes -> clj.affected(cwd=...) or clj.watch_changes(since=revision).
+- clj.repl_eval reports pending changes. clj.repl_refresh reloads changed JVM namespaces and loaded project dependents, keeping session bindings.
+- Evaluate -> clj.repl_eval after clj.repl_start or clj.repl_connect.
+- REPL stays alive between calls -> clj.repl_status to check, clj.repl_stop to end.

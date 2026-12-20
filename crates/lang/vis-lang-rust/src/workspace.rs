@@ -1,0 +1,295 @@
+//! Ask Cargo for the workspace. Do not compile a crate just because it is a member.
+use crate::{checks::directory, errors::failed, tools::row};
+use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
+use vis_lang::run;
+
+#[derive(Debug, Default, Deserialize, ExtensionArgs)]
+struct WorkspaceArgs {
+    /// A package or workspace directory.
+    #[serde(default)]
+    cwd: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct Workspace {
+    root: String,
+    target_directory: String,
+    compiler: String,
+    packages: Vec<Member>,
+}
+#[derive(Serialize, schemars::JsonSchema)]
+struct Member {
+    name: String,
+    manifest: String,
+    edition: String,
+    libraries: Vec<String>,
+    features: Vec<String>,
+    dependencies: Vec<String>,
+}
+
+async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Value, Error> {
+    let result = run(
+        cx,
+        [
+            "cargo",
+            "metadata",
+            "--format-version=1",
+            "--no-deps",
+            "--offline",
+        ],
+    )
+    .cwd(cwd)
+    .await?;
+    if !result.is_ok() {
+        return Err(failed(result.err));
+    }
+    serde_json::from_str(&result.out).map_err(|e| failed(format!("Invalid cargo metadata: {e}")))
+}
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+fn libraries(pkg: &Value) -> impl Iterator<Item = &str> {
+    items(&pkg["targets"])
+        .filter(|target| {
+            items(&target["kind"])
+                .any(|k| matches!(k.as_str(), Some("lib" | "rlib" | "dylib" | "proc-macro")))
+        })
+        .filter_map(|t| t["name"].as_str())
+}
+fn alias(dep: &Value) -> Option<&str> {
+    dep["rename"].as_str().or_else(|| dep["name"].as_str())
+}
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().into()
+}
+
+pub struct WorkspaceTool;
+impl Tool for WorkspaceTool {
+    fn id(&self) -> &'static str {
+        "workspace"
+    }
+    fn namespace(&self) -> Option<&'static str> {
+        Some("rs")
+    }
+    fn declaration(&self) -> vis_extension::Result<Value> {
+        row::<WorkspaceArgs, Workspace>(
+            self.id(),
+            "List Cargo members, library names, editions, dependencies, features and active compiler.",
+            json!({"label":"Inspect Rust workspace","presenter":"generic"}),
+            "verification",
+        )
+    }
+    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            let args: WorkspaceArgs = vis_extension::decode_args(given)?;
+            let cwd = directory(cx, &args.cwd).await?;
+            let meta = metadata(cx, &cwd).await?;
+            let rustc = run(cx, ["rustc", "--version"]).cwd(&cwd).await?;
+            if !rustc.is_ok() {
+                return Err(failed(rustc.err));
+            }
+            let packages = items(&meta["packages"])
+                .map(|pkg| Member {
+                    name: text(&pkg["name"]),
+                    manifest: text(&pkg["manifest_path"]),
+                    edition: text(&pkg["edition"]),
+                    libraries: libraries(pkg).map(str::to_owned).collect(),
+                    features: pkg["features"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|m| m.keys().cloned())
+                        .collect(),
+                    dependencies: items(&pkg["dependencies"])
+                        .filter_map(alias)
+                        .map(str::to_owned)
+                        .collect(),
+                })
+                .collect();
+            crate::encoded(Workspace {
+                root: text(&meta["workspace_root"]),
+                target_directory: text(&meta["target_directory"]),
+                compiler: rustc.out.trim().into(),
+                packages,
+            })
+        })
+    }
+}
+
+// Keep Cargo's names out of the command syntax and quote values as TOML, including Windows paths.
+fn dependency(name: &str, package: &str, path: Option<&str>, dep: &Value) -> Option<String> {
+    if !ra_ap_rustc_lexer::is_ident(name) {
+        return None;
+    }
+    let mut fields = toml::Table::new();
+    fields.insert("package".into(), package.into());
+    if let Some(path) = path {
+        fields.insert("path".into(), path.into());
+    } else if dep["source"] == "registry+https://github.com/rust-lang/crates.io-index" {
+        fields.insert("version".into(), dep["req"].as_str()?.into());
+    } else {
+        return None;
+    }
+    if dep["uses_default_features"] == false {
+        fields.insert("default-features".into(), false.into());
+    }
+    let features: Vec<_> = items(&dep["features"])
+        .filter_map(Value::as_str)
+        .map(toml::Value::from)
+        .collect();
+    if !features.is_empty() {
+        fields.insert("features".into(), toml::Value::Array(features));
+    }
+    let config = toml::Value::Table(fields).to_string();
+    (!config.contains(['\n', '\r'])).then(|| format!(":dep {name} = {config}\n"))
+}
+
+fn index(meta: &Value, dir: &Path) -> BTreeMap<String, String> {
+    let mut deps = BTreeMap::new();
+    let mut local = None;
+    let mut ambiguous = BTreeSet::new();
+    for pkg in items(&meta["packages"]) {
+        let Some(path) = pkg["manifest_path"]
+            .as_str()
+            .and_then(|p| Path::new(p).parent())
+        else {
+            continue;
+        };
+        if path == dir || path.canonicalize().is_ok_and(|p| p == dir) {
+            local = Some(pkg);
+        }
+        for name in libraries(pkg) {
+            if let Some(line) = dependency(name, &text(&pkg["name"]), path.to_str(), &Value::Null)
+                && deps.insert(name.to_owned(), line).is_some()
+            {
+                ambiguous.insert(name);
+            }
+        }
+    }
+    for name in ambiguous {
+        deps.remove(name);
+    }
+    if let Some(pkg) = local {
+        for dep in items(&pkg["dependencies"]) {
+            if !dep["kind"].is_null() || !dep["target"].is_null() {
+                continue;
+            }
+            let Some(name) = alias(dep).map(|s| s.replace('-', "_")) else {
+                continue;
+            };
+            if let Some(line) = dependency(&name, &text(&dep["name"]), dep["path"].as_str(), dep) {
+                deps.insert(name, line);
+            }
+        }
+    }
+    deps
+}
+
+/// Ignore strings, comments and nested path segments such as `io` in `std::io::Read`.
+fn roots(code: &str) -> BTreeSet<&str> {
+    let mut pos = 0;
+    let mut names = BTreeSet::new();
+    let mut prev = "";
+    let tokens = tokenize(code, FrontmatterAllowed::No).filter_map(|t| {
+        let start = pos;
+        pos += t.len as usize;
+        (!matches!(
+            t.kind,
+            TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. }
+        ))
+        .then_some((t.kind, &code[start..pos], pos))
+    });
+    for (kind, word, end) in tokens {
+        if matches!(kind, TokenKind::Ident | TokenKind::RawIdent)
+            && prev != ":"
+            && (prev == "use" || code[end..].trim_start().starts_with("::"))
+        {
+            let name = word.trim_start_matches("r#");
+            if !matches!(
+                name,
+                "std" | "core" | "alloc" | "crate" | "self" | "super" | "Self"
+            ) {
+                names.insert(name);
+            }
+        }
+        prev = word;
+    }
+    names
+}
+
+#[derive(Default)]
+pub struct Imports {
+    available: Option<BTreeMap<String, String>>,
+    loaded: BTreeSet<String>,
+}
+impl Imports {
+    pub async fn prepare(
+        &mut self,
+        cx: &CallContext,
+        dir: &Path,
+        code: &str,
+    ) -> Result<(String, Vec<String>), Error> {
+        if code.trim_start().starts_with(':') || !dir.join("Cargo.toml").is_file() {
+            return Ok((code.into(), Vec::new()));
+        }
+        let names = roots(code);
+        if names.is_empty() {
+            return Ok((code.into(), Vec::new()));
+        }
+        if self.available.is_none() {
+            self.available = Some(index(&metadata(cx, dir).await?, dir));
+        }
+        let mut source = String::new();
+        let mut added = Vec::new();
+        for name in names {
+            if !self.loaded.contains(name)
+                && let Some(dep) = self.available.as_ref().and_then(|m| m.get(name))
+            {
+                source.push_str(dep);
+                added.push(name.to_owned());
+            }
+        }
+        source.push_str(code);
+        Ok((source, added))
+    }
+    pub fn committed(&mut self, code: &str, added: Vec<String>) {
+        self.loaded.extend(added);
+        for line in code.lines().map(str::trim) {
+            if line == ":clear" {
+                *self = Self::default();
+            }
+            if let Some(dep) = line.strip_prefix(":dep ")
+                && let Some(name) = dep.split([' ', '=']).next()
+            {
+                self.loaded.insert(name.replace('-', "_"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paths_skip_comments_and_literals() {
+        assert_eq!(
+            roots(
+                r#"use sample::thing; std::io::Read; let _ = "hidden::f()"; /* other::f */ foo::answer()"#
+            ),
+            BTreeSet::from(["foo", "sample"])
+        );
+    }
+    #[test]
+    fn renamed_dependency_keeps_features() {
+        let dep = json!({"uses_default_features":false,"features":["extra"]});
+        let line = dependency("alias", "my-lib", Some("/tmp/with spaces"), &dep).unwrap();
+        assert!(line.starts_with(":dep alias = {"), "{line}");
+        assert!(line.contains("default-features = false") && line.contains("extra"));
+    }
+}

@@ -12,7 +12,12 @@ fn workspace() -> Scratch {
 
 /// Turn off the built-in packages in the global store of `home`.
 fn disable_built_ins(home: &Path, target: Target) {
-    for name in ["vis-lang-javascript", "vis-lang-python"] {
+    for name in [
+        "vis-lang-clojure",
+        "vis-lang-javascript",
+        "vis-lang-python",
+        "vis-lang-rust",
+    ] {
         let container = native::base(&home.join("extensions"), target).join(name);
         fs::create_dir_all(&container).unwrap();
         fs::write(container.join(".disabled"), "").unwrap();
@@ -192,7 +197,7 @@ fn review_tree(source: &Path, version: &str, target: Target) -> native::Review {
 }
 
 #[test]
-fn built_in_packages_load_in_process_until_disabled() {
+fn built_in_packages_load_until_disabled() {
     let home = workspace();
     let user = workspace();
     let target = Target::host().unwrap();
@@ -213,9 +218,19 @@ fn built_in_packages_load_in_process_until_disabled() {
     let reviewed = pick();
     assert!(reviewed.failed.is_empty());
     let names: Vec<_> = reviewed.snapshots.iter().map(Snapshot::name).collect();
-    assert_eq!(names, ["vis-lang-javascript", "vis-lang-python"]);
+    assert_eq!(
+        names,
+        [
+            "vis-lang-clojure",
+            "vis-lang-javascript",
+            "vis-lang-python",
+            "vis-lang-rust"
+        ]
+    );
     for row in &reviewed.snapshots {
-        assert!(row.native_entry.is_none() && row.built_in.is_some());
+        let process = matches!(row.name(), "vis-lang-rust" | "vis-lang-clojure");
+        assert_eq!(row.native_entry.is_some(), process);
+        assert_eq!(row.built_in.is_some(), !process);
         assert!(row.programs.is_empty());
     }
     disable_built_ins(&home.0, target);

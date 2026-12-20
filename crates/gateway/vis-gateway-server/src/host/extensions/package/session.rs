@@ -1383,6 +1383,11 @@ fn prepare(
     } else {
         runtime.boot_paths()
     };
+    if let Some(entry) = &native_entry
+        && built_in::reserved(declaration["name"].as_str().unwrap_or_default())
+    {
+        boot.push(entry.clone());
+    }
     boot.push(root.clone());
     let namespace = Namespace(id);
     let settings = services::settings::Settings::start(
@@ -1725,7 +1730,14 @@ async fn installed_worker(
     });
     #[cfg(unix)]
     let launcher = launcher.await;
-    let launcher = vis_tools::native::track_workers(Arc::new(launcher?), session, &prepared.owner);
+    let name = prepared.declaration["name"].as_str().unwrap_or_default();
+    let launcher: Arc<dyn vis_guest::native::Launcher> =
+        if prepared.native_entry.is_some() && built_in::reserved(name) {
+            Arc::new(built_in::Worker(launcher?, name.to_owned()))
+        } else {
+            Arc::new(launcher?)
+        };
+    let launcher = vis_tools::native::track_workers(launcher, session, &prepared.owner);
     let descriptor = runtime.descriptor().clone();
     let mut peer = if let Some(entry) = &prepared.native_entry {
         PackageRuntime::native(

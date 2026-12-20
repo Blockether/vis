@@ -1,0 +1,446 @@
+[
+  {
+    "tool": "format",
+    "options": {
+      "source": "(+  1 2)\n"
+    },
+    "answers": {
+      "format": {
+        "text": "(+ 1 2)\n"
+      }
+    },
+    "request": {
+      "code": "(+  1 2)\n"
+    }
+  },
+  {
+    "tool": "format",
+    "options": {
+      "paths": [
+        "."
+      ]
+    },
+    "answers": {
+      "format": {
+        "files": [
+          {
+            "path": "src/a.clj",
+            "before": "(ns  a)\n",
+            "after": "(ns a)\n",
+            "changed": true,
+            "wrote": true
+          },
+          {
+            "path": "src/b.clj",
+            "changed": false
+          }
+        ]
+      }
+    },
+    "request": {
+      "paths": [
+        "."
+      ],
+      "write": true
+    }
+  },
+  {
+    "tool": "format",
+    "options": {"paths": "src", "dry": true},
+    "request": {"paths": ["src"], "write": false}
+  },
+  {
+    "tool": "format",
+    "options": {"source": "", "dry": true},
+    "request": {"code": ""}
+  },
+  {
+    "tool": "format",
+    "options": {},
+    "error": "format requires paths or source, not both"
+  },
+  {
+    "tool": "check",
+    "options": {
+      "path": "src/a.clj"
+    },
+    "answers": {
+      "lint": {
+        "files": 1,
+        "findings": [
+          {
+            "file": "src/a.clj",
+            "row": 2,
+            "col": 5,
+            "level": "error",
+            "message": "Unresolved symbol: x",
+            "type": "unresolved-symbol"
+          },
+          {
+            "file": "src/a.clj",
+            "row": 5,
+            "level": "warning",
+            "provider": "reflection",
+            "message": "call cannot be resolved"
+          }
+        ]
+      }
+    },
+    "request": {
+      "paths": [
+        "src/a.clj"
+      ]
+    }
+  },
+  {
+    "tool": "check",
+    "options": {
+      "paths": [
+        "src/a.clj"
+      ],
+      "file": "src/b.clj"
+    },
+    "error": "paths"
+  },
+  {
+    "tool": "run_tests",
+    "options": {
+      "coverage": true,
+      "prefix": "test.app",
+      "ns": "app.core-test",
+      "timeout_s": 45
+    },
+    "answers": {
+      "test": {
+        "total": 2,
+        "skipped": 1,
+        "fail": 1,
+        "is_pass": false,
+        "output": "1 failed.",
+        "failures": [
+          {
+            "test": "has-label",
+            "file": "test/app/core_test.clj",
+            "line": 4,
+            "message": "incorrect result"
+          }
+        ],
+        "coverage": {
+          "unit": "expressions",
+          "report": "target/coverage/clofidence.json",
+          "files": [
+            {
+              "path": "src/app/core.clj",
+              "covered": 3,
+              "total": 4,
+              "branches_covered": 1,
+              "branches_total": 2,
+              "gaps": [
+                {
+                  "line": 6,
+                  "end_line": 7,
+                  "kind": "branch",
+                  "detail": "else"
+                }
+              ]
+            },
+            {
+              "path": "src/app/io.clj",
+              "covered": 0,
+              "total": 2
+            }
+          ]
+        }
+      }
+    },
+    "request": {
+      "coverage": {
+        "prefixes": [
+          "test.app"
+        ]
+      },
+      "namespaces": [
+        "app.core-test"
+      ],
+      "timeout_ms": 40500
+    }
+  },
+  {
+    "tool": "run_tests",
+    "options": {},
+    "answers": {
+      "test": {
+        "is_pass": false,
+        "error": "No Lazytest runner.",
+        "output": "No tests ran."
+      }
+    },
+    "error": "No Lazytest runner."
+  },
+  {
+    "tool": "run_tests",
+    "options": {},
+    "answers": {
+      "test": {
+        "total": 2,
+        "fail": 0,
+        "is_pass": true
+      }
+    },
+    "request": {
+      "timeout_ms": 885000
+    }
+  },
+  {
+    "tool": "repl_start",
+    "options": {
+      "alias": "dev"
+    },
+    "answers": {
+      "repl:start": {
+        "status": "up",
+        "result": "started",
+        "id": "app-repl",
+        "port": 5757,
+        "pid": 123,
+        "cmd": [
+          "clojure",
+          "-M:dev"
+        ]
+      }
+    },
+    "request": {
+      "aliases": [
+        "dev"
+      ]
+    }
+  },
+  {
+    "tool": "repl_start",
+    "options": {},
+    "answers": {
+      "repl:start": {
+        "result": "failed",
+        "status": "down",
+        "message": "Could not start nREPL.",
+        "cmd": [
+          "clojure",
+          "-M:dev"
+        ],
+        "log": "repl.log",
+        "log_tail": [
+          "JVM failed."
+        ]
+      }
+    },
+    "error": "Could not start nREPL."
+  },
+  {
+    "tool": "repl_status",
+    "options": {},
+    "answers": {
+      "repl:status": {
+        "status": "down",
+        "result": "status",
+        "last_failure": {
+          "exit": 7,
+          "log": "repl.log",
+          "log_tail": [
+            "JVM failed."
+          ]
+        }
+      }
+    },
+    "request": {}
+  },
+  {
+    "tool": "repl_status",
+    "options": {},
+    "failures": {
+      "repl:status": "Cannot read status."
+    },
+    "error": "Cannot read status."
+  },
+  {
+    "tool": "repl_stop",
+    "options": {
+      "build": "app"
+    },
+    "answers": {
+      "repl:stop": {
+        "status": "down",
+        "result": "detached",
+        "message": "external"
+      }
+    },
+    "request": {
+      "build": "app"
+    }
+  },
+  {
+    "tool": "repl_stop",
+    "options": {},
+    "failures": {
+      "repl:stop": "Cannot stop REPL."
+    },
+    "error": "Cannot stop REPL."
+  },
+  {
+    "tool": "repl_connect",
+    "options": {
+      "port": 1234,
+      "host": "localhost",
+      "build": "app"
+    },
+    "answers": {
+      "repl:connect": {
+        "status": "up",
+        "result": "attached",
+        "port": 1234
+      }
+    },
+    "request": {
+      "port": 1234,
+      "host": "localhost",
+      "build": "app"
+    }
+  },
+  {
+    "tool": "repl_connect",
+    "options": {},
+    "failures": {
+      "repl:connect": "Give a port or build."
+    },
+    "error": "Give a port or build."
+  },
+  {
+    "tool": "repl_eval",
+    "positional": [
+      "(+ 1 1)"
+    ],
+    "options": {
+      "ns": "user"
+    },
+    "answers": {
+      "repl-eval": {
+        "value": "2",
+        "out": "hello\n",
+        "err": "notice\n",
+        "ms": 5,
+        "repl": "app-repl"
+      }
+    },
+    "request": {
+      "code": "(+ 1 1)",
+      "ns": "user",
+      "timeout_ms": 30000
+    }
+  },
+  {
+    "tool": "repl_eval",
+    "positional": [
+      "(/ 1 0)"
+    ],
+    "options": {
+      "timeout_ms": 1100
+    },
+    "answers": {
+      "repl-eval": {
+        "status": [
+          "eval-error"
+        ],
+        "error_message": "ArithmeticException: Divide by zero",
+        "context": "1: (/ 1 0)",
+        "err": "Exception",
+        "ms": 3
+      }
+    },
+    "request": {
+      "code": "(/ 1 0)",
+      "timeout_ms": 1100
+    }
+  },
+  {
+    "tool": "repl_eval",
+    "positional": [
+      "(defn twice [x]\n  (let [y (inc x)]\n    (* y 2))\n"
+    ],
+    "options": {},
+    "answers": {
+      "repl-eval": {
+        "value": "#'user/twice",
+        "ms": 2
+      }
+    },
+    "repair": {
+      "code": "(defn twice [x]\n  (let [y (inc x)]\n    (* y 2)))\n",
+      "repairs": [
+        "line 3 added `)` → `(* y 2)))`"
+      ]
+    },
+    "request": {
+      "code": "(defn twice [x]\n  (let [y (inc x)]\n    (* y 2)))\n",
+      "timeout_ms": 30000
+    }
+  },
+  {
+    "tool": "repl_eval",
+    "positional": [
+      "(defn add2 [x]\n  (+ x 2)))\n(add2 1)"
+    ],
+    "options": {},
+    "repair": {
+      "code": "(defn add2 [x]\n  (+ x 2)))\n(add2 1)",
+      "problem": {
+        "line": 2,
+        "column": 12,
+        "message": "Unmatched delimiter: )",
+        "why": "the delimiter repair would delete `)` in this code: it closes more than it opens, or an opener was lost"
+      }
+    }
+  },
+  {
+    "tool": "repl_eval",
+    "positional": [
+      "(Thread/sleep 100)"
+    ],
+    "options": {
+      "timeout_ms": 10
+    },
+    "answers": {
+      "repl-eval": {
+        "timed_out": true,
+        "out": "partial\n",
+        "ms": 10
+      }
+    },
+    "request": {
+      "code": "(Thread/sleep 100)",
+      "timeout_ms": 10
+    }
+  },
+  {
+    "tool": "repl_eval",
+    "positional": [
+      "(+ 1 1)"
+    ],
+    "options": {},
+    "failures": {
+      "repl-eval": "no REPL running in ~/project"
+    },
+    "error": "no REPL running in ~/project"
+  },
+  {
+    "tool": "repl_refresh",
+    "options": {
+      "namespaces": [
+        "app.core"
+      ]
+    },
+    "request": {
+      "namespaces": [
+        "app.core"
+      ]
+    }
+  }
+]

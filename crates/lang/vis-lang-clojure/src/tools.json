@@ -1,0 +1,570 @@
+[
+  {
+    "activity": {
+      "label": "Format Clojure code",
+      "presenter": "format",
+      "show_start": false
+    },
+    "doc": "Format Clojure with zprint, or cljfmt when the project has no zprint config.\n\nGive non-empty paths or source, not both. Paths name existing files or directories; directories are walked recursively. Changed files are written unless dry is true. Source, including an empty string, is always formatted in memory.",
+    "id": "format",
+    "parameters": [
+      {
+        "default": null,
+        "doc": "Existing files or directories to format.",
+        "name": "paths",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "default": null,
+        "doc": "Format this text instead of files.",
+        "name": "source",
+        "required": false,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      {
+        "default": "",
+        "doc": "Base directory for paths; defaults to the workspace.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": false,
+        "doc": "Report what would change without writing files.",
+        "name": "dry",
+        "required": false,
+        "type": "boolean"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/format_result"
+    },
+    "tag": "mutation"
+  },
+  {
+    "activity": {
+      "label": "Check Clojure code",
+      "presenter": "lint"
+    },
+    "doc": "Check Clojure with clj-kondo and compiler diagnostics.\n\nFindings keep clj-kondo's own rule names. Reflection and boxed-math warnings only exist while code is compiled, so the code being linted is compiled in a namespace that is thrown away afterwards. With no paths and no source, the project's own source roots are linted.",
+    "id": "check",
+    "parameters": [
+      {
+        "aliases": [
+          "path",
+          "file",
+          "files"
+        ],
+        "default": [],
+        "doc": "Files or directories to lint.",
+        "name": "paths",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "aliases": [
+          "code"
+        ],
+        "default": "",
+        "doc": "Check this text instead of files.",
+        "name": "source",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": "",
+        "doc": "Project directory; inferred from paths when empty.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/lint_result"
+    },
+    "tag": "verification"
+  },
+  {
+    "activity": {
+      "label": "Run Clojure tests",
+      "presenter": "tests"
+    },
+    "doc": "Run the project's own tests, Lazytest or clojure.test, JVM or ClojureScript.\n\nThe project's test command runs in a clean JVM, unless this session already has a REPL for the project, which is reused. The command can use the Cognitect test-runner, Kaocha or Lazytest. Selecting a source file runs its test namespace. A selection that spans both runtimes is refused rather than silently trimmed. Counts are tests, not assertions.\n\nWith `coverage=True`, the tests run once in a clean JVM under the ClojureStorm compiler and Clofidence, never in a live REPL. This needs a deps.edn Lazytest runner and JVM tests. The result's `coverage` gives each file's covered expressions and branches, and its gaps: the code and the branches that never ran. The run also writes `target/coverage/clofidence.json`.\n\nThe tests get the environment variables added by a before hook, when Vis provides hook variables. A live REPL is reused only when it was started with the same variables; otherwise the tests run in a clean JVM.\n\nAffected mode uses a fresh runner so edits to dependencies are visible. If the dependency graph is not known to be complete, the full selected suite runs.",
+    "id": "run_tests",
+    "parameters": [
+      {
+        "aliases": [
+          "path",
+          "file",
+          "files"
+        ],
+        "default": [],
+        "doc": "Test files, directories or namespaces.",
+        "name": "paths",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "default": "",
+        "doc": "Project directory; inferred from paths when empty.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": [],
+        "doc": "Run only tests carrying these metadata keys.",
+        "name": "include",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "default": [],
+        "doc": "Skip tests carrying these metadata keys.",
+        "name": "exclude",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "aliases": [
+          "namespace",
+          "ns"
+        ],
+        "default": [],
+        "doc": "Test namespaces to run.",
+        "name": "namespaces",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "aliases": [
+          "var"
+        ],
+        "default": [],
+        "doc": "Individual test names to run.",
+        "name": "vars",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "aliases": [
+          "alias"
+        ],
+        "default": [],
+        "doc": "deps.edn aliases to run under.",
+        "name": "aliases",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "default": "",
+        "doc": "shadow-cljs build, for ClojureScript tests.",
+        "name": "build",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": false,
+        "doc": "Also measure coverage: expressions, branches and gaps.",
+        "name": "coverage",
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "aliases": [
+          "prefix"
+        ],
+        "default": [],
+        "doc": "Namespace prefixes to measure; the project's source namespaces by default.",
+        "name": "prefixes",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      },
+      {
+        "default": 900,
+        "doc": "Seconds before the run is abandoned.",
+        "name": "timeout_s",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "default": false,
+        "doc": "Run in a fresh JVM. Narrow a bare suite only when all changes are JVM tests marked ^:vis/isolated. Otherwise run the full selected suite.",
+        "name": "affected",
+        "required": false,
+        "type": "boolean"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/test_result"
+    },
+    "tag": "verification"
+  },
+  {
+    "activity": {
+      "label": "Start Clojure REPL",
+      "presenter": "generic"
+    },
+    "doc": "Start a project nREPL, or keep the live one.\n\nThe REPL is a child of the Clojure process that this extension keeps for the project, so it survives between calls. A live REPL is never replaced, because its state is the work. Stop it first when you want a new classpath. The REPL gets the environment variables added by a before hook, when Vis provides hook variables. Raises RuntimeError when the nREPL cannot start, with the cause, the command and the end of the launcher log.",
+    "id": "repl_start",
+    "parameters": [
+      {
+        "default": "",
+        "doc": "Project directory to run the REPL in.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "aliases": [
+          "alias"
+        ],
+        "default": [],
+        "doc": "deps.edn aliases; dev and test by default.",
+        "name": "aliases",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+    },
+    "tag": "mutation"
+  },
+  {
+    "activity": {
+      "label": "Check Clojure REPL",
+      "presenter": "generic",
+      "show_start": false
+    },
+    "doc": "Read the project REPL state: warming, ready, busy, or stopped.",
+    "id": "repl_status",
+    "parameters": [
+      {
+        "default": "",
+        "doc": "Project directory the REPL runs in.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+    },
+    "tag": "observation"
+  },
+  {
+    "activity": {
+      "label": "Stop Clojure REPL",
+      "presenter": "generic",
+      "show_start": false
+    },
+    "doc": "Stop this project's REPL, or detach an nREPL it only attached to.\n\nSafe when none is running. An external REPL is let go, never killed.",
+    "id": "repl_stop",
+    "parameters": [
+      {
+        "default": "",
+        "doc": "Project directory the REPL runs in.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": "",
+        "doc": "Detach this shadow-cljs build instead.",
+        "name": "build",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+    },
+    "tag": "mutation"
+  },
+  {
+    "activity": {
+      "label": "Attach to Clojure REPL",
+      "presenter": "generic"
+    },
+    "doc": "Attach to an nREPL you started yourself, without owning it.\n\nGive the port, or a shadow-cljs build whose watch publishes its own port. An attachment lives beside the managed REPL for the same project, so attaching to a ClojureScript build never costs you the JVM REPL.",
+    "id": "repl_connect",
+    "parameters": [
+      {
+        "default": "",
+        "doc": "Project directory the external REPL belongs to.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": 0,
+        "doc": "Port the external nREPL listens on.",
+        "name": "port",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "default": "",
+        "doc": "Host it listens on; localhost by default.",
+        "name": "host",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": "",
+        "doc": "shadow-cljs build to evaluate ClojureScript in.",
+        "name": "build",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_session"
+    },
+    "tag": "mutation"
+  },
+  {
+    "activity": {
+      "label": "Evaluate in Clojure REPL",
+      "presenter": "repl"
+    },
+    "doc": "Evaluate code in the project's live REPL, keeping its state between calls.\n\nStart the REPL first: evaluating without one is an error naming the project that has none. Without `cwd`, the evaluation uses the workspace project, or else the one other project with a running REPL. Output notes project changes since start or the last automatic refresh. Evaluation uses the code already loaded. Code with unbalanced delimiters is repaired first when its indentation shows the missing closers. When no repair is safe, the code is not evaluated and the error says why.",
+    "id": "repl_eval",
+    "parameters": [
+      {
+        "doc": "Clojure to evaluate.",
+        "name": "code",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": "",
+        "doc": "Project directory the REPL runs in.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": "",
+        "doc": "Namespace to evaluate in.",
+        "name": "ns",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": 30000,
+        "doc": "Milliseconds to wait for the answer.",
+        "name": "timeout_ms",
+        "required": false,
+        "type": "integer"
+      }
+    ],
+    "result": {
+      "$ref": "https://vis.blockether.com/schema/language-result.json#/$defs/repl_result"
+    },
+    "tag": "mutation"
+  },
+  {
+    "activity": {
+      "label": "Find changed files",
+      "presenter": "generic",
+      "show_start": false
+    },
+    "doc": "Snapshot changes against HEAD, including untracked files, deletions and both sides of renames. Paths are session-relative; cwd filters by project. The revision covers the entire session root.",
+    "id": "affected",
+    "parameters": [
+      {
+        "default": "",
+        "doc": "Only include paths under this project. Empty includes the session root.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "result": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "complete",
+        "paths",
+        "revision",
+        "sequence"
+      ]
+    },
+    "tag": "observation"
+  },
+  {
+    "activity": {
+      "label": "Wait for changes",
+      "presenter": "generic",
+      "show_start": false
+    },
+    "doc": "Wait up to 30 seconds for changes since a revision. Returns session-relative paths and a new cursor. Incomplete history cannot verify the REPL state.",
+    "id": "watch_changes",
+    "parameters": [
+      {
+        "doc": "Revision from affected or watch_changes.",
+        "name": "since",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": 30,
+        "doc": "Seconds to wait, up to 30. Zero polls once.",
+        "name": "timeout",
+        "required": false,
+        "type": "number"
+      }
+    ],
+    "result": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "complete",
+        "paths",
+        "revision",
+        "sequence"
+      ]
+    },
+    "tag": "observation"
+  },
+  {
+    "activity": {
+      "label": "Refresh Clojure nREPL",
+      "presenter": "generic",
+      "show_start": false
+    },
+    "doc": "Reload changed JVM namespaces and their loaded project dependents in dependency order since start or the last automatic refresh. Explicit namespaces reload only those named. Preserves nREPL bindings and eval history. External nREPLs and shadow-cljs are not changed.",
+    "id": "repl_refresh",
+    "parameters": [
+      {
+        "default": "",
+        "doc": "Project directory the REPL runs in.",
+        "name": "cwd",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "default": [],
+        "doc": "Explicit JVM namespace names to reload, dependencies first. When omitted, use the change snapshot. Only already loaded namespaces are reloaded.",
+        "name": "namespaces",
+        "required": false,
+        "type": [
+          "array",
+          "string",
+          "null"
+        ]
+      }
+    ],
+    "result": {
+      "type": "object",
+      "properties": {
+        "reloaded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_loaded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reloaded",
+        "not_loaded",
+        "revision",
+        "warning"
+      ]
+    },
+    "tag": "mutation"
+  }
+]
