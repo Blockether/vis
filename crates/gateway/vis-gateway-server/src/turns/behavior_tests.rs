@@ -1838,8 +1838,8 @@ fn a_queued_image_turn_lists_its_attachment_chips() {
             .unwrap_or_else(|| panic!("{list}"));
         assert_eq!(
             row["attachment_previews"],
-            json!([{"filename":"shot.png","media_type":"image/png","size":9,
-                    "size_label":"9B","reference":"[IMAGE #1]"},
+            json!([{"filename":"shot.png","media_type":"image/png","size":8,
+                    "size_label":"8B","reference":"[IMAGE #1]"},
                    {"filename":"drop.png","media_type":"image/png","size":png.len(),
                     "size_label":format!("{}B", png.len()),
                     "path":std::path::absolute(home.0.join("drop.png")).unwrap()}])

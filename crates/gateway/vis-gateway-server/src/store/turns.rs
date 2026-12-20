@@ -399,9 +399,11 @@ impl NativeStore {
                     db::RequestKind::User => MessageKind::UserRequest,
                     db::RequestKind::Council => MessageKind::CouncilMessage,
                 };
-                history
-                    .messages
-                    .push(text_message(Role::User, request).with_kind(kind));
+                let mut input = text_message(Role::User, request).with_kind(kind);
+                if kind == MessageKind::UserRequest {
+                    input.parts.mark_upload_turn(turn);
+                }
+                history.messages.push(input);
                 for step in steps.remove(&row.session_turn_id).into_iter().flatten() {
                     let iteration = step.position.max(0) as u64;
                     let start = history.messages.len();

@@ -313,13 +313,8 @@ impl Installed {
         projects: &[PathBuf],
     ) -> Result<(Rc<Base>, prompt::PromptInput, context::Fields), ApiError> {
         let base = self.prompt_base(facts).await?;
-        let standing = self
-            .store
-            .session_context(facts.session.id.clone())
-            .await?
-            .as_ref()
-            .and_then(serde_json::Value::as_object)
-            .map(|raw| context::SessionContext::from_snapshot(raw).standing());
+        let snapshot = self.store.session_context(facts.session.id.clone()).await?;
+        let standing = standing_fields(snapshot, facts.root.as_deref()).await;
         let mut input = base.input.clone();
         if !projects.is_empty()
             && let Some((scope, policy)) = &base.files
@@ -448,4 +443,41 @@ async fn warm_recent(host: Weak<Installed>) {
             let _ = host.inspect_prompt(facts, Default::default()).await;
         }
     }
+}
+
+async fn standing_fields(
+    snapshot: Option<serde_json::Value>,
+    root: Option<&str>,
+) -> Option<context::Fields> {
+    let mut snapshot = snapshot?;
+    let raw = snapshot.as_object_mut()?;
+    // The first tool publishes these facts. Show the same prefix before it runs.
+    // The typed context drops the clock and never infers worker permissions.
+    if !raw
+        .get("session_env")
+        .is_some_and(serde_json::Value::is_object)
+    {
+        let env = super::session_facts::environment(root.map(PathBuf::from), 0).await;
+        raw.insert("session_env".into(), env);
+    }
+    Some(context::SessionContext::from_snapshot(raw).standing())
+}
+
+#[tokio::test]
+async fn first_prompt_has_the_same_host_and_project_as_after_a_tool() {
+    let root = std::env::temp_dir().join(format!("vis-prompt-env-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let before = serde_json::json!({"session_root": root});
+    let mut after = before.clone();
+    after["session_env"] = super::session_facts::environment(Some(root.clone()), 1).await;
+    let first = standing_fields(Some(before), root.to_str()).await.unwrap();
+    let next = standing_fields(Some(after), root.to_str()).await.unwrap();
+    std::fs::remove_dir(&root).unwrap();
+    assert_eq!(
+        context::session_snapshot(&first, None),
+        context::session_snapshot(&next, None)
+    );
+    assert_eq!(first["env"]["host"]["os"], std::env::consts::OS);
+    assert_eq!(first["env"]["project"]["kind"], "single");
+    assert!(first["env"]["host"].get("clock").is_none());
 }

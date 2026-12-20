@@ -91,13 +91,12 @@ fn inline_preview(row: &Map<String, Value>) -> Option<Value> {
         .and_then(Value::as_str)
         .filter(|media| !super::blank(media))
         .unwrap_or("image");
-    let encoded = row
+    // Each base64 digit contributes six bits. Padding contributes none.
+    let digits = row
         .get("base64")
         .and_then(Value::as_str)
-        .map_or(0, |data| data.encode_utf16().count());
-    let size = u64::try_from(encoded >> 2)
-        .unwrap_or(u64::MAX)
-        .saturating_mul(3);
+        .map_or(0, |data| data.trim_end_matches('=').len());
+    let size = u64::try_from(digits).unwrap_or(u64::MAX).saturating_mul(3) >> 2;
     let mut preview = Map::new();
     preview.insert("filename".into(), json!(filename));
     preview.insert("media_type".into(), json!(media));
@@ -214,6 +213,23 @@ mod tests {
     }
 
     #[test]
+    fn inline_sizes_count_bytes_with_or_without_padding() {
+        for (data, size) in [
+            ("", 0),
+            ("YQ==", 1),
+            ("YQ", 1),
+            ("YWI=", 2),
+            ("YWI", 2),
+            ("YWJj", 3),
+        ] {
+            let row = json!({"filename":"shot.png","base64":data});
+            let preview = inline_preview(row.as_object().unwrap()).unwrap();
+            assert_eq!(preview["size"], size, "{data}");
+            assert_eq!(preview["size_label"], format!("{size}B"));
+        }
+    }
+
+    #[test]
     fn inline_uploads_become_byte_free_chips() {
         let row = |value: Value| value.as_object().cloned().unwrap();
         let rows = [
@@ -239,9 +255,9 @@ mod tests {
                 ]
             ),
             vec![
-                json!({"filename":"shot.png","media_type":"image/png","size":9,"size_label":"9B","reference":"[IMAGE #1]"}),
+                json!({"filename":"shot.png","media_type":"image/png","size":8,"size_label":"8B","reference":"[IMAGE #1]"}),
                 json!({"filename":"shot.png","media_type":"image/png","size":3,"size_label":"3B","reference":"[IMAGE #2]"}),
-                json!({"filename":"notes.txt","media_type":"image","size":3,"size_label":"3B"}),
+                json!({"filename":"notes.txt","media_type":"image","size":5,"size_label":"5B"}),
                 json!({"filename":"cat.png","path":"/tmp/cat.png"}),
             ]
         );

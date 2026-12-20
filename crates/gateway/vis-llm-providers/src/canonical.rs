@@ -118,6 +118,8 @@ pub struct ReplayMarks {
     #[serde(skip_serializing_if = "Option::is_none")]
     result_scope: Option<(u64, u64)>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    upload_turn: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     context_iteration: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     protected_step: bool,
@@ -154,6 +156,15 @@ impl Parts {
     }
     pub fn result_scope(&self) -> Option<(u64, u64)> {
         self.1.result_scope
+    }
+
+    /// The original user turn, independent of tool result scopes and fold ranges.
+    pub fn mark_upload_turn(&mut self, turn: u64) {
+        self.1.upload_turn = Some(turn);
+    }
+
+    pub fn upload_turn(&self) -> Option<u64> {
+        self.1.upload_turn
     }
 
     /// Folding this scope would also hide another pair or queued input.

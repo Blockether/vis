@@ -1187,15 +1187,22 @@ fn attach_input(user: &mut Message, row: &serde_json::Map<String, Value>) {
         user.parts.push(content.into());
     } else if let Some(image) = data.filter(|data| image_bytes(media, data)) {
         let bytes = vis_codec::base64::base64_decode(image).unwrap_or_default();
+        let name = row.get("filename").and_then(Value::as_str);
         let url = match crate::image_fit::fit(&bytes) {
-            Ok(None) => format!("data:{media};base64,{image}"),
+            Ok(None) => {
+                user.parts.push(crate::store::ImageReplay::upload_label(
+                    name,
+                    bytes.len(),
+                    None,
+                ));
+                format!("data:{media};base64,{image}")
+            }
             Ok(Some(scaled)) => {
-                let name = row
-                    .get("filename")
-                    .and_then(Value::as_str)
-                    .unwrap_or("image");
-                let text = format!("Image {name}: {}", scaled.note());
-                user.parts.push(canonical::Content::Text { text }.into());
+                user.parts.push(crate::store::ImageReplay::upload_label(
+                    name,
+                    bytes.len(),
+                    Some(scaled.note()),
+                ));
                 let data = vis_codec::base64::base64_encode(&scaled.bytes);
                 format!("data:{};base64,{data}", scaled.media_type)
             }
@@ -3274,6 +3281,20 @@ mod tests {
         assert!(
             matches!(&user.parts[2].content,super::canonical::Content::Video{data,..} if data=="AQID")
         );
+    }
+
+    #[test]
+    fn upload_names_and_exact_sizes_reach_the_model() {
+        let mut user = text_message(Role::User, "look");
+        let bytes = crate::image_fit::tests::png(32, 32);
+        let row = serde_json::json!({"media_type":"image/png","base64":vis_codec::base64::base64_encode(&bytes),"filename":"shot.png"});
+        super::attach_input(&mut user, row.as_object().unwrap());
+        assert!(matches!(&user.parts[1].content,
+            super::canonical::Content::Text{text} if text == &format!("Image shot.png: {} bytes",bytes.len())));
+        assert!(matches!(
+            &user.parts[2].content,
+            super::canonical::Content::Image { .. }
+        ));
     }
 
     #[test]

@@ -160,10 +160,9 @@ async fn assert_replay_before_notice(status: db::TurnStatus, notice: &str) {
         .unwrap();
     let messages = &history.messages;
     assert_eq!(messages.len(), 4);
-    assert_eq!(
-        messages[0],
-        text_message(Role::User, "First question").with_kind(MessageKind::UserRequest)
-    );
+    let mut first = text_message(Role::User, "First question").with_kind(MessageKind::UserRequest);
+    first.parts.mark_upload_turn(1);
+    assert_eq!(messages[0], first);
     assert_eq!(messages[1].role, Role::Assistant);
     assert!(messages[2].parts.iter().any(|p| matches!(&p.content, vis_llm_providers::canonical::Content::ToolResult {text,..} if text.contains("saved result"))));
     assert_eq!(
