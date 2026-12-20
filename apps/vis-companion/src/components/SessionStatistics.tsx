@@ -4,7 +4,7 @@ import type { GatewayClient } from '../lib/gateway';
 import type { Session, SessionUsage } from '../lib/types';
 import { AppIcon } from './icons';
 import { SessionStatsPanel } from './SessionList';
-import { ButtonBase } from './ui/button';
+import { Button, ButtonBase } from './ui/button';
 import { Dialog, DialogContent } from './ui/dialog';
 import { SearchInput } from './ui/search-input';
 
@@ -13,11 +13,11 @@ type Props = { client: GatewayClient; sessionId?: string };
 export function SessionStatistics({ client, sessionId }: Props) {
   const [open, setOpen] = useState(false);
   return <>
-    <ButtonBase type="button" aria-label="Session statistics" aria-haspopup="dialog" aria-expanded={open}
-      className="app-focus-ring flex h-full shrink-0 items-center gap-(--layout-xs) text-dialog-hint hover:text-white aria-expanded:text-white"
+    <Button size="icon" variant="ghost" title="Session statistics" aria-label="Session statistics" aria-haspopup="dialog" aria-expanded={open}
+      className="text-dialog-hint hover:text-white aria-expanded:text-white"
       onClick={() => setOpen(true)}>
-      <AppIcon name="chart" className="size-4" />Stats
-    </ButtonBase>
+      <AppIcon name="chart" className="size-4" />
+    </Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent title="Session statistics" subtitle={client.base} manageFocus onClose={() => setOpen(false)}>
         <Statistics key={client.base} client={client} sessionId={sessionId} />

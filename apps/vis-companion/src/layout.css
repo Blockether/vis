@@ -114,7 +114,7 @@
 }
 
 /* These calculations depend on the local rail or the device safe area. */
-@utility pl-layout-rail-wide { padding-left: calc(var(--layout-xl) - var(--row-rail, 0px)); }
+@utility pl-layout-rail-wide { padding-left: calc(var(--layout-indent) - var(--row-rail, 0px)); }
 @utility pl-layout-rail-regular { padding-left: calc(var(--layout-md) - var(--row-rail, 0px)); }
 @utility pl-layout-rail-leading { padding-left: var(--rail-leading, var(--layout-gutter)); }
 @utility pb-layout-bottom { padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
@@ -176,6 +176,15 @@
     @variant pointer-fine {
       width: var(--layout-xxl);
     }
+  }
+}
+
+@utility project-list {
+  --layout-row: var(--layout-action);
+  --layout-project-row: var(--layout-row);
+
+  @variant pointer-fine {
+    --layout-project-row: var(--layout-rail);
   }
 }
 

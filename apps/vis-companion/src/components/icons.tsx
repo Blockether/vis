@@ -258,8 +258,8 @@ export function HelpIcon({ className }: { className?: string }) {
   return <Mark icon={CircleHelp} className={className} />;
 }
 
-export function FolderIcon({ open }: { open: boolean }) {
-  return <Mark icon={open ? FolderOpen : Folder} className="size-4 text-dialog-hint" />;
+export function FolderIcon({ open, hasNews }: { open: boolean; hasNews?: boolean }) {
+  return <Mark icon={open ? FolderOpen : Folder} className={hasNews ? 'size-4 text-status-new' : 'size-4 text-dialog-hint'} />;
 }
 
 const sidebarMarks = { files: FolderOpen, review: GitPullRequest, processes: Activity, live: Radio };

@@ -101,8 +101,8 @@ export function PinnedSessions({ rows, context }: { rows: PinnedRow[]; context: 
     setIsOpen(!isOpen);
   };
   return (
-    <section aria-label="Pinned" className={isOpen ? 'pb-(--layout-sm)' : undefined}>
-      <div className="group/header relative flex min-h-10 items-center bg-panel px-(--layout-gutter) mouse:min-h-8 mouse:hover:bg-hover">
+    <section aria-label="Pinned">
+      <div className="group/header relative flex project-row-height items-center bg-panel px-(--layout-gutter) mouse:min-h-8 mouse:hover:bg-hover">
         <Button
           variant="plain"
           nativeClick
@@ -323,10 +323,6 @@ function getProjectLayout(
   // An answer to read, or a question waiting on the human, marks the project.
   const hasNews = !isGroupRevealing && !isSessionRevealing
     && ((tally.unread ?? 0) > 0 || (tally.awaiting ?? 0) > 0);
-  const counts = hasNews ? (
-    <span role="img" aria-label="New" title="New" className="block size-2 bg-status-new" />
-  ) : null;
-
   // The project paints two sets: groups and loose sessions. A project without groups
   // hides the Groups set; its header menu then creates the first group. A query
   // shows one session set.
@@ -343,7 +339,7 @@ function getProjectLayout(
   const emptySessions = isSessionRevealing && paged !== null && listed.length === 0;
   const paintsSets = isShowing;
   return {
-    groupPager, counts, hasGroups, groupView, emptyGroups, emptySessions, paintsSets,
+    groupPager, hasNews, hasGroups, groupView, emptyGroups, emptySessions, paintsSets,
   };
 }
 
@@ -409,8 +405,8 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
         only two a jump can be sure of: which machine, and which root. */}
       <section
         ref={sectionRef}
-        // Project and session titles start at 28px. Keep 80px for status, age and actions.
-        className="@container bg-panel [--project-title-width:calc(100cqw-28px-80px)] mouse:mb-(--layout-xs)"
+        // Keep 80px for status, age and actions.
+        className="@container bg-panel [--project-title-width:calc(100cqw-var(--layout-nested)-80px)]"
         aria-label={`${project} sessions${isPicked ? ', selected' : ''}`}
         data-selected={isPicked || undefined}
         data-machine={machineKey(conn)}
@@ -427,7 +423,7 @@ export const ProjectGroup = memo(function ProjectGroup(props: ProjectGroupProps)
           <div
             ref={rowsRef}
             data-project-rows=""
-            className="bg-panel pb-(--layout-sm) mouse:pb-0"
+            className="bg-panel"
           >
             <ProjectBands view={view} />
             <LooseSessions view={view} />

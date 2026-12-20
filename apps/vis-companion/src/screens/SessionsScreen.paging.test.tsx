@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { listSession, renderSessionsScreen } from './sessions-screen-harness';
 
@@ -260,4 +260,24 @@ describe('a desk cuts a page for the room it really has', () => {
       restoreDensity();
     }
   });
+});
+
+it('measures the next page from the scrolling project list', async () => {
+  const roots = new Map<Element, IntersectionObserverInit['root']>();
+  vi.stubGlobal('IntersectionObserver', class {
+    readonly options?: IntersectionObserverInit;
+    constructor(_: IntersectionObserverCallback, options?: IntersectionObserverInit) { this.options = options; }
+    observe(element: Element) { roots.set(element, this.options?.root); }
+    disconnect() {}
+    unobserve() {}
+  });
+  const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
+  try {
+    const more = await view.findByRole('button', { name: 'Show more sessions' });
+    expect(roots.get(more)).toBe(more.closest('.overflow-y-auto'));
+  } finally {
+    view.unmount();
+    view.restore();
+    vi.unstubAllGlobals();
+  }
 });

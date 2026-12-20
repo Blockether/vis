@@ -131,6 +131,7 @@
 @utility type-navigation-copy { @apply text-body; }
 @utility type-navigation-detail { @apply text-ui; }
 @utility type-navigation-section { @apply text-[9px]/[14px]; }
+.project-list .type-navigation-section { @apply text-ui; }
 @utility type-navigation-title { @apply text-title; }
 @utility type-page { @apply text-head; }
 @utility type-pane-heading { @apply text-title lg:text-body; }

@@ -81,9 +81,9 @@ export function UsageBar({ client, sessionId, onManage, compact = false }: {
         {(err || failed.length > 0) && <AlertIcon className="size-3.5 text-warn" />}
         {!rows.some(({ lowest }) => lowest) && !err && <span>{compact ? 'Usage' : providers ? '—' : '…'}</span>}
       </ButtonBase>
-      <SessionStatistics client={client} sessionId={sessionId} />
       <ResourcePanel client={client} />
       <KeepAwake client={client} compact={compact} />
+      <SessionStatistics client={client} sessionId={sessionId} />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverContent ref={panel} tabIndex={-1} onKeyDown={keyDown} label="Usage" size="browse"
           at={{ left: 10, bottom: 32 }} className="w-[min(26rem,calc(100vw-24px))] type-detail text-fg outline-none">

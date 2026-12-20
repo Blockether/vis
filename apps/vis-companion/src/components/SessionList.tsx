@@ -197,7 +197,7 @@ function SessionRowSurface({
   onSelectionClick?: (event: MouseEvent<HTMLButtonElement>) => boolean;
   children: ReactNode;
 }) {
-  // The project inset (8px) and row padding (20px) align titles with the folder name.
+  // Use the same gutter and indent as the folder name.
   const layout = cn(
     'flex session-row-height min-w-0 flex-1 items-center py-(--layout-xs) text-left mouse:py-0',
     inProject
@@ -325,14 +325,13 @@ function carryRows(row: HTMLElement, event: DragEvent<HTMLElement>, ids: readonl
  * The list turns it on (`data-rows-settled` on its scroller) only where the engine keeps
  * rows drawn past the scroller's edges, and only after one full layout, so every row
  * first remembers its real height (`contain-intrinsic-height: auto`) and a
- * restored scroll position measures true offsets. The fixed heights, below the row's
- * one-pixel separator, are the touch and mouse rows, stacked or on one line in a wide
- * list; only a row never drawn uses them. A delete confirmation stays unskipped because
+ * restored scroll position measures true offsets. Use the row minimum until the
+ * first measurement. A delete confirmation stays unskipped because
  * its border reaches one pixel above the row. Drag pictures copy the row into the page
  * body, outside the list, so they never skip.
  */
 const OFFSCREEN_ROW_CLASS =
-  '[contain-intrinsic-height:auto_50px] mouse:[contain-intrinsic-height:auto_46px] mouse:@3xl:[contain-intrinsic-height:auto_32px] in-data-rows-settled:[content-visibility:auto]';
+  '[contain-intrinsic-height:auto_var(--layout-row)] pointer-fine:[contain-intrinsic-height:auto_26px] in-data-rows-settled:[content-visibility:auto]';
 
 function SessionStatusDot({ status }: { status: string }) {
   const pulse = status === 'LIVE' || status.startsWith('HITL');
@@ -380,7 +379,7 @@ function SessionStatusMark({ status, inProject, renameBusy }: {
   );
 }
 
-// Project rows put status after the title. Other lists keep their fixed columns.
+// Unread marks sit in the project indent so titles stay aligned.
 function SessionRowContent({
   inProject, status, isStarred, renameBusy, timestamp, children,
 }: {
@@ -391,14 +390,16 @@ function SessionRowContent({
   timestamp?: string;
   children: ReactNode;
 }) {
+  const leading = inProject && status.startsWith('NEW');
   const statusMark = <SessionStatusMark status={status} inProject={inProject} renameBusy={renameBusy} />;
   return (
     <span className={inProject ? 'flex min-w-0 flex-1 items-center gap-(--layout-xs)' : 'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-(--layout-fixed-27) gap-y-(--layout-hairline)'}>
       <span className={cn(
         'col-start-1 row-start-1 flex min-w-0 flex-1 items-center gap-(--layout-control)',
-        inProject && 'mr-auto max-w-[var(--project-title-width)]',
+        inProject && 'relative mr-auto max-w-[var(--project-title-width)]',
       )}>
         {!inProject && statusMark}
+        {leading && <span className="absolute -left-(--layout-indent) grid w-(--layout-icon) place-items-center">{statusMark}</span>}
         {children}
       </span>
       {(!inProject || isStarred || renameBusy) && (
@@ -429,7 +430,7 @@ function SessionRowContent({
       >
         {rowAge(timestamp)}
       </span>
-      {inProject && statusMark}
+      {inProject && !leading && statusMark}
     </span>
   );
 }
@@ -1483,7 +1484,7 @@ function rowSelection(
 
 function rowClass(inProject: boolean, selected: boolean, current: boolean, carried: boolean, deleting: boolean) {
   return cn(
-    inProject && 'group/session mx-(--layout-sm)',
+    inProject && 'group/session mx-(--layout-gutter)',
     selected ? 'bg-accent/15' : current && 'bg-standing',
     carried && 'opacity-40',
     !deleting && OFFSCREEN_ROW_CLASS,

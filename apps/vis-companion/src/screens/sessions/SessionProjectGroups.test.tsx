@@ -364,6 +364,7 @@ describe('ProjectGroup groups', () => {
     expect(within(list).queryByText('Sessions')).toBeNull();
     const ungrouped = within(list).getByRole('group', { name: 'Ungrouped sessions' });
     const sessionPaper = wallet.closest('[data-project-rows]') as HTMLElement;
+    expect(sessionPaper).not.toHaveClass('pb-(--layout-sm)');
     expect(sessionPaper).toContainElement(wallet.querySelector(`[data-session-id="${ROWS[0].id}"]`));
     expect(sessionPaper).toContainElement(list.querySelector(`[data-session-id="${LOOSE.id}"]`));
     const projectHeader = within(list).getByText(STORY_NEWER_PROJECT.name).closest('header')!;

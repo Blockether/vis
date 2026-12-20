@@ -348,14 +348,14 @@ export function HeaderTitle({
   );
 }
 
-/** Keep the project name left and its counts right. The name is the whole title: never a path. */
+/** The name is the whole title: never a path. */
 export function ProjectCrumb({
   name,
-  counts,
+  hasNews,
   disclosure,
 }: {
   name: string;
-  counts?: ReactNode;
+  hasNews: boolean;
   /** The fold to expose, or null when this project has no session list. */
   disclosure: {
     isOpen: boolean;
@@ -378,17 +378,13 @@ export function ProjectCrumb({
           onClick={disclosure.onToggle}
         />
       )}
-      <span aria-hidden className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
-        <FolderIcon open={disclosure?.isOpen ?? false} />
+      <span role={hasNews ? 'img' : undefined} aria-label={hasNews ? 'New' : undefined} aria-hidden={!hasNews}
+        className={`pointer-events-none mr-(--layout-gap) ${LIST_MARK} [&_svg]:size-3.5`}>
+        <FolderIcon open={disclosure?.isOpen ?? false} hasNews={hasNews} />
       </span>
       <span className="pointer-events-none relative mr-auto min-w-0 max-w-[var(--project-title-width)] flex-1 truncate type-navigation-detail emphasis-heading text-white" title={name}>
         {name}
       </span>
-      {counts && (
-        <span className={`pointer-events-none relative ml-(--layout-sm) ${HEADER_COUNTS}`}>
-          {counts}
-        </span>
-      )}
     </span>
   );
 }
@@ -879,7 +875,7 @@ export function ProjectsHeader({
     <div
       role="group"
       aria-label="Projects"
-      className="flex min-h-10 shrink-0 items-center gap-(--layout-xs) bg-panel pl-(--layout-sm) mouse:min-h-8"
+      className="flex project-row-height shrink-0 items-center gap-(--layout-xs) bg-panel pl-(--layout-gutter) mouse:min-h-8"
     >
       <span className="flex min-w-0 flex-1 items-center">
         <DropdownMenu

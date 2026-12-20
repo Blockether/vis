@@ -21,7 +21,7 @@ const logos = new Map([
 ]);
 
 // A fixed light edge keeps black SVGs readable on dark surfaces without recoloring them.
-const monochrome = new Set([openai, copilot, zai, opencode, ollama, lmstudio]);
+const monochrome = new Set([copilot, zai, opencode, ollama, lmstudio]);
 const keyline = {
   filter: 'drop-shadow(0.7px 0 0 white) drop-shadow(-0.7px 0 0 white) drop-shadow(0 0.7px 0 white) drop-shadow(0 -0.7px 0 white)',
 };
@@ -31,5 +31,9 @@ export function ProviderMark({ provider, className = 'size-4' }: { provider: Pic
   const logo = logos.get(provider.id);
   const size = `${className} shrink-0`;
   if (!logo) return <span aria-hidden="true" className={`${size} grid place-items-center`}>{provider.label.slice(0, 1)}</span>;
+  if (logo === openai) {
+    return <span aria-hidden="true" className={`${size} inline-block bg-current`}
+      style={{ maskImage: `url("${logo}")`, maskSize: 'contain', maskRepeat: 'no-repeat', maskPosition: 'center' }} />;
+  }
   return <img alt="" src={logo} className={size} style={monochrome.has(logo) ? keyline : undefined} />;
 }

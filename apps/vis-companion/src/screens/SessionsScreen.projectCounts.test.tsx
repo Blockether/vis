@@ -52,7 +52,7 @@ describe('what a project header counts', () => {
 
     // The header counts nothing; it marks only that something is new.
     expect(screen.queryByText('400 sessions')).toBeNull();
-    expect(screen.getByRole('img', { name: 'New' })).toBeVisible();
+    expect(screen.getByRole('img', { name: 'New' }).querySelector('svg')).toHaveClass('text-status-new');
     // One list read, and a project's own page is the only other (`listProjectPage`).
     expect(
       view.requests.filter(

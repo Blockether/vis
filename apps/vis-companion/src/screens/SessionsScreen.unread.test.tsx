@@ -37,6 +37,7 @@ describe('the NEW badge', () => {
     // ONE mark per row: a chip of its own beside the title was a second status line,
     // saying in one place what the row already says in the other.
     expect(mark.closest('[data-session-status]')).toBeVisible();
+    expect(mark.closest('[data-session-status]')?.parentElement).toHaveClass('absolute');
   });
 
   // Regression, user report: returning from a NEW session showed NEW for one frame

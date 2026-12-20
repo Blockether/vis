@@ -233,7 +233,7 @@ function GrowOnReach({ onReach }: { onReach: () => void }) {
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) ask();
       },
-      { rootMargin: '0px 0px 320px 0px' },
+      { root: node.closest('.project-list'), rootMargin: '0px 0px 320px 0px' },
     );
     observer.observe(node);
     return () => observer.disconnect();
@@ -500,7 +500,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
   const { fold, isShowing } = view.disclosure;
   const { menu, isRenamingProject, setIsRenamingProject, openMenu } = view.groupMenu;
   const { isPicked, onPickClick } = view.projectPicks;
-  const { counts } = view.projectLayout;
+  const { hasNews } = view.projectLayout;
   return (
     <SectionHeader
       isExpanded={isShowing}
@@ -527,7 +527,7 @@ export function ProjectHeader({ view }: { view: ProjectView }) {
       ) : (
         <ProjectCrumb
           name={project}
-          counts={counts}
+          hasNews={hasNews}
           disclosure={{
             isOpen: isShowing,
             onToggle: (event) => {
