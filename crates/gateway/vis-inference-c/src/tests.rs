@@ -124,6 +124,47 @@ fn real() -> Option<(Model, Vec<f32>)> {
     Some((Model::open(&model).unwrap(), pcm))
 }
 
+fn check_emissions(text: &str, tokens: &[TokenEmission], samples: usize) {
+    let mut end = 0;
+    let mut time = 0;
+    for token in tokens {
+        assert_eq!(token.bytes.start, end);
+        assert!(text.get(token.bytes.clone()).is_some());
+        assert!(token.time_ms >= time);
+        assert_eq!(token.time_ms % 40, 0);
+        assert!(token.time_ms * 16 < samples as u64);
+        end = token.bytes.end;
+        time = token.time_ms;
+    }
+    assert_eq!(end, text.len());
+}
+
+#[test]
+fn real_token_emissions_follow_each_reading_and_the_stream_clock() {
+    let Some((model, pcm)) = real() else { return };
+    model.set_threads(4).unwrap();
+    let (main, latin) = model.transcribe_auto(&pcm).unwrap();
+    assert_eq!(main.text, model.transcribe(&pcm, None).unwrap());
+    assert!(!main.tokens.is_empty());
+    check_emissions(&main.text, &main.tokens, pcm.len());
+    check_emissions(&latin.text, &latin.tokens, pcm.len());
+    let mut stream = model.stream(640, 4).unwrap();
+    for piece in pcm.chunks(3217) {
+        stream.feed(piece).unwrap();
+    }
+    stream.finish().unwrap();
+    check_emissions(stream.text(), stream.tokens(), pcm.len());
+    let mut whole = model.stream(640, 4).unwrap();
+    whole.feed(&pcm).unwrap();
+    whole.finish().unwrap();
+    assert_eq!(stream.text(), whole.text());
+    assert_eq!(stream.tokens(), whole.tokens());
+    assert!(stream.tokens().iter().any(|token| token.time_ms >= 640));
+    let (quiet, alternate) = model.transcribe_auto(&[0.; 16_000]).unwrap();
+    assert_eq!(quiet, Reading::default());
+    assert_eq!(alternate, Reading::default());
+}
+
 #[test]
 fn real_full_and_stream_agree_on_words() {
     let Some((model, pcm)) = real() else { return };
