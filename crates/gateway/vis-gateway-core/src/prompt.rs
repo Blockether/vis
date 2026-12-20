@@ -72,24 +72,36 @@ pub fn system_section(o: &Overrides, name: &str, common: &str, runtime: (&str, &
             .split_once("\n\n")
             .filter(|(first, _)| first.starts_with("## Communication\n"))
             .unwrap_or(("", common));
-        let mut defaults = vec![
-            PromptPart::new("vis", "Agent name", format!("You are {name}.")),
-            PromptPart::new("vis", "Common rules", block.into()),
-        ];
-        if !blank(rules) {
+        let mut intro = format!("You are {name}.");
+        let mut defaults = Vec::new();
+        let mut communication = (!communication.is_empty())
+            .then(|| PromptPart::new("vis", "Communication", communication.into()));
+        let mut body = rules;
+        if runtime_id == "python"
+            && let Some(at) = rules.find("\n\n## Built-in tools\n")
+        {
+            let (instructions, tools) = rules.split_at(at);
+            body = instructions;
+            intro.push_str(
+                " Your current runtime is Python 3. Use Python and the built-in tools below.",
+            );
+            defaults.push(PromptPart::new(
+                "vis",
+                "Built-in tools",
+                tools.trim_start().into(),
+            ));
+            defaults.extend(communication.take());
+        }
+        defaults.insert(0, PromptPart::new("vis", "Agent name", intro));
+        defaults.push(PromptPart::new("vis", "Common rules", block.into()));
+        if !blank(body) {
             defaults.push(PromptPart::new(
                 format!("runtime:{runtime_id}"),
                 "Runtime rules",
-                rules.into(),
+                body.into(),
             ));
         }
-        if !communication.is_empty() {
-            defaults.push(PromptPart::new(
-                "vis",
-                "Communication",
-                communication.into(),
-            ));
-        }
+        defaults.extend(communication);
         defaults
     };
     parts.extend(o.caller.as_deref().and_then(turn_rules));
@@ -207,6 +219,20 @@ pub fn whitespace(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_lists_tools_before_communication_and_block_rules() {
+        let runtime = ("python", "Python rules.\n\n## Built-in tools\n- show");
+        for common in ["## Communication\nSpeak.\n\n## Block", "## Block"] {
+            let section = system_section(&Overrides::default(), "", common, runtime);
+            assert_eq!(
+                section.content,
+                format!(
+                    ";; -- SYSTEM-PROMPT --\nYou are Vis. Your current runtime is Python 3. Use Python and the built-in tools below.\n\n## Built-in tools\n- show\n\n{common}\n\nPython rules.\n"
+                )
+            );
+        }
+    }
 
     #[test]
     fn system_parts_are_named_and_in_send_order() {
