@@ -14,7 +14,7 @@ use vis_extension::{CallContext, Error};
 use vis_lang::{Diagnostic, FormatResult, Level, LintResult, line_changes, results::counts};
 
 use crate::{
-    errors::{self, clip, tail},
+    errors::{self, clip},
     shell,
 };
 
@@ -353,13 +353,7 @@ pub async fn check_files(
         .cwd(root)
         .timeout(RUFF_TIMEOUT)
         .await?;
-    lint_of(
-        &done.out,
-        done.exit_code,
-        done.err.trim(),
-        root,
-        names.len(),
-    )
+    lint_of(&done, root, names.len())
 }
 
 /// Every ruff finding for `source`, which is read on stdin and never written.
@@ -379,23 +373,23 @@ pub async fn check_source(
         .stdin(source)
         .timeout(RUFF_TIMEOUT)
         .await?;
-    lint_of(&done.out, done.exit_code, done.err.trim(), root, 1)
+    lint_of(&done, root, 1)
 }
 
-fn lint_of(
-    report: &str,
-    exit_code: i32,
-    err: &str,
-    root: &Path,
-    files: usize,
-) -> Result<LintResult, Error> {
-    if !matches!(exit_code, 0 | 1) {
-        return Err(errors::failed(format!(
-            "ruff check failed: {}",
-            tail(err, 1000)
-        )));
+fn lint_of(done: &vis_lang::ToolRun, root: &Path, files: usize) -> Result<LintResult, Error> {
+    let fail = || {
+        errors::failed(format!(
+            "ruff check produced no usable report.\n{}",
+            done.failure_details(root)
+        ))
+    };
+    if !matches!(done.exit_code, 0 | 1) {
+        return Err(fail());
     }
-    let diagnostics = diagnostics_of(report, root)?;
+    let diagnostics = diagnostics_of(&done.out, root).map_err(|_| fail())?;
+    if done.exit_code != 0 && diagnostics.is_empty() {
+        return Err(fail());
+    }
     Ok(LintResult::of("python", count_files(files), diagnostics))
 }
 

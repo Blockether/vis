@@ -232,14 +232,7 @@ pub(crate) async fn combine(
         return Err(errors::failed(format!(
             "{} type check failed: {}",
             checker.name(),
-            errors::tail(
-                if run.err.trim().is_empty() {
-                    run.out.trim()
-                } else {
-                    run.err.trim()
-                },
-                1000
-            )
+            run.failure_details(root)
         )));
     };
     lint.diagnostics.extend(found);

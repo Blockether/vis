@@ -134,25 +134,52 @@ fn heading(value: &Value) -> Option<(&'static str, String)> {
 
 fn summary(value: &Value) -> Option<(&'static str, String)> {
     let (name, mut line) = heading(value)?;
-    if let Some(rows) = value
-        .get("diagnostics")
-        .unwrap_or(&Value::Null)
-        .as_array()
-        .or_else(|| value.get("failures").unwrap_or(&Value::Null).as_array())
-    {
-        for row in rows.iter().take(10) {
-            append_row(&mut line, row);
-        }
-        if rows.len() > 10 {
-            line.push_str(&format!("\n… {} more", rows.len().saturating_sub(10)));
+    let field = if name == "TestResult" {
+        "failures"
+    } else {
+        "diagnostics"
+    };
+    let rows = value
+        .get(field)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let failed = value.get("is_passed").and_then(Value::as_bool) == Some(false);
+    if name == "TestResult" {
+        if value.get("total").and_then(Value::as_u64) == Some(0) {
+            line = if count(value, "failed") > 0 || !rows.is_empty() {
+                "Runner failed before reporting any tests.".into()
+            } else {
+                "No tests ran.".into()
+            };
+        } else if failed && count(value, "failed") == 0 {
+            line.push_str("\nTest run did not pass.");
         }
     }
-    if (value.get("is_passed").and_then(Value::as_bool) == Some(false)
-        || value.get("is_built").and_then(Value::as_bool) == Some(false))
-        && !line.contains('\n')
-    {
-        line.push('\n');
-        line.push_str(&text(value, "output"));
+    for row in rows.iter().take(10) {
+        append_row(&mut line, row);
+    }
+    if rows.len() > 10 {
+        line.push_str(&format!(
+            "\n… {} more in result[\"{field}\"]",
+            rows.len().saturating_sub(10)
+        ));
+    }
+    if failed || value.get("is_built").and_then(Value::as_bool) == Some(false) {
+        let output = text(value, "output");
+        let log = output.trim();
+        if !log.is_empty() && !line.contains(log) {
+            if rows.is_empty() {
+                let excerpt = crate::run::excerpt(log);
+                if excerpt.len() != log.len() {
+                    line.push_str("\nExcerpt from result[\"output\"]");
+                }
+                line.push('\n');
+                line.push_str(&excerpt);
+            } else {
+                line.push_str("\nRunner log in result[\"output\"]");
+            }
+        }
     }
     Some((name, line.trim_end().to_owned()))
 }
@@ -173,6 +200,39 @@ pub fn present(mut value: Value) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn failure_summary_names_the_hidden_field_and_the_failed_stage() {
+        for field in ["diagnostics", "failures"] {
+            let mut value = json!({"errors":12,"diagnostics":[]});
+            if field == "failures" {
+                value = json!({"total":12,"passed":0,"failed":12,"is_passed":false});
+            }
+            value[field] = json!(vec![json!({"message":"bad"}); 12]);
+            let shown = present(value);
+            assert!(
+                shown["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("2 more in result[\"{field}\"]"))
+            );
+            assert_eq!(shown[field].as_array().unwrap().len(), 12);
+        }
+        for (total, failed, why) in [
+            (0, 0, "No tests ran"),
+            (0, 1, "Runner failed"),
+            (3, 0, "Test run did not pass"),
+        ] {
+            let shown = present(
+                json!({"total":total,"passed":0,"failed":failed,"is_passed":false,"output":"boom"}),
+            );
+            let printed = shown["text"].as_str().unwrap();
+            assert!(
+                printed.contains(why) && printed.contains("boom"),
+                "{printed}"
+            );
+        }
+    }
+
     #[test]
     fn structured_fields_survive_printing() {
         let result = present(json!({"is_running":true,"output":"a\n","value":"42","error":""}));

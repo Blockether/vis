@@ -401,6 +401,29 @@ fn grep_pages_do_not_repeat_or_lose_matches() {
 }
 
 #[test]
+fn grep_defaults_to_hits_and_accepts_explicit_context() {
+    let file = TestFile(RefCell::new(b"before\nneedle\nafter\n".to_vec()), None);
+    let ids = Ids::default();
+    let mut tools = Tools::new(&file, &TestPolicy, &ids).with_search(&Index, &TestClock);
+    for (spec, shown) in [
+        (json!({"query":"needle"}), false),
+        (json!({"query":"needle","context":1}), true),
+    ] {
+        let page = call(
+            &mut tools,
+            &caller("session"),
+            "grep",
+            json!([spec]),
+            Value::Null,
+        );
+        let text = page["__vis_page__"]["text"].as_str().unwrap();
+        assert!(text.contains("needle"));
+        assert_eq!(text.contains("before"), shown);
+        assert_eq!(text.contains("after"), shown);
+    }
+}
+
+#[test]
 fn grep_keeps_literal_smart_case_and_unicode_regex_classes() {
     let file = TestFile(
         RefCell::new(

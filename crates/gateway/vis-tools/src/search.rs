@@ -418,7 +418,7 @@ fn grep_page(
     };
     let includes = globs(&includes)?;
     let excludes = globs(&excludes)?;
-    let context = nonnegative("context", pick(raw, &["context", "context_lines"]), 1)?;
+    let context = nonnegative("context", pick(raw, &["context", "context_lines"]), 0)?;
     let spec = GrepSpec {
         terms: terms.clone(),
         regex,

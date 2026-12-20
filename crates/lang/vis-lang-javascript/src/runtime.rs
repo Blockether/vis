@@ -517,13 +517,14 @@ async fn verify(cx: &CallContext, root: &Path, check: &Check<'_>) -> Result<()> 
     };
     if !ran.is_ok() {
         return Err(missing(format!(
-            "{location} did not report a {} version.",
-            check.label
+            "{location} did not report a {} version.\n{}",
+            check.label,
+            ran.failure_details(root)
         )));
     }
     let answer = ran.out.trim().to_owned();
     match version_problem(&answer, check) {
-        Some(reason) => Err(missing(reason)),
+        Some(reason) => Err(missing(format!("{reason}\n{}", ran.failure_details(root)))),
         None => {
             remember(check, &answer);
             Ok(())

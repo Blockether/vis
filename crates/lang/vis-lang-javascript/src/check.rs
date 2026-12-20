@@ -369,18 +369,12 @@ fn relative(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-fn failed(tool: &str, run: &ToolRun) -> Diagnostic {
-    let output = if run.err.trim().is_empty() {
-        &run.out
-    } else {
-        &run.err
-    };
+fn failed(root: &Path, tool: &str, run: &ToolRun) -> Diagnostic {
     Diagnostic {
         rule: tool.into(),
         message: format!(
-            "{tool} exited with code {} without a usable report: {}",
-            run.exit_code,
-            output.trim().chars().take(4000).collect::<String>()
+            "{tool} produced no usable report.\n{}",
+            run.failure_details(root)
         ),
         ..Diagnostic::default()
     }
@@ -388,7 +382,7 @@ fn failed(tool: &str, run: &ToolRun) -> Diagnostic {
 
 fn lint_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
     let Ok(report) = serde_json::from_str::<Vec<Value>>(&run.out) else {
-        return (0, vec![failed("eslint", run)]);
+        return (0, vec![failed(root, "eslint", run)]);
     };
     let number = |value: &Value| {
         value
@@ -421,7 +415,7 @@ fn lint_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
         })
         .collect();
     if !run.is_ok() && !diagnostics.iter().any(|row| row.level == Level::Error) {
-        diagnostics.push(failed("eslint", run));
+        diagnostics.push(failed(root, "eslint", run));
     }
     (u32::try_from(report.len()).unwrap_or(u32::MAX), diagnostics)
 }
@@ -432,7 +426,7 @@ fn biome_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
         report["diagnostics"].as_array(),
         report["summary"].as_object(),
     ) else {
-        return (0, vec![failed("biome", run)]);
+        return (0, vec![failed(root, "biome", run)]);
     };
     let files = summary
         .get("unchanged")
@@ -459,7 +453,7 @@ fn biome_findings(root: &Path, run: &ToolRun) -> (u32, Vec<Diagnostic>) {
         })
         .collect();
     if !run.is_ok() && !diagnostics.iter().any(|row| row.level == Level::Error) {
-        diagnostics.push(failed("biome", run));
+        diagnostics.push(failed(root, "biome", run));
     }
     (u32::try_from(files).unwrap_or(u32::MAX), diagnostics)
 }
@@ -516,7 +510,7 @@ fn type_findings(root: &Path, run: &ToolRun) -> Vec<Diagnostic> {
         }
     }
     if diagnostics.is_empty() && (!run.is_ok() || type_files(run).is_none()) {
-        diagnostics.push(failed("tsc", run));
+        diagnostics.push(failed(root, "tsc", run));
     }
     diagnostics
 }

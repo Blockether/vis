@@ -120,7 +120,9 @@ async fn attempt(
     let done = call.await?;
     let output = errors::tail(&format!("{}{}", done.out, done.err), OUTPUT_TAIL);
     if report.file_exists() {
-        let mut result = result_of(&report, &output, done.duration_ms)?;
+        let mut result = result_of(&report, &output, done.duration_ms).map_err(|error| {
+            errors::failed(format!("{error}\n{}", done.failure_details(options.root)))
+        })?;
         if !done.is_ok() {
             result.is_passed = false;
             result
@@ -138,8 +140,8 @@ async fn attempt(
         )));
     }
     Err(errors::failed(format!(
-        "pytest wrote no report: {}",
-        errors::tail(output.trim(), 1000)
+        "pytest wrote no report.\n{}",
+        done.failure_details(options.root)
     )))
 }
 

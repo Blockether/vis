@@ -496,9 +496,6 @@ impl Tool for RunTestsTool {
                 };
                 notes.push(&hint);
             }
-            if !result.is_passed && result.failed == 0 {
-                notes.push("Test run did not pass.");
-            }
             let mut shown = vis_lang::present(vis_extension::encode_result(result)?);
             if !notes.is_empty() {
                 shown["text"] = json!(format!(

@@ -38,7 +38,37 @@ pub struct ToolRun {
     pub duration_ms: u64,
 }
 
+/// Keep the cause at the top and the final status below a long stack trace.
+pub(crate) fn excerpt(text: &str) -> std::borrow::Cow<'_, str> {
+    let Some((head, _)) = text.char_indices().nth(700) else {
+        return text.into();
+    };
+    let tail = text.char_indices().rev().nth(299).map_or(0, |(at, _)| at);
+    if tail <= head {
+        return text.into();
+    }
+    format!("{}\n…\n{}", &text[..head], &text[tail..]).into()
+}
+
 impl ToolRun {
+    /// Evidence for a missing or invalid tool report. Never print the environment.
+    #[must_use]
+    pub fn failure_details(&self, root: &Path) -> String {
+        let mut message = format!(
+            "Command: {}\nDirectory: {}\nExit code: {}",
+            excerpt(&format!("{:?}", self.command)),
+            root.display(),
+            self.exit_code
+        );
+        for (label, stream) in [("stderr", &self.err), ("stdout", &self.out)] {
+            let stream = stream.trim();
+            if !stream.is_empty() {
+                message.push_str(&format!("\n{label}: {}", excerpt(stream)));
+            }
+        }
+        message
+    }
+
     #[must_use]
     pub fn is_ok(&self) -> bool {
         self.exit_code == 0
@@ -249,5 +279,34 @@ impl Drop for Work {
     fn drop(&mut self) {
         // A run directory left behind is scratch the host clears with the worker.
         crate::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runner_evidence_keeps_the_cause_and_end_of_both_streams() {
+        let run = ToolRun {
+            command: vec!["vitest".into(), "run".into()],
+            exit_code: 1,
+            err: format!("Missing config\n{}\nlast frame", "ż".repeat(3000)),
+            out: format!("Starting\n{}\nStopped", "ƛ".repeat(3000)),
+            ..ToolRun::default()
+        };
+        let details = run.failure_details(Path::new("pkg"));
+        for part in [
+            "vitest",
+            "pkg",
+            "Exit code: 1",
+            "stderr: Missing config",
+            "last frame",
+            "stdout: Starting",
+            "Stopped",
+        ] {
+            assert!(details.contains(part), "{part}");
+        }
+        assert!(details.chars().count() < 2200);
     }
 }

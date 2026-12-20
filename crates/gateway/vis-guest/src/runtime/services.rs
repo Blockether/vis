@@ -104,7 +104,7 @@ is_literal: match plain text, not a regex.
 paths: files or directories (default \".\").
 include/exclude: globs on path or file name.
 is_files_only: files with hit counts.
-context: lines per side (1); before/after set one side.
+context: lines per side (default 0). Set before or after for one side.
 limit: hits per page (50; 500 files with is_files_only). offset: first hit (0).
 is_hidden/is_ignored: also search hidden or ignored files.
 max_pages: join that many pages as one text.";

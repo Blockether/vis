@@ -98,7 +98,7 @@ impl Door {
         );
         let path = |path: &Path| path.as_os_str().to_owned();
         let home = if jailed { &run } else { user };
-        let env = BTreeMap::from([
+        let mut env = BTreeMap::from([
             ("HOME".to_owned(), path(home)),
             ("TMPDIR".to_owned(), path(&run)),
             ("VIS_HOME".to_owned(), path(state.unwrap_or(&run))),
@@ -108,6 +108,9 @@ impl Door {
                 crate::host_build().to_string().into(),
             ),
         ]);
+        if let Some(path) = std::env::var_os("PATH") {
+            env.insert("PATH".to_owned(), path);
+        }
         Ok(Self {
             policy: Arc::new(policy),
             run,
@@ -292,6 +295,14 @@ mod tests {
             ..Policy::default()
         };
         Door::new(policy, jailed, &root.join("run"), root, None).unwrap()
+    }
+
+    #[test]
+    fn built_in_tools_can_prepend_their_binary_to_the_host_path() {
+        let root = place("path");
+        let door = session(&root, true);
+        assert_eq!(door.env.get("PATH").cloned(), env::var_os("PATH"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// What one session's worker thread can do with its own and the other's files.

@@ -18,8 +18,6 @@ use crate::{fault, runtime, text};
 
 /// How much of the runner's own output the result keeps.
 const OUTPUT_TAIL: usize = 20_000;
-/// Through how much of the output a missing report is explained.
-const CAUSE_TAIL: usize = 4_000;
 /// What node:test looks for inside a directory.
 const NODE_TEST_FILES: &str = "**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts}";
 /// The runners that `package.json` can declare, in the order they win.
@@ -57,6 +55,7 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value, runtime: &str) -> 
     }
     let started = Instant::now();
     let ran = call.await?;
+    let details = || strip_ansi(&ran.failure_details(root));
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let printed = strip_ansi(&format!("{}{}", ran.out, ran.err));
     let output = tail(&printed, OUTPUT_TAIL).to_owned();
@@ -67,18 +66,31 @@ pub async fn run(cx: &CallContext, root: &Path, args: &Value, runtime: &str) -> 
     };
     let Ok(written) = vis_lang::fs::read_to_string(&report) else {
         return if unloaded.is_empty() {
-            Ok(failed_run(name, ran.exit_code, &output, duration_ms))
+            Ok(failed_run(
+                name,
+                ran.exit_code,
+                &details(),
+                &output,
+                duration_ms,
+            ))
         } else {
             // bun test writes no report when no file loads.
             junit_result("<testsuites/>", root, &output, duration_ms, unloaded)
         };
     };
-    if junit {
-        return junit_result(&written, root, &output, duration_ms, unloaded);
+    let mut counted = if junit {
+        junit_result(&written, root, &output, duration_ms, unloaded)
+            .map_err(|error| fault(format!("{error}\n{}", details())))?
+    } else {
+        let parsed = serde_json::from_str(&written)
+            .map_err(|error| fault(format!("{name} wrote invalid JSON: {error}\n{}", details())))?;
+        json_result(&parsed, root, &output, duration_ms)
+    };
+    if !ran.is_ok() && counted.failed == 0 {
+        counted.is_passed = false;
+        counted.output = format!("{}\n{}", details(), counted.output);
     }
-    let parsed = serde_json::from_str(&written)
-        .map_err(|_| fault(format!("{name} wrote a report that does not parse as JSON")))?;
-    Ok(json_result(&parsed, root, &output, duration_ms))
+    Ok(counted)
 }
 
 /// The canonical call arguments, checked before anything starts.
@@ -700,7 +712,13 @@ fn json_result(report: &Value, root: &Path, output: &str, duration_ms: u64) -> T
 }
 
 /// A run that wrote no report: one failure naming the runner.
-fn failed_run(name: &str, exit_code: i32, output: &str, duration_ms: u64) -> TestResult {
+fn failed_run(
+    name: &str,
+    exit_code: i32,
+    details: &str,
+    output: &str,
+    duration_ms: u64,
+) -> TestResult {
     result(
         0,
         0,
@@ -713,7 +731,7 @@ fn failed_run(name: &str, exit_code: i32, output: &str, duration_ms: u64) -> Tes
             line: 0,
             message: format!(
                 "{name} exited with status {exit_code} and wrote no report.\n{}",
-                tail(output, CAUSE_TAIL)
+                details
             ),
         }],
         output.to_owned(),
@@ -737,9 +755,9 @@ fn result(
         failed,
         skipped,
         duration_ms,
+        is_passed: total > 0 && failed == 0 && failures.is_empty(),
         failures,
         output,
-        is_passed: failed == 0,
         coverage: None,
     }
 }
@@ -849,6 +867,19 @@ mod tests {
 
     fn options(args: Value) -> Result<Options> {
         Options::parse(&args)
+    }
+
+    #[test]
+    fn empty_report_is_not_a_pass() {
+        assert!(
+            !json_result(
+                &serde_json::json!({"testResults":[]}),
+                Path::new("."),
+                "",
+                0
+            )
+            .is_passed
+        );
     }
 
     #[test]
@@ -1079,7 +1110,7 @@ Error [ERR_TEST_FAILURE]: 2 == 3
 
     #[test]
     fn a_runner_that_wrote_no_report_names_itself() {
-        let counted = failed_run("node", 1, "boom", 5);
+        let counted = failed_run("node", 1, "boom", "boom", 5);
         assert_eq!(
             (
                 counted.total,
