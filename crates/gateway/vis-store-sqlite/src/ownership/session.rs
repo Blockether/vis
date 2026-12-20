@@ -1,0 +1,111 @@
+//! Private, stand-alone sessions only. Never resolve a legacy row by name.
+use crate::{
+    Error, SqliteStore, new_id, now_ms,
+    sessions::get_session,
+    sql::{CREATE_SOUL, CREATE_STATE},
+};
+use rusqlite::{Connection, params};
+use vis_store::{NewSession, Session};
+
+/// The host pins the returned random row ID to the verified subject outside
+/// the session DB. Never discover a binding by scanning existing owner names.
+pub fn provision(store: &SqliteStore, subject: &str) -> vis_store::Result<String> {
+    store.write(|db| {
+        let id = new_id(db)?;
+        db.execute(
+            "INSERT INTO owner(id,name,created_at) VALUES(?1,?2,?3)",
+            params![id, subject, now_ms()],
+        )?;
+        Ok(id)
+    })
+}
+
+/// Host-pinned row and independently derived gateway/human label.
+pub struct Binding<'a> {
+    pub row: &'a str,
+    pub subject: String,
+}
+impl std::fmt::Debug for Binding<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Binding(..)")
+    }
+}
+impl Binding<'_> {
+    fn check(&self, db: &Connection) -> crate::Result<()> {
+        if !vis_codec::id::is_uuid(self.row)
+            || !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM owner WHERE id=?1 AND name=?2 AND created_at>0)",
+                params![self.row, self.subject],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(Error::Invalid("unbound session owner"));
+        }
+        Ok(())
+    }
+
+    pub fn create(&self, store: &SqliteStore, input: &NewSession) -> vis_store::Result<String> {
+        if input.root.is_empty()
+            || input.owner_id.is_some()
+            || input.id.is_some()
+            || input.parent_session_id.is_some()
+            || input.parent_state_id.is_some()
+            || input.external_id.is_some()
+            || input.origin.is_some()
+            || input.claimed == Some(false)
+        {
+            return Err(vis_store::Error::Invalid("invalid private session"));
+        }
+        store.write(|db| {
+            self.check(db)?;
+            let id = new_id(db)?;
+            let now = now_ms();
+            db.execute(
+                CREATE_SOUL,
+                params![
+                    id,
+                    input.channel,
+                    input.runtime_id,
+                    rusqlite::types::Null,
+                    self.row,
+                    rusqlite::types::Null,
+                    now,
+                    now,
+                    rusqlite::types::Null
+                ],
+            )?;
+            let root = crate::roots::insert_root(db, &input.root)?;
+            db.execute(
+                CREATE_STATE,
+                params![
+                    new_id(db)?,
+                    id,
+                    root,
+                    input.title,
+                    input.model,
+                    input.provider,
+                    now
+                ],
+            )?;
+            Ok(id)
+        })
+    }
+
+    /// Check the owner and load the session in the same read transaction.
+    pub fn resume(&self, store: &SqliteStore, id: &str) -> vis_store::Result<Option<Session>> {
+        store.read(|db| {
+            self.check(db)?;
+            if !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_soul WHERE id=?1 AND owner_id=?2
+                AND parent_state_id IS NULL AND forked_from_session_id IS NULL
+                AND project_id IS NULL AND group_id IS NULL AND imported_from IS NULL
+                AND external_id IS NULL AND claimed_at IS NOT NULL)",
+                params![id, self.row],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Ok(None);
+            }
+            get_session(db, id)
+        })
+    }
+}

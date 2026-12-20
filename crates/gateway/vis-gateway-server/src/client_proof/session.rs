@@ -1,0 +1,89 @@
+//! Private host only. The host serializes membership changes with dispatch,
+//! approves the root and runtime separately, and never accepts row IDs from peers.
+use super::{
+    IdentityId, Invalid,
+    authority::Authority,
+    credentials::{Approved, Credential},
+    enrollment::{ClientPurpose, Parties, Target},
+};
+use vis_store::{NewSession, Session};
+use vis_store_sqlite::{
+    SqliteStore,
+    ownership::session::{self, Binding},
+};
+
+fn label(gateway: IdentityId, human: IdentityId) -> String {
+    let mut bytes = b"vis:session-owner\0".to_vec();
+    bytes.extend_from_slice(gateway.as_bytes());
+    bytes.extend_from_slice(human.as_bytes());
+    vis_codec::etag::sha256_hex(&bytes)
+}
+
+/// Provision once on admission. Persist the returned pin in trusted host state.
+pub fn provision(
+    store: &SqliteStore,
+    gateway: IdentityId,
+    human: IdentityId,
+) -> Result<String, Invalid> {
+    session::provision(store, &label(gateway, human)).map_err(|_| Invalid)
+}
+
+pub trait Members {
+    /// Return the pinned row only for an active member of this gateway.
+    fn owner(&self, gateway: IdentityId, human: IdentityId) -> Result<&str, Invalid>;
+}
+
+pub struct Sessions<'a, R> {
+    pub authority: &'a Authority<R>,
+    pub store: &'a SqliteStore,
+    pub members: &'a dyn Members,
+}
+
+impl<R> std::fmt::Debug for Sessions<'_, R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Sessions(..)")
+    }
+}
+
+impl<R: Approved> Sessions<'_, R> {
+    fn binding(&self, target: Target) -> Result<Binding<'_>, Invalid> {
+        if target.client_purpose != ClientPurpose::Interactive {
+            return Err(Invalid);
+        }
+        Ok(Binding {
+            row: self.members.owner(target.gateway, target.human)?,
+            subject: label(target.gateway, target.human),
+        })
+    }
+
+    pub fn create(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        input: &NewSession,
+    ) -> Result<String, Invalid> {
+        self.authority.dispatch(credential, target, parties, || {
+            let binding = self.binding(target)?;
+            Ok(move || binding.create(self.store, input).map_err(|_| Invalid))
+        })
+    }
+
+    /// Return metadata only, never a runtime or filesystem grant.
+    pub fn resume(
+        &self,
+        credential: &Credential,
+        target: Target,
+        parties: &Parties<'_>,
+        id: &str,
+    ) -> Result<Session, Invalid> {
+        self.authority.dispatch(credential, target, parties, || {
+            let session = self
+                .binding(target)?
+                .resume(self.store, id)
+                .map_err(|_| Invalid)?
+                .ok_or(Invalid)?;
+            Ok(move || Ok(session))
+        })
+    }
+}

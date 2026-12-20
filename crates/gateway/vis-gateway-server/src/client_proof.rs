@@ -5,6 +5,7 @@ pub mod authority;
 pub mod credentials;
 pub mod enrollment;
 pub mod invitation;
+pub mod session;
 pub mod sse;
 use std::time::{Duration, Instant, SystemTime};
 use vis_crypto::{

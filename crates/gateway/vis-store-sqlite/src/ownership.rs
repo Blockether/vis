@@ -1,4 +1,5 @@
 //! Read only the legacy ownership graph. No settings, tokens or history bodies.
+pub mod session;
 use crate::{Error, GENERATION, Result, rows};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;

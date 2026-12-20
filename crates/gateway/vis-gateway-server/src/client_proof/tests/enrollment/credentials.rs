@@ -3,6 +3,8 @@ mod migration;
 mod purpose;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod restart;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod session;
 mod sse;
 use super::*;
 use crate::client_proof::credentials::{
