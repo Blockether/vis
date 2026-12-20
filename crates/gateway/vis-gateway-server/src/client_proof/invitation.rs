@@ -2,6 +2,7 @@
 //! authenticated connection pinned to the gateway fingerprint. Never rebuild
 //! host state from a scan. Restart drops all outstanding invitations.
 pub mod admission;
+pub mod browser;
 use super::{
     History, IdentityId, Invalid, Kind, LIFETIME, Pending,
     enrollment::{self, ClientPurpose, Enrollment, Parties, Registry, Surface, Target},

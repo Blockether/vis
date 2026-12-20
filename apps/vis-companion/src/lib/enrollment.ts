@@ -16,7 +16,7 @@ function hex(bytes: ArrayBuffer): string {
 }
 
 // Same byte order and domain as invitation::admission::return_qr.
-async function returnQr(sent: Extract<Submission, { mode: 'person' }>): Promise<string> {
+export async function returnQr(sent: Extract<Submission, { mode: 'person' }>): Promise<string> {
   const prefix = new TextEncoder().encode('vis:admission:return\0');
   const bytes = new Uint8Array(prefix.length + 3 * 32);
   bytes.set(prefix);
