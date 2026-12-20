@@ -18,6 +18,16 @@ ASR runs GigaAM Multilingual v2 (21 languages) in the Vis C engine, `crates/gate
 
 `vis-inference` pins `speech-manifest.json` and `decisions-manifest.json`. Decision loads check required files and `.vis-verified`. Downloads verify the pinned digest before publishing. Speech keeps one partial file per digest and resumes if the server accepts ranges. Archives report download and extraction progress. Existing model stores work offline.
 
+## Offline transcription with vis-transcribe
+
+```sh
+vis-transcribe transcribe --models-dir "$models" --input mic.wav --input system.wav
+```
+
+The CLI loads the models once and reads each 16 kHz WAV in input order. It writes one JSON event per line to stdout. After the `progress` events, a single `result` contains two arrays, `segments` and `words`. Both use `input_index` starting at zero, `text`, `start_ms` and `end_ms`. A word includes `confidence` only when the model supplies it. Silence produces no entries and keeps its input index. If any input fails, the CLI emits an `error` and exits with a nonzero status without returning a partial transcript.
+
+Times are relative to the start of each file. To assemble a conversation, add each track's start offset to both times on every word. Sort by adjusted start time, keep the original word order on ties, then group words by speaker and pause. Overlapping words on separate tracks can both be valid.
+
 ## Check with real models
 
 In a temporary home, install pinned GigaAM and Supertonic under `models` and place a short 16-bit PCM recording at `reference.wav`. Run:

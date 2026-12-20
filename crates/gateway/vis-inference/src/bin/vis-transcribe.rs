@@ -82,7 +82,7 @@ fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Resu
             )
         }
     })?;
-    let mut segments = Vec::new();
+    let mut result = Transcript::default();
     for (index, path) in inputs.iter().enumerate() {
         let failure = |code: &str, message: &str| {
             let mut value = error(code, message);
@@ -104,20 +104,50 @@ fn transcribe(dir: &Path, inputs: &[&Path], mut emit: impl FnMut(Value)) -> Resu
         let row = transcriber
             .transcribe_wav(wav, &mut progress)
             .map_err(|_| failure("transcription_failed", "Could not transcribe the recording"))?;
-        append_segments(&mut segments, index, &row);
+        result.append(index, row);
         progress(100);
     }
-    Ok(json!({"event": "result", "segments": segments}))
+    Ok(result.into_json())
 }
 
-fn append_segments(segments: &mut Vec<Value>, index: usize, result: &AsrResult) {
-    for segment in result.segments() {
-        segments.push(json!({
-            "input_index": index,
-            "start_ms": (segment.start_seconds * 1000.0).round() as u64,
-            "end_ms": (segment.end_seconds * 1000.0).round() as u64,
-            "text": segment.text,
-        }));
+/// Each input keeps its own clock. Only the caller knows the recording start offsets.
+#[derive(Default)]
+struct Transcript {
+    segments: Vec<Value>,
+    words: Vec<Value>,
+}
+
+impl Transcript {
+    fn append(&mut self, index: usize, result: AsrResult) {
+        let timed = |text: String, start: f64, end: f64| {
+            json!({
+                "input_index": index,
+                "start_ms": (start * 1000.0).round() as u64,
+                "end_ms": (end * 1000.0).round() as u64,
+                "text": text,
+            })
+        };
+        for segment in result.segments() {
+            self.segments.push(timed(
+                segment.text,
+                segment.start_seconds,
+                segment.end_seconds,
+            ));
+        }
+        for word in result.words {
+            let mut item = timed(word.text, word.start_seconds, word.end_seconds);
+            if let Some(confidence) = word.confidence {
+                item["confidence"] = json!(confidence);
+            }
+            self.words.push(item);
+        }
+    }
+
+    fn into_json(self) -> Value {
+        let mut result = json!({"event": "result"});
+        result["segments"] = Value::Array(self.segments);
+        result["words"] = Value::Array(self.words);
+        result
     }
 }
 
@@ -127,21 +157,23 @@ mod tests {
 
     #[test]
     fn segments_keep_the_input_clock_even_after_a_silent_track() {
-        let row = AsrResult::from_words(
-            vec![vis_inference::TimedWord {
-                text: "Tak!".into(),
-                start_seconds: 0.1196,
-                end_seconds: 2.4001,
-                confidence: None,
-            }],
-            None,
-        );
-        let mut segments = Vec::new();
-        append_segments(&mut segments, 0, &row);
-        append_segments(&mut segments, 1, &AsrResult::default());
-        append_segments(&mut segments, 2, &row);
+        let row = || {
+            AsrResult::from_words(
+                vec![vis_inference::TimedWord {
+                    text: "Tak!".into(),
+                    start_seconds: 0.1196,
+                    end_seconds: 2.4001,
+                    confidence: None,
+                }],
+                None,
+            )
+        };
+        let mut result = Transcript::default();
+        result.append(0, row());
+        result.append(1, AsrResult::default());
+        result.append(2, row());
         assert_eq!(
-            segments,
+            result.segments,
             [
                 json!({"input_index": 0, "start_ms": 120, "end_ms": 2400, "text": "Tak!"}),
                 json!({"input_index": 2, "start_ms": 120, "end_ms": 2400, "text": "Tak!"}),
