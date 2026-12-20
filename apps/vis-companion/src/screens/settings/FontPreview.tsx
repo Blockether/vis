@@ -1,10 +1,10 @@
-import { lazy, Suspense, useState, type ComponentProps } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { CheckIcon } from '@/components/icons';
 import { transcriptColumnClass } from '@/components/transcript-column';
 import { TRANSCRIPT_SCROLLER_CLASS } from '@/components/transcript-layout';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
-import { Select } from '@/components/ui/select';
+import { FONT_PAIRS } from '@/lib/fonts';
 import type { TranscriptTurn } from '@/lib/types';
 
 const StoredTurnRow = lazy(async () => ({
@@ -49,9 +49,26 @@ const turn: TranscriptTurn = {
   ],
 };
 
-export function FontPreview({ initial, options, onClose, onApply }: {
+export function FontGrid({ value, disabled, onChange }: {
+  value: string;
+  disabled?: boolean;
+  onChange: (font: string) => void;
+}) {
+  return (
+    <div role="group" aria-label="Fonts" className="grid shrink-0 grid-cols-4 px-(--layout-xs) pb-(--layout-xs)">
+      {FONT_PAIRS.map((font) => (
+        <Button key={font.value} variant="plain" disabled={disabled} aria-pressed={font.value === value}
+          className="min-h-(--layout-row) text-center type-settings-detail text-dialog-hint underline-offset-4 hover:text-foreground aria-pressed:text-accent-ink aria-pressed:underline"
+          onClick={() => { if (font.value !== value) onChange(font.value); }}>
+          <span data-font={font.value} className="face-app">{font.label}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+export function FontPreview({ initial, onClose, onApply }: {
   initial: string;
-  options: ComponentProps<typeof Select>['options'];
   onClose: () => void;
   onApply: (font: string) => void;
 }) {
@@ -59,14 +76,13 @@ export function FontPreview({ initial, options, onClose, onApply }: {
   return (
     <Dialog variant="wide" paneClassName="sm:h-auto" onOpenChange={onClose}>
       <DialogContent title="Font preview" onClose={onClose} manageFocus
-        band={<Select aria-label="Preview preset" options={options} value={preset}
-          className="min-w-0 max-w-full" onValueChange={setPreset} />}
         actions={
           <Button size="icon-band" variant="ghost" aria-label="Apply preset" title="Apply preset"
             disabled={preset === initial} onClick={() => onApply(preset)}>
             <CheckIcon className="size-4" />
           </Button>
         }>
+        <FontGrid value={preset} onChange={setPreset} />
         <div data-font={preset} className={`${TRANSCRIPT_SCROLLER_CLASS} bg-ink face-app`} role="region" aria-label="Transcript">
           <Suspense fallback={<p role="status" className="p-(--layout-gutter) type-description">Loading transcript…</p>}>
             <div className={transcriptColumnClass({ empty: false })} role="feed" aria-label="Session turns">

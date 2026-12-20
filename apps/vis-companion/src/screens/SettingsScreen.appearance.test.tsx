@@ -24,7 +24,7 @@ it('keeps theme, font and accent in General and restores them on launch', async 
     await user.click(screen.getByRole('option', { name: option }));
   };
   await select('Theme', 'Tokyo Night');
-  await select('Fonts', 'Terminal');
+  await user.click(screen.getByRole('button', { name: 'Terminal' }));
   await user.click(screen.getByRole('button', { name: 'Blue' }));
   for (const label of ['Theme', 'Fonts', 'Accent']) {
     expect(await screen.findByRole('status', { name: `${label}: Saved` })).toBeVisible();
@@ -52,17 +52,16 @@ it('uses the winning pair by default and keeps the accent from old settings', ()
 it('shows only preset names but still finds fonts by family', async () => {
   const user = userEvent.setup();
   render(<SettingsDialog gateways={[]} onAddMachine={async () => {}} onClose={() => {}} />);
-  const picker = screen.getByRole('combobox', { name: 'Fonts' });
-  await user.click(picker);
-  expect(screen.getAllByRole('option').map((row) => row.textContent)).toEqual([
+  const picker = screen.getByRole('group', { name: 'Fonts' });
+  expect(within(picker).getAllByRole('button').map((row) => row.textContent)).toEqual([
     'Ember', 'Orbit', 'Atlas', 'Studio', 'Gazette', 'Terminal', 'Arcade', 'Journal',
   ]);
   expect(appearanceMatches('fira code', false).font).toBe(true);
   expect(appearanceMatches('dm sans', false).font).toBe(true);
-  const option = screen.getByRole('option', { name: 'Arcade' });
+  const option = within(picker).getByRole('button', { name: 'Arcade' });
   expect(option.querySelector('[data-font="rubik"]')).toHaveTextContent('Arcade');
   await user.click(option);
-  await waitFor(() => expect(picker).toHaveTextContent('Arcade'));
+  await waitFor(() => expect(option).toHaveAttribute('aria-pressed', 'true'));
 });
 
 it('previews one preset at a time in a transcript and only applies it on confirmation', async () => {
@@ -71,18 +70,15 @@ it('previews one preset at a time in a transcript and only applies it on confirm
   const open = screen.getByRole('button', { name: 'Preview fonts' });
   await user.click(open);
   const preview = await screen.findByRole('dialog', { name: 'Font preview' });
-  expect(within(preview).getAllByRole('combobox')).toHaveLength(1);
-  await user.click(within(preview).getByRole('combobox', { name: 'Preview preset' }));
-  await user.click(screen.getByRole('option', { name: 'Terminal' }));
+  await user.click(within(preview).getByRole('button', { name: 'Terminal' }));
   const feed = await within(preview).findByRole('feed');
   expect(feed.closest('[data-font]')).toHaveAttribute('data-font', 'manrope');
   expect(feed.querySelector('[data-turn-id] .type-request')).toBeInTheDocument();
   expect(feed.querySelector('[data-turn-id] pre')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Close Font preview' }));
-  expect(screen.getByRole('combobox', { name: 'Fonts' })).toHaveTextContent('Ember');
+  expect(screen.getByRole('button', { name: 'Ember', pressed: true })).toBeVisible();
   await user.click(open);
-  await user.click(screen.getByRole('combobox', { name: 'Preview preset' }));
-  await user.click(screen.getByRole('option', { name: 'Journal' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Font preview' })).getByRole('button', { name: 'Journal' }));
   await user.click(screen.getByRole('button', { name: 'Apply preset' }));
   await waitFor(() => expect(document.documentElement.dataset.font).toBe('nunito'));
 });
