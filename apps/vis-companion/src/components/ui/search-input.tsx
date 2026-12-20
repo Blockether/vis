@@ -78,7 +78,8 @@ export function SearchInput({
           )}
           {actions}
           {onCloseSearch && (
-            <Button variant="ghost" size="icon" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
+            // Closing on pointerup would send the tap's click to Search underneath.
+            <Button nativeClick variant="ghost" size="icon" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
               <CloseIcon />
             </Button>
           )}

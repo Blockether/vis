@@ -538,6 +538,19 @@ describe('the search dialog opens on the recent sessions', () => {
   const current = () =>
     screen.getByRole('region', { name: 'Recent sessions' }).querySelector('[aria-current="true"]')?.getAttribute('data-session-id');
 
+  it('keeps the close button mounted until the tap click lands', async () => {
+    const onCloseSearch = vi.fn();
+    const view = renderSessionsScreen({ machines: recents([newer]), isSearchOpen: true, onCloseSearch });
+    restore = view.restore;
+    await settle();
+    const close = screen.getByRole('button', { name: 'Close search' });
+    fireEvent.pointerDown(close, { pointerType: 'touch', button: 0 });
+    fireEvent.pointerUp(close, { pointerType: 'touch', button: 0 });
+    expect(onCloseSearch).not.toHaveBeenCalled();
+    fireEvent.click(close);
+    expect(onCloseSearch).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the shared field height for the search trigger and open search', async () => {
     const view = renderSessionsScreen({ machines: recents([newer, older]) });
     restore = view.restore;
@@ -784,6 +797,21 @@ describe('search results page as they scroll', () => {
   });
   // Regression, user report (paraphrased: the results should keep loading as the list
   // scrolls, without a button to press): the next page loads once the list's end is in view.
+  it('fills recent sessions on every open without waiting for a scroll', async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => listSession({ id: `recent-${i}`, title: `Work ${i}` }));
+    const view = renderSessionsScreen({ machines: [{ sessions: rows }] });
+    restore = view.restore;
+    serveShortPages(rows);
+    await settle();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      view.openSearch();
+      await settle();
+      expect(rowOrder('Recent sessions')).toHaveLength(rows.length);
+      view.closeSearch();
+    }
+    expect(searchParams(view.requests, 'after').filter(Boolean)).toEqual(['2', '4', '2', '4']);
+  });
+
   it('pages the results as they scroll', async () => {
     const rows = Array.from({ length: 4 }, (_, index) => listSession({ id: `hit-${index}`, title: `Needle ${index}` }));
     const view = renderSessionsScreen({ machines: [{ sessions: rows }] });

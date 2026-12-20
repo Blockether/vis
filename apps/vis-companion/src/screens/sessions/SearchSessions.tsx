@@ -76,7 +76,7 @@ export function SearchSessions({ view }: { view: SessionsView }) {
         )}
         {/* More results load where the list stops, as the reader scrolls there. */}
         {(searchHasMore || searchPaging || searchPageError) && (
-          <SearchPageEnd isPaging={searchPaging} hasFailed={searchPageError} onReach={loadMoreSearch} />
+          <SearchPageEnd autoLoad={!searching} isPaging={searchPaging} hasFailed={searchPageError} onReach={loadMoreSearch} />
         )}
       </div>
     );
@@ -116,7 +116,8 @@ export function SearchSessions({ view }: { view: SessionsView }) {
  * to fill the pane asks for the one after it. A page that failed waits for Try again:
  * asking again on its own would repeat the failure in a loop.
  */
-function SearchPageEnd({ isPaging, hasFailed, onReach }: {
+function SearchPageEnd({ autoLoad, isPaging, hasFailed, onReach }: {
+  autoLoad: boolean;
   /** A next page is on its way. */
   isPaging: boolean;
   /** The last page could not be read. */
@@ -128,8 +129,10 @@ function SearchPageEnd({ isPaging, hasFailed, onReach }: {
   const reach = useRef(onReach);
   useEffect(() => {
     reach.current = onReach;
+    // Recents fill on open, even when several pages arrive in one render.
+    if (autoLoad && !isPaging && !hasFailed) onReach();
   });
-  const isArmed = !isPaging && !hasFailed;
+  const isArmed = !autoLoad && !isPaging && !hasFailed;
   useEffect(() => {
     const mark = markRef.current;
     if (!isArmed || !mark || typeof IntersectionObserver === 'undefined') return;
