@@ -1,26 +1,23 @@
-//! Host-only title updates. One replay buffer per authenticated attachment;
+//! Host-only session metadata updates. One replay buffer per authenticated attachment;
 //! never share the global journal or let a peer choose the publication SID.
 use super::{Approved, Feed, Invalid, Parties, Target};
 use crate::client_proof::{credentials::Credential, session::Sessions};
-use std::{num::NonZeroU64, rc::Rc};
+use std::rc::Rc;
 use tokio::net::UnixStream;
 use vis_events::{Hub, Kind, Sse, StreamClock};
 use vis_gateway_core::events::ByteStream;
 
-/// The host serializes changes with dispatch. Return None unless the target
-/// currently owns the session and is an active member. Never reuse a generation
-/// after loss of access, deletion, or replacement. This check must not block.
-pub trait Access {
-    fn current(&self, target: Target, sid: &str) -> Option<NonZeroU64>;
-}
+mod live;
+pub use live::Live;
 
 pub struct Attachment<'a, R> {
     sessions: &'a Sessions<'a, R>,
     credential: &'a Credential,
     target: Target,
     sid: String,
-    generation: NonZeroU64,
-    access: &'a dyn Access,
+    detached: std::cell::Cell<bool>,
+    generation: Rc<()>,
+    access: &'a Live,
     hub: Hub,
     clock: Rc<dyn StreamClock>,
 }
@@ -37,7 +34,7 @@ impl<R: Approved> Sessions<'_, R> {
         target: Target,
         parties: &Parties<'_>,
         sid: &str,
-        access: &'a dyn Access,
+        access: &'a Live,
         clock: Rc<dyn StreamClock>,
     ) -> Result<Attachment<'a, R>, Invalid> {
         self.authority.dispatch(credential, target, parties, || {
@@ -45,7 +42,10 @@ impl<R: Approved> Sessions<'_, R> {
                 .resume(self.store, sid)
                 .map_err(|_| Invalid)?
                 .ok_or(Invalid)?;
-            let generation = access.current(target, sid).ok_or(Invalid)?;
+            if !std::ptr::addr_eq(self.members, access) {
+                return Err(Invalid);
+            }
+            let generation = access.epoch(target)?;
             Ok(move || {
                 let hub = Hub::default();
                 hub.ensure_session(sid, 0);
@@ -54,6 +54,7 @@ impl<R: Approved> Sessions<'_, R> {
                     credential,
                     target,
                     sid: sid.into(),
+                    detached: std::cell::Cell::new(false),
                     generation,
                     access,
                     hub,
@@ -65,16 +66,23 @@ impl<R: Approved> Sessions<'_, R> {
 }
 
 impl<R: Approved> Attachment<'_, R> {
+    /// Permanently retire this watch, including already queued replay frames.
+    pub fn detach(&self) {
+        self.detached.set(true);
+    }
+
     fn check(&self, target: Target) -> Result<(), Invalid> {
-        if self.target != target || self.access.current(target, &self.sid) != Some(self.generation)
+        if self.detached.get()
+            || self.target != target
+            || !Rc::ptr_eq(&self.access.epoch(target)?, &self.generation)
         {
             return Err(Invalid);
         }
         Ok(())
     }
 
-    /// Read the title from the bound row, not from caller-provided event fields.
-    pub fn publish_title(&self, parties: &Parties<'_>) -> Result<(), Invalid> {
+    /// Read the bound row, never caller-provided event fields.
+    pub fn publish(&self, parties: &Parties<'_>, kind: Kind) -> Result<(), Invalid> {
         self.sessions
             .authority
             .dispatch(self.credential, self.target, parties, || {
@@ -84,14 +92,19 @@ impl<R: Approved> Attachment<'_, R> {
                     .resume(self.sessions.store, &self.sid)
                     .map_err(|_| Invalid)?
                     .ok_or(Invalid)?;
-                let fields = [("title".into(), session.title.ok_or(Invalid)?.into())]
-                    .into_iter()
-                    .collect();
+                let field = match kind {
+                    Kind::SessionTitleUpdated => {
+                        ("title".into(), session.title.ok_or(Invalid)?.into())
+                    }
+                    Kind::SessionGoalUpdated => ("goal".into(), session.goal.unwrap_or_default()),
+                    _ => return Err(Invalid),
+                };
+                let fields = [field].into_iter().collect();
                 let at = self.clock.wall_ms();
                 self.check(self.target)?;
                 Ok(move || {
                     self.hub
-                        .publish(Kind::SessionTitleUpdated, &self.sid, at, fields, true)
+                        .publish(kind, &self.sid, at, fields, true)
                         .map_err(|_| Invalid)?;
                     Ok(())
                 })
@@ -106,15 +119,41 @@ impl<R: Approved> Attachment<'_, R> {
         after: u64,
         peer: UnixStream,
     ) -> Result<(), Invalid> {
-        // A fresh login cannot resurrect an attachment from an old ticket.
-        self.sessions.authority.resume(target, parties, ticket)?;
-        self.check(target)?;
-        self.sessions
-            .resume(self.credential, target, parties, &self.sid)?;
-        let feed = Cursor(self, after.try_into().map_err(|_| Invalid)?);
-        self.sessions
-            .authority
-            .serve_sse(target, parties, ticket, &feed, peer)
+        Self::serve_many(&[(self, after)], target, parties, ticket, peer).await
+    }
+
+    /// One cursor per immutable watch. Reject the entire request before opening
+    /// a buffer if any scope, credential or membership has changed.
+    pub async fn serve_many(
+        watches: &[(&Self, u64)],
+        target: Target,
+        parties: &Parties<'_>,
+        ticket: &[u8; 64],
+        peer: UnixStream,
+    ) -> Result<(), Invalid> {
+        let (first, _) = *watches.first().ok_or(Invalid)?;
+        if watches.len() > vis_events::ATTACH_MAX_SESSIONS {
+            return Err(Invalid);
+        }
+        let authority = first.sessions.authority;
+        authority.resume(target, parties, ticket)?;
+        let mut cursors = Vec::with_capacity(watches.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for &(watch, after) in watches {
+            if !std::ptr::eq(watch.sessions, first.sessions)
+                || !seen.insert(&watch.sid)
+                || after > vis_events::ATTACH_MAX_WIRE_INTEGER
+            {
+                return Err(Invalid);
+            }
+            watch.check(target)?;
+            watch
+                .sessions
+                .resume(watch.credential, target, parties, &watch.sid)?;
+            cursors.push(Cursor(watch, after.try_into().map_err(|_| Invalid)?));
+        }
+        authority
+            .serve_set(target, parties, ticket, &cursors, peer)
             .await
     }
 }

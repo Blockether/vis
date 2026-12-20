@@ -8,7 +8,7 @@ use super::{
     credentials::Approved,
     enrollment::{Parties, Target},
 };
-use std::{future::poll_fn, io::ErrorKind, time::Duration};
+use std::{future::poll_fn, io::ErrorKind, task::Poll, time::Duration};
 use tokio::net::UnixStream;
 use vis_gateway_core::events::ByteStream;
 
@@ -32,13 +32,47 @@ impl<R: Approved> Authority<R> {
         feed: &impl Feed,
         peer: UnixStream,
     ) -> Result<(), Invalid> {
+        self.serve_set(target, parties, ticket, std::slice::from_ref(feed), peer)
+            .await
+    }
+
+    // Treat a change to any watch as a new connection. Never splice a stale
+    // reader or partially written frame into a different authorization scope.
+    async fn serve_set(
+        &self,
+        target: Target,
+        parties: &Parties<'_>,
+        ticket: &[u8; 64],
+        feeds: &[impl Feed],
+        peer: UnixStream,
+    ) -> Result<(), Invalid> {
+        if feeds.is_empty() || feeds.len() > vis_events::ATTACH_MAX_SESSIONS {
+            return Err(Invalid);
+        }
         let credential = self.resume(target, parties, ticket)?;
-        let prepare = || feed.authorize(target);
-        let mut source = self.dispatch(&credential, target, parties, || {
+        let prepare = || feeds.iter().try_for_each(|feed| feed.authorize(target));
+        let mut sources = self.dispatch(&credential, target, parties, || {
             prepare()?;
-            Ok(|| feed.subscribe(target))
+            Ok(|| {
+                feeds
+                    .iter()
+                    .map(|feed| feed.subscribe(target))
+                    .collect::<Result<Vec<_>, _>>()
+            })
         })?;
-        while let Some(frame) = poll_fn(|cx| source.as_mut().poll_next(cx)).await {
+        let mut next = 0;
+        while let Some(frame) = poll_fn(|cx| {
+            for _ in 0..sources.len() {
+                let index = next;
+                next = (next + 1) % sources.len();
+                if let Poll::Ready(frame) = sources[index].as_mut().poll_next(cx) {
+                    return Poll::Ready(frame);
+                }
+            }
+            Poll::Pending
+        })
+        .await
+        {
             let mut remaining = frame.as_slice();
             while !remaining.is_empty() {
                 tokio::time::timeout(Duration::from_secs(30), peer.writable())
