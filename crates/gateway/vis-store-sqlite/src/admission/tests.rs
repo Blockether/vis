@@ -74,6 +74,63 @@ fn failure_between_anchor_and_commit_fences_ledger() {
 }
 
 #[test]
+fn competing_decisions_consume_one_invitation_even_after_reopen() {
+    for first_outcome in [Outcome::Member, Outcome::Declined] {
+        let (dir, mut first, slot) = sample();
+        first.outcome = first_outcome;
+        let second = Decision {
+            request: [7; 32],
+            human: [8; 32],
+            client: [9; 32],
+            outcome: Outcome::Guest,
+            ..first
+        };
+        let open = || Ledger::open(&dir.0, first.scope, slot.clone()).unwrap();
+        let mut writer = open();
+        let rival = open();
+        rival.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        assert!(writer.available(&first).unwrap());
+        assert!(rival.available(&second).unwrap());
+
+        // The first eligibility check runs inside BEGIN IMMEDIATE. Force a
+        // competing transaction there, before the insert and anchor advance.
+        let contender = std::cell::RefCell::new(rival);
+        let tried = std::cell::Cell::new(false);
+        writer
+            .decide(&first, || {
+                if !tried.replace(true) {
+                    let rival = &mut *contender.borrow_mut();
+                    let result = std::thread::scope(|s| {
+                        s.spawn(|| rival.decide(&second, || true)).join().unwrap()
+                    });
+                    assert!(matches!(result, Err(Error::Sqlite(e))
+                    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)));
+                }
+                true
+            })
+            .unwrap();
+        assert!(tried.get());
+        let mut rival = contender.into_inner();
+        assert!(matches!(
+            rival.decide(&second, || true),
+            Err(Error::Invalid(_))
+        ));
+        drop(rival);
+        drop(writer);
+
+        let mut reopened = open();
+        assert!(!reopened.available(&second).unwrap());
+        assert!(matches!(
+            reopened.decide(&second, || true),
+            Err(Error::Invalid(_))
+        ));
+        let saved = reopened.decision(first.invitation).unwrap();
+        assert_eq!(saved.request, first.request);
+        assert_eq!(saved.outcome, first.outcome);
+    }
+}
+
+#[test]
 fn stale_eligibility_consumes_nothing() {
     let (dir, grant, slot) = sample();
     let mut store = Ledger::open(&dir.0, grant.scope, slot).unwrap();
