@@ -57,13 +57,14 @@ void tstt_free(tstt_model *m);
  * model (or a caller-provided static arena on embedded targets), use tstt_state below. */
 int tstt_transcribe(tstt_model *m, const float *audio, int n_samples, char *out, size_t out_cap);
 /* A GigaAM emission identifies the bytes written for a non-blank token and
- * the start of its encoder frame. The callback runs synchronously. Discard
+ * the start of its encoder frame. Confidence is the token's softmax score
+ * before script bias, with blank included. The callback runs synchronously. Discard
  * emissions for a failed or truncated reading. Other models write text only. */
 typedef struct {
     char *text;
     size_t cap;
     void *context;
-    void (*emit)(void *context, int token_id, size_t start, size_t end, uint64_t time_ms);
+    void (*emit)(void *context, int token_id, size_t start, size_t end, uint64_t time_ms, float confidence);
 } tstt_output;
 
 /* One window. Mixed-script AUTO can yield a separate Latin-biased reading. */

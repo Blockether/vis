@@ -134,6 +134,7 @@ fn utf8_pieces_spaces_and_late_punctuation_keep_the_emission_clock() {
             id: 1,
             bytes: start..text.len(),
             time_ms,
+            confidence: 0.9,
         });
     }
     let result = from_tokens(&text, &tokens, 1620 * super::MS).unwrap();

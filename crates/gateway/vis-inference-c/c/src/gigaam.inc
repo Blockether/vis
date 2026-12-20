@@ -494,12 +494,20 @@ static int giga_cyrillic(const char *text) {
 
 enum giga_pass { GIGA_FINAL, GIGA_LATIN, GIGA_PREVIEW, GIGA_STREAM };
 
+/* Score the emitted token against the original distribution, including blank at V. */
+static float giga_confidence(const float *lo, int V, int token, float peak) {
+    double sum = 0;
+    for (int i = 0; i <= V; i++) sum += expf(lo[i] - peak);
+    return (float)(expf(lo[token] - peak) / sum);
+}
+
 /* Greedy RNN-T over T encoder rows (projected), from and into the carried state dec; text appends at out + n */
 static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head_t *hp, const float *ep, int T, float *dec,
                           tstt_output output, size_t n, int any, enum giga_pass pass, uint64_t frame_base) {
     const int H = g->H, J = g->J, V = hp->V;
     float *hh = dec, *cc = hh + H, *gates = cc + H, *pp = gates + 4 * H, *z = pp + J, *lo = z + J;
     int reps = 0, pending = -1, token = 0;
+    float pending_confidence = 0.f;
     int opening = !any && !n && (pass == GIGA_FINAL || pass == GIGA_PREVIEW);
     for (int t = 0; t < T && !st->err;) {
         const float *e = ep + (size_t)t * J;
@@ -514,10 +522,13 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
             if (opening && pending < 0 && lo[V] - 1.f <= lo[best]) {
                 pending = t;
                 token = best;
+                if (output.emit) pending_confidence = giga_confidence(lo, V, best, lo[V]);
             }
             if (pass != GIGA_PREVIEW || pending < 0) { t++; reps = 0; continue; }
         }
-        if (pending >= 0) {
+        const int replay = pending >= 0;
+        const float peak = lo[best];
+        if (replay) {
             t = pending;
             best = token;
             pending = -1;
@@ -536,8 +547,11 @@ static size_t giga_decode(const giga_model_t *g, tstt_state *st, const giga_head
         if (best == V) { t++; reps = 0; continue; }
         const size_t start = n;
         n = giga_put(hp->vocab[best], output.text, output.cap, n, any);
-        if (output.emit)
-            output.emit(output.context, best, start, n, (frame_base + (uint64_t)t) * 40);
+        if (output.emit) {
+            const float confidence = replay ? pending_confidence : giga_confidence(lo, V, best, peak);
+            if (!isfinite(confidence)) { st->err = 1; return n; }
+            output.emit(output.context, best, start, n, (frame_base + (uint64_t)t) * 40, confidence);
+        }
         giga_lstm(g, st, hp, best, hh, cc, gates);
         linear(st, &hp->pred, hh, 1, pp);
         if (++reps >= g->maxsym) { t++; reps = 0; }

@@ -244,16 +244,18 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>, Error> {
 }
 
 /// One non-blank prediction on the encoder clock. Multiple tokens can share a frame.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct TokenEmission {
     pub id: u32,
     /// UTF-8 bytes contributed to the reading, including any leading space.
     pub bytes: Range<usize>,
     /// Frame start relative to this window or stream, not the acoustic onset.
     pub time_ms: u64,
+    /// Softmax score for this token, including blank and before any script bias.
+    pub confidence: f32,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Reading {
     pub text: String,
     pub tokens: Vec<TokenEmission>,
@@ -264,7 +266,7 @@ struct RawOutput {
     text: *mut c_char,
     cap: usize,
     context: *mut c_void,
-    emit: unsafe extern "C" fn(*mut c_void, c_int, usize, usize, u64),
+    emit: unsafe extern "C" fn(*mut c_void, c_int, usize, usize, u64, f32),
 }
 
 impl Reading {
@@ -284,6 +286,7 @@ unsafe extern "C" fn record_token(
     start: usize,
     end: usize,
     time_ms: u64,
+    confidence: f32,
 ) {
     // SAFETY: the decoder invokes this synchronously with the unique Reading supplied for this pass.
     let reading = unsafe { &mut *context.cast::<Reading>() };
@@ -292,6 +295,7 @@ unsafe extern "C" fn record_token(
         id: id as u32,
         bytes: base + start..base + end,
         time_ms,
+        confidence,
     });
 }
 
