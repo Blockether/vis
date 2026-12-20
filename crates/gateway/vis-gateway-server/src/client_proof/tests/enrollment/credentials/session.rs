@@ -22,6 +22,124 @@ impl Members for Pins {
     }
 }
 
+// The private host consumes membership pins, not roles or HTTP headers.
+// Compare the role policy separately against the same expected visibility.
+#[test]
+fn discovery_matches_private_session_ownership() {
+    use crate::policy_cases::cases;
+    use vis_gateway_core::membership::{Action, Actor, allows};
+    use vis_store_sqlite::ownership::session::browse::{Item, Page, Query, View};
+
+    council::with_clients(|clients| {
+        let store = SqliteStore::memory().unwrap();
+        let gateway = clients.client(0).target.gateway;
+        let names = ["alice", "bob"];
+        let rows = [0, 1].map(|i| {
+            let human = clients.client(i).target.human;
+            (human, session::provision(&store, gateway, human).unwrap())
+        });
+        let pins = Pins(gateway, rows.to_vec());
+        let ids = [0, 1].map(|i| {
+            let c = clients.client(i);
+            let sessions = Sessions {
+                authority: c.authority,
+                store: &store,
+                members: &pins,
+            };
+            let input = NewSession {
+                root: "/workspace".into(),
+                title: Some(format!("sentinel {}", names[i])),
+                ..Default::default()
+            };
+            sessions
+                .create(c.credential, c.target, c.parties, &input)
+                .unwrap()
+        });
+        for case in cases() {
+            let id = format!("http.discovery.{}.{}", case.label, case.direction);
+            let i = usize::from(case.caller == "bob");
+            let peer = 1 - i;
+            let members = case
+                .role
+                .map(|role| (case.caller, role))
+                .into_iter()
+                .collect();
+            let actor = Actor::User {
+                audience: "local",
+                subject: case.caller,
+            };
+            for (owner, expected) in [(case.caller, case.active), (case.peer, false)] {
+                assert_eq!(
+                    allows(
+                        "local",
+                        &members,
+                        actor,
+                        Action::ReadPrivate {
+                            gateway: "local",
+                            owner
+                        }
+                    ),
+                    expected,
+                    "policy: {id} {owner}"
+                );
+            }
+            let mut current = rows.to_vec();
+            if case.role.is_none() {
+                current.remove(i);
+            }
+            let live = Pins(gateway, current);
+            let c = clients.client(i);
+            let sessions = Sessions {
+                authority: c.authority,
+                store: &store,
+                members: &live,
+            };
+            for (text, session, visible) in [
+                ("", None, true),
+                ("sentinel", None, true),
+                (names[i], None, true),
+                (names[peer], None, false),
+                ("", Some(ids[i].as_str()), true),
+                ("", Some(ids[peer].as_str()), false),
+            ] {
+                for offset in [0, 1] {
+                    let query = Query {
+                        view: View::Sessions,
+                        project: None,
+                        group: None,
+                        session,
+                        text,
+                        limit: 1,
+                        offset,
+                    };
+                    let page = sessions.browse(c.credential, c.target, c.parties, query);
+                    if !case.active {
+                        assert!(page.is_err(), "{id} {query:?}");
+                        continue;
+                    }
+                    let items = if visible && offset == 0 {
+                        vec![Item::Session {
+                            id: ids[i].clone(),
+                            title: Some(format!("sentinel {}", names[i])),
+                        }]
+                    } else {
+                        vec![]
+                    };
+                    assert_eq!(
+                        page.unwrap(),
+                        Page {
+                            total: u64::from(visible),
+                            items
+                        },
+                        "{id} {query:?}"
+                    );
+                }
+            }
+            eprintln!("policy-case: {id}");
+        }
+    });
+}
+
 #[test]
 fn private_session_owner_survives_reopen_and_cannot_be_substituted() {
     let (_, db_dir) = crate::host::runtime::scratch::create("vis-owned-").unwrap();
